@@ -13,6 +13,7 @@ export function projectGeneralSettings(initial) {
             parentId: initial.parentId !== undefined ? initial.parentId : null,
             availableParents: initial.availableParents || [],
             similarIssues: initial.similarIssues !== false,
+            typedLinkHints: initial.typedLinkHints !== false,
             graphMetadataKeys: (initial.graphMetadataKeys || []).join(', '),
             agentConfirm: initial.agentConfirm === true,
             // Values the form has no box for (meeting_speaker) stay in the list and are saved back.
@@ -31,6 +32,7 @@ export function projectGeneralSettings(initial) {
                         description: this.description,
                         parent_id: this.parentId,
                         similar_issues: this.similarIssues,
+                        typed_link_hints: this.typedLinkHints,
                         graph_metadata_keys: this.graphMetadataKeys.split(',')
                             .map(function (k) { return k.trim(); })
                             .filter(function (k) { return k.length > 0; }),

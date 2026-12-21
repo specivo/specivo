@@ -100,3 +100,38 @@ async def test_a_project_limited_key_cannot_reach_another_project(world: World) 
         ref="wiki:KHM/lonely",
     )
     assert "not found" in error.lower()
+
+
+async def test_resolve_hint_names_a_working_link_call(db_session: AsyncSession, world: World) -> None:
+    import re
+
+    from specivo.core.utils import utcnow
+    from specivo.mcp.register.issues import specivo_update_issue
+    from specivo.mcp.register.links import specivo_link
+    from specivo.services.entity_link_service import EntityLinkService
+
+    issue = await add_issue(db_session, world, "Export receipt data", created=utcnow())
+    ref = world.ref(issue)
+    done = world.statuses["resolved"].id
+    assert world.home is not None
+    await db_session.commit()
+    resolved = await call(world, "editor", specivo_update_issue, issue_ref=ref, status_id=done)
+    match = re.search(
+        r'Hint: .*specivo_link\(op="(.*?)", ref="(.*?)", other_ref="(.*?)", link_type="(.*?)"\)', resolved
+    )
+    assert match is not None
+    op, page, target, link_type = match.groups()
+    assert target == ref
+    await call(
+        world,
+        "editor",
+        specivo_link,
+        op=op,
+        ref=page.replace("<slug>", world.home.slug),
+        other_ref=target,
+        link_type=link_type,
+    )
+    graph = await EntityLinkService().get_links(db_session, world.user("editor"), ("issue", issue.id), direction="in")
+    assert any(edge.label == "documents" and edge.source == world.page_ref(world.home) for edge in graph.edges)
+    repeated = await call(world, "editor", specivo_update_issue, issue_ref=ref, status_id=done)
+    assert "Hint:" not in repeated

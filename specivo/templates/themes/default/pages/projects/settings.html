@@ -32,7 +32,7 @@
   </div>
 
   <!-- General tab -->
-  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, agentConfirm: {{ ai_agent_confirm | tojson }}, peopleEdges: {{ graph_people_edges | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
+  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, typedLinkHints: {{ typed_link_hints | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, agentConfirm: {{ ai_agent_confirm | tojson }}, peopleEdges: {{ graph_people_edges | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
     "saved": _("Saved successfully."),
     "errorWithMessage": _("Error: %(message)s"),
     "saveFailed": _("Failed to save"),
@@ -65,6 +65,10 @@
         <textarea class="form-input" rows="4" x-model="description"></textarea>
       </div>
       <div class="form-group sp-form-group-mb-md">
+        <label class="checkbox-row" for="project-typed-link-hints">
+          <input type="checkbox" id="project-typed-link-hints" x-model="typedLinkHints" class="sp-checkbox-accent-pointer">
+          {% trans %}Show a documentation hint when an issue is resolved{% endtrans %}
+        </label>
         <label class="checkbox-row" for="project-similar-issues">
           <input type="checkbox" id="project-similar-issues" x-model="similarIssues" class="sp-checkbox-accent-pointer">
           {% trans %}Suggest similar issues on the new issue form{% endtrans %}

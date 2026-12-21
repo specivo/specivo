@@ -122,6 +122,7 @@ async def link_targets(
     q: str = Query("", max_length=100),
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=50),
+    pages_only: bool = Query(False),
 ) -> Response:
     """Targets for the "Add link" field of *ref*'s Links block: ``[{key, subject}]``, the key being the ref.
 
@@ -141,6 +142,8 @@ async def link_targets(
     except NotFoundError, PermissionDeniedError, ValueError:
         return JSONResponse([], status_code=404)
     pages = await _matching_pages(db, user, root, q.strip())
+    if pages_only:
+        return JSONResponse(pages[offset : offset + limit])
     issue_offset = max(0, offset - len(pages))
     rows: list[dict[str, Any]] = [] if offset else list(pages)[:limit]
     if len(q.strip()) >= 2 and limit > len(rows):

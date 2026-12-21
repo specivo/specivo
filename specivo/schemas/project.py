@@ -150,6 +150,7 @@ class ProjectUpdate(BaseModel):
     branch_name: BranchNameConfig | None = None
     # Suggest similar issues on the new issue form (on unless set to false).
     similar_issues: bool | None = None
+    typed_link_hints: bool | None = None
     # Store search impressions (result refs, ranks and scores of searches) for this project's items:
     # true or false; an explicit null follows the visibility (a private project stores none, a public
     # one stores). Left out: unchanged.
@@ -371,6 +372,7 @@ class ProjectOut(BaseModel):
     # Whether the project suggests similar issues on the new issue form (the
     # instance switch can still turn it off). ``None`` in list responses.
     similar_issues: bool | None = None
+    typed_link_hints: bool | None = None
     # Detail only: the project's own search impressions choice (true, false, or null: follow the
     # visibility) and whether its items' impressions are stored (off for a private project, on for a
     # public one, unless the choice says otherwise).

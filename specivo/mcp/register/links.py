@@ -24,12 +24,7 @@ from specivo.services.entity_link_refs import MAX_REF_CHARS
 @mcp.tool(
     user_text=UserText.CONTENT,
     annotations=TOOL_ANNOTATIONS["specivo_get_links"],
-    summary=(
-        "Link graph around a ref: issue (ACME-12), wiki:ACME/slug, decision:ACME/3, meeting:ACME/12, or hub"
-        " (tag:ACME/x, version:ACME/1.2,"
-        " sprint:, component:, user:login, concept:). Backlinks, links, relations, members; depth 1-2; to= finds a "
-        "path; filter=; since/until/as_of; format='compact'."
-    ),
+    summary=("Read links around an issue, page, decision, meeting or hub. Filter by edge or time; to= finds a path."),
     params={
         "ref": "ACME-12, wiki:ACME/slug, decision:ACME/3, tag:ACME/x, version:ACME/1.2, user:login.",
         "direction": "'in' (what points here), 'out' (what it links to) or 'both'.",

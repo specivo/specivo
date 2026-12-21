@@ -17,7 +17,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup
 from specivo.schemas.common import PaginatedResponse
-from specivo.schemas.knowledge_health import KnowledgeHealthConfig
+from specivo.schemas.knowledge_health import KnowledgeHealthConfig, typed_link_hints_enabled
 from specivo.schemas.project import (
     AssigneeSuggestionOut,
     BranchNameConfig,
@@ -142,6 +142,7 @@ def _detail_settings(project) -> dict[str, Any]:
     return {
         "branch_name": _branch_name(project),
         "similar_issues": project_setting_enabled(settings),
+        "typed_link_hints": typed_link_hints_enabled(settings),
         "search_impressions": search_impressions_setting(settings),
         "search_impressions_effective": search_impressions_allowed(project.is_public, settings),
         "knowledge_health": KnowledgeHealthConfig.from_project_settings(settings),

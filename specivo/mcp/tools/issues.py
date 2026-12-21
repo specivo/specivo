@@ -48,6 +48,7 @@ from specivo.services.activity_lookups import metadata_value_names
 from specivo.services.computed_metadata_service import load_project_settings, merge_computed
 from specivo.services.issue_list_paging import check_paging
 from specivo.services.issue_source_ref_service import imported_from
+from specivo.services.knowledge_health import docs_link_hint
 from specivo.services.metadata_fields import field_labels, humanise, issue_schemas
 from specivo.services.permission_service import check_permission
 from specivo.services.security_audit_service import AuditEvent
@@ -671,7 +672,18 @@ async def _update_issue(  # noqa: PLR0913
     result = f"Updated issue {updated.display_key}: {one_line(updated.subject)}\nLock version: {updated.lock_version}"
     if estimates:
         result += "\nHours: " + (issue_hours_text(updated, None) or "no estimates")
-    return result + await dates_answer(session, user, updated, sent=bool(dates))
+    result += await dates_answer(session, user, updated, sent=bool(dates))
+    return result + await _docs_hint_answer(session, user, updated, status_before)
+
+
+async def _docs_hint_answer(session: AsyncSession, user: User, issue: Issue, status_before: int) -> str:
+    if await docs_link_hint(session, issue, user, status_before=status_before) is None:
+        return ""
+    ref = issue.display_key
+    return (
+        f'\nHint: no wiki page documents {ref}. Link one with specivo_link(op="add", '
+        f'ref="wiki:{issue.project_key}/<slug>", other_ref="{ref}", link_type="documents"), or ignore.'
+    )
 
 
 async def _is_active(session: AsyncSession, issue: Issue) -> bool:

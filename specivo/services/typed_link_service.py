@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from sqlalchemy import Select
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.models.issue import Issue
     from specivo.models.project import Project
     from specivo.models.user import User
 
@@ -460,3 +461,17 @@ async def audit(
         details={**audit_details(found), "source": channel},
         request=request,
     )
+
+
+async def link_documentation(
+    session: AsyncSession, actor: User, issue: Issue, page_ref: str, request: Any = None
+) -> None:
+    """Link an existing wiki page that documents *issue* from a web documentation prompt."""
+    from specivo.services.entity_link_service import resolve_root
+    from specivo.services.security_audit_service import AuditEvent
+
+    page = await resolve_root(session, actor, page_ref)
+    if page[0] != ITEM_WIKI_PAGE:
+        raise not_found()
+    link = await add_typed_link(session, actor, page, (ITEM_ISSUE, issue.id), "documents")
+    await audit(session, actor, AuditEvent.TYPED_LINK_ADDED, link, "web", request)

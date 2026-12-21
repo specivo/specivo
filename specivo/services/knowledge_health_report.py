@@ -185,6 +185,26 @@ async def _reported(
     return reported
 
 
+async def subject_finding(ctx: RuleContext, rule_name: str) -> ReportedFinding | None:
+    """The rule's finding for one already resolved subject, with its matching dismissal."""
+    if ctx.subject_type is None or ctx.subject_id is None:
+        raise ValueError("A subject is required")
+    found = await run_rule(get_rule(rule_name), ctx)
+    if not found:
+        return None
+    finding = found[0]
+    kind = subject_type(ctx.subject_type)
+    row = await ctx.session.scalar(
+        select(KnowledgeFindingDismissal).where(
+            KnowledgeFindingDismissal.project_id == ctx.project.id,
+            KnowledgeFindingDismissal.rule == rule_name,
+            getattr(KnowledgeFindingDismissal, kind.column) == ctx.subject_id,
+        )
+    )
+    dismissal = None if row is None else Dismissal(row.id, None, row.created_at, row.reason, row.fingerprint)
+    return ReportedFinding(finding, fingerprint(finding), dismissal)
+
+
 # -- dismissing -------------------------------------------------------------------------------
 
 
