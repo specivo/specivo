@@ -9986,7 +9986,7 @@ msgstr ""
 
 #: specivo/templates/themes/default/pages/admin/settings.html:71
 msgid "Link suggestions"
-msgstr "Варианты ссылок"
+msgstr "Предложения ссылок"
 
 #: specivo/templates/themes/default/pages/admin/settings.html:77
 msgid "Allow link suggestions across projects"

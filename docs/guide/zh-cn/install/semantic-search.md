@@ -372,4 +372,4 @@ Embedded 2312 chunks with multilingual-e5-small; 2312 of 2312 chunks now have an
 建议，索引更新时也会刷新发生变化的问题和页面的建议。
 
 跨项目语义建议会先从每个条目的向量中减去其所在项目的平均向量，再比较相似度。匹配结果必须达到
-两个项目阈值中的较高值。启用方法请参阅[跨项目链接建议](../wiki/history-linking.md#cross-project-suggestions)。
+两个项目阈值中的较高值。启用方法请参阅[跨项目链接建议](../wiki/history-linking.md#suggestions-across-projects)。
