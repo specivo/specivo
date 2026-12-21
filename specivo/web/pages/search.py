@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from collections.abc import Awaitable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -15,7 +17,9 @@ from specivo.core.constants import MAX_SEARCH_OFFSET
 from specivo.core.database import DB_SESSION
 from specivo.core.search_limits import enforce_search_rate_limit
 from specivo.core.security import ANONYMOUS_SEARCH_MAX_LIMIT, ANONYMOUS_SEARCH_MAX_OFFSET
+from specivo.models.search_impression import CHANNEL_WEB
 from specivo.schemas.search import SearchFilters, count_label
+from specivo.services import search_impressions, search_trace
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.project_service import ProjectService
 from specivo.services.search_keyword import SearchTimeoutError
@@ -109,8 +113,9 @@ async def search_page(  # noqa: PLR0913
             active_filters = active_filters.model_copy(update={"tag_names": tag_clean})
 
     lower_bound = False
+    trace = search_trace.SearchTrace()
     if q.strip():
-        results, total, type_counts, lower_bound = await _keyword_or_hybrid(
+        results, total, type_counts, lower_bound, trace = await _keyword_or_hybrid(
             db, user, q, mode, scope, project_id, offset, limit, active_filters
         )
     elif active_filters is not None and tag_clean:
@@ -140,8 +145,14 @@ async def search_page(  # noqa: PLR0913
     # per request under a single principal, and it is the only write on this
     # path — which the read-only transaction the request runs in would refuse
     # outright.
+    search_id = ""
     if not anonymous and (q.strip() or active_filters is not None):
-        await _audit_search(db, request, user, q, mode, scope, total, type_counts)
+        search_id = await _log_search(
+            db,
+            request,
+            user,
+            _WebSearch(q, mode, scope, project_id, offset, active_filters, results, total, type_counts, trace),
+        )
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -166,8 +177,53 @@ async def search_page(  # noqa: PLR0913
             **_count_labels(q, mode, total, type_counts, lower_bound=lower_bound),
             "paging": paging,
             "type_counts": type_counts,
+            # Result links carry it with their rank, so the item view can record the open.
+            "search_id": search_id,
         },
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _WebSearch:
+    """One search of the page: what was asked, and what it returned."""
+
+    q: str
+    mode: str
+    scope: str
+    project_id: int | None
+    offset: int
+    filters: SearchFilters | None
+    results: list
+    total: int
+    type_counts: dict[str, int]
+    trace: search_trace.SearchTrace
+
+
+async def _log_search(db: AsyncSession, request: Request, user: User, search: _WebSearch) -> str:
+    """The audit row of a signed-in user's search and, for a ranked one, its impression; the search id if stored.
+
+    The page puts that id on its result links, so the item view can record the open.
+    """
+
+    async def audit(search_id: uuid.UUID) -> None:
+        await _audit_search(db, request, user, search, search_id)
+
+    def build(search_id: uuid.UUID) -> search_impressions.SearchRecord:
+        return search_impressions.SearchRecord(
+            search_id=search_id,
+            channel=CHANNEL_WEB,
+            mode="hybrid" if search.mode == "hybrid" else "keyword",
+            scope=search.scope,
+            results=search.results,
+            total=search.total,
+            offset=search.offset,
+            project_id=search.project_id,
+            filters=search_impressions.filter_names(search.filters),
+            trace=search.trace,
+        )
+
+    search_id = await search_impressions.log_search(db, user, search.q, audit, build)
+    return str(search_id) if search_id is not None else ""
 
 
 def _count_labels(
@@ -298,10 +354,10 @@ async def _guarded(run: Awaitable[_SearchOutcome], message: str, *args: object) 
     except SearchTimeoutError:
         # Expected under load or for a very broad query: no stack trace for it.
         logging.getLogger(__name__).warning("Search timed out")
-        return [], 0, {}
     except Exception:
         logging.getLogger(__name__).exception(message, *args)
-        return [], 0, {}
+    search_trace.note_failure()
+    return [], 0, {}
 
 
 async def _keyword_or_hybrid(
@@ -314,8 +370,11 @@ async def _keyword_or_hybrid(
     offset: int,
     limit: int,
     filters: SearchFilters | None,
-) -> tuple[list, int, dict[str, int], bool]:
-    """A full-text search: hybrid when *mode* asks for it, else keyword; True last when the total is a lower bound."""
+) -> tuple[list, int, dict[str, int], bool, search_trace.SearchTrace]:
+    """A full-text search: hybrid when *mode* asks for it, else keyword.
+
+    Then whether the total is a lower bound, and the model the search ranked with.
+    """
     kwargs: dict[str, Any] = {
         "user": user,
         "project_id": project_id,
@@ -333,29 +392,24 @@ async def _keyword_or_hybrid(
         return page.results, page.total, page.type_counts
 
     run = hybrid() if mode == "hybrid" else _search_svc.search(db, q, **kwargs)
-    outcome = await _guarded(run, "Search failed for q=%r scope=%s mode=%s", q, scope, mode)
-    return *outcome, lower_bound
+    with search_trace.tracing() as trace:
+        outcome = await _guarded(run, "Search failed for q=%r scope=%s mode=%s", q, scope, mode)
+    return *outcome, lower_bound, trace
 
 
 async def _audit_search(
-    db: AsyncSession,
-    request: Request,
-    user: User,
-    q: str,
-    mode: str,
-    scope: str,
-    total: int,
-    type_counts: dict[str, int],
+    db: AsyncSession, request: Request, user: User, search: _WebSearch, search_id: uuid.UUID
 ) -> None:
-    """Record a signed-in user's search in the audit log; a failure never breaks the page."""
+    """Record a signed-in user's search in the audit log (under *search_id*); a failure never breaks the page."""
     async with best_effort_audit(db, "search_query"):
         await _audit_svc.log_search_query(
             session=db,
             user_id=user.id,
-            query=q,
-            mode=mode,
-            scope=scope,
-            result_count=total,
-            type_counts=type_counts or None,
+            query=search.q,
+            mode=search.mode,
+            scope=search.scope,
+            result_count=search.total,
+            type_counts=search.type_counts or None,
             request=request,
+            event_id=search_id,
         )

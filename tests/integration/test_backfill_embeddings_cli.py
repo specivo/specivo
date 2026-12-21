@@ -342,7 +342,7 @@ class TestAdminBackfillEndpoint:
             calls.append(tuple(args))
 
         monkeypatch.setattr(backfill_model_embeddings, "apply_async", fake_apply_async)
-        monkeypatch.setattr("specivo.services.embedding_model_lifecycle.task_state", lambda _task_id: "STARTED")
+        monkeypatch.setattr("specivo.services.embedding_model_runs.task_state", lambda _task_id: "STARTED")
         return calls
 
     async def test_fill_gaps_by_default(self, admin_client: AsyncClient, mock_model, delayed):

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ConflictError, NotFoundError
-from specivo.services import decision_detail, wiki_sidebar
+from specivo.services import decision_detail, search_impressions, wiki_sidebar
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.entity_link_types import WIKI_PAGE
 from specivo.services.issue_service import IssueService
@@ -344,6 +344,13 @@ async def wiki_show(
             },
         )
 
+    await search_impressions.record_open(
+        db,
+        user,
+        request.query_params.get("sid"),
+        request.query_params.get("sr"),
+        refs=(f"wiki:{page.id}", f"wiki_page:{page.id}"),
+    )
     can_delete = False if anonymous else await check_permission(user, project.id, "delete_wiki_pages", db)
     sidebar = await wiki_sidebar.sidebar(db, page, count_descendants=can_delete and page.slug != "home")
 

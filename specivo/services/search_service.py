@@ -43,6 +43,7 @@ from specivo.services import (
     search_decisions,
     search_keyword,
     search_person_binding,
+    search_trace,
 )
 from specivo.services import search_semantic_scan as semantic_scan
 from specivo.services import search_semantic_sql as semantic_sql
@@ -1228,7 +1229,8 @@ class SearchService:
         pinned_slice, ranked_offset, ranked_limit = _page_window(len(pinned), offset, limit)
 
         emb_service = EmbeddingService()
-        model = await emb_service.get_default_model(session)
+        # The default model, unless an offline replay ranks with a candidate (search_trace).
+        model = search_trace.model_override() or await emb_service.get_default_model(session)
         vec_literal = await _query_vector_literal(emb_service, query, model, session) if model is not None else None
         if model is None or vec_literal is None:
             return SemanticPage(pinned[pinned_slice], len(pinned))
@@ -1237,6 +1239,7 @@ class SearchService:
         # Nearest neighbours exist for any query, related or not: only chunks at
         # least this similar count as hits (see similarity_threshold).
         min_similarity = min_similarity_for(model.model_name)
+        search_trace.note_model(model, min_similarity)
         score_filter = ""
         exact_score_filter = ""
         if min_similarity is not None:

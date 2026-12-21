@@ -60,6 +60,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-17 — recorded the statement timeout per request class and its middleware (§8, §12), the configurable pool (§12) and the Celery time limits per task family (§14).
 **Revised:** 2026-12-18 — recorded that broad exception handlers on auth paths fail closed, the best-effort audit write, the reason format of `BLE001`/`S110` suppressions (§3) and that the rate limiter fails open only on a Redis outage, never on a full connection pool (§9).
 **Revised:** 2026-12-20 — recorded the audit event id and schema version, the export feed, who acted, MCP permission refusals, maintenance run requests and the retention trail (§18).
+**Revised:** 2026-12-21 — recorded that a search's audit row carries its search id as `event_id`, shared with its search impression, and the `search_impressions_purged` event (§18).
 **Status:** Accepted
 **Deciders:** Maintainers
 
@@ -1226,6 +1227,13 @@ await audit.log_member_change(session=db, action="added", ...)
   `details.query` 500 characters. A new write path goes through them, never `SecurityAuditLog(...)` directly.
 - `log_event` fills `ip_address`, `request_id` and `user_agent` from `request`, or from the bound audit
   context, when not given.
+
+**Search ids.** A signed-in search's `search_query` row is written with the search id as its `event_id`
+(`search_impressions.new_search_id()`, passed as `event_id=` to `log_search_query` / `_log_tool`), and the
+search's impression (`search_impressions`, refs, ranks and scores, no text) is stored under the same id. The
+query text lives only in the audit row; the replay (`specivo.cli.eval_search`) joins the two on that id. The daily
+purge of impressions past `SEARCH_IMPRESSION_RETENTION_DAYS` writes `search_impressions_purged` (no user;
+`cutoff`, `retention_days`, `deleted`, `stopped_early`) for each run that deleted rows.
 
 **Event identity and export.** Every row carries `event_id` (a UUIDv7, set by `_bounded` / `record_event`
 before the row is buffered, so a retried flush keeps it; the column default `specivo_uuid7(clock_timestamp())`

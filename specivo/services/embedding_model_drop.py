@@ -48,6 +48,7 @@ from specivo.models.maintenance_job import JOB_DONE, JOB_RUNNING
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
 from specivo.search import vectors
+from specivo.services import embedding_model_runs
 from specivo.services import maintenance_jobs as jobs
 from specivo.services.audit_principal import principal_details
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -185,11 +186,10 @@ async def drop_status(session: AsyncSession, model_id: int) -> dict[str, Any]:
     ``stale``: the job says running but its task is gone (another request starts it anew).
     """
     from specivo.core.locks import FINISHED_TASK_STATES
-    from specivo.services.embedding_model_lifecycle import task_state
 
     job = await status(session, model_id)
     task_id = job["task_id"] if job else None
-    state = task_state(task_id) if task_id else "IDLE"
+    state = embedding_model_runs.task_state(task_id) if task_id else "IDLE"
     stale = is_stale(job, state)
     exists = await session.scalar(select(EmbeddingModel.id).where(EmbeddingModel.id == model_id)) is not None
     running = job is not None and job["state"] == JOB_RUNNING and state not in FINISHED_TASK_STATES and not stale
@@ -214,14 +214,13 @@ async def request_drop(
     failed one, or a running one whose task was lost, it starts it again. 503
     ``queue_unavailable`` when the task cannot be queued (the job is marked failed).
     """
-    from specivo.services.embedding_model_lifecycle import backfill_status, get_model
     from specivo.tasks.vector_storage import drop_embedding_model
 
     # Queued behind an activation or a rebuild of the same row (they lock it too), then judged on what they committed.
-    model = await get_model(session, model.id, for_update=True)
+    model = await embedding_model_runs.get_model(session, model.id, for_update=True)
     await session.refresh(model)
     refuse_active(model)
-    if (await backfill_status(session, model.id))["running"]:
+    if (await embedding_model_runs.backfill_status(session, model.id))["running"]:
         raise AppError(
             code="embedding_backfill_running",
             message=f"A backfill of embedding model {model.name} is running; drop it once that is done.",

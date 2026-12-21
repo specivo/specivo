@@ -44,6 +44,8 @@ from specivo.services.meeting_media_store import retention_days
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import Principal, ProjectService
 from specivo.services.provenance import agent_confirm_allowed
+from specivo.services.search_impressions import project_allows as search_impressions_allowed
+from specivo.services.search_impressions import project_setting as search_impressions_setting
 from specivo.services.security_audit_service import AuditEvent, MemberAction, SecurityAuditService
 from specivo.services.similar_issues import project_setting_enabled
 
@@ -140,6 +142,8 @@ def _detail_settings(project) -> dict[str, Any]:
     return {
         "branch_name": _branch_name(project),
         "similar_issues": project_setting_enabled(settings),
+        "search_impressions": search_impressions_setting(settings),
+        "search_impressions_effective": search_impressions_allowed(project.is_public, settings),
         "knowledge_health": KnowledgeHealthConfig.from_project_settings(settings),
         "graph_metadata_keys": list(graph_metadata_keys(settings)),
         "similar_links_threshold": similarity_threshold(settings),

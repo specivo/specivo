@@ -262,6 +262,23 @@ issues and wiki pages can also appear in search engines, but only when an admini
 are never indexed. See [Search engines](../install/configuration.md#search-engines) for what is
 listed in `robots.txt` and `/sitemap.xml`, and how to keep one public project out.
 
+### Search impressions
+
+When the instance stores search impressions (`SEARCH_IMPRESSIONS_ENABLED`, see
+[Configuration](../install/configuration.md)), each search by a signed-in person or agent keeps the
+ids, ranks and scores of the results it returned, and which of them the searcher opened. An
+administrator replays them offline to compare embedding models or ranking settings
+(`make eval-search`). No titles, snippets or query text are kept with them, and they are deleted
+after `SEARCH_IMPRESSION_RETENTION_DAYS`.
+
+A project decides whether its items are stored, with its `search_impressions` setting (REST API,
+`PATCH /api/v1/projects/{key}/`): `true` stores them, `false` never does, and `null` follows the
+project's visibility: a public project stores them, a private one does not. The project detail
+returns the setting and `search_impressions_effective`, whether its items are stored now. A search
+over several projects keeps only the results of the projects that allow it. Only a person signed in
+can make a project start storing impressions (through an API key that is refused), and each change
+is audited as `project_search_impressions_changed`.
+
 ## Project status
 
 A project is in one of three states:

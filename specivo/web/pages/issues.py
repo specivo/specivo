@@ -15,7 +15,7 @@ from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
 from specivo.models.version import Version
-from specivo.services import decision_detail, issue_read_rule
+from specivo.services import decision_detail, issue_read_rule, search_impressions
 from specivo.services.activity_lookups import activity_lookup_maps, metadata_value_names
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
@@ -673,6 +673,14 @@ async def issue_detail(
     project, issue = resolved
     if redirect := _retired_ref_redirect(request, issue_ref, issue):
         return redirect
+    await search_impressions.record_open(
+        db,
+        user,
+        request.query_params.get("sid"),
+        request.query_params.get("sr"),
+        refs=(f"issue:{issue.id}",),
+        kinds=("comment", "journal"),
+    )
     # Opening the issue marks the reader's unread notifications about it
     # read; the store queues ``notification.changed`` for their other tabs.
     # The header's badge, counted before this, drops them too. With nothing

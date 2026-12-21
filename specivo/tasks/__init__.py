@@ -121,6 +121,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.purge_credential_audit_logs",
                 "schedule": crontab(minute=25, hour=2),
             },
+            # Search impressions past SEARCH_IMPRESSION_RETENTION_DAYS (the audit rows with the queries stay).
+            "purge-search-impressions": {
+                "task": "specivo.tasks.cleanup.purge_search_impressions",
+                "schedule": crontab(minute=27, hour=2),
+            },
             # Meeting recordings past their project's meeting_media_retention_days (transcripts stay).
             "expire-meeting-media": {
                 "task": "specivo.tasks.meetings.expire_meeting_media",
