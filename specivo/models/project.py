@@ -1,4 +1,4 @@
-"""Project, EnabledModule, ProjectKeyAlias models for the Specivo tracker."""
+"""Project, EnabledModule, ProjectKeyAlias, ProjectKeyRefreshRequest models for the Specivo tracker."""
 
 from datetime import datetime
 
@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -150,6 +151,14 @@ class Project(Base, TimestampMixin):
     # existing rows NULL.
     links_rebuilt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=utcnow)
 
+    # Pending text-link refresh after a key change (set by the backfill task
+    # from ``project_key_refresh_requests``) and the failed rebuilds since.
+    # Internal to the backfill worker.
+    links_key_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    links_key_refresh_attempts: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, default=0, server_default=text("0")
+    )
+
     def __repr__(self) -> str:
         return f"<Project id={self.id} key={self.key!r} identifier={self.identifier!r}>"
 
@@ -210,3 +219,22 @@ class ProjectKeyAlias(Base):
 
     def __repr__(self) -> str:
         return f"<ProjectKeyAlias old_key={self.old_key!r} project_id={self.project_id}>"
+
+
+class ProjectKeyRefreshRequest(Base):
+    """A project key that appeared, changed or went away, waiting for the link graph backfill.
+
+    Written in the transaction of the key change; the backfill task looks for
+    saved text that mentions the key, marks those projects for a rebuild and
+    deletes the row. No foreign key: the project may be gone.
+    """
+
+    __tablename__ = "project_key_refresh_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(128), nullable=False)
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    def __repr__(self) -> str:
+        return f"<ProjectKeyRefreshRequest key={self.key!r} project_id={self.project_id}>"

@@ -41,6 +41,7 @@ import time
 import uuid
 from bisect import bisect_right
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Select, and_, exists, false, func, or_, select, true, update
@@ -60,6 +61,12 @@ from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services import maintenance_jobs as jobs
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.entity_link_key_refresh import (
+    KEY_REFRESH_MAX_ATTEMPTS,
+    KeyRefresh,
+    apply_key_refresh_requests,
+    claim_key_refresh,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -183,11 +190,16 @@ async def run_full_rebuild(
 
     started = time.monotonic()
     async with factory() as session:
+        key_refresh = None if project_id is None else await claim_key_refresh(session, project_id)
+        refreshing = key_refresh is not None and not key_refresh.abandoned
+        params: dict[str, Any] = {"force": force}
+        if key_refresh is not None and refreshing:
+            params["key_refresh"] = key_refresh.requested_at.isoformat()
         run = await jobs.start(
             session,
             jobs.JOB_LINK_REBUILD,
             jobs.project_scope(project_id),
-            params={"force": force},
+            params=params,
             restart=restart,
             task_id=task_id,
             total=lambda: _expected_sources(session, project_id),
@@ -199,7 +211,7 @@ async def run_full_rebuild(
     # autonomous: a rule it runs acts for nobody (text links name their author).
     try:
         with acting_principal.autonomous():
-            await _rebuild_in_batches(factory, run, project_id, progress, force=force)
+            await _rebuild_in_batches(factory, run, project_id, progress, force=force or refreshing)
     except jobs.STOPPED as exc:
         await jobs.record_failure(factory, run, exc)
         raise
@@ -224,11 +236,14 @@ async def run_full_rebuild(
             "edges": stats["total"],
             "unresolved": stats["unresolved"],
         }
+        # Every source was read (failures are in the summary), so the project
+        # counts as indexed and the backfill task leaves it alone, unless a
+        # key refresh failed and has retries left.
+        if _settle_key_refresh(project_id, key_refresh, summary):
+            stamp = key_refresh.requested_at if key_refresh is not None and refreshing else None
+            await mark_rebuilt(session, project_id, stamp)
         logger.info("Link graph rebuild of project %s: %s", project_id, summary)
         await store_last_result(session, project_id, summary)
-        # Every source was read (failures are in the summary), so the project
-        # counts as indexed and the backfill task leaves it alone.
-        await mark_rebuilt(session, project_id)
         await jobs.finish(session, run)
         await session.commit()
     return summary
@@ -352,24 +367,42 @@ def _add_counts(stats: dict[str, Any], **counts: int) -> dict[str, Any]:
     return merged
 
 
-async def mark_rebuilt(session: AsyncSession, project_id: int | None) -> None:
-    """Stamp ``links_rebuilt_at`` on the project, or on every project for an instance-wide run."""
-    stmt = update(Project).values(links_rebuilt_at=func.now())
+def _settle_key_refresh(project_id: int | None, key_refresh: KeyRefresh | None, summary: dict[str, Any]) -> bool:
+    """Whether the run may stamp the project; a key refresh that ends with a failure is noted in *summary*."""
+    failed = bool(summary["failed"])
+    if key_refresh is None or not key_refresh.gives_up(failed):
+        return key_refresh is None or not failed
+    summary["key_refresh_abandoned_after"] = KEY_REFRESH_MAX_ATTEMPTS
+    logger.warning(
+        "Link graph key refresh of project %s gave up after %d failed rebuilds", project_id, KEY_REFRESH_MAX_ATTEMPTS
+    )
+    return True
+
+
+async def mark_rebuilt(session: AsyncSession, project_id: int | None, key_refresh: datetime | None = None) -> None:
+    """Stamp the scope, leaving any refresh this run did not process pending."""
+    stmt = (
+        update(Project)
+        .where(Project.links_key_refresh_at.is_not_distinct_from(key_refresh))
+        .values(links_rebuilt_at=func.now(), links_key_refresh_at=None, links_key_refresh_attempts=0)
+    )
     if project_id is not None:
         stmt = stmt.where(Project.id == project_id)
     await session.execute(stmt.execution_options(synchronize_session=False))
 
 
+_UNINDEXED = or_(Project.links_rebuilt_at.is_(None), Project.links_key_refresh_at.is_not(None))
+
+
 async def is_rebuilt(session: AsyncSession, project_id: int) -> bool:
-    """Whether the project's link graph was fully rebuilt (or the project was created indexed)."""
-    stamp = await session.scalar(select(Project.links_rebuilt_at).where(Project.id == project_id))
-    return stamp is not None
+    """Whether there is no full rebuild waiting for the project."""
+    return bool(await session.scalar(select(~_UNINDEXED).where(Project.id == project_id)))
 
 
 async def unindexed_project_ids(session: AsyncSession, limit: int = LINK_BACKFILL_BATCH) -> list[int]:
-    """Projects never fully indexed (``links_rebuilt_at IS NULL``), oldest first."""
-    stmt = select(Project.id).where(Project.links_rebuilt_at.is_(None)).order_by(Project.id).limit(limit)
-    return list((await session.execute(stmt)).scalars())
+    """Projects waiting for a full rebuild, oldest first."""
+    stmt = select(Project.id).where(_UNINDEXED).order_by(Project.id).limit(limit)
+    return list(await session.scalars(stmt))
 
 
 def _task_state(task_id: str) -> str:
@@ -382,7 +415,11 @@ def _task_state(task_id: str) -> str:
 
 
 async def queue_backfill_rebuilds(session: AsyncSession) -> list[int]:
-    """Queue a full rebuild of every project never fully indexed; return the ids queued.
+    """Queue a full rebuild of every project waiting for one; return the ids queued.
+
+    Pending project key changes are looked up first
+    (``entity_link_key_refresh.apply_key_refresh_requests``), so the projects
+    whose text mentions a changed key are queued in the same tick.
 
     A project is skipped while its backfill marker (``backfill_marker_key``,
     ``SET NX`` with ``LINK_BACKFILL_MARKER_TTL``) is set, i.e. a backfill
@@ -396,6 +433,11 @@ async def queue_backfill_rebuilds(session: AsyncSession) -> list[int]:
     from specivo.core.redis import get_redis
     from specivo.tasks.entity_links import rebuild_link_graph_task
 
+    try:
+        await apply_key_refresh_requests(session)
+    except Exception:  # a failed scan must not stop the other projects' backfill
+        await session.rollback()
+        logger.exception("Could not look up the pending project key changes; retrying next tick")
     redis = await get_redis()
     queued: list[int] = []
     for project_id in await unindexed_project_ids(session):
