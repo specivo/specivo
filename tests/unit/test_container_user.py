@@ -32,22 +32,29 @@ def _services(*files: str) -> dict:
     return services
 
 
-def _final_stage() -> str:
+def _stage(name: str) -> str:
+    """The Dockerfile text of the build stage named ``name``, up to the next FROM."""
     text = (ROOT / "Dockerfile").read_text()
-    return text[text.rindex("\nFROM ") :]
+    match = re.search(rf"^FROM \S+ AS {name}\n(.*?)(?=^FROM |\Z)", text, re.MULTILINE | re.DOTALL)
+    assert match, f"no {name} stage"
+    return match.group(1)
 
 
 def test_image_ends_as_a_fixed_non_root_user():
-    stage = _final_stage()
-    users = re.findall(r"^USER\s+(\S+)", stage, re.MULTILINE)
+    runtime = _stage("runtime")
+    users = re.findall(r"^USER\s+(\S+)", runtime, re.MULTILINE)
     assert users, "the runtime stage has no USER"
     assert users[-1] == "$SPECIVO_UID:$SPECIVO_GID"
-    assert "ARG SPECIVO_UID=10001" in stage
-    assert "ARG SPECIVO_GID=10001" in stage
+    assert "ARG SPECIVO_UID=10001" in runtime
+    assert "ARG SPECIVO_GID=10001" in runtime
+    # Both published images build on runtime; one that switches to root must switch back.
+    for name in ("app", "media"):
+        users = re.findall(r"^USER\s+(\S+)", _stage(name), re.MULTILINE)
+        assert not users or users[-1] == "$SPECIVO_UID:$SPECIVO_GID", name
 
 
 def test_image_has_a_healthcheck():
-    assert re.search(r"^HEALTHCHECK\b.*\n\s+CMD \[\"specivo-healthcheck\"\]", _final_stage(), re.MULTILINE)
+    assert re.search(r"^HEALTHCHECK\b.*\n\s+CMD \[\"specivo-healthcheck\"\]", _stage("runtime"), re.MULTILINE)
 
 
 def test_init_data_runs_as_root_and_only_fixes_permissions():
