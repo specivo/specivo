@@ -25001,7 +25001,7 @@ msgstr "Filtre de métadonnées appliqué"
 #: specivo/templates/themes/default/pages/search.html:178
 #, python-format
 msgid "%(label)s results for &ldquo;%(query)s&rdquo;"
-msgstr "%(label)s résultats pour &laquo;&nbsp;%(query)s&nbsp;&raquo;"
+msgstr "%(label)s résultats pour &ldquo;%(query)s&rdquo;"
 
 #: specivo/templates/themes/default/pages/search.html:180
 #, python-format

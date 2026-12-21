@@ -24138,7 +24138,7 @@ msgstr "ตัวกรองเมตาดาต้าที่ใช้อย
 #: specivo/templates/themes/default/pages/search.html:178
 #, python-format
 msgid "%(label)s results for &ldquo;%(query)s&rdquo;"
-msgstr "%(label)s ผลลัพธ์สำหรับ &ldquo;%(query)s&rdquo;"
+msgstr "ผลลัพธ์ %(label)s รายการสำหรับ &ldquo;%(query)s&rdquo;"
 
 #: specivo/templates/themes/default/pages/search.html:180
 #, python-format

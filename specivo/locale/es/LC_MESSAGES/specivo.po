@@ -463,8 +463,8 @@ msgstr[1] "{count} actualizaciones de reunión de {actors}"
 #, python-brace-format
 msgid "Your recurring series was taken over {count} time by {actors}"
 msgid_plural "Your recurring series was taken over {count} times by {actors}"
-msgstr[0] "Tu serie recurrente fue retomada {count} vez por {actors}"
-msgstr[1] "Tu serie recurrente fue retomada {count} veces por {actors}"
+msgstr[0] "{actors} se hizo cargo de tu serie recurrente {count} vez"
+msgstr[1] "{actors} se hizo cargo de tu serie recurrente {count} veces"
 
 #: specivo/core/notification_templates.py:148
 #: specivo/services/meeting_participants.py:369

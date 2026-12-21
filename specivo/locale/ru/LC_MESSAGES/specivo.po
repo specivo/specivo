@@ -1811,7 +1811,7 @@ msgstr ""
 
 #: specivo/services/decision_forms.py:381
 msgid "You may not supersede this decision with that one."
-msgstr "Вы не можете заменить это решение тем."
+msgstr "Вы не можете заменить это решение тем решением."
 
 #: specivo/services/decision_forms.py:383
 msgid "You may not link decisions to this item."
@@ -8013,7 +8013,7 @@ msgstr "Имя клиента, как его сообщил агент"
 
 #: specivo/templates/themes/default/pages/admin/audit_log.html:129
 msgid "works for"
-msgstr "работает на"
+msgstr "от имени"
 
 #: specivo/templates/themes/default/pages/admin/audit_log.html:137
 msgid "user"
@@ -16690,8 +16690,8 @@ msgid ""
 "The number of an earlier decision this one replaces. That decision "
 "becomes superseded."
 msgstr ""
-"Номер более раннего решения, которое заменяет это. То решение становится "
-"заменённым."
+"Номер более раннего решения, которое это решение заменяет. То решение "
+"становится заменённым."
 
 #: specivo/templates/themes/default/pages/decisions/form.html:131
 msgid ""
@@ -22760,7 +22760,7 @@ msgstr ""
 
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:308
 msgid "Taking over..."
-msgstr "Передача..."
+msgstr "Принятие серии..."
 
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:5
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:48
@@ -24886,7 +24886,7 @@ msgstr "Применённый фильтр по метаданным"
 #: specivo/templates/themes/default/pages/search.html:178
 #, python-format
 msgid "%(label)s results for &ldquo;%(query)s&rdquo;"
-msgstr "%(label)s результатов по запросу &laquo;%(query)s&raquo;"
+msgstr "%(label)s результатов по запросу &ldquo;%(query)s&rdquo;"
 
 #: specivo/templates/themes/default/pages/search.html:180
 #, python-format
