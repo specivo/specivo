@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from specivo.services.link_suggestion_service import plain_preview
+from specivo.services.link_suggestion_previews import plain_preview
 
 pytestmark = pytest.mark.unit
 

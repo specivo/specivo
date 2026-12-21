@@ -30,6 +30,7 @@
           <a class="sp-backlinks-ref" href="{{ row.url | prefixed }}">{{ row.shown_ref }}</a>
           <span class="sp-backlinks-title">{{ row.title }}</span>
           {% if row.status %}<span class="badge-status sp-backlinks-status">{{ row.status }}</span>{% endif %}
+          <span class="sp-suggestions-kind">{% if row.method == "keyword" %}{% trans %}Similar wording{% endtrans %}{% else %}{% trans %}Similar meaning{% endtrans %}{% endif %}</span>
           <span class="sp-suggestions-score" title="{{ _('Similarity of the content, from 0 to 1') }}">{{ row.score }}</span>
         </div>
         {% if row.preview %}<p class="sp-suggestions-preview">{{ row.preview }}</p>{% endif %}

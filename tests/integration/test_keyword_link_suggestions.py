@@ -1,0 +1,138 @@
+"""Model-free suggestions from indexed content and the shared graph visibility path."""
+
+import pytest
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.link_suggestion import EntityKeywordProfile, EntitySuggestion
+from specivo.models.project import EnabledModule
+from specivo.models.relation import IssueRelation
+from specivo.models.search import EmbeddingModel, SearchSource
+from specivo.services.entity_link_service import EntityLinkService
+from specivo.services.keyword_similarity import score, weighted_jaccard
+from specivo.services.link_suggestion_decisions import decide
+from specivo.services.link_suggestion_service import compute_for_items, compute_for_project
+from tests.integration.link_graph_helpers import World, build_world, comment, issue, page
+from tests.integration.link_suggestion_helpers import _no_queued_tasks, key
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+assert _no_queued_tasks
+
+FILLER_TITLES = (
+    "Garden gate",
+    "Train schedule",
+    "Mirror frame",
+    "Snow boots",
+    "Camera cord",
+    "Movie tickets",
+    "Warehouse forklift",
+    "Childcare survey",
+    "Maple syrup",
+    "Furniture polish",
+    "Chalk pencils",
+    "Plaster tile",
+)
+TITLE = "Invoice export CSV"
+BODY = "Download invoice records as comma separated values"
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession) -> World:
+    return await build_world(db_session, "KLS")
+
+
+async def test_profile_scores():
+    assert weighted_jaccard({"invoice": 2, "export": 1}, {"invoice": 1, "csv": 1}) == pytest.approx(0.25)
+    assert score({"invoice": 1}, {"invoice": 1}, 0.4) == pytest.approx(0.82)
+    assert weighted_jaccard({}, {}) == 0
+
+
+@pytest.mark.parametrize("non_default_state", [None, "building", "retired"])
+async def test_keyword_matches_indexed_sources_without_a_model(db_session, world, monkeypatch, non_default_state):
+    from specivo.services.embedding_service import EmbeddingService
+
+    await db_session.execute(delete(EmbeddingModel))
+    if non_default_state:
+        db_session.add(
+            EmbeddingModel(
+                name="unused",
+                provider="mock",
+                model_name="unused",
+                dimensions=32,
+                is_default=False,
+                state=non_default_state,
+            )
+        )
+    root = await issue(db_session, world, world.home, TITLE, BODY)
+    twin = await issue(db_session, world, world.home, TITLE, BODY)
+    await compute_for_project(db_session, world.home.id)
+    assert list(await db_session.scalars(select(EntitySuggestion))) == []
+    for title in FILLER_TITLES:
+        await issue(db_session, world, world.home, title)
+    distant = await issue(db_session, world, world.home, "Refrigerator maintenance")
+    await comment(db_session, world, distant, f"{TITLE} {BODY}", private=True)
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Keyword suggestions called the embedder")
+
+    monkeypatch.setattr(EmbeddingService, "embed_pending", unexpected)
+    for _ in range(2):
+        assert await compute_for_project(db_session, world.home.id) == 1
+        rows = list(await db_session.scalars(select(EntitySuggestion)))
+        assert [(r.source, r.target, r.method, r.model_id, r.score) for r in rows] == [
+            (key(root), key(twin), "keyword", None, 1.0)
+        ]
+    await decide(db_session, world.admin, "dismiss", key(root), key(twin))
+    assert await compute_for_project(db_session, world.home.id) == 0
+    assert (await db_session.scalars(select(EntitySuggestion.status))).all() == ["dismissed"]
+
+
+async def test_keyword_acceptance_and_live_setting(db_session, world):
+    world.home.settings = {"similar_links_method": "keyword"}
+    root = await issue(db_session, world, world.home, TITLE, BODY)
+    twin = await issue(db_session, world, world.home, TITLE, BODY)
+    for title in FILLER_TITLES:
+        await issue(db_session, world, world.home, title)
+    api = EntityLinkService()
+    await compute_for_project(db_session, world.home.id)
+    edges = (await api.get_links(db_session, world.reader, key(root), kinds=["similar"])).as_dict()["edges"]
+    assert [(e["target"], e["method"], e["label"]) for e in edges] == [(twin.display_key, "keyword", "1.000")]
+
+    world.home.settings = {"similar_links_method": "off"}
+    await db_session.flush()
+    assert not (await api.get_links(db_session, world.reader, key(root), kinds=["similar"])).edges
+    assert await compute_for_project(db_session, world.home.id) == 0
+    world.home.settings = {"similar_links_method": "keyword"}
+    await db_session.flush()
+    assert await compute_for_items(db_session, [key(root)], keyword_only=True) == 1
+    await decide(db_session, world.admin, "accept", key(root), key(twin))
+    relation = (await db_session.scalars(select(IssueRelation))).one()
+    assert relation.origin == "similarity"
+    assert relation.origin_detail == "keyword"
+    assert await compute_for_project(db_session, world.home.id) == 0
+
+
+async def test_profiles_respect_language_and_enabled_modules(db_session, world):
+    world.home.settings = {"similar_links_method": "keyword"}
+    world.hidden.settings = {"similar_links_method": "keyword"}
+    world.hidden.fts_language = "simple"
+    english = await issue(db_session, world, world.home, "Exports")
+    simple = await issue(db_session, world, world.hidden, "Exports")
+    disabled = await page(db_session, world, world.home, "Exports")
+    await db_session.execute(
+        delete(EnabledModule).where(EnabledModule.project_id == world.home.id, EnabledModule.name == "wiki")
+    )
+    await compute_for_project(db_session, world.home.id)
+    await compute_for_project(db_session, world.hidden.id)
+    rows = (
+        await db_session.execute(
+            select(SearchSource.source_type, SearchSource.entity_id, EntityKeywordProfile.lexemes).join(
+                EntityKeywordProfile, EntityKeywordProfile.search_source_id == SearchSource.id
+            )
+        )
+    ).all()
+    assert {(kind, ident): words for kind, ident, words in rows} == {
+        key(english): ["export"],
+        key(simple): ["exports"],
+    }
+    assert key(disabled) not in {(kind, ident) for kind, ident, _ in rows}

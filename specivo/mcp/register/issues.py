@@ -184,7 +184,7 @@ async def specivo_show_issue(
     cut at 60 characters. These lines are the issue's neighbours in the link
     graph; specivo_get_links is the link graph tool for more, a second hop or
     filters. ``Possibly related (suggested, not linked):`` lists up to three
-    suggested links without scores, and is left out with metadata_only=true.
+    suggested links with a keyword or semantic label, and is left out with metadata_only=true.
     ``Created:`` and ``Updated:`` are to the minute in your time zone (named).
     A ``Development:`` line then sums up reviews, CI, deployments and releases
     when there are any; use specivo_issue_development for the details.

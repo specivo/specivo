@@ -39,7 +39,7 @@ def _no_queued_tasks(monkeypatch: pytest.MonkeyPatch) -> list:
     monkeypatch.setattr("specivo.services.search_index_service.dispatch_embedding", lambda sources: False)
     monkeypatch.setattr(
         "specivo.services.link_suggestion_service.dispatch_compute",
-        lambda **kwargs: queued.append(kwargs) or True,
+        lambda **kwargs: (not kwargs.get("keyword_only") and queued.append(kwargs)) or True,
     )
     return queued
 

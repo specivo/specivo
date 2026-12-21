@@ -39,6 +39,7 @@ from specivo.services.currency_service import reporting_currency_for
 from specivo.services.entity_link_nodes import graph_metadata_keys
 from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_self_grant import refuse_key_granting_self
+from specivo.services.link_suggestion_policy import keyword_threshold, suggestion_mode
 from specivo.services.link_suggestion_service import similarity_threshold
 from specivo.services.meeting_media_store import retention_days
 from specivo.services.permission_service import Permission, check_permission
@@ -148,6 +149,8 @@ def _detail_settings(project) -> dict[str, Any]:
         "knowledge_health": KnowledgeHealthConfig.from_project_settings(settings),
         "graph_metadata_keys": list(graph_metadata_keys(settings)),
         "similar_links_threshold": similarity_threshold(settings),
+        "similar_links_method": suggestion_mode(settings),
+        "similar_links_keyword_threshold": keyword_threshold(settings),
         "concept_extraction": extraction_enabled(settings),
         "concept_confidence_threshold": confidence_threshold(settings),
         "concept_extraction_run_limit": run_limit(settings),

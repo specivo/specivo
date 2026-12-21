@@ -29,17 +29,20 @@ from specivo.models.link_suggestion import (
     ITEM_ISSUE,
     ITEM_TYPES,
     ITEM_WIKI_PAGE,
+    METHOD_KEYWORD,
     STATUS_ACCEPTED,
     STATUS_DISMISSED,
     STATUS_SUGGESTED,
     EntitySuggestion,
     pair_key,
 )
+from specivo.models.project import Project
 from specivo.models.provenance import ORIGIN_SIMILARITY
 from specivo.models.search import EmbeddingModel
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.audit_link_project import shared_project
+from specivo.services.link_suggestion_policy import readable_method
 from specivo.services.link_suggestion_service import (
     OP_ACCEPT,
     OP_DISMISS,
@@ -147,7 +150,7 @@ async def decide(
     a pair already linked answers 422 ``link_exists``, and open suggestions of
     the pair from other embedding models are marked accepted too.
     """
-    from specivo.core.exceptions import NotFoundError, ValidationError
+    from specivo.core.exceptions import ValidationError
     from specivo.services.entity_link_service import lock_link_projects
 
     if op not in OPS:
@@ -166,33 +169,7 @@ async def decide(
     # The link lock before the suggestion row, in the order a direct add takes them, so the two never deadlock.
     await lock_link_projects(session, [source_project_id, target_project_id])
 
-    model_id = await default_model_id(session)
-    first, second = pair_key(source, target)
-    row = None
-    if model_id is not None:
-        row = (
-            await session.execute(
-                select(EntitySuggestion)
-                .where(
-                    EntitySuggestion.model_id == model_id,
-                    EntitySuggestion.source_issue_id == (first[1] if first[0] == ITEM_ISSUE else None),
-                    EntitySuggestion.source_wiki_page_id == (first[1] if first[0] == ITEM_WIKI_PAGE else None),
-                    EntitySuggestion.target_issue_id == (second[1] if second[0] == ITEM_ISSUE else None),
-                    EntitySuggestion.target_wiki_page_id == (second[1] if second[0] == ITEM_WIKI_PAGE else None),
-                )
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-    if row is None or row.status != STATUS_SUGGESTED:
-        if row is not None:
-            if row.status == STATUS_ACCEPTED:
-                message = _("The suggested link between %(source)s and %(target)s was already accepted")
-            else:
-                message = _("The suggested link between %(source)s and %(target)s was already dismissed")
-            raise ValidationError(message % {"source": source_ref, "target": target_ref})
-        raise NotFoundError(
-            _("No suggested link between %(source)s and %(target)s") % {"source": source_ref, "target": target_ref}
-        )
+    row = await _pending_pair(session, source, target, source_ref, target_ref)
 
     decision = Decision(
         op=op,
@@ -218,6 +195,37 @@ async def decide(
     return decision
 
 
+async def _pending_pair(
+    session: AsyncSession, source: Item, target: Item, source_ref: str, target_ref: str
+) -> EntitySuggestion:
+    from specivo.core.exceptions import NotFoundError, ValidationError
+
+    model_id = await default_model_id(session)
+    first, second = pair_key(source, target)
+    row = await session.scalar(
+        select(EntitySuggestion)
+        .join(Project, Project.id == EntitySuggestion.project_id)
+        .where(
+            readable_method(model_id),
+            EntitySuggestion.source_issue_id == (first[1] if first[0] == ITEM_ISSUE else None),
+            EntitySuggestion.source_wiki_page_id == (first[1] if first[0] == ITEM_WIKI_PAGE else None),
+            EntitySuggestion.target_issue_id == (second[1] if second[0] == ITEM_ISSUE else None),
+            EntitySuggestion.target_wiki_page_id == (second[1] if second[0] == ITEM_WIKI_PAGE else None),
+        )
+        .order_by((EntitySuggestion.status == STATUS_SUGGESTED).desc(), EntitySuggestion.model_id.nulls_last())
+        .limit(1)
+        .with_for_update(of=EntitySuggestion)
+    )
+    refs = {"source": source_ref, "target": target_ref}
+    if row is None:
+        raise NotFoundError(_("No suggested link between %(source)s and %(target)s") % refs)
+    if row.status == STATUS_ACCEPTED:
+        raise ValidationError(_("The suggested link between %(source)s and %(target)s was already accepted") % refs)
+    if row.status == STATUS_DISMISSED:
+        raise ValidationError(_("The suggested link between %(source)s and %(target)s was already dismissed") % refs)
+    return row
+
+
 async def _accept(
     session: AsyncSession,
     user: User,
@@ -231,8 +239,10 @@ async def _accept(
 
     source, target = pair
     link_type = str(decision.link_type)
-    model_name = await session.scalar(select(EmbeddingModel.model_name).where(EmbeddingModel.id == row.model_id))
-    provenance = Stamp(origin=ORIGIN_SIMILARITY, origin_detail=(model_name or "")[:64] or None)
+    detail = row.method
+    if detail != METHOD_KEYWORD:
+        detail = await session.scalar(select(EmbeddingModel.model_name).where(EmbeddingModel.id == row.model_id)) or ""
+    provenance = Stamp(origin=ORIGIN_SIMILARITY, origin_detail=detail[:64] or None)
     if source[0] == ITEM_ISSUE and target[0] == ITEM_ISSUE:
         from specivo.services.relation_service import RelationService
 

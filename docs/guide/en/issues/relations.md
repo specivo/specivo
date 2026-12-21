@@ -109,7 +109,12 @@ To see the links of an issue as a picture, open its **Graph** tab. See
 
 Under **Mentioned in**, the tab lists issues and wiki pages of the project whose content is close to
 this issue but that nothing links yet, issues and wiki pages in separate groups (at most ten of
-each), each with the start of its text and a score from 0 to 1. They are suggestions from
-semantic search, not links. If you may link the items, **Accept** turns one into a relation (with
+each), each with the start of its text and a score from 0 to 1. The list includes matches by wording or meaning. If you may link the items, **Accept** turns one into a relation (with
 another issue) or a typed link such as **Documents** (with a wiki page), and **Dismiss** hides it for
 good. See [Possibly related: suggested links](../wiki/history-linking.md#possibly-related-suggested-links).
+
+### How suggestions are matched
+
+**Similar wording** uses shared keywords and titles. **Similar meaning** uses embeddings. Both appear only when
+you can read both items. MCP issue and wiki summaries show the matching method. The link graph includes the
+method and score in its detailed response.

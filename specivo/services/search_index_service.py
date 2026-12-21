@@ -84,6 +84,7 @@ SourceKey = tuple[str, int]
 DEFER_KEY = "search_index_deferred"
 #: ``session.info`` key: sources whose chunks were written and await embedding.
 _PENDING_KEY = "search_index_pending"
+_KEYWORD_PENDING_KEY = "search_keyword_links_pending"
 #: ``session.info`` key: cached answer to "is there a model to embed with?".
 _EMBEDDABLE_KEY = "search_index_embeddable"
 
@@ -580,6 +581,8 @@ def _sync_in_session(
 
     for source_type, entity_id in sorted(keys):
         changed = _guarded(conn, source_type, entity_id, lambda t=source_type, e=entity_id: sync_source(conn, t, e))
+        if changed and source_type in (_ISSUE, _WIKI_PAGE):
+            session.info.setdefault(_KEYWORD_PENDING_KEY, set()).add((source_type, entity_id))
         if changed and _embeddable(session, conn):
             pending.add((source_type, entity_id))
 
@@ -711,6 +714,11 @@ def _after_commit(session: Session) -> None:
     pending: set[SourceKey] | None = session.info.pop(_PENDING_KEY, None)
     if pending:
         dispatch_embedding(pending)
+    keyword_pending = session.info.pop(_KEYWORD_PENDING_KEY, None)
+    if keyword_pending:
+        from specivo.services.link_suggestion_service import dispatch_compute
+
+        dispatch_compute(items=keyword_pending, keyword_only=True)
 
 
 @event.listens_for(Session, "after_soft_rollback")
@@ -719,6 +727,7 @@ def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
     # sources are re-read by the task, which skips anything no longer there.
     if previous_transaction.parent is None:
         session.info.pop(_PENDING_KEY, None)
+        session.info.pop(_KEYWORD_PENDING_KEY, None)
         session.info.pop(_EMBEDDABLE_KEY, None)
 
 

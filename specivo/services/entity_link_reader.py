@@ -336,6 +336,7 @@ def _describe_edge(
         via_url=via_url,
         broken=raw.target is None,
         suggested=raw.suggested or raw.kind == KIND_SIMILAR,
+        method=raw.method,
         passage=raw.passage,
         anchor=raw.anchor,
         excerpt=raw.excerpt,
