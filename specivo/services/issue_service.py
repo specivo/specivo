@@ -492,6 +492,11 @@ class IssueService:
         (``specivo.services.api_key_scope``) and to the projects whose issue
         tracking module is on, and an agent to what its person sees too
         (``issue_read_rule``; *bind* False leaves the person out). Never None.
+
+        Callers rewrite the predicate for an alias of ``issues``
+        (``ClauseAdapter``, e.g. ``entity_link_time.visible_parent_change``):
+        keep it free of subqueries that select from ``issues``, which the
+        rewrite would point at the alias too.
         """
 
         async def by_roles(reader: User) -> ColumnElement[bool] | None:

@@ -422,6 +422,49 @@ async def test_project_graph_ranks_hierarchy_by_the_visible_parent_change(db_ses
     assert [edge.at for edge in graph.edges] == [nov(20)]
 
 
+@pytest.mark.parametrize("former_visible", [True, False])
+async def test_a_move_away_from_a_former_parent_dates_the_hierarchy_only_when_it_is_visible(
+    db_session, world, former_visible
+):
+    """The previous parent is its own row, never the child the date is read for."""
+    former = await (
+        _item(db_session, world, "Former parent")
+        if former_visible
+        else issue(db_session, world, world.hidden, "Former parent")
+    )
+    parent = await _item(db_session, world, "Current parent")
+    child = await _item(db_session, world, "Moved child")
+    child.parent_id = parent.id
+    journal = Journal(
+        issue_id=child.id, project_id=world.home.id, user_id=world.admin.id, sequence=1, created_at=nov(20)
+    )
+    db_session.add(journal)
+    await db_session.flush()
+    db_session.add(
+        JournalDetail(
+            journal_id=journal.id,
+            property="attr",
+            prop_key="parent_id",
+            old_value=str(former.id),
+            new_value=str(parent.id),
+        )
+    )
+    await db_session.commit()
+
+    graph = await links.get_project_graph(
+        db_session,
+        world.reader,
+        world.home.id,
+        kinds={"parent", "child"},
+        limit=5,
+        window=parse_window(since="2026-11-15"),
+    )
+    # A visible move dates the edge on the 20th; one away from a hidden parent
+    # falls back to the child's creation, before the window.
+    expected = {parent.display_key, child.display_key} if former_visible else set()
+    assert {node.ref for node in graph.nodes} & {parent.display_key, child.display_key} == expected
+
+
 async def test_compact_text_carries_the_times_and_the_window(db_session, world):
     db = db_session
     other = await _item(db, world, "Other")
