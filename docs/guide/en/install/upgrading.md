@@ -206,6 +206,8 @@ After that there is no way back except your backup.
 
 ## Upgrading to 0.20.0
 
+After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.
+
 ### The media worker has its own image
 
 Refresh `docker-compose.yml` from the 0.20.0 release before you pull and

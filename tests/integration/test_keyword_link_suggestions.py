@@ -185,3 +185,65 @@ async def test_keyword_project_settings_validation(admin_client, world):
     assert response.status_code == 200
     assert response.json()["similar_links_method"] == "keyword"
     assert response.json()["similar_links_keyword_threshold"] == 0.35
+
+
+async def test_high_id_match_beats_older_partial_matches(db_session, world):
+    await db_session.execute(
+        text("""
+            WITH sources AS (
+                INSERT INTO search_sources (source_type, entity_id, project_id)
+                SELECT 'issue', n, :project_id
+                FROM generate_series(1, :size) AS n
+                ORDER BY n
+                RETURNING id, entity_id
+            )
+            INSERT INTO entity_keyword_profiles (search_source_id, lexemes, weights, frequencies)
+            SELECT id, CASE WHEN entity_id IN (1, :size) THEN ARRAY['invoice', 'export'] ELSE ARRAY['invoice'] END,
+                CASE WHEN entity_id IN (1, :size) THEN ARRAY[1::real, 1::real] ELSE ARRAY[1::real] END,
+                CASE WHEN entity_id IN (1, :size) THEN ARRAY[1, 1] ELSE ARRAY[1] END
+            FROM sources
+        """),
+        {"project_id": world.home.id, "size": _CANDIDATES + 10},
+    )
+    source_id = await db_session.scalar(select(SearchSource.id).where(SearchSource.entity_id == 1))
+    found = await neighbours(db_session, world.home.id, [source_id])
+    assert found[0].other_id == _CANDIDATES + 10
+    assert len(found) == _CANDIDATES
+
+
+async def test_private_issues_are_excluded_from_project_document_frequencies(db_session, world):
+    from specivo.models.link_suggestion import ProjectLexemeStat
+
+    world.home.settings = {"similar_links_method": "keyword"}
+    await issue(db_session, world, world.home, "Invoice public")
+    await issue(db_session, world, world.home, "Invoice confidential", private=True)
+    await compute_for_project(db_session, world.home.id)
+    stats = dict((await db_session.execute(select(ProjectLexemeStat.lexeme, ProjectLexemeStat.ndoc))).all())
+    assert stats["invoic"] == 1
+    assert "confidenti" not in stats
+
+
+async def test_keyword_sweep_resumes_after_a_committed_chunk(db_session, world, monkeypatch):
+    from specivo.services import link_suggestion_service as suggestions
+
+    monkeypatch.setattr(suggestions, "SIMILAR_LINKS_INDEX_CHUNK", 2)
+    world.home.settings = {"similar_links_method": "keyword"}
+    for title in FILLER_TITLES:
+        await issue(db_session, world, world.home, title)
+    first = await issue(db_session, world, world.home, TITLE, BODY)
+    second = await issue(db_session, world, world.home, TITLE, BODY)
+    stored, after = await suggestions.compute_project_chunks(db_session, world.home.id, should_stop=lambda: True)
+    assert stored == 0
+    assert after is not None
+    assert await suggestions.compute_project_chunks(db_session, world.home.id, after=after) == (1, None)
+    row = (await db_session.scalars(select(EntitySuggestion))).one()
+    assert (row.source, row.target) == (key(first), key(second))
+
+
+@pytest.mark.parametrize("mode", ["off", "embedding", "keyword", "auto"])
+async def test_keyword_dispatch_respects_project_mode(db_session, world, monkeypatch, mode):
+    queued = []
+    monkeypatch.setattr("specivo.services.link_suggestion_service.dispatch_compute", lambda **kw: queued.append(kw))
+    world.home.settings = {"similar_links_method": mode}
+    root = await issue(db_session, world, world.home, TITLE, BODY)
+    assert queued == ([{"items": {key(root)}, "keyword_only": True}] if mode in {"auto", "keyword"} else [])

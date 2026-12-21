@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, and_, false, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.link_suggestion import ITEM_ISSUE, ITEM_TYPES, METHOD_EMBEDDING, METHOD_KEYWORD, EntitySuggestion
@@ -63,11 +64,10 @@ def _enabled_module(name: str) -> ColumnElement[bool]:
 async def method_for(
     session: AsyncSession, settings: dict[str, Any] | None, project_id: int, model_id: int | None
 ) -> SuggestionMethod:
-    mode = suggestion_mode(settings)
-    if mode == "auto":
-        has_embeddings = await session.scalar(select(_project_has_embeddings(project_id, model_id)))
-        mode = METHOD_EMBEDDING if has_embeddings else METHOD_KEYWORD
-    return SuggestionMethod(mode, model_id if mode == METHOD_EMBEDDING else None)
+    present = None
+    if suggestion_mode(settings) == "auto":
+        present = await session.scalar(select(_project_has_embeddings(project_id, model_id)))
+    return _effective_method(settings, model_id, present)
 
 
 def _project_has_embeddings(project_id: Any, model_id: int | None) -> ColumnElement[bool]:
@@ -81,20 +81,32 @@ def _project_has_embeddings(project_id: Any, model_id: int | None) -> ColumnElem
     )
 
 
-def readable_method(model_id: int | None) -> ColumnElement[bool]:
-    """Suppress old rows when a setting changes, before a background computation replaces them."""
-    mode = func.coalesce(Project.settings[METHOD_SETTING].as_string(), "auto")
-    return or_(
-        and_(
-            EntitySuggestion.method == METHOD_KEYWORD,
-            or_(mode == METHOD_KEYWORD, and_(mode == "auto", ~_project_has_embeddings(Project.id, model_id))),
-        ),
-        and_(
-            EntitySuggestion.model_id == model_id,
-            EntitySuggestion.method == METHOD_EMBEDDING,
-            mode.in_(("auto", METHOD_EMBEDDING)),
-        ),
+async def methods_for_projects(
+    session: AsyncSession, project_ids: Collection[int], model_id: int | None
+) -> dict[int, SuggestionMethod]:
+    """Resolve the live method once per project for a batch of suggestion rows."""
+    if not project_ids:
+        return {}
+    mode = Project.settings[METHOD_SETTING].as_string()
+    auto = mode.is_(None) | ~mode.in_((METHOD_KEYWORD, METHOD_EMBEDDING, "off"))
+    has_embeddings = case((auto, _project_has_embeddings(Project.id, model_id)), else_=False)
+    rows = await session.execute(
+        select(Project.id, Project.settings, has_embeddings).where(Project.id.in_(project_ids))
     )
+    return {project_id: _effective_method(settings, model_id, present) for project_id, settings, present in rows}
+
+
+def _effective_method(
+    settings: dict[str, Any] | None, model_id: int | None, has_embeddings: bool | None
+) -> SuggestionMethod:
+    mode = suggestion_mode(settings)
+    if mode == "auto":
+        mode = METHOD_EMBEDDING if has_embeddings else METHOD_KEYWORD
+    return SuggestionMethod(mode, model_id if mode == METHOD_EMBEDDING else None)
+
+
+def matches(row: EntitySuggestion, method: SuggestionMethod | None) -> bool:
+    return method is not None and row.method == method.name and row.model_id == method.model_id
 
 
 async def projects_to_sweep(session: AsyncSession) -> list[int]:
