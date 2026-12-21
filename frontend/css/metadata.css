@@ -600,6 +600,15 @@ a.sp-tag-name:hover { text-decoration: underline; color: var(--sp-text-accent); 
    fallback (the menu is x-cloak'd until Alpine initialises). */
 .sp-ac { position: relative; }
 .sp-ac-input { width: 100%; }
+.sp-ac-menu.sp-wiki-link-menu {
+  position: fixed;
+  width: min(20rem, calc(100vw - 16px));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  z-index: 1100;
+}
+
 .sp-ac-menu {
   position: absolute;
   left: 0;

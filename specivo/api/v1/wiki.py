@@ -16,6 +16,7 @@ from specivo.schemas.wiki import (
     WikiGraphEdge,
     WikiGraphNode,
     WikiGraphResponse,
+    WikiLinkSuggestion,
     WikiPageCreate,
     WikiPageListResponse,
     WikiPageOut,
@@ -31,6 +32,7 @@ from specivo.services import agent_read_guard, agent_write_guard
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.permission_service import Permission, check_module_permission, check_permission, is_module_enabled
 from specivo.services.project_service import ProjectService
+from specivo.services.wiki_link_autocomplete import suggest_wiki_links
 from specivo.services.wiki_service import WikiPageSummary, WikiService
 
 router = APIRouter(tags=["wiki"])
@@ -147,6 +149,18 @@ async def create_wiki_page(
     # Reload author for response
     content = await _service.get_page_version(db, page.id, content.version)
     return _page_with_content(page, content)
+
+
+@router.get("/projects/{project_key}/wiki-link-targets/")
+async def wiki_link_targets(
+    project_key: str,
+    q: str = Query("", max_length=256),
+    limit: int = Query(10, ge=1, le=20),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> list[WikiLinkSuggestion]:
+    """Suggest live local or cross-project wiki link targets for the editor."""
+    return await suggest_wiki_links(db, current_user, project_key, q, limit)
 
 
 @router.get(
