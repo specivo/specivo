@@ -384,10 +384,10 @@ LINKS = [
        ON CONFLICT DO NOTHING""",
     "DROP TABLE bench_gen.ids",
     # Suggested links: a fifth of the issues get three suggestions to issues of their own project.
-    """INSERT INTO entity_suggestions (project_id, model_id, source_issue_id, target_issue_id, score, status,
-                                     created_at)
-       SELECT s.project_id, {model_id}, s.id, t.id, 0.75 + bench_gen.r(s.id * 4 + k, 96) * 0.2, 'suggested',
-              to_timestamp({anchor}) - interval '1 day'
+    """INSERT INTO entity_suggestions (project_id, target_project_id, model_id, method, source_issue_id,
+                                     target_issue_id, score, status, created_at)
+       SELECT s.project_id, t.project_id, {model_id}, 'embedding', s.id, t.id,
+              0.75 + bench_gen.r(s.id * 4 + k, 96) * 0.2, 'suggested', to_timestamp({anchor}) - interval '1 day'
        FROM issues s CROSS JOIN generate_series(1, 3) k
        JOIN issues t ON t.project_id = s.project_id
                     AND t.sequence_number = 1 + (s.sequence_number + k * 7) % (SELECT issue_sequence FROM projects

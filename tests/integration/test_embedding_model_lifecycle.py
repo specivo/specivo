@@ -32,7 +32,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError
-from specivo.models.link_suggestion import EntitySuggestion
+from specivo.models.link_suggestion import METHOD_EMBEDDING, STATUS_DISMISSED, EntitySuggestion
 from specivo.models.project import Project
 from specivo.models.search import EmbeddingModel, SearchChunk
 from specivo.models.security_audit import SecurityAuditLog
@@ -102,8 +102,9 @@ async def _model(db: AsyncSession, name: str, *, state: str = "active", default:
     return model
 
 
-async def _issue(db: AsyncSession, world: World, subject: str) -> tuple[int, int]:
+async def _issue(db: AsyncSession, world: World, subject: str, *, project: Project | None = None) -> tuple[int, int]:
     """An issue with one search chunk, written with plain SQL (no indexing event); ``(issue id, chunk id)``."""
+    project = project if project is not None else world.project
     world.seq += 1
     issue_id = (
         await db.execute(
@@ -111,7 +112,7 @@ async def _issue(db: AsyncSession, world: World, subject: str) -> tuple[int, int
                 "INSERT INTO issues (project_id, project_key, sequence_number, tracker_id, status_id, priority_id,"
                 " author_id, subject, lock_version) VALUES (:p, :k, :n, :t, :s, :pr, :a, :subj, 1) RETURNING id"
             ),
-            {"p": world.project.id, "k": world.project.key, "n": world.seq, "subj": subject, **world.lookups},
+            {"p": project.id, "k": project.key, "n": world.seq, "subj": subject, **world.lookups},
         )
     ).scalar_one()
     source_id = (
@@ -119,7 +120,7 @@ async def _issue(db: AsyncSession, world: World, subject: str) -> tuple[int, int
             text(
                 "INSERT INTO search_sources (source_type, entity_id, project_id) VALUES ('issue', :e, :p) RETURNING id"
             ),
-            {"e": issue_id, "p": world.project.id},
+            {"e": issue_id, "p": project.id},
         )
     ).scalar_one()
     chunk_id = (
@@ -253,6 +254,38 @@ async def test_activation_switches_search_retires_the_old_model_and_keeps_dismis
     assert retired["replaced_by"] == new.id
     # The old model's vectors stay for the grace period (a rollback needs them).
     assert await vectors.count_embeddings(db_session, pair.old.id) >= 2
+
+
+async def test_activation_copies_a_cross_project_dismissal(db_session: AsyncSession, world: World, pair: Pair) -> None:
+    other = ProjectFactory.build(key="EMLOTHER")
+    db_session.add(other)
+    await db_session.flush()
+    target, _ = await _issue(db_session, world, "Cross-project match", project=other)
+    decided_at = datetime.now(UTC)
+    db_session.add(
+        EntitySuggestion(
+            project_id=world.project.id,
+            target_project_id=other.id,
+            model_id=pair.old.id,
+            method=METHOD_EMBEDDING,
+            source_issue_id=pair.a,
+            target_issue_id=target,
+            score=0.9,
+            status=STATUS_DISMISSED,
+            decided_by_id=world.admin.id,
+            decided_at=decided_at,
+        )
+    )
+    await _fill_missing(db_session, pair.new)
+
+    await lifecycle.activate(db_session, pair.new.id, world.admin)
+
+    copied = await db_session.scalar(select(EntitySuggestion).where(EntitySuggestion.model_id == pair.new.id))
+    assert copied is not None
+    assert (copied.project_id, copied.target_project_id) == (world.project.id, other.id)
+    assert (copied.source_issue_id, copied.target_issue_id) == (pair.a, target)
+    assert (copied.method, copied.score, copied.status) == (METHOD_EMBEDDING, 0.9, STATUS_DISMISSED)
+    assert (copied.decided_by_id, copied.decided_at) == (world.admin.id, decided_at)
 
 
 async def test_activation_is_refused_until_the_check_passes(db_session: AsyncSession, world: World, pair: Pair) -> None:

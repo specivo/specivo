@@ -267,12 +267,12 @@ async def _copy_decided_suggestions(session: AsyncSession, old_id: int, new_id: 
     """Copy *old_id*'s accepted and dismissed suggested links to *new_id*; how many were copied."""
     result = await session.execute(
         text(
-            "INSERT INTO entity_suggestions (project_id, model_id, source_issue_id, source_wiki_page_id,"
+            "INSERT INTO entity_suggestions (project_id, target_project_id, model_id, method,"
+            " source_issue_id, source_wiki_page_id, target_issue_id, target_wiki_page_id, score, status,"
+            " decided_by_id, decided_at, decided_via_api_key_id, decided_on_behalf_of_id, created_at)"
+            " SELECT project_id, target_project_id, :new_id, method, source_issue_id, source_wiki_page_id,"
             " target_issue_id, target_wiki_page_id, score, status, decided_by_id, decided_at,"
-            " decided_via_api_key_id, decided_on_behalf_of_id, created_at)"
-            " SELECT project_id, :new_id, source_issue_id, source_wiki_page_id, target_issue_id,"
-            " target_wiki_page_id, score, status, decided_by_id, decided_at, decided_via_api_key_id,"
-            " decided_on_behalf_of_id, created_at FROM entity_suggestions"
+            " decided_via_api_key_id, decided_on_behalf_of_id, created_at FROM entity_suggestions"
             " WHERE model_id = :old_id AND status <> 'suggested'"
             " ON CONFLICT (model_id, source_issue_id, source_wiki_page_id, target_issue_id, target_wiki_page_id)"
             " DO UPDATE SET status = EXCLUDED.status, decided_by_id = EXCLUDED.decided_by_id,"
