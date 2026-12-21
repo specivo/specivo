@@ -1,6 +1,6 @@
 {% from "components/macros.html" import pagination %}
 <div id="sp-knowledge-health-results" hx-target="this" hx-swap="outerHTML" hx-history="false">
-  <nav aria-label="{{ _('Knowledge health rules') }}" class="filter-tabs flex-wrap mb-3"
+  <nav aria-label="{{ _('Knowledge health rules') }}" class="filter-tabs sp-kh-tabs"
        hx-boost="true" hx-push-url="true">
     {% for name in report.rules %}
     <a class="filter-tab{% if name == options.rule %} active{% endif %}"
@@ -12,8 +12,8 @@
     {% endfor %}
   </nav>
 
-  <h2 class="sp-section-heading">{{ rule_labels.get(options.rule, options.rule) }}</h2>
-  <a class="sp-btn sp-btn-sm sp-btn-ghost mb-2" hx-boost="true" hx-push-url="true"
+  <h2 class="sp-kh-section-title">{{ rule_labels.get(options.rule, options.rule) }}</h2>
+  <a class="sp-btn sp-btn-sm sp-btn-ghost sp-kh-dismissed-toggle" hx-boost="true" hx-push-url="true"
      href="{{ report_path | prefixed }}?{{ options.params(show_dismissed=not options.show_dismissed) }}">
     {% if options.show_dismissed %}{% trans %}Hide dismissed findings{% endtrans %}{% else %}{% trans %}Show dismissed findings{% endtrans %}{% endif %}
     ({{ report.dismissed[options.rule] }})
@@ -26,18 +26,18 @@
   <p>{% trans %}Nothing to fix{% endtrans %}</p>
   {% endif %}
 
-  <ul class="list-unstyled">
+  <ul class="sp-kh-list">
     {% for row in rows %}
     {% set item = row.reported.finding %}
-    <li class="card sp-card-pad mb-2 text-break" data-testid="knowledge-health-finding">
-      <h3 class="h6">
+    <li class="card sp-card-pad sp-kh-finding" data-testid="knowledge-health-finding">
+      <h3 class="sp-kh-finding-title">
         {% if row.url %}<a href="{{ row.url | prefixed }}">{{ item.title }}</a>{% else %}{{ item.title }}{% endif %}
       </h3>
-      <p class="mb-2">{{ row.reason }}</p>
+      <p class="sp-kh-reason">{{ row.reason }}</p>
       {% if row.reported.dismissed %}
-      <p class="form-hint mb-0">{% trans %}Dismissed finding{% endtrans %}{% if row.reported.dismissal.reason %} · {{ row.reported.dismissal.reason }}{% endif %}</p>
+      <p class="form-hint sp-kh-dismissed">{% trans %}Dismissed finding{% endtrans %}{% if row.reported.dismissal.reason %} · {{ row.reported.dismissal.reason }}{% endif %}</p>
       {% else %}
-      <div class="d-flex flex-wrap gap-2">
+      <div class="sp-kh-actions">
         {% include "pages/knowledge/_health_actions.html" %}
       </div>
       {% endif %}

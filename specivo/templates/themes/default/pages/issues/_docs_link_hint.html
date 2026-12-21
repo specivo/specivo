@@ -1,6 +1,6 @@
 {% from "components/documentation_link.html" import documentation_link_fields with context %}
-<div class="mt-2" data-testid="issue-docs-hint">
-  <p class="form-hint mb-2" role="status">{% trans %}No wiki page documents this issue.{% endtrans %}</p>
+<div class="sp-docs-hint" data-testid="issue-docs-hint">
+  <p class="form-hint" role="status">{% trans %}No wiki page documents this issue.{% endtrans %}</p>
   {% if docs_link_error %}<p role="alert">{{ docs_link_error }}</p>{% endif %}
   <details{% if docs_link_error %} open{% endif %}>
     <summary class="sp-btn sp-btn-sm sp-btn-ghost">{% trans %}Link a page{% endtrans %}</summary>
