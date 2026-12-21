@@ -188,8 +188,8 @@ class EntityLinkService:
 
         A diff, not a replace: a link still in the text keeps its row and its
         ``created_at``. A new link is dated now (a live edit added it), or
-        with *source_dated* by its source (a full rebuild, an import or a
-        restore, where it may have been in the text for years).
+        with *source_dated* by its source (a full rebuild, also after a restored
+        database dump, or an import, where it may have been in the text for years).
 
         A source that no longer exists, or a wiki page in the trash, keeps no
         links. When the source is an issue or a wiki page, links that other

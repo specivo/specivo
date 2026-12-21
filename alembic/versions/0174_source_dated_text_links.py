@@ -55,6 +55,8 @@ def _lock_links() -> None:
         if getattr(exc.orig, "sqlstate", None) == "55P03":
             raise RuntimeError("another session holds a lock on entity_links; retry when idle") from exc
         raise
+    # The migrations run in one transaction: later ones wait for locks as usual.
+    op.execute("SET LOCAL lock_timeout = DEFAULT")
 
 
 def upgrade() -> None:

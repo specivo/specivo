@@ -158,11 +158,11 @@ async def store_text_links(
 ) -> None:
     """Make the stored text links of *source* equal *rows*; new rows dated now, or by the source if *source_dated*.
 
-    Only a full rebuild, an import or a restore passes *source_dated*: their
-    rows stand for links that may have been in the text for years. A live
-    edit adds the link now, so its row is dated now.
+    Only a full rebuild (also the backfill after a restored database dump) and
+    an import pass *source_dated*: their rows stand for links that may have
+    been in the text for years. A live edit, a page restored from the trash
+    included, adds the link now, so its row is dated now.
     """
-    """Make the text links of one source equal *rows*, keeping the row of each link still there."""
     column = _source_column(source.source_type)
     existing = (
         await session.scalars(

@@ -56,8 +56,10 @@ class EntityLink(Base, ProvenanceMixin):
     an accepted suggestion). A rebuild keeps the rows of links still in the
     text and their ``created_at``. A new text link is dated when it was
     written by a live edit, and by its source (the issue's or comment's
-    creation, the page's first version) when a full rebuild, an import or a
-    restore writes it.
+    creation, the page's first version) when a full rebuild (also after a
+    restored database dump) or an import writes it. A page restored from the
+    trash is a live edit: it held no links while in the trash, so its links
+    are dated at the restore.
 
     Structured connections (relations, parent/child, attachments, commits and
     pull requests) live in their own tables and are merged at read time.
