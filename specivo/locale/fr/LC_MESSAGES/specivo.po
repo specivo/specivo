@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-21 04:48+0100\n"
+"POT-Creation-Date: 2026-12-21 08:02+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <l10n@specivo.app>\n"
 "Language: fr\n"
@@ -596,11 +596,11 @@ msgstr "Vous participez"
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:63
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:260
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:176
-#: specivo/templates/themes/default/pages/projects/settings.html:440
-#: specivo/templates/themes/default/pages/projects/settings.html:514
-#: specivo/templates/themes/default/pages/projects/settings.html:610
-#: specivo/templates/themes/default/pages/projects/settings.html:1228
-#: specivo/templates/themes/default/pages/projects/settings.html:1525
+#: specivo/templates/themes/default/pages/projects/settings.html:460
+#: specivo/templates/themes/default/pages/projects/settings.html:534
+#: specivo/templates/themes/default/pages/projects/settings.html:630
+#: specivo/templates/themes/default/pages/projects/settings.html:1248
+#: specivo/templates/themes/default/pages/projects/settings.html:1545
 #: specivo/templates/themes/default/pages/projects/sprint_analytics.html:109
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:173
 #: specivo/templates/themes/default/pages/projects/version_detail.html:98
@@ -666,7 +666,7 @@ msgstr "Catégorie"
 #: specivo/templates/themes/default/pages/issues/description_diff.html:71
 #: specivo/templates/themes/default/pages/issues/form.html:168
 #: specivo/templates/themes/default/pages/meetings/detail.html:189
-#: specivo/templates/themes/default/pages/projects/settings.html:439
+#: specivo/templates/themes/default/pages/projects/settings.html:459
 #: specivo/templates/themes/default/pages/timeline/_labels.html:4
 #: specivo/templates/themes/default/pages/timeline/_toolbar.html:33
 #: specivo/templates/themes/default/pages/timeline/_toolbar.html:34
@@ -754,7 +754,7 @@ msgstr "Sujet"
 #: specivo/templates/themes/default/pages/projects/detail.html:191
 #: specivo/templates/themes/default/pages/projects/list.html:58
 #: specivo/templates/themes/default/pages/projects/settings.html:65
-#: specivo/templates/themes/default/pages/projects/settings.html:509
+#: specivo/templates/themes/default/pages/projects/settings.html:529
 msgid "Description"
 msgstr "Description"
 
@@ -777,8 +777,8 @@ msgstr "Date de début"
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:83
 #: specivo/templates/themes/default/pages/admin/versions.html:83
 #: specivo/templates/themes/default/pages/issues/list.html:123
-#: specivo/templates/themes/default/pages/projects/settings.html:441
-#: specivo/templates/themes/default/pages/projects/settings.html:523
+#: specivo/templates/themes/default/pages/projects/settings.html:461
+#: specivo/templates/themes/default/pages/projects/settings.html:543
 #: specivo/templates/themes/default/pages/projects/version_detail.html:146
 #: specivo/templates/themes/default/pages/timeline/_date_form.html:30
 msgid "Due date"
@@ -1666,20 +1666,24 @@ msgstr ""
 "nécessite {minimum} ou ultérieur. Installez un pgvector plus récent sur "
 "le serveur, puis redémarrez. Voir {url}"
 
-#: specivo/services/decision_access.py:50
+#: specivo/services/decision_access.py:56
 #: specivo/services/decision_relations.py:92
 #: specivo/web/pages/knowledge_health.py:143
 #: specivo/web/pages/knowledge_health.py:148
 msgid "Decision not found"
 msgstr "Décision introuvable"
 
-#: specivo/services/decision_access.py:153
+#: specivo/services/decision_access.py:159
 msgid "You do not have permission to manage decisions"
 msgstr "Vous n'avez pas l'autorisation de gérer les décisions"
 
 #: specivo/services/decision_access.py:171
-msgid "You cannot change or clear this decision's source, because you may not open it."
-msgstr "Vous ne pouvez ni modifier ni retirer la source de cette décision, car vous ne pouvez pas l'ouvrir."
+msgid ""
+"You cannot change or clear this decision's source, because you may not "
+"open it."
+msgstr ""
+"Vous ne pouvez ni modifier ni retirer la source de cette décision, car "
+"vous ne pouvez pas l'ouvrir."
 
 #: specivo/services/decision_detail.py:70
 msgid "title"
@@ -1815,7 +1819,7 @@ msgid "Check this field."
 msgstr "Vérifiez ce champ."
 
 #: specivo/services/decision_forms.py:319
-#: specivo/services/decision_forms.py:430
+#: specivo/services/decision_forms.py:433
 msgid "There is no decision with this number in the project."
 msgstr "Aucune décision ne porte ce numéro dans le projet."
 
@@ -1837,17 +1841,17 @@ msgstr "Vous ne pouvez pas lier de décisions à cet élément."
 msgid "You may not record decisions from this source."
 msgstr "Vous ne pouvez pas consigner de décisions à partir de cette source."
 
-#: specivo/services/decision_forms.py:414
+#: specivo/services/decision_forms.py:417
 msgid "Give the number of the decision this one supersedes."
 msgstr "Indiquez le numéro de la décision que celle-ci remplace."
 
-#: specivo/services/decision_forms.py:485
+#: specivo/services/decision_forms.py:488
 msgid "The form is out of date. Reload the page and make your changes again."
 msgstr ""
 "Le formulaire n'est plus à jour. Rechargez la page et refaites vos "
 "modifications."
 
-#: specivo/services/decision_forms.py:497
+#: specivo/services/decision_forms.py:500
 msgid ""
 "Someone else saved this decision after you opened the form. Your text is "
 "kept below; check it and save again to replace their version with yours."
@@ -1856,15 +1860,15 @@ msgstr ""
 "formulaire. Votre texte est conservé ci-dessous ; vérifiez-le et "
 "enregistrez à nouveau pour remplacer sa version par la vôtre."
 
-#: specivo/services/decision_forms.py:528
+#: specivo/services/decision_forms.py:531
 msgid "Pick a decision, or give its number."
 msgstr "Choisissez une décision ou indiquez son numéro."
 
-#: specivo/services/decision_forms.py:548
+#: specivo/services/decision_forms.py:551
 msgid "Pick how to link it."
 msgstr "Choisissez comment le lier."
 
-#: specivo/services/decision_forms.py:550
+#: specivo/services/decision_forms.py:553
 msgid "Give an issue key or a wiki page."
 msgstr "Indiquez une clé de ticket ou une page wiki."
 
@@ -1894,7 +1898,7 @@ msgstr "Proposée"
 #: specivo/services/decision_pages.py:77
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:6
 #: specivo/templates/themes/default/pages/meetings/_selection.html:165
-#: specivo/templates/themes/default/pages/projects/settings.html:1361
+#: specivo/templates/themes/default/pages/projects/settings.html:1381
 #: specivo/templates/themes/default/pages/search.html:295
 msgid "Accepted"
 msgstr "Accepté"
@@ -2018,7 +2022,7 @@ msgid "Accepted by %(who)s"
 msgstr "Acceptée par %(who)s"
 
 #: specivo/services/decision_relations.py:95
-#: specivo/services/decision_service.py:320
+#: specivo/services/decision_service.py:326
 msgid "The decision was changed by someone else; reload it and try again"
 msgstr ""
 "La décision a été modifiée par quelqu'un d'autre ; rechargez-la et "
@@ -2065,12 +2069,12 @@ msgstr "Lien introuvable"
 msgid "The decision links this item more than once: give link_type or link_id"
 msgstr "La décision lie cet élément plusieurs fois : indiquez link_type ou link_id"
 
-#: specivo/services/decision_service.py:366
+#: specivo/services/decision_service.py:372
 #, python-format
 msgid "Unknown user: %(login)s"
 msgstr "Utilisateur inconnu : %(login)s"
 
-#: specivo/services/decision_service.py:391
+#: specivo/services/decision_service.py:397
 #, python-format
 msgid "Name at most %(count)s deciders, counting the people you cannot see."
 msgstr ""
@@ -2699,29 +2703,29 @@ msgstr "accepté par %(name)s"
 msgid "accepted"
 msgstr "accepté"
 
-#: specivo/services/link_suggestion_decisions.py:156
+#: specivo/services/link_suggestion_decisions.py:157
 #: specivo/services/typed_link_service.py:171
 msgid "An item cannot be linked to itself"
 msgstr "Un élément ne peut pas être lié à lui-même"
 
-#: specivo/services/link_suggestion_decisions.py:158
+#: specivo/services/link_suggestion_decisions.py:159
 msgid "Suggested links join issues and wiki pages only"
 msgstr "Les liens suggérés relient uniquement des tickets et des pages wiki"
 
-#: specivo/services/link_suggestion_decisions.py:189
+#: specivo/services/link_suggestion_decisions.py:221
+#, python-format
+msgid "No suggested link between %(source)s and %(target)s"
+msgstr "Aucun lien suggéré entre %(source)s et %(target)s"
+
+#: specivo/services/link_suggestion_decisions.py:223
 #, python-format
 msgid "The suggested link between %(source)s and %(target)s was already accepted"
 msgstr "Le lien suggéré entre %(source)s et %(target)s a déjà été accepté"
 
-#: specivo/services/link_suggestion_decisions.py:191
+#: specivo/services/link_suggestion_decisions.py:225
 #, python-format
 msgid "The suggested link between %(source)s and %(target)s was already dismissed"
 msgstr "Le lien suggéré entre %(source)s et %(target)s a déjà été rejeté"
-
-#: specivo/services/link_suggestion_decisions.py:194
-#, python-format
-msgid "No suggested link between %(source)s and %(target)s"
-msgstr "Aucun lien suggéré entre %(source)s et %(target)s"
 
 #: specivo/services/markdown_budget.py:134
 #, python-brace-format
@@ -3035,9 +3039,9 @@ msgstr ""
 #: specivo/templates/themes/default/pages/projects/list.html:87
 #: specivo/templates/themes/default/pages/projects/list.html:161
 #: specivo/templates/themes/default/pages/projects/list.html:192
-#: specivo/templates/themes/default/pages/projects/settings.html:153
-#: specivo/templates/themes/default/pages/projects/settings.html:443
-#: specivo/templates/themes/default/pages/projects/settings.html:1010
+#: specivo/templates/themes/default/pages/projects/settings.html:173
+#: specivo/templates/themes/default/pages/projects/settings.html:463
+#: specivo/templates/themes/default/pages/projects/settings.html:1030
 #: specivo/templates/themes/default/pages/projects/sprint_backlog.html:100
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:153
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:191
@@ -3192,7 +3196,7 @@ msgstr "Lire les commentaires marqués comme privés."
 #: specivo/templates/themes/default/pages/projects/detail.html:45
 #: specivo/templates/themes/default/pages/projects/list.html:88
 #: specivo/templates/themes/default/pages/projects/list.html:195
-#: specivo/templates/themes/default/pages/projects/settings.html:157
+#: specivo/templates/themes/default/pages/projects/settings.html:177
 #: specivo/templates/themes/default/pages/search.html:61
 #: specivo/templates/themes/default/pages/wiki/diff.html:10
 #: specivo/templates/themes/default/pages/wiki/edit.html:12
@@ -3340,8 +3344,8 @@ msgstr ""
 #: specivo/templates/themes/default/pages/issues/detail.html:347
 #: specivo/templates/themes/default/pages/projects/detail.html:51
 #: specivo/templates/themes/default/pages/projects/list.html:198
-#: specivo/templates/themes/default/pages/projects/settings.html:1226
-#: specivo/templates/themes/default/pages/projects/settings.html:1523
+#: specivo/templates/themes/default/pages/projects/settings.html:1246
+#: specivo/templates/themes/default/pages/projects/settings.html:1543
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:121
 msgid "Time"
 msgstr "Temps"
@@ -3964,11 +3968,11 @@ msgstr "Comment régler APP_URL"
 #: specivo/templates/themes/default/pages/meetings/_selection.html:12
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:106
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:296
-#: specivo/templates/themes/default/pages/projects/settings.html:649
-#: specivo/templates/themes/default/pages/projects/settings.html:1266
-#: specivo/templates/themes/default/pages/projects/settings.html:1328
-#: specivo/templates/themes/default/pages/projects/settings.html:1556
-#: specivo/templates/themes/default/pages/projects/settings.html:1718
+#: specivo/templates/themes/default/pages/projects/settings.html:669
+#: specivo/templates/themes/default/pages/projects/settings.html:1286
+#: specivo/templates/themes/default/pages/projects/settings.html:1348
+#: specivo/templates/themes/default/pages/projects/settings.html:1576
+#: specivo/templates/themes/default/pages/projects/settings.html:1738
 #: specivo/templates/themes/default/pages/timeline/_date_form.html:49
 #: specivo/templates/themes/default/pages/timeline/_date_form.html:62
 #: specivo/templates/themes/default/pages/wiki/show.html:64
@@ -4022,13 +4026,13 @@ msgstr "L'enregistrement du commentaire a échoué."
 #: specivo/templates/themes/default/pages/projects/list.html:32
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:34
 #: specivo/templates/themes/default/pages/projects/settings.html:40
-#: specivo/templates/themes/default/pages/projects/settings.html:361
-#: specivo/templates/themes/default/pages/projects/settings.html:382
-#: specivo/templates/themes/default/pages/projects/settings.html:924
-#: specivo/templates/themes/default/pages/projects/settings.html:970
-#: specivo/templates/themes/default/pages/projects/settings.html:1118
-#: specivo/templates/themes/default/pages/projects/settings.html:1352
-#: specivo/templates/themes/default/pages/projects/settings.html:1738
+#: specivo/templates/themes/default/pages/projects/settings.html:381
+#: specivo/templates/themes/default/pages/projects/settings.html:402
+#: specivo/templates/themes/default/pages/projects/settings.html:944
+#: specivo/templates/themes/default/pages/projects/settings.html:990
+#: specivo/templates/themes/default/pages/projects/settings.html:1138
+#: specivo/templates/themes/default/pages/projects/settings.html:1372
+#: specivo/templates/themes/default/pages/projects/settings.html:1758
 #: specivo/templates/themes/default/pages/wiki/show.html:158
 msgid "Unable to connect."
 msgstr "Connexion impossible."
@@ -4073,7 +4077,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:230
 #: specivo/templates/themes/default/pages/admin/projects.html:179
 #: specivo/templates/themes/default/pages/admin/role_new.html:54
-#: specivo/templates/themes/default/pages/admin/settings.html:196
+#: specivo/templates/themes/default/pages/admin/settings.html:210
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:454
 #: specivo/templates/themes/default/pages/admin/users.html:139
 #: specivo/templates/themes/default/pages/ai_usage/form.html:186
@@ -4103,18 +4107,18 @@ msgstr ""
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:116
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:306
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:283
-#: specivo/templates/themes/default/pages/projects/settings.html:348
-#: specivo/templates/themes/default/pages/projects/settings.html:529
-#: specivo/templates/themes/default/pages/projects/settings.html:558
-#: specivo/templates/themes/default/pages/projects/settings.html:659
-#: specivo/templates/themes/default/pages/projects/settings.html:870
-#: specivo/templates/themes/default/pages/projects/settings.html:891
-#: specivo/templates/themes/default/pages/projects/settings.html:1071
-#: specivo/templates/themes/default/pages/projects/settings.html:1097
-#: specivo/templates/themes/default/pages/projects/settings.html:1312
-#: specivo/templates/themes/default/pages/projects/settings.html:1336
-#: specivo/templates/themes/default/pages/projects/settings.html:1702
-#: specivo/templates/themes/default/pages/projects/settings.html:1726
+#: specivo/templates/themes/default/pages/projects/settings.html:368
+#: specivo/templates/themes/default/pages/projects/settings.html:549
+#: specivo/templates/themes/default/pages/projects/settings.html:578
+#: specivo/templates/themes/default/pages/projects/settings.html:679
+#: specivo/templates/themes/default/pages/projects/settings.html:890
+#: specivo/templates/themes/default/pages/projects/settings.html:911
+#: specivo/templates/themes/default/pages/projects/settings.html:1091
+#: specivo/templates/themes/default/pages/projects/settings.html:1117
+#: specivo/templates/themes/default/pages/projects/settings.html:1332
+#: specivo/templates/themes/default/pages/projects/settings.html:1356
+#: specivo/templates/themes/default/pages/projects/settings.html:1722
+#: specivo/templates/themes/default/pages/projects/settings.html:1746
 #: specivo/templates/themes/default/pages/projects/sprint_backlog.html:47
 #: specivo/templates/themes/default/pages/projects/sprint_board.html:72
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:100
@@ -4141,9 +4145,10 @@ msgstr "Annuler"
 #: specivo/templates/themes/default/pages/admin/projects.html:23
 #: specivo/templates/themes/default/pages/admin/role_detail.html:153
 #: specivo/templates/themes/default/pages/admin/settings.html:66
-#: specivo/templates/themes/default/pages/admin/settings.html:104
-#: specivo/templates/themes/default/pages/admin/settings.html:159
-#: specivo/templates/themes/default/pages/admin/settings.html:167
+#: specivo/templates/themes/default/pages/admin/settings.html:80
+#: specivo/templates/themes/default/pages/admin/settings.html:118
+#: specivo/templates/themes/default/pages/admin/settings.html:173
+#: specivo/templates/themes/default/pages/admin/settings.html:181
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:81
 #: specivo/templates/themes/default/pages/admin/trackers.html:40
 #: specivo/templates/themes/default/pages/admin/user_detail.html:174
@@ -4160,11 +4165,11 @@ msgstr "Annuler"
 #: specivo/templates/themes/default/pages/knowledge/_health_settings.html:33
 #: specivo/templates/themes/default/pages/meetings/_review_editor.html:35
 #: specivo/templates/themes/default/pages/projects/_concept_extraction.html:80
-#: specivo/templates/themes/default/pages/projects/settings.html:135
-#: specivo/templates/themes/default/pages/projects/settings.html:160
-#: specivo/templates/themes/default/pages/projects/settings.html:350
-#: specivo/templates/themes/default/pages/projects/settings.html:958
-#: specivo/templates/themes/default/pages/projects/settings.html:1767
+#: specivo/templates/themes/default/pages/projects/settings.html:155
+#: specivo/templates/themes/default/pages/projects/settings.html:180
+#: specivo/templates/themes/default/pages/projects/settings.html:370
+#: specivo/templates/themes/default/pages/projects/settings.html:978
+#: specivo/templates/themes/default/pages/projects/settings.html:1787
 #: specivo/templates/themes/default/pages/wiki/edit.html:133
 msgid "Save"
 msgstr "Enregistrer"
@@ -4189,7 +4194,7 @@ msgstr "Titre de la page ou wiki:KEY/slug"
 #: specivo/templates/themes/default/pages/_backlinks.html:14
 #: specivo/templates/themes/default/pages/_link_suggestions.html:19
 #: specivo/templates/themes/default/pages/glossary/_mentions.html:21
-#: specivo/templates/themes/default/pages/projects/settings.html:1011
+#: specivo/templates/themes/default/pages/projects/settings.html:1031
 msgid "Wiki pages"
 msgstr "Pages wiki"
 
@@ -5119,16 +5124,16 @@ msgstr "Réindexation..."
 #: specivo/templates/themes/default/pages/admin/groups.html:126
 #: specivo/templates/themes/default/pages/admin/projects.html:182
 #: specivo/templates/themes/default/pages/admin/role_detail.html:154
-#: specivo/templates/themes/default/pages/admin/settings.html:166
+#: specivo/templates/themes/default/pages/admin/settings.html:180
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:82
 #: specivo/templates/themes/default/pages/auth/_change_password_form.html:28
 #: specivo/templates/themes/default/pages/issues/detail.html:160
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:285
-#: specivo/templates/themes/default/pages/projects/settings.html:351
-#: specivo/templates/themes/default/pages/projects/settings.html:533
-#: specivo/templates/themes/default/pages/projects/settings.html:1073
-#: specivo/templates/themes/default/pages/projects/settings.html:1314
-#: specivo/templates/themes/default/pages/projects/settings.html:1704
+#: specivo/templates/themes/default/pages/projects/settings.html:371
+#: specivo/templates/themes/default/pages/projects/settings.html:553
+#: specivo/templates/themes/default/pages/projects/settings.html:1093
+#: specivo/templates/themes/default/pages/projects/settings.html:1334
+#: specivo/templates/themes/default/pages/projects/settings.html:1724
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:97
 #: specivo/templates/themes/default/pages/wiki/edit.html:134
 msgid "Saving..."
@@ -5185,7 +5190,7 @@ msgid "Reindex failed."
 msgstr "La réindexation a échoué."
 
 #: specivo/templates/themes/default/pages/_fts_i18n.html:15
-#: specivo/templates/themes/default/pages/projects/settings.html:682
+#: specivo/templates/themes/default/pages/projects/settings.html:702
 #, python-format
 msgid "%(count)s issues"
 msgstr "Tickets : %(count)s"
@@ -5313,7 +5318,7 @@ msgstr "Pull requests"
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:219
 #: specivo/templates/themes/default/pages/issues/form.html:335
 #: specivo/templates/themes/default/pages/projects/settings.html:28
-#: specivo/templates/themes/default/pages/projects/settings.html:982
+#: specivo/templates/themes/default/pages/projects/settings.html:1002
 #: specivo/templates/themes/default/pages/wiki/edit.html:80
 msgid "Tags"
 msgstr "Étiquettes"
@@ -5330,7 +5335,7 @@ msgstr "Composants"
 #: specivo/templates/themes/default/pages/calendar/_item.html:27
 #: specivo/templates/themes/default/pages/my/calendar_feeds.html:8
 #: specivo/templates/themes/default/pages/projects/settings.html:25
-#: specivo/templates/themes/default/pages/projects/settings.html:405
+#: specivo/templates/themes/default/pages/projects/settings.html:425
 msgid "Versions"
 msgstr "Versions"
 
@@ -5356,7 +5361,7 @@ msgstr "Pull request"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:42
 #: specivo/templates/themes/default/pages/issues/list.html:73
-#: specivo/templates/themes/default/pages/projects/settings.html:1009
+#: specivo/templates/themes/default/pages/projects/settings.html:1029
 msgid "Tag"
 msgstr "Étiquette"
 
@@ -5569,7 +5574,7 @@ msgstr "Éléments affichés"
 #: specivo/templates/themes/default/pages/meetings/_citations.html:9
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:5
 #: specivo/templates/themes/default/pages/meetings/series_detail.html:68
-#: specivo/templates/themes/default/pages/projects/settings.html:516
+#: specivo/templates/themes/default/pages/projects/settings.html:536
 #: specivo/templates/themes/default/pages/projects/version_detail.html:85
 #: specivo/templates/themes/default/pages/timeline/_labels.html:17
 msgid "Open"
@@ -5796,8 +5801,8 @@ msgstr "Échec partiel"
 
 #: specivo/templates/themes/default/pages/_link_graph_card.html:32
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:53
-#: specivo/templates/themes/default/pages/projects/settings.html:1130
-#: specivo/templates/themes/default/pages/projects/settings.html:1365
+#: specivo/templates/themes/default/pages/projects/settings.html:1150
+#: specivo/templates/themes/default/pages/projects/settings.html:1385
 msgid "Failed"
 msgstr "Échec"
 
@@ -5877,10 +5882,20 @@ msgstr ""
 "autres."
 
 #: specivo/templates/themes/default/pages/_link_suggestions.html:33
+#: specivo/templates/themes/default/pages/projects/settings.html:87
+msgid "Similar wording"
+msgstr "Formulation similaire"
+
+#: specivo/templates/themes/default/pages/_link_suggestions.html:33
+#: specivo/templates/themes/default/pages/projects/settings.html:88
+msgid "Similar meaning"
+msgstr "Sens similaire"
+
+#: specivo/templates/themes/default/pages/_link_suggestions.html:34
 msgid "Similarity of the content, from 0 to 1"
 msgstr "Similarité du contenu, de 0 à 1"
 
-#: specivo/templates/themes/default/pages/_link_suggestions.html:41
+#: specivo/templates/themes/default/pages/_link_suggestions.html:42
 #, python-format
 msgid "%(count)s less similar suggestion not shown."
 msgid_plural "%(count)s less similar suggestions not shown."
@@ -5966,7 +5981,7 @@ msgstr "sur"
 #: specivo/templates/themes/default/pages/_my_issues.html:30
 #: specivo/templates/themes/default/pages/_my_issues.html:43
 #: specivo/templates/themes/default/pages/admin/projects.html:39
-#: specivo/templates/themes/default/pages/admin/settings.html:172
+#: specivo/templates/themes/default/pages/admin/settings.html:186
 #: specivo/templates/themes/default/pages/issues/list.html:137
 #: specivo/templates/themes/default/pages/projects/detail.html:73
 #: specivo/templates/themes/default/pages/projects/detail.html:186
@@ -5986,7 +6001,7 @@ msgstr "Clé"
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:43
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:163
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:173
-#: specivo/templates/themes/default/pages/projects/settings.html:1673
+#: specivo/templates/themes/default/pages/projects/settings.html:1693
 msgid "Type"
 msgstr "Type"
 
@@ -6327,8 +6342,8 @@ msgstr "Accepter"
 #: specivo/templates/themes/default/pages/auth/api_keys.html:64
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:39
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:60
-#: specivo/templates/themes/default/pages/projects/settings.html:1152
-#: specivo/templates/themes/default/pages/projects/settings.html:1445
+#: specivo/templates/themes/default/pages/projects/settings.html:1172
+#: specivo/templates/themes/default/pages/projects/settings.html:1465
 msgid "Dismiss"
 msgstr "Fermer"
 
@@ -6367,9 +6382,9 @@ msgstr "Supprimer le lien %(type)s %(ref)s"
 #: specivo/templates/themes/default/pages/meetings/_participants_field.html:34
 #: specivo/templates/themes/default/pages/meetings/series_form.html:135
 #: specivo/templates/themes/default/pages/meetings/series_form.html:143
-#: specivo/templates/themes/default/pages/projects/settings.html:321
-#: specivo/templates/themes/default/pages/projects/settings.html:719
-#: specivo/templates/themes/default/pages/projects/settings.html:1685
+#: specivo/templates/themes/default/pages/projects/settings.html:341
+#: specivo/templates/themes/default/pages/projects/settings.html:739
+#: specivo/templates/themes/default/pages/projects/settings.html:1705
 msgid "Remove"
 msgstr "Supprimer"
 
@@ -6392,7 +6407,7 @@ msgstr "Clé de ticket, titre de page ou wiki:KEY/slug"
 #: specivo/templates/themes/default/pages/ai_usage/report.html:23
 #: specivo/templates/themes/default/pages/ai_usage/report.html:41
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:25
-#: specivo/templates/themes/default/pages/projects/settings.html:1577
+#: specivo/templates/themes/default/pages/projects/settings.html:1597
 msgid "Provider"
 msgstr "Fournisseur"
 
@@ -6674,7 +6689,7 @@ msgstr "Ouvrir la page de la session"
 #: specivo/templates/themes/default/pages/admin/roles_matrix.html:3
 #: specivo/templates/themes/default/pages/admin/roles_matrix.html:11
 #: specivo/templates/themes/default/pages/admin/roles_matrix.html:17
-#: specivo/templates/themes/default/pages/projects/settings.html:278
+#: specivo/templates/themes/default/pages/projects/settings.html:298
 msgid "Roles"
 msgstr "Rôles"
 
@@ -6772,7 +6787,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:13
 #: specivo/templates/themes/default/pages/agent_sessions/_issues.html:22
 #: specivo/templates/themes/default/pages/auth/profile.html:75
-#: specivo/templates/themes/default/pages/projects/settings.html:230
+#: specivo/templates/themes/default/pages/projects/settings.html:250
 msgid "Role"
 msgstr "Rôle"
 
@@ -6780,7 +6795,7 @@ msgstr "Rôle"
 #: specivo/templates/themes/default/pages/admin/user_detail.html:29
 #: specivo/templates/themes/default/pages/admin/users.html:33
 #: specivo/templates/themes/default/pages/meetings/_speaker_row.html:52
-#: specivo/templates/themes/default/pages/projects/settings.html:277
+#: specivo/templates/themes/default/pages/projects/settings.html:297
 msgid "Member"
 msgstr "Membre"
 
@@ -6820,7 +6835,7 @@ msgstr "Actif"
 #: specivo/templates/themes/default/pages/admin/versions.html:36
 #: specivo/templates/themes/default/pages/admin/versions.html:58
 #: specivo/templates/themes/default/pages/calendar/_item.html:72
-#: specivo/templates/themes/default/pages/projects/settings.html:517
+#: specivo/templates/themes/default/pages/projects/settings.html:537
 msgid "Locked"
 msgstr "Verrouillée"
 
@@ -6934,7 +6949,7 @@ msgstr "Budget ce mois-ci"
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:92
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:145
 #: specivo/templates/themes/default/pages/admin/projects.html:81
-#: specivo/templates/themes/default/pages/admin/settings.html:192
+#: specivo/templates/themes/default/pages/admin/settings.html:206
 #: specivo/templates/themes/default/pages/admin/versions.html:125
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:191
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:452
@@ -6952,12 +6967,12 @@ msgstr "Budget ce mois-ci"
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:86
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:53
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:12
-#: specivo/templates/themes/default/pages/projects/settings.html:478
-#: specivo/templates/themes/default/pages/projects/settings.html:629
-#: specivo/templates/themes/default/pages/projects/settings.html:806
-#: specivo/templates/themes/default/pages/projects/settings.html:1027
-#: specivo/templates/themes/default/pages/projects/settings.html:1190
-#: specivo/templates/themes/default/pages/projects/settings.html:1487
+#: specivo/templates/themes/default/pages/projects/settings.html:498
+#: specivo/templates/themes/default/pages/projects/settings.html:649
+#: specivo/templates/themes/default/pages/projects/settings.html:826
+#: specivo/templates/themes/default/pages/projects/settings.html:1047
+#: specivo/templates/themes/default/pages/projects/settings.html:1210
+#: specivo/templates/themes/default/pages/projects/settings.html:1507
 #: specivo/templates/themes/default/pages/projects/sprint_backlog.html:159
 #: specivo/templates/themes/default/pages/projects/sprint_board.html:43
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:59
@@ -7156,12 +7171,12 @@ msgstr ""
 #: specivo/templates/themes/default/pages/meetings/_passage.html:54
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:99
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:89
-#: specivo/templates/themes/default/pages/projects/settings.html:481
-#: specivo/templates/themes/default/pages/projects/settings.html:632
-#: specivo/templates/themes/default/pages/projects/settings.html:809
-#: specivo/templates/themes/default/pages/projects/settings.html:1030
-#: specivo/templates/themes/default/pages/projects/settings.html:1193
-#: specivo/templates/themes/default/pages/projects/settings.html:1490
+#: specivo/templates/themes/default/pages/projects/settings.html:501
+#: specivo/templates/themes/default/pages/projects/settings.html:652
+#: specivo/templates/themes/default/pages/projects/settings.html:829
+#: specivo/templates/themes/default/pages/projects/settings.html:1050
+#: specivo/templates/themes/default/pages/projects/settings.html:1213
+#: specivo/templates/themes/default/pages/projects/settings.html:1510
 #: specivo/templates/themes/default/pages/wiki/show.html:55
 #: specivo/templates/themes/default/pages/wiki/show.html:221
 #: specivo/templates/themes/default/pages/wiki/show.html:256
@@ -7367,7 +7382,7 @@ msgstr[1] "Valorise %(count)s entrées d'utilisation"
 
 #: specivo/templates/themes/default/pages/admin/ai_model_price_history.html:69
 #: specivo/templates/themes/default/pages/admin/audit_log.html:109
-#: specivo/templates/themes/default/pages/projects/settings.html:1526
+#: specivo/templates/themes/default/pages/projects/settings.html:1546
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:82
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:116
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:164
@@ -7855,11 +7870,11 @@ msgstr "Slug"
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:60
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:70
 #: specivo/templates/themes/default/pages/projects/settings.html:44
-#: specivo/templates/themes/default/pages/projects/settings.html:504
-#: specivo/templates/themes/default/pages/projects/settings.html:607
-#: specivo/templates/themes/default/pages/projects/settings.html:760
-#: specivo/templates/themes/default/pages/projects/settings.html:842
-#: specivo/templates/themes/default/pages/projects/settings.html:1056
+#: specivo/templates/themes/default/pages/projects/settings.html:524
+#: specivo/templates/themes/default/pages/projects/settings.html:627
+#: specivo/templates/themes/default/pages/projects/settings.html:780
+#: specivo/templates/themes/default/pages/projects/settings.html:862
+#: specivo/templates/themes/default/pages/projects/settings.html:1076
 #: specivo/templates/themes/default/pages/projects/sprint_backlog.html:29
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:62
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:196
@@ -7980,7 +7995,7 @@ msgstr "Tous les types d'événement"
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:406
 #: specivo/templates/themes/default/pages/ai_usage/report.html:19
 #: specivo/templates/themes/default/pages/issues/_tab_time.html:12
-#: specivo/templates/themes/default/pages/projects/settings.html:185
+#: specivo/templates/themes/default/pages/projects/settings.html:205
 #: specivo/templates/themes/default/pages/time/list.html:43
 #: specivo/templates/themes/default/pages/time/list.html:79
 msgid "User"
@@ -8045,8 +8060,8 @@ msgstr "Aucun projet n'a cette clé."
 
 #: specivo/templates/themes/default/pages/admin/audit_log.html:104
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:50
-#: specivo/templates/themes/default/pages/projects/settings.html:1227
-#: specivo/templates/themes/default/pages/projects/settings.html:1524
+#: specivo/templates/themes/default/pages/projects/settings.html:1247
+#: specivo/templates/themes/default/pages/projects/settings.html:1544
 msgid "Event"
 msgstr "Événement"
 
@@ -8113,7 +8128,7 @@ msgstr "Élargissez les dates ou retirez un filtre."
 #: specivo/templates/themes/default/pages/admin/currencies.html:14
 #: specivo/templates/themes/default/pages/admin/dashboard.html:231
 #: specivo/templates/themes/default/pages/admin/exchange_rates.html:34
-#: specivo/templates/themes/default/pages/projects/settings.html:123
+#: specivo/templates/themes/default/pages/projects/settings.html:143
 msgid "Currencies"
 msgstr "Devises"
 
@@ -8129,7 +8144,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/admin/currencies.html:26
 #: specivo/templates/themes/default/pages/admin/currencies.html:70
 #: specivo/templates/themes/default/pages/ai_usage/report.html:248
-#: specivo/templates/themes/default/pages/projects/settings.html:116
+#: specivo/templates/themes/default/pages/projects/settings.html:136
 msgid "Reporting currency"
 msgstr "Devise de rapport"
 
@@ -8183,7 +8198,7 @@ msgstr "Toutes les devises"
 #: specivo/templates/themes/default/pages/projects/_recurring_i18n.html:27
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:31
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:76
-#: specivo/templates/themes/default/pages/projects/settings.html:716
+#: specivo/templates/themes/default/pages/projects/settings.html:736
 msgid "Enabled"
 msgstr "Activé"
 
@@ -8224,16 +8239,16 @@ msgstr "Code spécial"
 
 #: specivo/templates/themes/default/pages/admin/currencies.html:87
 #: specivo/templates/themes/default/pages/projects/_recurring_i18n.html:29
-#: specivo/templates/themes/default/pages/projects/settings.html:726
-#: specivo/templates/themes/default/pages/projects/settings.html:1188
-#: specivo/templates/themes/default/pages/projects/settings.html:1485
+#: specivo/templates/themes/default/pages/projects/settings.html:746
+#: specivo/templates/themes/default/pages/projects/settings.html:1208
+#: specivo/templates/themes/default/pages/projects/settings.html:1505
 msgid "Enable"
 msgstr "Activer"
 
 #: specivo/templates/themes/default/pages/admin/currencies.html:87
 #: specivo/templates/themes/default/pages/projects/_recurring_i18n.html:30
-#: specivo/templates/themes/default/pages/projects/settings.html:1187
-#: specivo/templates/themes/default/pages/projects/settings.html:1484
+#: specivo/templates/themes/default/pages/projects/settings.html:1207
+#: specivo/templates/themes/default/pages/projects/settings.html:1504
 msgid "Disable"
 msgstr "Désactiver"
 
@@ -8465,7 +8480,7 @@ msgstr "Gérer"
 #: specivo/templates/themes/default/pages/admin/projects.html:42
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:289
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:324
-#: specivo/templates/themes/default/pages/projects/settings.html:269
+#: specivo/templates/themes/default/pages/projects/settings.html:289
 msgid "Groups"
 msgstr "Groupes"
 
@@ -8474,7 +8489,7 @@ msgid "Manage user groups and the project access they grant."
 msgstr "Gérez les groupes d'utilisateurs et l'accès aux projets qu'ils accordent."
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:171
-#: specivo/templates/themes/default/pages/admin/settings.html:128
+#: specivo/templates/themes/default/pages/admin/settings.html:142
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:5
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:13
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:3
@@ -8867,7 +8882,7 @@ msgstr "Un taux saisi ici l’emporte sur un taux importé ou récupéré du mê
 #: specivo/templates/themes/default/pages/issues/detail.html:661
 #: specivo/templates/themes/default/pages/issues/form.html:423
 #: specivo/templates/themes/default/pages/meetings/_participants_field.html:56
-#: specivo/templates/themes/default/pages/projects/settings.html:240
+#: specivo/templates/themes/default/pages/projects/settings.html:260
 msgid "Add"
 msgstr "Ajouter"
 
@@ -9171,14 +9186,14 @@ msgid "Search by name or login..."
 msgstr "Rechercher par nom ou identifiant…"
 
 #: specivo/templates/themes/default/pages/admin/group_detail.html:60
-#: specivo/templates/themes/default/pages/projects/settings.html:241
+#: specivo/templates/themes/default/pages/projects/settings.html:261
 msgid "Adding..."
 msgstr "Ajout…"
 
 #: specivo/templates/themes/default/pages/admin/group_detail.html:72
 #: specivo/templates/themes/default/pages/admin/groups.html:53
 #: specivo/templates/themes/default/pages/admin/projects.html:45
-#: specivo/templates/themes/default/pages/admin/settings.html:174
+#: specivo/templates/themes/default/pages/admin/settings.html:188
 #: specivo/templates/themes/default/pages/admin/user_detail.html:293
 #: specivo/templates/themes/default/pages/admin/users.html:49
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:177
@@ -9187,7 +9202,7 @@ msgstr "Ajout…"
 #: specivo/templates/themes/default/pages/issues/_development_items.html:55
 #: specivo/templates/themes/default/pages/issues/description_diff.html:75
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:82
-#: specivo/templates/themes/default/pages/projects/settings.html:279
+#: specivo/templates/themes/default/pages/projects/settings.html:299
 #: specivo/templates/themes/default/pages/timeline/_table.html:26
 #: specivo/templates/themes/default/pages/wiki/history.html:35
 msgid "Actions"
@@ -9240,7 +9255,7 @@ msgid "Showing the first %(shown)s of %(total)s groups."
 msgstr "Affichage des %(shown)s premiers groupes sur %(total)s."
 
 #: specivo/templates/themes/default/pages/admin/groups.html:49
-#: specivo/templates/themes/default/pages/projects/settings.html:184
+#: specivo/templates/themes/default/pages/projects/settings.html:204
 msgid "Group"
 msgstr "Groupe"
 
@@ -9298,9 +9313,9 @@ msgstr "Ce groupe n'accorde aucun accès à des projets ; rien n'est donc révoq
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:457
 #: specivo/templates/themes/default/pages/issues/_tab_attachments.html:139
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:118
-#: specivo/templates/themes/default/pages/projects/settings.html:560
-#: specivo/templates/themes/default/pages/projects/settings.html:661
-#: specivo/templates/themes/default/pages/projects/settings.html:1099
+#: specivo/templates/themes/default/pages/projects/settings.html:580
+#: specivo/templates/themes/default/pages/projects/settings.html:681
+#: specivo/templates/themes/default/pages/projects/settings.html:1119
 #: specivo/templates/themes/default/pages/wiki/show.html:287
 msgid "Deleting..."
 msgstr "Suppression…"
@@ -9319,7 +9334,7 @@ msgid "Create preset"
 msgstr "Créer le préréglage"
 
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:17
-#: specivo/templates/themes/default/pages/projects/settings.html:685
+#: specivo/templates/themes/default/pages/projects/settings.html:705
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:96
 msgid "Save Changes"
 msgstr "Enregistrer les modifications"
@@ -9337,7 +9352,7 @@ msgid "Use lowercase letters, numbers and dashes only."
 msgstr "Utilisez uniquement des lettres minuscules, des chiffres et des tirets."
 
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:21
-#: specivo/templates/themes/default/pages/projects/settings.html:677
+#: specivo/templates/themes/default/pages/projects/settings.html:697
 msgid "Schema definition is required."
 msgstr "La définition du schéma est obligatoire."
 
@@ -9346,7 +9361,7 @@ msgid "Root schema type must be \"object\"."
 msgstr "Le type racine du schéma doit être \"object\"."
 
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:23
-#: specivo/templates/themes/default/pages/projects/settings.html:679
+#: specivo/templates/themes/default/pages/projects/settings.html:699
 #, python-format
 msgid "Invalid JSON: %(error)s"
 msgstr "JSON invalide : %(error)s"
@@ -9461,7 +9476,7 @@ msgstr ""
 "megaphone, sprint, book, star"
 
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:196
-#: specivo/templates/themes/default/pages/projects/settings.html:856
+#: specivo/templates/themes/default/pages/projects/settings.html:876
 msgid "Schema Definition (JSON)"
 msgstr "Définition du schéma (JSON)"
 
@@ -9497,7 +9512,7 @@ msgstr "Supprimer le préréglage"
 #: specivo/templates/themes/default/pages/auth/_notification_preferences.html:67
 #: specivo/templates/themes/default/pages/projects/_concept_extraction.html:13
 #: specivo/templates/themes/default/pages/projects/settings.html:39
-#: specivo/templates/themes/default/pages/projects/settings.html:923
+#: specivo/templates/themes/default/pages/projects/settings.html:943
 #: specivo/templates/themes/default/pages/wiki/edit.html:41
 msgid "Failed to save"
 msgstr "Échec de l'enregistrement"
@@ -9519,7 +9534,7 @@ msgstr "Archivé"
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:42
 #: specivo/templates/themes/default/pages/issues/list.html:42
 #: specivo/templates/themes/default/pages/meetings/series_detail.html:136
-#: specivo/templates/themes/default/pages/projects/settings.html:518
+#: specivo/templates/themes/default/pages/projects/settings.html:538
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:107
 #: specivo/templates/themes/default/pages/projects/version_detail.html:86
 #: specivo/templates/themes/default/pages/timeline/_body.html:62
@@ -9610,7 +9625,7 @@ msgstr "Brève description du projet..."
 
 #: specivo/templates/themes/default/pages/admin/projects.html:137
 #: specivo/templates/themes/default/pages/projects/list.html:63
-#: specivo/templates/themes/default/pages/projects/settings.html:1061
+#: specivo/templates/themes/default/pages/projects/settings.html:1081
 msgid "Color"
 msgstr "Couleur"
 
@@ -10025,11 +10040,25 @@ msgstr ""
 "projet peut le désactiver pour lui-même."
 
 #: specivo/templates/themes/default/pages/admin/settings.html:71
-#: specivo/templates/themes/default/pages/projects/settings.html:144
+msgid "Link suggestions"
+msgstr "Suggestions de liens"
+
+#: specivo/templates/themes/default/pages/admin/settings.html:77
+msgid "Allow link suggestions across projects"
+msgstr "Autoriser les suggestions de liens entre projets"
+
+#: specivo/templates/themes/default/pages/admin/settings.html:79
+msgid "Both projects must opt in before suggestions can cross between them."
+msgstr ""
+"Les deux projets doivent activer cette option pour recevoir des "
+"suggestions de liens entre eux."
+
+#: specivo/templates/themes/default/pages/admin/settings.html:85
+#: specivo/templates/themes/default/pages/projects/settings.html:164
 msgid "Anonymous access"
 msgstr "Accès anonyme"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:73
+#: specivo/templates/themes/default/pages/admin/settings.html:87
 msgid ""
 "This is the instance-wide gate for anonymous reading, and turning it on "
 "exposes nothing by itself. A public project can only be read without an "
@@ -10042,34 +10071,34 @@ msgstr ""
 "opté pour la lecture anonyme, projet par projet, dans ses propres "
 "paramètres."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:76
+#: specivo/templates/themes/default/pages/admin/settings.html:90
 msgid "Anonymous access is on."
 msgstr "L'accès anonyme est activé."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:76
+#: specivo/templates/themes/default/pages/admin/settings.html:90
 msgid "Anonymous access is off."
 msgstr "L'accès anonyme est désactivé."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:77
+#: specivo/templates/themes/default/pages/admin/settings.html:91
 #, python-format
 msgid "%(count)s project is opted in."
 msgid_plural "%(count)s projects are opted in."
 msgstr[0] "%(count)s projet a opté pour la lecture anonyme."
 msgstr[1] "%(count)s projets ont opté pour la lecture anonyme."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:89
+#: specivo/templates/themes/default/pages/admin/settings.html:103
 msgid "Turn off"
 msgstr "Désactiver"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:92
+#: specivo/templates/themes/default/pages/admin/settings.html:106
 msgid "Turn on"
 msgstr "Activer"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:100
+#: specivo/templates/themes/default/pages/admin/settings.html:114
 msgid "Let search engines index public pages"
 msgstr "Autoriser les moteurs de recherche à indexer les pages publiques"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:102
+#: specivo/templates/themes/default/pages/admin/settings.html:116
 msgid ""
 "Only pages anyone can read without an account are offered: the project "
 "list, and the project pages, issues and wiki pages of projects opted in "
@@ -10082,11 +10111,11 @@ msgstr ""
 "Tout le reste reste marqué noindex. robots.txt et /sitemap.xml suivent ce"
 " réglage."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:109
+#: specivo/templates/themes/default/pages/admin/settings.html:123
 msgid "Meeting recordings"
 msgstr "Enregistrements des réunions"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:111
+#: specivo/templates/themes/default/pages/admin/settings.html:125
 msgid ""
 "Uploaded recordings are played as they were uploaded. Uploads that the "
 "media worker cannot read as a recording with sound are deleted, and the "
@@ -10096,11 +10125,11 @@ msgstr ""
 "envois que le worker média ne peut pas lire comme un enregistrement avec "
 "du son sont supprimés, et la réunion en indique la raison."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:114
+#: specivo/templates/themes/default/pages/admin/settings.html:128
 msgid "Playing uploads as they are means:"
 msgstr "Lire les envois tels quels signifie :"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:116
+#: specivo/templates/themes/default/pages/admin/settings.html:130
 msgid ""
 "A crafted file can target bugs in the browser's media decoder on the "
 "computer of anyone who plays it."
@@ -10108,7 +10137,7 @@ msgstr ""
 "Un fichier malveillant peut exploiter des failles du décodeur multimédia "
 "du navigateur sur l'ordinateur de quiconque le lit."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:117
+#: specivo/templates/themes/default/pages/admin/settings.html:131
 msgid ""
 "Recordings can carry personal metadata, such as a location, a device or "
 "an owner's name, and every reader can download it."
@@ -10117,7 +10146,7 @@ msgstr ""
 "un lieu, un appareil ou le nom d'un propriétaire, et tout lecteur peut "
 "les télécharger."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:118
+#: specivo/templates/themes/default/pages/admin/settings.html:132
 msgid ""
 "Specivo's file headers stop a file from running as a web page on this "
 "site, but they do not protect the decoder."
@@ -10125,7 +10154,7 @@ msgstr ""
 "Les en-têtes de fichier de Specivo empêchent un fichier de s'exécuter "
 "comme une page web sur ce site, mais ils ne protègent pas le décodeur."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:120
+#: specivo/templates/themes/default/pages/admin/settings.html:134
 msgid ""
 "Only let people you trust upload recordings to projects whose readers you"
 " cannot vouch for, or convert recordings before you upload them."
@@ -10134,11 +10163,11 @@ msgstr ""
 "dans les projets dont vous ne pouvez pas garantir les lecteurs, ou "
 "convertissez les enregistrements avant de les envoyer."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:125
+#: specivo/templates/themes/default/pages/admin/settings.html:139
 msgid "Authentication"
 msgstr "Authentification"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:127
+#: specivo/templates/themes/default/pages/admin/settings.html:141
 msgid ""
 "How people sign in. Identity providers are configured under Single sign-"
 "on."
@@ -10146,7 +10175,7 @@ msgstr ""
 "Comment les utilisateurs se connectent. Les fournisseurs d'identité se "
 "configurent dans Authentification unique."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:131
+#: specivo/templates/themes/default/pages/admin/settings.html:145
 msgid ""
 "SSO_FORCE_LOCAL_LOGIN is on: the password form is always shown and nobody"
 " is redirected automatically."
@@ -10154,23 +10183,23 @@ msgstr ""
 "SSO_FORCE_LOCAL_LOGIN est activé : le formulaire de mot de passe est "
 "toujours affiché et personne n'est redirigé automatiquement."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:137
+#: specivo/templates/themes/default/pages/admin/settings.html:151
 msgid "Hide the password form on the login page"
 msgstr "Masquer le formulaire de mot de passe sur la page de connexion"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:138
+#: specivo/templates/themes/default/pages/admin/settings.html:152
 msgid "Administrators can still reach it at /login/?local=1."
 msgstr "Les administrateurs peuvent toujours y accéder via /login/?local=1."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:142
+#: specivo/templates/themes/default/pages/admin/settings.html:156
 msgid "Only administrators may sign in with a password"
 msgstr "Seuls les administrateurs peuvent se connecter avec un mot de passe"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:146
+#: specivo/templates/themes/default/pages/admin/settings.html:160
 msgid "Users who sign in through SSO may use API keys"
 msgstr "Les utilisateurs connectés via SSO peuvent utiliser des clés API"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:147
+#: specivo/templates/themes/default/pages/admin/settings.html:161
 msgid ""
 "Applies to users without a password. While it is off they cannot create "
 "keys and their existing keys stop working. Service accounts are never "
@@ -10180,21 +10209,21 @@ msgstr ""
 "ils ne peuvent pas créer de clés et leurs clés existantes cessent de "
 "fonctionner. Les comptes de service ne sont jamais concernés."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:150
+#: specivo/templates/themes/default/pages/admin/settings.html:164
 msgid "Redirect the login page to"
 msgstr "Rediriger la page de connexion vers"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:152
+#: specivo/templates/themes/default/pages/admin/settings.html:166
 msgid "No automatic redirect"
 msgstr "Pas de redirection automatique"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:154
-#: specivo/templates/themes/default/pages/projects/settings.html:1180
-#: specivo/templates/themes/default/pages/projects/settings.html:1475
+#: specivo/templates/themes/default/pages/admin/settings.html:168
+#: specivo/templates/themes/default/pages/projects/settings.html:1200
+#: specivo/templates/themes/default/pages/projects/settings.html:1495
 msgid "disabled"
 msgstr "désactivé"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:157
+#: specivo/templates/themes/default/pages/admin/settings.html:171
 msgid ""
 "Sends visitors straight to this identity provider. /login/?local=1 "
 "bypasses it."
@@ -10202,21 +10231,21 @@ msgstr ""
 "Envoie directement les visiteurs vers ce fournisseur d'identité. "
 "/login/?local=1 le contourne."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:164
+#: specivo/templates/themes/default/pages/admin/settings.html:178
 msgid "Setting updated."
 msgstr "Paramètre mis à jour."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:165
+#: specivo/templates/themes/default/pages/admin/settings.html:179
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:33
 msgid "Failed to save."
 msgstr "Échec de l'enregistrement."
 
-#: specivo/templates/themes/default/pages/admin/settings.html:173
-#: specivo/templates/themes/default/pages/projects/settings.html:945
+#: specivo/templates/themes/default/pages/admin/settings.html:187
+#: specivo/templates/themes/default/pages/projects/settings.html:965
 msgid "Value"
 msgstr "Valeur"
 
-#: specivo/templates/themes/default/pages/admin/settings.html:180
+#: specivo/templates/themes/default/pages/admin/settings.html:194
 msgid "No settings configured."
 msgstr "Aucun paramètre configuré."
 
@@ -10292,7 +10321,7 @@ msgid "This environment variable name is not allowed"
 msgstr "Ce nom de variable d'environnement n'est pas autorisé"
 
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:49
-#: specivo/templates/themes/default/pages/projects/settings.html:128
+#: specivo/templates/themes/default/pages/projects/settings.html:148
 msgid "Not set"
 msgstr "Non défini"
 
@@ -10387,6 +10416,7 @@ msgstr "Pas encore connu : aucune connexion depuis l'activation"
 
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:71
 #: specivo/templates/themes/default/pages/auth/_ai_billing_account_macros.html:45
+#: specivo/templates/themes/default/pages/projects/settings.html:89
 msgid "Off"
 msgstr "Désactivée"
 
@@ -10479,8 +10509,8 @@ msgstr "URI de redirection"
 #: specivo/templates/themes/default/pages/auth/api_keys.html:17
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:13
 #: specivo/templates/themes/default/pages/my/calendar_feeds.html:78
-#: specivo/templates/themes/default/pages/projects/settings.html:1126
-#: specivo/templates/themes/default/pages/projects/settings.html:1358
+#: specivo/templates/themes/default/pages/projects/settings.html:1146
+#: specivo/templates/themes/default/pages/projects/settings.html:1378
 msgid "Copy"
 msgstr "Copier"
 
@@ -10489,8 +10519,8 @@ msgstr "Copier"
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:387
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:412
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:394
-#: specivo/templates/themes/default/pages/projects/settings.html:1127
-#: specivo/templates/themes/default/pages/projects/settings.html:1359
+#: specivo/templates/themes/default/pages/projects/settings.html:1147
+#: specivo/templates/themes/default/pages/projects/settings.html:1379
 msgid "Copied"
 msgstr "Copié"
 
@@ -11375,7 +11405,7 @@ msgstr "Dernière connexion"
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:235
 #: specivo/templates/themes/default/pages/auth/profile.html:252
-#: specivo/templates/themes/default/pages/projects/settings.html:1727
+#: specivo/templates/themes/default/pages/projects/settings.html:1747
 msgid "Disconnect"
 msgstr "Dissocier"
 
@@ -11484,12 +11514,12 @@ msgstr ""
 "n'est nécessaire."
 
 #: specivo/templates/themes/default/pages/admin/users.html:16
-#: specivo/templates/themes/default/pages/projects/settings.html:189
+#: specivo/templates/themes/default/pages/projects/settings.html:209
 msgid "Password: required for regular users."
 msgstr "Mot de passe : obligatoire pour les utilisateurs standard."
 
 #: specivo/templates/themes/default/pages/admin/users.html:17
-#: specivo/templates/themes/default/pages/projects/settings.html:190
+#: specivo/templates/themes/default/pages/projects/settings.html:210
 msgid "Failed to create user."
 msgstr "Échec de la création de l'utilisateur."
 
@@ -11589,14 +11619,14 @@ msgstr "Sélection : %(count)s"
 
 #: specivo/templates/themes/default/pages/admin/versions.html:18
 #: specivo/templates/themes/default/pages/projects/roadmap.html:57
-#: specivo/templates/themes/default/pages/projects/settings.html:385
+#: specivo/templates/themes/default/pages/projects/settings.html:405
 #, python-format
 msgid "%(count)s open"
 msgstr "%(count)s ouverts"
 
 #: specivo/templates/themes/default/pages/admin/versions.html:19
 #: specivo/templates/themes/default/pages/projects/roadmap.html:58
-#: specivo/templates/themes/default/pages/projects/settings.html:386
+#: specivo/templates/themes/default/pages/projects/settings.html:406
 #, python-format
 msgid "%(count)s closed"
 msgstr "%(count)s fermé(s)"
@@ -11623,7 +11653,7 @@ msgstr "Rouvrir"
 #: specivo/templates/themes/default/pages/admin/versions.html:84
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:38
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:244
-#: specivo/templates/themes/default/pages/projects/settings.html:442
+#: specivo/templates/themes/default/pages/projects/settings.html:462
 msgid "Progress"
 msgstr "Progression"
 
@@ -11640,7 +11670,7 @@ msgid "Select tracker..."
 msgstr "Sélectionner un tracker..."
 
 #: specivo/templates/themes/default/pages/admin/workflows.html:31
-#: specivo/templates/themes/default/pages/projects/settings.html:232
+#: specivo/templates/themes/default/pages/projects/settings.html:252
 msgid "Select role..."
 msgstr "Sélectionner un rôle..."
 
@@ -11942,15 +11972,15 @@ msgstr "Session"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:18
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:156
-#: specivo/templates/themes/default/pages/projects/settings.html:1253
-#: specivo/templates/themes/default/pages/projects/settings.html:1543
+#: specivo/templates/themes/default/pages/projects/settings.html:1273
+#: specivo/templates/themes/default/pages/projects/settings.html:1563
 msgid "Newer"
 msgstr "Plus récents"
 
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:19
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:157
-#: specivo/templates/themes/default/pages/projects/settings.html:1255
-#: specivo/templates/themes/default/pages/projects/settings.html:1545
+#: specivo/templates/themes/default/pages/projects/settings.html:1275
+#: specivo/templates/themes/default/pages/projects/settings.html:1565
 msgid "Older"
 msgstr "Plus anciens"
 
@@ -13470,7 +13500,7 @@ msgstr "Exclues uniquement"
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:210
 #: specivo/templates/themes/default/pages/meetings/_selection.html:73
 #: specivo/templates/themes/default/pages/meetings/_selection.html:122
-#: specivo/templates/themes/default/pages/projects/settings.html:1065
+#: specivo/templates/themes/default/pages/projects/settings.html:1085
 msgid "Clear"
 msgstr "Effacer"
 
@@ -13527,7 +13557,7 @@ msgstr "Route"
 
 #: specivo/templates/themes/default/pages/ai_usage/project.html:92
 #: specivo/templates/themes/default/pages/ai_usage/report.html:239
-#: specivo/templates/themes/default/pages/projects/settings.html:763
+#: specivo/templates/themes/default/pages/projects/settings.html:783
 msgid "Usage"
 msgstr "Utilisation"
 
@@ -15801,7 +15831,7 @@ msgstr "Dates de début"
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:10
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:11
 #: specivo/templates/themes/default/pages/projects/settings.html:26
-#: specivo/templates/themes/default/pages/projects/settings.html:583
+#: specivo/templates/themes/default/pages/projects/settings.html:603
 msgid "Recurring tasks"
 msgstr "Tâches récurrentes"
 
@@ -16185,7 +16215,7 @@ msgid "edited wiki page"
 msgstr "a modifié la page wiki"
 
 #: specivo/templates/themes/default/pages/dashboard/_activity.html:46
-#: specivo/templates/themes/default/pages/projects/settings.html:1111
+#: specivo/templates/themes/default/pages/projects/settings.html:1131
 msgid "Issue updated"
 msgstr "Ticket mis à jour"
 
@@ -16204,7 +16234,7 @@ msgid "Resolved (%(status)s)"
 msgstr "Résolu (%(status)s)"
 
 #: specivo/templates/themes/default/pages/dashboard/_activity.html:50
-#: specivo/templates/themes/default/pages/projects/settings.html:1110
+#: specivo/templates/themes/default/pages/projects/settings.html:1130
 msgid "Issue created"
 msgstr "Ticket créé"
 
@@ -16727,8 +16757,13 @@ msgstr ""
 "wiki (wiki:ACME/nom-de-page)."
 
 #: specivo/templates/themes/default/pages/decisions/form.html:109
-msgid "This decision has a source you cannot open, so you cannot change or clear it. Leave this field empty to keep it."
-msgstr "Cette décision a une source que vous ne pouvez pas ouvrir ; vous ne pouvez donc ni la modifier ni la retirer. Laissez ce champ vide pour la conserver."
+msgid ""
+"This decision has a source you cannot open, so you cannot change or clear"
+" it. Leave this field empty to keep it."
+msgstr ""
+"Cette décision a une source que vous ne pouvez pas ouvrir ; vous ne "
+"pouvez donc ni la modifier ni la retirer. Laissez ce champ vide pour la "
+"conserver."
 
 #: specivo/templates/themes/default/pages/decisions/form.html:112
 msgid ""
@@ -16770,10 +16805,10 @@ msgstr ""
 #: specivo/templates/themes/default/pages/meetings/form.html:135
 #: specivo/templates/themes/default/pages/meetings/series_form.html:156
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:286
-#: specivo/templates/themes/default/pages/projects/settings.html:389
-#: specivo/templates/themes/default/pages/projects/settings.html:975
-#: specivo/templates/themes/default/pages/projects/settings.html:1125
-#: specivo/templates/themes/default/pages/projects/settings.html:1357
+#: specivo/templates/themes/default/pages/projects/settings.html:409
+#: specivo/templates/themes/default/pages/projects/settings.html:995
+#: specivo/templates/themes/default/pages/projects/settings.html:1145
+#: specivo/templates/themes/default/pages/projects/settings.html:1377
 msgid "Save changes"
 msgstr "Enregistrer les modifications"
 
@@ -17897,7 +17932,7 @@ msgstr "Dernière page"
 
 #: specivo/templates/themes/default/pages/issues/_development.html:12
 #: specivo/templates/themes/default/pages/issues/detail.html:341
-#: specivo/templates/themes/default/pages/projects/settings.html:1681
+#: specivo/templates/themes/default/pages/projects/settings.html:1701
 msgid "Development"
 msgstr "Développement"
 
@@ -18051,7 +18086,7 @@ msgid "Neutral"
 msgstr "Neutre"
 
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:51
-#: specivo/templates/themes/default/pages/projects/settings.html:1128
+#: specivo/templates/themes/default/pages/projects/settings.html:1148
 msgid "Pending"
 msgstr "En attente"
 
@@ -19053,7 +19088,7 @@ msgstr "Constat écarté"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_settings.html:3
 #: specivo/templates/themes/default/pages/projects/settings.html:37
-#: specivo/templates/themes/default/pages/projects/settings.html:922
+#: specivo/templates/themes/default/pages/projects/settings.html:942
 msgid "Saved successfully."
 msgstr "Enregistré avec succès."
 
@@ -19383,7 +19418,7 @@ msgstr "Alex Kim: On commence par les dates de livraison ?"
 #: specivo/templates/themes/default/pages/meetings/_import.html:45
 #: specivo/templates/themes/default/pages/meetings/_import.html:66
 #: specivo/templates/themes/default/pages/meetings/_import_preview.html:54
-#: specivo/templates/themes/default/pages/projects/settings.html:1746
+#: specivo/templates/themes/default/pages/projects/settings.html:1766
 msgid "Format"
 msgstr "Format"
 
@@ -20288,7 +20323,7 @@ msgid "Nobody chose who this is yet"
 msgstr "Personne n'a encore indiqué de qui il s'agit"
 
 #: specivo/templates/themes/default/pages/meetings/_speaker_row.html:42
-#: specivo/templates/themes/default/pages/projects/settings.html:1736
+#: specivo/templates/themes/default/pages/projects/settings.html:1756
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:98
 msgid "Saved"
 msgstr "Enregistré"
@@ -22544,7 +22579,7 @@ msgid "Subprojects"
 msgstr "Sous-projets"
 
 #: specivo/templates/themes/default/pages/projects/detail.html:107
-#: specivo/templates/themes/default/pages/projects/settings.html:364
+#: specivo/templates/themes/default/pages/projects/settings.html:384
 msgid "Enabled Modules"
 msgstr "Modules activés"
 
@@ -22625,47 +22660,47 @@ msgstr "Modèles"
 
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:38
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:12
-#: specivo/templates/themes/default/pages/projects/settings.html:588
+#: specivo/templates/themes/default/pages/projects/settings.html:608
 msgid "New pattern"
 msgstr "Nouveau modèle"
 
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:46
-#: specivo/templates/themes/default/pages/projects/settings.html:595
+#: specivo/templates/themes/default/pages/projects/settings.html:615
 msgid "No recurring tasks yet"
 msgstr "Aucune tâche récurrente pour le moment"
 
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:50
-#: specivo/templates/themes/default/pages/projects/settings.html:598
+#: specivo/templates/themes/default/pages/projects/settings.html:618
 msgid "Create first pattern"
 msgstr "Créer un premier modèle"
 
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:61
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:91
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:81
-#: specivo/templates/themes/default/pages/projects/settings.html:608
+#: specivo/templates/themes/default/pages/projects/settings.html:628
 msgid "Schedule"
 msgstr "Planification"
 
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:62
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:46
-#: specivo/templates/themes/default/pages/projects/settings.html:609
+#: specivo/templates/themes/default/pages/projects/settings.html:629
 msgid "Mode"
 msgstr "Mode"
 
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:105
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:119
-#: specivo/templates/themes/default/pages/projects/settings.html:648
-#: specivo/templates/themes/default/pages/projects/settings.html:662
+#: specivo/templates/themes/default/pages/projects/settings.html:668
+#: specivo/templates/themes/default/pages/projects/settings.html:682
 msgid "Delete pattern"
 msgstr "Supprimer le modèle"
 
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:112
-#: specivo/templates/themes/default/pages/projects/settings.html:655
+#: specivo/templates/themes/default/pages/projects/settings.html:675
 msgid "Delete recurring pattern"
 msgstr "Supprimer le modèle récurrent"
 
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:112
-#: specivo/templates/themes/default/pages/projects/settings.html:655
+#: specivo/templates/themes/default/pages/projects/settings.html:675
 msgid "? Already-generated issues are kept; only the pattern is removed."
 msgstr "? Les tickets déjà générés sont conservés ; seul le modèle est supprimé."
 
@@ -22805,8 +22840,8 @@ msgid "Live preview"
 msgstr "Aperçu en direct"
 
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:231
-#: specivo/templates/themes/default/pages/projects/settings.html:1210
-#: specivo/templates/themes/default/pages/projects/settings.html:1507
+#: specivo/templates/themes/default/pages/projects/settings.html:1230
+#: specivo/templates/themes/default/pages/projects/settings.html:1527
 msgid "Refresh"
 msgstr "Actualiser"
 
@@ -23053,7 +23088,7 @@ msgid "Create pattern"
 msgstr "Créer le modèle"
 
 #: specivo/templates/themes/default/pages/projects/roadmap.html:16
-#: specivo/templates/themes/default/pages/projects/settings.html:409
+#: specivo/templates/themes/default/pages/projects/settings.html:429
 msgid "Sort versions"
 msgstr "Trier les versions"
 
@@ -23093,12 +23128,12 @@ msgid "Completed versions"
 msgstr "Versions terminées"
 
 #: specivo/templates/themes/default/pages/projects/settings.html:31
-#: specivo/templates/themes/default/pages/projects/settings.html:1136
+#: specivo/templates/themes/default/pages/projects/settings.html:1156
 msgid "Webhooks"
 msgstr "Webhooks"
 
 #: specivo/templates/themes/default/pages/projects/settings.html:32
-#: specivo/templates/themes/default/pages/projects/settings.html:1384
+#: specivo/templates/themes/default/pages/projects/settings.html:1404
 msgid "Repositories"
 msgstr "Dépôts"
 
@@ -23127,15 +23162,37 @@ msgstr ""
 "désactivés pour toute l'instance."
 
 #: specivo/templates/themes/default/pages/projects/settings.html:80
-#: specivo/templates/themes/default/pages/projects/settings.html:149
+#: specivo/templates/themes/default/pages/projects/settings.html:169
 msgid "Instance settings"
 msgstr "Paramètres de l'instance"
 
 #: specivo/templates/themes/default/pages/projects/settings.html:84
+msgid "Link suggestion method"
+msgstr "Méthode de suggestion de liens"
+
+#: specivo/templates/themes/default/pages/projects/settings.html:86
+msgid "Automatic"
+msgstr "Automatique"
+
+#: specivo/templates/themes/default/pages/projects/settings.html:93
+msgid "Keyword similarity threshold"
+msgstr "Seuil de similarité par mots-clés"
+
+#: specivo/templates/themes/default/pages/projects/settings.html:99
+msgid "Suggest links to other projects"
+msgstr "Suggérer des liens vers d’autres projets"
+
+#: specivo/templates/themes/default/pages/projects/settings.html:101
+msgid "The instance and the other project must allow cross-project suggestions."
+msgstr ""
+"L’instance et l’autre projet doivent autoriser les suggestions de liens "
+"entre projets."
+
+#: specivo/templates/themes/default/pages/projects/settings.html:104
 msgid "Metadata keys in the link graph"
 msgstr "Clés de métadonnées dans le graphe des liens"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:86
+#: specivo/templates/themes/default/pages/projects/settings.html:106
 msgid ""
 "Comma-separated issue metadata keys, at most 10. Each value of these keys"
 " becomes a node in the link graph, so agents can list everything in a "
@@ -23146,11 +23203,11 @@ msgstr ""
 "pour que les agents puissent lister tout ce qui se trouve dans un "
 "composant. Laissez vide pour n'en utiliser aucune."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:91
+#: specivo/templates/themes/default/pages/projects/settings.html:111
 msgid "Let agents confirm links"
 msgstr "Autoriser les agents à confirmer les liens"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:93
+#: specivo/templates/themes/default/pages/projects/settings.html:113
 msgid ""
 "Agents (API keys and MCP) may then confirm links that a rule or a model "
 "made. Their confirmation is shown as an agent's, never as a person's. "
@@ -23161,27 +23218,27 @@ msgstr ""
 "agent, jamais comme celle d'une personne. Seule une personne connectée "
 "peut activer cette option."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:96
+#: specivo/templates/themes/default/pages/projects/settings.html:116
 msgid "People in the link graph"
 msgstr "Personnes dans le graphe des liens"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:99
+#: specivo/templates/themes/default/pages/projects/settings.html:119
 msgid "Issue authors"
 msgstr "Auteurs des tickets"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:103
+#: specivo/templates/themes/default/pages/projects/settings.html:123
 msgid "People who commented on an issue"
 msgstr "Personnes ayant commenté un ticket"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:107
+#: specivo/templates/themes/default/pages/projects/settings.html:127
 msgid "Wiki page editors"
 msgstr "Éditeurs des pages wiki"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:111
+#: specivo/templates/themes/default/pages/projects/settings.html:131
 msgid "People who logged time on an issue"
 msgstr "Personnes ayant saisi du temps sur un ticket"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:113
+#: specivo/templates/themes/default/pages/projects/settings.html:133
 msgid ""
 "Off by default. When on, the link graph and \"who knows\" show who worked"
 " on each issue or page, to signed-in readers only, and only from comments"
@@ -23194,30 +23251,30 @@ msgstr ""
 " temps que le lecteur peut voir. Seule une personne connectée peut "
 "activer ces options."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:118
+#: specivo/templates/themes/default/pages/projects/settings.html:138
 #, python-format
 msgid "Instance default (%(code)s)"
 msgstr "Valeur par défaut de l'instance (%(code)s)"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:123
+#: specivo/templates/themes/default/pages/projects/settings.html:143
 msgid "The currency this project's money reports are shown in."
 msgstr ""
 "La devise dans laquelle les rapports financiers de ce projet sont "
 "affichés."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:126
+#: specivo/templates/themes/default/pages/projects/settings.html:146
 msgid "Who pays for AI usage"
 msgstr "Qui paie l'utilisation de l'IA"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:129
+#: specivo/templates/themes/default/pages/projects/settings.html:149
 msgid "The employer"
 msgstr "L'employeur"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:130
+#: specivo/templates/themes/default/pages/projects/settings.html:150
 msgid "The employee"
 msgstr "Le salarié"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:132
+#: specivo/templates/themes/default/pages/projects/settings.html:152
 msgid ""
 "Used for AI usage on this project when no billing account decides who "
 "paid. Changing it updates the usage already logged that took the default."
@@ -23226,15 +23283,15 @@ msgstr ""
 "facturation ne détermine qui a payé. Le modifier met à jour l'utilisation"
 " déjà consignée qui a pris la valeur par défaut."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:143
+#: specivo/templates/themes/default/pages/projects/settings.html:163
 msgid "Anonymous access saved."
 msgstr "Accès anonyme enregistré."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:143
+#: specivo/templates/themes/default/pages/projects/settings.html:163
 msgid "Could not save anonymous access."
 msgstr "Impossible d'enregistrer l'accès anonyme."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:145
+#: specivo/templates/themes/default/pages/projects/settings.html:165
 msgid ""
 "Choose which parts of this public project are opted in to anonymous "
 "reading. Only instance administrators can see or change this section."
@@ -23243,11 +23300,11 @@ msgstr ""
 "anonyme. Seuls les administrateurs de l'instance peuvent voir ou modifier"
 " cette section."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:147
+#: specivo/templates/themes/default/pages/projects/settings.html:167
 msgid "Anonymous access is turned on for the whole instance."
 msgstr "L'accès anonyme est activé pour toute l'instance."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:149
+#: specivo/templates/themes/default/pages/projects/settings.html:169
 msgid ""
 "These settings have no effect while anonymous access is turned off for "
 "the whole instance."
@@ -23255,57 +23312,57 @@ msgstr ""
 "Ces paramètres n'ont aucun effet tant que l'accès anonyme est désactivé "
 "pour toute l'instance."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:177
+#: specivo/templates/themes/default/pages/projects/settings.html:197
 msgid "1 person"
 msgstr "1 personne"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:178
+#: specivo/templates/themes/default/pages/projects/settings.html:198
 #, python-format
 msgid "%d people"
 msgstr "%d personnes"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:179
+#: specivo/templates/themes/default/pages/projects/settings.html:199
 msgid "added."
 msgstr "ajouté."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:180
+#: specivo/templates/themes/default/pages/projects/settings.html:200
 msgid "Failed to add member."
 msgstr "Échec de l'ajout du membre."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:181
+#: specivo/templates/themes/default/pages/projects/settings.html:201
 msgid "Failed to update roles."
 msgstr "Échec de la mise à jour des rôles."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:182
+#: specivo/templates/themes/default/pages/projects/settings.html:202
 #, python-format
 msgid "Remove %s from this project?"
 msgstr "Retirer %s de ce projet ?"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:183
+#: specivo/templates/themes/default/pages/projects/settings.html:203
 #, python-format
 msgid "Remove the group %s? %d people lose the access it grants."
 msgstr "Retirer le groupe %s ? %d personnes perdent l'accès qu'il accorde."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:186
+#: specivo/templates/themes/default/pages/projects/settings.html:206
 #, python-format
 msgid "No user or group matches “%s”."
 msgstr "Aucun utilisateur ni groupe ne correspond à « %s »."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:187
+#: specivo/templates/themes/default/pages/projects/settings.html:207
 #, python-format
 msgid "Create user “%s”…"
 msgstr "Créer l'utilisateur « %s »…"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:188
+#: specivo/templates/themes/default/pages/projects/settings.html:208
 #, python-format
 msgid "%s created. Choose a role and click Add."
 msgstr "%s créé. Choisissez un rôle et cliquez sur Ajouter."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:196
+#: specivo/templates/themes/default/pages/projects/settings.html:216
 msgid "Add Member"
 msgstr "Ajouter un membre"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:198
+#: specivo/templates/themes/default/pages/projects/settings.html:218
 msgid ""
 "Grant access to one person, or to a group so everyone in it gets the same"
 " roles. Start typing and pick an existing user or group from the list."
@@ -23314,15 +23371,15 @@ msgstr ""
 "obtiennent les mêmes rôles. Commencez à saisir puis choisissez un "
 "utilisateur ou un groupe existant dans la liste."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:202
+#: specivo/templates/themes/default/pages/projects/settings.html:222
 msgid "User or group"
 msgstr "Utilisateur ou groupe"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:203
+#: specivo/templates/themes/default/pages/projects/settings.html:223
 msgid "Search people and groups..."
 msgstr "Rechercher des personnes et des groupes..."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:219
+#: specivo/templates/themes/default/pages/projects/settings.html:239
 msgid ""
 "Only existing users can be added. If they have no account yet, ask an "
 "administrator to create one."
@@ -23330,192 +23387,192 @@ msgstr ""
 "Seuls des utilisateurs existants peuvent être ajoutés. S'ils n'ont pas "
 "encore de compte, demandez à un administrateur d'en créer un."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:245
+#: specivo/templates/themes/default/pages/projects/settings.html:265
 msgid "Pick a user or group from the list to enable Add."
 msgstr "Choisissez un utilisateur ou un groupe dans la liste pour activer Ajouter."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:261
+#: specivo/templates/themes/default/pages/projects/settings.html:281
 msgid "Project Access"
 msgstr "Accès au projet"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:267
+#: specivo/templates/themes/default/pages/projects/settings.html:287
 msgid "Direct members"
 msgstr "Membres directs"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:271
+#: specivo/templates/themes/default/pages/projects/settings.html:291
 msgid "People with access"
 msgstr "Personnes ayant accès"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:285
+#: specivo/templates/themes/default/pages/projects/settings.html:305
 msgid "No members."
 msgstr "Aucun membre."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:300
+#: specivo/templates/themes/default/pages/projects/settings.html:320
 msgid "Show who this covers"
 msgstr "Voir qui est concerné"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:301
+#: specivo/templates/themes/default/pages/projects/settings.html:321
 msgid "Hide"
 msgstr "Masquer"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:308
+#: specivo/templates/themes/default/pages/projects/settings.html:328
 msgid "via this group only"
 msgstr "via ce groupe uniquement"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:317
+#: specivo/templates/themes/default/pages/projects/settings.html:337
 msgid "Click to edit roles"
 msgstr "Cliquez pour modifier les rôles"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:320
+#: specivo/templates/themes/default/pages/projects/settings.html:340
 msgid "Edit roles"
 msgstr "Modifier les rôles"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:334
+#: specivo/templates/themes/default/pages/projects/settings.html:354
 msgid "Edit Roles"
 msgstr "Modifier les rôles"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:336
+#: specivo/templates/themes/default/pages/projects/settings.html:356
 msgid "These roles apply to everyone in the group."
 msgstr "Ces rôles s'appliquent à toutes les personnes du groupe."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:360
+#: specivo/templates/themes/default/pages/projects/settings.html:380
 msgid "Module updated."
 msgstr "Module mis à jour."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:377
+#: specivo/templates/themes/default/pages/projects/settings.html:397
 #, python-format
 msgid "Version \"%(name)s\" created."
 msgstr "Version « %(name)s » créée."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:378
+#: specivo/templates/themes/default/pages/projects/settings.html:398
 #, python-format
 msgid "Version \"%(name)s\" updated."
 msgstr "Version « %(name)s » mise à jour."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:379
+#: specivo/templates/themes/default/pages/projects/settings.html:399
 #, python-format
 msgid "Version \"%(name)s\" deleted."
 msgstr "Version « %(name)s » supprimée."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:380
+#: specivo/templates/themes/default/pages/projects/settings.html:400
 msgid "Failed to save version."
 msgstr "Échec de l'enregistrement de la version."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:381
+#: specivo/templates/themes/default/pages/projects/settings.html:401
 msgid "Failed to delete version."
 msgstr "Échec de la suppression de la version."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:383
+#: specivo/templates/themes/default/pages/projects/settings.html:403
 msgid "Create versions to organize your issues into releases and milestones."
 msgstr "Créez des versions pour organiser vos tickets en livraisons et jalons."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:384
+#: specivo/templates/themes/default/pages/projects/settings.html:404
 msgid "No versions have been created for this project yet."
 msgstr "Aucune version n'a encore été créée pour ce projet."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:387
+#: specivo/templates/themes/default/pages/projects/settings.html:407
 msgid "Edit version"
 msgstr "Modifier la version"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:388
-#: specivo/templates/themes/default/pages/projects/settings.html:415
+#: specivo/templates/themes/default/pages/projects/settings.html:408
+#: specivo/templates/themes/default/pages/projects/settings.html:435
 msgid "New version"
 msgstr "Nouvelle version"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:390
+#: specivo/templates/themes/default/pages/projects/settings.html:410
 msgid "Create version"
 msgstr "Créer la version"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:424
+#: specivo/templates/themes/default/pages/projects/settings.html:444
 msgid "No versions yet"
 msgstr "Aucune version pour l'instant"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:428
+#: specivo/templates/themes/default/pages/projects/settings.html:448
 msgid "Create first version"
 msgstr "Créer la première version"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:505
+#: specivo/templates/themes/default/pages/projects/settings.html:525
 msgid "e.g. v1.0.0, Sprint 12, Q2 2026"
 msgstr "p. ex. v1.0.0, Sprint 12, T2 2026"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:506
+#: specivo/templates/themes/default/pages/projects/settings.html:526
 msgid "The version name shown in roadmap and issue dropdowns."
 msgstr ""
 "Le nom de la version affiché dans la feuille de route et les listes "
 "déroulantes des tickets."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:510
+#: specivo/templates/themes/default/pages/projects/settings.html:530
 msgid "Optional summary of what this version includes..."
 msgstr "Résumé facultatif de ce que comprend cette version..."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:520
+#: specivo/templates/themes/default/pages/projects/settings.html:540
 msgid "Locked versions cannot receive new issues."
 msgstr "Les versions verrouillées ne peuvent pas recevoir de nouveaux tickets."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:547
-#: specivo/templates/themes/default/pages/projects/settings.html:561
+#: specivo/templates/themes/default/pages/projects/settings.html:567
+#: specivo/templates/themes/default/pages/projects/settings.html:581
 msgid "Delete version"
 msgstr "Supprimer la version"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:554
+#: specivo/templates/themes/default/pages/projects/settings.html:574
 msgid "Are you sure you want to delete version"
 msgstr "Voulez-vous vraiment supprimer la version"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:554
+#: specivo/templates/themes/default/pages/projects/settings.html:574
 msgid "? This action cannot be undone."
 msgstr " ? Cette action est irréversible."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:673
+#: specivo/templates/themes/default/pages/projects/settings.html:693
 #, python-format
 msgid "Tracker #%(id)s"
 msgstr "Tracker n° %(id)s"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:674
+#: specivo/templates/themes/default/pages/projects/settings.html:694
 #, python-format
 msgid "(%(tracker)s only)"
 msgstr "(%(tracker)s uniquement)"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:675
+#: specivo/templates/themes/default/pages/projects/settings.html:695
 msgid "(all trackers)"
 msgstr "(tous les trackers)"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:676
+#: specivo/templates/themes/default/pages/projects/settings.html:696
 msgid "Cannot disable: issues have data from this preset."
 msgstr ""
 "Impossible de désactiver : des tickets contiennent des données de ce "
 "préréglage."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:678
+#: specivo/templates/themes/default/pages/projects/settings.html:698
 msgid "Root type must be \"object\"."
 msgstr "Le type racine doit être \"object\"."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:680
+#: specivo/templates/themes/default/pages/projects/settings.html:700
 #, python-format
 msgid "Cannot delete: %(count)s issue(s) use this schema."
 msgstr "Suppression impossible : tickets utilisant ce schéma : %(count)s."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:681
+#: specivo/templates/themes/default/pages/projects/settings.html:701
 #, python-format
 msgid "from %(preset)s"
 msgstr "issu de %(preset)s"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:683
+#: specivo/templates/themes/default/pages/projects/settings.html:703
 msgid "Edit Schema"
 msgstr "Modifier le schéma"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:684
+#: specivo/templates/themes/default/pages/projects/settings.html:704
 msgid "New Custom Schema"
 msgstr "Nouveau schéma personnalisé"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:686
+#: specivo/templates/themes/default/pages/projects/settings.html:706
 msgid "Create Schema"
 msgstr "Créer le schéma"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:690
+#: specivo/templates/themes/default/pages/projects/settings.html:710
 msgid "Available Presets"
 msgstr "Préréglages disponibles"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:691
+#: specivo/templates/themes/default/pages/projects/settings.html:711
 msgid ""
 "Enable presets to add predefined metadata fields to issues in this "
 "project. Each preset can be scoped to all trackers or a specific one."
@@ -23524,41 +23581,41 @@ msgstr ""
 " tickets de ce projet. Chaque modèle peut s'appliquer à tous les trackers"
 " ou à un tracker spécifique."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:730
-#: specivo/templates/themes/default/pages/projects/settings.html:779
-#: specivo/templates/themes/default/pages/projects/settings.html:848
+#: specivo/templates/themes/default/pages/projects/settings.html:750
+#: specivo/templates/themes/default/pages/projects/settings.html:799
+#: specivo/templates/themes/default/pages/projects/settings.html:868
 msgid "All trackers"
 msgstr "Tous les trackers"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:744
+#: specivo/templates/themes/default/pages/projects/settings.html:764
 msgid "Custom Schemas"
 msgstr "Schémas personnalisés"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:748
+#: specivo/templates/themes/default/pages/projects/settings.html:768
 msgid "Project-specific metadata schemas"
 msgstr "Schémas de métadonnées propres au projet"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:751
+#: specivo/templates/themes/default/pages/projects/settings.html:771
 msgid "New Schema"
 msgstr "Nouveau schéma"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:761
+#: specivo/templates/themes/default/pages/projects/settings.html:781
 msgid "Scope"
 msgstr "Portée"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:762
+#: specivo/templates/themes/default/pages/projects/settings.html:782
 msgid "Fields"
 msgstr "Champs"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:801
+#: specivo/templates/themes/default/pages/projects/settings.html:821
 msgid "No usage"
 msgstr "Aucune utilisation"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:824
+#: specivo/templates/themes/default/pages/projects/settings.html:844
 msgid "No metadata schemas"
 msgstr "Aucun schéma de métadonnées"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:825
+#: specivo/templates/themes/default/pages/projects/settings.html:845
 msgid ""
 "Enable a preset above or create a custom schema to add metadata fields to"
 " issues."
@@ -23566,15 +23623,15 @@ msgstr ""
 "Activez un modèle ci-dessus ou créez un schéma personnalisé pour ajouter "
 "des champs de métadonnées aux tickets."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:843
+#: specivo/templates/themes/default/pages/projects/settings.html:863
 msgid "e.g. Deployment Tracking"
 msgstr "p. ex. Suivi des déploiements"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:846
+#: specivo/templates/themes/default/pages/projects/settings.html:866
 msgid "Tracker Scope"
 msgstr "Portée du tracker"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:853
+#: specivo/templates/themes/default/pages/projects/settings.html:873
 msgid ""
 "Limit this schema to a specific tracker, or leave as \"All trackers\" for"
 " project-wide."
@@ -23582,7 +23639,7 @@ msgstr ""
 "Limitez ce schéma à un tracker spécifique, ou laissez « Tous les trackers"
 " » pour l'appliquer à tout le projet."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:865
+#: specivo/templates/themes/default/pages/projects/settings.html:885
 msgid ""
 "JSON Schema with \"type\": \"object\" and \"properties\" defining the "
 "fields."
@@ -23590,15 +23647,15 @@ msgstr ""
 "JSON Schema avec \"type\": \"object\" et \"properties\" définissant les "
 "champs."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:887
+#: specivo/templates/themes/default/pages/projects/settings.html:907
 msgid "Delete schema?"
 msgstr "Supprimer le schéma ?"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:888
+#: specivo/templates/themes/default/pages/projects/settings.html:908
 msgid "This will permanently remove"
 msgstr "Cette action supprimera définitivement"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:888
+#: specivo/templates/themes/default/pages/projects/settings.html:908
 msgid ""
 "from this project. Issues that already have metadata will retain their "
 "data."
@@ -23606,32 +23663,32 @@ msgstr ""
 "de ce projet. Les tickets qui possèdent déjà des métadonnées conserveront"
 " leurs données."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:892
+#: specivo/templates/themes/default/pages/projects/settings.html:912
 msgid "Delete Schema"
 msgstr "Supprimer le schéma"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:906
+#: specivo/templates/themes/default/pages/projects/settings.html:926
 msgid "Cannot remove this preset"
 msgstr "Impossible de supprimer ce préréglage"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:912
+#: specivo/templates/themes/default/pages/projects/settings.html:932
 msgid "Understood"
 msgstr "Compris"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:920
+#: specivo/templates/themes/default/pages/projects/settings.html:940
 msgid "Every value needs a field name."
 msgstr "Chaque valeur doit avoir un nom de champ."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:921
+#: specivo/templates/themes/default/pages/projects/settings.html:941
 #, python-format
 msgid "Duplicate field name: %(name)s"
 msgstr "Nom de champ en double : %(name)s"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:926
+#: specivo/templates/themes/default/pages/projects/settings.html:946
 msgid "Computed Fields"
 msgstr "Champs calculés"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:927
+#: specivo/templates/themes/default/pages/projects/settings.html:947
 msgid ""
 "Fields whose value is fixed by the project. Each one is filled in "
 "automatically on every issue here, is never stored on the issue itself, "
@@ -23644,7 +23701,7 @@ msgstr ""
 "peut donc jamais diverger, et il est recalculé lorsqu'un ticket est "
 "déplacé vers un autre projet."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:931
+#: specivo/templates/themes/default/pages/projects/settings.html:951
 msgid ""
 "One of these fields holds a non-text value, which this editor cannot "
 "represent. Edit it through the projects API instead."
@@ -23652,81 +23709,81 @@ msgstr ""
 "L'un de ces champs contient une valeur non textuelle, que cet éditeur ne "
 "peut pas représenter. Modifiez-le plutôt via l'API des projets."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:937
+#: specivo/templates/themes/default/pages/projects/settings.html:957
 msgid "No computed fields configured for this project."
 msgstr "Aucun champ calculé configuré pour ce projet."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:943
+#: specivo/templates/themes/default/pages/projects/settings.html:963
 msgid "Field name"
 msgstr "Nom du champ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:947
+#: specivo/templates/themes/default/pages/projects/settings.html:967
 msgid "Remove field"
 msgstr "Supprimer le champ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:957
+#: specivo/templates/themes/default/pages/projects/settings.html:977
 msgid "Add field"
 msgstr "Ajouter un champ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:969
+#: specivo/templates/themes/default/pages/projects/settings.html:989
 msgid "Failed to save tag."
 msgstr "Échec de l'enregistrement de l'étiquette."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:971
+#: specivo/templates/themes/default/pages/projects/settings.html:991
 msgid "Create tags to label issues and wiki pages across this project."
 msgstr ""
 "Créez des étiquettes pour classer les tickets et les pages wiki de ce "
 "projet."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:972
+#: specivo/templates/themes/default/pages/projects/settings.html:992
 msgid "No tags have been created for this project yet."
 msgstr "Aucune étiquette n'a encore été créée pour ce projet."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:973
+#: specivo/templates/themes/default/pages/projects/settings.html:993
 msgid "Edit tag"
 msgstr "Modifier l'étiquette"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:974
-#: specivo/templates/themes/default/pages/projects/settings.html:987
+#: specivo/templates/themes/default/pages/projects/settings.html:994
+#: specivo/templates/themes/default/pages/projects/settings.html:1007
 msgid "New tag"
 msgstr "Nouvelle étiquette"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:976
+#: specivo/templates/themes/default/pages/projects/settings.html:996
 msgid "Create tag"
 msgstr "Créer l'étiquette"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:995
+#: specivo/templates/themes/default/pages/projects/settings.html:1015
 msgid "No tags yet"
 msgstr "Aucune étiquette pour l'instant"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:998
+#: specivo/templates/themes/default/pages/projects/settings.html:1018
 msgid "Create first tag"
 msgstr "Créer la première étiquette"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1057
+#: specivo/templates/themes/default/pages/projects/settings.html:1077
 msgid "e.g. backend, ux, needs-review"
 msgstr "ex. backend, ux, needs-review"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1058
+#: specivo/templates/themes/default/pages/projects/settings.html:1078
 msgid "Tag names are unique per project (case-insensitive)."
 msgstr ""
 "Les noms d'étiquettes sont uniques au sein d'un projet (sans distinction "
 "de casse)."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1067
+#: specivo/templates/themes/default/pages/projects/settings.html:1087
 msgid "Optional. A hex color like #4f9d6c."
 msgstr "Facultatif. Une couleur hexadécimale, par exemple #4f9d6c."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1086
-#: specivo/templates/themes/default/pages/projects/settings.html:1100
+#: specivo/templates/themes/default/pages/projects/settings.html:1106
+#: specivo/templates/themes/default/pages/projects/settings.html:1120
 msgid "Delete tag"
 msgstr "Supprimer l'étiquette"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1093
+#: specivo/templates/themes/default/pages/projects/settings.html:1113
 msgid "Are you sure you want to delete tag"
 msgstr "Voulez-vous vraiment supprimer l'étiquette"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1093
+#: specivo/templates/themes/default/pages/projects/settings.html:1113
 msgid ""
 "? It will be removed from all issues and wiki pages. This action cannot "
 "be undone."
@@ -23734,63 +23791,63 @@ msgstr ""
 " ? Elle sera retirée de tous les tickets et de toutes les pages wiki. "
 "Cette action est irréversible."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1112
+#: specivo/templates/themes/default/pages/projects/settings.html:1132
 msgid "Issue commented"
 msgstr "Ticket commenté"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1113
+#: specivo/templates/themes/default/pages/projects/settings.html:1133
 msgid "Issue deleted"
 msgstr "Ticket supprimé"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1114
+#: specivo/templates/themes/default/pages/projects/settings.html:1134
 msgid "Wiki page updated"
 msgstr "Page wiki mise à jour"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1115
+#: specivo/templates/themes/default/pages/projects/settings.html:1135
 msgid "Test event"
 msgstr "Événement de test"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1117
+#: specivo/templates/themes/default/pages/projects/settings.html:1137
 msgid "Failed to save webhook."
 msgstr "Échec de l'enregistrement du webhook."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1119
-#: specivo/templates/themes/default/pages/projects/settings.html:1353
+#: specivo/templates/themes/default/pages/projects/settings.html:1139
+#: specivo/templates/themes/default/pages/projects/settings.html:1373
 msgid "Could not load deliveries."
 msgstr "Impossible de charger les envois."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1120
+#: specivo/templates/themes/default/pages/projects/settings.html:1140
 msgid "Test event queued. Open the delivery log to see the result."
 msgstr ""
 "Événement de test mis en file d'attente. Ouvrez le journal des envois "
 "pour voir le résultat."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1121
+#: specivo/templates/themes/default/pages/projects/settings.html:1141
 msgid "Could not send the test event."
 msgstr "Impossible d'envoyer l'événement de test."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1122
-#: specivo/templates/themes/default/pages/projects/settings.html:1141
+#: specivo/templates/themes/default/pages/projects/settings.html:1142
+#: specivo/templates/themes/default/pages/projects/settings.html:1161
 msgid "New webhook"
 msgstr "Nouveau webhook"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1123
+#: specivo/templates/themes/default/pages/projects/settings.html:1143
 msgid "Edit webhook"
 msgstr "Modifier le webhook"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1124
+#: specivo/templates/themes/default/pages/projects/settings.html:1144
 msgid "Create webhook"
 msgstr "Créer le webhook"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1129
+#: specivo/templates/themes/default/pages/projects/settings.html:1149
 msgid "Succeeded"
 msgstr "Réussi"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1148
+#: specivo/templates/themes/default/pages/projects/settings.html:1168
 msgid "Signing secret"
 msgstr "Secret de signature"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1154
+#: specivo/templates/themes/default/pages/projects/settings.html:1174
 msgid ""
 "Copy it now: it is not shown again. Receivers check the X-Specivo-"
 "Signature header (HMAC-SHA256 of the body) with it."
@@ -23798,11 +23855,11 @@ msgstr ""
 "Copiez-le maintenant : il ne sera plus affiché. Les destinataires "
 "vérifient avec lui l'en-tête X-Specivo-Signature (HMAC-SHA256 du corps)."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1166
+#: specivo/templates/themes/default/pages/projects/settings.html:1186
 msgid "No webhooks yet"
 msgstr "Aucun webhook pour l'instant"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1167
+#: specivo/templates/themes/default/pages/projects/settings.html:1187
 msgid ""
 "A webhook sends a signed HTTPS request to another system when issues or "
 "wiki pages in this project change."
@@ -23810,31 +23867,31 @@ msgstr ""
 "Un webhook envoie une requête HTTPS signée à un autre système lorsque des"
 " tickets ou des pages wiki de ce projet changent."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1168
+#: specivo/templates/themes/default/pages/projects/settings.html:1188
 msgid "Create first webhook"
 msgstr "Créer le premier webhook"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1179
+#: specivo/templates/themes/default/pages/projects/settings.html:1199
 msgid "includes private content"
 msgstr "inclut du contenu privé"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1184
-#: specivo/templates/themes/default/pages/projects/settings.html:1207
-#: specivo/templates/themes/default/pages/projects/settings.html:1481
-#: specivo/templates/themes/default/pages/projects/settings.html:1504
+#: specivo/templates/themes/default/pages/projects/settings.html:1204
+#: specivo/templates/themes/default/pages/projects/settings.html:1227
+#: specivo/templates/themes/default/pages/projects/settings.html:1501
+#: specivo/templates/themes/default/pages/projects/settings.html:1524
 msgid "Delivery log"
 msgstr "Journal des envois"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1185
+#: specivo/templates/themes/default/pages/projects/settings.html:1205
 msgid "Send test"
 msgstr "Envoyer un test"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1217
-#: specivo/templates/themes/default/pages/projects/settings.html:1514
+#: specivo/templates/themes/default/pages/projects/settings.html:1237
+#: specivo/templates/themes/default/pages/projects/settings.html:1534
 msgid "No deliveries yet"
 msgstr "Aucun envoi pour l'instant"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1218
+#: specivo/templates/themes/default/pages/projects/settings.html:1238
 msgid ""
 "Deliveries appear here when a subscribed event happens, or when you send "
 "a test event."
@@ -23842,23 +23899,23 @@ msgstr ""
 "Les envois apparaissent ici lorsqu'un événement suivi se produit ou "
 "lorsque vous envoyez un événement de test."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1229
+#: specivo/templates/themes/default/pages/projects/settings.html:1249
 msgid "Attempts"
 msgstr "Tentatives"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1230
+#: specivo/templates/themes/default/pages/projects/settings.html:1250
 msgid "Response code"
 msgstr "Code de réponse"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1231
+#: specivo/templates/themes/default/pages/projects/settings.html:1251
 msgid "Response"
 msgstr "Réponse"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1275
+#: specivo/templates/themes/default/pages/projects/settings.html:1295
 msgid "Payload URL"
 msgstr "URL de destination"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1277
+#: specivo/templates/themes/default/pages/projects/settings.html:1297
 msgid ""
 "HTTPS only. Addresses inside private networks are refused when the "
 "request is sent."
@@ -23866,21 +23923,21 @@ msgstr ""
 "HTTPS uniquement. Les adresses de réseaux privés sont refusées lors de "
 "l'envoi de la requête."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1280
+#: specivo/templates/themes/default/pages/projects/settings.html:1300
 msgid "Events"
 msgstr "Événements"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1294
+#: specivo/templates/themes/default/pages/projects/settings.html:1314
 msgid "Include private issues and private notes"
 msgstr "Inclure les tickets privés et les notes privées"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1296
+#: specivo/templates/themes/default/pages/projects/settings.html:1316
 msgid "Off by default: the receiver then never learns about private content."
 msgstr ""
 "Désactivé par défaut : le destinataire n'a alors jamais connaissance du "
 "contenu privé."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1299
+#: specivo/templates/themes/default/pages/projects/settings.html:1319
 msgid ""
 "Private issues and private notes are not sent. Only an administrator can "
 "change that."
@@ -23888,89 +23945,89 @@ msgstr ""
 "Les tickets privés et les notes privées ne sont pas envoyés. Seul un "
 "administrateur peut changer cela."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1303
+#: specivo/templates/themes/default/pages/projects/settings.html:1323
 msgid "Generate a new secret"
 msgstr "Générer un nouveau secret"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1304
+#: specivo/templates/themes/default/pages/projects/settings.html:1324
 msgid "The old secret stops working at once."
 msgstr "L'ancien secret cesse immédiatement de fonctionner."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1308
+#: specivo/templates/themes/default/pages/projects/settings.html:1328
 msgid "A signing secret is generated and shown once after the webhook is created."
 msgstr ""
 "Un secret de signature est généré et affiché une seule fois après la "
 "création du webhook."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1327
-#: specivo/templates/themes/default/pages/projects/settings.html:1337
+#: specivo/templates/themes/default/pages/projects/settings.html:1347
+#: specivo/templates/themes/default/pages/projects/settings.html:1357
 msgid "Delete webhook"
 msgstr "Supprimer le webhook"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1333
+#: specivo/templates/themes/default/pages/projects/settings.html:1353
 msgid "Delete this webhook and its delivery log? Nothing more is sent to:"
 msgstr ""
 "Supprimer ce webhook et son journal des envois ? Plus rien ne sera envoyé"
 " à :"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1351
+#: specivo/templates/themes/default/pages/projects/settings.html:1371
 msgid "Failed to save the repository."
 msgstr "Échec de l'enregistrement du dépôt."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1354
-#: specivo/templates/themes/default/pages/projects/settings.html:1389
+#: specivo/templates/themes/default/pages/projects/settings.html:1374
+#: specivo/templates/themes/default/pages/projects/settings.html:1409
 msgid "Connect a repository"
 msgstr "Connecter un dépôt"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1355
+#: specivo/templates/themes/default/pages/projects/settings.html:1375
 msgid "Edit repository"
 msgstr "Modifier le dépôt"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1356
+#: specivo/templates/themes/default/pages/projects/settings.html:1376
 msgid "Connect repository"
 msgstr "Connecter le dépôt"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1360
+#: specivo/templates/themes/default/pages/projects/settings.html:1380
 msgid "Never received"
 msgstr "Jamais reçu"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1362
+#: specivo/templates/themes/default/pages/projects/settings.html:1382
 msgid "Duplicate"
 msgstr "Doublon"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1363
+#: specivo/templates/themes/default/pages/projects/settings.html:1383
 msgid "Ignored"
 msgstr "Ignoré"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1364
+#: specivo/templates/themes/default/pages/projects/settings.html:1384
 msgid "Processed"
 msgstr "Traité"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1366
+#: specivo/templates/themes/default/pages/projects/settings.html:1386
 msgid "Enter the repository as owner/name."
 msgstr "Saisissez le dépôt sous la forme propriétaire/nom."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1367
+#: specivo/templates/themes/default/pages/projects/settings.html:1387
 msgid "Enter the repository's http(s) address."
 msgstr "Saisissez l'adresse http(s) du dépôt."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1368
+#: specivo/templates/themes/default/pages/projects/settings.html:1388
 msgid "Choose a merge status, or turn merge automation off."
 msgstr ""
 "Choisissez un statut de fusion, ou désactivez l'automatisation des "
 "fusions."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1369
+#: specivo/templates/themes/default/pages/projects/settings.html:1389
 #, python-brace-format
 msgid "Detected {provider} repository {repo}"
 msgstr "Dépôt {provider} {repo} détecté"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1370
+#: specivo/templates/themes/default/pages/projects/settings.html:1390
 #, python-brace-format
 msgid "Filled in repository {repo} from the URL"
 msgstr "Dépôt {repo} renseigné à partir de l'URL"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1371
+#: specivo/templates/themes/default/pages/projects/settings.html:1391
 #, python-brace-format
 msgid ""
 "Changing the provider gives this repository a new webhook URL and secret."
@@ -23981,7 +24038,7 @@ msgstr ""
 " nouveau secret. Le webhook actuel cesse de fonctionner immédiatement ; "
 "configurez-le à nouveau sur {provider}."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1372
+#: specivo/templates/themes/default/pages/projects/settings.html:1392
 #, python-brace-format
 msgid ""
 "The provider changed from {old} to {new}. The old webhook URL no longer "
@@ -23991,43 +24048,43 @@ msgstr ""
 "fonctionne plus : configurez à nouveau le webhook sur {new} avec cette "
 "URL et ce secret."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1373
+#: specivo/templates/themes/default/pages/projects/settings.html:1393
 msgid "Enter an environment name, or a prefix ending in *."
 msgstr "Saisissez un nom d'environnement, ou un préfixe se terminant par *."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1374
+#: specivo/templates/themes/default/pages/projects/settings.html:1394
 msgid "A prefix needs at least one character before the *."
 msgstr "Un préfixe nécessite au moins un caractère avant le *."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1375
+#: specivo/templates/themes/default/pages/projects/settings.html:1395
 msgid "Use at most 255 characters."
 msgstr "Utilisez 255 caractères au maximum."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1376
+#: specivo/templates/themes/default/pages/projects/settings.html:1396
 msgid "This environment is listed twice."
 msgstr "Cet environnement figure deux fois."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1377
+#: specivo/templates/themes/default/pages/projects/settings.html:1397
 msgid "Choose a type."
 msgstr "Choisissez un type."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1378
+#: specivo/templates/themes/default/pages/projects/settings.html:1398
 msgid "At most 100 environments can be listed."
 msgstr "Vous pouvez indiquer 100 environnements au maximum."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1404
+#: specivo/templates/themes/default/pages/projects/settings.html:1424
 msgid "Webhook URL"
 msgstr "URL du webhook"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1411
+#: specivo/templates/themes/default/pages/projects/settings.html:1431
 msgid "Secret"
 msgstr "Secret"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1417
+#: specivo/templates/themes/default/pages/projects/settings.html:1437
 msgid "Copy the secret now: it is not shown again."
 msgstr "Copiez le secret maintenant : il ne sera plus affiché."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1421
+#: specivo/templates/themes/default/pages/projects/settings.html:1441
 msgid ""
 "In the repository on GitHub, open Settings, then Webhooks, then Add "
 "webhook."
@@ -24035,7 +24092,7 @@ msgstr ""
 "Dans le dépôt sur GitHub, ouvrez Settings, puis Webhooks, puis Add "
 "webhook."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1422
+#: specivo/templates/themes/default/pages/projects/settings.html:1442
 msgid ""
 "Paste the webhook URL into Payload URL and set Content type to "
 "application/json."
@@ -24043,12 +24100,12 @@ msgstr ""
 "Collez l'URL du webhook dans Payload URL et réglez Content type sur "
 "application/json."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1423
-#: specivo/templates/themes/default/pages/projects/settings.html:1439
+#: specivo/templates/themes/default/pages/projects/settings.html:1443
+#: specivo/templates/themes/default/pages/projects/settings.html:1459
 msgid "Paste the secret into Secret."
 msgstr "Collez le secret dans Secret."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1424
+#: specivo/templates/themes/default/pages/projects/settings.html:1444
 msgid ""
 "Choose \"Let me select individual events\", tick Pushes and Pull "
 "requests, and save. GitHub sends a ping at once; it appears in the "
@@ -24058,7 +24115,7 @@ msgstr ""
 "requests, puis enregistrez. GitHub envoie aussitôt un ping, qui apparaît "
 "dans le journal des envois."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1429
+#: specivo/templates/themes/default/pages/projects/settings.html:1449
 msgid ""
 "In the project on GitLab, open Settings, then Webhooks, then Add new "
 "webhook."
@@ -24066,21 +24123,21 @@ msgstr ""
 "Dans le projet sur GitLab, ouvrez Settings, puis Webhooks, puis Add new "
 "webhook."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1430
+#: specivo/templates/themes/default/pages/projects/settings.html:1450
 msgid "Paste the webhook URL into URL and the secret into Secret token."
 msgstr "Collez l'URL du webhook dans URL et le secret dans Secret token."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1431
+#: specivo/templates/themes/default/pages/projects/settings.html:1451
 msgid "Under Trigger, select Push events and Merge request events."
 msgstr "Sous Trigger, sélectionnez Push events et Merge request events."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1432
+#: specivo/templates/themes/default/pages/projects/settings.html:1452
 msgid "Save, then use Test, Push events to send a first delivery."
 msgstr ""
 "Enregistrez, puis utilisez Test, Push events pour envoyer un premier "
 "envoi."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1437
+#: specivo/templates/themes/default/pages/projects/settings.html:1457
 msgid ""
 "In the repository, open Settings, then Webhooks, then Add webhook, and "
 "pick the Gitea or Forgejo webhook type, matching the server."
@@ -24088,7 +24145,7 @@ msgstr ""
 "Dans le dépôt, ouvrez Settings, puis Webhooks, puis Add webhook, et "
 "choisissez le type de webhook Gitea ou Forgejo selon le serveur."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1438
+#: specivo/templates/themes/default/pages/projects/settings.html:1458
 msgid ""
 "Paste the webhook URL into Target URL. Keep the HTTP method POST and set "
 "the POST content type to application/json."
@@ -24096,7 +24153,7 @@ msgstr ""
 "Collez l'URL du webhook dans Target URL. Gardez la méthode HTTP POST et "
 "réglez le POST content type sur application/json."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1440
+#: specivo/templates/themes/default/pages/projects/settings.html:1460
 msgid ""
 "Under Trigger on, choose Custom events, tick Push and Pull request, then "
 "add the webhook. Test delivery sends a push."
@@ -24104,11 +24161,11 @@ msgstr ""
 "Sous Trigger on, choisissez Custom events, cochez Push et Pull request, "
 "puis ajoutez le webhook. Test delivery envoie un push."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1458
+#: specivo/templates/themes/default/pages/projects/settings.html:1478
 msgid "No repositories connected"
 msgstr "Aucun dépôt connecté"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1459
+#: specivo/templates/themes/default/pages/projects/settings.html:1479
 msgid ""
 "Connect a GitHub, GitLab, Gitea or Forgejo repository: commits that "
 "mention an issue key, such as \"Fixes KEY-12\", or are pushed to a branch"
@@ -24118,41 +24175,41 @@ msgstr ""
 "mentionnent une clé de ticket, comme « Fixes KEY-12 », ou qui sont "
 "poussés sur une branche nommée d'après elle, sont liés au ticket."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1460
+#: specivo/templates/themes/default/pages/projects/settings.html:1480
 msgid "Connect the first repository"
 msgstr "Connecter le premier dépôt"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1473
+#: specivo/templates/themes/default/pages/projects/settings.html:1493
 msgid "Last delivery:"
 msgstr "Dernier envoi :"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1474
+#: specivo/templates/themes/default/pages/projects/settings.html:1494
 msgid "includes subprojects"
 msgstr "inclut les sous-projets"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1476
+#: specivo/templates/themes/default/pages/projects/settings.html:1496
 msgid "commit commands on"
 msgstr "commandes de commit activées"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1477
+#: specivo/templates/themes/default/pages/projects/settings.html:1497
 msgid "merge automation on"
 msgstr "automatisation des fusions activée"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1482
+#: specivo/templates/themes/default/pages/projects/settings.html:1502
 msgid "New secret"
 msgstr "Nouveau secret"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1515
+#: specivo/templates/themes/default/pages/projects/settings.html:1535
 msgid "Deliveries appear here once the forge sends its first webhook to this URL."
 msgstr ""
 "Les envois apparaissent ici dès que la forge envoie son premier webhook à"
 " cette URL."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1565
+#: specivo/templates/themes/default/pages/projects/settings.html:1585
 msgid "Repository URL"
 msgstr "URL du dépôt"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1568
+#: specivo/templates/themes/default/pages/projects/settings.html:1588
 msgid ""
 "Paste the address of the repository's page, or its clone address. "
 "Provider and Repository are filled in from it."
@@ -24160,15 +24217,15 @@ msgstr ""
 "Collez l'adresse de la page du dépôt, ou son adresse de clonage. Le "
 "fournisseur et le dépôt en sont déduits."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1572
+#: specivo/templates/themes/default/pages/projects/settings.html:1592
 msgid "Undo"
 msgstr "Annuler"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1589
+#: specivo/templates/themes/default/pages/projects/settings.html:1609
 msgid "Repository"
 msgstr "Dépôt"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1592
+#: specivo/templates/themes/default/pages/projects/settings.html:1612
 msgid ""
 "The full name as the forge shows it, owner and repository. Deliveries "
 "that name another repository are ignored."
@@ -24176,27 +24233,27 @@ msgstr ""
 "Le nom complet tel que la forge l'affiche, propriétaire et dépôt. Les "
 "envois qui désignent un autre dépôt sont ignorés."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1595
+#: specivo/templates/themes/default/pages/projects/settings.html:1615
 msgid "Issues commits may link to"
 msgstr "Tickets auxquels les commits peuvent être liés"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1597
+#: specivo/templates/themes/default/pages/projects/settings.html:1617
 msgid "This project"
 msgstr "Ce projet"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1598
+#: specivo/templates/themes/default/pages/projects/settings.html:1618
 msgid "This project and its subprojects"
 msgstr "Ce projet et ses sous-projets"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1600
+#: specivo/templates/themes/default/pages/projects/settings.html:1620
 msgid "Keys of other projects in commit messages are ignored."
 msgstr "Les clés d'autres projets dans les messages de commit sont ignorées."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1603
+#: specivo/templates/themes/default/pages/projects/settings.html:1623
 msgid "Changes to issues"
 msgstr "Modifications des tickets"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1604
+#: specivo/templates/themes/default/pages/projects/settings.html:1624
 msgid ""
 "Commit commands trust the commit author email, which anyone with push "
 "access can set to any address. With commands on, anyone who can push to "
@@ -24209,11 +24266,11 @@ msgstr ""
 "peut agir au nom de n'importe quel membre du projet dont elle utilise "
 "l'e-mail vérifié."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1607
+#: specivo/templates/themes/default/pages/projects/settings.html:1627
 msgid "Commit commands"
 msgstr "Commandes de commit"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1609
+#: specivo/templates/themes/default/pages/projects/settings.html:1629
 msgid ""
 "\"Fixes KEY-12\" in a commit on the default branch moves the issue to the"
 " fixing status, as the Specivo user whose verified email wrote the "
@@ -24224,19 +24281,19 @@ msgstr ""
 "l'e-mail vérifié a écrit le commit. Ses permissions et le workflow "
 "s'appliquent."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1611
+#: specivo/templates/themes/default/pages/projects/settings.html:1631
 msgid "Fixing status"
 msgstr "Statut de correction"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1613
+#: specivo/templates/themes/default/pages/projects/settings.html:1633
 msgid "Do not change the status"
 msgstr "Ne pas changer le statut"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1621
+#: specivo/templates/themes/default/pages/projects/settings.html:1641
 msgid "Time logging"
 msgstr "Consignation du temps"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1623
+#: specivo/templates/themes/default/pages/projects/settings.html:1643
 msgid ""
 "\"KEY-12 @1h30m\" (also @2h, @90m, @1.5h) logs the time on the issue for "
 "the commit's author, on any branch. They need permission to log time."
@@ -24245,11 +24302,11 @@ msgstr ""
 "pour l'auteur du commit, sur n'importe quelle branche. Il lui faut la "
 "permission de consigner du temps."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1627
+#: specivo/templates/themes/default/pages/projects/settings.html:1647
 msgid "Merge automation"
 msgstr "Automatisation des fusions"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1629
+#: specivo/templates/themes/default/pages/projects/settings.html:1649
 msgid ""
 "When a pull or merge request that says \"Fixes KEY-12\" is merged into "
 "the default branch, the issue moves to the merge status. The change is "
@@ -24260,19 +24317,19 @@ msgstr ""
 "fusion. La modification est faite par Git, avec le rôle de projet choisi "
 "ici, et suit le workflow."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1632
+#: specivo/templates/themes/default/pages/projects/settings.html:1652
 msgid "Merge status"
 msgstr "Statut de fusion"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1634
+#: specivo/templates/themes/default/pages/projects/settings.html:1654
 msgid "Choose a status"
 msgstr "Choisissez un statut"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1642
+#: specivo/templates/themes/default/pages/projects/settings.html:1662
 msgid "Role of Git in this project"
 msgstr "Rôle de Git dans ce projet"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1648
+#: specivo/templates/themes/default/pages/projects/settings.html:1668
 msgid ""
 "The Automation role may edit issues but has no workflow transitions until"
 " an administrator grants them. Changing the role needs permission to "
@@ -24282,11 +24339,11 @@ msgstr ""
 "de workflow tant qu'un administrateur ne les accorde pas. Changer le rôle"
 " nécessite la permission de gérer les membres."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1654
+#: specivo/templates/themes/default/pages/projects/settings.html:1674
 msgid "Ignore pull requests from forks and outsiders"
 msgstr "Ignorer les pull requests des forks et des personnes extérieures"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1656
+#: specivo/templates/themes/default/pages/projects/settings.html:1676
 msgid ""
 "Requests from another repository, or on GitHub by someone who is not a "
 "collaborator, are not linked to issues until they are merged."
@@ -24295,11 +24352,11 @@ msgstr ""
 " n'est pas collaboratrice, ne sont liées aux tickets qu'une fois "
 "fusionnées."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1659
+#: specivo/templates/themes/default/pages/projects/settings.html:1679
 msgid "Environment types"
 msgstr "Types d'environnement"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1660
+#: specivo/templates/themes/default/pages/projects/settings.html:1680
 msgid ""
 "Deployments are grouped by environment type, guessed from the "
 "environment's name (\"prod-eu\" is production). List the environments the"
@@ -24312,39 +24369,39 @@ msgstr ""
 "terminant par * couvre tous les environnements qui commencent ainsi, "
 "comme review/*. La casse des noms est ignorée."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1665
+#: specivo/templates/themes/default/pages/projects/settings.html:1685
 msgid "Environment name or prefix*"
 msgstr "Nom ou préfixe* de l'environnement"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1666
+#: specivo/templates/themes/default/pages/projects/settings.html:1686
 msgid "e.g. github-pages or review/*"
 msgstr "p. ex. github-pages ou review/*"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1677
+#: specivo/templates/themes/default/pages/projects/settings.html:1697
 msgid "Choose a type"
 msgstr "Choisissez un type"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1678
+#: specivo/templates/themes/default/pages/projects/settings.html:1698
 msgid "Production"
 msgstr "Production"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1679
+#: specivo/templates/themes/default/pages/projects/settings.html:1699
 msgid "Staging"
 msgstr "Préproduction"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1680
+#: specivo/templates/themes/default/pages/projects/settings.html:1700
 msgid "Testing"
 msgstr "Test"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1685
+#: specivo/templates/themes/default/pages/projects/settings.html:1705
 msgid "Remove this environment"
 msgstr "Retirer cet environnement"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1694
+#: specivo/templates/themes/default/pages/projects/settings.html:1714
 msgid "Add an environment"
 msgstr "Ajouter un environnement"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1698
+#: specivo/templates/themes/default/pages/projects/settings.html:1718
 msgid ""
 "A webhook URL and a secret are generated and shown once after the "
 "repository is connected."
@@ -24352,11 +24409,11 @@ msgstr ""
 "Une URL de webhook et un secret sont générés et affichés une seule fois "
 "après la connexion du dépôt."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1717
+#: specivo/templates/themes/default/pages/projects/settings.html:1737
 msgid "Disconnect repository"
 msgstr "Déconnecter le dépôt"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1723
+#: specivo/templates/themes/default/pages/projects/settings.html:1743
 msgid ""
 "Disconnect this repository? Its webhook URL stops working and its "
 "delivery log is deleted. Commit notes already on issues stay."
@@ -24365,15 +24422,15 @@ msgstr ""
 "journal des envois est supprimé. Les notes de commit déjà présentes sur "
 "les tickets sont conservées."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1737
+#: specivo/templates/themes/default/pages/projects/settings.html:1757
 msgid "Could not save the branch name settings."
 msgstr "Impossible d'enregistrer les paramètres de nom de branche."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1742
+#: specivo/templates/themes/default/pages/projects/settings.html:1762
 msgid "Branch names"
 msgstr "Noms de branche"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1744
+#: specivo/templates/themes/default/pages/projects/settings.html:1764
 #, python-brace-format
 msgid ""
 "The \"Copy branch name\" button on an issue builds the name from this "
@@ -24387,19 +24444,19 @@ msgstr ""
 "caractères au plus. Les commits des branches nommées ainsi sont liés au "
 "ticket."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1748
+#: specivo/templates/themes/default/pages/projects/settings.html:1768
 msgid "Example:"
 msgstr "Exemple :"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1758
+#: specivo/templates/themes/default/pages/projects/settings.html:1778
 msgid "Other trackers"
 msgstr "Autres trackers"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1777
+#: specivo/templates/themes/default/pages/projects/settings.html:1797
 msgid "Search indexing"
 msgstr "Indexation de la recherche"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1779
+#: specivo/templates/themes/default/pages/projects/settings.html:1799
 msgid ""
 "Full-text search analyzer language for this project. Leave on Inherit to "
 "use the instance default."
@@ -26856,19 +26913,19 @@ msgstr "Vous n'avez pas l'autorisation de confirmer ou de rejeter ce lien."
 msgid "This link needs no confirmation."
 msgstr "Ce lien ne nécessite aucune confirmation."
 
-#: specivo/web/partials/links.py:368
+#: specivo/web/partials/links.py:369
 msgid "Dismissed. It will not be suggested again."
 msgstr "Rejetée. Elle ne sera plus suggérée."
 
-#: specivo/web/partials/links.py:368 specivo/web/partials/typed_links.py:237
+#: specivo/web/partials/links.py:369 specivo/web/partials/typed_links.py:237
 msgid "Linked."
 msgstr "Lié."
 
-#: specivo/web/partials/links.py:397
+#: specivo/web/partials/links.py:398
 msgid "That suggestion is no longer available."
 msgstr "Cette suggestion n'est plus disponible."
 
-#: specivo/web/partials/links.py:399
+#: specivo/web/partials/links.py:400
 msgid "You do not have permission to link these items."
 msgstr "Vous n'avez pas la permission de lier ces éléments."
 
