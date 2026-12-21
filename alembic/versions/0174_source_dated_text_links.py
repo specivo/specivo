@@ -1,15 +1,15 @@
 """Restamp existing text links from their sources and retain their original write dates.
 
-Revision ID: 0176
-Revises: 0171
+Revision ID: 0174
+Revises: 0173
 """
 
 import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0176"
-down_revision = "0171"
+revision = "0174"
+down_revision = "0173"
 branch_labels = None
 depends_on = None
 
