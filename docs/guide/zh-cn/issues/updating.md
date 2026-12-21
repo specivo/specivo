@@ -28,6 +28,8 @@ description: 介绍如何在 Specivo 中编辑工作项，包括更改状态、�
 
 这个提示只是提醒：无论如何，状态都会保存。通过 REST API 时，`PATCH /api/v1/issues/<KEY>/` 的响应在 `hints` 中带有它（代码 `no_docs_link`）；`specivo_update_issue` 的输出末尾会有一行 `Hint:`，说明如何用 `specivo_link` 关联页面。
 
+![工作项解决后状态下方的文档提示](../../assets/img/issue-docs-hint.webp)
+
 ## 重新指派 {#reassign}
 
 修改 **负责人**，就能把工作项交给其他人。此后由新的负责人对它负责；如果还有人需要继续跟进，把他们添加为 **关注者**。关注该工作项的每个人都会收到有关变更的[通知](../notifications/index.md)。

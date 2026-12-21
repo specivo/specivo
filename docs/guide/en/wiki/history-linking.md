@@ -348,6 +348,8 @@ You need *View issues* or *View wiki* in the project to open it. It lists only w
 yourself: a finding about an issue, a page or a meeting you cannot open, or one whose evidence you
 cannot open, is left out of the list and out of the counts.
 
+![The Knowledge health page of a project, on the Stale wiki pages tab](../../assets/img/knowledge-health.webp)
+
 ### What it checks
 
 Each check has a tab with its number of findings. A count ending in **+** means the check found
@@ -412,12 +414,16 @@ unless you untick it. It controls the hint described in
 [When no wiki page documents the issue](../issues/updating.md#when-no-wiki-page-documents-the-issue)
 (`typed_link_hints` over the REST API).
 
+![The Knowledge health tab of the project settings](../../assets/img/knowledge-health-settings.webp)
+
 ### The review banner on wiki pages
 
 When a page is on the **Stale wiki pages** list, people who may manage the wiki see a box above
 its text that says why, for example which issue was resolved after the page's last edit. Update the
 page if it needs it, then click **Mark as reviewed**: the box goes away and the page leaves the list
 until an issue it describes changes again. Readers without *Manage wiki* do not see the box.
+
+![The review banner above a stale wiki page](../../assets/img/wiki-stale-banner.webp)
 
 ## What's next
 
