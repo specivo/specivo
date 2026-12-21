@@ -60,7 +60,7 @@
         {# The wikiForm parent owns `text`; the wrapper's `value` is bound via #}
         {# x-modelable. `onPasteDrop` routes paste/drop events back to         #}
         {# wikiForm.handleEditorPasteDrop for image upload.                    #}
-        <div x-data='markdownEditor({ initial: text, previewUrl: "{{ base }}/api/v1/markdown/preview/", context: "wiki", previewParams: {{ {"project_key": project.key} | tojson }}, onPasteDrop: "handleEditorPasteDrop", i18n: {{ markdown_editor_i18n() }} })'
+        <div x-data='markdownEditor({ initial: text, previewUrl: "{{ base }}/api/v1/markdown/preview/", context: "wiki", previewParams: {{ {"project_key": project.key} | tojson }}, onPasteDrop: "handleEditorPasteDrop", wikiLinksUrl: {{ (base ~ "/api/v1/projects/" ~ project.key ~ "/wiki-link-targets/") | tojson }}, wikiLinksLabel: {{ _("Wiki link suggestions") | tojson }}, i18n: {{ markdown_editor_i18n() }} })'
              x-modelable="value"
              x-model="text"
              data-preview-url="{{ base }}/api/v1/markdown/preview/"

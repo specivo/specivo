@@ -80,6 +80,11 @@ The speech service is described in [[OPS:Service Design]].
 See [[OPS:Service Design|the design of the speech service]] for the details.
 ```
 
+In the wiki editor, type `[[` followed by a title to see matching pages in the current wiki.
+Type a project key and colon, such as `[[OPS:Run`, to search that project's wiki. Pick a
+suggestion with the mouse or use the arrow keys and <kbd>Enter</kbd> to insert the link.
+Suggestions include only pages you may read.
+
 `[[KEY:Page Name]]` links to the page in project `KEY`'s wiki, and `[[KEY:Page Name|text]]` shows
 *text* instead. The key may be written in any case, and the old key of a renamed project still works.
 Such links count like any other: the page shows the link under **Linked from**, and agents see it in
