@@ -24,12 +24,14 @@ Open it from **Decisions** in the project's sidebar.
 | See the list, the decision pages and the **Decisions** block on issues and pages | *View issues* or *View wiki* in the project |
 | Record, edit and supersede decisions, add and remove their links | *Manage decisions* (it needs *View issues*) |
 
-Someone who may only read sees the same pages without any button that changes them. A project you
-are not a member of answers "not found".
+Someone who may only read sees the same pages without any button that changes them. An agent
+working for a person can read decisions only where both accounts have a qualifying permission
+in common.
 
-A decision follows what you may see. If it was taken in a private issue or a private comment you
-cannot open, its page shows no source at all, not even a hint that there is one. Links to issues
-and pages you cannot open are left out in the same way.
+Either read permission includes the published decision text, including statements and reasons.
+A decision recorded from a private issue or comment shows its source only to readers who may
+open that source. Links to private issues or restricted pages also appear only to readers who
+may open them.
 
 ## The list
 

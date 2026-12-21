@@ -13,12 +13,22 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.exceptions import AnonymousAccessDeniedError
 from specivo.models.decision import Decision, DecisionLink
 from specivo.models.issue import Issue
+from specivo.models.project import EnabledModule
+from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.user import User
+from specivo.services import decision_access, decision_relations
+from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
+from specivo.services.anonymous_user_service import get_anonymous_user
+from specivo.services.permission_service import Permission, clear_role_cache
 from specivo.services.ref_resolution import resolve_refs
+from tests.factories.user import UserFactory
 from tests.integration.decision_world import World, build_world, call, record
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -143,6 +153,18 @@ async def test_hidden_sources_leave_no_trace_for_a_reader(client: AsyncClient, w
         assert "Secret vendor" not in resp.text
         assert world.ref("secret") not in resp.text
         assert f"{world.ref('open')}#2" not in resp.text
+
+
+async def test_a_wiki_reader_sees_the_published_decision_without_its_private_note(client, world):
+    source = f"{world.ref('open')}#2"
+    published = await record(client, world, "manager", source=source, statement="Publish the agreed schedule.")
+
+    response = await call(client, world, "wiki_reader", "GET", _url(world, published["number"]))
+
+    assert response.status_code == 200
+    assert response.json()["statement"] == "Publish the agreed schedule."
+    assert response.json()["source"] is None
+    assert source not in response.text and "Vendor price" not in response.text
 
 
 # ---------------------------------------------------------------------------
@@ -472,6 +494,45 @@ async def test_a_project_you_cannot_read_is_the_same_404_as_a_missing_one(client
     assert resp.status_code == 401
 
 
+async def test_visitors_get_uniform_401_when_their_only_decision_module_is_off(db_session, world):
+    db = db_session
+    project, admin = world.project, world.user("admin")
+    project.is_public = True
+    await db.flush()
+    await set_anonymous_permissions(db, project, [Permission.VIEW_WIKI], admin)
+    await set_anonymous_access_enabled(db, True, admin, confirmed_projects=[project.key])
+    visitor = await get_anonymous_user(db)
+    assert visitor is not None
+    assert (await decision_access.project_for_reader(db, visitor, project.key)).id == project.id
+
+    await db.execute(delete(EnabledModule).where(EnabledModule.project_id == project.id, EnabledModule.name == "wiki"))
+    clear_role_cache(db)
+
+    answers = []
+    for key in (project.key, "MISSING"):
+        with pytest.raises(AnonymousAccessDeniedError) as refusal:
+            await decision_access.project_for_reader(db, visitor, key)
+        answers.append((refusal.value.status_code, refusal.value.code, refusal.value.message))
+    assert answers[0] == answers[1] and answers[0][0] == 401
+
+
+async def test_decision_reads_and_refs_require_the_persons_read_permission(client, db_session, world):
+    decision = await record(client, world)
+    agent = "agent_for_reader"
+    assert (await call(client, world, agent, "GET", _url(world, decision["number"]))).status_code == 200
+
+    role = await db_session.scalar(select(Role).where(Role.name == f"{world.prefix} Reader"))
+    assert role is not None
+    role.permissions = []
+    await db_session.commit()
+    clear_role_cache(db_session)
+
+    refused = await call(client, world, agent, "GET", _url(world, decision["number"]))
+    assert refused.status_code == 404 and TITLE not in refused.text
+    checked = await call(client, world, agent, "POST", "/api/v1/refs/resolve/", json={"refs": [decision["ref"]]})
+    assert checked.status_code == 200 and not checked.json()["items"][0]["visible"]
+
+
 # ---------------------------------------------------------------------------
 # On behalf of, audit
 # ---------------------------------------------------------------------------
@@ -618,7 +679,6 @@ async def test_filtering_by_a_hidden_decider_answers_like_an_unknown_login(
 async def test_an_anonymous_reader_is_shown_no_people(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
-    from specivo.services.anonymous_user_service import get_anonymous_user
     from specivo.services.decision_service import DecisionFilters, DecisionService
     from specivo.services.decision_views import decisions_out
 
@@ -766,3 +826,42 @@ async def test_an_agent_names_only_deciders_its_person_may_see(
     assert refused.status_code == 422
     assert refused.json()["errors"][0]["field"] == "deciders"
     assert (await call(client, world, "manager", "POST", world.base, json=body)).status_code == 201
+
+
+async def test_deleting_a_user_drops_only_their_decider_row(client, db_session, world):
+    user = UserFactory.build(login="decision_decider", status="active")
+    db_session.add(user)
+    await db_session.flush()
+    created = await record(client, world, deciders=[{"login": user.login}, {"name": "External reviewer"}])
+    assert len(created["deciders"]) == 2
+
+    await db_session.execute(delete(User).where(User.id == user.id))
+    await db_session.commit()
+
+    response = await call(client, world, "recorder", "GET", _url(world, created["number"]))
+    assert response.status_code == 200
+    assert [decider["name"] for decider in response.json()["deciders"]] == ["External reviewer"]
+
+
+async def test_link_does_not_report_a_deleted_decision_as_a_duplicate(client, db_session, world, monkeypatch):
+    created = await record(client, world)
+    decision = await db_session.scalar(
+        select(Decision).where(Decision.project_id == world.project.id, Decision.number == created["number"])
+    )
+    assert decision is not None
+    decision_id = decision.id
+    resolve = decision_relations.resolve_target
+
+    async def resolve_after_delete(session, actor, ref):
+        target = await resolve(session, actor, ref)
+        await session.execute(
+            delete(Decision).where(Decision.id == decision_id).execution_options(synchronize_session=False)
+        )
+        return target
+
+    monkeypatch.setattr(decision_relations, "resolve_target", resolve_after_delete)
+    with pytest.raises(IntegrityError) as failure:
+        await decision_relations.link(
+            db_session, world.project, decision, "implemented_by", world.ref("open"), world.user("recorder")
+        )
+    assert getattr(failure.value.orig, "sqlstate", None) == "23503"
