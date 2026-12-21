@@ -134,3 +134,14 @@ async def test_docs_visibility_matches_person_agent_admin_and_scoped_key(
     response = await _change(client, world, "admin", module_off, "resolved")
     assert response.status_code == 200
     assert response.json()["hints"]
+
+
+async def test_no_hint_when_the_wiki_is_off(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
+    issue = await add_issue(db_session, world, "Archive exports")
+    await db_session.execute(
+        delete(EnabledModule).where(EnabledModule.project_id == world.project.id, EnabledModule.name == "wiki")
+    )
+    await db_session.commit()
+    finished = await _change(client, world, "editor", issue, "resolved")
+    assert finished.status_code == 200, finished.text
+    assert finished.json()["hints"] == []

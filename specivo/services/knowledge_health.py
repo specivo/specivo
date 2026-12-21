@@ -333,6 +333,8 @@ async def docs_link_hint(
     if project is None or not typed_link_hints_enabled(project.settings):
         return None
     access = await reader_access(session, reader, project)
+    if not access.wiki:  # no wiki to link from: a hint could neither be acted on nor stay quiet about the module
+        return None
     ctx = RuleContext(session, access, settings_of(project), utcnow(), subject_type=ISSUE, subject_id=issue.id)
     reported = await subject_finding(ctx, RESOLVED_WITHOUT_DOCS)
     if reported is None or reported.dismissed:
