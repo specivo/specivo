@@ -1,7 +1,7 @@
 """Model-free suggestions from indexed content and the shared graph visibility path."""
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.link_suggestion import EntityKeywordProfile, EntitySuggestion
@@ -9,7 +9,7 @@ from specivo.models.project import EnabledModule
 from specivo.models.relation import IssueRelation
 from specivo.models.search import EmbeddingModel, SearchSource
 from specivo.services.entity_link_service import EntityLinkService
-from specivo.services.keyword_similarity import score, weighted_jaccard
+from specivo.services.keyword_similarity import _CANDIDATES, neighbours, score, weighted_jaccard
 from specivo.services.link_suggestion_decisions import decide
 from specivo.services.link_suggestion_service import compute_for_items, compute_for_project
 from tests.integration.link_graph_helpers import World, build_world, comment, issue, page
@@ -136,3 +136,52 @@ async def test_profiles_respect_language_and_enabled_modules(db_session, world):
         key(simple): ["exports"],
     }
     assert key(disabled) not in {(kind, ident) for kind, ident, _ in rows}
+
+
+async def test_keyword_candidates_are_capped_and_overlap_uses_gin(db_session, world):
+    # A prolific term still sends only a bounded shortlist to the scorer.
+    await db_session.execute(
+        text("""
+            WITH sources AS (
+                INSERT INTO search_sources (source_type, entity_id, project_id)
+                SELECT 'issue', n, :project_id
+                FROM generate_series(1, :size) AS n
+                RETURNING id
+            )
+            INSERT INTO entity_keyword_profiles (search_source_id, lexemes, weights, frequencies)
+            SELECT id, ARRAY['invoice'], ARRAY[1::real], ARRAY[1] FROM sources
+        """),
+        {"project_id": world.home.id, "size": _CANDIDATES + 10},
+    )
+    source_id = await db_session.scalar(select(SearchSource.id).where(SearchSource.entity_id == 1))
+    found = await neighbours(db_session, world.home.id, [source_id])
+    assert len(found) == _CANDIDATES
+    assert {row.item_id for row in found} == {1}
+
+    # On a small fixture a sequential scan is cheaper. Also check the array
+    # predicate can use the index when a scan of all profiles is expensive.
+    await db_session.execute(text("SET LOCAL enable_seqscan = off"))
+    plan = await db_session.scalars(
+        text("EXPLAIN SELECT search_source_id FROM entity_keyword_profiles WHERE lexemes && ARRAY['invoice']")
+    )
+    assert any("ix_entity_keyword_profiles_lexemes" in line for line in plan)
+
+
+async def test_keyword_project_settings_validation(admin_client, world):
+    url = f"/api/v1/projects/{world.home.key}/"
+    settings = (await admin_client.get(url)).json()
+    assert settings["similar_links_method"] == "auto"
+    assert settings["similar_links_keyword_threshold"] == 0.25
+    for changes in (
+        {"similar_links_method": "unknown"},
+        {"similar_links_keyword_threshold": 0.049},
+        {"similar_links_keyword_threshold": 0.901},
+    ):
+        assert (await admin_client.patch(url, json=changes)).status_code == 422
+
+    response = await admin_client.patch(
+        url, json={"similar_links_method": "keyword", "similar_links_keyword_threshold": 0.35}
+    )
+    assert response.status_code == 200
+    assert response.json()["similar_links_method"] == "keyword"
+    assert response.json()["similar_links_keyword_threshold"] == 0.35
