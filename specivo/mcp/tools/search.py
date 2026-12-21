@@ -13,11 +13,14 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.core.search_limits import mcp_search_allowed
+from specivo.mcp.client_context import agent_session_id_var
 from specivo.mcp.tools._common import _log_tool, _project_svc, _search_svc
 from specivo.mcp.tools.links import _one_line_in_place
 from specivo.mcp.untrusted import content_block, one_line
+from specivo.models.search_impression import CHANNEL_MCP
 from specivo.models.user import User
-from specivo.schemas.search import count_label
+from specivo.schemas.search import SearchResult, count_label
+from specivo.services import search_impressions, search_trace
 from specivo.services.entity_link_compact import compact_edges
 from specivo.services.entity_link_model import LinkGraph
 from specivo.services.entity_link_query import expand_hits
@@ -55,19 +58,8 @@ async def _search(
 
     # Semantic and hybrid search that stopped before seeing every match report the matches they saw,
     # as a lower bound.
-    lower_bound = False
-    if mode == "hybrid":
-        results, total, _type_counts, lower_bound = await _search_svc.hybrid_page(
-            session, query, user=user, project_id=project_id, scope=scope, limit=limit
-        )
-    elif mode == "semantic":
-        results, total, lower_bound = await _search_svc.semantic_search(
-            session, query, user=user, project_id=project_id, limit=limit, scope=scope
-        )
-    else:
-        results, total, _type_counts = await _search_svc.search(
-            session, query, user=user, project_id=project_id, scope=scope, limit=limit
-        )
+    with search_trace.tracing() as trace:
+        results, total, lower_bound = await _run(session, user, query, mode, project_id, scope, limit)
 
     context = await expand_hits(session, user, results) if expand else {}
     hits: list[str] = []
@@ -84,14 +76,51 @@ async def _search(
         "",
         *(content_block(hits, "search results") or ["  (no results)"]),
     ]
+    search_id = search_impressions.new_search_id()
     await _log_tool(
         session,
         user,
         AuditEvent.SEARCH_QUERY,
         "search",
         {"query": query, "scope": scope, "mode": mode, "result_count": total, "expand": expand},
+        event_id=search_id,
+    )
+    await search_impressions.record(
+        session,
+        user,
+        search_impressions.SearchRecord(
+            search_id=search_id,
+            channel=CHANNEL_MCP,
+            mode=mode,
+            scope=scope,
+            results=results,
+            total=total,
+            project_id=project_id,
+            trace=trace,
+            agent_session_id=agent_session_id_var.get(),
+        ),
     )
     return "\n".join(lines)
+
+
+async def _run(
+    session: AsyncSession, user: User, query: str, mode: str, project_id: int | None, scope: str, limit: int
+) -> tuple[list[SearchResult], int, bool]:
+    """The first page of *query* in *mode*: ``(results, total, whether the total is a lower bound)``."""
+    if mode == "hybrid":
+        results, total, _type_counts, lower_bound = await _search_svc.hybrid_page(
+            session, query, user=user, project_id=project_id, scope=scope, limit=limit
+        )
+        return results, total, lower_bound
+    if mode == "semantic":
+        results, total, lower_bound = await _search_svc.semantic_search(
+            session, query, user=user, project_id=project_id, limit=limit, scope=scope
+        )
+        return results, total, lower_bound
+    results, total, _type_counts = await _search_svc.search(
+        session, query, user=user, project_id=project_id, scope=scope, limit=limit
+    )
+    return results, total, False
 
 
 async def admit_search(user: User, query: str) -> str:

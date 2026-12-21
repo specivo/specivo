@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -27,9 +28,11 @@ from specivo.core.security import (
     get_reader,
 )
 from specivo.models.project import Project
+from specivo.models.search_impression import CHANNEL_API
 from specivo.models.user import User
 from specivo.schemas.links import LinkGraphOut
 from specivo.schemas.search import SearchFilters, SearchResponse, SearchResult, count_is_lower_bound
+from specivo.services import search_impressions, search_trace
 from specivo.services.entity_link_query import expand_hits
 from specivo.services.project_service import ProjectService
 from specivo.services.search_service import SearchService
@@ -253,16 +256,13 @@ async def _audit_search(
     filters: SearchFilters | None,
     result_count: int,
     type_counts: dict[str, int],
+    search_id: uuid.UUID,
 ) -> None:
     """Record a signed-in caller's search in the audit log; a failure is logged and never fails the search."""
     try:
         filter_details: dict | None = None
         if filters is not None:
-            filter_details = {k: v for k, v in filters.model_dump().items() if v is not None}
-            # Convert datetime to string for JSON serialization
-            for fk, fv in filter_details.items():
-                if isinstance(fv, datetime):
-                    filter_details[fk] = fv.isoformat()
+            filter_details = _filter_details(filters)
         await _audit_service.log_search_query(
             session=db,
             user_id=user.id,
@@ -273,9 +273,16 @@ async def _audit_search(
             result_count=result_count,
             type_counts=type_counts if mode != "semantic" else None,
             request=request,
+            event_id=search_id,
         )
     except Exception:
         logger.warning("Failed to log search query audit", exc_info=True)
+
+
+def _filter_details(filters: SearchFilters) -> dict[str, Any]:
+    """The filters in use, as the audit row records them (dates as ISO strings)."""
+    details = {k: v for k, v in filters.model_dump().items() if v is not None}
+    return {k: v.isoformat() if isinstance(v, datetime) else v for k, v in details.items()}
 
 
 def _reported_total(query: str, mode: str, total: int, lower_bound: bool) -> tuple[int, bool]:
@@ -405,21 +412,19 @@ async def search(  # noqa: PLR0913
             field="q",
         )
 
-    items, total_count, type_counts, lower_bound = await _run_search(
-        db,
-        user,
-        _SearchRequest(
-            query=q,
-            mode=mode,
-            scope=scope,
-            project_id=project_id,
-            project_ids=project_ids,
-            offset=offset,
-            limit=limit,
-            filters=filters if has_filters else None,
-            tagged=bool(tag_names),
-        ),
+    search_request = _SearchRequest(
+        query=q,
+        mode=mode,
+        scope=scope,
+        project_id=project_id,
+        project_ids=project_ids,
+        offset=offset,
+        limit=limit,
+        filters=filters if has_filters else None,
+        tagged=bool(tag_names),
     )
+    with search_trace.tracing() as trace:
+        items, total_count, type_counts, lower_bound = await _run_search(db, user, search_request)
 
     # Audit log the search query. Skipped for anonymous visitors, and this is
     # the guard that matters most: unlike ``log_event``, ``log_search_query``
@@ -428,6 +433,7 @@ async def search(  # noqa: PLR0913
     # also the only write on this path, which a read-only transaction would
     # otherwise refuse outright.
     if not anonymous:
+        search_id = search_impressions.new_search_id()
         await _audit_search(
             db,
             request,
@@ -438,7 +444,25 @@ async def search(  # noqa: PLR0913
             filters=filters if has_filters else None,
             result_count=total_count,
             type_counts=type_counts,
+            search_id=search_id,
         )
+        if q.strip():
+            await search_impressions.record(
+                db,
+                user,
+                search_impressions.SearchRecord(
+                    search_id=search_id,
+                    channel=CHANNEL_API,
+                    mode=mode,
+                    scope=scope,
+                    results=items,
+                    total=total_count,
+                    offset=offset,
+                    project_id=project_id,
+                    filters=list(_filter_details(filters)) if has_filters else [],
+                    trace=trace,
+                ),
+            )
 
     if expand:
         for index, graph in (await expand_hits(db, user, items)).items():

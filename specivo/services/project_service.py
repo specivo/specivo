@@ -158,10 +158,12 @@ def _plain_settings() -> tuple[tuple[str, str], ...]:
     from specivo.services.concept_extraction import THRESHOLD_SETTING as CONCEPT_THRESHOLD_SETTING
     from specivo.services.link_suggestion_service import THRESHOLD_SETTING
     from specivo.services.provenance import AGENT_CONFIRM_SETTING
+    from specivo.services.search_impressions import PROJECT_SETTING_KEY as SEARCH_IMPRESSIONS_SETTING
 
     return (
         ("computed_metadata", COMPUTED_METADATA_SETTINGS_KEY),
         ("similar_issues", SIMILAR_ISSUES_PROJECT_KEY),
+        ("search_impressions", SEARCH_IMPRESSIONS_SETTING),
         ("graph_metadata_keys", GRAPH_METADATA_KEYS_SETTING),
         ("similar_links_threshold", THRESHOLD_SETTING),
         ("concept_confidence_threshold", CONCEPT_THRESHOLD_SETTING),

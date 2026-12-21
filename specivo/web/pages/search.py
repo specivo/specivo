@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any, cast
 
@@ -15,7 +16,9 @@ from specivo.core.constants import MAX_SEARCH_OFFSET
 from specivo.core.database import DB_SESSION
 from specivo.core.search_limits import enforce_search_rate_limit
 from specivo.core.security import ANONYMOUS_SEARCH_MAX_LIMIT, ANONYMOUS_SEARCH_MAX_OFFSET
+from specivo.models.search_impression import CHANNEL_WEB
 from specivo.schemas.search import SearchFilters, count_label
+from specivo.services import search_impressions, search_trace
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.project_service import ProjectService
 from specivo.services.search_keyword import SearchTimeoutError
@@ -109,10 +112,12 @@ async def search_page(  # noqa: PLR0913
             active_filters = active_filters.model_copy(update={"tag_names": tag_clean})
 
     lower_bound = False
+    trace = search_trace.SearchTrace()
     if q.strip():
-        results, total, type_counts, lower_bound = await _keyword_or_hybrid(
-            db, user, q, mode, scope, project_id, offset, limit, active_filters
-        )
+        with search_trace.tracing() as trace:
+            results, total, type_counts, lower_bound = await _keyword_or_hybrid(
+                db, user, q, mode, scope, project_id, offset, limit, active_filters
+            )
     elif active_filters is not None and tag_clean:
         results, total, type_counts = await _guarded(
             _search_svc.filter_tagged(
@@ -140,8 +145,28 @@ async def search_page(  # noqa: PLR0913
     # per request under a single principal, and it is the only write on this
     # path — which the read-only transaction the request runs in would refuse
     # outright.
+    search_id: uuid.UUID | None = None
     if not anonymous and (q.strip() or active_filters is not None):
-        await _audit_search(db, request, user, q, mode, scope, total, type_counts)
+        search_id = search_impressions.new_search_id()
+        await _audit_search(db, request, user, q, mode, scope, total, type_counts, search_id)
+        # Only a ranked search is an impression; a filter listing is not.
+        stored = bool(q.strip()) and await search_impressions.record(
+            db,
+            user,
+            search_impressions.SearchRecord(
+                search_id=search_id,
+                channel=CHANNEL_WEB,
+                mode="hybrid" if mode == "hybrid" else "keyword",
+                scope=scope,
+                results=results,
+                total=total,
+                offset=offset,
+                project_id=project_id,
+                filters=_filter_names(active_filters),
+                trace=trace,
+            ),
+        )
+        search_id = search_id if stored else None
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -166,8 +191,17 @@ async def search_page(  # noqa: PLR0913
             **_count_labels(q, mode, total, type_counts, lower_bound=lower_bound),
             "paging": paging,
             "type_counts": type_counts,
+            # Result links carry it with their rank, so the item view can record the open.
+            "search_id": str(search_id) if search_id else "",
         },
     )
+
+
+def _filter_names(filters: SearchFilters | None) -> list[str]:
+    """The names of the filters in use (never their values)."""
+    if filters is None:
+        return []
+    return [name for name, value in filters.model_dump().items() if value is not None]
 
 
 def _count_labels(
@@ -346,8 +380,9 @@ async def _audit_search(
     scope: str,
     total: int,
     type_counts: dict[str, int],
+    search_id: uuid.UUID,
 ) -> None:
-    """Record a signed-in user's search in the audit log; a failure never breaks the page."""
+    """Record a signed-in user's search in the audit log (under *search_id*); a failure never breaks the page."""
     async with best_effort_audit(db, "search_query"):
         await _audit_svc.log_search_query(
             session=db,
@@ -358,4 +393,5 @@ async def _audit_search(
             result_count=total,
             type_counts=type_counts or None,
             request=request,
+            event_id=search_id,
         )

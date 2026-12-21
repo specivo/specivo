@@ -178,6 +178,8 @@
 {% if results %}
 <div class="search-results">
   {% for r in results %}
+  {# The search id and rank on the link let the item view record the open (search impressions). #}
+  {% set open_qs = ('?sid=' ~ search_id ~ '&sr=' ~ (paging.offset + loop.index)) if search_id else '' %}
 
   {# Determine border color class based on type.
      Literal source of truth: specivo.schemas.search.SearchResultType
@@ -204,7 +206,7 @@
     {% if r.result_type in ('comment', 'journal') %}
     <div class="comment-header">
       {{ icon_comment | safe }}
-      <a class="result-title" href="{{ base }}/issue/{{ r.title }}/">{% trans title=r.title %}Comment on %(title)s{% endtrans %}</a>
+      <a class="result-title" href="{{ base }}/issue/{{ r.title }}/{{ open_qs }}">{% trans title=r.title %}Comment on %(title)s{% endtrans %}</a>
     </div>
     <div class="result-subtitle">
       <span class="project-key">{{ r.project_key }}</span>
@@ -215,7 +217,7 @@
     {% elif r.result_type == 'issue' and scope == 'issues' %}
     <div class="result-header">
       {{ icon_issue | safe }}
-      <a class="issue-key" href="{{ base }}/issue/{{ r.title }}/">{{ r.title }}</a>
+      <a class="issue-key" href="{{ base }}/issue/{{ r.title }}/{{ open_qs }}">{{ r.title }}</a>
       {% if r.subtitle %}
       <span class="result-subject">{{ r.subtitle }}</span>
       {% endif %}
@@ -225,7 +227,7 @@
     {% elif r.result_type == 'issue' %}
     <div class="result-header">
       {{ icon_issue | safe }}
-      <a class="result-title" href="{{ base }}/issue/{{ r.title }}/">{{ r.title }}{% if r.subtitle %}: {{ r.subtitle }}{% endif %}</a>
+      <a class="result-title" href="{{ base }}/issue/{{ r.title }}/{{ open_qs }}">{{ r.title }}{% if r.subtitle %}: {{ r.subtitle }}{% endif %}</a>
     </div>
     <div class="result-subtitle">
       <span class="project-key">{{ r.project_key }}</span>
@@ -236,7 +238,7 @@
     {% elif r.result_type in ('wiki', 'wiki_page') and scope == 'wiki' %}
     <div class="result-header">
       {{ icon_wiki | safe }}
-      <a class="result-title" href="{{ base }}/projects/{{ r.project_key }}/wiki/{{ r.subtitle or r.title }}/">{{ (r.title | replace('_', ' ')) if r.title else (r.subtitle | replace('_', ' ')) or r.result_type }}</a>
+      <a class="result-title" href="{{ base }}/projects/{{ r.project_key }}/wiki/{{ r.subtitle or r.title }}/{{ open_qs }}">{{ (r.title | replace('_', ' ')) if r.title else (r.subtitle | replace('_', ' ')) or r.result_type }}</a>
       <span class="project-key" style="font-size:var(--sp-font-size-xs)">{{ r.project_key }}</span>
     </div>
 
@@ -244,7 +246,7 @@
     {% elif r.result_type in ('wiki', 'wiki_page') %}
     <div class="result-header">
       {{ icon_wiki | safe }}
-      <a class="result-title" href="{{ base }}/projects/{{ r.project_key }}/wiki/{{ r.subtitle or r.title }}/">{{ (r.title | replace('_', ' ')) if r.title else (r.subtitle | replace('_', ' ')) or _('Wiki Page') }}</a>
+      <a class="result-title" href="{{ base }}/projects/{{ r.project_key }}/wiki/{{ r.subtitle or r.title }}/{{ open_qs }}">{{ (r.title | replace('_', ' ')) if r.title else (r.subtitle | replace('_', ' ')) or _('Wiki Page') }}</a>
     </div>
     <div class="result-subtitle">
       <span class="project-key">{{ r.project_key }}</span>
@@ -267,7 +269,7 @@
     {% set number = r.title.rsplit('/', 1)[-1] %}
     <div class="result-header">
       {{ icon_decision | safe }}
-      <a class="result-title" href="{{ base }}/projects/{{ r.project_key }}/decisions/{{ number }}/">{{ r.subtitle or r.title }}</a>
+      <a class="result-title" href="{{ base }}/projects/{{ r.project_key }}/decisions/{{ number }}/{{ open_qs }}">{{ r.subtitle or r.title }}</a>
     </div>
     <div class="result-subtitle">
       <span class="project-key">{{ r.project_key }}</span>

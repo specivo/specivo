@@ -150,6 +150,9 @@ class ProjectUpdate(BaseModel):
     branch_name: BranchNameConfig | None = None
     # Suggest similar issues on the new issue form (on unless set to false).
     similar_issues: bool | None = None
+    # Store search impressions (result refs, ranks and scores of searches) for this project's items:
+    # a private project stores none unless true; a public one stores unless false.
+    search_impressions: bool | None = None
     # The knowledge health rule parameters; replaces the stored object (what it leaves out takes the defaults).
     knowledge_health: KnowledgeHealthConfig | None = Field(
         default=None,
@@ -367,6 +370,9 @@ class ProjectOut(BaseModel):
     # Whether the project suggests similar issues on the new issue form (the
     # instance switch can still turn it off). ``None`` in list responses.
     similar_issues: bool | None = None
+    # Detail only: whether searches store impressions of this project's items (its setting, or the
+    # default for its visibility: off for a private project, on for a public one).
+    search_impressions: bool | None = None
     # Detail only: the knowledge health rule parameters in effect (defaults filled in).
     knowledge_health: KnowledgeHealthConfig | None = None
     # The issue metadata keys that become link graph nodes (default ["component"]). ``None`` in list responses.

@@ -32,7 +32,14 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
 from specivo.core.database import DB_SESSION
-from specivo.services import decision_access, decision_candidates, decision_detail, decision_forms, decision_pages
+from specivo.services import (
+    decision_access,
+    decision_candidates,
+    decision_detail,
+    decision_forms,
+    decision_pages,
+    search_impressions,
+)
 from specivo.services.decision_service import DecisionService
 from specivo.services.decision_views import decisions_out
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
@@ -197,6 +204,7 @@ async def decision_show(
 ) -> Response:
     """One decision, as the reader may see it."""
     decision = await decision_for(db, user, project, number)
+    await search_impressions.record_open(db, user, request.query_params.get("sid"), request.query_params.get("sr"))
     context = await page_context(db, user, project, decision, notice=notice)
     return render(request, "pages/decisions/decision.html", context)
 

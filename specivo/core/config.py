@@ -465,6 +465,13 @@ class Settings(BaseSettings):
     # least 30, so a reporter that was offline for a few weeks can still send its backlog.
     agent_activity_retention_days: int = Field(default=400, ge=0)
 
+    # Search impressions (``search_impressions``: the result refs, ranks and scores of each signed-in
+    # search, no text; ``specivo.services.search_impressions``). Off with false. A private project
+    # stores none unless its ``search_impressions`` setting opts in. Rows older than the retention are
+    # deleted daily (``purge_search_impressions``); there is no "keep forever": they are personal data.
+    search_impressions_enabled: bool = True
+    search_impression_retention_days: int = Field(default=90, ge=1, le=730)
+
     # MCP Streamable HTTP sessions.
     # How long a session may go unused before it expires: the Redis entry's
     # sliding TTL, refreshed on every request. Until then a client returning
