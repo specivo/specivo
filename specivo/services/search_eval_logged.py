@@ -135,7 +135,7 @@ async def _reads(session: AsyncSession, searches: Sequence[LoggedSearch], window
                 audit.created_at,
                 audit.issue_ids,
                 audit.project_id,
-                audit.details["slug"].astext,
+                audit.details["slug"].astext.label("slug"),
             )
             .where(
                 audit.agent_session_id.in_(session_ids),

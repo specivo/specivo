@@ -38,8 +38,8 @@ async def world(db_session: AsyncSession) -> World:
 
 
 async def _impressions(db: AsyncSession) -> list[SearchImpression]:
-    db.expire_all()
-    return list((await db.scalars(select(SearchImpression).order_by(SearchImpression.occurred_at))).all())
+    stmt = select(SearchImpression).order_by(SearchImpression.occurred_at).execution_options(populate_existing=True)
+    return list((await db.scalars(stmt)).all())
 
 
 async def _audit_row(db: AsyncSession, search_id: uuid.UUID) -> SecurityAuditLog | None:
@@ -314,3 +314,34 @@ async def test_a_golden_set_resolves_item_refs_for_its_user(db_session: AsyncSes
     queries, skipped = await search_eval.golden_queries(db_session, world.user("recorder"), cases)
     assert queries[0].labels == {f"issue:{world.issues['open'].id}": 1.0}
     assert skipped == {"unknown_ref": 1}
+
+
+async def test_an_agent_wiki_read_is_an_open_of_the_page_by_its_slug(db_session: AsyncSession, world: World) -> None:
+    assert world.page is not None
+    at = utcnow()
+    search = search_eval_logged.LoggedSearch(
+        search_id=uuid.uuid7(),
+        occurred_at=at,
+        user_id=world.user("agent_for_recorder").id,
+        actor_kind="agent",
+        channel="mcp",
+        mode="hybrid",
+        scope="all",
+        project_id=None,
+        agent_session_id=616161,
+        query="design",
+        results=[f"issue:{world.issues['open'].id}", f"wiki:{world.page.id}"],
+    )
+    db_session.add(
+        SecurityAuditLog(
+            event_type="wiki_read",
+            user_id=world.user("agent_for_recorder").id,
+            agent_session_id=616161,
+            project_id=world.project.id,
+            details={"tool": "read_wiki", "source": "mcp", "project_key": world.prefix, "slug": "design-notes"},
+            created_at=at + timedelta(minutes=5),
+        )
+    )
+    await db_session.commit()
+    assert await search_eval_logged.add_agent_opens(db_session, [search], timedelta(minutes=30)) == 1
+    assert search.opened == {f"wiki:{world.page.id}"}
