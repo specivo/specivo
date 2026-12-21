@@ -118,7 +118,8 @@ async def decision_update(
     if done.conflict:
         # Saving again replaces the other person's version with the typed one, instead of conflicting again.
         form = decision_forms.rebased(form, out)
-    context = await form_context(db, user, project, form, done, conflict=done.conflict, **editing(decision, out))
+    extra = await editing(db, user, decision, out)
+    context = await form_context(db, user, project, form, done, conflict=done.conflict, **extra)
     return render(request, "pages/decisions/form.html", context, status_code=422)
 
 

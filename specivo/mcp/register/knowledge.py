@@ -193,7 +193,8 @@ async def specivo_decisions(  # noqa: PLR0913
       statement and rationale.
     - ``create``: ``title`` and ``statement`` required.
     - ``update``: the fields given change; ``lock_version`` required (a stale
-      one is a conflict: read again).
+      one is a conflict: read again). A source you may not open can be
+      neither replaced nor cleared (403); leave ``source`` out to keep it.
     - ``supersede``: decision ``number`` is superseded by decision ``by``; a
       cycle is refused (``supersede_cycle``).
     - ``link`` / ``unlink``: ``link_type`` and ``other_ref``; unlink by

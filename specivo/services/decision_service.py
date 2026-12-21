@@ -14,6 +14,10 @@ heading "8. Decision log"):
   which key, and for whom (``provenance.stamp`` reads the acting principal).
 - **Optimistic lock**: an update with a stale ``lock_version`` is 409
   ``conflict_lock_version``.
+- **Hidden source**: an update that sends ``source`` (to replace or clear
+  it) is 403 on ``source`` when the writer, or the person an agent acts for,
+  may not open the current source; the refusal never names it. An update
+  that leaves ``source`` out keeps it (``decision_access.require_source_readable``).
 - **Hidden deciders**: an update's ``deciders`` replace only the deciders
   the writer (and the person an agent acts for) may see in the user
   directory; the hidden ones stay where they were (``_replace_deciders``).
@@ -310,6 +314,8 @@ class DecisionService:
     ) -> Decision:
         """Apply the fields *data* sets; 409 for a stale ``lock_version``; see ``DecisionUpdate``."""
         await decision_access.require_manage(session, actor, project)
+        if "source" in data.model_fields_set:
+            await decision_access.require_source_readable(session, actor, decision)
         source = await _update_source(session, actor, data)
         await decision_access.require_manage(session, actor, project, _items(source) if source else ())
         if source is not None:

@@ -1677,6 +1677,10 @@ msgstr "Décision introuvable"
 msgid "You do not have permission to manage decisions"
 msgstr "Vous n'avez pas l'autorisation de gérer les décisions"
 
+#: specivo/services/decision_access.py:171
+msgid "You cannot change or clear this decision's source, because you may not open it."
+msgstr "Vous ne pouvez ni modifier ni retirer la source de cette décision, car vous ne pouvez pas l'ouvrir."
+
 #: specivo/services/decision_detail.py:70
 msgid "title"
 msgstr "titre"
@@ -16723,10 +16727,8 @@ msgstr ""
 "wiki (wiki:ACME/nom-de-page)."
 
 #: specivo/templates/themes/default/pages/decisions/form.html:109
-msgid "This decision has a source you cannot open; entering one here replaces it."
-msgstr ""
-"Cette décision a une source que vous ne pouvez pas ouvrir ; en saisir une"
-" ici la remplace."
+msgid "This decision has a source you cannot open, so you cannot change or clear it. Leave this field empty to keep it."
+msgstr "Cette décision a une source que vous ne pouvez pas ouvrir ; vous ne pouvez donc ni la modifier ni la retirer. Laissez ce champ vide pour la conserver."
 
 #: specivo/templates/themes/default/pages/decisions/form.html:112
 msgid ""

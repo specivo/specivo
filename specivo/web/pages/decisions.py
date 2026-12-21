@@ -147,5 +147,6 @@ async def decision_edit_form(
     decision = await decision_for(db, user, project, number)
     await decision_access.require_manage(db, user, project)
     out = (await decisions_out(db, user, [decision]))[0]
-    context = await form_context(db, user, project, decision_forms.form_of(out), {}, **editing(decision, out))
+    extra = await editing(db, user, decision, out)
+    context = await form_context(db, user, project, decision_forms.form_of(out), {}, **extra)
     return render(request, "pages/decisions/form.html", context)

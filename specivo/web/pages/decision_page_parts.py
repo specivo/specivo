@@ -103,6 +103,7 @@ async def form_context(
     }
 
 
-def editing(decision: Decision, out: DecisionOut) -> dict[str, Any]:
-    """What the edit form adds for *decision* (*out*: as the writer sees it): its row and whether a source is hidden."""
-    return {"editing": decision_pages.row_of(out), "hidden_source": decision_forms.has_hidden_source(decision, out)}
+async def editing(db: AsyncSession, user: User, decision: Decision, out: DecisionOut) -> dict[str, Any]:
+    """What the edit form adds for *decision* (*out*: as *user* sees it): its row and whether its source is locked."""
+    hidden = await decision_forms.has_hidden_source(db, user, decision)
+    return {"editing": decision_pages.row_of(out), "hidden_source": hidden}

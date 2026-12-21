@@ -20,7 +20,8 @@ always a name, and so is one equal to a name the decision already has.
 **Edits** send only what the form changed against the values it was
 rendered with (``*_was`` fields): a source the writer cannot see is not in
 the form, so leaving that field alone keeps it; the form says that there is
-one (:func:`has_hidden_source`), never what it is. Deciders the writer cannot
+one (:func:`has_hidden_source`), never what it is, and that it cannot be
+changed: typing a source there is refused under the field, with the text kept. Deciders the writer cannot
 see are not in the form either; the form counts them, and saving keeps them
 whatever the field says (``DecisionService.update``).
 
@@ -46,7 +47,6 @@ from specivo.models.decision import (
     DECIDER_NAME_MAX,
     LINK_RELATES,
     LINK_TYPES,
-    SOURCE_COLUMNS,
     STATUS_SUPERSEDED,
     TITLE_MAX,
     Decision,
@@ -56,7 +56,7 @@ from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
 from specivo.schemas.decision import MAX_DECIDERS, REF_MAX, TEXT_MAX, DeciderIn, DecisionCreate, DecisionUpdate
-from specivo.services import decision_relations
+from specivo.services import decision_access, decision_relations
 from specivo.services.acting_principal import OnBehalfOfError
 from specivo.services.decision_items import describe, resolve_source
 from specivo.services.decision_service import CHANNEL_WEB, DecisionService, decision_number
@@ -166,9 +166,9 @@ def form_of(out: DecisionOut) -> dict[str, str]:
     }
 
 
-def has_hidden_source(decision: Decision, out: DecisionOut) -> bool:
-    """Whether *decision* has a source its writer may not open (*out*: as they see it); the form says so, never what."""
-    return out.source is None and any(getattr(decision, column) is not None for column in SOURCE_COLUMNS)
+async def has_hidden_source(session: AsyncSession, writer: User, decision: Decision) -> bool:
+    """Whether *decision* has a live source *writer* may not open, so may not change; the form says so, never what."""
+    return await decision_access.source_locked(session, writer, decision)
 
 
 def posted(raw: dict[str, Any]) -> dict[str, str]:
@@ -394,6 +394,9 @@ async def _refusal[T](write: Any, field: str) -> T | FormErrors:
         if isinstance(exc, OnBehalfOfError):
             # What the field names is refused (the guard audited it, without naming the item).
             return FormErrors({field: _forbidden(field)})
+        if exc.status_code == 403 and field == "source" and exc.field == "source":
+            # The decision's own source is refused (replacing one the writer may not open).
+            return FormErrors({field: exc.message})
         if exc.status_code == 403:
             # The writer may no longer manage decisions at all (a role changed while the form was open).
             return FormErrors({FORM_ERROR: exc.message})
