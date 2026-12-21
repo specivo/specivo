@@ -368,7 +368,7 @@ async def test_a_projects_usage_by_day_uses_the_unattended_index(db_session) -> 
     # ix_ai_usage_entries_project_date went: (project, unattended, day) serves a day range
     # without "unattended" through a skip scan over its two values (PostgreSQL 18+), which
     # EXPLAIN ANALYZE shows as more than one search of the index.
-    # Rows and the queried range lie in one month, the monthly partition the table keeps for it, and
+    # Rows and the queried range lie in one month, the monthly partition the table keeps for it (or its default), and
     # the range is selective: a skip scan only pays when it leaves out most of each project's rows.
     first = date.today().replace(day=1)
     user = UserFactory.build(login="iqp_usage", status="active")

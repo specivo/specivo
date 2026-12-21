@@ -28,8 +28,10 @@ VTT = (
 
 def _browser_headers(page: Page) -> dict[str, str]:
     """The CSRF header a page sends with a write; redaction needs the browser session, not a token."""
-    page.request.get("/api/v1/auth/sessions/")  # sets the csrf_token cookie on the session
-    csrf = next(c["value"] for c in page.context.cookies() if c["name"] == "csrf_token")
+    resp = page.request.get("/api/v1/auth/sessions/")  # sets the csrf_token cookie on the session
+    assert resp.ok, resp.text()
+    csrf = next((c["value"] for c in page.context.cookies() if c["name"] == "csrf_token"), None)
+    assert csrf, "the session set no csrf_token cookie"
     return {"x-csrf-token": csrf}
 
 
