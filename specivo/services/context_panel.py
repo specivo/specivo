@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,9 @@ from specivo.core.constants import CONTEXT_PACK_MAX_BUDGET, CONTEXT_PACK_SECTION
 from specivo.core.i18n import gettext as _
 from specivo.models.user import User
 from specivo.services.entity_link_types import DECISION, ISSUE, WIKI_PAGE
+
+if TYPE_CHECKING:
+    from specivo.services.context_pack_model import ContextPack
 
 #: The budget the panel opens with; "Show more" doubles it up to ``CONTEXT_PACK_MAX_BUDGET``.
 PANEL_BUDGET = 4000
@@ -100,7 +103,7 @@ async def build_panel(session: AsyncSession, user: User, ref: str, *, budget: in
         compact=compact(data),
         truncated=bool(data["truncated"]),
     )
-    allowed = await _decide_rights(session, user, data)
+    allowed = await _decide_rights(session, user, pack)
     for section in data["sections"]:
         if section["name"] not in PANEL_SECTIONS:
             continue
@@ -126,17 +129,15 @@ async def _may_add_link(session: AsyncSession, user: User, panel: Panel) -> bool
     return await check_module_permission(session, user, project_id, needed)
 
 
-async def _decide_rights(session: AsyncSession, user: User, data: dict[str, Any]) -> dict[str, bool]:
-    """Whether *user* may accept or dismiss a suggestion to an issue and to a page; read only when there is one."""
-    if not any(s["name"] == "suggested" and s["items"] for s in data["sections"]):
-        return {}
-    from specivo.services.context_pack import resolve_pack_root
+async def _decide_rights(session: AsyncSession, user: User, pack: ContextPack) -> dict[str, bool]:
+    """Whether *user* may accept or dismiss a suggestion to an issue and to a page."""
     from specivo.services.link_suggestion_decisions import decide_permissions
 
-    root = await resolve_pack_root(session, user, data["subject"]["ref"])
-    if root[0] not in (ISSUE, WIKI_PAGE):
+    if pack.root[0] not in (ISSUE, WIKI_PAGE) or not any(
+        section.name == "suggested" and section.items for section in pack.sections
+    ):
         return {}
-    return await decide_permissions(session, user, root)
+    return await decide_permissions(session, user, pack.root)
 
 
 def _row(item: dict[str, Any], root_type: str, allowed: dict[str, bool]) -> PanelRow:

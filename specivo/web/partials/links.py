@@ -376,11 +376,17 @@ async def _shown_after(
     from specivo.web.partials.context import VIEW_CONTEXT, clamped_budget, render_panel
 
     ref = str(form.get("ref") or "")[:300]
-    if str(form.get("view") or "") != VIEW_CONTEXT:
-        return await _render_suggestions(request, db, user, ref, error=error, done=done)
-    # The decision is already saved: a hand-edited budget must not turn the answer into an error.
-    budget = clamped_budget(str(form.get("budget") or "")[:20])
-    return await render_panel(request, db, user, ref, budget=budget, focus="suggested", error=error, done=done)
+    if str(form.get("view") or "") == VIEW_CONTEXT:
+        # The decision is saved: a hand-edited budget must not turn the answer into an error.
+        budget = clamped_budget(str(form.get("budget") or "")[:20])
+        response = await render_panel(request, db, user, ref, budget=budget, focus="suggested", error=error, done=done)
+        refresh = "sp-refresh-suggestions"
+    else:
+        response = await _render_suggestions(request, db, user, ref, error=error, done=done)
+        refresh = "sp-refresh-context"
+    if done:
+        response.headers["HX-Trigger-After-Swap"] = refresh
+    return response
 
 
 def _refusal(exc: Exception) -> str:
