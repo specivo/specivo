@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -19,8 +20,6 @@ from specivo.testing.e2e_base import unique_key
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
 
 pytestmark = [pytest.mark.e2e]
-
-SESSION = 7_360_901
 
 
 def _seed(prefix: str) -> str:
@@ -38,6 +37,8 @@ def _seed(prefix: str) -> str:
             async with async_sessionmaker(engine, expire_on_commit=False)() as db:
                 w = await build_world(db, prefix)
                 agent = w.user("agent_for_recorder")
+                # A session id of its own per seed: the E2E database keeps the rows of earlier tests.
+                session = 7_000_000 + secrets.randbelow(1_000_000)
                 written = utcnow() - timedelta(minutes=1)
                 steps = [
                     ("search_query", {"tool": "search", "query": "database choice", "mode": "keyword"}, 4),
@@ -49,7 +50,7 @@ def _seed(prefix: str) -> str:
                         SecurityAuditLog(
                             event_type=event_type,
                             user_id=agent.id,
-                            agent_session_id=SESSION,
+                            agent_session_id=session,
                             project_id=w.project.id,
                             details={"source": "mcp", "result_count": 1, **details},
                             created_at=written - timedelta(minutes=minutes),
@@ -61,7 +62,7 @@ def _seed(prefix: str) -> str:
                         project_id=w.project.id,
                         user_id=agent.id,
                         on_behalf_of_id=w.user("recorder").id,
-                        agent_session_id=SESSION,
+                        agent_session_id=session,
                         notes="Chose PostgreSQL after reading the design notes.",
                         sequence=3,
                         created_at=written,

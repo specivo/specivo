@@ -13,6 +13,7 @@ from specivo.core.exceptions import ValidationError
 from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.untrusted import content, one_line
 from specivo.services import evidence_trail
+from specivo.services.evidence_trail_writes import ITEM_WIKI_PAGE
 from specivo.services.security_audit_service import AuditEvent
 
 if TYPE_CHECKING:
@@ -40,8 +41,9 @@ async def trail_text(session: AsyncSession, user: User, ref: str | None, version
 def format_trail(trail: Trail) -> str:
     """*trail* as lines, newest step first."""
     write = trail.write
+    version = f" version {write.number}" if write.item[0] == ITEM_WIKI_PAGE else ""
     lines = [
-        f"Evidence trail of {one_line(write.ref)} (written {write.at.isoformat()}, agent session window "
+        f"Evidence trail of {one_line(write.ref)}{version} (written {write.at.isoformat()}, agent session window "
         f"{write.agent_session_id}): what the session searched and read in Specivo before it, newest first."
     ]
     if trail.session_row_id is not None:
@@ -66,8 +68,6 @@ def _entry_lines(entry: TrailEntry) -> list[str]:
         head += f" {one_line(entry.target)}"
     if entry.result_count is not None:
         head += f" ({entry.result_count} results)"
-    if entry.query_hidden:
-        head += " (a search)"
     if entry.opened:
         head += "; read after: " + ", ".join(one_line(ref) for ref in entry.opened)
     if entry.boundary:

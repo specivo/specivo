@@ -10,15 +10,17 @@ stores; nothing is captured for it:
   ``ix_security_audit_agent_session_created``) from before the write's time.
   The write and its own audit row share the transaction time, so the write
   itself is not in it. Each row is classified once (``evidence_trail_kinds``).
-- It starts after the previous write to the same item by that session (that
-  write is the trail's first entry, marked as the boundary) or at the session
-  start, and holds at most :data:`TRAIL_LIMIT` entries.
+- It starts at the previous write to the same item by that session, found in
+  the written rows themselves (the item's history entries, its creation, its
+  wiki versions), not in the audit log: that write's audit row is the trail's
+  oldest entry, marked as the boundary. Without one it starts at the session
+  start. It holds at most :data:`TRAIL_LIMIT` entries.
 - A search entry lists which of the results its impression (``search_impressions``,
   joined by the row's ``event_id``) holds were read later in the trail: the
   same rule as the replay's agent opens, credited to the latest search that
   returned the item.
 
-Who may see a trail (:func:`may_view`): the person the agent worked for (or the
+Who may see a trail (:func:`open_trail`): the person the agent worked for (or the
 key's own person), a project manager (``manage_project``; an agent only while its
 person holds it too) and an administrator, and only of a write they may read.
 Every entry is checked again for the viewer when it is read: rows naming an issue
@@ -47,7 +49,8 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import evidence_trail_kinds as kinds
 from specivo.services.agent_step_attribution import named_pairs
 from specivo.services.audit_issue_refs import named_issues_column
-from specivo.services.evidence_trail_writes import ITEM_DECISION, ITEM_ISSUE, ITEM_WIKI_PAGE, TrailWrite
+from specivo.services.evidence_trail_writes import TrailWrite
+from specivo.services.security_audit_service import AuditEvent
 
 if TYPE_CHECKING:
     import uuid
@@ -62,10 +65,9 @@ if TYPE_CHECKING:
 
 #: The most entries a trail holds.
 TRAIL_LIMIT = 50
-#: Days in a month of the audit retention, for the shorter of the two retentions.
-_DAYS_PER_MONTH = 31
-#: The decision log tool, whose ``number`` names the decision a row wrote.
-_DECISION_TOOL = "specivo_decisions"
+#: Days in a month of the audit retention, for the shorter of the two retentions: the shortest
+#: month, so the trail never reaches past an audit partition that may already be dropped.
+_DAYS_PER_MONTH = 28
 
 
 def retention_days() -> int:
@@ -94,12 +96,17 @@ def has_trail(agent_session_id: int | None, at: datetime, now: datetime | None =
 
 @dataclass(frozen=True, slots=True)
 class Viewer:
-    """What the reader of a trail is to its write: the agent's person, an administrator, a project manager."""
+    """What the reader of a trail is to its write: the agent's person, an administrator, a project manager.
+
+    ``project_id`` is the write's project; ``limited`` a call with a project-limited key.
+    """
 
     user: User
     own: bool
     admin: bool
     manager: bool
+    project_id: int
+    limited: bool = False
 
     @property
     def allowed(self) -> bool:
@@ -120,40 +127,29 @@ def is_own(user: User, author_id: int | None, on_behalf_of_id: int | None) -> bo
 async def viewer_of(session: AsyncSession, user: User, write: TrailWrite) -> Viewer:
     """How *user* stands to *write* (one permission check, none for the agent's own person)."""
     from specivo.services import agent_read_guard
-    from specivo.services.api_key_scope import is_global_admin
+    from specivo.services.api_key_scope import is_global_admin, is_limited_key
     from specivo.services.permission_service import Permission
 
     own = is_own(user, write.author_id, write.on_behalf_of_id)
     admin = is_global_admin(user)
     manager = admin or await agent_read_guard.holds(session, user, Permission.MANAGE_PROJECT, write.project_id)
-    return Viewer(user=user, own=own, admin=admin, manager=manager)
-
-
-async def may_view(session: AsyncSession, user: User, write: TrailWrite) -> bool:
-    """Whether *user* may open the trail of *write* (which they may read): see the module docstring."""
-    if not has_trail(write.agent_session_id, write.at):
-        return False
-    return (await viewer_of(session, user, write)).allowed
+    return Viewer(user, own, admin, manager, write.project_id, is_limited_key())
 
 
 async def open_trail(session: AsyncSession, user: User, ref: str, version: int | None = None) -> TrailWrite:
     """The write *ref* names, for *user* to read its trail.
 
-    404 (``NotFoundError``) for a ref that names nothing *user* may read, and
-    for a write with no trail (made in no agent session, or past retention);
-    403 (``PermissionDeniedError``) when *user* may read the write but not its
-    trail.
+    The same 404 (``NotFoundError``) for a ref that names nothing *user* may
+    read, a write with no trail (made in no agent session, or past retention)
+    and a trail *user* may not open: the answer never tells a reader of the
+    write whether an agent session made it.
     """
-    from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+    from specivo.core.exceptions import NotFoundError
     from specivo.services.evidence_trail_writes import resolve
 
     write = await resolve(session, user, ref, version)
-    if not has_trail(write.agent_session_id, write.at):
-        raise NotFoundError("This write has no evidence trail")
-    if not (await viewer_of(session, user, write)).allowed:
-        raise PermissionDeniedError(
-            "Only the person the agent worked for, project managers and administrators may open its trail"
-        )
+    if not has_trail(write.agent_session_id, write.at) or not (await viewer_of(session, user, write)).allowed:
+        raise NotFoundError("No evidence trail you may open for this write")
     return write
 
 
@@ -199,13 +195,10 @@ async def journal_ids(session: AsyncSession, user: User, project_id: int, journa
 async def wiki_version_ids(
     session: AsyncSession, user: User, project_id: int, versions: Iterable[WikiContent]
 ) -> set[int]:
-    """The wiki versions among *versions* (of project *project_id*) whose trail *user* may open.
-
-    A version records no person acted for, so the author's own person, managers and administrators.
-    """
+    """The wiki versions among *versions* (of project *project_id*) whose trail *user* may open."""
     if user.is_anonymous:
         return set()
-    rows = [Written(v.id, v.agent_session_id, v.author_id, None, v.created_at) for v in versions]
+    rows = [Written(v.id, v.agent_session_id, v.author_id, v.on_behalf_of_id, v.created_at) for v in versions]
     return await offered_ids(session, user, project_id, rows)
 
 
@@ -236,9 +229,8 @@ class TrailEntry:
     kind: kinds.Kind
     action: str
     target: str | None = None
-    #: The search text, when the viewer may read it; ``query_hidden`` when there was one they may not.
+    #: The search text.
     query: str | None = None
-    query_hidden: bool = False
     mode: str | None = None
     result_count: int | None = None
     #: Items this search returned that the agent read later in the trail (their refs as the reads named them).
@@ -273,13 +265,15 @@ class _Row:
     visible: bool
 
 
-async def read(session: AsyncSession, user: User, write: TrailWrite) -> Trail:
-    """The trail of *write* for *user*, who may open it (:func:`may_view`). A fixed number of queries."""
-    viewer = await viewer_of(session, user, write)
-    rows, truncated = await _rows(session, user, write)
-    rows = _until_boundary(rows, write)
+async def read(session: AsyncSession, user: User, write: TrailWrite, viewer: Viewer | None = None) -> Trail:
+    """The trail of *write* for *user*, who may open it (:func:`open_trail`). A fixed number of queries."""
+    from specivo.services.evidence_trail_writes import previous_write_at
+
+    viewer = viewer or await viewer_of(session, user, write)
+    since = await previous_write_at(session, write)
+    rows, truncated = await _rows(session, user, write, since)
+    rows, boundary = _with_boundary(rows, since)
     readable = await _readable_projects(session, user, {r.project_id for r in rows if r.project_id is not None})
-    boundary = rows[-1] if rows and _is_boundary(rows[-1], write) else None
     entries: list[TrailEntry] = []
     shown: list[_Row] = []
     hidden = False
@@ -290,15 +284,18 @@ async def read(session: AsyncSession, user: User, write: TrailWrite) -> Trail:
         if not _shows(row, viewer, readable):
             hidden = True
             continue
-        entries.append(_entry(row, kind, viewer, write, boundary=row is boundary))
+        entries.append(_entry(row, kind, boundary=row is boundary))
         shown.append(row)
     await _add_opens(session, entries, shown)
     session_row = await _session_row(session, user, write) if viewer.manager else None
     return Trail(write, entries, hidden, truncated, session_row, retention_days())
 
 
-async def _rows(session: AsyncSession, user: User, write: TrailWrite) -> tuple[list[_Row], bool]:
-    """The session's audit rows before the write, newest first, with whether each names nothing hidden."""
+async def _rows(
+    session: AsyncSession, user: User, write: TrailWrite, since: datetime | None
+) -> tuple[list[_Row], bool]:
+    """The session's audit rows before the write (from *since* on), newest first, each with whether it names
+    nothing hidden; and whether older rows were left out."""
     from specivo.services.agent_work_session_reads import hidden_steps_clause
 
     audit = SecurityAuditLog
@@ -307,9 +304,8 @@ async def _rows(session: AsyncSession, user: User, write: TrailWrite) -> tuple[l
     conditions = [
         audit.agent_session_id == write.agent_session_id,
         audit.created_at < write.at,
-        audit.created_at >= cutoff(),
+        audit.created_at >= max(cutoff(), since) if since is not None else audit.created_at >= cutoff(),
     ]
-    conditions.append(audit.created_at >= cutoff())
     result = await session.execute(
         select(
             audit.created_at,
@@ -339,49 +335,21 @@ async def _rows(session: AsyncSession, user: User, write: TrailWrite) -> tuple[l
     return rows[:TRAIL_LIMIT], len(rows) > TRAIL_LIMIT
 
 
-def _until_boundary(rows: list[_Row], write: TrailWrite) -> list[_Row]:
-    """*rows* (newest first) up to and including the previous write to the write's item."""
-    for index, row in enumerate(rows):
-        if _is_boundary(row, write):
-            return rows[: index + 1]
-    return rows
+def _with_boundary(rows: list[_Row], since: datetime | None) -> tuple[list[_Row], _Row | None]:
+    """*rows* (newest first) with the previous write's own rows (at *since*) reduced to its write row.
 
-
-def _is_boundary(row: _Row, write: TrailWrite) -> bool:
-    """Whether *row* is a write by the session to the item *write* changed."""
-    if kinds.kind_of(row.event_type, row.details) != kinds.WRITE:
-        return False
-    return _BOUNDARY_RULES[write.item[0]](row, write)
-
-
-def _same_project(row: _Row, write: TrailWrite) -> bool:
-    key = row.details.get("project_key")
-    return row.project_id == write.project_id or (isinstance(key, str) and key.strip().upper() == write.project_key)
-
-
-def _names_issue(row: _Row, write: TrailWrite) -> bool:
-    return write.item[1] in row.issues
-
-
-def _names_page(row: _Row, write: TrailWrite) -> bool:
-    slug = row.details.get("slug")
-    return (
-        isinstance(slug, str)
-        and write.wiki_slug is not None
-        and slug.strip().lower() == write.wiki_slug.lower()
-        and _same_project(row, write)
-    )
-
-
-def _names_decision(row: _Row, write: TrailWrite) -> bool:
-    return (
-        kinds.tool_of(row.details) == _DECISION_TOOL
-        and row.details.get("number") == write.number
-        and _same_project(row, write)
-    )
-
-
-_BOUNDARY_RULES = {ITEM_ISSUE: _names_issue, ITEM_WIKI_PAGE: _names_page, ITEM_DECISION: _names_decision}
+    A write and its audit row share the transaction time, so the rows at *since*
+    are that call's; its write row is the boundary. A previous write with no
+    audit row at its time (a REST write, logged after the response) leaves no
+    boundary entry: the trail then simply starts after it.
+    """
+    if since is None:
+        return rows, None
+    before = [row for row in rows if row.at > since]
+    at_since = [row for row in rows if row.at == since and kinds.kind_of(row.event_type, row.details) == kinds.WRITE]
+    if not at_since:
+        return before, None
+    return [*before, at_since[0]], at_since[0]
 
 
 async def _readable_projects(session: AsyncSession, user: User, project_ids: set[int]) -> set[int]:
@@ -398,15 +366,31 @@ async def _readable_projects(session: AsyncSession, user: User, project_ids: set
 
 
 def _shows(row: _Row, viewer: Viewer, readable: set[int]) -> bool:
-    """Whether *viewer* may see the entry of *row* now."""
+    """Whether *viewer* may see the entry of *row* now.
+
+    The person and administrators see the rows of every project they may read
+    and the project-less rows; a manager only the write's project (the agent
+    session page's rule: managing one project oversees no work elsewhere); a
+    project-limited key no project-less row. Project-less rows of the tools that
+    name no project (``PROJECT_FREE_TOOLS``) show to all of them.
+    """
     if not row.visible:
         return False
-    if row.project_id is not None and row.project_id not in readable:
+    if kinds.is_meeting_row(row.details) and not (viewer.own or viewer.admin):
         return False
-    return not kinds.is_meeting_row(row.details) or viewer.own or viewer.admin
+    overseer = viewer.manager and not (viewer.own or viewer.admin)
+    if row.project_id is not None:
+        return row.project_id in readable and (not overseer or row.project_id == viewer.project_id)
+    return not (overseer or viewer.limited) or _project_free(row)
 
 
-def _entry(row: _Row, kind: kinds.Kind, viewer: Viewer, write: TrailWrite, *, boundary: bool) -> TrailEntry:
+def _project_free(row: _Row) -> bool:
+    from specivo.services.agent_session_service import PROJECT_FREE_TOOLS
+
+    return kinds.tool_of(row.details) in PROJECT_FREE_TOOLS
+
+
+def _entry(row: _Row, kind: kinds.Kind, *, boundary: bool) -> TrailEntry:
     entry = TrailEntry(
         at=row.at,
         kind=kind,
@@ -415,22 +399,17 @@ def _entry(row: _Row, kind: kinds.Kind, viewer: Viewer, write: TrailWrite, *, bo
         boundary=boundary,
     )
     if kind == kinds.SEARCH:
-        _fill_search(entry, row, viewer, write)
+        _fill_search(entry, row)
     return entry
 
 
-def _fill_search(entry: TrailEntry, row: _Row, viewer: Viewer, write: TrailWrite) -> None:
-    """The search's mode, result count and, for a viewer who may read it, its text."""
+def _fill_search(entry: TrailEntry, row: _Row) -> None:
+    """The search's mode, result count and text (a shown search is one the viewer may read: :func:`_shows`)."""
     details = row.details
     mode, count, query = details.get("mode"), details.get("result_count"), details.get("query")
     entry.mode = mode if isinstance(mode, str) else None
     entry.result_count = count if isinstance(count, int) else None
-    if not isinstance(query, str) or not query:
-        return
-    if viewer.own or viewer.admin or (viewer.manager and row.project_id == write.project_id):
-        entry.query = query
-    else:
-        entry.query_hidden = True
+    entry.query = query if isinstance(query, str) and query else None
 
 
 async def _add_opens(session: AsyncSession, entries: list[TrailEntry], rows: list[_Row]) -> None:
@@ -454,7 +433,8 @@ def _credit_reads(steps: list[tuple[_Row, TrailEntry]], returned: dict[Any, set[
     for row, entry in reversed(steps):
         if entry.kind == kinds.SEARCH and row.event_id in returned:
             latest.update(dict.fromkeys(returned[row.event_id], entry))
-        elif entry.kind == kinds.READ and entry.target:
+        elif row.event_type == AuditEvent.ISSUE_READ and entry.target:
+            # Only the read of one issue (a list names every issue it returned, read or not).
             _note_open(entry.target, row.issues, latest)
 
 
@@ -480,7 +460,7 @@ async def _session_row(session: AsyncSession, user: User, write: TrailWrite) -> 
     """The agent session page of the write's session that *user* may open in its project, if any."""
     from specivo.services import agent_work_session_reads as reads
 
-    project = await session.get(Project, write.project_id)
+    project = await session.get(Project, write.project_id)  # in the identity map after _readable_projects
     if project is None or write.agent_session_id is None:
         return None
     ids = await reads.sessions_of_window_for(session, project, user, write.agent_session_id)
@@ -497,7 +477,6 @@ __all__ = [
     "decision_has_trail",
     "has_trail",
     "journal_ids",
-    "may_view",
     "offered_ids",
     "open_trail",
     "read",

@@ -1,7 +1,8 @@
 """Migration 0172: the agent session column of history entries, wiki versions and issues, and its downgrade.
 
-Downgrade to 0171 drops the three columns; upgrade adds them again, nullable,
-with no foreign key and no index (the trail reads start from the written row).
+Downgrade to 0171 drops the three columns and the wiki version's person; upgrade
+adds them again, nullable, the session with no foreign key and no index (the
+trail reads start from the written row), the person with its foreign key.
 Runs Alembic in a subprocess against the test database (``serial``); the
 upgrade always ends at head, even when an assertion fails.
 """
@@ -23,6 +24,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _COLUMNS = (
     "SELECT array_agg(table_name::text || ':' || is_nullable ORDER BY table_name) FROM information_schema.columns"
     " WHERE column_name = 'agent_session_id' AND table_name IN ('journals', 'wiki_contents', 'issues')"
+)
+
+_PERSON = (
+    "SELECT is_nullable FROM information_schema.columns"
+    " WHERE table_name = 'wiki_contents' AND column_name = 'on_behalf_of_id'"
 )
 
 
@@ -51,6 +57,7 @@ async def test_downgrade_drops_and_upgrade_adds_the_columns() -> None:
     try:
         _alembic("downgrade", "0171")
         assert await _scalar(_COLUMNS) is None
+        assert await _scalar(_PERSON) is None
         _alembic("upgrade", "0172")
         assert await _scalar(_COLUMNS) == ["issues:YES", "journals:YES", "wiki_contents:YES"]
         constraints = await _scalar(
@@ -60,5 +67,9 @@ async def test_downgrade_drops_and_upgrade_adds_the_columns() -> None:
             " AND c.conrelid::regclass::text IN ('journals', 'wiki_contents', 'issues')"
         )
         assert constraints == 0
+        person = await _scalar(
+            "SELECT confdeltype::text FROM pg_constraint WHERE conname = 'wiki_contents_on_behalf_of_id_fkey'"
+        )
+        assert person == "n"  # ON DELETE SET NULL
     finally:
         _alembic("upgrade", "head")

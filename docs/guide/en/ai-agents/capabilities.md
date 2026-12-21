@@ -846,28 +846,34 @@ page) opens what that session searched and read in Specivo before the write, new
 - **Read**: an issue, a wiki page, a list, a context pack;
 - **Write**: the session's earlier writes, as markers.
 
-The trail starts after the session's previous write to the same item (shown as its oldest entry) or
-at the start of the session, and holds at most 50 steps.
+The trail starts at the session's previous change to the same item (a comment, an edit, a new wiki
+version; shown as its oldest entry) or at the start of the session, and holds at most 50 steps.
+Calls that only name the item, such as setting the session's issue or starting a timer, do not
+cut it.
 
 Who sees it: the person the agent worked for (for a person's own key, that person), project managers
-and administrators, and only on a write they may read. Each step is checked again when the trail
+and administrators, and only on a write they may read. A project manager sees only the steps in
+that project (as on the agent session page), and a key limited to some projects sees no step that
+names no project. Each step is checked again when the trail
 opens: a step naming an issue, a wiki page or a project you cannot see now is left out, and so is a
 meeting or transcript step for anyone but the person and administrators. The trail then says "Some
-steps are not visible to you", never how many. A search made outside the project shows its text only
-to the person and administrators.
+steps are not visible to you", never how many.
 
 The trail lists only what the agent did **in Specivo**: files, web pages and other tools are not in
 it. A read shows what was available to the agent, not what it relied on. It reaches back as far as
 the shorter of `SEARCH_IMPRESSION_RETENTION_DAYS` (default 90 days) and `AUDIT_LOG_RETENTION_MONTHS`;
 an older write has no trail. Writes made before the upgrade to 0.20.0 have none either.
+An agent working over the REST API shows fewer reads: its reads are summed into one entry per key
+every five minutes, and that entry is written when the five minutes end, so reads made shortly
+before a write appear only in later trails. MCP calls are listed one by one.
 
 Over REST: `GET /api/v1/evidence-trail/?ref=ACME-12%233` (the `#` encoded as `%23`). `ref` is
 `ACME-12` (the issue's creation), `ACME-12#3` (its history entry or comment 3), `wiki:ACME/slug`
 with `version` (the newest without), or `decision:ACME/4`. The answer has `entries[]` (`at`, `kind`,
-`action`, `target`, `query`, `query_hidden`, `mode`, `result_count`, `opened`, `boundary`),
+`action`, `target`, `query`, `mode`, `result_count`, `opened`, `boundary`),
 `hidden`, `truncated`, `retention_days`, `agent_session_id` (the connection) and `session_id` (the
-session page, for managers). A write you may read but whose trail you may not see answers 403; a write
-with no trail answers 404. Over MCP: `specivo_agent_session(op="trail", ref="ACME-12#3")`, with
+session page, for managers). A write with no trail and a trail you may not open both answer 404, the
+same as a ref that names nothing. Over MCP: `specivo_agent_session(op="trail", ref="ACME-12#3")`, with
 `version` for a wiki page.
 
 ### Rebuilding agent sessions (operators)

@@ -20,6 +20,13 @@ pytestmark = pytest.mark.unit
         ("resource_access", {"tool": "show_meeting", "op": "show"}, kinds.READ),
         ("resource_access", {"tool": "specivo_decisions", "op": "create"}, kinds.WRITE),
         ("resource_access", {"tool": "agenda"}, kinds.READ),
+        # Looking up a trail, reading a transcript or a report changes nothing.
+        ("resource_access", {"tool": "agent_session", "op": "trail", "ref": "ACME-1#3"}, kinds.READ),
+        ("resource_access", {"tool": "read_transcript", "op": "read", "ref": "meeting:ACME/4"}, kinds.READ),
+        ("resource_access", {"tool": "ai_usage_report", "op": "report"}, kinds.READ),
+        ("resource_access", {"tool": "ai_subscriptions", "op": "presets"}, kinds.READ),
+        # Marking notifications read is its own event: a write.
+        ("notifications_updated", {"tool": "notifications", "op": "read", "issue_ref": "ACME-1"}, kinds.WRITE),
         ("resource_access", {"tool": "start_sprint"}, kinds.WRITE),
         ("comment_added", {"tool": "add_comment", "issue_ref": "ACME-1"}, kinds.WRITE),
         ("wiki_updated", {"tool": "edit_wiki", "project_key": "ACME", "slug": "notes"}, kinds.WRITE),

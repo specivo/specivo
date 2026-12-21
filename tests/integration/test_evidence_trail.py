@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.exceptions import NotFoundError
 from specivo.core.utils import utcnow
 from specivo.mcp.tools.evidence_trail import trail_text
 from specivo.models.agent_session import AgentSession
@@ -120,6 +120,21 @@ async def _trail(db: AsyncSession, world: World, who: str, ref: str = "EVTR-1#3"
     return await evidence_trail.read(db, user, write)
 
 
+async def _as_agent(db: AsyncSession, world: World, who: str) -> evidence_trail.Trail:
+    """The trail of EVTR-1#3 read by agent *who* through its own key."""
+    from specivo.services import acting_principal
+    from specivo.services.api_key_service import ApiKeyService
+
+    agent = world.user(who)
+    key = (await ApiKeyService().list_keys(db, agent.id))[0]
+    tokens = acting_principal.start_context()
+    try:
+        acting_principal.activate(agent, key, OTHER_SESSION)
+        return await _trail(db, world, who)
+    finally:
+        acting_principal.end_context(tokens)
+
+
 # ---------------------------------------------------------------------------
 # Writes record their session
 # ---------------------------------------------------------------------------
@@ -151,19 +166,21 @@ async def test_the_stamp_adds_no_statement_to_the_write(db_session: AsyncSession
     from specivo.services import acting_principal
     from specivo.services.api_key_service import ApiKeyService
 
-    agent = world.user("agent_for_recorder")
-    key = (await ApiKeyService().list_keys(db_session, agent.id))[0]
+    # A person's own key: it records the session like an agent's key.
+    person = world.user("manager")
+    key = (await ApiKeyService().list_keys(db_session, person.id))[0]
 
     async def write(text: str) -> list[str]:
         with recorded_statements(db_session) as statements:
-            await JournalService().add_comment(db_session, world.issues["open"], agent, text)
+            await JournalService().add_comment(db_session, world.issues["open"], person, text)
         return statements
 
     tokens = acting_principal.start_context()
     try:
-        acting_principal.activate(agent, key, None)
+        acting_principal.activate(person, key, None)
+        await write("warm-up")  # the first write of a session loads what later ones reuse
         without = await write("first")
-        acting_principal.activate(agent, key, SESSION)
+        acting_principal.activate(person, key, SESSION)
         stamped = await write("second")
     finally:
         acting_principal.end_context(tokens)
@@ -200,8 +217,10 @@ async def test_issue_and_wiki_version_record_the_session(db_session: AsyncSessio
     finally:
         acting_principal.end_context(tokens)
     assert content.agent_session_id == SESSION
+    # The person the agent wrote the version for, as on a history entry.
+    assert content.on_behalf_of_id == world.user("recorder").id
     assert created.agent_session_id == SESSION
-    assert by_other.agent_session_id is None
+    assert by_other.agent_session_id is None and by_other.on_behalf_of_id is None
 
 
 # ---------------------------------------------------------------------------
@@ -252,7 +271,7 @@ async def test_the_trail_lists_the_session_steps_before_the_write_newest_first(
     assert [(e.kind, e.action, e.target) for e in trail.entries] == [
         ("read", "read_wiki", "wiki:EVTR/design-notes"),
         ("read", "show_issue", "EVTR-1"),
-        ("search", "search", "EVTR"),
+        ("search", "search", None),
     ]
     search = trail.entries[-1]
     assert (search.query, search.result_count, search.mode) == ("database choice", 2, "keyword")
@@ -264,20 +283,31 @@ async def test_the_trail_starts_at_the_previous_write_to_the_same_item(
     db_session: AsyncSession, world: World, steps: Steps
 ) -> None:
     steps.read(6, "open")
+    # The previous change to EVTR-1: its history entry and its audit row share the transaction time.
+    steps.add(5, "comment_added", {"tool": "add_comment", "issue_ref": "EVTR-1"}, project_id=world.project.id)
+    await steps.comment(sequence=3, minutes=5)
+    # Calls that only name EVTR-1 do not cut the trail, nor does another item's write or a trail lookup.
+    steps.add(4.5, "resource_access", {"tool": "agent_session", "op": "set", "issue_ref": "EVTR-1"})
+    steps.add(4.2, "resource_access", {"tool": "agent_session", "op": "trail", "ref": "EVTR-1#3"})
     steps.add(
-        5, "comment_added", {"tool": "add_comment", "issue_ref": "EVTR-1"}, project_id=world.project.id
-    )  # the previous write to EVTR-1
-    steps.add(4, "issue_updated", {"tool": "update_issue", "issue_ref": "EVTRB-1"})  # another item: a marker
+        4,
+        "wiki_updated",
+        {"tool": "edit_wiki", "project_key": "EVTR", "slug": "design-notes"},
+        project_id=world.project.id,
+    )
     steps.read(3, "open")
-    await steps.comment()
+    await steps.comment(sequence=4)
 
-    trail = await _trail(db_session, world, "recorder")
+    trail = await _trail(db_session, world, "recorder", "EVTR-1#4")
 
-    assert [(e.kind, e.target, e.boundary) for e in trail.entries] == [
-        ("read", "EVTR-1", False),
-        ("write", "EVTRB-1", False),
-        ("write", "EVTR-1", True),
+    assert [(e.kind, e.action, e.boundary) for e in trail.entries] == [
+        ("read", "show_issue", False),
+        ("write", "edit_wiki", False),
+        ("read", "agent_session trail", False),
+        ("write", "agent_session set", False),
+        ("write", "add_comment", True),
     ]
+    assert not trail.truncated
 
 
 async def test_a_long_session_is_cut_at_the_limit(db_session: AsyncSession, world: World, steps: Steps) -> None:
@@ -305,10 +335,14 @@ async def test_steps_naming_what_the_reader_cannot_see_collapse_without_a_count(
     own = await _trail(db_session, world, "recorder")
     assert [e.target for e in own.entries] == ["EVTR-1"]
     assert own.hidden
-    # A manager of both projects sees every step: the positive control.
+    # An administrator sees every step: the positive control.
+    admin = await _trail(db_session, world, "admin")
+    assert [e.target for e in admin.entries] == ["EVTR-1", "EVTRH-1", "EVTR-2"]
+    assert not admin.hidden
+    # A manager oversees the write's project only, though they may read EVTRH too.
     manager = await _trail(db_session, world, "manager")
-    assert [e.target for e in manager.entries] == ["EVTR-1", "EVTRH-1", "EVTR-2"]
-    assert not manager.hidden
+    assert [e.target for e in manager.entries] == ["EVTR-1", "EVTR-2"]
+    assert manager.hidden
 
 
 async def test_meeting_steps_show_only_to_the_person_and_admins(
@@ -327,9 +361,10 @@ async def test_meeting_steps_show_only_to_the_person_and_admins(
     assert manager.entries == [] and manager.hidden
 
 
-async def test_search_text_outside_the_project_is_shown_only_to_the_person(
+async def test_steps_outside_the_project_show_only_to_the_person_and_admins(
     db_session: AsyncSession, world: World, steps: Steps
 ) -> None:
+    steps.add(4, "resource_access", {"tool": "whoami"})  # names no project: shown to all
     steps.add(3, "search_query", {"tool": "search", "query": "salary bands", "mode": "keyword", "result_count": 0})
     steps.add(
         2,
@@ -337,11 +372,30 @@ async def test_search_text_outside_the_project_is_shown_only_to_the_person(
         {"tool": "search", "query": "database", "mode": "keyword", "result_count": 1},
         project_id=world.project.id,
     )
+    # A meeting ref in a key other than ``ref`` is still a meeting step.
+    steps.add(1, "tag_added", {"tool": "tag", "target_ref": "meeting:EVTR/5"}, project_id=world.project.id)
     await steps.comment()
     manager = await _trail(db_session, world, "manager")
-    assert [(e.query, e.query_hidden) for e in manager.entries] == [("database", False), (None, True)]
+    assert [(e.action, e.query) for e in manager.entries] == [("search", "database"), ("whoami", None)]
+    assert manager.hidden
     own = await _trail(db_session, world, "recorder")
-    assert [e.query for e in own.entries] == ["database", "salary bands"]
+    assert [e.query for e in own.entries] == [None, "database", "salary bands", None]
+    assert not own.hidden
+
+
+async def test_a_project_limited_key_sees_no_step_that_names_no_project(
+    db_session: AsyncSession, world: World, steps: Steps
+) -> None:
+    from specivo.services.api_key_scope import ProjectScope, bound_scope
+
+    steps.add(3, "resource_access", {"tool": "whoami"})
+    steps.add(2, "search_query", {"tool": "search", "query": "salary bands", "mode": "keyword", "result_count": 0})
+    steps.read(1, "open")
+    await steps.comment()
+    with bound_scope(ProjectScope(frozenset({world.project.id}))):
+        trail = await _trail(db_session, world, "recorder")
+    assert [e.action for e in trail.entries] == ["show_issue", "whoami"]
+    assert trail.hidden
 
 
 # ---------------------------------------------------------------------------
@@ -352,14 +406,16 @@ async def test_search_text_outside_the_project_is_shown_only_to_the_person(
 async def test_who_may_open_the_trail(db_session: AsyncSession, world: World, steps: Steps) -> None:
     steps.read(1, "open")
     await steps.comment()
-    for who in ("recorder", "agent_for_recorder", "manager", "admin"):
+    for who in ("recorder", "manager", "admin"):
         assert (await _trail(db_session, world, who)).entries, who
-    # May read the comment, but is neither the person nor a manager.
-    with pytest.raises(PermissionDeniedError):
+    # The agent reads as its person through its key.
+    assert (await _as_agent(db_session, world, "agent_for_recorder")).entries
+    # May read the comment, but is neither the person nor a manager: the same 404 as a missing ref.
+    with pytest.raises(NotFoundError):
         await _trail(db_session, world, "reader")
     # The agent of another person is bound to that person.
-    with pytest.raises(PermissionDeniedError):
-        await _trail(db_session, world, "agent_for_reader")
+    with pytest.raises(NotFoundError):
+        await _as_agent(db_session, world, "agent_for_reader")
     # May not read the issue at all: the same answer as a ref that names nothing.
     with pytest.raises(NotFoundError):
         await _trail(db_session, world, "outsider")
@@ -439,7 +495,7 @@ async def test_rest_answers_the_trail_and_refuses_others(
     body = resp.json()
     assert body["ref"] == "EVTR-1#3" and body["agent_session_id"] == SESSION
     assert [(e["kind"], e["target"]) for e in body["entries"]] == [("read", "EVTR-1")]
-    assert (await call(client, world, "reader", "GET", TRAIL_URL, params={"ref": "EVTR-1#3"})).status_code == 403
+    assert (await call(client, world, "reader", "GET", TRAIL_URL, params={"ref": "EVTR-1#3"})).status_code == 404
     assert (await call(client, world, "outsider", "GET", TRAIL_URL, params={"ref": "EVTR-1#3"})).status_code == 404
     # A comment a person wrote by hand has no trail.
     assert (await call(client, world, "admin", "GET", TRAIL_URL, params={"ref": "EVTR-1#1"})).status_code == 404

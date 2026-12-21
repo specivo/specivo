@@ -102,6 +102,10 @@ class WikiContent(Base, TimestampMixin):
     # insert from the acting principal (``acted_for_stamps``); the evidence trail starts here. A plain
     # integer like ``security_audit_logs.agent_session_id``: the audit rows outlive the session row.
     agent_session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The person an agent wrote the version for, stamped on insert (``acted_for_stamps``) like
+    # ``journals.on_behalf_of_id``; who may open the version's evidence trail. No index: users are
+    # never deleted and no read starts from it.
+    on_behalf_of_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # True on the page's highest version only. Kept by the database (trg_wiki_contents_current
     # and trg_wiki_contents_current_moved, migration 0142) for every path that writes a
     # version; keyword search reads only current versions. Never set it from Python. A new
@@ -110,7 +114,7 @@ class WikiContent(Base, TimestampMixin):
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
 
     page: Mapped[WikiPage] = relationship("WikiPage", back_populates="contents", lazy="raise")
-    author: Mapped[User] = relationship("User", lazy="raise")
+    author: Mapped[User] = relationship("User", foreign_keys=[author_id], lazy="raise")
 
     def __repr__(self) -> str:
         return f"<WikiContent id={self.id} page_id={self.page_id} version={self.version}>"

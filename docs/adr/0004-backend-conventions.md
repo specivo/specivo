@@ -708,13 +708,17 @@ and `created_at`.
 **Evidence trail.** `journals`, `wiki_contents` and `issues` carry `agent_session_id`: the connection window
 (`agent_sessions.id`) of the API key call that wrote the row, copied on insert from the acting principal by
 `specivo.services.acted_for_stamps` (no statement of its own) when the row's author is the principal's actor;
-decisions use `created_agent_session_id`. A plain integer like the audit column: no foreign key and no index. The
+decisions use `created_agent_session_id`. A plain integer like the audit column: no foreign key and no index.
+`wiki_contents.on_behalf_of_id` records the person an agent wrote a version for, as on `journals`. The
 trail of a write (`specivo.services.evidence_trail`) is a read over that window's `security_audit_logs` rows
-before the write's time, classified once in `evidence_trail_kinds`; it is never stored. Who may open it: the
-person the agent acted for (an agent reads as its person), `manage_project` (with `agent_read_guard`) and
-administrators. Every entry is filtered for the reader when read (`hidden_steps_clause`, readable projects,
-meeting rows for the person and administrators only), and the hidden ones collapse into one line without a count.
-Its reach is the shorter of the impression and audit retentions.
+before the write's time, classified once in `evidence_trail_kinds`; it is never stored. It starts at the
+session's previous change to the same item, taken from the written rows (never from audit rows that merely name
+the item). Who may open it: the person the agent acted for at write time (an agent reads as its person),
+`manage_project` (with `agent_read_guard`) and administrators; anyone else gets the same 404 as a missing ref.
+Every entry is filtered for the reader when read (`hidden_steps_clause`, readable projects, a manager only the
+write's project as on the session page, a project-limited key no project-less row, meeting rows for the person
+and administrators only), and the hidden ones collapse into one line without a count. Its reach is the shorter
+of the impression and audit retentions (a month counted as 28 days).
 
 **Decision log.** `decisions` are numbered per project from `projects.decision_sequence`, incremented with
 `UPDATE ... RETURNING` in the creating transaction (as `meeting_sequence`), so concurrent creates queue on the

@@ -1,11 +1,11 @@
 """The evidence trail of an agent's write: what its agent session searched and read before it.
 
 ``GET /api/v1/evidence-trail/?ref=ACME-12#3`` (the ``#`` URL-encoded as ``%23``).
-The write must be one the caller may read; a ref that names nothing, or
-something the caller may not read, is a 404. A write made in no agent session,
-or older than the trail's retention, has no trail (404). Only the person the
-agent worked for, project managers and administrators may open a trail (403
-otherwise). Rules: ``specivo.services.evidence_trail``.
+Only the person the agent worked for, project managers and administrators
+may open a trail, of a write they may read. Everything else is the same 404:
+a ref that names nothing or nothing the caller may read, a write made in no
+agent session or older than the trail's retention, a trail the caller may not
+open. Rules: ``specivo.services.evidence_trail``.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ async def get_evidence_trail(
 ) -> EvidenceTrailOut:
     """The searches, reads and earlier writes the write's agent session made before it, newest first.
 
-    Starts after the session's previous write to the same item (that write is
+    Starts at the session's previous change to the same item (that write is
     the oldest entry, ``boundary``), at most 50 entries. Steps naming what you
     may not see now are left out (``hidden``, never a count).
     """

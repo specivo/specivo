@@ -48,13 +48,15 @@ READ_EVENTS: frozenset[str] = frozenset(
     )
 )
 #: The ``op`` values of ``resource_access`` rows that read.
-READ_OPS: frozenset[str] = frozenset({"list", "get", "show", "count", "status"})
+READ_OPS: frozenset[str] = frozenset(
+    {"list", "get", "show", "count", "status", "read", "trail", "report", "presets", "members"}
+)
 #: Tools audited as ``resource_access`` with no ``op`` that write.
 WRITE_TOOLS: frozenset[str] = frozenset(
     {"create_meeting", "update_meeting", "import_transcript", "start_sprint", "complete_sprint"}
 )
 #: Parts of a tool name, or the scheme of a ref, that make a row one about a meeting or its transcript.
-MEETING_MARKS: tuple[str, ...] = ("meeting", "transcript", "passage")
+MEETING_MARKS: tuple[str, ...] = ("meeting", "transcript", "passage", "agenda")
 
 #: ``details`` keys naming the target of a row, in the order they are tried; each holds a ref or a key.
 _TARGET_KEYS: tuple[str, ...] = ("issue_ref", "ref", "target_ref", "resource_key", "issue_to_key")
@@ -92,10 +94,11 @@ def kind_of(event_type: str, details: dict[str, Any]) -> Kind | None:
 
 
 def is_meeting_row(details: dict[str, Any]) -> bool:
-    """Whether a row is about a meeting or its transcript (its tool, or a ``meeting:`` ref)."""
+    """Whether a row is about a meeting or its transcript (its tool, or a ``meeting:`` ref in any target key)."""
     tool = (tool_of(details) or "").lower()
-    ref = (_text(details, "ref") or "").lower()
-    return any(mark in tool for mark in MEETING_MARKS) or ref.startswith("meeting:")
+    if any(mark in tool for mark in MEETING_MARKS):
+        return True
+    return any((_text(details, key) or "").lower().startswith("meeting:") for key in _TARGET_KEYS)
 
 
 def target_of(details: dict[str, Any]) -> str | None:

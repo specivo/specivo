@@ -11,14 +11,16 @@ which every path that sets a principal imports.
   person's own only, never as the own file of whoever the agent works for
   after an administrator moves it (``agent_write_guard``).
 - A time entry (``time_entries``) records the person the agent logged it for.
+- A wiki version (``wiki_contents``) records the person the agent wrote it for.
 - A history entry, a wiki version (``wiki_contents``) and an issue record the
   agent session (connection window) they were written in, the start of their
   evidence trail (``evidence_trail``). Any API key call records it, a person's
   own key included; a signed-in session has none. It is a value copied from the
   context, so the write runs no extra statement.
 
-Only a service account working for a person records one; a person's own
-key, an autonomous agent and a signed-in session record nothing.
+The person acted for (on history entries, files, time entries and wiki versions) is recorded
+only for a service account working for a person; a person's own key, an
+autonomous agent and a signed-in session record none.
 """
 
 from __future__ import annotations
@@ -57,9 +59,11 @@ def _session_of(author_id: int | None) -> int | None:
 
 @event.listens_for(WikiContent, "before_insert")
 def _attribute_wiki_version(_mapper: Any, _connection: Any, content: WikiContent) -> None:
-    """Record the agent session a wiki version was written in."""
+    """Record the agent session a wiki version was written in, and the person an agent wrote it for."""
     if content.agent_session_id is None:
         content.agent_session_id = _session_of(content.author_id)
+    if content.on_behalf_of_id is None:
+        content.on_behalf_of_id = acting_principal.person_acted_for(content.author_id)
 
 
 @event.listens_for(Issue, "before_insert")

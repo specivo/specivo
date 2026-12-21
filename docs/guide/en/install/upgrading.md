@@ -318,7 +318,8 @@ returned, for the offline comparison of embedding models (`make eval-search`); s
 History entries, wiki versions and issues now record the agent session they were written in, so a
 reader can open [what the agent searched and read before the write](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail).
 The migration adds a nullable `agent_session_id` column to `journals`, `wiki_contents` and
-`issues`; it rewrites no rows and takes a moment.
+`issues`, and `on_behalf_of_id` (the person an agent wrote the version for) to `wiki_contents`; it
+rewrites no rows and takes a moment.
 
 - **What to do:** nothing. Writes made before the upgrade have no trail. A trail reaches back as far
   as the shorter of `SEARCH_IMPRESSION_RETENTION_DAYS` and `AUDIT_LOG_RETENTION_MONTHS`.

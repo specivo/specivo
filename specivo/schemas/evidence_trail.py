@@ -17,8 +17,7 @@ class EvidenceTrailEntryOut(BaseModel):
     kind: Literal["search", "read", "write"] = Field(description="search, read, or an earlier write")
     action: str = Field(description="The MCP tool (with its op), else the audit event type")
     target: str | None = Field(None, description="The ref or key the step named (issue, wiki page, route)")
-    query: str | None = Field(None, description="A search's text, when you may read it")
-    query_hidden: bool = Field(False, description="A search whose text you may not read")
+    query: str | None = Field(None, description="A search's text")
     mode: str | None = None
     result_count: int | None = None
     opened: list[str] = Field(
@@ -34,7 +33,6 @@ class EvidenceTrailEntryOut(BaseModel):
             action=entry.action,
             target=entry.target,
             query=entry.query,
-            query_hidden=entry.query_hidden,
             mode=entry.mode,
             result_count=entry.result_count,
             opened=list(entry.opened),

@@ -15,9 +15,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import func, select, union_all
 
 from specivo.core.exceptions import NotFoundError, ValidationError
+from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.wiki import WikiContent
 from specivo.services.entity_link_refs import ANCHOR_COMMENT, RefError
@@ -41,9 +42,8 @@ ITEM_DECISION = "decision"
 class TrailWrite:
     """One written row and what its trail needs.
 
-    ``item`` is what the write changed (``(kind, id)``); ``wiki_slug`` and
-    ``number`` let the trail tell the earlier writes to the same page or
-    decision. ``agent_session_id`` is None for a write made in no agent session.
+    ``item`` is what the write changed (``(kind, id)``); ``number`` is the
+    wiki version or the decision number. ``agent_session_id`` is None for a write made in no agent session.
     """
 
     ref: str
@@ -54,7 +54,6 @@ class TrailWrite:
     author_id: int | None
     on_behalf_of_id: int | None
     agent_session_id: int | None
-    wiki_slug: str | None = None
     number: int | None = None
 
 
@@ -152,9 +151,8 @@ async def _wiki_write(
         item=(ITEM_WIKI_PAGE, page.id),
         at=content.created_at,
         author_id=content.author_id,
-        on_behalf_of_id=None,
+        on_behalf_of_id=content.on_behalf_of_id,
         agent_session_id=content.agent_session_id,
-        wiki_slug=page.slug,
         number=content.version,
     )
 
@@ -185,6 +183,37 @@ async def _decision_write(
     )
 
 
+async def previous_write_at(session: AsyncSession, write: TrailWrite) -> datetime | None:
+    """When the write's session last wrote the same item before *write*: where its trail starts.
+
+    Read from the written rows (the issue's creation and history entries, the
+    page's versions), so a call that only names the item (setting the session's
+    issue, a timer, a trail lookup) never cuts the trail. A decision is written
+    once: no earlier write.
+    """
+    kind, item_id = write.item
+    session_id = write.agent_session_id
+    if session_id is None or kind == ITEM_DECISION:
+        return None
+    if kind == ITEM_WIKI_PAGE:
+        query = select(func.max(WikiContent.created_at)).where(
+            WikiContent.page_id == item_id,
+            WikiContent.agent_session_id == session_id,
+            WikiContent.created_at < write.at,
+        )
+        return await session.scalar(query)
+    times = union_all(
+        select(Journal.created_at.label("at")).where(
+            Journal.issue_id == item_id, Journal.agent_session_id == session_id, Journal.created_at < write.at
+        ),
+        select(Issue.created_at.label("at")).where(
+            Issue.id == item_id, Issue.agent_session_id == session_id, Issue.created_at < write.at
+        ),
+    ).subquery()
+    latest: datetime | None = await session.scalar(select(func.max(times.c.at)))
+    return latest
+
+
 _RESOLVERS: dict[str, Callable[[AsyncSession, User, ItemRef, int | None, str], Awaitable[TrailWrite]]] = {
     ISSUE: _issue_write,
     WIKI_PAGE: _wiki_write,
@@ -192,4 +221,4 @@ _RESOLVERS: dict[str, Callable[[AsyncSession, User, ItemRef, int | None, str], A
 }
 
 
-__all__ = ["ITEM_DECISION", "ITEM_ISSUE", "ITEM_WIKI_PAGE", "TrailWrite", "resolve"]
+__all__ = ["ITEM_DECISION", "ITEM_ISSUE", "ITEM_WIKI_PAGE", "TrailWrite", "previous_write_at", "resolve"]
