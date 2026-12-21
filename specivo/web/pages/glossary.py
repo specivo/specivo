@@ -32,7 +32,7 @@ from fastapi.responses import HTMLResponse, Response
 from specivo.core.app_url import prefixed
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError
-from specivo.services import glossary_access, glossary_match_count, glossary_pages
+from specivo.services import decision_access, glossary_access, glossary_match_count, glossary_pages
 from specivo.services.glossary_service import GlossaryService
 from specivo.web.deps import ProjectForReader, WebUser, get_templates
 from specivo.web.pagination import LIST_PAGING, Paging
@@ -115,6 +115,19 @@ def _wants_results(request: Request) -> bool:
     )
 
 
+@router.get("/partials/projects/{project_key}/knowledge-navigation/", response_class=HTMLResponse)
+async def knowledge_navigation(
+    request: Request,
+    user: WebUser,
+    project: ProjectForReader,
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """Show Glossary and Graph links only to readers who may open those pages."""
+    if not await decision_access.can_read(db, user, project.id):
+        return HTMLResponse("", headers=HEADERS)
+    return render(request, "components/sidebar_knowledge.html", {"active_project": project, "active_page": ""})
+
+
 @router.get("/projects/{project_key}/glossary/", response_class=HTMLResponse)
 async def glossary_list(
     request: Request,
@@ -170,13 +183,15 @@ async def glossary_match_count_partial(
     user: WebUser,
     project: ProjectForReader,
     term: str = Query("", max_length=250),
+    name: str = Query("", max_length=200),
     match_case: str = Query("", max_length=5),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """How many issues and pages the reader may see *term* would match, as a sentence (``manage_glossary``)."""
     await readable(db, user, project)
     await glossary_access.require_manage(db, user, project)
-    context: dict[str, Any] = {"term": term.strip(), "count": None, "error": None}
+    term = (term or name).strip()
+    context: dict[str, Any] = {"term": term, "count": None, "error": None}
     if context["term"]:
         try:
             context["count"] = await glossary_match_count.count_matches(

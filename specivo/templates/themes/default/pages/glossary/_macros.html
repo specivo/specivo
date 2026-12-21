@@ -2,18 +2,23 @@
 
 {# The name, kind and description fields of a concept (the new form and the edit form).
    prefix: id prefix of the fields; form: the values; errors: {field: message}. #}
-{% macro concept_fields(prefix, form, errors, kinds, kind_labels, with_match_case=false) %}
+{% macro concept_fields(prefix, form, errors, kinds, kind_labels, preview_url='') %}
 <div class="form-group">
   <label class="form-label" for="{{ prefix }}-name">{% trans %}Name{% endtrans %}</label>
   <input id="{{ prefix }}-name" name="name" class="form-input" maxlength="200" required value="{{ form.get('name', '') }}"
-         aria-describedby="{{ prefix }}-name-hint{% if errors.get('name') %} {{ prefix }}-name-error{% endif %}"{% if errors.get('name') %} aria-invalid="true"{% endif %} data-testid="glossary-name">
+         aria-describedby="{{ prefix }}-name-hint{% if preview_url %} {{ prefix }}-name-count{% endif %}{% if errors.get('name') %} {{ prefix }}-name-error{% endif %}"{% if errors.get('name') %} aria-invalid="true"{% endif %} data-testid="glossary-name"
+         {% if preview_url %}hx-get="{{ preview_url | prefixed }}" hx-trigger="input changed delay:300ms" hx-include="closest form"
+         hx-params="name,match_case" hx-target="#{{ prefix }}-name-count" hx-sync="closest form:replace"{% endif %}>
   <p class="form-hint" id="{{ prefix }}-name-hint">{% trans %}The name people should use. It is matched in texts like an alias.{% endtrans %}</p>
   {% if errors.get('name') %}<p class="form-error" id="{{ prefix }}-name-error" data-testid="glossary-name-error">{{ errors['name'] }}</p>{% endif %}
 </div>
-{% if with_match_case %}
+{% if preview_url %}
 <div class="form-group">
-  <label class="sp-glossary-check"><input type="checkbox" name="match_case" value="1" class="sp-checkbox-accent"{% if form.get('match_case') %} checked{% endif %}> {% trans %}Match case{% endtrans %}</label>
+  <label class="sp-glossary-check"><input type="checkbox" name="match_case" value="1" class="sp-checkbox-accent"{% if form.get('match_case') %} checked{% endif %}
+      hx-get="{{ preview_url | prefixed }}" hx-trigger="change" hx-include="closest form" hx-params="name,match_case"
+      hx-target="#{{ prefix }}-name-count" hx-sync="closest form:replace"> {% trans %}Match case{% endtrans %}</label>
   <p class="form-hint">{% trans %}For a short acronym such as "CI", so "ci" in a word list is not counted.{% endtrans %}</p>
+  <p id="{{ prefix }}-name-count" class="sp-glossary-count" aria-live="polite" data-testid="glossary-name-count"></p>
 </div>
 {% endif %}
 <div class="form-group">
@@ -35,3 +40,8 @@
 {% macro swap_message(text, kind="done", testid="") %}
 {% if text %}<div class="sp-glossary-message sp-glossary-message-{{ kind }}" role="{{ 'alert' if kind == 'error' else 'status' }}" tabindex="-1" data-sp-swap-focus{% if testid %} data-testid="{{ testid }}"{% endif %}>{{ text }}</div>{% endif %}
 {% endmacro %}
+
+
+{% macro concept_title(name, project_name, brand) -%}
+{{ name }} - {% trans %}Glossary{% endtrans %} - {{ project_name }} - {{ brand }}
+{%- endmacro %}
