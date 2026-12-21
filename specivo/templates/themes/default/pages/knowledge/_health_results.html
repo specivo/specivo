@@ -15,7 +15,7 @@
   <h2 class="sp-section-heading">{{ rule_labels.get(options.rule, options.rule) }}</h2>
   <a class="sp-btn sp-btn-sm sp-btn-ghost mb-2" hx-boost="true" hx-push-url="true"
      href="{{ report_path | prefixed }}?{{ options.params(show_dismissed=not options.show_dismissed) }}">
-    {% if options.show_dismissed %}{% trans %}Hide dismissed{% endtrans %}{% else %}{% trans %}Show dismissed{% endtrans %}{% endif %}
+    {% if options.show_dismissed %}{% trans %}Hide dismissed findings{% endtrans %}{% else %}{% trans %}Show dismissed findings{% endtrans %}{% endif %}
     ({{ report.dismissed[options.rule] }})
   </a>
 
@@ -35,7 +35,7 @@
       </h3>
       <p class="mb-2">{{ row.reason }}</p>
       {% if row.reported.dismissed %}
-      <p class="form-hint mb-0">{% trans %}Dismissed{% endtrans %}{% if row.reported.dismissal.reason %} · {{ row.reported.dismissal.reason }}{% endif %}</p>
+      <p class="form-hint mb-0">{% trans %}Dismissed finding{% endtrans %}{% if row.reported.dismissal.reason %} · {{ row.reported.dismissal.reason }}{% endif %}</p>
       {% else %}
       <div class="d-flex flex-wrap gap-2">
         {% include "pages/knowledge/_health_actions.html" %}

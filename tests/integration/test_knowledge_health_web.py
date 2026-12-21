@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.services import knowledge_health_report
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.entity_link_types import wiki_ref
 from tests.factories.decision import add_decision
 from tests.factories.user import ServiceAccountFactory
 from tests.integration.decision_world import call
@@ -102,6 +103,7 @@ async def test_no_action_needed_updates_decision(client: AsyncClient, db_session
     url = f"/projects/{world.prefix}/knowledge-health/?rule=decision_without_issue"
     before = await client.get(url, cookies=cookies)
     assert before.status_code == 200 and decision.title in before.text
+    assert "No implementation needed" in before.text
     csrf = client.cookies["csrf_token"]
     updated = await client.post(
         url,
@@ -119,3 +121,32 @@ async def test_no_action_needed_updates_decision(client: AsyncClient, db_session
     assert decision.title not in after.text
     await db_session.refresh(decision)
     assert decision.needs_implementation is False
+
+
+async def test_finding_actions_use_localized_labels(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    editor = world.user("editor")
+    editor.language = "th"
+    page = await add_page(db_session, world, "Warehouse notes", edited=at("2026-10-25"))
+    await db_session.commit()
+    cookies = await _cookie(client, editor.login)
+    url = f"/projects/{world.prefix}/knowledge-health/"
+    params = {"rule": "orphan_page"}
+
+    active = await client.get(url, params=params, cookies=cookies)
+    assert active.status_code == 200
+    assert page.title in active.text
+    assert ">เปิดหน้า</a>" in active.text
+    assert "ละเว้นรายการนี้" in active.text
+    assert "แสดงรายการที่ละเว้นแล้ว" in active.text
+
+    await knowledge_health_report.dismiss(
+        db_session, editor, world.project, "orphan_page", wiki_ref(world.prefix, page.slug)
+    )
+    await db_session.commit()
+    dismissed = await client.get(url, params={**params, "show_dismissed": "1"}, cookies=cookies)
+    assert dismissed.status_code == 200
+    assert page.title in dismissed.text
+    assert "ละเว้นรายการนี้แล้ว" in dismissed.text
+    assert "ซ่อนรายการที่ละเว้นแล้ว" in dismissed.text

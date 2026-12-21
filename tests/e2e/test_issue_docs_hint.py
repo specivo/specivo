@@ -40,7 +40,7 @@ def test_docs_hint(admin_page: Page, api_client: httpx.Client, action: str) -> N
             "Receipt exports"
         )
     else:
-        hint.get_by_role("button", name="Not needed").click()
+        hint.get_by_role("button", name="Documentation not needed").click()
         expect(hint).to_have_count(0)
         report = api_client.get(f"/api/v1/projects/{key}/knowledge-report/", params={"rules": "resolved_without_docs"})
         assert report.status_code == 200, report.text

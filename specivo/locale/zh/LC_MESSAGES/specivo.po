@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-21 04:30+0100\n"
+"POT-Creation-Date: 2026-12-21 04:48+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -5211,7 +5211,6 @@ msgstr "显示的条目"
 #: specivo/templates/themes/default/pages/calendar/_item.html:75
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:39
 #: specivo/templates/themes/default/pages/issues/list.html:41
-#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:7
 #: specivo/templates/themes/default/pages/meetings/_citations.html:9
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:5
 #: specivo/templates/themes/default/pages/meetings/series_detail.html:68
@@ -5941,7 +5940,6 @@ msgstr "接受"
 #: specivo/templates/themes/default/pages/_suggestion_actions.html:39
 #: specivo/templates/themes/default/pages/auth/api_keys.html:64
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:39
-#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:60
 #: specivo/templates/themes/default/pages/projects/settings.html:1152
 #: specivo/templates/themes/default/pages/projects/settings.html:1445
@@ -10265,8 +10263,6 @@ msgid "Linked users"
 msgstr "已关联用户"
 
 #: specivo/templates/themes/default/pages/admin/sso_providers.html:49
-#: specivo/templates/themes/default/pages/issues/_docs_link_hint.html:14
-#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
 msgid "Not needed"
 msgstr "无需"
 
@@ -16666,7 +16662,6 @@ msgid "Commented"
 msgstr "已评论"
 
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:46
-#: specivo/templates/themes/default/pages/knowledge/_health_results.html:38
 msgid "Dismissed"
 msgstr "已驳回"
 
@@ -16729,6 +16724,11 @@ msgstr "仅显示"
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:13
 msgid "Link a page"
 msgstr "关联页面"
+
+#: specivo/templates/themes/default/pages/issues/_docs_link_hint.html:14
+#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
+msgid "Documentation not needed"
+msgstr "无需文档"
 
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:48
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:292
@@ -17594,13 +17594,21 @@ msgstr "打开页面"
 msgid "Open source"
 msgstr "打开来源"
 
+#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:7
+msgid "Open meeting"
+msgstr "打开会议"
+
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:22
 msgid "Link an issue"
 msgstr "关联工作项"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:26
-msgid "No action needed"
-msgstr "无需处理"
+msgid "No implementation needed"
+msgstr "无需实施"
+
+#: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
+msgid "Dismiss finding"
+msgstr "忽略此发现"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_actions.html:31
 #: specivo/templates/themes/default/pages/knowledge/_stale_banner.html:7
@@ -17612,11 +17620,11 @@ msgid "Knowledge health rules"
 msgstr "知识健康度规则"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:18
-msgid "Hide dismissed"
+msgid "Hide dismissed findings"
 msgstr "隐藏已忽略项"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:18
-msgid "Show dismissed"
+msgid "Show dismissed findings"
 msgstr "显示已忽略项"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:24
@@ -17626,6 +17634,10 @@ msgstr "此检查耗时过长。请重新加载以重试。"
 #: specivo/templates/themes/default/pages/knowledge/_health_results.html:26
 msgid "Nothing to fix"
 msgstr "没有需要修复的问题"
+
+#: specivo/templates/themes/default/pages/knowledge/_health_results.html:38
+msgid "Dismissed finding"
+msgstr "此发现已忽略"
 
 #: specivo/templates/themes/default/pages/knowledge/_health_settings.html:3
 #: specivo/templates/themes/default/pages/projects/settings.html:37
