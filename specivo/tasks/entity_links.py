@@ -20,7 +20,7 @@ from specivo.tasks._async import raise_named, run_async
 logger = logging.getLogger(__name__)
 
 _BACKFILL_LOCK_KEY = "specivo:queue_link_graph_backfill"
-_BACKFILL_LOCK_TIMEOUT = 300  # seconds; a tick only reads projects and queues tasks
+_BACKFILL_LOCK_TIMEOUT = 300  # seconds; a tick scans pending key changes (one commit per key) and queues tasks
 
 
 @celery_app.task(bind=True, max_retries=CELERY_MAX_RETRIES, default_retry_delay=CELERY_RETRY_DELAY_LINK_GRAPH)

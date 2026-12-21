@@ -9,7 +9,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from specivo.models.entity_link import EntityLink
 from specivo.models.project import Project, ProjectKeyRefreshRequest
 from specivo.schemas.project import ProjectCreate
-from specivo.services.entity_link_key_refresh import KEY_REFRESH_MAX_ATTEMPTS, apply_key_refresh_requests
+from specivo.services.entity_link_key_refresh import (
+    KEY_REFRESH_MAX_ATTEMPTS,
+    apply_key_refresh_requests,
+    claim_key_refresh,
+)
 from specivo.services.entity_link_service import EntityLinkService
 from specivo.services.link_graph_admin_service import run_full_rebuild, unindexed_project_ids
 from specivo.services.project_service import ProjectService
@@ -108,3 +112,23 @@ async def test_a_failing_key_refresh_gives_up_after_the_retry_limit(db_session, 
         )
     ).one()
     assert tuple(state) == (None, 0)
+
+
+async def test_runs_that_never_finish_use_up_the_attempts_too(db_session):
+    world = await build_world(db_session, "KIC")
+    with patch("specivo.tasks.entity_links.queue_link_graph_backfill.apply_async"):
+        await ProjectService().create(
+            db_session, ProjectCreate(name="Crashing", identifier="kic-crash", key="KICNEW", is_public=False)
+        )
+        await db_session.commit()
+    await page(db_session, world, world.home, "Overview", "[[KICNEW:Plans|Read plans]]")
+    await apply_key_refresh_requests(db_session)
+    assert world.home.id in await unindexed_project_ids(db_session)
+    # Each run that took the refresh on and then died (a killed worker) still counts.
+    for _ in range(KEY_REFRESH_MAX_ATTEMPTS):
+        assert await claim_key_refresh(db_session, world.home.id) is not None
+        await db_session.commit()
+
+    summary = await run_full_rebuild(_factory(db_session), world.home.id)
+    assert summary["key_refresh_abandoned_after"] == KEY_REFRESH_MAX_ATTEMPTS
+    assert world.home.id not in await unindexed_project_ids(db_session)

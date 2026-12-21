@@ -63,8 +63,9 @@ from specivo.services import maintenance_jobs as jobs
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.entity_link_key_refresh import (
     KEY_REFRESH_MAX_ATTEMPTS,
+    KeyRefresh,
     apply_key_refresh_requests,
-    note_failed_refresh,
+    claim_key_refresh,
 )
 
 logger = logging.getLogger(__name__)
@@ -189,10 +190,11 @@ async def run_full_rebuild(
 
     started = time.monotonic()
     async with factory() as session:
-        key_refresh = await _pending_key_refresh(session, project_id)
+        key_refresh = None if project_id is None else await claim_key_refresh(session, project_id)
+        refreshing = key_refresh is not None and not key_refresh.abandoned
         params: dict[str, Any] = {"force": force}
-        if key_refresh is not None:
-            params["key_refresh"] = key_refresh.isoformat()
+        if key_refresh is not None and refreshing:
+            params["key_refresh"] = key_refresh.requested_at.isoformat()
         run = await jobs.start(
             session,
             jobs.JOB_LINK_REBUILD,
@@ -209,7 +211,7 @@ async def run_full_rebuild(
     # autonomous: a rule it runs acts for nobody (text links name their author).
     try:
         with acting_principal.autonomous():
-            await _rebuild_in_batches(factory, run, project_id, progress, force=force or key_refresh is not None)
+            await _rebuild_in_batches(factory, run, project_id, progress, force=force or refreshing)
     except jobs.STOPPED as exc:
         await jobs.record_failure(factory, run, exc)
         raise
@@ -237,8 +239,9 @@ async def run_full_rebuild(
         # Every source was read (failures are in the summary), so the project
         # counts as indexed and the backfill task leaves it alone, unless a
         # key refresh failed and has retries left.
-        if await _settle_key_refresh(session, project_id, key_refresh, summary):
-            await mark_rebuilt(session, project_id, key_refresh)
+        if _settle_key_refresh(project_id, key_refresh, summary):
+            stamp = key_refresh.requested_at if key_refresh is not None and refreshing else None
+            await mark_rebuilt(session, project_id, stamp)
         logger.info("Link graph rebuild of project %s: %s", project_id, summary)
         await store_last_result(session, project_id, summary)
         await jobs.finish(session, run)
@@ -364,20 +367,11 @@ def _add_counts(stats: dict[str, Any], **counts: int) -> dict[str, Any]:
     return merged
 
 
-async def _pending_key_refresh(session: AsyncSession, project_id: int | None) -> datetime | None:
-    if project_id is None:
-        return None
-    return await session.scalar(select(Project.links_key_refresh_at).where(Project.id == project_id))
-
-
-async def _settle_key_refresh(
-    session: AsyncSession, project_id: int | None, key_refresh: datetime | None, summary: dict[str, Any]
-) -> bool:
-    """Whether the run may stamp the project; counts a failed key refresh and notes a give-up in *summary*."""
-    if key_refresh is None or not summary["failed"] or project_id is None:
-        return True
-    if not await note_failed_refresh(session, project_id, key_refresh):
-        return False
+def _settle_key_refresh(project_id: int | None, key_refresh: KeyRefresh | None, summary: dict[str, Any]) -> bool:
+    """Whether the run may stamp the project; a key refresh that ends with a failure is noted in *summary*."""
+    failed = bool(summary["failed"])
+    if key_refresh is None or not key_refresh.gives_up(failed):
+        return key_refresh is None or not failed
     summary["key_refresh_abandoned_after"] = KEY_REFRESH_MAX_ATTEMPTS
     logger.warning(
         "Link graph key refresh of project %s gave up after %d failed rebuilds", project_id, KEY_REFRESH_MAX_ATTEMPTS
@@ -439,7 +433,11 @@ async def queue_backfill_rebuilds(session: AsyncSession) -> list[int]:
     from specivo.core.redis import get_redis
     from specivo.tasks.entity_links import rebuild_link_graph_task
 
-    await apply_key_refresh_requests(session)
+    try:
+        await apply_key_refresh_requests(session)
+    except Exception:  # a failed scan must not stop the other projects' backfill
+        await session.rollback()
+        logger.exception("Could not look up the pending project key changes; retrying next tick")
     redis = await get_redis()
     queued: list[int] = []
     for project_id in await unindexed_project_ids(session):
