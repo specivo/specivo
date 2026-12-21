@@ -1,15 +1,15 @@
 """Track graph refreshes requested by project key changes.
 
-Revision ID: 0175
-Revises: 0171
+Revision ID: 0173
+Revises: 0172
 """
 
 import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0175"
-down_revision = "0171"
+revision = "0173"
+down_revision = "0172"
 branch_labels = None
 depends_on = None
 
