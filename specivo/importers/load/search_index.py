@@ -59,7 +59,7 @@ async def rebuild_link_graph(ctx: PhaseContext) -> None:
 
     for i in range(0, len(keys), _LINK_BATCH):
         batch = keys[i : i + _LINK_BATCH]
-        for (source_type, source_id), reason in await service.rebuild_sources(ctx.session, batch):
+        for (source_type, source_id), reason in await service.rebuild_sources(ctx.session, batch, source_dated=True):
             ctx.warn("Could not store the links of an imported text", source=source_type, id=source_id, reason=reason)
         ctx.tick(len(batch))
 

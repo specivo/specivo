@@ -8,8 +8,9 @@ has one:
 - stored links (``entity_links``), relations, concept mentions, tags,
   attachments, commits and pull requests linked by a repository, suggested
   links: their ``created_at``. A stored link keeps its row while the text
-  still holds it, so editing a description elsewhere does not move it. The
-  text rows created by a rebuild, import or restore take the source date;
+  still holds it, so editing a description elsewhere does not move it. A
+  link added by a live edit is dated by that edit; the text rows a full
+  rebuild, an import or a restore creates take the source's date;
 - the version, sprint and assignee of an issue, and an issue's parent: the
   newest field change in the issue's history that set the current value
   (``journal_details``), else the issue's ``created_at``. Parent changes are

@@ -54,7 +54,10 @@ class EntityLink(Base, ProvenanceMixin):
     Provenance (``ProvenanceMixin``): text links have origin ``text``; a
     typed link the origin of whoever made it (``similarity`` when it came from
     an accepted suggestion). A rebuild keeps the rows of links still in the
-    text, so ``created_at`` is when the link first appeared in its source.
+    text and their ``created_at``. A new text link is dated when it was
+    written by a live edit, and by its source (the issue's or comment's
+    creation, the page's first version) when a full rebuild, an import or a
+    restore writes it.
 
     Structured connections (relations, parent/child, attachments, commits and
     pull requests) live in their own tables and are merged at read time.
@@ -158,7 +161,7 @@ class EntityLink(Base, ProvenanceMixin):
     link_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
-    # The original write time of a source-dated link, retained for downgrades.
+    # When the row was written; differs from ``created_at`` for a source-dated link (restored by a downgrade).
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     @property

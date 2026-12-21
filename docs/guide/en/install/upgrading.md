@@ -61,10 +61,12 @@ or first recorded wiki page date. Date-window reads can then include links from
 older imported or restored text. The source date is used for links in the
 current text, and historical links which were removed remain absent.
 
-Allow a maintenance window on instances with large link graphs. The migration
-holds an exclusive lock on the link table and updates each stored text link
-once, so the duration and write-ahead log space depend on the number of those
-links. A downgrade restores their original write dates and takes the same lock.
+Allow a maintenance window on instances with large link graphs: migration
+`0174` rewrites every stored text link under an exclusive lock on the link
+table, so link reads and writes wait until it ends (downtime). The duration and
+write-ahead log space depend on the number of those links. If it cannot acquire
+the lock within 30 seconds, it says so and you can retry in a quiet maintenance
+window. A downgrade restores their original write dates and takes the same lock.
 
 ## Rolling back
 

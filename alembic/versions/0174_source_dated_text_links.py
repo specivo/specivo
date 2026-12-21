@@ -1,10 +1,15 @@
 """Restamp existing text links from their sources and retain their original write dates.
 
+Rewrites every stored text link under an exclusive lock on ``entity_links``
+(downtime on large graphs). The lock is waited for at most 30 seconds; a busy
+table fails the migration with a message saying to retry when idle.
+
 Revision ID: 0174
 Revises: 0173
 """
 
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 
 from alembic import op
 
@@ -42,12 +47,24 @@ _SOURCE_DATE_UPDATES = (
 )
 
 
+def _lock_links() -> None:
+    op.execute("SET LOCAL lock_timeout = '30s'")
+    try:
+        op.execute("LOCK TABLE entity_links IN ACCESS EXCLUSIVE MODE")
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "55P03":
+            raise RuntimeError("another session holds a lock on entity_links; retry when idle") from exc
+        raise
+
+
 def upgrade() -> None:
+    _lock_links()
     op.add_column("entity_links", sa.Column("indexed_at", sa.DateTime(timezone=True), nullable=True))
     for stmt in _SOURCE_DATE_UPDATES:
         op.execute(stmt)
 
 
 def downgrade() -> None:
+    _lock_links()
     op.execute("UPDATE entity_links SET created_at = indexed_at WHERE indexed_at IS NOT NULL")
     op.drop_column("entity_links", "indexed_at")

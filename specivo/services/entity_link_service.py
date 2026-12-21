@@ -181,11 +181,15 @@ class EntityLinkService:
 
         return await remove_typed_link(session, actor, link_id)
 
-    async def rebuild_source(self, session: AsyncSession, source_type: str, source_id: int) -> int:
+    async def rebuild_source(
+        self, session: AsyncSession, source_type: str, source_id: int, *, source_dated: bool = False
+    ) -> int:
         """Make the stored links of one source the links its text holds now.
 
-        A diff, not a replace: a link still in the text keeps its row, so its
-        ``created_at`` is when it first appeared in the source.
+        A diff, not a replace: a link still in the text keeps its row and its
+        ``created_at``. A new link is dated now (a live edit added it), or
+        with *source_dated* by its source (a full rebuild, an import or a
+        restore, where it may have been in the text for years).
 
         A source that no longer exists, or a wiki page in the trash, keeps no
         links. When the source is an issue or a wiki page, links that other
@@ -209,7 +213,7 @@ class EntityLinkService:
 
         rows, dropped = await self._resolve(session, source, extract_links(source.text, _instance_origin()))
         await lock_link_projects(session, [source.project_id, *(r.target_project_id for r in rows)])
-        await store_text_links(session, source, rows)
+        await store_text_links(session, source, rows, source_dated=source_dated)
         digest = link_digest.text_digest(source.project_id, source.owner, source.text)
         await link_digest.record(session, source.source_type, source.source_id, digest, dropped=dropped)
         await session.flush()
@@ -287,7 +291,12 @@ class EntityLinkService:
         return found
 
     async def rebuild_sources(
-        self, session: AsyncSession, keys: Iterable[SourceKey], *, commit_each: bool = False
+        self,
+        session: AsyncSession,
+        keys: Iterable[SourceKey],
+        *,
+        commit_each: bool = False,
+        source_dated: bool = False,
     ) -> list[tuple[SourceKey, str]]:
         """Rebuild several sources; return the ones that failed with the reason (``describe_error``).
 
@@ -298,7 +307,7 @@ class EntityLinkService:
         full rebuild commits a small batch at a time and retries the sources
         that failed in it one by one (``link_graph_admin_service``). The
         import pipeline cannot (its phase is one transaction) and runs while
-        no queued rebuild touches its rows.
+        no queued rebuild touches its rows. *source_dated* as in ``rebuild_source``.
         """
         failures: list[tuple[SourceKey, str]] = []
         for source_type, source_id in keys:
@@ -306,7 +315,7 @@ class EntityLinkService:
             # leave the session free to begin another one straight away.
             savepoint = await session.begin_nested()
             try:
-                await self.rebuild_source(session, source_type, source_id)
+                await self.rebuild_source(session, source_type, source_id, source_dated=source_dated)
             except Exception as exc:  # one bad text must not stop the others
                 if savepoint.is_active:
                     await savepoint.rollback()

@@ -9,7 +9,7 @@ those whose digest differs or is missing, plus those holding an unresolved
 link: a target named in an unchanged text can exist by now (a project created
 under the key, a page renamed to the slug), and only a rebuild resolves it.
 
-The batched loader here and ``EntityLinkService._load_source`` read the same
+The batched loader here and ``entity_link_source.load_source`` read the same
 text, project and owner; ``tests/integration/test_link_rebuild_resume.py``
 fails when a rebuilt source is not then found unchanged.
 """

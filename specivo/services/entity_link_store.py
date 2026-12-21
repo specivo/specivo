@@ -2,8 +2,7 @@
 
 :func:`store_text_links` makes the text-link rows of one source (an issue
 description, a comment, a wiki page) equal the rows parsed from its text now.
-A link still in the text keeps its row: its id and ``created_at`` (when it
-first appeared in the source) stay, and only a target that was resolved or
+A link still in the text keeps its row: its id and ``created_at`` stay, and only a target that was resolved or
 moved, a changed label or the source's project after a move, is updated. Links gone from the text are deleted,
 new ones inserted with origin ``text``. Typed links of the source are never
 touched. The caller (``EntityLinkService.rebuild_source``) holds the source's
@@ -154,7 +153,15 @@ def _source_column(source_type: str) -> str:
     return name
 
 
-async def store_text_links(session: AsyncSession, source: TextLinkSource, rows: Iterable[TextLinkRow]) -> None:
+async def store_text_links(
+    session: AsyncSession, source: TextLinkSource, rows: Iterable[TextLinkRow], *, source_dated: bool = False
+) -> None:
+    """Make the stored text links of *source* equal *rows*; new rows dated now, or by the source if *source_dated*.
+
+    Only a full rebuild, an import or a restore passes *source_dated*: their
+    rows stand for links that may have been in the text for years. A live
+    edit adds the link now, so its row is dated now.
+    """
     """Make the text links of one source equal *rows*, keeping the row of each link still there."""
     column = _source_column(source.source_type)
     existing = (
@@ -184,7 +191,7 @@ async def store_text_links(session: AsyncSession, source: TextLinkSource, rows: 
         EntityLink(
             source_type=source.source_type,
             source_project_id=source.project_id,
-            created_at=source.created_at,
+            created_at=source.created_at if source_dated else func.now(),
             indexed_at=func.now(),
             kind=r.kind,
             target_type=r.target_type,
