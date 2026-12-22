@@ -53,7 +53,9 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable, Sequence
+import threading
+import time
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -89,6 +91,9 @@ MEDIA_ACL_COMMANDS = (
 VERSION_TIMEOUT_SECONDS = 10
 #: The longest version string kept.
 VERSION_MAX = 80
+#: How long a failed ffprobe detection stands before the next call detects again: a burst of probes
+#: does not run ``ffprobe -version`` for each, and ffprobe installed later is noticed within this time.
+FAILED_DETECTION_RETRY_SECONDS = 60.0
 
 
 class MediaToolSettings(BaseSettings):
@@ -534,10 +539,73 @@ def detect_tool(name: str, configured: str) -> ToolInfo:
     return ToolInfo(name=name, path=path, version=tool_version(path, name))
 
 
-@lru_cache
-def ffprobe_info() -> ToolInfo:
-    """ffprobe as this process found it, once (``FFPROBE_PATH``, else ``PATH``)."""
+class ToolDetection:
+    """A tool detection kept while it succeeds; a failed one is tried again after a pause.
+
+    A success (the tool found and answering ``-version``) is kept until
+    :meth:`redetect` or :meth:`clear`. A failure is kept only for
+    *retry_seconds* (monotonic clock), so one failed check at worker start does
+    not make every later probe fail until the worker restarts.
+    """
+
+    def __init__(
+        self,
+        detect: Callable[[], ToolInfo],
+        retry_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._detect = detect
+        self._retry_seconds = retry_seconds
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._found: ToolInfo | None = None
+        self._failed: ToolInfo | None = None
+        self._failed_at = 0.0
+
+    def get(self) -> ToolInfo:
+        """The kept success, the failure while its pause lasts, else a new detection."""
+        with self._lock:
+            if self._found is not None:
+                return self._found
+            if self._failed is not None and self.clock() - self._failed_at < self._retry_seconds:
+                return self._failed
+            return self._run()
+
+    def redetect(self) -> ToolInfo:
+        """Detect again now, whatever is kept, and keep the result as :meth:`get` would."""
+        with self._lock:
+            return self._run()
+
+    def clear(self) -> None:
+        """Forget what is kept."""
+        with self._lock:
+            self._found = self._failed = None
+
+    def _run(self) -> ToolInfo:
+        info = self._detect()
+        if info.found and info.version is not None:
+            self._found, self._failed = info, None
+        else:
+            self._found, self._failed, self._failed_at = None, info, self.clock()
+        return info
+
+
+def _detect_ffprobe() -> ToolInfo:
     return detect_tool("ffprobe", get_media_tool_settings().ffprobe_path)
+
+
+#: ffprobe as this process found it (``FFPROBE_PATH``, else ``PATH``).
+FFPROBE_DETECTION = ToolDetection(_detect_ffprobe, FAILED_DETECTION_RETRY_SECONDS)
+
+
+def ffprobe_info() -> ToolInfo:
+    """ffprobe as this process found it: a success is kept, a failure is checked again after a minute."""
+    return FFPROBE_DETECTION.get()
+
+
+def redetect_ffprobe() -> ToolInfo:
+    """Detect ffprobe again now (the hourly tools report), so a changed or removed binary is noticed."""
+    return FFPROBE_DETECTION.redetect()
 
 
 def make_not_dumpable() -> bool:
@@ -588,4 +656,4 @@ def require_not_dumpable() -> None:
 def reset_media_tools() -> None:
     """Forget the cached settings and detection (tests, after changing the environment)."""
     get_media_tool_settings.cache_clear()
-    ffprobe_info.cache_clear()
+    FFPROBE_DETECTION.clear()
