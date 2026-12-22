@@ -176,15 +176,33 @@ async def test_a_copied_passage_split_later_is_still_found(client: AsyncClient, 
     assert [c["ref"] for c in out["quote_copies"]["issues"]] == [made["issue_ref"]]
 
 
-async def test_a_copied_passage_merged_into_another_is_still_found(client: AsyncClient, world: World) -> None:
+async def test_a_copied_passage_merged_into_another_is_still_found(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
     number = await _meeting(client, world)
     made = await _issue(client, world, number, [{"from": 3}], copy_quote=True)
     merged = await call(
         client, world, "author", "POST", f"{world.base}{number}/passages/2/merge/", json={"force": True}
     )
     assert merged.status_code == 200, merged.text
-    # Passage 3's words now live in passage 2.
+    # Passage 3's words now live in passage 2; the copy naming 3 may hold any passage now.
+    [row] = await _copies(db_session, made["issue_id"])
+    assert row.quote_copy == "unknown"
     assert _refs(await _redact(client, world, number, 2)) == [made["issue_ref"]]
+
+
+async def test_a_copy_of_the_first_merged_passage_stays_copied(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    made = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
+    merged = await call(
+        client, world, "author", "POST", f"{world.base}{number}/passages/2/merge/", json={"force": True}
+    )
+    assert merged.status_code == 200, merged.text
+    [row] = await _copies(db_session, made["issue_id"])
+    assert row.quote_copy == "copied"
+    assert _refs(await _redact(client, world, number, 1)) == []
 
 
 async def test_a_meeting_with_a_redaction_copies_only_the_anchor(
@@ -378,3 +396,30 @@ async def test_a_cut_quote_with_a_description_counts_every_selected_passage(
     assert row.quote_copy == "copied" and row.copied_numbers == [2, 3, 4]
     assert made["link"]["quote_copy"] == "copied"
     assert _refs(await _redact(client, world, number, 4)) == [made["issue_ref"]]
+
+
+async def test_deleting_a_passage_the_copy_does_not_name_keeps_it_copied(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    made = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
+    resp = await call(client, world, "author", "DELETE", f"{world.base}{number}/passages/4/")
+    assert resp.status_code == 204, resp.text
+    [row] = await _copies(db_session, made["issue_id"])
+    assert row.quote_copy == "copied"
+    assert _refs(await _redact(client, world, number, 1)) == []
+
+
+async def test_an_issue_created_after_a_redaction_is_listed_by_the_next(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    await _redact(client, world, number, 4)
+    made = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
+    assert made["quote_copied"] is False
+    assert _refs(await _redact(client, world, number, 1)) == [made["issue_ref"]]
+    page = await client.get(
+        f"/projects/{world.project.key}/meetings/{number}/?tab=history",
+        cookies={"access_token": _make_access_token(world.user("author"), get_settings())},
+    )
+    assert page.status_code == 200 and made["issue_ref"] in page.text

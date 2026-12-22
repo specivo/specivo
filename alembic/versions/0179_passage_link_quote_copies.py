@@ -5,8 +5,8 @@ Revision ID: 0179
 Revises: 0178
 
 Adds ``passage_quote_copies`` (``specivo.models.passage_quote_copy``): one
-row per issue created from passages with "Copy the quote", with the passage
-numbers the words came from (``copied_numbers``) and the excerpt's parts
+row per issue created from passages (``copied`` when the service copied the
+quote, else ``unknown``), with the selected passage numbers (``copied_numbers``) and the excerpt's parts
 then (``copied_parts``). It outlives the ``created_from`` link (``link_id``
 is set to NULL when the link goes) and goes with the issue (``ON DELETE
 CASCADE``) or the meeting's transcript. A redaction lists the issues whose

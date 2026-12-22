@@ -27,6 +27,7 @@ from specivo.models.decision import Decision
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
 from specivo.models.passage_link import PassageLink
+from specivo.models.passage_quote_copy import PassageQuoteCopy
 from specivo.models.role import Role
 from specivo.schemas.passage_link import PassageLinkOut
 from specivo.services import acting_principal, passage_link_reads
@@ -516,6 +517,14 @@ async def test_create_issue_from_a_restricted_meeting_copies_the_quote_only_when
     }
     assert "shortlist" not in issues["Book interviews"]
     assert "The shortlist has three names." in issues["Send the shortlist"]
+    # Both are recorded: the quote as copied, the other as one that may hold the words.
+    copies = await db_session.execute(
+        select(Issue.subject, PassageQuoteCopy.quote_copy, PassageQuoteCopy.copied_numbers)
+        .join(Issue, Issue.id == PassageQuoteCopy.issue_id)
+        .where(Issue.project_id == world.project.id)
+        .order_by(Issue.subject)
+    )
+    assert copies.all() == [("Book interviews", "unknown", [1]), ("Send the shortlist", "copied", [1])]
 
 
 async def test_create_issue_needs_its_fields(world: World, db_session: AsyncSession) -> None:

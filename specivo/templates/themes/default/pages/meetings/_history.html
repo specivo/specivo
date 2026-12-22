@@ -3,9 +3,9 @@
    made the change and, for an agent, whom it acted for; an edit shows a word diff of the text. All text is
    plain text, printed escaped. A redaction's row offers "Purge text permanently" to a signed-in administrator
    (`can_purge`) and "Undo redaction" to a signed-in instance administrator (`can_undo`); the confirm dialogs
-   below post them (redaction-actions.js). To whoever may review the transcript, a note lists the issues that
-   still hold words a redaction hid, copied with "Copy the quote" before it (`quote_copies`: services.quote_copies;
-   the issues they may not see only as a count). #}
+   below post them (redaction-actions.js). To whoever may review the transcript, a note lists the issues created
+   from its passages that hold or may hold words a redaction hid (`quote_copies`: services.quote_copies; the
+   issues they may not see only as a count). #}
 {% set actions = {"edit_text": _("Edited the text"), "change_speaker": _("Changed the speaker"), "split": _("Split a passage"), "merge": _("Merged passages"), "delete": _("Deleted a passage"), "import": _("Imported the transcript"), "verify": _("Marked it verified"), "unverify": _("Took the verified mark back"), "redact": _("Hid part of a passage"), "unredact": _("Undid a redaction")} %}
 <h2 class="sp-meeting-panel-title">{% if history_passage %}{% trans number=history_passage %}Changes to passage %(number)s{% endtrans %}{% else %}{% trans %}Transcript history{% endtrans %}{% endif %}</h2>
 <form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-history-filter" data-testid="history-filter">
@@ -20,7 +20,7 @@
 </form>
 {% if quote_copies and (quote_copies.issues or quote_copies.hidden_count) %}
 <div class="sp-import-alert sp-import-alert-warning sp-quote-copies" role="note" data-testid="history-quote-copies">
-  <p>{% trans %}Words a redaction hid were copied into issues before it. A redaction changes only the transcript: these issues still hold the words in their description and history. Edit them to remove the words.{% endtrans %}</p>
+  <p>{% trans %}Issues created from this transcript hold or may hold words a redaction hid. A redaction changes only the transcript, not these issues' descriptions and history. Edit them to remove any such words.{% endtrans %}</p>
   {% if quote_copies.issues %}
   <ul class="sp-quote-copies-list">
     {% for copy in quote_copies.issues %}

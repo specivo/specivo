@@ -127,19 +127,21 @@ reach that copy. It still goes through at once, and it tells you which issues ho
   and subject of the issues you may see; the others are only counted (`hidden_count`), so ask someone
   who can see them to edit them.
 - The meeting's **History** tab shows the same list to everyone who may review the transcript, for
-  as long as the redaction stands: "Words a redaction hid were copied into issues before it".
+  as long as the redaction stands: "Issues created from this transcript hold or may hold words a redaction hid".
 - Specivo does not change those issues. Edit each description to remove the words; the issue's own
   history keeps the earlier version.
-- Issues created from passages without the quote, issues created before Specivo 0.21.0, and issues
+- Issues created from passages without the quote, issues created before Specivo 0.21.0 that were
+  still linked to their passages at the upgrade, and issues
   created before a later import into the transcript (replace or append) or the delete of a passage
   they took words from, are listed as "may hold the words" after any redaction of the meeting:
   Specivo cannot tell which passages they hold words of.
 - An issue counts for every passage you selected, also when the copied quote was cut short: its
   subject and description may hold words of any of them.
-- The list keeps an issue after its link to the passages is removed: the words are still in it.
-- Specivo cannot know about words someone types or pastes into an issue from passages they did not
-  select, or into an issue not created from passages: anyone can type any text. Those issues are not
-  listed.
+- The list keeps an issue after its link to the passages is removed (from Specivo 0.21.0 on): the
+  words are still in it. An issue unlinked before the upgrade is not listed; check such issues yourself.
+- Specivo cannot know about words someone types or pastes from passages they did not select into an
+  issue created with the quote, or into an issue not created from this meeting's passages: anyone can
+  type any text. Those issues are listed only for the passages they were created from, or not at all.
 - Once a meeting has a redaction, new issues created from its passages get only the link, never the
   words, and the dialog no longer fills the subject from them (see [Selecting passages](meeting-passages.md#selecting-passages)).
 

@@ -30,7 +30,11 @@ left here:
   conversation holds a held link to a live target
   (:func:`conversation_has_links`); with ``force`` the excerpts go and their
   links with them, after ``passage_link_guards.refuse_forced_clear``; the
-  quotes copied into issues stay recorded, as ``unknown`` (:meth:`PassageLinkHooks.on_clear`).
+  quotes copied into issues stay recorded, as ``unknown``. Every import (replace
+  or append, also into an empty transcript, ``_after_import``) and every passage
+  delete (a delete, the second passage of a merge, :meth:`PassageLinkHooks.on_delete`)
+  turns the conversation's copies, or those naming the passage, ``unknown``;
+  :meth:`PassageLinkHooks.on_clear` does it too, before the passages go.
 - **The issue-key rule's links** each have their own excerpt of one whole
   passage. A split leaves it on the first part; :meth:`PassageLinkHooks.on_split`
   moves it to the second part when only that still says the key (also a
