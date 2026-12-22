@@ -158,6 +158,14 @@ class SsoSession:
     absolute_expires_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class PasswordResetDone:
+    """What :meth:`AuthService.reset_password_with_token` did, for the endpoint's audit entry."""
+
+    user_id: int
+    calendar_feeds_revoked: int
+
+
 #: ``secret_box`` purpose of ``RefreshToken.id_token_encrypted``.
 ID_TOKEN_PURPOSE = "sso-id-token"  # noqa: S105
 
@@ -811,12 +819,16 @@ class AuthService:
         session: AsyncSession,
         token: str,
         new_password: str,
-    ) -> int:
+    ) -> PasswordResetDone:
         """Reset a user's password using a valid reset token.
 
-        Returns the user_id of the user whose password was reset.
-        Raises ``AppError`` if the token is invalid, expired, or already used.
+        A reset is the compromise-recovery path: every session and calendar feed of the account
+        ends (feeds first, under the account's row lock, as in ``calendar_feed_revocation``), and
+        the feed count goes into the ``SESSIONS_REVOKED`` entry. Returns who was reset and how
+        many feeds ended. Raises ``AppError`` if the token is invalid, expired, or already used.
         """
+        from specivo.services.calendar_feed_revocation import revoke_all_feeds
+
         token_hash = _hash_token(token)
 
         # Find token record
@@ -860,6 +872,9 @@ class AuthService:
                 status_code=400,
             )
 
+        # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
+        feeds = await revoke_all_feeds(session, user.id)
+
         # Update password
         user.password_hash = hash_password(new_password)
         user.password_changed_at = utcnow()
@@ -879,10 +894,16 @@ class AuthService:
 
         # A reset is the compromise-recovery path: every session that existed
         # before it ends now, access tokens included.
-        await _sessions.revoke_user_sessions(session, user.id, reason="password_reset", actor_id=user.id)
+        await _sessions.revoke_user_sessions(
+            session,
+            user.id,
+            reason="password_reset",
+            actor_id=user.id,
+            audit_details={"calendar_feeds_revoked": feeds},
+        )
 
         await session.flush()
-        return user.id
+        return PasswordResetDone(user_id=user.id, calendar_feeds_revoked=feeds)
 
     # ------------------------------------------------------------------
     # Self-service password change

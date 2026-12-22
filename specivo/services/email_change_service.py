@@ -14,8 +14,9 @@
    until the link is used.
 2. :meth:`EmailChangeService.confirm` — the link holder (signed in or not:
    the token is the proof) confirms, the address is swapped and marked
-   verified, the old address gets a notice, the person's other sessions end,
-   pending password resets are dropped and the change is audited.
+   verified, the old address gets a notice, the person's calendar feeds and
+   other sessions end, pending password resets are dropped and the change is
+   audited.
 
 Only the latest link works: a new request, a resend or a cancel ends the
 previous one. Links live :data:`EMAIL_CHANGE_TOKEN_HOURS`; only the SHA-256
@@ -37,7 +38,14 @@ nor a connected identity.
 
 **Administrators** change an address directly with
 :meth:`EmailChangeService.admin_set_email` (admin web page and API): set and
-marked verified, audited, with a notice to both addresses.
+marked verified, the person's calendar feeds revoked, audited, with a notice
+to both addresses.
+
+**Calendar feeds end with either change** (``calendar_feed_revocation``): a
+feed URL is a long-lived read credential, and a changed address is a moment to
+end what an old owner of the account may hold. The count is in the
+``email_changed`` entry (``calendar_feeds_revoked``). The account's row is
+locked from the start of the change, so no feed is created meanwhile.
 """
 
 from __future__ import annotations
@@ -73,6 +81,7 @@ from specivo.models.sso import UserIdentity
 from specivo.models.user import User
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.auth_utils import verify_password
+from specivo.services.calendar_feed_revocation import revoke_all_feeds
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.session_service import SessionService
 from specivo.tasks.notifications import send_notification_email
@@ -161,6 +170,7 @@ class EmailChangeResult:
     old_email: str
     new_email: str
     revoked_sessions: int
+    calendar_feeds_revoked: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -698,9 +708,16 @@ class EmailChangeService:
             .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
             .values(used_at=now)
         )
+        # Feeds before sessions, as on every revocation path (the row is locked already).
+        feeds = await revoke_all_feeds(db, user.id)
         keep = caller_session_id if caller_user_id == user.id else None
         revoked = await _sessions.revoke_user_sessions(
-            db, user.id, reason=EMAIL_CHANGE_REVOKE_REASON, keep_session_id=keep, actor_id=user.id
+            db,
+            user.id,
+            reason=EMAIL_CHANGE_REVOKE_REASON,
+            keep_session_id=keep,
+            actor_id=user.id,
+            audit_details={"calendar_feeds_revoked": feeds},
         )
 
         brand = _brand()
@@ -736,19 +753,29 @@ class EmailChangeService:
                     "old_email": old_email,
                     "new_email": new_email,
                     "revoked_sessions": revoked,
+                    "calendar_feeds_revoked": feeds,
                 },
             )
         except Exception:
             logger.warning("Security audit logging failed for an email change", exc_info=True)
-        logger.info("email_change.confirmed user_id=%s revoked_sessions=%s", user.id, revoked)
-        return EmailChangeResult(user_id=user.id, old_email=old_email, new_email=new_email, revoked_sessions=revoked)
+        logger.info(
+            "email_change.confirmed user_id=%s revoked_sessions=%s calendar_feeds_revoked=%s", user.id, revoked, feeds
+        )
+        return EmailChangeResult(
+            user_id=user.id,
+            old_email=old_email,
+            new_email=new_email,
+            revoked_sessions=revoked,
+            calendar_feeds_revoked=feeds,
+        )
 
     # -- administrators -------------------------------------------------------
 
     async def admin_set_email(self, db: AsyncSession, target: User, new_email: str, *, admin: User) -> tuple[str, str]:
         """Set ``target``'s address directly and mark it verified; returns ``(old, new)``.
 
-        The change is audited and both addresses get a notice, except one
+        The person's calendar feeds are revoked (the count is in the audit
+        entry), the change is audited and both addresses get a notice, except one
         that cannot receive mail (a reserved placeholder such as
         ``.invalid``, common on service accounts). A pending self-service
         change and pending password resets end. Service accounts are
@@ -782,6 +809,7 @@ class EmailChangeService:
             .where(PasswordResetToken.user_id == target.id, PasswordResetToken.used_at.is_(None))
             .values(used_at=now)
         )
+        feeds = await revoke_all_feeds(db, target.id)
 
         brand = _brand()
         with _language(target.language):
@@ -815,9 +843,10 @@ class EmailChangeService:
                     "target_login": target.login,
                     "old_email": old_email,
                     "new_email": address,
+                    "calendar_feeds_revoked": feeds,
                 },
             )
         except Exception:
             logger.warning("Security audit logging failed for an admin email change", exc_info=True)
-        logger.info("email_change.admin user_id=%s admin_id=%s", target.id, admin.id)
+        logger.info("email_change.admin user_id=%s admin_id=%s calendar_feeds_revoked=%s", target.id, admin.id, feeds)
         return old_email, address

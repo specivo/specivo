@@ -302,6 +302,9 @@ def _account_messages() -> dict[str, str]:
         "feeds_revoked": _(
             "Calendar feeds revoked. Their addresses stop working at once; the person can create new ones."
         ),
+        "signed_out": _(
+            "Signed out everywhere. Every session of the person has ended and their calendar feeds are revoked."
+        ),
         "works_for_set": _("Saved. The agent's AI usage is now billed through that person's accounts and plans."),
         "works_for_cleared": _("Saved. The agent's AI usage is billed through its own accounts again."),
         "works_for_unassigned": _("The agent is no longer assigned to the issues its person cannot see."),
@@ -389,6 +392,26 @@ async def admin_revoke_calendar_feeds(
     await admin_revoke_feeds(db, target, user, request=request)
     await db.commit()
     return _user_page_redirect(user_id, "feeds_revoked")
+
+
+@router.post("/admin/users/{user_id}/sign-out-everywhere/", response_model=None)
+async def admin_sign_out_everywhere(
+    user_id: int,
+    request: Request,
+    user: Annotated[User, Depends(require_admin_session)],
+    db: AsyncSession = DB_SESSION,
+) -> RedirectResponse:
+    """End every session and calendar feed of the account (admin, signed-in session only); audited."""
+    from fastapi import HTTPException
+
+    from specivo.services.user_service import UserService
+
+    target = await _target_or_404(db, user_id)
+    if target.is_system_principal:  # as the API route: system accounts are never signed out
+        raise HTTPException(status_code=404, detail="User not found")
+    await UserService().admin_sign_out_everywhere(db, target, user, request=request)
+    await db.commit()
+    return _user_page_redirect(user_id, "signed_out")
 
 
 @router.post("/admin/users/{user_id}/email/", response_model=None)

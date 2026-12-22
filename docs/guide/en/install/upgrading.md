@@ -226,8 +226,10 @@ of `nginx/default.conf`, set the new setting instead (see [Meeting recordings](c
 change is audited. The generic `PATCH /api/v1/admin/settings/` refuses the key with 422
 `setting_managed_elsewhere`: update scripts that set it there. The current value carries over.
 Feeds are now also revoked by an administrator's password reset, a forced password change,
-expiring legacy passwords, "sign out everywhere", deactivation and an identity provider's
-deprovisioning, and an administrator can revoke all feeds of one person (see
+a reset through the "forgot password" email link, an email address change, expiring legacy
+passwords, "sign out everywhere", deactivation and an identity provider's deprovisioning. An
+administrator can revoke all feeds of one person, or sign a person out everywhere (every session
+and feed, `POST /api/v1/admin/users/{id}/sign-out-everywhere/`; see
 [Calendar feeds](configuration.md#calendar-feeds)). Feeds of accounts deactivated before the upgrade
 answer 404 as before, and are revoked when such an account is reactivated. No action is needed.
 

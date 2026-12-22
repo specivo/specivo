@@ -1,4 +1,5 @@
-"""Admin users API — list, create, change email, reset password, lock/unlock, deactivate/reactivate, revoke feeds."""
+"""Admin users API — list, create, change email, reset password, lock/unlock, deactivate/reactivate, revoke feeds,
+sign out everywhere."""
 
 from __future__ import annotations
 
@@ -28,7 +29,13 @@ from specivo.schemas.hermes import (
     HermesReceiverUpdate,
 )
 from specivo.schemas.sso import UserIdentityOut
-from specivo.schemas.user import UserCreate, UserDeactivatedOut, UserOut, UserReactivatedOut
+from specivo.schemas.user import (
+    SignedOutEverywhereOut,
+    UserCreate,
+    UserDeactivatedOut,
+    UserOut,
+    UserReactivatedOut,
+)
 from specivo.services.anonymous_user_service import real_users_clause, refuse_system_user
 from specivo.services.api_key_scope import project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
@@ -234,7 +241,7 @@ async def reset_password(
     user.must_change_password = forced_change
     # A reset is compromise recovery: every session of the account ends now,
     # access tokens included, and so do its calendar feed URLs.
-    _sessions, feeds = await _user_svc.revoke_for_password_reset(
+    _sessions, feeds = await _user_svc.revoke_sessions_and_feeds(
         db, user.id, reason="admin_password_reset", actor_id=admin.id
     )
     await db.flush()
@@ -501,6 +508,39 @@ async def revoke_user_calendar_feeds(
     revoked = await admin_revoke_feeds(db, target, admin, request=request)
     await db.commit()
     return CalendarFeedsRevoked(revoked=revoked)
+
+
+@router.post(
+    "/admin/users/{user_id}/sign-out-everywhere/",
+    response_model=SignedOutEverywhereOut,
+    summary="End every session and calendar feed of a user (admin signed in only)",
+    responses={
+        403: {"description": "Not an administrator, or called with an API key (api_key_not_allowed)"},
+        404: {"description": "No such user"},
+    },
+)
+async def sign_user_out_everywhere(
+    user_id: int,
+    request: Request,
+    admin: Annotated[User, Depends(require_admin_session_api)],
+    db: AsyncSession = DB_SESSION,
+) -> SignedOutEverywhereOut:
+    """End all of the person's sessions and revoke all of their calendar feeds, in one step.
+
+    For a suspected account compromise. Every browser and app of the person is
+    signed out from its next request on, and every feed URL answers 404. API
+    keys, the password and the account status stay as they are. Needs an
+    administrator signed in: an API key gets 403 ``api_key_not_allowed``.
+    Audited as ``member_change`` (``signed_out_everywhere``) with both counts,
+    never a token. To end only leaked feed URLs, use
+    ``/admin/users/{id}/calendar-feeds/revoke/``.
+    """
+    target = await _get_user_or_404(db, user_id)
+    done = await _user_svc.admin_sign_out_everywhere(db, target, admin, request=request)
+    await db.commit()
+    return SignedOutEverywhereOut(
+        sessions_revoked=done.sessions_revoked, calendar_feeds_revoked=done.calendar_feeds_revoked
+    )
 
 
 # ---------------------------------------------------------------------------
