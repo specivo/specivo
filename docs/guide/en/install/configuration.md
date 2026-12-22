@@ -73,7 +73,8 @@ docker compose up -d
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
 | `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`, at most `2000`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
 | `MEETING_MEDIA_PROJECT_QUOTA_GB` | Total size of the recordings of all meetings of one project, in GB. Default `20`; `0` means no quota. An upload that would pass it is refused with `413` (`media_quota_exceeded`). See [Meeting recordings](#meeting-recordings). |
-| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` | Recording uploads one user may run at the same time. Default `2`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`). |
+| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` | Recording uploads one user may run at the same time. Default `2`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`). An agent acting for a person counts against that person. |
+| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` | Recording uploads the whole instance may run at the same time, counted only once the uploader is signed in and allowed to upload. Default `20`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`) and `Retry-After: 30`. See [Meeting recordings](#meeting-recordings). |
 | `MEETING_MEDIA_MAX_STREAMS_PER_USER` | Recording playback and download responses one user may have open at the same time. Default `10`; `0` means no cap. One more is refused with `429` (`media_streams_busy`) and `Retry-After: 5`. An agent acting for a person counts against that person. See [Meeting recordings](#meeting-recordings). |
 | `MEETING_MEDIA_MIN_FREE_GB` | Free space, in GB, the attachments volume keeps after a recording upload. Default `2`; `0` turns the check off. An upload that would leave less is refused with `507` (`insufficient_storage`). |
 | `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (bundled in the media image). A path that does not exist turns the metadata off. |
@@ -1317,8 +1318,11 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   not cut off).
 - **Upload connections** (`.../media/`) are limited in the bundled nginx too: 4 open at once per
   client address (counted like playback, IPv6 per /64), which leaves room for a second person
-  behind one address, and 20 on the whole instance; one more gets `429`. Only uploads count;
-  deleting a recording does not. The per-user upload cap below applies as well. As with playback,
+  behind one address, and 200 on the whole instance; one more gets `429`. Only uploads count;
+  deleting a recording does not. nginx counts a connection before Specivo has checked who sends
+  it, so the 200 are only a backstop: the instance-wide bound that matters is
+  `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` below (default 20), which Specivo counts after
+  authentication. The per-user upload cap below applies as well. As with playback,
   behind a proxy of your own that nginx does not trust (see
   [Client addresses behind a proxy](#client-addresses-behind-a-proxy)), every client shares one
   address, and the whole instance gets 4 uploads at once. When Specivo refuses an upload before
@@ -1375,8 +1379,18 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
     the old file as freed. Lowering the quota deletes nothing; it only refuses new uploads.
   - `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` (default 2) bounds the recording uploads one user
     runs at the same time: one more gets `429` `media_uploads_busy` with a `Retry-After` header.
+    An agent acting for a person counts against that person, so a person's own keys, browser and
+    agents share the two uploads.
     The count lives in Valkey; if Valkey cannot be reached, uploads are allowed and a warning is
     logged.
+  - `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` (default 20) bounds the recording uploads the
+    whole instance runs at the same time. An upload takes a slot only after it is authenticated,
+    allowed on the meeting and within its user's own cap, so requests without valid credentials
+    never use one. One more gets the same `429` `media_uploads_busy` with `Retry-After: 30`, and
+    Valkey being unreachable allows the upload, as above. The bundled nginx also caps uploads at 4
+    open connections per client address and 200 on the whole instance; those 200 are a backstop
+    counted before sign-in, so keep this setting below 200. A proxy of your own in front of
+    Specivo may add a cap of its own, also above this one.
   - `MEETING_MEDIA_MIN_FREE_GB` (default 2) keeps that much free on the volume of the
     attachments directory. Specivo checks it before the upload, counting the size the client
     declares (or, when it declares none, the largest upload allowed: `MEETING_MEDIA_MAX_SIZE_MB`),

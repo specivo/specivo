@@ -8,7 +8,7 @@ MP3, M4A/MP4, Ogg, WAV or WebM, told from its content (415
 replaces the first. Beyond one file (``specivo.services.meeting_media_limits``):
 413 ``media_quota_exceeded`` past the project's recordings quota, 429
 ``media_uploads_busy`` (with ``Retry-After``) past the caller's concurrent
-uploads, 507 ``insufficient_storage`` when the attachments volume would keep
+uploads or the instance's, 507 ``insufficient_storage`` when the attachments volume would keep
 less than its free-space reserve.
 
 ``GET /projects/{key}/meetings/{n}/media/stream/`` (``media.url``) plays the
@@ -125,7 +125,7 @@ async def _out(db: AsyncSession, project: Project, meeting: Meeting, user: User)
     responses={
         413: {"description": "media_too_large, or media_quota_exceeded (the project's recordings quota)"},
         415: {"description": "media_type_not_allowed"},
-        429: {"description": "media_uploads_busy: the caller runs as many media uploads as allowed"},
+        429: {"description": "media_uploads_busy: the caller, or the instance, runs as many media uploads as allowed"},
         507: {"description": "insufficient_storage: the attachments volume is short of free space"},
     },
 )
@@ -139,7 +139,7 @@ async def upload_media(
     """Upload the meeting's recording, replacing the one it has; see the module docstring."""
     project, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     upload_dir = AttachmentService.upload_dir()
-    # Free space, the caller's upload slot (held until the commit) and the quota, before the body.
+    # Free space, the caller's and the instance's upload slots (held until the commit) and the quota, before the body.
     async with meeting_media_limits.admit(db, meeting, current_user, request, upload_dir) as admission:
         await release_connection(db)  # no pooled connection is held while the body arrives
         received = await receive(request, upload_dir, room=admission.room)

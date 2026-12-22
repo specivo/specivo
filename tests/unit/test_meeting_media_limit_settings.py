@@ -13,7 +13,13 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.mark.parametrize(
-    "name", ["meeting_media_project_quota_gb", "meeting_media_max_concurrent_uploads", "meeting_media_min_free_gb"]
+    "name",
+    [
+        "meeting_media_project_quota_gb",
+        "meeting_media_max_concurrent_uploads",
+        "meeting_media_max_concurrent_uploads_total",
+        "meeting_media_min_free_gb",
+    ],
 )
 def test_negative_settings_are_refused(name: str) -> None:
     field = Settings.model_fields[name]
@@ -27,6 +33,7 @@ def test_the_defaults() -> None:
     fields = Settings.model_fields
     assert fields["meeting_media_project_quota_gb"].default == 20
     assert fields["meeting_media_max_concurrent_uploads"].default == 2
+    assert fields["meeting_media_max_concurrent_uploads_total"].default == 20
     assert fields["meeting_media_min_free_gb"].default == 2
 
 

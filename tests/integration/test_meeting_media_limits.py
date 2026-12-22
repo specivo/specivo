@@ -55,6 +55,7 @@ def limits(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     values = {
         "meeting_media_project_quota_gb": 0,
         "meeting_media_max_concurrent_uploads": 0,
+        "meeting_media_max_concurrent_uploads_total": 0,
         "meeting_media_min_free_gb": 0,
     }
     for name, value in values.items():

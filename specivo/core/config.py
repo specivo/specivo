@@ -412,11 +412,14 @@ class Settings(BaseSettings):
     meeting_media_max_size_mb: int = Field(default=500, ge=1, le=MEETING_MEDIA_MAX_SIZE_MB_CEILING)
     # Bounds beyond one file (``services/meeting_media_limits.py``), each 0 to turn it off:
     # the recordings of all meetings of one project together (413 ``media_quota_exceeded``),
-    # media uploads one user runs at the same time (429 ``media_uploads_busy``), stream and
-    # download responses one user has open (429 ``media_streams_busy``), and the free
-    # space the attachments volume keeps after an upload (507 ``insufficient_storage``).
+    # media uploads one user runs at the same time (429 ``media_uploads_busy``), media uploads
+    # the whole instance runs at the same time (the same 429; the bundled nginx's cap of 200
+    # is a backstop above it), stream and download responses one user has open (429
+    # ``media_streams_busy``), and the free space the attachments volume keeps after an
+    # upload (507 ``insufficient_storage``).
     meeting_media_project_quota_gb: int = Field(default=20, ge=0)
     meeting_media_max_concurrent_uploads: int = Field(default=2, ge=0)
+    meeting_media_max_concurrent_uploads_total: int = Field(default=20, ge=0)
     meeting_media_max_streams_per_user: int = Field(default=10, ge=0)
     meeting_media_min_free_gb: int = Field(default=2, ge=0)
 
