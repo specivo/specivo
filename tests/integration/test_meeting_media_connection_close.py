@@ -62,6 +62,15 @@ async def _upload(
     return await call(client, world, who, "POST", f"{world.base}{number}/media/", files=files, **kwargs)
 
 
+async def _post(world: World, client: AsyncClient, number: int, content: Any, boundary: str) -> Response:
+    """POST a raw multipart body as the author."""
+    headers = {
+        "Authorization": f"Bearer {world.keys['author']}",
+        "Content-Type": f"multipart/form-data; boundary={boundary}",
+    }
+    return await client.post(f"{world.base}{number}/media/", content=content, headers=headers)
+
+
 def _closes(resp: Response, status: int, code: str | None = None) -> None:
     assert resp.status_code == status, resp.text
     if code is not None:
@@ -88,13 +97,19 @@ async def test_an_unknown_meeting_is_404_and_closes(client: AsyncClient, world: 
 
 
 async def test_a_csrf_refusal_closes(client: AsyncClient, world: World) -> None:
-    """A browser session without the matching CSRF token is refused by the middleware, before any route."""
+    """A browser session whose CSRF token does not match is refused by the middleware, before any route."""
     number = await _meeting(client, world)
     login = {"login": world.user("author").login, "password": TEST_PASSWORD}
-    assert (await client.post("/api/v1/auth/login/", json=login)).status_code == 200
-    files = {"file": ("call.mp3", samples.mp3(), "audio/mpeg")}
-    resp = await client.post(f"{world.base}{number}/media/", files=files, headers={"X-CSRF-Token": "forged"})
+    resp = await client.post("/api/v1/auth/login/", json=login)
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["access_token"]
     client.cookies.clear()
+    files = {"file": ("call.mp3", samples.mp3(), "audio/mpeg")}
+    resp = await client.post(
+        f"{world.base}{number}/media/",
+        files=files,
+        headers={"Cookie": f"access_token={token}; csrf_token=one", "X-CSRF-Token": "another"},
+    )
     _closes(resp, 403)
 
 
@@ -159,15 +174,7 @@ async def test_a_file_that_is_not_a_recording_is_415_and_closes(client: AsyncCli
 
 async def test_a_malformed_form_is_422_and_closes(client: AsyncClient, world: World) -> None:
     number = await _meeting(client, world)
-    resp = await call(
-        client,
-        world,
-        "author",
-        "POST",
-        f"{world.base}{number}/media/",
-        content=b"not a form",
-        headers={"Content-Type": "multipart/form-data; boundary=sp-none"},
-    )
+    resp = await _post(world, client, number, b"not a form", "sp-none")
     _closes(resp, 422)
 
 
@@ -194,15 +201,7 @@ async def test_a_trickling_upload_is_408_and_closes(
         yield f"\r\n--{boundary}--\r\n".encode()
 
     number = await _meeting(client, world)
-    resp = await call(
-        client,
-        world,
-        "author",
-        "POST",
-        f"{world.base}{number}/media/",
-        content=body(),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-    )
+    resp = await _post(world, client, number, body(), boundary)
     _closes(resp, 408, "request_timeout")
 
 
