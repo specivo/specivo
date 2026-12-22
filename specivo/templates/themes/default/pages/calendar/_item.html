@@ -91,7 +91,7 @@
       {%- if item.end and item.all_day %}<span>{{ item.start | localdate('MMMd') }} – {{ item.end | localdate('MMMd') }}</span>{% endif -%}
       {%- if show_project %}<span class="sp-cal-project"><span class="sp-visually-hidden">{% trans %}Project:{% endtrans %} </span>{{ item.project_key }}</span>{% endif -%}
       {%- set status = status_label(item) -%}
-      {%- if status %}<span class="sp-cal-status">{{ status }}</span>{% endif -%}
+      {%- if status %}<span>{{ status }}</span>{% endif -%}
     </p>
     {% if markers %}<p class="sp-cal-markers">{% for marker in markers %}{{ marker_badge(marker) }}{% endfor %}</p>{% endif %}
   </div>

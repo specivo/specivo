@@ -74,7 +74,7 @@
     </thead>
     <tbody role="rowgroup">
       {% for m in plan.moves %}
-      <tr role="row" data-issue="{{ m.issue }}" class="{{ '' if m.because == 'requested' else 'sp-rsp-follower' }}">
+      <tr role="row" data-issue="{{ m.issue }}"{% if m.because != 'requested' %} class="sp-rsp-follower"{% endif %}>
         <th scope="row" role="rowheader" class="sp-rsp-issue">
           <span class="sp-rsp-key">{{ m.issue }}</span>
           <span class="sp-rsp-subject">{{ m.subject }}</span>

@@ -123,7 +123,7 @@
 
   <div class="form-group">
     <label class="form-label" for="sp-mf-agenda-text">{% trans %}Agenda (optional){% endtrans %}</label>
-    <div 
+    <div
          x-data='markdownEditor({ initial: {{ form.agenda | tojson }}, previewUrl: "{{ base }}/api/v1/markdown/preview/", i18n: {{ markdown_editor_i18n() }} })'>
       <textarea id="sp-mf-agenda-text" name="agenda" x-ref="textarea" class="form-input" rows="8">{{ form.agenda }}</textarea>
     </div>

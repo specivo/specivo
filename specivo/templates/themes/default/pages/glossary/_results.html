@@ -2,7 +2,7 @@
    Swapped in place by the filter form (htmx targets #sp-glossary-results). #}
 {% from "components/macros.html" import pagination %}
 {% set list_url = glossary_path %}
-<div id="sp-glossary-results" class="sp-glossary-results">
+<div id="sp-glossary-results">
 {% if page.groups %}
   <p class="sp-glossary-total" data-testid="glossary-total">{% trans count=page.total %}%(count)s concept{% pluralize %}%(count)s concepts{% endtrans %}</p>
   {% for group in page.groups %}

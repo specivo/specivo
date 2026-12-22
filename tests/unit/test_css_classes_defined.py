@@ -9,8 +9,9 @@ A class counts as defined when:
 - a selector in the bundled Specivo stylesheet (``frontend/css/specivo.css`` and its imports) or in
   a vendor stylesheet every page loads (Font Awesome, EasyMDE) names it. Bootstrap is loaded too,
   for its dropdown script, but its class names do not count: Specivo pages use their own.
-- it is a hook: a script selects it (a hyphenated ``.name`` in ``frontend/js``) or a test refers to
-  it by name. Hooks are how scripts and tests find elements, so they need no style.
+- it is a hook: a script selects it (a hyphenated ``.name`` in ``frontend/js``, ``classList.contains``)
+  or a test finds it as a class (``.name`` selector, ``class="..."`` it matches, ``"name" in html``).
+  Hooks are how scripts and tests find elements, so they need no style.
 - it is in ``ALLOWED`` below, with the reason.
 
 What is checked: static ``class="..."`` attributes of every template under ``specivo/templates``;
@@ -19,7 +20,11 @@ branches); and class strings the scripts set (``classList.add/toggle/replace/rem
 ``className =``, ``class="..."`` inside markup strings). Inside a class attribute, the branches of a
 ``{{ 'a' if x else 'b' }}`` expression are checked too; other template code is not evaluated. A name
 built from template code or a ``${}`` placeholder (``sp-cal-kind-{{ kind }}``) is checked by its
-literal start: some defined class must begin with it.
+literal start: some defined class must go on from it.
+
+Not checked (known gaps, kept for simplicity): classes passed to macros as arguments or held in
+``{% set %}`` variables, Jinja expressions other than a plain ``'a' if x else 'b'`` (``x and 'a'``,
+``'x-%s' % k``), Alpine array syntax, and markup that Python code builds.
 """
 
 from __future__ import annotations
@@ -51,6 +56,7 @@ ALLOWED: dict[str, str] = {
 
 # Stands in for template code or a ${} placeholder inside a class name.
 _MARK = "\x00"
+_CONTINUATIONS = frozenset("-_0123456789")
 
 _CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _CSS_IMPORT = re.compile(r"""@import\s+["']([^"']+)["']""")
@@ -67,13 +73,20 @@ _JINJA_EXPRESSION = re.compile(r"\{\{-?(.*?)-?\}\}", re.DOTALL)
 _STRING = re.compile(r"""(['"`])((?:\\.|(?!\1).)*)\1""", re.DOTALL)
 _BARE_KEY = re.compile(r"[{,]\s*([A-Za-z_][\w-]*)\s*:")
 _JS_PLACEHOLDER = re.compile(r"\$\{[^}]*\}")
-_JS_CLASS_LIST = re.compile(r"classList\.(?:add|toggle|replace|remove)\(([^)]*)\)")
-_JS_CLASS_NAME = re.compile(r"className\s*\+?=\s*([^;\n]+)")
+# toggle() takes one class (its second argument is the switch); add, remove and replace take classes.
+_JS_CLASS_LIST = re.compile(r"classList\.(?:add|replace|remove)\(([^)]*)\)")
+_JS_CLASS_TOGGLE = re.compile(r"""classList\.toggle\(\s*((['"`]).*?\2)""")
+_JS_CLASS_NAME = re.compile(r"className\s*\+?=(?!=)\s*([^;\n]+)")
 _JS_MARKUP_CLASS = re.compile(r"""class=\\?["']([^"'\\]*)""")
 # JavaScript identifiers cannot hold a hyphen, so a hyphenated ".name" in a script is a selector.
 _JS_SELECTOR = re.compile(r"\.([A-Za-z_]\w*(?:-[\w]+)+)")
 _JS_CONTAINS = re.compile(r"""classList\.contains\(\s*['"]([\w-]+)['"]""")
-_HYPHENATED = re.compile(r"(?<![\w-])([A-Za-z_]\w*(?:-[\w]+)+)(?![\w-])")
+# A test finds an element by class: a ".name" selector (".sp-x", "form.sp-x"), a class="..."
+# attribute it matches, or a bare '"sp-x" in html' / 'not in' check. Ids and other attributes that
+# share a class's name do not count.
+_TEST_SELECTOR = re.compile(r"\.([A-Za-z_]\w*(?:-\w+)+)(?![\w-])")
+_TEST_CLASS_ATTR = re.compile(r"""class=\\?["']([^"'\\{]*)""")
+_TEST_NAME_IN = re.compile(r"""["']([A-Za-z_]\w*(?:-\w+)+)["']\s+(?:not\s+)?in\b""")
 
 
 def _bundled_files(entry: Path, seen: set[Path] | None = None) -> set[Path]:
@@ -119,7 +132,10 @@ def _hooks() -> frozenset[str]:
     this_file = Path(__file__).resolve()
     for path, text in _sources(TESTS, "*.py"):
         if path.resolve() != this_file:
-            found.update(_HYPHENATED.findall(text))
+            found.update(_TEST_SELECTOR.findall(text))
+            found.update(_TEST_NAME_IN.findall(text))
+            for value in _TEST_CLASS_ATTR.findall(text):
+                found.update(value.split())
     return frozenset(found)
 
 
@@ -132,12 +148,24 @@ def _is_defined(token: str) -> bool:
     known = _known()
     if _MARK not in token:
         return token in known
-    start = token.split(_MARK, 1)[0]
-    # "{{ x }}-on" (nothing literal before the code), or "name{% if %}…": nothing to check or a
-    # whole class followed by template code.
-    if not start or start in known:
+    start, _, rest = token.partition(_MARK)
+    if not start:
+        return _is_defined_tail(rest, known)
+    # "name{% if %}…": a whole class followed by template code.
+    if start in known:
         return True
-    return any(name.startswith(start) for name in known)
+    # "sp-cal-kind-{{ kind }}" or "e{{ status_code }}": some known name goes on from the start;
+    # a start without a separator must go on with one or with a digit ("e404", not "error").
+    stem = start if start.endswith(("-", "_")) else None
+    return any(
+        name.startswith(start) and (stem or name[len(start) : len(start) + 1] in _CONTINUATIONS) for name in known
+    )
+
+
+def _is_defined_tail(rest: str, known: frozenset[str]) -> bool:
+    """A token that starts with template code: ``{% if x %}active{% endif %}`` or ``{{ x }}-on``."""
+    piece = next((part for part in rest.split(_MARK) if part), "")
+    return not piece or piece in known or any(piece in name for name in known)
 
 
 def _tokens(value: str) -> list[str]:
@@ -197,7 +225,7 @@ def _template_binding_values(text: str) -> Iterator[str]:
 
 
 def _js_class_values(text: str) -> Iterator[str]:
-    for pattern in (_JS_CLASS_LIST, _JS_CLASS_NAME):
+    for pattern in (_JS_CLASS_LIST, _JS_CLASS_TOGGLE, _JS_CLASS_NAME):
         for match in pattern.finditer(text):
             for _, literal in _STRING.findall(match.group(1)):
                 yield _JS_PLACEHOLDER.sub(_MARK, literal)
@@ -240,15 +268,19 @@ def test_scripts_set_only_defined_classes() -> None:
     assert not found, _report(found)
 
 
-def test_bootstrap_class_names_do_not_count_as_styled() -> None:
+def test_bootstrap_class_names_do_not_count_as_defined() -> None:
     # Bootstrap's form and dropdown names rendered without Specivo's look; they must be flagged.
     for name in ("form-control", "form-control-sm", "dropdown-menu-end", "d-flex", "mb-2"):
-        assert name not in _styled(), name
+        assert not _is_defined(name), name
 
 
 def test_a_built_name_is_checked_by_its_literal_start() -> None:
     assert _is_defined(f"sp-btn-{_MARK}")
+    assert _is_defined(f"e{_MARK}")  # e404, e403 and e500 are styled
     assert not _is_defined(f"sp-no-such-prefix-{_MARK}")
+    assert not _is_defined(f"sp-b{_MARK}")  # "sp-btn" goes on with a letter, not a separator
+    assert _is_defined(f"{_MARK}sp-btn{_MARK}")
+    assert not _is_defined(f"{_MARK}sp-no-such-class{_MARK}")
 
 
 def test_alpine_bindings_yield_keys_and_branches_not_compared_values() -> None:
@@ -262,6 +294,11 @@ def test_alpine_bindings_yield_keys_and_branches_not_compared_values() -> None:
 def test_jinja_expressions_yield_their_branches_not_compared_values() -> None:
     assert list(_jinja_literals(" ' sp-a' if kind == 'form-input' else '' ")) == [" sp-a", ""]
     assert list(_jinja_literals(" 'sp-cal-kind-' ~ kind ")) == [f"sp-cal-kind-{_MARK}"]
+
+
+def test_script_class_strings_skip_switches_and_comparisons() -> None:
+    script = "el.classList.toggle('sp-on', state === 'open'); if (el.className === 'x') {}"
+    assert list(_js_class_values(script)) == ["sp-on"]
 
 
 def test_every_allowed_class_is_still_used_and_still_unstyled() -> None:
