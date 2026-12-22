@@ -19,14 +19,18 @@ from specivo.core.exceptions import AppError
 from specivo.services import acting_principal
 
 CODE = "api_key_not_allowed"
-MESSAGE = "This change needs a signed-in browser session; API keys and login tokens cannot make it"
+MESSAGE = "This change needs a browser session: sign in again in the browser. API keys and login tokens cannot make it"
 
 
-def require_browser_session(user_id: int, message: str = MESSAGE) -> None:
+def require_browser_session(user_id: int, message: str = MESSAGE, *, in_request: bool = True) -> None:
     """403 ``api_key_not_allowed`` with *message* unless *user_id* acts in a browser session.
 
-    Anything but a browser session is refused (``acting_principal.through_key_or_token``).
-    Code with no request (no principal, nobody signed in) is not judged here.
+    In a request (route dependencies, the default) it fails closed: only
+    ``acting_principal.in_browser`` passes. Services that code with no request
+    also calls (a command, a task) pass ``in_request=False``: then only an API
+    key or a login token is refused (``acting_principal.through_key_or_token``),
+    and code with no principal and nobody signed in is not judged here.
     """
-    if acting_principal.through_key_or_token(user_id):
+    refused = not acting_principal.in_browser(user_id) if in_request else acting_principal.through_key_or_token(user_id)
+    if refused:
         raise AppError(code=CODE, message=message, status_code=403)

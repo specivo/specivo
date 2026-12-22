@@ -86,3 +86,15 @@ def browser_cookies(user: User) -> dict[str, str]:
     session_id = uuid.uuid4()
     token = _make_access_token(user, get_settings(), session_id=session_id)
     return {"access_token": token, BINDING_COOKIE: binding_for(session_id)}
+
+
+def browser_auth_headers(user: User) -> dict[str, str]:
+    """Headers of a browser request of *user* (:func:`browser_cookies` and a CSRF token), for any method.
+
+    The CSRF token is signed the way ``CSRFMiddleware`` signs the one a page gets.
+    """
+    from specivo.core.middleware import CSRFMiddleware
+
+    csrf = CSRFMiddleware(app=None)._generate_token()  # type: ignore[arg-type]
+    jar = {**browser_cookies(user), "csrf_token": csrf}
+    return {"Cookie": "; ".join(f"{k}={v}" for k, v in jar.items()), "x-csrf-token": csrf}

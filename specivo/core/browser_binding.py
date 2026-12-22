@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 BINDING_COOKIE = "browser_binding"
 _LABEL = b"browser-binding-v1"
+_LENGTH = 64  # hex SHA-256
 
 
 def _key() -> bytes:
@@ -46,8 +47,8 @@ def binding_for(session_id: uuid.UUID) -> str:
 
 def is_bound(value: str | None, session_id: uuid.UUID | None) -> bool:
     """Whether *value* is the binding of the session *session_id* (constant-time; False without either)."""
-    if not value or session_id is None:
-        return False
+    if not value or session_id is None or len(value) != _LENGTH or not value.isascii():
+        return False  # compare_digest refuses non-ASCII text: a crafted cookie must not fail the request
     return hmac.compare_digest(value, binding_for(session_id))
 
 

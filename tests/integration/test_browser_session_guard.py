@@ -78,6 +78,8 @@ class TestBinding:
         assert not is_bound(binding_for(first), second)
         assert not is_bound(None, first) and not is_bound("", first)
         assert not is_bound(binding_for(first), None)
+        # A crafted cookie (wrong length, non-ASCII) is refused, never an error.
+        assert not is_bound("\u00e9" * 64, first) and not is_bound(binding_for(first)[:-1], first)
         # A session id alone does not give the binding: it is keyed with the server secret.
         assert binding_for(first) not in (first.hex, str(first))
 
@@ -100,8 +102,15 @@ class TestGuard:
             require_browser_session(admin.id)
         assert refused.value.code == "api_key_not_allowed"
 
-    def test_code_outside_a_request_is_not_judged(self) -> None:
-        require_browser_session(7)
+    def test_in_a_request_nobody_signed_in_is_refused(self) -> None:
+        """Route dependencies fail closed: only a browser session passes."""
+        with pytest.raises(AppError):
+            require_browser_session(7)
+
+    def test_a_service_called_outside_a_request_is_not_judged(self) -> None:
+        require_browser_session(7, in_request=False)
+        with acting_principal.signed_in(7, by_token=True), pytest.raises(AppError):
+            require_browser_session(7, in_request=False)
 
 
 # ---------------------------------------------------------------------------

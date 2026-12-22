@@ -385,10 +385,13 @@ def admin_page(admin_context) -> Generator[Page]:
 
 @pytest.fixture
 def api_client(e2e_server, _admin_auth) -> Generator[httpx.Client]:
-    """httpx Client authenticated as admin, for seeding test data via REST API."""
-    token, _ = _admin_auth
-    client = httpx.Client(base_url=e2e_server, timeout=10)
-    client.headers["Authorization"] = f"Bearer {token}"
+    """httpx Client signed in as the admin's browser session, for seeding test data via REST API.
+
+    A browser session, not the login token: seeding goes through session-only
+    admin routes too (accounts with a password, keys for other users, SSO).
+    """
+    _, cookies = _admin_auth
+    client = browser_session_client(e2e_server, cookies)
     yield client
     client.close()
 
@@ -408,15 +411,6 @@ def browser_session_client(base_url: str, cookies: list[dict]) -> httpx.Client:
     client.headers["Cookie"] = f"{jar}; csrf_token={csrf}"
     client.headers["x-csrf-token"] = csrf
     return client
-
-
-@pytest.fixture
-def admin_session_api(e2e_server, _admin_auth) -> Generator[httpx.Client]:
-    """httpx Client signed in as the admin's browser session, for seeding through session-only admin routes."""
-    _, cookies = _admin_auth
-    client = browser_session_client(e2e_server, cookies)
-    yield client
-    client.close()
 
 
 # ---------------------------------------------------------------------------

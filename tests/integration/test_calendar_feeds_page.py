@@ -23,9 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.config import get_settings
 from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.user import User
-from specivo.services.auth_service import _make_access_token
 from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY, MAX_ACTIVE_FEEDS
 from specivo.services.settings_service import SettingsService
+from specivo.testing.browser_client import browser_cookies
 from specivo.web.deps import get_templates
 from tests.integration.calendar_world import CalendarWorld, build_calendar_world, frozen_now  # noqa: F401
 from tests.integration.feed_helpers import make_feed
@@ -42,7 +42,7 @@ async def cw(db_session: AsyncSession, frozen_now) -> CalendarWorld:  # noqa: F8
 
 
 def cookies(user: User, csrf: str = "") -> dict[str, str]:
-    jar = {"access_token": _make_access_token(user, get_settings())}
+    jar = browser_cookies(user)  # creating and rotating a feed needs a browser session
     if csrf:
         jar["csrf_token"] = csrf
     return jar

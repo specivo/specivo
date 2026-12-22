@@ -30,6 +30,7 @@ from playwright.sync_api import Browser, BrowserContext, Page, expect
 from specivo.testing.e2e_base import (
     E2E_PASSWORD,
     _login_and_get_token,
+    browser_session_client,
     create_issue,
     create_project,
 )
@@ -107,7 +108,7 @@ def _make_user(admin: httpx.Client, server: str, prefix: str, **fields: str) -> 
     )
     assert resp.status_code == 201, resp.text
     token, cookies = _login_and_get_token(server, login, E2E_PASSWORD)
-    api = httpx.Client(base_url=server, timeout=15, headers={"Authorization": f"Bearer {token}"})
+    api = browser_session_client(server, cookies)  # creating a feed needs a browser session
     return Person(login, token, cookies, api, resp.json()["id"])
 
 

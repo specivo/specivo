@@ -111,7 +111,9 @@ async def admin_revoke_feeds(session: AsyncSession, target: User, actor: User, r
     """
     if not is_global_admin(actor):
         raise PermissionDeniedError("Admin access required")
-    require_browser_session(actor.id, _("Revoking another person's calendar feeds needs a signed-in browser session."))
+    require_browser_session(
+        actor.id, _("Revoking another person's calendar feeds needs a signed-in browser session."), in_request=False
+    )
     count = await revoke_all_feeds(session, target.id)
     await SecurityAuditService().log_event(
         session,

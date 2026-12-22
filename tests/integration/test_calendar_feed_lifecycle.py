@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.services.calendar_feed_delivery import drop_cache
 from specivo.services.ics_service import feed_host
+from specivo.testing.browser_client import browser_auth_headers
 from tests.ics_helpers import by_uid
 from tests.integration import scenario_surfaces as surf
 from tests.integration.feed_helpers import fetch, make_feed
@@ -89,7 +90,8 @@ async def test_each_reader_has_their_own_feed_with_the_same_dates_and_not_the_pr
 
 
 def auth(user) -> dict[str, str]:
-    return surf.bearer(user)
+    """*user* in a browser session: creating and rotating a feed needs one."""
+    return browser_auth_headers(user)
 
 
 async def test_create_read_rotate_and_revoke_over_rest(client: AsyncClient, sc: Scenario) -> None:

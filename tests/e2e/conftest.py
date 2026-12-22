@@ -23,7 +23,6 @@ from specivo.testing.e2e_base import (  # noqa: F401
     _user_auth,
     admin_context,
     admin_page,
-    admin_session_api,
     api_client,
     auth_context,
     auth_page,

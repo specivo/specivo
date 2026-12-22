@@ -16,8 +16,8 @@ A feed URL is a long-lived read credential, so it is handled like an API key:
 - at most 20 active feeds per person;
 - creating, rotating and revoking are audited (``calendar_feed_*``).
 
-The routes that create or rotate a feed accept only a signed-in session
-(``api_key_not_allowed`` for an API key, see the REST module).
+Creating or rotating a feed needs a browser session (:meth:`CalendarFeedService.create`):
+an API key or a login token gets ``api_key_not_allowed``, through REST and the web form alike.
 
 The instance switch :data:`ENABLED_SETTING_KEY` (on when unset): off, every
 feed URL answers 404 and no feed can be created or rotated; existing feeds
@@ -133,7 +133,9 @@ async def set_feeds_enabled(session: AsyncSession, enabled: bool, actor: User, r
     if old == enabled:
         return enabled
     if enabled:
-        require_browser_session(actor.id, _("Turning calendar feeds on needs a signed-in browser session."))
+        require_browser_session(
+            actor.id, _("Turning calendar feeds on needs a signed-in browser session."), in_request=False
+        )
     await session.execute(
         update(Setting).where(Setting.key == ENABLED_SETTING_KEY).values(value="true" if enabled else "false")
     )
@@ -223,8 +225,12 @@ class CalendarFeedService:
 
         403 when feeds are off; 422 past 20 active feeds or for an unknown
         kind; for a project feed, the agenda's 404 when *owner* may not read
-        the project's issues.
+        the project's issues. 403 ``api_key_not_allowed`` through an API key
+        or a login token (``specivo.services.browser_session``).
         """
+        require_browser_session(
+            owner.id, _("Creating or rotating a calendar feed needs a signed-in browser session."), in_request=False
+        )
         if not await feeds_enabled(session):
             raise feeds_disabled_error()
         options = FeedOptions(kinds=parse_feed_kinds(data.kinds), issue_span=data.issue_span)
@@ -308,7 +314,11 @@ class CalendarFeedService:
 
         Unlike :meth:`create` it takes no owner lock and no session re-check: it changes an existing
         row, which a sweep locks too, and a swept feed keeps its ``revoked_at`` whatever its token.
+        A browser session only, like :meth:`create`.
         """
+        require_browser_session(
+            owner.id, _("Creating or rotating a calendar feed needs a signed-in browser session."), in_request=False
+        )
         if not await feeds_enabled(session):
             raise feeds_disabled_error()
         feed, key = await self.get(session, owner, feed_id)

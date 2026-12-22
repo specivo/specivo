@@ -70,7 +70,7 @@ def _root_of(issue_id: int) -> int:
 
 
 @pytest.fixture
-def agent_issue(api_client: httpx.Client, admin_session_api: httpx.Client, e2e_server: str) -> dict:
+def agent_issue(api_client: httpx.Client, e2e_server: str) -> dict:
     """An issue that a service account's session worked on, with one tool call."""
     project = create_project(api_client, prefix="IAE")
     key = project["key"]
@@ -88,8 +88,7 @@ def agent_issue(api_client: httpx.Client, admin_session_api: httpx.Client, e2e_s
     )
     resp = api_client.post(f"/api/v1/projects/{key}/members/", json={"user_id": agent_id, "role_ids": [role_id]})
     assert resp.status_code in (200, 201), resp.text
-    # Minting a key for another account is session-only: the admin's browser session, not its token.
-    resp = admin_session_api.post(f"/api/v1/admin/users/{agent_id}/api-keys/", json={"name": "otter key"})
+    resp = api_client.post(f"/api/v1/admin/users/{agent_id}/api-keys/", json={"name": "otter key"})
     assert resp.status_code == 201, resp.text
     raw_key = resp.json()["raw_key"]
 

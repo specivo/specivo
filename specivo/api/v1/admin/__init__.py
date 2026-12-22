@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import Depends, Request
+from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import AppError, PermissionDeniedError
+from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.services import acting_principal
@@ -37,19 +37,6 @@ async def require_admin_api(current_user: User = Depends(get_current_user), db: 
     """
     await require_global_admin(db, current_user)
     return current_user
-
-
-def refuse_api_key(request: Request) -> None:
-    """Raise 403 ``api_key_not_allowed`` when this request authenticated with an API key.
-
-    ``get_current_user`` sets ``request.state.api_key_id`` for API-key auth only.
-    """
-    if getattr(request.state, "api_key_id", None) is not None:
-        raise AppError(
-            code="api_key_not_allowed",
-            message="This change needs a signed-in session; API keys cannot make it",
-            status_code=403,
-        )
 
 
 def require_admin_session_api(
