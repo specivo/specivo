@@ -148,7 +148,7 @@ class SessionService:
         )
         return set(rows.scalars())
 
-    async def lock_sessions(self, db: AsyncSession, session_ids: Iterable[uuid.UUID]) -> None:
+    async def lock_sessions(self, db: AsyncSession, session_ids: Iterable[uuid.UUID], *, shared: bool = False) -> None:
         """Take a transaction-scoped advisory lock on each session, in a fixed order.
 
         Refresh and revocation both lock the session before touching its rows,
@@ -157,10 +157,16 @@ class SessionService:
         committed), and a refresh that waits for a revocation finds its old row
         gone and is refused. Without this, a revocation's DELETE could miss a
         row inserted by a refresh that committed while it was blocked.
+
+        *shared* takes the shared form instead, for a reader that must not see
+        the session revoked before its own transaction commits (a long
+        upload's credential recheck, ``request_credentials``): a revocation
+        then waits for it, or it waits for the revocation.
         """
+        lock = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
         for sid in sorted({str(s) for s in session_ids}):
             await db.execute(
-                text("SELECT pg_advisory_xact_lock(:ns, hashtext(:sid))"),
+                text(f"SELECT {lock}(:ns, hashtext(:sid))"),
                 {"ns": SESSION_LOCK_NAMESPACE, "sid": sid},
             )
 

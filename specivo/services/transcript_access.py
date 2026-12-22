@@ -28,8 +28,7 @@ Every refusal uses the module's usual answers, which name neither the meeting
 nor anything in it. A permission refusal is audited with the HTTP request
 when there is one, as on the other meetings routes.
 
-Without an HTTP request (MCP) the key's IP allowlist is not checked again:
-there is no address to check it against. The import dialog's preview also reads the meeting's
+The import dialog's preview also reads the meeting's
 passage count, links, redactions and kept speaker names after the parse
 without a second check: the reader held ``manage_meetings`` a moment before.
 """
@@ -57,7 +56,8 @@ _meetings = MeetingService()
 
 async def _refresh_credentials(session: AsyncSession, actor: User, request: Request | None) -> None:
     """401 unless the caller may still act as it signed in (``request_credentials``); the key's limit read again."""
-    current = await session.get(User, actor.id, populate_existing=True)
+    # FOR SHARE until the transaction ends: not deactivated between this check and the commit.
+    current = await session.get(User, actor.id, populate_existing=True, with_for_update={"read": True})
     if current is None:
         raise UnauthorizedError(_("Your account is not active."))
     principal = acting_principal.principal_for(actor.id)

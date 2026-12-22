@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import Request
 from httpx import AsyncClient, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,16 +36,18 @@ from specivo.core.utils import utcnow
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.auth import ApiKey, RefreshToken
 from specivo.models.meeting import Meeting
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.sso import SsoProvider
 from specivo.models.user import User
 from specivo.schemas.sso import AuthSettingsUpdate
 from specivo.services import attachment_service, request_credentials
 from specivo.services.session_service import SessionService
 from specivo.services.sso.auth_settings import update_auth_settings
+from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.sso import link_identity
 from tests.factories.user import TEST_PASSWORD
 from tests.fixtures import meeting_media as samples
-from tests.integration.meeting_world import World, build_world, create_meeting
+from tests.integration.meeting_world import World, build_world, create_meeting, forget_audit_throttle
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -94,18 +97,24 @@ async def _meeting(client: AsyncClient, world: World) -> int:
     return int((await create_meeting(client, world, "author"))["number"])
 
 
-def _during_upload(monkeypatch: pytest.MonkeyPatch, change: Change) -> None:
-    """Run *change* once the body has arrived, before the recheck under the meeting's lock."""
+def _during_upload(monkeypatch: pytest.MonkeyPatch, change: Change) -> list[Request]:
+    """Run *change* once the body has arrived, before the recheck under the meeting's lock.
+
+    Returns a list that holds the upload's request while *change* runs.
+    """
     from specivo.api.v1 import meeting_media as route
 
     receive = route.receive
+    requests: list[Request] = []
 
-    async def receive_then_change(request: object, upload_dir_arg: Path, **kwargs: object) -> object:
-        received = await receive(request, upload_dir_arg, **kwargs)  # type: ignore[arg-type]
+    async def receive_then_change(request: Request, upload_dir_arg: Path, **kwargs: Any) -> object:
+        received = await receive(request, upload_dir_arg, **kwargs)
+        requests.append(request)
         await change()
         return received
 
     monkeypatch.setattr(route, "receive", receive_then_change)
+    return requests
 
 
 async def _upload(
@@ -373,7 +382,7 @@ async def test_a_session_account_deactivated_during_the_upload_is_401(
 
     _during_upload(monkeypatch, deactivate)
     resp = await _upload(client, world, number, credential=token)
-    assert resp.status_code == 401, resp.text
+    _refused(resp, "auth_account_deactivated")
     await _assert_nothing_stored(db_session, world, number, upload_dir)
     assert audited == [("invalid_jwt", None)]
 
@@ -398,3 +407,174 @@ async def test_a_token_without_a_session_is_checked_by_its_jti(
     resp = await _upload(client, world, number, credential=token)
     _refused(resp, "auth_token_revoked")
     assert len(_files(upload_dir)) == 1  # the first recording only
+
+
+async def test_a_session_marked_revoked_in_redis_only_is_401(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Redis marker alone refuses, as at the start, even while the refresh rows are still there."""
+    from specivo.core.security import mark_sessions_revoked
+
+    number = await _meeting(client, world)
+    token = await _login(client, world, "author")
+    found = access_token_session(token)
+    assert found is not None
+
+    async def mark() -> None:
+        await mark_sessions_revoked([found.session_id])
+
+    _during_upload(monkeypatch, mark)
+    resp = await _upload(client, world, number, credential=token)
+    _refused(resp, "auth_token_revoked")
+    await _assert_nothing_stored(db_session, world, number, upload_dir)
+
+
+async def test_an_access_token_that_expires_during_the_upload_still_stores(
+    client: AsyncClient, world: World, upload_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Valid at the start, its session live: running out meanwhile is not a revocation."""
+    from specivo.core import access_tokens
+
+    number = await _meeting(client, world)
+    token = await _login(client, world, "author")
+    later = utcnow() + timedelta(days=1)
+
+    async def run_out() -> None:
+        monkeypatch.setattr(access_tokens, "utcnow", lambda: later)
+
+    _during_upload(monkeypatch, run_out)
+    resp = await _upload(client, world, number, credential=token)
+    assert resp.status_code == 201, resp.text
+    assert len(_files(upload_dir)) == 1
+
+
+async def _browser(client: AsyncClient, world: World, who: str) -> tuple[str, str, str]:
+    """Sign in as a browser does: (access cookie, refresh cookie, CSRF token)."""
+    csrf = (await client.get("/api/v1/health/")).cookies["csrf_token"]
+    resp = await client.post("/api/v1/auth/login/", json={"login": world.user(who).login, "password": TEST_PASSWORD})
+    assert resp.status_code == 200, resp.text
+    client.cookies.clear()
+    return str(resp.json()["access_token"]), str(resp.json()["refresh_token"]), csrf
+
+
+async def _browser_upload(client: AsyncClient, world: World, number: int, jar: dict[str, str], csrf: str) -> Response:
+    files = {"file": ("call.mp3", samples.mp3(), "audio/mpeg")}
+    return await client.post(
+        f"{world.base}{number}/media/",
+        files=files,
+        cookies={**jar, "csrf_token": csrf},
+        headers={"X-CSRF-Token": csrf},
+    )
+
+
+async def test_a_browser_session_revoked_during_the_upload_is_401_and_audited(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cookie session of the page that uploads; the refusal's audit row is written despite the rollback."""
+    await forget_audit_throttle()
+    number = await _meeting(client, world)
+    access, refresh, csrf = await _browser(client, world, "author")
+    found = access_token_session(access)
+    assert found is not None
+
+    async def revoke() -> None:
+        await SessionService().revoke(db_session, [found.session_id], reason="logout")
+        await db_session.commit()
+
+    _during_upload(monkeypatch, revoke)
+    resp = await _browser_upload(client, world, number, {"access_token": access, "refresh_token": refresh}, csrf)
+    _refused(resp, "auth_token_revoked")
+    await _assert_nothing_stored(db_session, world, number, upload_dir)
+    rows = await db_session.scalars(
+        only_own_audit_rows(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "auth_failure"))
+    )
+    assert [row.details["reason"] for row in rows] == ["invalid_jwt"]
+
+
+async def test_after_a_silent_refresh_the_recheck_reads_the_new_token(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An expired access cookie is refreshed at the start: the new token is the one checked again.
+
+    Its ``jti`` alone is blocklisted meanwhile (the session stays live), so reading the expired
+    cookie instead would let the upload through.
+    """
+    from specivo.core.security import blocklist_access_token
+    from specivo.services.auth_service import _make_access_token
+
+    number = await _meeting(client, world)
+    _access, refresh, csrf = await _browser(client, world, "author")
+    found = access_token_session(_access)
+    assert found is not None
+    settings = get_settings()
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "access_token_expire_minutes", -1)
+        expired = _make_access_token(world.user("author"), settings, session_id=found.session_id)
+
+    async def sign_out_refreshed() -> None:
+        tokens = requests[0].state.refreshed_tokens
+        await blocklist_access_token(tokens["access_token"])
+
+    requests = _during_upload(monkeypatch, sign_out_refreshed)
+    resp = await _browser_upload(client, world, number, {"access_token": expired, "refresh_token": refresh}, csrf)
+    _refused(resp, "auth_token_revoked")
+    await _assert_nothing_stored(db_session, world, number, upload_dir)
+
+
+async def test_a_key_deleted_during_the_upload_is_401(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    audited: list[tuple[str, int | None]],
+) -> None:
+    number = await _meeting(client, world)
+    key = await _key_of(db_session, world, "author")
+
+    async def remove() -> None:
+        await db_session.delete(key)
+        await db_session.commit()
+
+    _during_upload(monkeypatch, remove)
+    resp = await _upload(client, world, number, credential=world.keys["author"])
+    _refused(resp, "api_key_invalid")
+    await _assert_nothing_stored(db_session, world, number, upload_dir)
+    assert audited == [("api_key_invalid", None)]
+
+
+async def test_an_mcp_recheck_checks_the_allowlist_against_the_bound_address(
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No HTTP request (an MCP tool): the address is the request context's, the refusal audited as MCP's."""
+    from specivo.core.exceptions import AppError
+    from specivo.services import acting_principal, transcript_access
+    from specivo.services.api_key_scope import end_scope_context, start_scope_context
+    from specivo.services.security_audit_service import bind_audit_context, reset_audit_context
+
+    number = await _meeting(client, world)
+    author = world.user("author")
+    key = await _key_of(db_session, world, "author")
+    key.ip_allowlist = ["203.0.113.0/24"]
+    await db_session.commit()
+    seen: list[dict[str, Any]] = []
+
+    async def record(_session: AsyncSession, reason: str, **kwargs: Any) -> None:
+        seen.append({"reason": reason, **kwargs})
+
+    monkeypatch.setattr(request_credentials, "audit_refused_credential", record)
+    principal = acting_principal.ActingPrincipal(actor_id=author.id, api_key_id=key.id)
+    audit = bind_audit_context([], ip_address="203.0.113.9")
+    scope = start_scope_context()
+    try:
+        with acting_principal.bound(principal):
+            project, _meeting_row = await transcript_access.authorize(db_session, world.project.key, number, author)
+            key.ip_allowlist = ["198.51.100.0/24"]
+            await db_session.flush()
+            with pytest.raises(AppError) as refused:
+                await transcript_access.recheck(db_session, project.id, number, author)
+    finally:
+        end_scope_context(scope)
+        reset_audit_context(audit)
+    assert (refused.value.status_code, refused.value.code) == (401, "api_key_ip_forbidden")
+    assert seen == [{"reason": "api_key_ip_forbidden", "source": "mcp", "api_key_id": key.id}]
