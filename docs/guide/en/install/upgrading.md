@@ -229,9 +229,7 @@ Feeds are now also revoked by an administrator's password reset, a forced passwo
 expiring legacy passwords, "sign out everywhere", deactivation and an identity provider's
 deprovisioning, and an administrator can revoke all feeds of one person (see
 [Calendar feeds](configuration.md#calendar-feeds)). Feeds of accounts deactivated before the upgrade
-are not revoked by it: they answer 404 while the account stays deactivated, but would work again
-after a reactivation. Before you reactivate such an account, select **Revoke all calendar feeds**
-on its admin page.
+answer 404 as before, and are revoked when such an account is reactivated. No action is needed.
 
 ## Upgrading to 0.20.0
 

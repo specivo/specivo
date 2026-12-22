@@ -379,9 +379,13 @@ async def admin_revoke_calendar_feeds(
     db: AsyncSession = DB_SESSION,
 ) -> RedirectResponse:
     """Revoke every calendar feed of the account (admin, signed-in session only); audited."""
+    from fastapi import HTTPException
+
     from specivo.services.calendar_feed_revocation import admin_revoke_feeds
 
     target = await _target_or_404(db, user_id)
+    if target.is_system_principal:  # as the API route: system accounts own no feeds
+        raise HTTPException(status_code=404, detail="User not found")
     await admin_revoke_feeds(db, target, user, request=request)
     await db.commit()
     return _user_page_redirect(user_id, "feeds_revoked")

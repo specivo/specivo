@@ -33,11 +33,10 @@ from specivo.services.api_key_scope import project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.auth_utils import hash_password
-from specivo.services.calendar_feed_revocation import admin_revoke_feeds, revoke_all_feeds
+from specivo.services.calendar_feed_revocation import admin_revoke_feeds
 from specivo.services.email_change_service import EmailChangeService
 from specivo.services.hermes_receiver_service import HermesReceiverService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
-from specivo.services.session_service import SessionService
 from specivo.services.sso.identity_service import IdentityService
 from specivo.services.user_service import UserService
 
@@ -234,9 +233,9 @@ async def reset_password(
     user.must_change_password = forced_change
     # A reset is compromise recovery: every session of the account ends now,
     # access tokens included, and so do its calendar feed URLs.
-    # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
-    feeds = await revoke_all_feeds(db, user.id)
-    await SessionService().revoke_user_sessions(db, user.id, reason="admin_password_reset", actor_id=admin.id)
+    _sessions, feeds = await _user_svc.revoke_for_password_reset(
+        db, user.id, reason="admin_password_reset", actor_id=admin.id
+    )
     await db.flush()
 
     await _audit_member_change(db, request, admin, "password_reset", user, calendar_feeds_revoked=feeds)

@@ -308,7 +308,11 @@ class CalendarFeedService:
     async def rotate(
         self, session: AsyncSession, owner: User, feed_id: int, request: Request | None = None
     ) -> tuple[CalendarFeed, str | None, str]:
-        """A new URL for *owner*'s feed; the old one answers 404 from now on. 403 when feeds are off."""
+        """A new URL for *owner*'s feed; the old one answers 404 from now on. 403 when feeds are off.
+
+        Unlike :meth:`create` it takes no owner lock and no session re-check: it changes an existing
+        row, which a sweep locks too, and a swept feed keeps its ``revoked_at`` whatever its token.
+        """
         if not await feeds_enabled(session):
             raise feeds_disabled_error()
         feed, key = await self.get(session, owner, feed_id)

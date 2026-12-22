@@ -14,7 +14,7 @@ from specivo.models.user import User
 from specivo.services.cross_project_suggestions import SETTING, set_instance_opt_in
 from specivo.services.settings_service import SettingsService
 from specivo.web.deps import get_templates, redirect_to
-from specivo.web.pages.admin import require_admin
+from specivo.web.pages.admin import require_admin, require_admin_session
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
 _settings_svc = SettingsService()
@@ -200,7 +200,7 @@ async def cross_project_suggestions(
 @router.post("/admin/settings/calendar-feeds/", response_model=None)
 async def admin_settings_calendar_feeds(
     request: Request,
-    user: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_admin_session)],
     db: AsyncSession = DB_SESSION,
     enabled: Literal["true", "false"] = Form(...),
 ) -> Response:

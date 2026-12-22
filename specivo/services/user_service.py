@@ -149,13 +149,16 @@ def record_user_deprovisioned(
     )
 
 
-def record_user_reactivated(*, user_id: int, actor_id: int | None, inactive_api_keys: int) -> None:
+def record_user_reactivated(
+    *, user_id: int, actor_id: int | None, inactive_api_keys: int, calendar_feeds_revoked: int = 0
+) -> None:
     """Record one reactivation; the API keys are left as they are."""
     logger.info(
-        "user.reactivated user_id=%s actor=%s inactive_api_keys=%s",
+        "user.reactivated user_id=%s actor=%s inactive_api_keys=%s calendar_feeds_revoked=%s",
         user_id,
         actor_id,
         inactive_api_keys,
+        calendar_feeds_revoked,
     )
 
 
@@ -209,6 +212,22 @@ class UserService:
         )
         return DeactivationResult(sessions_revoked=sessions, api_keys_deactivated=keys, calendar_feeds_revoked=feeds)
 
+    async def revoke_for_password_reset(
+        self, db: AsyncSession, user_id: int, *, reason: str, actor_id: int | None = None
+    ) -> tuple[int, int]:
+        """End every session and calendar feed of *user_id* after someone else set its password.
+
+        Compromise recovery (an administrator's reset, an operator's, expired legacy passwords):
+        the feeds are swept first, under the account's row lock (``calendar_feed_revocation``), and
+        their count goes into the ``SESSIONS_REVOKED`` entry as ``calendar_feeds_revoked``.
+        Returns ``(refresh rows deleted, feeds revoked)``.
+        """
+        feeds = await revoke_all_feeds(db, user_id)
+        sessions = await SessionService().revoke_user_sessions(
+            db, user_id, reason=reason, actor_id=actor_id, audit_details={"calendar_feeds_revoked": feeds}
+        )
+        return sessions, feeds
+
     async def reactivate(self, db: AsyncSession, user: User, *, actor_id: int | None) -> int:
         """Set a deactivated ``user`` active again; returns how many of its API keys stay inactive.
 
@@ -217,7 +236,11 @@ class UserService:
         """
         refuse_system_user(user)
         changed = user.status == "deactivated"
+        feeds = 0
         if changed:
+            # Feeds do not come back with the account: any left from a deactivation that did not sweep
+            # them (one from before feeds were swept, or a path that set the status directly) end now.
+            feeds = await revoke_all_feeds(db, user.id)
             user.status = "active"
             user.deactivation_reason = None
             user.locked_until = None
@@ -230,5 +253,7 @@ class UserService:
             or 0
         )
         if changed:
-            record_user_reactivated(user_id=user.id, actor_id=actor_id, inactive_api_keys=inactive)
+            record_user_reactivated(
+                user_id=user.id, actor_id=actor_id, inactive_api_keys=inactive, calendar_feeds_revoked=feeds
+            )
         return inactive

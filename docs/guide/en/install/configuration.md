@@ -1248,7 +1248,8 @@ expiring legacy passwords, the person's forced password change, "sign out everyw
 (`POST /api/v1/auth/logout-all/`), deactivating the account, and an identity provider removing the
 person (SCIM, or back-channel logout set to deprovision). Each of these records the number of
 revoked feeds as `calendar_feeds_revoked` in its own audit entry. Reactivating an account does not
-bring its feeds back.
+bring its feeds back: any it still had are revoked then. A person's own password change, and a
+reset through the email link, keep their feeds.
 
 ### Feed addresses in proxy logs
 

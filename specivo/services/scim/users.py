@@ -294,7 +294,11 @@ class ScimUserService:
         # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
         feeds = await revoke_all_feeds(db, user.id)
         sessions = await SessionService().revoke_user_sessions(
-            db, user.id, reason=SCIM_ADOPTED_UNVERIFIED_REASON, actor_id=None
+            db,
+            user.id,
+            reason=SCIM_ADOPTED_UNVERIFIED_REASON,
+            actor_id=None,
+            audit_details={"calendar_feeds_revoked": feeds},
         )
         keys = await ApiKeyService().deactivate_all(db, user.id)
         resets = await db.execute(

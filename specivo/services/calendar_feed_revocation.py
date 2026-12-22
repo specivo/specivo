@@ -19,7 +19,11 @@ Every path calls it *before* it revokes the sessions or changes the account, in 
 transaction. So a creation either commits before the sweep reads the feeds (and is swept), or waits
 for the whole revocation to commit and then finds its session revoked or the account unable to use
 credentials, and is refused. Both sides take the owner's row first and a session's advisory lock
-second, so they cannot deadlock.
+second, so they cannot deadlock with each other. The row lock is ``FOR NO KEY UPDATE``: it excludes
+another sweep or creation (and a plain ``UPDATE`` of the row), but not the ``KEY SHARE`` lock an insert
+referencing the user takes. A token refresh holds its session's advisory lock while it inserts a
+``refresh_tokens`` row; with ``FOR UPDATE`` the sweep would wait for that insert while holding the
+row, and the refresh's later advisory wait would close a cycle.
 """
 
 from __future__ import annotations
@@ -81,8 +85,8 @@ async def revoke_all_feeds(session: AsyncSession, user_id: int) -> int:
 
 
 async def lock_owner(session: AsyncSession, user_id: int) -> None:
-    """Lock *user_id*'s row until the transaction ends: feeds are created and swept under it."""
-    await session.execute(select(User.id).where(User.id == user_id).with_for_update())
+    """Lock *user_id*'s row (``FOR NO KEY UPDATE``) until the transaction ends: feeds are created and swept under it."""
+    await session.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
 
 
 async def count_active_feeds(session: AsyncSession, user_id: int) -> int:

@@ -329,6 +329,21 @@ class TestRevokedWithTheAccount:
         assert (await admin_client.post(f"/api/v1/admin/users/{target.id}/reactivate/")).status_code == 200
         assert await _answers(client, tokens) == [404, 404]
 
+    async def test_a_reactivation_sweeps_feeds_left_from_before(
+        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        target = await _person(db_session, "cfa_reactivate")
+        tokens = await _feeds(db_session, target)
+        # Deactivated the way accounts were before feeds were swept: the feeds are still active rows.
+        target.status = "deactivated"
+        await db_session.commit()
+
+        resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/reactivate/")
+
+        assert resp.status_code == 200, resp.text
+        assert await _active(db_session, target) == 0
+        assert await _answers(client, tokens) == [404, 404]
+
     async def test_the_cli_password_reset_revokes_the_feeds(self, db_session: AsyncSession) -> None:
         from specivo.cli.admin import _reset_password
 
@@ -522,11 +537,14 @@ class TestCreationAfterASweep:
         user = await _person(db_session, "cfa_race_lock")
         await _feeds(db_session, user, 1)
         locked: list[str] = []
+        kinds: list[bool] = []
 
         def _record(state: Any) -> None:
             statement = state.statement
-            if getattr(statement, "_for_update_arg", None) is not None:
+            lock = getattr(statement, "_for_update_arg", None)
+            if lock is not None:
                 locked.append(statement.get_final_froms()[0].name)
+                kinds.append(bool(lock.key_share))
 
         event.listen(db_session.sync_session, "do_orm_execute", _record)
         try:
@@ -534,3 +552,5 @@ class TestCreationAfterASweep:
         finally:
             event.remove(db_session.sync_session, "do_orm_execute", _record)
         assert locked[:2] == ["users", "calendar_feeds"]
+        # FOR NO KEY UPDATE on the user: a token refresh's insert (KEY SHARE) is not blocked, so no cycle.
+        assert kinds[0] is True
