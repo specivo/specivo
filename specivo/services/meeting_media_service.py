@@ -11,7 +11,8 @@ person) may not open is 404, as everywhere in the module
   the whole access check runs again under the meeting's row lock
   (``transcript_access.recheck``), the caller's credentials included: a
   session revoked meanwhile, or an API key revoked, expired, outside its IP
-  allowlist or refused by the SSO policy meanwhile, is 401 and nothing is
+  allowlist or refused by the SSO policy meanwhile, gets the request start's
+  answer (401, 403 for the allowlist and the SSO policy) and nothing is
   stored (``request_credentials``); free space and the project's quota are
   checked again with the file on disk (``meeting_media_limits.check_stored``),
   the file is renamed into place as the meeting's attachment, and a previous file is deleted (after the commit).

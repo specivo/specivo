@@ -30,10 +30,9 @@ transaction ends, so none can be revoked between the check and the commit.
 The instance's SSO setting is not locked: switched on in those milliseconds,
 it applies from the next request.
 
-Every refusal is 401 with the code and message the request start gives for
-the same cause (the start answers an IP allowlist or SSO policy refusal with
-403: the credential was never good for the request; here it stopped being
-good during it). It is audited as ``auth_failure`` exactly as at the start
+Every refusal has the status, code and message the request start gives for
+the same cause: 401, except 403 for the key's IP allowlist and the SSO policy
+for keys. It is audited as ``auth_failure`` exactly as at the start
 (``core.refused_credential``). Without an HTTP request the caller is an MCP
 tool: the key's IP allowlist is checked against the bound request context's
 address and a refusal audited with ``source="mcp"``, as ``specivo.mcp.auth``
@@ -110,7 +109,7 @@ async def recheck_session(session: AsyncSession, user: User, request: Request | 
 
 
 async def recheck_api_key(session: AsyncSession, user: User, api_key_id: int, request: Request | None) -> ApiKey:
-    """The API key the request came with, read again; 401 unless *user* may still use it from here.
+    """The API key the request came with, read again; refused (401, or 403 as at the start) unless still usable.
 
     Without an HTTP request (an MCP call) the client address is the bound
     request context's, as the MCP key check reads it at the start.
@@ -126,5 +125,6 @@ async def recheck_api_key(session: AsyncSession, user: User, api_key_id: int, re
         await check_key_usable(session, key, user, client_ip)
     except AppError as exc:
         await _audit(session, exc.code, request, refused_api_key_id(exc))
-        raise AppError(code=exc.code, message=exc.message, status_code=401) from None
+        # The start's answer, without the key id the refusal carries for the audit row only.
+        raise AppError(code=exc.code, message=exc.message, status_code=exc.status_code) from None
     return key

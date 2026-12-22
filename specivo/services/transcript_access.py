@@ -9,7 +9,8 @@ after the parse, with the meeting's row lock held (:func:`recheck`), from
 fresh rows, before anything is written:
 
 1. the caller may still act the way it signed in, with the checks and
-   answers of the request start (``request_credentials``, 401 otherwise): a
+   answers of the request start (``request_credentials``; 401, or 403 for
+   a key's IP allowlist and the SSO key policy): a
    session needs an ``active`` account and a session that was not revoked
    meanwhile (logout, an admin's revoke, a password change); an API key
    needs an account that is not ``deactivated``, a key still active and
@@ -55,7 +56,7 @@ _meetings = MeetingService()
 
 
 async def _refresh_credentials(session: AsyncSession, actor: User, request: Request | None) -> None:
-    """401 unless the caller may still act as it signed in (``request_credentials``); the key's limit read again."""
+    """Refused unless the caller may still act as it signed in (``request_credentials``); key limit read again."""
     # FOR SHARE until the transaction ends: not deactivated between this check and the commit.
     current = await session.get(User, actor.id, populate_existing=True, with_for_update={"read": True})
     if current is None:

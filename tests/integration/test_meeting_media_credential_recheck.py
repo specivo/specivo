@@ -6,9 +6,10 @@ lock, with the request start's own checks: a session revoked (or its refresh
 rows gone), and for an API key a key revoked or expired, the account
 deactivated, the key's IP allowlist no longer naming the client (the address
 as the auth dependency derives it, trusted proxy included), and the SSO
-policy that refuses the keys of SSO-only accounts. Each refusal is 401 with
-the start's code, audited as at the start, and leaves no ``.part`` or stored
-file, no media row, and the upload slot released.
+policy that refuses the keys of SSO-only accounts. Each refusal has the
+start's status and code (401; 403 for the allowlist and the SSO policy), is
+audited as at the start, and leaves no ``.part`` or stored file, no media
+row, and the upload slot released.
 
 "During the upload" is simulated by changing the state right after the body
 was received, before the service's recheck (the route's ``receive`` is
@@ -156,8 +157,8 @@ async def _assert_nothing_stored(db: AsyncSession, world: World, number: int, up
     assert leases == 0
 
 
-def _refused(resp: Response, code: str) -> None:
-    assert resp.status_code == 401, resp.text
+def _refused(resp: Response, code: str, status: int = 401) -> None:
+    assert resp.status_code == status, resp.text
     assert resp.json()["errors"][0]["code"] == code, resp.text
 
 
@@ -177,15 +178,15 @@ async def test_nothing_changed_stores_the_recording(
 
 
 @pytest.mark.parametrize(
-    ("change", "code"),
+    ("change", "code", "status"),
     [
-        ({"is_active": False}, "api_key_inactive"),
-        ({"expires_at": "past"}, "api_key_expired"),
-        ({"ip_allowlist": ["10.0.0.0/8"]}, "api_key_ip_forbidden"),
+        ({"is_active": False}, "api_key_inactive", 401),
+        ({"expires_at": "past"}, "api_key_expired", 401),
+        ({"ip_allowlist": ["10.0.0.0/8"]}, "api_key_ip_forbidden", 403),
     ],
     ids=["revoked", "expired", "allowlist"],
 )
-async def test_a_key_changed_during_the_upload_is_401_and_stores_nothing(
+async def test_a_key_changed_during_the_upload_is_refused_and_stores_nothing(
     client: AsyncClient,
     world: World,
     upload_dir: Path,
@@ -194,6 +195,7 @@ async def test_a_key_changed_during_the_upload_is_401_and_stores_nothing(
     audited: list[tuple[str, int | None]],
     change: dict[str, Any],
     code: str,
+    status: int,
 ) -> None:
     number = await _meeting(client, world)
     key = await _key_of(db_session, world, "author")
@@ -205,7 +207,7 @@ async def test_a_key_changed_during_the_upload_is_401_and_stores_nothing(
 
     _during_upload(monkeypatch, apply)
     resp = await _upload(client, world, number, credential=world.keys["author"])
-    _refused(resp, code)
+    _refused(resp, code, status)
     await _assert_nothing_stored(db_session, world, number, upload_dir)
     assert audited == [(code, key.id)]
 
@@ -233,7 +235,7 @@ async def test_an_account_deactivated_during_the_upload_is_401(
     assert audited == [("api_key_invalid", key.id)]
 
 
-async def test_the_sso_key_policy_switched_on_during_the_upload_is_401(
+async def test_the_sso_key_policy_switched_on_during_the_upload_is_403(
     client: AsyncClient,
     world: World,
     upload_dir: Path,
@@ -256,7 +258,7 @@ async def test_the_sso_key_policy_switched_on_during_the_upload_is_401(
 
     _during_upload(monkeypatch, disallow)
     resp = await _upload(client, world, number, credential=world.keys["author"])
-    _refused(resp, "api_keys_not_allowed_for_sso_users")
+    _refused(resp, "api_keys_not_allowed_for_sso_users", 403)
     await _assert_nothing_stored(db_session, world, number, upload_dir)
     assert audited == [("api_keys_not_allowed_for_sso_users", key.id)]
 
@@ -280,7 +282,7 @@ async def test_behind_a_proxy_the_allowlist_is_checked_against_the_forwarded_cli
     assert resp.status_code == 201, resp.text
 
 
-async def test_behind_a_proxy_an_allowlist_narrowed_during_the_upload_is_401(
+async def test_behind_a_proxy_an_allowlist_narrowed_during_the_upload_is_403(
     client: AsyncClient,
     world: World,
     upload_dir: Path,
@@ -300,7 +302,7 @@ async def test_behind_a_proxy_an_allowlist_narrowed_during_the_upload_is_401(
     _during_upload(monkeypatch, narrow)
     forwarded = {"X-Forwarded-For": "203.0.113.7"}
     resp = await _upload(client, world, number, credential=world.keys["author"], headers=forwarded)
-    _refused(resp, "api_key_ip_forbidden")
+    _refused(resp, "api_key_ip_forbidden", 403)
     await _assert_nothing_stored(db_session, world, number, upload_dir)
 
 
@@ -576,5 +578,5 @@ async def test_an_mcp_recheck_checks_the_allowlist_against_the_bound_address(
     finally:
         end_scope_context(scope)
         reset_audit_context(audit)
-    assert (refused.value.status_code, refused.value.code) == (401, "api_key_ip_forbidden")
+    assert (refused.value.status_code, refused.value.code) == (403, "api_key_ip_forbidden")
     assert seen == [{"reason": "api_key_ip_forbidden", "source": "mcp", "api_key_id": key.id}]
