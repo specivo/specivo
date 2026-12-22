@@ -16,9 +16,11 @@
    over the limit is refused before anything is sent, and the server's refusal is shown in place
    without a reload. Delete asks first (the transcript stays). Both reload the page when done.
 
-   Speaker screen: a sample's play button seeks the page's player to its time and plays. */
+   Speaker screen: a sample's play button seeks the page's player to its time and plays; a
+   recording that fails to load is loaded again a few times (media-retry.js). */
 import { apiErrorMessage } from '../lib/api-error';
 import { askConfirm } from './confirm-dialog';
+import { keepLoading } from './media-retry';
 
 const RESULT = '[data-sp-import-result]';
 
@@ -223,5 +225,10 @@ export function initTranscriptImport() {
     const dialog = document.querySelector('[data-sp-import-dialog]');
     if (dialog) initImportDialog(dialog);
     document.querySelectorAll('[data-sp-media]').forEach(createMediaControl);
-    if (document.querySelector('[data-sp-speaker-player]')) initSpeakerPlay();
+    const speakerPlayer = document.querySelector('[data-sp-speaker-player]');
+    if (speakerPlayer) {
+        const box = speakerPlayer.closest('.sp-transcript-player');
+        keepLoading(speakerPlayer, box && box.querySelector('[data-sp-player-retry]'));
+        initSpeakerPlay();
+    }
 }

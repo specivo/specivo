@@ -128,6 +128,59 @@ def test_clicking_a_time_seeks_the_recording(admin_page: Page, project: str, see
     tracker.assert_no_errors()
 
 
+def _refuse_streams(page: Page, times: int) -> list[str]:
+    """Answer the first *times* stream requests with the app's 429 ``media_streams_busy``; let the rest through."""
+    refused: list[str] = []
+
+    def handle(route) -> None:
+        if len(refused) < times:
+            refused.append(route.request.url)
+            route.fulfill(
+                status=429,
+                headers={"Retry-After": "5"},
+                content_type="application/json",
+                body='{"errors": [{"code": "media_streams_busy", "message": "Too many recordings are open."}]}',
+            )
+        else:
+            route.continue_()
+
+    page.route(re.compile(r"/media/stream/$"), handle)
+    return refused
+
+
+def test_a_refused_recording_is_loaded_again(admin_page: Page, project: str, seeded: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    refused = _refuse_streams(admin_page, 1)
+    page = MeetingPage(admin_page)
+    page.open(project, seeded["number"])
+    note = admin_page.get_by_test_id("player-retry")
+    expect(note).to_contain_text("Trying again")
+    expect(note).to_have_attribute("role", "status")
+    admin_page.wait_for_function(
+        "() => document.querySelector('[data-sp-transcript-player]').readyState >= 1", timeout=15_000
+    )
+    expect(note).to_be_empty()
+    assert len(refused) == 1
+    assert not tracker.page_errors
+
+
+def test_a_recording_refused_every_time_says_why_after_three_tries(
+    admin_page: Page, project: str, seeded: dict
+) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    refused = _refuse_streams(admin_page, 100)
+    page = MeetingPage(admin_page)
+    page.open(project, seeded["number"])
+    note = admin_page.get_by_test_id("player-retry")
+    expect(note).to_contain_text("Too many recordings are open in other tabs or apps", timeout=30_000)
+    # The first load and three tries, then no more: nothing is asked again after the note.
+    tried = len(refused)
+    assert tried >= 4, refused
+    admin_page.wait_for_timeout(6_000)
+    assert len(refused) == tried, refused
+    assert not tracker.page_errors
+
+
 def test_scrolling_loads_more_passages(admin_page: Page, project: str, seeded: dict) -> None:
     page = MeetingPage(admin_page)
     page.open(project, seeded["number"])

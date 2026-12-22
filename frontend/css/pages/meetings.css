@@ -189,6 +189,9 @@
 .sp-transcript-player audio, .sp-transcript-player video { display: block; width: 100%; }
 .sp-transcript-player video { max-height: 40vh; background: #000; }
 .sp-transcript-player-note { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+/* What the player does after a failed load (media-retry.js); empty, it takes no room. */
+.sp-player-retry { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-warning-text); }
+.sp-player-retry:empty { display: none; }
 
 /* The player bar under the media element (transcript-player.js). */
 .sp-player-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-sm); margin-top: var(--sp-space-xs); }

@@ -1335,15 +1335,23 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   counts from when it is accepted until its last byte is sent, it fails, or the client goes away;
   each range request of a player counts only while it is open, and a `HEAD` request does not
   count. One more gets `429` with the code `media_streams_busy` and a `Retry-After: 5` header,
-  and is not written to the audit log. API clients should wait that long and retry; a browser
-  player shows an error, and plays again once the page is reloaded after another recording has
-  finished. Requests
+  and is not written to the audit log. API clients should wait that long and retry. The players
+  on the meeting page and the speakers page try again by themselves: after 5 seconds, up to three
+  times, with a short note under the player; after the last try the note says that too many
+  recordings are open in other tabs or apps. Requests
   through an API key count against the person the key acts for: a person's own key, or an
-  agent working for that person, shares the person's allowance; an agent that works for nobody
-  has its own. The count lives in Valkey; if Valkey cannot be reached, playback is allowed and a
-  warning is logged. The bundled nginx closes a connection whose reader has paused for 60
-  seconds, which frees its place; behind a proxy of your own, set a send (write) timeout on
-  these routes too, or a paused player keeps its place while its connection stays open.
+  agent working for that person, shares the person's allowance, so a person's browser tabs,
+  API keys and agents together hold at most this many; an agent that works for nobody has its
+  own. The count lives in Valkey; if Valkey cannot be reached, playback is allowed and a
+  warning is logged.
+  A response cannot keep its place by reading slowly: once its first 60 seconds have passed,
+  Specivo ends a playback or download response that sent less than 8 KiB per second over the
+  last 60 seconds, and any such response after 6 hours, however fast. It closes the connection,
+  frees the place and logs one line at `INFO` (`Ended a file response`, with the reason); the
+  server adds its own line, `ASGI callable returned without completing response.`. Nothing is
+  written to the audit log. A player that was paused for a while, or a download manager, asks again with a
+  range request and goes on from where it stopped; a short range request is never affected.
+  The bundled nginx also closes a connection whose reader has paused for 60 seconds.
 - **Limits beyond one file**, each turned off with `0`, and each refused before the recording
   is stored, leaving nothing on disk:
   - `MEETING_MEDIA_PROJECT_QUOTA_GB` (default 20) bounds the recordings of all meetings of a
