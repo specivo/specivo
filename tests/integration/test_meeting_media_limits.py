@@ -185,6 +185,22 @@ async def test_a_replacement_counts_the_old_recording_as_freed(
     assert _files(upload_dir) == kept
 
 
+async def test_a_declared_body_over_the_file_limit_is_media_too_large_first(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    one_gb: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(get_settings(), "meeting_media_max_size_mb", 1)
+    monkeypatch.setattr(get_settings(), "meeting_media_min_free_gb", 2)
+    asked = _disk(monkeypatch, 0)  # no room for anything, and no quota room for 2 MiB either
+    number = await _meeting(client, world)
+    _refused(await _upload(client, world, number, samples.mp3(2 * 1024 * 1024)), 413, "media_too_large")
+    assert asked == []
+    assert _files(upload_dir) == []
+
+
 async def test_zero_turns_the_quota_off(
     client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, limits: dict[str, int]
 ) -> None:
@@ -293,6 +309,20 @@ async def test_valkey_down_allows_the_upload(
     number = await _meeting(client, world)
     resp = await _upload(client, world, number, samples.mp3())
     assert resp.status_code == 201, resp.text
+
+
+async def test_a_full_valkey_pool_is_503(
+    client: AsyncClient, world: World, upload_dir: Path, cap_of_two: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from redis.exceptions import MaxConnectionsError
+
+    async def busy() -> None:
+        raise MaxConnectionsError("No Redis connection free in time")
+
+    monkeypatch.setattr(meeting_media_limits, "get_redis", busy)
+    number = await _meeting(client, world)
+    _refused(await _upload(client, world, number, samples.mp3()), 503, "service_busy")
+    assert _files(upload_dir) == []
 
 
 async def test_zero_turns_the_cap_off(

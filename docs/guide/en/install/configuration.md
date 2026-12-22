@@ -1295,9 +1295,11 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
     logged.
   - `MEETING_MEDIA_MIN_FREE_GB` (default 2) keeps that much free on the volume of the
     attachments directory. Specivo checks it before the upload, counting the size the client
-    declares, and again once the file has arrived: an upload that would leave less gets `507`
-    `insufficient_storage`. Keep it well above zero when the attachments share a volume with
-    PostgreSQL, so a full disk never stops the database.
+    declares (or, when it declares none, the largest upload allowed: `MEETING_MEDIA_MAX_SIZE_MB`),
+    again after each megabyte written, and once the file has arrived: an upload that would leave
+    less gets `507` `insufficient_storage` and its partial file is removed. Keep it well above zero when the attachments share a volume with
+    PostgreSQL, so a full disk never stops the database. Sizes here are binary: 1 GB is
+    1024³ bytes.
 - **Playback and download** have routes of their own:
   `/api/v1/projects/<key>/meetings/<n>/media/stream/` plays the recording with HTTP range
   requests, so people can jump to any point, and `.../media/download/` downloads it. Both are for

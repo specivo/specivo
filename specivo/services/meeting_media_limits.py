@@ -205,7 +205,7 @@ async def check_stored(session: AsyncSession, meeting: Meeting, filesize: int, d
     project's quota lock (held until the transaction commits, so the next
     upload of the project counts this one).
     """
-    check_free_space(directory, 0)
+    await asyncio.to_thread(check_free_space, directory, 0)
     if quota_bytes() == 0:
         return
     await _lock_project_quota(session, meeting.project_id)
@@ -297,14 +297,11 @@ def body_bound() -> int:
 
 
 def declared_size(request: Request) -> int | None:
-    """The request's ``Content-Length`` up to :func:`body_bound`; None when it sends none usable.
-
-    A larger one is refused as ``media_too_large`` by the receiver, not here.
-    """
+    """The request's ``Content-Length``; None when it sends none usable."""
     raw = request.headers.get("content-length")
-    if raw is None or not raw.isdigit():
+    if raw is None or not (raw.isascii() and raw.isdigit()):
         return None
-    return min(int(raw), body_bound())
+    return int(raw)
 
 
 @asynccontextmanager
@@ -320,7 +317,11 @@ async def admit(
     the file and stores it inside the block.
     """
     declared = declared_size(request)
-    check_free_space(directory, body_bound() if declared is None else declared)
+    if declared is not None and declared > body_bound():
+        # The receiver refuses it as ``media_too_large`` before reading a byte: that answer wins.
+        yield Admission(room=None)
+        return
+    await asyncio.to_thread(check_free_space, directory, body_bound() if declared is None else declared)
     async with upload_slot(user.id):
         room = await quota_room(session, meeting)
         check_room(room, max((declared or 0) - MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES, 1))
