@@ -292,6 +292,17 @@ source_modules = [
 ]
 forbidden_modules = ["specivo.testing"]
 
+# The ICS feed (specivo.services.ics_service docstring, "Layout"): the modules that write events of one kind
+# share specivo.services.ics_events and register their own kind; the feed builder imports them, never the reverse.
+[[tool.importlinter.contracts]]
+name = "ICS event writers do not import the feed builder"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "specivo.services.ics_events", "specivo.services.ics_meetings", "specivo.services.ics_patterns",
+]
+forbidden_modules = ["specivo.services.ics_service"]
+
 [[tool.importlinter.contracts]]
 name = "Core does not depend on entry points"
 type = "forbidden"

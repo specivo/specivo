@@ -53,8 +53,16 @@ from specivo.services.calendar_meetings import (
 )
 from specivo.services.calendar_model import MAX_ITEMS, CalendarQuery
 from specivo.services.entity_link_types import meeting_url
+from specivo.services.ics_events import (
+    FEED_MEETINGS,
+    FeedContext,
+    FeedKind,
+    clean_text,
+    describe,
+    new_event,
+    register_feed_kind,
+)
 from specivo.services.ics_rrule import export_rule
-from specivo.services.ics_service import FeedContext, clean_text, describe, new_event
 
 logger = logging.getLogger(__name__)
 
@@ -238,3 +246,6 @@ def _single_events(
         out.append((feed.day(at), event))
     out += [(feed.day(m.starts_at), _meeting_event(ctx, m, key)) for _at, m in overrides]
     return out
+
+
+register_feed_kind(FeedKind(FEED_MEETINGS, frozenset(), meeting_events))
