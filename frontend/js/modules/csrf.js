@@ -8,7 +8,9 @@ export function initCsrf() {
         }
     });
 
-    /* HTML forms — inject csrf_token hidden field before submission */
+    /* HTML forms — inject csrf_token hidden field before submission. It goes
+       first: the server looks for it only at the start of the body, so it must
+       come before any file or long text field. */
     document.addEventListener('submit', function (e) {
         var form = e.target;
         if (!form || form.tagName !== 'FORM') return;
@@ -19,7 +21,7 @@ export function initCsrf() {
             input.type = 'hidden';
             input.name = 'csrf_token';
             input.value = _getCsrfToken();
-            form.appendChild(input);
+            form.prepend(input);
         }
     });
 }
