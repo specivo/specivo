@@ -1,7 +1,7 @@
 """Simulated users over HTTP against the real application, started with uvicorn on the bench database.
 
 The app runs as its own process (``uvicorn specivo.main:app``, ``BENCH_APP_WORKERS``
-workers, the application's own pool and statement timeouts), with the rate limits
+workers, the image's ``--http`` protocol, the application's own pool and statement timeouts), with the rate limits
 off: the run measures the database, not the limiter. Each simulated user signs in
 with a password (an administrator, or a Developer or Manager of the largest
 project), then loops: pick a request from the mix, send it, think 0.5-2 s. The
@@ -38,6 +38,7 @@ from bench.fixtures import SMALL_PROJECT_SQL, main_project
 from bench.generate import BENCH_PASSWORD
 from bench.stats import percentile, write_result
 from bench.vocabulary import COMMON
+from specivo.core.http_protocol import HTTP_PROTOCOL
 
 _WORKERS = int(os.environ.get("BENCH_APP_WORKERS", "2"))
 _TIMEOUT = httpx.Timeout(180.0)
@@ -263,6 +264,7 @@ def _start_app() -> subprocess.Popen[bytes]:
     command = [
         sys.executable, "-m", "uvicorn", "bench.app:app", "--host", "127.0.0.1", "--port", str(env.APP_PORT),
         "--workers", str(_WORKERS), "--log-level", "warning", "--no-access-log",
+        "--http", HTTP_PROTOCOL,  # as the image runs it
     ]  # fmt: skip
     _APP_LOG.parent.mkdir(parents=True, exist_ok=True)
     with _APP_LOG.open("wb") as log:
