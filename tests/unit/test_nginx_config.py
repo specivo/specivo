@@ -271,17 +271,22 @@ def test_only_uploads_count_against_the_upload_zones():
 
 
 def test_the_upload_location_caps_open_connections_per_client_and_instance():
-    """4 per client key (the app allows two per person; a few people may share one NAT address), 20 in all."""
+    """4 per client key (the app allows two per person; a few people may share one NAT address), 200 in all.
+
+    200 is a backstop above the app's instance-wide cap, which counts only authenticated uploads.
+    """
     from specivo.core.config import Settings
 
     directives = _directives(_regex_location(_UPLOAD))
     assert {
         "limit_conn specivo_media_upload 4;",
-        "limit_conn specivo_media_upload_all 20;",
+        "limit_conn specivo_media_upload_all 200;",
         "limit_conn_status 429;",
     } <= directives
     per_person = Settings.model_fields["meeting_media_max_concurrent_uploads"].default
     assert per_person < 4
+    instance = Settings.model_fields["meeting_media_max_concurrent_uploads_total"].default
+    assert 0 < instance < 200
     # The playback zones stay on the playback location only.
     assert not any(d.startswith(("limit_conn specivo_media ", "limit_conn specivo_media_all ")) for d in directives)
 

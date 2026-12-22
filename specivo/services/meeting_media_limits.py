@@ -1,6 +1,6 @@
 """Bounds on meeting recordings beyond the size of one file: project quota, concurrent uploads and streams, free space.
 
-Four instance settings, each ``0`` to turn it off:
+Five instance settings, each ``0`` to turn it off:
 
 - ``MEETING_MEDIA_PROJECT_QUOTA_GB`` (default 20): the recordings of all
   meetings of one project together, whoever may open them. An upload that
@@ -10,6 +10,12 @@ Four instance settings, each ``0`` to turn it off:
 - ``MEETING_MEDIA_MAX_CONCURRENT_UPLOADS`` (default 2): media uploads one
   user runs at the same time. One more is 429 ``media_uploads_busy`` with
   ``Retry-After``.
+- ``MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL`` (default 20): media uploads
+  the whole instance runs at the same time, taken after the user's own slot,
+  so only an authenticated caller allowed to upload can hold one. One more is
+  the same 429 ``media_uploads_busy`` with ``Retry-After``. The bundled
+  nginx's instance-wide upload cap (200) is only a backstop above it: it
+  counts connections before authentication, so anyone could fill it.
 - ``MEETING_MEDIA_MAX_STREAMS_PER_USER`` (default 10): stream and download
   responses of recordings one user has open at the same time
   (:func:`take_stream_slot`: taken once the reader may have the file, before
@@ -29,8 +35,9 @@ When each is checked (:func:`admit` before the body, :func:`check_stored`
 after it):
 
 1. free space, before the concurrent cap: it costs nothing to refuse;
-2. the concurrent cap: an upload lease in Valkey, held until the upload's
-   transaction ends (:func:`upload_slot`);
+2. the concurrent caps: an upload lease of the user, then one of the
+   instance, in Valkey, both held until the upload's transaction ends
+   (:func:`upload_slot`);
 3. the quota against the declared size, before the body is read; then while
    it arrives (``meeting_media_upload.receive`` stops at the room left); and
    again once the file is on disk, under the meeting's row lock and the
@@ -47,7 +54,7 @@ Every refusal leaves nothing on disk: before the body nothing was written,
 and after it the receiver or the caller discards the file.
 
 Upload and stream leases (:class:`LeasePool`, one sorted set per pool and
-user) are scored by when they expire (Valkey's own clock). A lease lasts
+user; the instance's uploads are one sorted set) are scored by when they expire (Valkey's own clock). A lease lasts
 :data:`LEASE_SECONDS` and is renewed while the upload or the response runs,
 so a crashed process holds its slot for that long at most. If Valkey cannot
 be reached the upload or the stream is allowed (logged as a warning): for
@@ -140,6 +147,15 @@ def uploads_busy() -> AppError:
         code=CODE_UPLOADS_BUSY,
         message=_("You are already uploading %(n)s recordings. Try again when one has finished.")
         % {"n": get_settings().meeting_media_max_concurrent_uploads},
+        status_code=429,
+        headers={"Retry-After": str(BUSY_RETRY_AFTER_SECONDS)},
+    )
+
+
+def instance_uploads_busy() -> AppError:
+    return AppError(
+        code=CODE_UPLOADS_BUSY,
+        message=_("Too many recordings are being uploaded to this server right now. Try again in a minute."),
         status_code=429,
         headers={"Retry-After": str(BUSY_RETRY_AFTER_SECONDS)},
     )
@@ -241,17 +257,17 @@ async def check_stored(session: AsyncSession, meeting: Meeting, filesize: int, d
 
 
 # ---------------------------------------------------------------------------
-# Concurrent uploads and streams: per-user lease pools
+# Concurrent uploads and streams: lease pools per user, and the instance's uploads
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class LeasePool:
-    """One kind of per-user lease: its Valkey key, its cap (a setting, 0 = none) and its refusal."""
+    """One kind of lease: its Valkey key, its cap (a setting, 0 = none) and its refusal."""
 
-    #: Names the pool in log lines ("upload", "stream").
+    #: Names the pool in log lines ("upload", "stream", "instance upload").
     name: str
-    #: The sorted set of one user's leases; ``{user_id}`` is filled in.
+    #: The sorted set of one user's leases; ``{user_id}`` is filled in. A key without it is one set for everyone.
     key: str
     cap: Callable[[], int]
     busy: Callable[[], AppError]
@@ -263,6 +279,15 @@ UPLOADS = LeasePool(
     cap=lambda: get_settings().meeting_media_max_concurrent_uploads,
     busy=uploads_busy,
 )
+#: All uploads of the instance: one sorted set, whatever the user (its key has no ``{user_id}``).
+INSTANCE_UPLOADS = LeasePool(
+    name="instance upload",
+    key="meeting-media:uploads-instance",
+    cap=lambda: get_settings().meeting_media_max_concurrent_uploads_total,
+    busy=instance_uploads_busy,
+)
+#: The user id an instance-wide pool is taken for; its key ignores it.
+INSTANCE = 0
 STREAMS = LeasePool(
     name="stream",
     key="meeting-media:streams:{user_id}",
@@ -386,9 +411,17 @@ async def lease_slot(pool: LeasePool, user_id: int) -> AsyncIterator[None]:
         yield
 
 
-def upload_slot(user_id: int) -> AbstractAsyncContextManager[None]:
-    """Hold one of the user's upload slots (``MEETING_MEDIA_MAX_CONCURRENT_UPLOADS``) for the block; else 429."""
-    return lease_slot(UPLOADS, user_id)
+@asynccontextmanager
+async def upload_slot(user_id: int) -> AsyncIterator[None]:
+    """Hold one of the user's upload slots and one of the instance's for the block; else 429 ``media_uploads_busy``.
+
+    The user's first (``MEETING_MEDIA_MAX_CONCURRENT_UPLOADS``), so a user at
+    their own cap never takes an instance slot; then the instance's
+    (``MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL``). Both are released when
+    the block ends, however it ends.
+    """
+    async with lease_slot(UPLOADS, user_id), lease_slot(INSTANCE_UPLOADS, INSTANCE):
+        yield
 
 
 def stream_slot(user_id: int) -> AbstractAsyncContextManager[None]:
@@ -451,7 +484,8 @@ async def admit(
     """Let an upload in before its body is read, holding the user's upload slot for the block.
 
     Free space for the declared body (the largest allowed body when none is
-    declared), then the concurrent cap, then the quota for the smallest file
+    declared), then the concurrent caps (the user's, then the instance's),
+    then the quota for the smallest file
     the declared body can carry (the body less its envelope; at least one
     byte, so a project at its quota is refused at once). The caller receives
     the file and stores it inside the block.

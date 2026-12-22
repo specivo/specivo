@@ -208,6 +208,16 @@ only, is now download only from the start, in any project (see [Unreadable uploa
 Migration `0177` adds a partial index on the content hash of meeting recordings, built
 concurrently; no action is needed.
 
+### Concurrent recording uploads are capped by Specivo, after sign-in
+
+The instance-wide cap on recording uploads running at once moved from the bundled nginx into
+Specivo: `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` (default 20, `0` turns it off) counts only
+uploads that are authenticated and allowed, so requests without valid credentials can no longer
+take every upload slot. One upload more gets `429` `media_uploads_busy` with `Retry-After: 30`.
+The bundled nginx's instance-wide upload cap goes from 20 to 200 and stays as a backstop. No
+action is needed; if you raised nginx's cap in a copy of `nginx/default.conf`, set the new setting
+instead (see [Meeting recordings](configuration.md#meeting-recordings)).
+
 ## Upgrading to 0.20.0
 
 After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.
