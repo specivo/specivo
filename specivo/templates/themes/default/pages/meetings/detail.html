@@ -60,7 +60,9 @@
 {% elif notice == "linked" %}<div class="flash flash-success" role="status">{% trans %}Attached.{% endtrans %}</div>
 {% elif notice == "unlinked" %}<div class="flash flash-success" role="status">{% trans %}Detached.{% endtrans %}</div>
 {% elif notice == "imported" %}<div class="flash flash-success" role="status" data-testid="meeting-imported">{% trans %}Transcript imported.{% endtrans %}</div>
-{% elif notice == "purged" %}<div class="flash flash-success" role="status" data-testid="meeting-purged">{% trans %}Hidden text purged.{% endtrans %}</div>{% endif %}
+{% elif notice == "purged" %}<div class="flash flash-success" role="status" data-testid="meeting-purged">{% trans %}Hidden text purged.{% endtrans %}</div>
+{% elif notice == "reprobed" %}<div class="flash flash-success" role="status" data-testid="meeting-reprobed">{% trans %}The recording will be probed again.{% endtrans %}</div>
+{% elif notice == "reprobe_none" %}<div class="flash flash-info" role="status" data-testid="meeting-reprobe-none">{% trans %}Nothing to probe again: the recording's metadata is not in a failed or unavailable state.{% endtrans %}</div>{% endif %}
 
 {% if can_manage %}
 {# Review mode and verification (transcript-review.js): the meetings API and the messages it shows. #}
@@ -195,6 +197,7 @@
         {% if out.media_url %}<a href="{{ out.media_url | prefixed }}" rel="noopener noreferrer" target="_blank">{% trans %}Open recording{% endtrans %}</a>{% endif %}
       </dd>
       {% endif %}
+      {% include "pages/meetings/_media_reprobe.html" %}
       {% if out.author %}<dt>{% trans %}Created by{% endtrans %}</dt><dd>{{ out.author.name }}</dd>{% endif %}
     </dl>
   </aside>

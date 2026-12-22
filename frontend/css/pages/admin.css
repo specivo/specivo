@@ -14,6 +14,8 @@
 .stat-card .sp-stat-note { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
 .stat-card .sp-stat-note--warning { color: var(--sp-warning-text); }
 .stat-card .sp-stat-note--error { color: var(--sp-danger-text); }
+.stat-card .sp-media-reprobe { margin: 0; }
+.stat-card .sp-media-reprobe .sp-btn { margin-top: var(--sp-space-xs); }
 /* Conversation partitions on the dashboard */
 .sp-partitions { margin-bottom: var(--sp-space-xl); }
 .sp-partitions__heading { font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600; margin-bottom: var(--sp-space-sm); }

@@ -30,8 +30,11 @@ anyone, administrators included: the stream route refuses it (409
 ``media_download_only``) for a ``Range`` request too, and the download route
 sends it as ``application/octet-stream``, ``attachment``. The meeting page
 shows no player for it, and the meeting's ``media`` says why
-(:func:`download_only`). Other failed or pending probes keep playing, with
-the administrator's risk text above.
+(:func:`download_only`). An administrator may probe such a recording again
+(``meeting_media_reprobe``); the probe state then keeps :data:`KEPT_DOWNLOAD_ONLY`
+through pending and any later failure, so it stays download only until a
+probe succeeds. Other failed or pending probes keep playing, with the
+administrator's risk text above.
 """
 
 from __future__ import annotations
@@ -41,19 +44,29 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
+from specivo.core.constants import MEDIA_PROBE_KEPT_DOWNLOAD_ONLY
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import Meeting
 from specivo.models.user import User
 
 #: Probe errors that make a recording download only: the parser crashed on it, so no decoder may be given it.
 DOWNLOAD_ONLY_ERRORS: frozenset[str] = frozenset({"ffprobe_crashed"})
+#: Key of the probe state that keeps a recording download only while it is probed again after a crash.
+KEPT_DOWNLOAD_ONLY = MEDIA_PROBE_KEPT_DOWNLOAD_ONLY
 
 
 def download_only(meeting: Meeting) -> bool:
-    """Whether *meeting*'s recording is served only as a download, never inline (its probe crashed ffprobe)."""
-    if meeting.media_probe_status != "failed" or not isinstance(meeting.media_probe, dict):
+    """Whether *meeting*'s recording is served only as a download, never inline (its probe crashed ffprobe).
+
+    Also while it is probed again after that crash (pending, or failed or
+    unavailable for another reason): until a probe succeeds.
+    """
+    state = meeting.media_probe
+    if meeting.media_attachment_id is None or meeting.media_probe_status in (None, "ok") or not isinstance(state, dict):
         return False
-    return meeting.media_probe.get("error") in DOWNLOAD_ONLY_ERRORS
+    if state.get(KEPT_DOWNLOAD_ONLY) is True:
+        return True
+    return meeting.media_probe_status == "failed" and state.get("error") in DOWNLOAD_ONLY_ERRORS
 
 
 def download_only_reason() -> str:

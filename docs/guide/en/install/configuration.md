@@ -1429,6 +1429,22 @@ has run, the metadata is **pending**.
   down) and those that failed for a reason that may pass (a missing file, a timeout, no ffprobe),
   six hours later, up to five attempts; then the recording shows `failed` with `gave_up`.
   Recordings stored before the upgrade are probed by the same job.
+- **Probe again:** once you have fixed the cause (installed ffprobe, fixed a mount, started the
+  media worker), the recordings that gave up or found ffprobe unavailable are not probed again on
+  their own. The **Media metadata** card on the admin dashboard then shows how many there are and a
+  **Probe again** button; from the host, run `make reprobe-media` (inside the running `api`
+  container: `docker compose exec api python -m specivo.cli.reprobe_media`; `--count` only counts).
+  Both take every `failed: gave_up` and every `unavailable` recording, never another failure (nor
+  one that once crashed ffprobe), reset its attempts and queue the probe: 100 now, then the hourly
+  job queues up to 100 an hour with its own retries, so a large backlog takes a few hours. A
+  recording already pending is left alone. For one meeting, an administrator sees the recording's
+  metadata state in the meeting's details (**Metadata**) with **Probe again** when it is failed or
+  unavailable for any reason, including `unreadable` and `ffprobe_crashed`. If ffprobe again finds
+  the file unreadable, the upload is deleted, as on upload. A recording whose probe crashed ffprobe
+  stays download only until a probe succeeds; when one does, it plays inline again and the audit
+  log records `meeting_media_download_only_lifted`. The admin API has the same actions
+  (`POST /api/v1/admin/meeting-media/reprobe/`, `POST /api/v1/admin/meeting-media/{meeting_id}/reprobe/`).
+  Each request is audited as `meeting_media_reprobe_requested`.
 
 ### Unreadable uploads are deleted {#rejected-recordings}
 

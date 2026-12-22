@@ -75,8 +75,6 @@ async def _expire_meeting_media_async() -> int:
 
 #: How often beat runs the sweep; mirrored as a literal in ``specivo/tasks/__init__.py``.
 PROBE_SWEEP_INTERVAL_SECONDS = 3600
-#: Probes the sweep queues per run.
-PROBE_SWEEP_BATCH = 100
 #: How often the collecting task looks for a result: after 5 s, doubling up to a minute, for about 40 minutes.
 COLLECT_FIRST_DELAY = 5
 COLLECT_MAX_DELAY = 60
@@ -198,14 +196,14 @@ def collect_meeting_media_probe(self, task_id: str, meeting_id: int, attachment_
 def sweep_media_probes() -> int:
     """Give up probes past their attempts, and queue again the ones due (``meeting_media_probe``); how many."""
     from specivo.core.utils import utcnow
-    from specivo.services.meeting_media_probe import due_for_probe, give_up, queue_probes
+    from specivo.services.meeting_media_probe import SWEEP_BATCH, due_for_probe, give_up, queue_probes
     from specivo.tasks._async import task_session
 
     async def _due() -> list[tuple[int, int]]:
         now = utcnow()
         async with task_session() as session:
             given_up = await give_up(session, now)
-            due = await due_for_probe(session, now, PROBE_SWEEP_BATCH)
+            due = await due_for_probe(session, now, SWEEP_BATCH)
             await session.commit()
         if given_up:
             logger.warning("Meeting media: gave up the probe of %d recordings", given_up)

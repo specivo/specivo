@@ -175,6 +175,14 @@ class AuditEvent(StrEnum):
     # ``api_key_id`` and ``on_behalf_of`` / ``autonomous``; never the file name.
     MEETING_MEDIA_PLAYED = "meeting_media_played"
     MEETING_MEDIA_DOWNLOADED = "meeting_media_downloaded"
+    # An administrator (or the command line: no user, ``cli``) asked to probe recordings again whose
+    # metadata probe ended for good (``meeting_media_reprobe``): ``scope`` (``all`` or ``meeting``),
+    # ``count`` (reset to pending), ``queued`` (queued at once; the sweep takes the rest), and for one
+    # meeting ``meeting_id`` and ``number``.
+    MEETING_MEDIA_REPROBE_REQUESTED = "meeting_media_reprobe_requested"
+    # A recording kept download only after its probe crashed ffprobe probed fine when it was probed again,
+    # so it plays inline again (no user: the media worker's verdict): ``number``, ``attachment_id``.
+    MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED = "meeting_media_download_only_lifted"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"
     RECURRING_PATTERN_CREATED = "recurring_pattern_created"
     RECURRING_PATTERN_UPDATED = "recurring_pattern_updated"
@@ -858,6 +866,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EMBEDDING_MODEL_DROP_FAILED,
             AuditEvent.EMBEDDING_BACKFILL_STARTED,
             AuditEvent.MAINTENANCE_RUN_REQUESTED,
+            AuditEvent.MEETING_MEDIA_REPROBE_REQUESTED,
+            AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED,
             AuditEvent.AUDIT_PARTITION_DROPPED,
             AuditEvent.AUDIT_ROWS_PRUNED,
             AuditEvent.AUDIT_RETENTION_FAILED,

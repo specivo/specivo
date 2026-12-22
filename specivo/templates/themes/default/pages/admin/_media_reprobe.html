@@ -1,0 +1,9 @@
+{# The Media metadata card's "Probe again": recordings whose probe gave up or found no ffprobe stay that way
+   until someone asks again (services/meeting_media_reprobe.py). Shown only while there are such recordings. #}
+{% if media_reprobe_count %}
+<form method="post" action="{{ base }}/admin/meeting-media/reprobe/" class="sp-media-reprobe" data-testid="admin-media-reprobe-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <p class="sp-stat-note sp-stat-note--warning" data-testid="admin-media-reprobe-count">{% trans count=media_reprobe_count %}{{ count }} recording has no metadata: its probe gave up, or ffprobe or the media worker was unavailable.{% pluralize %}{{ count }} recordings have no metadata: their probe gave up, or ffprobe or the media worker was unavailable.{% endtrans %}</p>
+  <button type="submit" class="sp-btn sp-btn-ghost sp-btn-sm" data-testid="admin-media-reprobe">{% trans %}Probe again{% endtrans %}</button>
+</form>
+{% endif %}

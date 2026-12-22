@@ -127,6 +127,8 @@
 .sp-meeting-facts dt:first-child { margin-top: 0; }
 .sp-meeting-facts dd { margin: 2px 0 0; font-size: var(--sp-font-size-sm); overflow-wrap: anywhere; }
 .sp-meeting-facts dd a + a { margin-left: var(--sp-space-sm); }
+.sp-meeting-facts .sp-media-probe-state { display: block; }
+.sp-meeting-facts .sp-media-reprobe { margin: var(--sp-space-xs) 0 0; }
 .sp-meeting-people-view { list-style: none; margin: 0; padding: 0; }
 .sp-meeting-people-view li { padding: 2px 0; }
 .sp-meeting-person-tag {

@@ -26,12 +26,11 @@ from specivo.services.ai_usage_rollup import rollup_status
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.db_preflight import PreflightReport, run_preflight
-from specivo.services.media_tools_status import media_tools_status
-from specivo.services.meeting_media_probe import recent_rejections, rejection_alarm
 from specivo.services.security_audit_service import AuditCategory
 from specivo.services.settings_service import SettingsService
 from specivo.services.version_service import VersionService
 from specivo.services.workflow_service import WorkflowService
+from specivo.web.admin_media_card import media_card_context
 from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
 from specivo.web.pages.admin_audit_view import user_audit_link, viewer_zone
 
@@ -111,8 +110,6 @@ async def admin_dashboard(
     """Render the admin dashboard."""
     stats = await _settings_svc.get_dashboard_stats(db)
     database = await _database_report(db)
-    media_tools = await media_tools_status()
-    rejections = await recent_rejections(db, utcnow())
     partitions = await conversation_partitions.overview(db)
     usage_rollup = await rollup_status(db)
     retention_failures = await audit_retention.failure_streak(db)
@@ -126,9 +123,7 @@ async def admin_dashboard(
             "active_page": "admin",
             "stats": stats,
             "database": database,
-            "media_tools": media_tools,
-            "media_rejections": rejections,
-            "media_rejection_alarm": rejection_alarm(rejections),
+            **await media_card_context(db, request),
             "conversation_partitions": partitions,
             "usage_rollup": usage_rollup,
             "usage_rollup_age_minutes": usage_rollup.age_minutes(now) if usage_rollup else None,
