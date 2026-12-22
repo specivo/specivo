@@ -21,7 +21,7 @@ import uvicorn
 import uvloop
 
 from specivo.core import http_protocol
-from specivo.core.http_protocol import HTTP_PROTOCOL, AbortingHttpToolsProtocol
+from specivo.core.http_protocol import HTTP_PROTOCOL, AbortingHttpToolsProtocol, mark_cut
 
 pytestmark = pytest.mark.unit
 
@@ -34,7 +34,15 @@ DECLARED = 4 * CHUNK
 
 
 async def _cut_short(scope: dict, receive: object, send: object) -> None:
-    """Start a large answer, queue what the transport takes for half a second, then return unfinished."""
+    """Start a large answer, queue what the transport takes for half a second, then return unfinished, on purpose."""
+    if scope["type"] == "lifespan":
+        return
+    await _unfinished(scope, receive, send)
+    mark_cut(scope)
+
+
+async def _unfinished(scope: dict, receive: object, send: object) -> None:
+    """The same answer left unfinished without saying it was cut on purpose (a bug of the app)."""
     if scope["type"] == "lifespan":
         return
     await send(  # type: ignore[operator]
@@ -46,12 +54,12 @@ async def _cut_short(scope: dict, receive: object, send: object) -> None:
 
 
 @asynccontextmanager
-async def _serving(protocol: type | str) -> AsyncIterator[int]:
+async def _serving(protocol: type | str, app: object = _cut_short) -> AsyncIterator[int]:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
     port = listener.getsockname()[1]
     # No logging config of uvicorn's own: its records reach the root logger, where ``caplog`` sees them.
-    config = uvicorn.Config(_cut_short, http=protocol, lifespan="off", log_config=None)
+    config = uvicorn.Config(app, http=protocol, lifespan="off", log_config=None)  # type: ignore[arg-type]
     server = uvicorn.Server(config)
     task = asyncio.create_task(server.serve(sockets=[listener]))
     for _ in range(500):
@@ -95,8 +103,8 @@ async def _bytes_after_stalling(port: int) -> int:
 LOOPS = {"asyncio": asyncio.new_event_loop, "uvloop": uvloop.new_event_loop}
 
 
-async def _received(protocol: type | str) -> int:
-    async with _serving(protocol) as port:
+async def _received(protocol: type | str, app: object = _cut_short) -> int:
+    async with _serving(protocol, app) as port:
         return await _bytes_after_stalling(port)
 
 
@@ -133,7 +141,32 @@ def test_a_reset_is_logged_at_info_and_uvicorn_logs_no_error(caplog: pytest.LogC
     ours = [r for r in caplog.records if r.name == http_protocol.__name__]
     assert len(ours) == 1
     assert ours[0].levelno == logging.INFO
-    assert "unfinished answer" in ours[0].getMessage()
+    assert "cut on purpose" in ours[0].getMessage()
+
+
+def test_an_answer_left_unfinished_by_mistake_is_reset_and_keeps_uvicorns_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Only a cut the app marked is quieted: a truncated answer elsewhere still shows as an ERROR."""
+    with caplog.at_level(logging.INFO, logger=http_protocol.__name__), asyncio.Runner() as runner:
+        received = runner.run(_received(AbortingHttpToolsProtocol, _unfinished))
+    assert received < 2 * 1024 * 1024
+    assert UNFINISHED in _uvicorn_errors(caplog)
+    assert not [r for r in caplog.records if r.name == http_protocol.__name__]
+
+
+async def _raises(scope: dict, receive: object, send: object) -> None:
+    if scope["type"] == "lifespan":
+        return
+    await _unfinished(scope, receive, send)
+    mark_cut(scope)
+    raise RuntimeError("the app failed mid-body")
+
+
+def test_an_app_that_raises_is_still_logged_at_error(caplog: pytest.LogCaptureFixture) -> None:
+    with asyncio.Runner() as runner:
+        runner.run(_received(AbortingHttpToolsProtocol, _raises))
+    assert "Exception in ASGI application\n" in _uvicorn_errors(caplog)
 
 
 def test_uvicorns_own_protocol_logs_the_unfinished_answer_at_error(caplog: pytest.LogCaptureFixture) -> None:

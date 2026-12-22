@@ -145,6 +145,7 @@ class OpenResponse:
             "headers": [(b"host", b"test"), (b"authorization", f"Bearer {key}".encode())],
             "client": ("127.0.0.1", 50000),
             "server": ("test", 80),
+            "state": {},  # as uvicorn gives it: one dict per request, shared by every copy of the scope
         }
         self.messages: list[Message] = []
         self._first_chunk = asyncio.Event()
@@ -180,6 +181,10 @@ class OpenResponse:
         first.cancel()
         assert self.messages, "the response sent nothing"
         return self
+
+    @property
+    def scope(self) -> dict[str, Any]:
+        return self._scope
 
     @property
     def status(self) -> int:
@@ -399,6 +404,7 @@ async def test_a_paused_player_is_cut_off_only_after_its_send_waited_two_minutes
 ) -> None:
     """The stream counts only the time a send waits (``meeting_media_pace.StreamPace``), unlike the download."""
     from specivo.api import file_responses
+    from specivo.core.http_protocol import was_cut
     from specivo.services import meeting_media_files
     from specivo.services.meeting_media_pace import StreamPace
 
@@ -417,6 +423,8 @@ async def test_a_paused_player_is_cut_off_only_after_its_send_waited_two_minutes
     await opened.wait_ended()
     assert await _leases(author) == 0
     assert opened.messages[-1].get("more_body") is True  # cut, never completed
+    # Through every middleware, the server's protocol learns the cut was on purpose (INFO, not ERROR).
+    assert was_cut(opened.scope)
 
 
 # ---------------------------------------------------------------------------

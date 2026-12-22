@@ -23,8 +23,9 @@ thumbnail, a meeting's recording) answers with :class:`HardenedFileResponse`:
   waits (a reader that stops reading makes the send wait, not fail). Once
   it says the answer must end, the body is cut there: the server resets
   the connection, throwing away what it still had queued
-  (``core.http_protocol``, which logs the reset at INFO), the hold is let
-  go, and one INFO line says why.
+  (``core.http_protocol``; the answer is marked as cut on purpose, so the
+  reset is logged at INFO, not as uvicorn's ERROR), the hold is let go, and
+  one INFO line says why.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 
 from specivo.core.exceptions import app_error_handler
+from specivo.core.http_protocol import mark_cut
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Mapping
@@ -153,6 +155,7 @@ class HardenedFileResponse(FileResponse):
                     logger.info(
                         "Ended a file response (%s) after %d bytes: %s", reason, bound.sent_bytes, scope.get("path", "")
                     )
+                    mark_cut(scope)
                     cut.cancel()
                 return True
 
@@ -161,14 +164,13 @@ class HardenedFileResponse(FileResponse):
                 if message["type"] != "http.response.body":
                     await send(message)
                     return
-                more = message.get("more_body", False)
-                if more:
-                    bound.sending()
+                # Every body send is timed, the last one too: a reader can stop before the final chunk.
+                bound.sending()
                 await send(message)
-                if not more:
+                bound.sent(len(message.get("body", b"")))
+                if not message.get("more_body", False):
                     complete = True
                     return
-                bound.sent(len(message.get("body", b"")))
                 end_if_due()
 
             async def watch() -> None:

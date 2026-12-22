@@ -1350,14 +1350,16 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   then stops reading until it has played what it holds, and a paused player reads nothing: a
   playback response is ended when one wait lasts 2 minutes (the player stopped reading), or
   when the player reads less than 8 KiB per second over 60 seconds of such waiting (a wait of
-  30 seconds or more counts as a pause, not as slow reading). Both end after 6 hours, however
+  30 seconds or more counts as a pause, not as slow reading, once the player has read at least
+  480 KiB since its last pause). Both end after 6 hours, however
   fast. Specivo resets the connection, dropping what it still had queued for the reader. The
   bundled nginx closes its side once it has passed on what it had already received from
   Specivo (a few MB at most): a reader that has stopped is dropped by nginx's 60-second send
   timeout, and one that trickles keeps its connection only that much longer. Specivo frees the
   place at once and logs two lines at `INFO`: `Ended a file response`, with the reason
-  (`too_slow`, `stalled` or `too_long`), and `Reset the connection of an unfinished answer`.
-  Neither needs an alert. Nothing is written to the audit log. A browser player whose
+  (`too_slow`, `stalled` or `too_long`), and `Reset the connection of an answer cut on purpose`.
+  Neither needs an alert. Any other answer left unfinished is reset the same way and still
+  logged by uvicorn at `ERROR` (`ASGI callable returned without completing response.`). Nothing is written to the audit log. A browser player whose
   connection was ended this way asks again with a range request when it needs more and goes on
   from where it stopped, without a pause in playback; so does a download manager. A short
   range request is never affected. The bundled nginx also closes a connection whose reader has

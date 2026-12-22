@@ -421,7 +421,8 @@ MEETING_MEDIA_SEND_MAX_SECONDS = 6 * 3600.0
 # RATE_WINDOW_SECONDS of such waiting. Downloads keep the wall-clock rule above.
 MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS = 120.0
 # One wait of at least IDLE_SECONDS that then ends is a pause of the player (its read-ahead was
-# full, or it was paused), not slow reading: it restarts the window instead of counting in it.
+# full, or it was paused), not slow reading: it restarts the window instead of counting in it,
+# provided the reader took a window's worth at the floor since the window last started.
 MEETING_MEDIA_STREAM_IDLE_SECONDS = 30.0
 MEETING_MEDIA_STREAM_MIN_BYTES_PER_SECOND = 8 * 1024
 # Each upload must end within max(DEADLINE_MIN_SECONDS, size / DEADLINE_BYTES_PER_SECOND),

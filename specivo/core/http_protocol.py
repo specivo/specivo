@@ -17,11 +17,14 @@ request anyway. A proxy in front (the bundled nginx, which relays these
 answers unbuffered) still passes on what it had already received before it
 sees the reset, then closes the client's connection.
 
-The reset is logged here, at INFO, and the cycle is marked disconnected (as
-it is once the reset lands), so uvicorn does not add its ERROR line
-"ASGI callable returned without completing response": ending such an answer
-is a decision of the app (a player that stopped reading), not a failure.
-An app that raises is still logged by uvicorn at ERROR.
+An answer the app cut on purpose (:func:`mark_cut`, set by
+``api.file_responses`` when a send pace ends a body) is logged here at INFO
+and the cycle is marked disconnected (as it is once the reset lands), so
+uvicorn does not add its ERROR line "ASGI callable returned without
+completing response": ending such an answer is a decision of the app (a
+player that stopped reading), not a failure. Any other unfinished answer is
+reset the same way but keeps uvicorn's ERROR line, and an app that raises is
+still logged by uvicorn at ERROR.
 
 It overrides a private method of uvicorn (``_start_asgi_task``) and sets an
 attribute of its private request cycle (``disconnected``); uvicorn is pinned
@@ -39,11 +42,13 @@ import contextlib
 import logging
 import socket
 import struct
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from uvicorn.protocols.http.httptools_impl import HttpToolsProtocol
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from uvicorn._types import ASGI3Application, ASGIReceiveCallable, ASGISendCallable, Scope
     from uvicorn.protocols.http.httptools_impl import RequestResponseCycle
 
@@ -55,6 +60,28 @@ HTTP_PROTOCOL = "specivo.core.http_protocol:AbortingHttpToolsProtocol"
 
 #: ``SO_LINGER`` on, with no time: closing the socket sends a reset and drops the kernel's send queue.
 _RESET_ON_CLOSE = struct.pack("ii", 1, 0)
+
+
+#: The key in ``scope["state"]`` that marks an answer the app cut on purpose.
+_CUT_KEY = "specivo.answer_cut"
+
+
+def mark_cut(scope: Mapping[str, Any]) -> None:
+    """Note that the app ends this answer unfinished on purpose (logged at INFO, not as uvicorn's ERROR).
+
+    ``scope["state"]`` is one dict per request that every copy of the scope
+    shares, so the mark reaches the protocol whichever middleware copied the
+    scope on the way. Without a state dict (a test client) it does nothing.
+    """
+    state = scope.get("state")
+    if isinstance(state, dict):
+        state[_CUT_KEY] = True
+
+
+def was_cut(scope: Mapping[str, Any]) -> bool:
+    """Whether the app marked this answer as cut on purpose (:func:`mark_cut`)."""
+    state = scope.get("state")
+    return isinstance(state, dict) and state.get(_CUT_KEY) is True
 
 
 def abort_if_unfinished(cycle: RequestResponseCycle) -> None:
@@ -73,9 +100,10 @@ def abort_if_unfinished(cycle: RequestResponseCycle) -> None:
         with contextlib.suppress(OSError):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, _RESET_ON_CLOSE)
     cycle.transport.abort()
-    # The connection is gone now; uvicorn would otherwise log the unfinished answer at ERROR.
-    cycle.disconnected = True
-    logger.info("Reset the connection of an unfinished answer: %s", cycle.scope.get("path", ""))
+    if was_cut(cycle.scope):
+        # The connection is gone now; uvicorn would otherwise log the deliberate cut at ERROR.
+        cycle.disconnected = True
+        logger.info("Reset the connection of an answer cut on purpose: %r", cycle.scope.get("path", ""))
 
 
 class AbortingHttpToolsProtocol(HttpToolsProtocol):

@@ -260,11 +260,11 @@ async def test_a_paused_player_is_cut_only_after_two_minutes(
 ) -> None:
     path = _file(tmp_path, 20)
     hold = Hold(StreamPace(clock))
-    reader = PausingReader(clock, before=5, pause=121.0, resume=False)
+    reader = PausingReader(clock, before=10, pause=121.0, resume=False)
     with caplog.at_level(logging.INFO, logger=file_responses.__name__):
         await _serve(path, hold, reader, spec)
     assert not reader.finished
-    assert len(reader.body) == 5 * CHUNK
+    assert len(reader.body) == 10 * CHUNK
     assert hold.left
     lines = _log_lines(caplog)
     assert len(lines) == 1
@@ -277,7 +277,7 @@ async def test_a_player_paused_under_two_minutes_gets_the_whole_file(
     """The same pause ends a download (a window without a byte), not a stream."""
     path = _file(tmp_path, 20)
     hold = Hold(StreamPace(clock))
-    reader = PausingReader(clock, before=5, pause=110.0, resume=True)
+    reader = PausingReader(clock, before=10, pause=110.0, resume=True)
     with caplog.at_level(logging.INFO, logger=file_responses.__name__):
         await _serve(path, hold, reader, spec)
     assert reader.finished
@@ -285,7 +285,7 @@ async def test_a_player_paused_under_two_minutes_gets_the_whole_file(
     assert _log_lines(caplog) == []
 
     download = Hold(SendPace(clock))
-    paused = PausingReader(clock, before=5, pause=110.0, resume=True)
+    paused = PausingReader(clock, before=10, pause=110.0, resume=True)
     await _serve(path, download, paused, spec)
     assert not paused.finished
 
@@ -308,3 +308,21 @@ async def test_a_fast_stream_reader_gets_the_whole_file(tmp_path: Path, clock: F
     await _serve(path, hold, reader, spec)
     assert reader.finished
     assert hold.left
+
+
+async def test_a_reader_that_stops_before_the_last_chunk_is_cut(
+    tmp_path: Path, clock: FakeClock, spec: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The final send is timed too: a reader cannot hold its slot by never taking the last chunk."""
+    path = tmp_path / "recording.mp3"
+    path.write_bytes(b"x" * (19 * CHUNK + 1000))  # the last message is the short final chunk
+    hold = Hold(StreamPace(clock))
+    reader = PausingReader(clock, before=19, pause=121.0, resume=False)
+    with caplog.at_level(logging.INFO, logger=file_responses.__name__):
+        await _serve(path, hold, reader, spec)
+    assert not reader.finished
+    assert len(reader.body) == 19 * CHUNK
+    assert hold.left
+    lines = _log_lines(caplog)
+    assert len(lines) == 1
+    assert "stalled" in lines[0]

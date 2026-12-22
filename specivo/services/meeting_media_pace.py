@@ -218,7 +218,11 @@ class StreamPace:
     after ``max_blocked`` seconds of it. A send that waited ``idle`` seconds
     or more and then completed was such a pause, not slow reading: it starts
     the window afresh instead of counting in it, so a player that resumes
-    reading is not cut for the pause it just ended.
+    reading is not cut for the pause it just ended. Only a reader that took
+    at least a window's worth at the floor (``min_rate * window`` bytes)
+    since the window last started is forgiven a pause; otherwise the wait
+    counts like any other, so waiting just over ``idle`` before every chunk
+    does not escape the floor.
     """
 
     def __init__(
@@ -229,6 +233,7 @@ class StreamPace:
         max_blocked: float = MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS,
         idle: float = MEETING_MEDIA_STREAM_IDLE_SECONDS,
         min_rate: float = MEETING_MEDIA_STREAM_MIN_BYTES_PER_SECOND,
+        window: float = MEETING_MEDIA_RATE_WINDOW_SECONDS,
     ) -> None:
         self._clock = clock
         self.started = clock()
@@ -236,11 +241,14 @@ class StreamPace:
         self.max_blocked = max_blocked
         self.idle = idle
         self.min_rate = min_rate
-        #: Seconds the completed sends spent waiting (pauses left out): the window rule's clock.
+        self.window = window
+        #: Seconds the completed sends spent waiting (forgiven pauses left out): the window rule's clock.
         self.blocked = 0.0
         self._sent_bytes = 0
+        #: Bytes taken since the window last started: a pause is forgiven only after a window's worth.
+        self._since_restart = 0
         self._sending_since: float | None = None
-        self._window = RateWindow(0.0, min_rate=min_rate)
+        self._window = RateWindow(0.0, min_rate=min_rate, window=window)
 
     @property
     def sent_bytes(self) -> int:
@@ -256,10 +264,12 @@ class StreamPace:
         self._sent_bytes += size
         waited = 0.0 if self._sending_since is None else now - self._sending_since
         self._sending_since = None
-        if waited >= self.idle:
-            self._window = RateWindow(self.blocked, min_rate=self.min_rate)
+        if waited >= self.idle and self._since_restart >= self.min_rate * self.window:
+            self._window = RateWindow(self.blocked, min_rate=self.min_rate, window=self.window)
+            self._since_restart = 0
         else:
             self.blocked += waited
+        self._since_restart += size
         self._window.add(self.blocked, size)
 
     def ended(self) -> SendEnd | None:

@@ -276,7 +276,8 @@ def test_a_paused_player_is_cut_only_after_one_send_waited_two_minutes() -> None
 def test_a_paused_player_that_resumes_within_two_minutes_goes_on() -> None:
     clock = FakeClock()
     pace = StreamPace(clock)
-    _send(pace, clock, 64 * KIB, 0.01)
+    for _ in range(20):  # the read-ahead: more than a window's worth at the floor
+        _send(pace, clock, 64 * KIB, 0.01)
     _send(pace, clock, 64 * KIB, 110.0)  # paused, then resumed: the waiting send completes
     for _ in range(100):
         _send(pace, clock, 64 * KIB, 0.05)
@@ -287,7 +288,8 @@ def test_a_pause_restarts_the_window_and_a_trickle_after_it_is_still_cut() -> No
     assert MEETING_MEDIA_STREAM_IDLE_SECONDS < MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS
     clock = FakeClock()
     pace = StreamPace(clock)
-    _send(pace, clock, 64 * KIB, 0.01)
+    for _ in range(20):
+        _send(pace, clock, 64 * KIB, 0.01)
     _send(pace, clock, 64 * KIB, 90.0)  # a pause of the player: alone it would fail any window
     assert pace.ended() is None
     step = 64 * KIB / (STREAM_RATE / 2)
@@ -299,6 +301,40 @@ def test_a_pause_restarts_the_window_and_a_trickle_after_it_is_still_cut() -> No
         if ended is not None:
             break
     assert ended == "too_slow"
+
+
+def test_a_pause_at_exactly_idle_restarts_the_window() -> None:
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    for _ in range(20):
+        _send(pace, clock, 64 * KIB, 0.01)
+    before = pace.blocked
+    _send(pace, clock, 64 * KIB, MEETING_MEDIA_STREAM_IDLE_SECONDS)
+    assert pace.blocked == before  # forgiven: not on the window's clock
+
+
+def test_waiting_just_past_idle_before_every_chunk_is_still_cut() -> None:
+    """Pauses are forgiven only after a window's worth at the floor, so they cannot be used to trickle."""
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    ended = None
+    for _ in range(50):
+        _send(pace, clock, 64 * KIB, MEETING_MEDIA_STREAM_IDLE_SECONDS + 1.0)
+        ended = pace.ended()
+        if ended is not None:
+            break
+    assert ended == "too_slow"
+    assert pace.blocked <= 3 * (MEETING_MEDIA_STREAM_IDLE_SECONDS + 1.0)
+
+
+def test_waiting_just_under_the_stall_limit_before_every_chunk_is_still_cut() -> None:
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    for _ in range(3):
+        _send(pace, clock, 64 * KIB, MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS - 1.0)
+        if pace.ended() is not None:
+            break
+    assert pace.ended() == "too_slow"
 
 
 def test_time_between_sends_does_not_count() -> None:
