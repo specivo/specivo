@@ -55,22 +55,24 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import Select, and_, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.constants import MEDIA_PROBE_KEPT_DOWNLOAD_ONLY, MEETING_MEDIA_SUBDIR
-from specivo.models.attachment import Attachment
+from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.meeting import Meeting
 from specivo.schemas.media_probe import ProbeResult
 from specivo.services import domain_events
 from specivo.services.media_probe import playability
+from specivo.services.meeting_media_access import DOWNLOAD_ONLY_ERRORS
 from specivo.services.meeting_media_jobs import attempts, queue_each, since
 
 logger = logging.getLogger(__name__)
@@ -173,6 +175,67 @@ def _state(*pairs: Any) -> ColumnElement[Any]:
 def kept_download_only() -> ColumnElement[bool]:
     """Whether the probe state carries the download-only mark (``MEDIA_PROBE_KEPT_DOWNLOAD_ONLY: true``), as SQL."""
     return func.coalesce(Meeting.media_probe.contains({MEDIA_PROBE_KEPT_DOWNLOAD_ONLY: True}), False)
+
+
+@dataclass(frozen=True)
+class CrashedCopy:
+    """A recording on the instance with the same bytes as a new upload, served download only (:func:`crashed_copy`)."""
+
+    meeting_id: int
+    attachment_id: int
+
+
+def _crashed_or_kept() -> ColumnElement[bool]:
+    """A recording whose probe crashed ffprobe, or one kept download only while it is probed again, as SQL.
+
+    The same rule as ``meeting_media_access.download_only``.
+    """
+    code = func.split_part(Meeting.media_probe["error"].astext, ":", 1)
+    return or_(
+        and_(Meeting.media_probe_status == "failed", code.in_(tuple(DOWNLOAD_ONLY_ERRORS))),
+        and_(Meeting.media_probe_status.in_((PENDING, "failed", "unavailable")), kept_download_only()),
+    )
+
+
+def crashed_copy_statement(content_hash: str) -> Select[int, int]:
+    """The lookup of :func:`crashed_copy`: ``(meeting_id, attachment_id)``, the oldest match first."""
+    return (
+        select(Meeting.id, Attachment.id)
+        .join(Meeting, Meeting.media_attachment_id == Attachment.id)
+        .where(
+            Attachment.container_type == literal(MEETING_CONTAINER, literal_execute=True),
+            Attachment.content_hash == content_hash,
+            _crashed_or_kept(),
+        )
+        .order_by(Attachment.id)
+        .limit(1)
+    )
+
+
+async def crashed_copy(session: AsyncSession, content_hash: str) -> CrashedCopy | None:
+    """A recording anywhere on the instance with *content_hash* that is served download only; else None.
+
+    A file that crashed ffprobe once stays suspect when the same bytes come
+    back, in any meeting of any project: the new copy is kept download only
+    from the start (:func:`keep_download_only`), not played inline while its
+    own probe is pending. One indexed lookup
+    (``ix_attachments_meeting_content_hash``; the container type is inlined
+    so the partial index applies to a prepared statement too).
+    """
+    if not content_hash:
+        return None
+    row = (await session.execute(crashed_copy_statement(content_hash))).first()
+    return None if row is None else CrashedCopy(int(row[0]), int(row[1]))
+
+
+def keep_download_only(meeting: Meeting) -> None:
+    """Set the download-only mark on the meeting's pending probe state; it is lifted only by a probe that succeeds.
+
+    Only on a recording just stored (:func:`schedule` made it ``pending``).
+    """
+    if meeting.media_attachment_id is None or meeting.media_probe_status != PENDING:
+        raise ValueError("the download-only mark goes on a stored recording whose probe is pending")
+    meeting.media_probe = {**(meeting.media_probe or {}), MEDIA_PROBE_KEPT_DOWNLOAD_ONLY: True}
 
 
 def _holds(meeting_id: int, attachment_id: int) -> ColumnElement[bool]:
@@ -319,7 +382,10 @@ async def apply_result(
 
 
 async def _audit_download_only_lifted(session: AsyncSession, meeting: Meeting, attachment_id: int) -> None:
-    """Audit ``meeting_media_download_only_lifted``: a re-probed recording that once crashed ffprobe plays again.
+    """Audit ``meeting_media_download_only_lifted``: a recording kept download only probed fine and plays again.
+
+    Kept download only: it crashed ffprobe and was probed again, or it has
+    the bytes of one that did (:func:`crashed_copy`).
 
     The verdict comes from the media worker, which is not trusted; the row
     makes the lifted restriction visible.

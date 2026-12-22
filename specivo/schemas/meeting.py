@@ -304,7 +304,9 @@ class MeetingMediaOut(BaseModel):
     where ffprobe is not installed, and ``failed`` (with ``probe_error``) for
     a file it could not read. A file whose probe crashed ffprobe
     (``probe_error`` ``ffprobe_crashed``) is ``download_only``: no ``url``,
-    ``playable`` ``no``, and ``unplayable_reason`` says why.
+    ``playable`` ``no``, and ``unplayable_reason`` says why. So is a new
+    upload with the same bytes as such a file, from the upload on, until a
+    probe of it succeeds.
     """
 
     attachment_id: int
