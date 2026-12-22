@@ -62,7 +62,7 @@
   {% endif %}
 
   {% if summary %}
-  <div class="sp-drill-kpis sp-aiu-issue-kpis sp-aiu-issue-kpis--agent" data-testid="aiu-issue-kpis">
+  <div class="sp-drill-kpis sp-aiu-issue-kpis--agent" data-testid="aiu-issue-kpis">
     <div class="sp-drill-kpi sp-drill-kpi--spend">
       <span class="sp-drill-kpi-label">{% trans %}Spend{% endtrans %}</span>
       <span class="sp-drill-kpi-value" data-testid="aiu-issue-spend">{% if summary.spend %}{{ money_total(summary.spend) }}{% else %}–{% endif %}</span>
@@ -143,7 +143,7 @@
         {%- endfor %}
       </fieldset>
     </div>
-    <div id="aiu-issue-chart-time" class="sp-spend-chart sp-aiu-issue-chart-box" role="img"
+    <div id="aiu-issue-chart-time" class="sp-spend-chart" role="img"
          aria-label="{{ _('API-equivalent value over time; the totals and the table hold the numbers') }}"
          data-sp-chart-mode="{{ (summary.chart.time.stacks | list | first) or 'tool' }}"
          data-sp-spend-chart='{{ summary.chart.time | tojson }}'></div>
@@ -162,7 +162,7 @@
     </div>
     {% if sessions.rows %}
     <div class="sp-table-scroll">
-    <table class="sp-table sp-drill-table sp-drill-sessions sp-aiu-s-table" data-testid="aiu-issue-sessions-table">
+    <table class="sp-table sp-drill-table sp-aiu-s-table" data-testid="aiu-issue-sessions-table">
       <caption class="sp-visually-hidden">{% trans %}The entries of this issue, newest first{% endtrans %}</caption>
       <thead>
         <tr>

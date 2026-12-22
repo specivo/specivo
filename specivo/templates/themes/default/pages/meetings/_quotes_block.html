@@ -7,7 +7,7 @@
 {% macro quote_parts(view, parts) %}
 {% for lines in parts %}
 {% if not loop.first %}<p class="sp-quote-gap" role="separator" aria-label="{{ _('Words left out') }}" data-testid="quote-gap"><span aria-hidden="true">…</span></p>{% endif %}
-<div class="sp-quote-part">
+<div>
   {% for line in lines %}
   <p class="sp-quote-line">
     {% if line.show_speaker %}<span class="sp-quote-speaker" data-testid="quote-speaker">{{ line.speaker }}</span>{% endif %}

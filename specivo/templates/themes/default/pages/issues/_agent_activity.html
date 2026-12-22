@@ -36,7 +36,7 @@
 {%- endmacro %}
 
 {% macro numbers(t, testid="") -%}
-<ul class="sp-agent-counters sp-agent-activity-numbers"{% if testid %} data-testid="{{ testid }}"{% endif %}>
+<ul class="sp-agent-counters"{% if testid %} data-testid="{{ testid }}"{% endif %}>
   <li data-testid="activity-files">
     <span class="sp-agent-counter-value">{{ t.files_changed }}</span>
     {% if t.files_distinct %}{% trans count=t.files_changed %}file changed{% pluralize %}files changed{% endtrans %}{% else %}{% trans %}file edits by day and thread{% endtrans %}{% endif %}
@@ -159,7 +159,7 @@
 
   {# With one thread the block's numbers and names are the thread's: the entry then adds only its days. #}
   {% set several = a.several %}
-  <div class="sp-agent-threads-section">
+  <div>
   <ul class="sp-agent-threads" aria-label="{{ _('Threads') }}">
     {% for th in a.threads %}
     {% set has_body = several or th.days | length > 1 %}

@@ -24,7 +24,7 @@
     </span>
     {% endif %}
   </td>
-  <td class="sp-speaker-target" data-cell="{{ _('Mapped to') }}">
+  <td data-cell="{{ _('Mapped to') }}">
     <div class="sp-speaker-now" data-testid="speaker-mapped-to">
       {% if s.user or s.external %}<span class="sp-speaker-name" data-testid="speaker-name">{{ s.name }}</span>{% if s.external %} <span class="sp-meeting-person-tag">{% trans %}Guest{% endtrans %}</span>{% endif %}
       {% elif s.mapped_by %}<span class="sp-speaker-name sp-speaker-nobody">{% trans %}Nobody{% endtrans %}</span>

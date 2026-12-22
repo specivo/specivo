@@ -15,7 +15,7 @@
     <ul class="sp-dev-stats">
       {% for kind, status in [("pull_request", summary.pull_requests), ("review", summary.reviews), ("ci", summary.ci), ("deployment", None), ("commit", None)] if counts.get(kind) %}
       <li class="sp-dev-stat" data-testid="development-stat-{{ kind }}">
-        <span class="sp-dev-stat-count">{{ kind_count(kind, counts[kind]) }}</span>
+        <span>{{ kind_count(kind, counts[kind]) }}</span>
         {% if status %}{{ state_badge(status) }}{% endif %}
       </li>
       {% endfor %}

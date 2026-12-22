@@ -11,7 +11,7 @@
 {% set sigil = "!" if item.provider == "gitlab" else "#" %}
 {% set editable = can_edit_development and item.kind in ("commit", "pull_request") %}
 {% set label = (item.sha[:7] if item.kind == "commit" and item.sha else sigil ~ item.number) %}
-<li class="sp-dev-item sp-dev-kind-{{ item.kind }}" data-testid="development-item" data-kind="{{ item.kind }}"
+<li class="sp-dev-item" data-testid="development-item" data-kind="{{ item.kind }}"
     {%- if editable %} data-dev-kind="{{ item.kind }}" data-dev-id="{{ item.id }}" data-dev-label="{{ label }}"{% endif %}>
   <div class="sp-dev-body">
     <div class="sp-dev-main">
@@ -68,7 +68,7 @@
 {% if shown < page.total_count %}
 {% set timeline_url = base ~ "/partials/issues/" ~ issue.display_key ~ "/development/timeline/" %}
 <li class="sp-dev-more-row">
-  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-dev-more" data-testid="development-more"
+  <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="development-more"
           hx-get="{{ timeline_url }}?page={{ page.offset // dev_page_size + 2 }}{% for k in dev_kinds %}&amp;kinds={{ k }}{% endfor %}"
           hx-target="closest li" hx-swap="outerHTML">{% trans count=[dev_page_size, page.total_count - shown] | min %}Show %(count)s more{% endtrans %}</button>
 </li>

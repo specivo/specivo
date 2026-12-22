@@ -21,7 +21,7 @@
       <p class="sp-cite-meta">
         {% if link.link_type in link_types %}<span>{{ link_types[link.link_type] }}</span> · {% endif %}
         <span data-testid="citation-provenance">{{ provenance_label(link.provenance) }}</span>
-        {% if m.parts and ("," in m.parts or "-" in m.parts) %} · <span class="sp-cite-parts">{{ m.parts }}</span>{% endif %}
+        {% if m.parts and ("," in m.parts or "-" in m.parts) %} · <span>{{ m.parts }}</span>{% endif %}
       </p>
       {% if can_manage and link.provenance.confirmation != "rejected" %}
       <div class="sp-cite-actions">

@@ -12,13 +12,13 @@
   "see_also": _("see also"),
 } %}
 {% if typed or can_add_link %}
-<section class="sp-backlinks-group sp-typed-links" data-testid="typed-links" aria-labelledby="sp-typed-links-heading-{{ root_ref | replace(':', '-') | replace('/', '-') }}">
+<section class="sp-typed-links" data-testid="typed-links" aria-labelledby="sp-typed-links-heading-{{ root_ref | replace(':', '-') | replace('/', '-') }}">
   <h4 class="sp-backlinks-heading" id="sp-typed-links-heading-{{ root_ref | replace(':', '-') | replace('/', '-') }}">{% trans %}Typed links{% endtrans %} <span class="sp-backlinks-count">{{ typed | length }}</span></h4>
   {% if typed %}
   <ul class="sp-backlinks-list">
     {% for row in typed %}
     {% set type_name = type_names.get(row.link_type, row.link_type) %}
-    <li class="sp-backlinks-row sp-typed-link-row" data-edge="{{ row.edge }}" data-testid="typed-link-row">
+    <li class="sp-backlinks-row" data-edge="{{ row.edge }}" data-testid="typed-link-row">
       {% if row.outgoing %}
       <span class="sp-typed-link-type">{{ type_name }}</span>
       <a class="sp-backlinks-ref" href="{{ row.url | prefixed }}">{{ row.ref }}</a>

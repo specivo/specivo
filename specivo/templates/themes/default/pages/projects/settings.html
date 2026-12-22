@@ -736,12 +736,12 @@
                   {% trans %}Enabled{% endtrans %}
                   <span class="sp-pe-scope" x-text="getEnabledScope(preset.slug)"></span>
                 </span>
-                <button class="sp-btn sp-btn-sm sp-btn-danger-subtle" @click="disablePreset(preset.slug)">{% trans %}Remove{% endtrans %}</button>
+                <button class="sp-btn sp-btn-sm danger" @click="disablePreset(preset.slug)">{% trans %}Remove{% endtrans %}</button>
               </div>
             </template>
             <template x-if="!isEnabled(preset.slug)">
               <div class="sp-cluster-center-sm sp-w-full">
-                <button class="sp-btn sp-btn-sm sp-btn-success-subtle sp-flex-1" @click="enablePreset(preset.slug)">
+                <button class="sp-btn sp-btn-sm success sp-flex-1" @click="enablePreset(preset.slug)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m-7-7h14"/></svg>
                   {% trans %}Enable{% endtrans %}
                 </button>
@@ -826,7 +826,7 @@
                     <button class="sp-btn sp-btn-sm sp-btn-ghost" @click="openEditSchema(schema)" title="{{ _('Edit') }}">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                     </button>
-                    <button class="sp-btn sp-btn-sm sp-btn-danger-subtle" @click="confirmDeleteSchema(schema)" title="{{ _('Delete') }}" :disabled="schema.usage_count > 0">
+                    <button class="sp-btn sp-btn-sm danger" @click="confirmDeleteSchema(schema)" title="{{ _('Delete') }}" :disabled="schema.usage_count > 0">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
                     </button>
                   </div>
@@ -874,7 +874,7 @@
             </div>
             <div class="form-group">
               <label class="form-label">{% trans %}Schema Definition (JSON){% endtrans %}</label>
-              <textarea class="form-input mono" :class="{ error: schemaError }" rows="10" x-model="schemaForm.schema_definition_raw" @blur="validateSchema()" placeholder='{"type": "object", "properties": {"field": {"type": "string"}}}'></textarea>
+              <textarea class="form-input mono" :aria-invalid="schemaError ? 'true' : 'false'" rows="10" x-model="schemaForm.schema_definition_raw" @blur="validateSchema()" placeholder='{"type": "object", "properties": {"field": {"type": "string"}}}'></textarea>
               <template x-if="schemaError">
                 <div class="form-error">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
@@ -1675,7 +1675,7 @@
               </label>
               <div class="form-hint">{% trans %}Requests from another repository, or on GitHub by someone who is not a collaborator, are not linked to issues until they are merged.{% endtrans %}</div>
             </fieldset>
-            <fieldset class="sp-repo-options sp-repo-envs" data-testid="repository-environments">
+            <fieldset class="sp-repo-options" data-testid="repository-environments">
               <legend class="form-label">{% trans %}Environment types{% endtrans %}</legend>
               <div class="form-hint" id="repository-env-hint">{% trans %}Deployments are grouped by environment type, guessed from the environment's name ("prod-eu" is production). List the environments the guess gets wrong. A name ending in * covers every environment that starts with it, such as review/*. Names match in any case.{% endtrans %}</div>
               <div id="repository-env-list" class="sp-repo-env-list" tabindex="-1" aria-describedby="repository-env-hint">

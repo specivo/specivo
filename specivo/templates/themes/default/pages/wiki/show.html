@@ -117,7 +117,7 @@
     </div>
 
     {# Tags #}
-    <div class="wiki-tags" style="margin-bottom: var(--sp-space-lg);">
+    <div style="margin-bottom: var(--sp-space-lg);">
       {% if can_manage_wiki %}
       {{ tag_field_input(
            base ~ "/api/v1/projects/" ~ project.key ~ "/tags/search/",
@@ -144,7 +144,7 @@
     {# Meetings: quotes of the meeting passages linked to this page, loaded after the page; nothing at all
        when the reader may open none of those meetings (web/partials/meeting_quotes.py). #}
     {% if not anonymous %}
-    <div class="sp-quotes-slot" hx-get="{{ base }}/partials/projects/{{ project.key }}/wiki/{{ wiki_page.slug | urlencode }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
+    <div hx-get="{{ base }}/partials/projects/{{ project.key }}/wiki/{{ wiki_page.slug | urlencode }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
     {% endif %}
 
     {# Attachments section. Outside the anonymous scope altogether: the endpoint
@@ -347,7 +347,7 @@
     {% if not anonymous %}
     <details class="sp-context-block" data-testid="wiki-context-block">
       <summary class="sp-linked-from-summary">{% trans %}Context{% endtrans %}</summary>
-      <div class="sp-context-scroll" id="wiki-context" role="region" aria-label="{{ _('Context') }}"
+      <div id="wiki-context" role="region" aria-label="{{ _('Context') }}"
            hx-get="{{ base }}/partials/projects/{{ project.key }}/context/?ref={{ ('wiki:' ~ project.key ~ '/' ~ wiki_page.slug) | urlencode }}"
            hx-trigger="toggle from:closest details once"
            hx-swap="innerHTML">

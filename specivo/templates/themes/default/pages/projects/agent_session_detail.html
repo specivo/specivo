@@ -10,7 +10,7 @@
 {% block content %}
 {# The sections load in place and push their state to the URL; hx-history="false" keeps snapshots of this
    page (audit steps) out of the browser's storage: going back reloads the page from its URL. #}
-<div class="sp-as-page" hx-history="false">
+<div hx-history="false">
 {{ breadcrumbs([
   {"label": _("Projects"), "url": base ~ "/projects/"},
   {"label": project.name, "url": base ~ "/projects/" ~ project.key ~ "/"},

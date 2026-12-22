@@ -196,7 +196,7 @@
 #}
 {% macro pick_combobox(input_id, label, placeholder, endpoint, kind, event, input_class='form-input', testid='') %}
 {% set list_id = "sp-pick-" ~ input_id ~ "-list" %}
-<div class="sp-filter-combo sp-pick-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
+<div class="sp-filter-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
      x-data='filterCombobox({
        endpoint: {{ endpoint | tojson }},
        kind: {{ kind | tojson }},
@@ -241,7 +241,7 @@
 #}
 {% macro person_combobox(name, input_id, label, placeholder, endpoint, groups, specials=[], testid='') %}
 {% set list_id = "sp-person-" ~ input_id ~ "-list" %}
-<div class="sp-filter-combo sp-person-combo"
+<div class="sp-filter-combo"
      x-data='filterCombobox({
        endpoint: {{ endpoint | tojson }},
        kind: "person",

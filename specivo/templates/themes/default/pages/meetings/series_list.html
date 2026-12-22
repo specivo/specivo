@@ -12,7 +12,7 @@
   {"label": _("Series")}
 ]) }}
 
-<div class="page-header sp-meeting-header">
+<div class="page-header">
   <div>
     <h1>{% trans %}Meeting series{% endtrans %}</h1>
     <p class="sp-meeting-lead">{% trans zone=zone %}Recurring meetings. Next meetings are shown in your time zone, %(zone)s.{% endtrans %}</p>
@@ -31,7 +31,7 @@
   {% if can_manage %}<a class="sp-btn sp-btn-primary" href="{{ base }}/projects/{{ project.key }}/meeting-series/new/">{% trans %}New series{% endtrans %}</a>{% endif %}
 </div>
 {% else %}
-<ul class="sp-meeting-list sp-series-list" data-testid="series-list">
+<ul class="sp-meeting-list" data-testid="series-list">
   {% for row in rows %}
   {% set s = row.out %}
   <li class="sp-series-row{% if not s.enabled %} sp-series-row-paused{% endif %}" data-testid="series-row" data-id="{{ s.id }}">
@@ -42,7 +42,7 @@
     <div class="sp-series-next" data-testid="series-next">
       {% if row.next %}
       <span class="sp-series-next-label">{% trans %}Next{% endtrans %}</span>
-      <span class="sp-meeting-day">{{ row.next.day }}</span>
+      <span>{{ row.next.day }}</span>
       {{ time_range(row.next, "series-next-when") }}
       {% elif not s.enabled %}
       <span class="sp-meeting-badge sp-meeting-badge-held" data-testid="series-paused">{% trans %}Paused{% endtrans %}</span>

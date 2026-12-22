@@ -24,7 +24,7 @@
 {% elif notice == "unlinked" %}<div class="flash flash-success" role="status" data-testid="decision-notice">{% trans %}Link removed.{% endtrans %}</div>
 {% endif %}
 
-<article class="sp-decision-page sp-decision-page-{{ d.status }}" data-testid="decision-page" data-number="{{ d.number }}">
+<article class="sp-decision-page-{{ d.status }}" data-testid="decision-page" data-number="{{ d.number }}">
   <header class="sp-decision-head">
     <div class="sp-decision-head-main">
       <p class="sp-decision-ref"><span class="sp-decision-ref-number">{% trans number=d.number %}Decision #%(number)s{% endtrans %}</span>{{ status_stamp(d.status, status_labels) }}</p>
@@ -168,7 +168,7 @@
         </div>
       </dl>
 
-      <section class="sp-decision-history" aria-labelledby="sp-decision-history-heading" data-testid="decision-history">
+      <section aria-labelledby="sp-decision-history-heading" data-testid="decision-history">
         <h2 class="sp-decision-section-title" id="sp-decision-history-heading">{% trans %}History{% endtrans %}</h2>
         {% if view.history %}
         <ol class="sp-decision-history-list">

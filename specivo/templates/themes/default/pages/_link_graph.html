@@ -137,9 +137,9 @@
     {% if dates %}
     <fieldset class="sp-graph-dates" data-testid="{{ testid }}-dates" aria-describedby="{{ testid }}-dates-hint">
       <legend class="sp-graph-controls-label">{% trans %}Time{% endtrans %}</legend>
-      <label class="sp-graph-date"><span>{% trans %}From{% endtrans %}</span><input type="date" class="form-control form-control-sm" name="since" data-graph-date data-testid="{{ testid }}-since"></label>
-      <label class="sp-graph-date"><span>{% trans %}To{% endtrans %}</span><input type="date" class="form-control form-control-sm" name="until" data-graph-date data-testid="{{ testid }}-until"></label>
-      <label class="sp-graph-date"><span>{% trans %}As of{% endtrans %}</span><input type="date" class="form-control form-control-sm" name="as_of" data-graph-date data-testid="{{ testid }}-as-of"></label>
+      <label class="sp-graph-date"><span>{% trans %}From{% endtrans %}</span><input type="date" class="filter-input" name="since" data-graph-date data-testid="{{ testid }}-since"></label>
+      <label class="sp-graph-date"><span>{% trans %}To{% endtrans %}</span><input type="date" class="filter-input" name="until" data-graph-date data-testid="{{ testid }}-until"></label>
+      <label class="sp-graph-date"><span>{% trans %}As of{% endtrans %}</span><input type="date" class="filter-input" name="as_of" data-graph-date data-testid="{{ testid }}-as-of"></label>
       <p class="sp-graph-dates-hint" id="{{ testid }}-dates-hint">{% trans %}From and To show the links made in that period. As of shows the graph as it was at the start of that day, with the statuses of that day; links removed since are not shown.{% endtrans %}</p>
     </fieldset>
     {% endif %}

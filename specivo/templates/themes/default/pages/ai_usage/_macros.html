@@ -292,7 +292,7 @@
     {%- if charts.leverage %}
     <h4 class="sp-aiu-chart-subtitle">{% trans %}Per plan{% endtrans %}</h4>
     <div class="sp-table-scroll">
-    <table class="sp-table sp-aiu-leverage-table" data-testid="spend-leverage-plans">
+    <table class="sp-table" data-testid="spend-leverage-plans">
       <thead><tr>
         <th scope="col">{% trans %}Plan{% endtrans %}</th>
         <th scope="col">{% trans %}Holder{% endtrans %}</th>
@@ -324,7 +324,7 @@
     {%- endif %}
     <h4 class="sp-aiu-chart-subtitle">{% trans %}Per person{% endtrans %}</h4>
     <div class="sp-table-scroll">
-    <table class="sp-table sp-aiu-leverage-table" data-testid="spend-leverage-people">
+    <table class="sp-table" data-testid="spend-leverage-people">
       <thead><tr>
         <th scope="col">{% trans %}Person{% endtrans %}</th>
         <th scope="col" class="sp-aiu-num">{% if charts.scope == "project" %}{% trans %}Seat cost{% endtrans %}{% else %}{% trans %}Fees for the period{% endtrans %}{% endif %}</th>
@@ -365,7 +365,7 @@
     <h3 class="sp-aiu-chart-title">{% trans %}Subscription leverage{% endtrans %}</h3>
     <p class="sp-text-muted-xs">{% trans %}The API-equivalent value of the usage each of your plans covered in this period, divided by the plan's fee for the same days.{% endtrans %}</p>
     <div class="sp-table-scroll">
-    <table class="sp-table sp-aiu-leverage-table">
+    <table class="sp-table">
       <thead><tr>
         <th scope="col">{% trans %}Plan{% endtrans %}</th>
         <th scope="col" class="sp-aiu-num">{% trans %}Fee for the period{% endtrans %}</th>

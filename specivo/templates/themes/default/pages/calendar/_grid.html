@@ -16,13 +16,13 @@
 {%- endmacro %}
 
 {% macro slot_flags(item) -%}
-{%- if item.at_risk %}<svg class="sp-cal-bar-flag sp-cal-bar-risk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>{% endif -%}
+{%- if item.at_risk %}<svg class="sp-cal-bar-flag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>{% endif -%}
 {%- for marker in item.markers %}<span class="sp-visually-hidden">, {% if marker.at_risk %}{% trans %}At risk:{% endtrans %} {% endif %}{{ marker_text(marker) }}</span>{% endfor -%}
 {%- endmacro %}
 
 {% macro grid_slot(slot) -%}
 {%- if slot is none -%}
-<li class="sp-cal-slot sp-cal-slot-empty" aria-hidden="true"></li>
+<li class="sp-cal-slot" aria-hidden="true"></li>
 {%- else -%}
 {%- set item = slot.item -%}
 {%- set overdue = item.markers | selectattr('code', 'equalto', 'overdue') | list -%}
