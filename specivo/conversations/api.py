@@ -102,6 +102,7 @@ from specivo.conversations.services.excerpt_reads import ids_ending_on as excerp
 from specivo.conversations.services.excerpt_reads import of_conversation as excerpts_of_conversation
 from specivo.conversations.services.excerpt_reads import order_columns as excerpt_order
 from specivo.conversations.services.excerpt_reads import part_positions as excerpt_part_positions
+from specivo.conversations.services.excerpt_reads import passage_numbers as excerpt_passage_numbers
 from specivo.conversations.services.excerpt_reads import quotes as excerpt_quotes
 from specivo.conversations.services.excerpts import PartIn as ExcerptPartIn
 from specivo.conversations.services.excerpts import create as create_excerpt
@@ -307,6 +308,7 @@ __all__ = [
     "excerpt_homes",
     "excerpt_order",
     "excerpt_part_positions",
+    "excerpt_passage_numbers",
     "excerpt_quotes",
     "excerpts_by_ids",
     "excerpts_covering",

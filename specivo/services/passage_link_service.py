@@ -105,7 +105,7 @@ from specivo.services.meeting_link_service import authorize_target, resolve_targ
 from specivo.services.passage_link_hooks import PENDING_ORIGINS
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.provenance import confirmation_stamp, stamp
-from specivo.services.quote_copies import copy_forbidden, record_unknown
+from specivo.services.quote_copies import copy_forbidden
 from specivo.services.quote_copies import record as record_copy
 
 CODE_LINK_EXISTS = "link_exists"
@@ -417,11 +417,9 @@ class PassageLinkService:
         )
         link = await self._insert(session, meeting, excerpt.id, LINK_CREATED_FROM, (ISSUE, issue.id), actor)
         # Copy or not, the issue is recorded: its subject and description are the caller's words, which may
-        # hold the selection's (the dialog fills the subject from them). Only the quote copied here has exact numbers.
-        if copy_words and quote is not None:
-            record_copy(session, link, excerpt, quote)
-        else:
-            record_unknown(session, link, excerpt)
+        # hold the selection's (the dialog fills the subject from them). Every selected passage counts, also past
+        # a cut quote.
+        await record_copy(session, link, excerpt, quote if copy_words else None)
         await session.flush()
         if copy_words:
             return CreatedIssue(issue, link, copied=True, not_copied_reason=None)

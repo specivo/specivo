@@ -19,8 +19,8 @@ Every issue created from a selection is recorded, copy or not: its subject
 and description are the caller's words, and the dialog fills the subject
 from the selection, so they may hold the words in any form (a prefix,
 several parts, a paraphrase). The quote the service copied is ``copied``
-with its exact numbers; an issue without it is ``unknown``
-(:func:`record_unknown`, the selected numbers for information).
+with every selected passage's number; an issue without it is ``unknown``
+(the selected numbers for information).
 
 A redaction goes through at once, never refused because of a copy, and
 nothing in the issues is changed: the redaction's answer lists the issues
@@ -99,26 +99,25 @@ def _add(
     return copy
 
 
-def record(
-    session: AsyncSession, link: PassageLink, excerpt: conversations.ExcerptRef, quote: conversations.ExcerptQuote
+async def record(
+    session: AsyncSession,
+    link: PassageLink,
+    excerpt: conversations.ExcerptRef,
+    quote: conversations.ExcerptQuote | None,
 ) -> PassageQuoteCopy:
-    """Record that *quote* of *excerpt* was copied into the issue of *link* (``created_from``).
+    """Record the copy in the issue of *link* (``created_from``): ``copied`` with *quote*, else ``unknown``.
 
-    The numbers are the passages the copied words came from (a quote cut to
-    the description's limit names only what it holds); the parts are the
-    excerpt's at this moment.
+    The numbers are every selected passage (the excerpt's whole parts, not
+    only what a quote cut to the description's limit kept), plus the passages
+    the copied words came from: the caller's subject and description may hold
+    words of any of them. The parts are the excerpt's at this moment.
     """
-    numbers = {p.number for part in quote.parts for p in part.passages}
-    return _add(session, link, QUOTE_COPIED, numbers, _parts(excerpt))
-
-
-def record_unknown(session: AsyncSession, link: PassageLink, excerpt: conversations.ExcerptRef) -> PassageQuoteCopy:
-    """Record that the issue of *link* may hold words of *excerpt*: its subject or description is the caller's.
-
-    ``unknown``, so every redaction of the meeting lists it; the numbers are the selected passages' ends.
-    """
-    numbers = {n for p in excerpt.parts for n in (p.number, p.end_number) if n is not None}
-    return _add(session, link, QUOTE_COPY_UNKNOWN, numbers, _parts(excerpt))
+    numbers = await conversations.excerpt_passage_numbers(session, excerpt.id, conversations.KIND_MEETING)
+    numbers |= {n for p in excerpt.parts for n in (p.number, p.end_number) if n is not None}
+    if quote is not None:
+        numbers |= {p.number for part in quote.parts for p in part.passages}
+    state = QUOTE_COPIED if quote is not None else QUOTE_COPY_UNKNOWN
+    return _add(session, link, state, numbers, _parts(excerpt))
 
 
 async def states_of_links(session: AsyncSession, link_ids: Iterable[int]) -> dict[int, str]:

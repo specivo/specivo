@@ -18,6 +18,7 @@ from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting
 from specivo.models.passage_quote_copy import PassageQuoteCopy
 from specivo.models.role import Role
+from specivo.services import passage_link_service
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from tests.integration.meeting_world import World, build_world, call, create_meeting, join
@@ -359,3 +360,21 @@ async def test_an_appended_import_keeps_the_copy_listed(
     [row] = await _copies(db_session, made["issue_id"])
     assert row.quote_copy == "unknown"
     assert _refs(await _redact(client, world, number, 1)) == [made["issue_ref"]]
+
+
+async def test_a_cut_quote_with_a_description_counts_every_selected_passage(
+    client: AsyncClient, world: World, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The quote is cut inside passage 2, so the words of 3 and 4 are not copied; the caller's description may hold them.
+    monkeypatch.setattr(passage_link_service, "COPIED_QUOTE_MAX_CHARS", 20)
+    number = await _meeting(client, world)
+    made = await _issue(
+        client, world, number, [{"from": 2, "to": 4}], copy_quote=True, description="Nok agreed to rotate it."
+    )
+    assert made["quote_copied"] is True
+    issue = await db_session.get(Issue, made["issue_id"], populate_existing=True)
+    assert issue is not None and "Monday" not in (issue.description or "")
+    [row] = await _copies(db_session, made["issue_id"])
+    assert row.quote_copy == "copied" and row.copied_numbers == [2, 3, 4]
+    assert made["link"]["quote_copy"] == "copied"
+    assert _refs(await _redact(client, world, number, 4)) == [made["issue_ref"]]

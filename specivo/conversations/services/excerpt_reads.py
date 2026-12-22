@@ -326,6 +326,33 @@ async def quotes(session: AsyncSession, ids: Iterable[int], kind: str, max_chars
     return out
 
 
+async def passage_numbers(session: AsyncSession, excerpt_id: int, kind: str) -> set[int]:
+    """The numbers of every passage the parts of the excerpt *excerpt_id* cover, uncapped (no text is read)."""
+    start, end, rng = aliased(Passage), aliased(Passage), aliased(Passage)
+    part = ExcerptPart
+    stmt = (
+        select(rng.number)
+        .select_from(part)
+        .join(
+            start, and_(start.kind == kind, start.id == part.passage_id, start.conversation_id == part.conversation_id)
+        )
+        .outerjoin(
+            end, and_(end.kind == kind, end.id == part.end_passage_id, end.conversation_id == part.conversation_id)
+        )
+        .join(
+            rng,
+            and_(
+                rng.kind == kind,
+                rng.conversation_id == part.conversation_id,
+                rng.position >= start.position,
+                rng.position <= func.coalesce(end.position, start.position),
+            ),
+        )
+        .where(part.excerpt_id == excerpt_id)
+    )
+    return set((await session.scalars(stmt)).all())
+
+
 def cut_quote(text: str, limit: int) -> tuple[str, bool]:
     """*text* (stripped) cut to *limit* code points at a character boundary, and whether it was cut."""
     text = text.strip()
