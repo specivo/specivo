@@ -12,6 +12,7 @@ Valkey; the race of two uploads to one project is in
 from __future__ import annotations
 
 from collections import namedtuple
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -451,3 +452,117 @@ async def test_zero_turns_the_space_check_off(
     asked = _disk(monkeypatch, 0)
     assert (await _upload(client, world, number, samples.mp3())).status_code == 201
     assert asked == []
+
+
+# ---------------------------------------------------------------------------
+# Upload pace: the rate over a sliding window and the deadline
+# ---------------------------------------------------------------------------
+
+_BOUNDARY = "pace-boundary"
+_HEAD = (
+    f"--{_BOUNDARY}\r\n"
+    'Content-Disposition: form-data; name="file"; filename="call.mp3"\r\n'
+    "Content-Type: audio/mpeg\r\n\r\n"
+).encode()
+_END = f"\r\n--{_BOUNDARY}--\r\n".encode()
+
+
+class _Clock:
+    """The upload's monotonic clock, moved by the body as each chunk 'arrives'."""
+
+    def __init__(self) -> None:
+        self.now = 5000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    from specivo.services import meeting_media_upload
+
+    fake = _Clock()
+    monkeypatch.setattr(meeting_media_upload, "_clock", fake)
+    return fake
+
+
+async def _paced_upload(
+    client: AsyncClient, world: World, number: int, clock: _Clock, plan: list[tuple[float, bytes]], seen: list[int]
+) -> Response:
+    """POST a multipart body whose pieces arrive at the given seconds; *seen* gets the user's leases meanwhile."""
+    author = world.user("author").id
+
+    async def body() -> AsyncIterator[bytes]:
+        start = clock.now
+        for second, piece in plan:
+            clock.now = start + second
+            seen.append(await _leases(author))
+            yield piece
+
+    headers = {
+        "Authorization": f"Bearer {world.keys['author']}",
+        "Content-Type": f"multipart/form-data; boundary={_BOUNDARY}",
+    }
+    return await client.post(f"{world.base}{number}/media/", content=body(), headers=headers)
+
+
+async def test_a_fast_start_then_a_trickle_is_408_and_frees_the_slot(
+    client: AsyncClient, world: World, upload_dir: Path, cap_of_two: int, clock: _Clock
+) -> None:
+    """2 MiB in the first second, then 1 KiB every 10 s: its average stays above 8 KiB/s, its last minute does not."""
+    number = await _meeting(client, world)
+    plan = [(0.0, _HEAD), (1.0, samples.mp3(2 * 1024 * 1024))]
+    plan += [(1.0 + 10 * i, b"\x00" * 1024) for i in range(1, 30)]
+    plan.append((400.0, _END))
+    seen: list[int] = []
+    resp = await _paced_upload(client, world, number, clock, plan, seen)
+    _refused(resp, 408, "request_timeout")
+    assert 1 in seen  # the upload held a slot while it ran
+    assert len(seen) < len(plan)  # refused before the body ended
+    assert _files(upload_dir) == []
+    assert await _leases(world.user("author").id) == 0
+    meeting = (await call(client, world, "author", "GET", f"{world.base}{number}/")).json()
+    assert meeting["media"] is None
+
+
+async def test_a_steady_slow_upload_is_stored(
+    client: AsyncClient, world: World, upload_dir: Path, cap_of_two: int, clock: _Clock
+) -> None:
+    """About 9 KiB/s for three minutes: slow, but never under the minimum over any window."""
+    number = await _meeting(client, world)
+    content = samples.mp3(180 * 9 * 1024)
+    step = 9 * 1024
+    plan = [(0.0, _HEAD)] + [(1.0 + i // step, content[i : i + step]) for i in range(0, len(content), step)]
+    plan.append((plan[-1][0] + 1, _END))
+    resp = await _paced_upload(client, world, number, clock, plan, [])
+    assert resp.status_code == 201, resp.text
+    assert len(_files(upload_dir)) == 1
+    assert await _leases(world.user("author").id) == 0
+
+
+async def test_an_upload_past_its_deadline_is_408_and_frees_the_slot(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    cap_of_two: int,
+    clock: _Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """16 KiB/s keeps every window, but with a 100 MB limit the upload gets the 10-minute minimum and no more."""
+    from specivo.services.meeting_media_pace import deadline_seconds
+    from specivo.services.meeting_media_upload import file_limit
+
+    monkeypatch.setattr(get_settings(), "meeting_media_max_size_mb", 100)
+    deadline = deadline_seconds(file_limit() + 64 * 1024)
+    assert deadline == 600
+    number = await _meeting(client, world)
+    chunk = 64 * 1024
+    plan = [(0.0, _HEAD), (1.0, samples.mp3(chunk))]
+    plan += [(1.0 + 4 * i, b"\x00" * chunk) for i in range(1, int(deadline // 4) + 10)]
+    plan.append((plan[-1][0] + 1, _END))
+    seen: list[int] = []
+    resp = await _paced_upload(client, world, number, clock, plan, seen)
+    _refused(resp, 408, "request_timeout")
+    assert clock.now - 5000.0 == pytest.approx(deadline, abs=4.0)
+    assert _files(upload_dir) == []
+    assert await _leases(world.user("author").id) == 0

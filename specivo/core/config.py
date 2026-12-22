@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from specivo.core.constants import MEETING_MEDIA_MAX_SIZE_MB_CEILING
 from specivo.core.postgres_support import GUIDE_DATABASE_TLS_URL
 
 
@@ -408,7 +409,7 @@ class Settings(BaseSettings):
     # ``media_too_large`` above it). Separate from ATTACHMENT_MAX_SIZE_MB; the
     # bundled nginx passes the media route through unbuffered under a fixed 2g
     # ceiling and lets the app enforce this limit (``nginx/default.conf``).
-    meeting_media_max_size_mb: int = Field(default=500, ge=1, le=2000)
+    meeting_media_max_size_mb: int = Field(default=500, ge=1, le=MEETING_MEDIA_MAX_SIZE_MB_CEILING)
     # Bounds beyond one file (``services/meeting_media_limits.py``), each 0 to turn it off:
     # the recordings of all meetings of one project together (413 ``media_quota_exceeded``),
     # media uploads one user runs at the same time (429 ``media_uploads_busy``), and the free

@@ -23,8 +23,11 @@ Refusals, each leaving nothing on disk:
 - 507 ``insufficient_storage`` as soon as the attachments volume has less
   than ``MEETING_MEDIA_MIN_FREE_GB`` free (checked after each batch of about
   1 MiB is written, off the event loop);
-- 408 when the body pauses for longer than ``MEETING_MEDIA_BODY_IDLE_SECONDS``, or
-  arrives slower than ``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` on average after that.
+- 408 ``request_timeout`` when the body pauses for longer than
+  ``MEETING_MEDIA_BODY_IDLE_SECONDS``, brings less than
+  ``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` over a window of
+  ``MEETING_MEDIA_RATE_WINDOW_SECONDS``, or has not ended by its deadline
+  (``meeting_media_pace``).
 
 Callers run the access checks first and end the read transaction, so a
 reader who may not open the meeting gets its 404 before any byte of the
@@ -38,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -48,14 +52,11 @@ from fastapi import Request
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from specivo.core.config import get_settings
-from specivo.core.constants import (
-    MEETING_MEDIA_BODY_IDLE_SECONDS,
-    MEETING_MEDIA_MIN_BYTES_PER_SECOND,
-    MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES,
-)
+from specivo.core.constants import MEETING_MEDIA_BODY_IDLE_SECONDS, MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.services.meeting_media_limits import check_free_space, quota_exceeded, reserve_bytes
+from specivo.services.meeting_media_pace import UploadPace, deadline_seconds, timed_out
 from specivo.services.meeting_media_types import EXTENSIONS, SNIFF_BYTES, sniff
 
 CODE_TOO_LARGE = "media_too_large"
@@ -72,6 +73,8 @@ _WRITE_BATCH_BYTES = 1024 * 1024
 # The parser's own header limits, set loose so the bounds above (413) always decide first.
 _PARSER_HEADER_COUNT = 64
 _PARSER_HEADER_SIZE = 64 * 1024
+# The clock the rate window and the deadline are measured on (tests replace it).
+_clock = time.monotonic
 
 
 def file_limit() -> int:
@@ -247,67 +250,69 @@ def _boundary(request: Request) -> bytes:
     return boundary
 
 
-def _check_declared(request: Request, bound: int) -> None:
+def _check_declared(request: Request, bound: int) -> int | None:
+    """The declared ``Content-Length`` (None without one); 413 above *bound*."""
     declared = request.headers.get("content-length")
     if declared is None:
-        return
+        return None
     try:
         size = int(declared)
     except ValueError as exc:
         raise ValidationError(_("Invalid Content-Length")) from exc
+    if size < 0:
+        raise ValidationError(_("Invalid Content-Length"))
     if size > bound:
         raise too_large()
+    return size
 
 
-def _timed_out(message: str) -> AppError:
-    return AppError(code="request_timeout", message=message, status_code=408)
-
-
-async def _chunks(request: Request, bound: int) -> AsyncIterator[bytes]:
-    """The body's chunks, refused with 413 or 408 as it arrives.
+async def _chunks(body: AsyncIterator[bytes], bound: int, deadline: float) -> AsyncIterator[bytes]:
+    """The body's chunks, refused with 413 or 408 as they arrive.
 
     413 once more than *bound* bytes arrived, with or without a
     ``Content-Length`` (true or not). 408 when the next chunk takes longer
-    than ``MEETING_MEDIA_BODY_IDLE_SECONDS``, or when, past that time, the
-    body has arrived slower than ``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` on
-    average: a trickle cannot hold the connection and the file open forever.
+    than ``MEETING_MEDIA_BODY_IDLE_SECONDS``, when the body is slower than
+    the window rule allows, or when it has not ended *deadline* seconds
+    after it started (``meeting_media_pace``): a trickle cannot hold the
+    connection, the upload slot and the file open for long.
     """
-    stream = request.stream().__aiter__()
-    received = 0
-    loop = asyncio.get_running_loop()
-    started = loop.time()
+    stream = body.__aiter__()
+    pace = UploadPace(_clock(), deadline)
     while True:
+        left = pace.remaining(_clock())
         try:
-            async with asyncio.timeout(MEETING_MEDIA_BODY_IDLE_SECONDS):
+            async with asyncio.timeout(min(MEETING_MEDIA_BODY_IDLE_SECONDS, left)):
                 chunk = await anext(stream)
         except StopAsyncIteration:
             return
         except TimeoutError as exc:
-            raise _timed_out(_("The upload paused for too long; try again.")) from exc
-        received += len(chunk)
-        if received > bound:
+            if left < MEETING_MEDIA_BODY_IDLE_SECONDS:
+                raise pace.late() from exc
+            raise timed_out(_("The upload paused for too long; try again.")) from exc
+        if pace.received + len(chunk) > bound:
             raise too_large()
-        elapsed = loop.time() - started
-        if elapsed > MEETING_MEDIA_BODY_IDLE_SECONDS and received < elapsed * MEETING_MEDIA_MIN_BYTES_PER_SECOND:
-            raise _timed_out(_("The upload is too slow; try again on a faster connection."))
+        pace.arrived(_clock(), len(chunk))
         yield chunk
 
 
 async def _batches(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
-    """The chunks joined into pieces of about 1 MiB, so the parser runs off the event loop once per MiB."""
-    pending: list[bytes] = []
-    size = 0
+    """The chunks joined into pieces of about 1 MiB, so the parser runs off the event loop once per MiB.
+
+    Joined in one buffer, not kept as a list: a body of tiny chunks costs no more memory than a MiB.
+    """
+    pending = bytearray()
     async for chunk in chunks:
-        pending.append(chunk)
-        size += len(chunk)
-        if size >= _WRITE_BATCH_BYTES:
-            yield b"".join(pending)
-            pending, size = [], 0
+        pending += chunk
+        if len(pending) >= _WRITE_BATCH_BYTES:
+            yield bytes(pending)
+            pending.clear()
     if pending:
-        yield b"".join(pending)
+        yield bytes(pending)
 
 
-async def _parse_into(request: Request, out: IO[bytes], directory: Path, limit: int, room: int | None) -> _Receiver:
+async def _parse_into(
+    request: Request, out: IO[bytes], directory: Path, limit: int, room: int | None, deadline: float
+) -> _Receiver:
     receiver = _Receiver(out, limit, room)
     watch_space = reserve_bytes() > 0
     bound = limit + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES
@@ -319,7 +324,7 @@ async def _parse_into(request: Request, out: IO[bytes], directory: Path, limit: 
             max_header_count=_PARSER_HEADER_COUNT,
             max_header_size=_PARSER_HEADER_SIZE,
         )
-        async for piece in _batches(_chunks(request, bound)):
+        async for piece in _batches(_chunks(request.stream(), bound, deadline)):
             # The callbacks write to disk: off the event loop.
             await asyncio.to_thread(parser.write, piece)
             if watch_space:
@@ -339,12 +344,13 @@ async def receive(request: Request, upload_dir: Path, *, room: int | None = None
     *room* is the most the file may take within the project's quota (None: no quota).
     """
     limit = file_limit()
-    _check_declared(request, limit + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES)
+    bound = limit + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES
+    deadline = deadline_seconds(bound, _check_declared(request, bound))
     await asyncio.to_thread(upload_dir.mkdir, parents=True, exist_ok=True)
     received = ReceivedMedia(path=upload_dir / f"{PART_PREFIX}{uuid.uuid4().hex}.part")
     try:
         with received.path.open("wb") as out:
-            receiver = await _parse_into(request, out, upload_dir, limit, room)
+            receiver = await _parse_into(request, out, upload_dir, limit, room, deadline)
         if not receiver.complete:
             raise ValidationError(_("The upload ended before the form did"), field=FILE_FIELD)
         if receiver.files == 0:

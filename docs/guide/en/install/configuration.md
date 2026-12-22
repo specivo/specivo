@@ -1333,6 +1333,13 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
     less gets `507` `insufficient_storage` and its partial file is removed. Keep it well above zero when the attachments share a volume with
     PostgreSQL, so a full disk never stops the database. Sizes here are binary: 1 GB is
     1024³ bytes.
+- **Upload speed:** an upload must keep bringing at least 8 KiB/s over every 60 seconds (after its
+  first minute), may pause for at most 60 seconds, and must end within the time its size takes
+  at 256 KiB/s (the declared size, or `MEETING_MEDIA_MAX_SIZE_MB` without one), but is always
+  given at least 10 minutes: about 33 minutes at the default 500 MB. A slower one gets `408`
+  `request_timeout`, its partial file is removed and its upload slot freed. Partial files a
+  crashed worker leaves behind are removed by an hourly job once untouched for about 2 hours
+  45 minutes.
 - **Playback and download** have routes of their own:
   `/api/v1/projects/<key>/meetings/<n>/media/stream/` plays the recording with HTTP range
   requests, so people can jump to any point, and `.../media/download/` downloads it. Both are for
