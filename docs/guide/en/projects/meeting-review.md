@@ -114,6 +114,25 @@ Sometimes a secret is said out loud. **Redacting** hides part of a passage, or a
 - The transcript keeps its verified mark. The history marks the change as **Text hidden**, and the
   security audit log records who redacted which passage, never the text.
 
+### Issues that hold a copy of the words
+
+An issue created from passages with **Copy the quote into the issue** holds the words as they were
+said, in its description and its history. A redaction changes only the transcript, so it does not
+reach that copy. It still goes through at once, and it tells you which issues hold a copy:
+
+- The redaction's answer (`quote_copies` in the REST response) lists the issues whose copied words
+  came from the redacted passage, or from a passage it was split from or merged with. You see the key
+  and subject of the issues you may see; the others are only counted (`hidden_count`), so ask someone
+  who can see them to edit them.
+- The meeting's **History** tab shows the same list to everyone who may review the transcript, for
+  as long as the redaction stands: "Words a redaction hid were copied into issues before it".
+- Specivo does not change those issues. Edit each description to remove the words; the issue's own
+  history keeps the earlier version.
+- Issues created before Specivo 0.21.0 are listed as "created before copies were recorded: may
+  hold the words", since earlier versions did not record whether the box was ticked.
+- Once a meeting has a redaction, new issues created from its passages get only the link, never the
+  words (see [Selecting passages](meeting-passages.md#selecting-passages)).
+
 Only an instance administrator can undo a redaction (see
 [Undoing a redaction](#undoing-a-redaction)). A redaction is made through the REST API from a signed-in session
 (`POST /api/v1/projects/ACME/meetings/12/passages/34/redact/`), by someone who may review the
@@ -181,7 +200,8 @@ What a purge does:
 !!! warning "A purge cannot be undone"
     There is no way to get purged text back from Specivo. Copies outside the transcript are not
     changed: the meeting's **recording** still holds the spoken words (delete it on the meeting's
-    page if it must go too), an issue created with **Copy the quote** keeps its copy, another redaction that hid the same
+    page if it must go too), an issue created with **Copy the quote** keeps its copy (the **History** tab lists such issues, see
+    [Issues that hold a copy of the words](#issues-that-hold-a-copy-of-the-words)), another redaction that hid the same
     words (said again, or in another passage) keeps them until it is purged too, and
     **database backups** keep the text until they expire. Your administrator can clear the
     database's old row versions and age out backups as described in

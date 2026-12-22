@@ -197,7 +197,7 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
             description=(
                 "For create_issue: copy the quoted text into the description, where every reader of the issue "
                 "sees it. Default: true only for an open meeting and an issue of its own project, "
-                "if that project is not public."
+                "if that project is not public. Ignored in a meeting with redactions: never copied there."
             )
         ),
     ] = None,
@@ -220,7 +220,9 @@ async def specivo_link_passage(  # noqa: PLR0913 - the parameters are the tool's
     returns its key; the quote is copied into the description only by
     default for an open meeting and an issue of its own (not public)
     project, otherwise only with copy_quote=true: copied text is then visible
-    to everyone who reads the issue. op='decision' records a decision of the
+    to everyone who reads the issue. In a meeting with any redaction the
+    words are never copied, whatever copy_quote says: the issue gets only the
+    link, and the answer says why. op='decision' records a decision of the
     meeting's project (title, statement; needs manage_decisions) whose source
     is the selection. op='action_item' records an action item of the meeting
     (text, assignee, due_date; needs manage_meetings), from the selection or,

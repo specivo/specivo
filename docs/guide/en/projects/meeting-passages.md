@@ -64,7 +64,11 @@ Each action opens a small dialog that repeats the **Selected passages**:
   issue links back to the passages either way. **Copy the quote into the issue** puts the words in its
   description too. It is not ticked when the meeting is open only to its participants or the project
   is public, because everyone who can see the new issue would read the copied words; the dialog says
-  why.
+  why. In a meeting with a [redaction](meeting-review.md#redacted-text) the words are never copied:
+  the box cannot be ticked, and the issue gets only the link to the passages (and, in the meeting's
+  own project, a `meeting:ACME/12#p34` reference in its description). The same holds over the API
+  and for AI agents, whatever they ask for; the answer says the quote was not copied because the
+  meeting has redactions.
 - **Record a decision**: **Title**, **What was decided**, **Why (optional)** and **Status**
   (**Accepted** or **Proposed**). The selected passages become the decision's source in the
   [decision log](../wiki/decisions.md), where the decision reads "Decided in meeting “…” at 00:14:10".

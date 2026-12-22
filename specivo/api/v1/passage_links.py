@@ -19,7 +19,8 @@ selection of the meeting's passages: ``excerpt_id`` or ``parts``
   only for a link nobody made on purpose (422 ``link_not_pending``).
 - ``POST excerpt-issue/``: create an issue from the selection;
   ``add_issues`` in the issue's project (403); ``copy_quote`` defaults to
-  false for a meeting of its participants only.
+  false for a meeting of its participants only, and is ignored in a meeting
+  with redactions (only the link and anchor; ``quote_not_copied_reason``).
 
 Quotes for the Meetings block of an issue or page (``passage_link_reads``):
 ``GET /issues/{ref}/meeting-quotes/`` and
@@ -31,6 +32,8 @@ See ``specivo.services.passage_link_service`` and ``passage_link_rules``.
 """
 
 from __future__ import annotations
+
+from typing import cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +53,7 @@ from specivo.schemas.passage_link import (
     PassageIssueOut,
     PassageLinkCreate,
     PassageLinkOut,
+    QuoteNotCopiedReason,
 )
 from specivo.services import passage_link_reads
 from specivo.services.entity_link_types import wiki_ref
@@ -172,9 +176,16 @@ async def create_issue_from_passages(
     _project, meeting = await find_meeting(
         db, project_key, number, current_user, Permission.VIEW_MEETINGS, request=request, audit_reads=True
     )
-    issue, link, copied = await _links.create_issue(db, meeting, data, current_user)
-    out = await _out(db, link, current_user)
-    return PassageIssueOut(issue_id=issue.id, issue_ref=issue.display_key, url=out.url, quote_copied=copied, link=out)
+    made = await _links.create_issue(db, meeting, data, current_user)
+    out = await _out(db, made.link, current_user)
+    return PassageIssueOut(
+        issue_id=made.issue.id,
+        issue_ref=made.issue.display_key,
+        url=out.url,
+        quote_copied=made.copied,
+        quote_not_copied_reason=cast("QuoteNotCopiedReason | None", made.not_copied_reason),
+        link=out,
+    )
 
 
 async def _quotes(

@@ -7,11 +7,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from specivo.conversations.schemas.transcript_review import TranscriptChangeOut
 from specivo.schemas.excerpt import ExcerptPartOut, SelectionIn
 from specivo.schemas.meeting import ParticipantUserOut
 
 LinkType = Literal["discussed", "created_from", "action_for"]
 TargetType = Literal["issue", "wiki_page"]
+#: ``copied``: the quote was copied into the issue; ``unknown``: made before copies were recorded, may hold one.
+QuoteCopyState = Literal["copied", "unknown"]
+#: Why an issue created from passages did not get the quote: not asked for, or the meeting has redactions.
+QuoteNotCopiedReason = Literal["not_requested", "meeting_has_redactions"]
 
 
 class PassageLinkCreate(SelectionIn):
@@ -78,16 +83,54 @@ class PassageLinkOut(BaseModel):
     target_title: str
     url: str
     provenance: LinkProvenanceOut
+    #: Whether the issue holds a copy of the quoted words (``created_from`` links only; null: none).
+    quote_copy: QuoteCopyState | None = None
 
 
 class PassageIssueOut(BaseModel):
-    """The issue created from a passage, and the ``created_from`` link."""
+    """The issue created from a passage, and the ``created_from`` link.
+
+    ``quote_copied`` is false with ``quote_not_copied_reason``
+    ``meeting_has_redactions`` when the meeting has a redaction: then only the
+    link (and, in the meeting's project, its anchor) is written, whatever
+    ``copy_quote`` asked, so no words of a redacted transcript leave the meeting.
+    """
 
     issue_id: int
     issue_ref: str
     url: str
     quote_copied: bool
+    quote_not_copied_reason: QuoteNotCopiedReason | None = None
     link: PassageLinkOut
+
+
+class QuoteCopyIssueOut(BaseModel):
+    """An issue that holds a copy of words from the meeting, as the reader may see it."""
+
+    ref: str
+    title: str
+    url: str
+    #: ``unknown``: created before copies were recorded; it may hold the words.
+    quote_copy: QuoteCopyState
+
+
+class QuoteCopiesOut(BaseModel):
+    """The issues that still hold a copy of words a redaction hid.
+
+    A redaction changes the transcript only: these issues (their description
+    and history) keep the words as they were copied, so whoever redacts may
+    need to edit them. ``issues`` are the ones the reader may see; ``hidden_count``
+    counts the others, which someone who can see them has to edit.
+    """
+
+    issues: list[QuoteCopyIssueOut] = Field(default_factory=list)
+    hidden_count: int = 0
+
+
+class PassageRedactOut(TranscriptChangeOut):
+    """The result of a redaction: the passage now, and the issues that still hold a copy of its words."""
+
+    quote_copies: QuoteCopiesOut = Field(default_factory=QuoteCopiesOut)
 
 
 class QuotePassageOut(BaseModel):

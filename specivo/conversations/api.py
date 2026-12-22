@@ -159,7 +159,8 @@ from specivo.conversations.services.speaker_service import (
     register_mapping_listener,
     register_series_memory,
 )
-from specivo.conversations.services.transcript_redaction import can_see_redacted, has_redactions
+from specivo.conversations.services.transcript_redaction import can_see_redacted, has_redactions, redacted_numbers
+from specivo.conversations.services.transcript_redaction import lineage_of as passage_lineage
 from specivo.conversations.services.transcript_redaction import list_for_reader as redactions_for_reader
 from specivo.conversations.services.transcript_review import CODE_HAS_LINKS as PASSAGE_HAS_LINKS
 from specivo.conversations.services.transcript_review import TranscriptReviewService
@@ -258,11 +259,13 @@ __all__ = [
     "partition_overview",
     "passage_by_number",
     "passage_homes",
+    "passage_lineage",
     "passage_times_by_number",
     "passages_by_ids",
     "policy_for",
     "purge_project",
     "redaction_span",
+    "redacted_numbers",
     "redactions_for_reader",
     "register_forced_clear_check",
     "register_imported",

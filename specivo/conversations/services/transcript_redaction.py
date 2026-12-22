@@ -133,6 +133,7 @@ points at such a row yet: only a redaction's originals do, and it has none.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -231,6 +232,16 @@ async def has_redactions(session: AsyncSession, conversation_id: int) -> bool:
     return found is not None
 
 
+async def redacted_numbers(session: AsyncSession, conversation: Conversation) -> set[int]:
+    """The passage numbers the conversation's redactions name (an undone redaction is gone, so not its number)."""
+    rows = await session.scalars(
+        select(PassageRedaction.passage_number)
+        .where(PassageRedaction.kind == conversation.kind, PassageRedaction.conversation_id == conversation.id)
+        .distinct()
+    )
+    return set(rows)
+
+
 async def number_in_history(session: AsyncSession, conversation: Conversation, number: int) -> bool:
     """Whether passage *number* ever existed in the conversation: some revision row names it."""
     found = await session.scalar(
@@ -262,6 +273,23 @@ async def lineage_groups(session: AsyncSession, conversation: Conversation) -> l
 async def _lineage(session: AsyncSession, conversation: Conversation, number: int) -> set[int]:
     """*number* and every passage number a split or a merge joined to it, transitively."""
     return grow_lineage(await lineage_groups(session, conversation), number)
+
+
+async def lineage_of(session: AsyncSession, conversation: Conversation, numbers: Iterable[int]) -> set[int]:
+    """*numbers* and every passage number a split or a merge joined to any of them, transitively.
+
+    Core asks it of the numbers a redaction hid, to find quotes copied out of
+    any passage that holds (or once held) the same words.
+    """
+    wanted = set(numbers)
+    if not wanted:
+        return set()
+    groups = await lineage_groups(session, conversation)
+    out: set[int] = set()
+    for number in sorted(wanted):
+        if number not in out:
+            out |= grow_lineage(groups, number)
+    return out
 
 
 def grow_lineage(groups: list[set[int]], number: int) -> set[int]:

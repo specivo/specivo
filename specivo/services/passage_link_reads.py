@@ -216,6 +216,7 @@ async def links_out(session: AsyncSession, reader: User, links: Sequence[Passage
             target_title=nodes[items[link.id]].title,
             url=nodes[items[link.id]].url or "",
             provenance=proven[link.id],
+            quote_copy=cast("Any", link.quote_copy),
         )
         for link in shown
     ]

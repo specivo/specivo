@@ -231,6 +231,16 @@ deprovisioning, and an administrator can revoke all feeds of one person (see
 [Calendar feeds](configuration.md#calendar-feeds)). Feeds of accounts deactivated before the upgrade
 answer 404 as before, and are revoked when such an account is reactivated. No action is needed.
 
+### Redactions list the issues that hold copied words (migration `0179`)
+
+An issue created from meeting passages with **Copy the quote** now records the copy on its link, and
+redacting such a passage lists the issues that still hold the words (see
+[Issues that hold a copy of the words](../projects/meeting-review.md#issues-that-hold-a-copy-of-the-words)).
+In a meeting with a redaction, new issues get the link to the passages, never the words. Earlier
+versions did not record whether the quote was copied, so migration `0179` marks every issue
+created from passages before the upgrade as "may hold the words": a redaction lists them too. No
+action is needed.
+
 ## Upgrading to 0.20.0
 
 After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.

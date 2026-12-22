@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from specivo.conversations import api as conversations
 from specivo.core.lookup_cache import get_lookups
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS
 from specivo.services import decision_access
@@ -64,11 +65,14 @@ async def selection_context(
     actions = await actions_for(db, request, user, project, manage=manage)
     lookups = await get_lookups(db) if actions.issue or manage else None
     restricted = meeting.visibility == VISIBILITY_PARTICIPANTS
+    # A meeting with a redaction never has its words copied into an issue (the service ignores copy_quote).
+    redacted = actions.issue and await conversations.has_redactions(db, meeting.conversation_id)
     return {
         "actions": actions,
         "trackers": list(lookups.trackers) if lookups is not None else [],
         "assignees": action_assignees(out) if actions.action_item else [],
         # The quote is copied by default only where the issue's readers are the meeting's (the service's default).
-        "copy_quote_default": not restricted and not project.is_public,
+        "copy_quote_default": not restricted and not project.is_public and not redacted,
         "meeting_restricted": restricted,
+        "meeting_redacted": redacted,
     }

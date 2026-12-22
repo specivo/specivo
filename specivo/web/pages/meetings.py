@@ -46,6 +46,7 @@ from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.meeting import STATUS_SCHEDULED, STATUSES, TRANSCRIPT_NONE, VISIBILITIES, Meeting
 from specivo.models.sprint import Sprint
+from specivo.services import quote_copies
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.meeting_access import require_access
 from specivo.services.meeting_history import history_rows
@@ -334,6 +335,8 @@ async def _tab_context(
             "history_passage": ask.passage,
             "can_purge": purgeable and manage and await conversations.can_see_redacted(db, user, meeting.project_id),
             "can_undo": purgeable and manage and conversations.can_undo_redaction(user),
+            # For whoever may redact: the issues still holding copied words that a redaction hid.
+            "quote_copies": await quote_copies.copies_of_redactions(db, meeting, user) if manage else None,
         }
     return {}
 
