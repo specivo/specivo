@@ -38,6 +38,7 @@ from specivo.models.user import User
 from specivo.realtime.control import user_disabled
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.calendar_feed_revocation import revoke_all_feeds
 from specivo.services.session_service import SessionService
 
 __all__ = [
@@ -82,6 +83,7 @@ class DeactivationResult:
 
     sessions_revoked: int
     api_keys_deactivated: int
+    calendar_feeds_revoked: int = 0
 
 
 async def another_active_admin_exists(db: AsyncSession, user_id: int) -> bool:
@@ -110,6 +112,7 @@ def record_user_deprovisioned(
     actor_id: int | None,
     sessions_revoked: int,
     api_keys_deactivated: int,
+    calendar_feeds_revoked: int = 0,
     provider_slug: str | None = None,
     issuer: str | None = None,
     subject: str | None = None,
@@ -132,14 +135,17 @@ def record_user_deprovisioned(
         issuer=issuer,
         subject=subject,
         sessions_revoked=sessions_revoked,
+        calendar_feeds_revoked=calendar_feeds_revoked,
     )
     logger.info(
-        "user.deprovisioned user_id=%s reason=%s actor=%s sessions_revoked=%s api_keys_deactivated=%s",
+        "user.deprovisioned user_id=%s reason=%s actor=%s sessions_revoked=%s api_keys_deactivated=%s "
+        "calendar_feeds_revoked=%s",
         user_id,
         reason,
         actor_id,
         sessions_revoked,
         api_keys_deactivated,
+        calendar_feeds_revoked,
     )
 
 
@@ -167,7 +173,7 @@ class UserService:
         issuer: str | None = None,
         subject: str | None = None,
     ) -> DeactivationResult:
-        """Deactivate ``user``, revoke its sessions and switch its API keys off.
+        """Deactivate ``user``, revoke its sessions and calendar feeds, and switch its API keys off.
 
         ``provider_slug`` / ``issuer`` / ``subject`` name the identity whose
         refused sign-in caused it, for the audit trail.
@@ -187,6 +193,7 @@ class UserService:
             db, user.id, reason=DEACTIVATION_REVOKE_REASON, actor_id=actor_id
         )
         keys = await ApiKeyService().deactivate_all(db, user.id)
+        feeds = await revoke_all_feeds(db, user.id)
         user_disabled(db, user.id)
         record_user_deprovisioned(
             user_id=user.id,
@@ -194,11 +201,12 @@ class UserService:
             actor_id=actor_id,
             sessions_revoked=sessions,
             api_keys_deactivated=keys,
+            calendar_feeds_revoked=feeds,
             provider_slug=provider_slug,
             issuer=issuer,
             subject=subject,
         )
-        return DeactivationResult(sessions_revoked=sessions, api_keys_deactivated=keys)
+        return DeactivationResult(sessions_revoked=sessions, api_keys_deactivated=keys, calendar_feeds_revoked=feeds)
 
     async def reactivate(self, db: AsyncSession, user: User, *, actor_id: int | None) -> int:
         """Set a deactivated ``user`` active again; returns how many of its API keys stay inactive.

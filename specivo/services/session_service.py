@@ -78,8 +78,13 @@ class SessionService:
         keep_session_id: uuid.UUID | None = None,
         spare_access_of: uuid.UUID | None = None,
         actor_id: int | None = None,
+        audit_details: dict[str, int] | None = None,
     ) -> int:
         """Revoke every session of *user_id*, except *keep_session_id* if given.
+
+        *audit_details* are counts of what the same action revoked besides
+        sessions (``calendar_feeds_revoked``), added to its ``SESSIONS_REVOKED``
+        entry; a non-zero count writes the entry even when no session ended.
 
         *spare_access_of* names a session whose refresh rows are deleted like
         the rest but whose access tokens already issued are left to expire on
@@ -90,7 +95,9 @@ class SessionService:
         where: ColumnElement[bool] = RefreshToken.user_id == user_id
         if keep_session_id is not None:
             where = where & (RefreshToken.session_id != keep_session_id)
-        return await self._revoke_where(db, where, reason=reason, spare_id=spare_access_of, actor_id=actor_id)
+        return await self._revoke_where(
+            db, where, reason=reason, spare_id=spare_access_of, actor_id=actor_id, audit_details=audit_details
+        )
 
     async def revoke_by_idp_sid(
         self,
@@ -181,6 +188,7 @@ class SessionService:
         extra_ids: list[uuid.UUID] | None = None,
         spare_id: uuid.UUID | None = None,
         actor_id: int | None = None,
+        audit_details: dict[str, int] | None = None,
     ) -> int:
         from specivo.core.security import mark_sessions_revoked
 
@@ -205,9 +213,10 @@ class SessionService:
             "user_ids": sorted({row[1] for row in rows}),
             "session_count": len(session_ids),
             "row_count": len(rows),
+            **(audit_details or {}),
         }
         logger.info("sessions revoked", extra={"event": AuditEvent.SESSIONS_REVOKED.value, **details})
-        if session_ids:
+        if session_ids or any((audit_details or {}).values()):
             try:
                 record_event(AuditEvent.SESSIONS_REVOKED, user_id=actor_id, details=details)
             except Exception:

@@ -1,4 +1,4 @@
-"""Admin users API — list, create, change email, reset password, lock/unlock, deactivate/reactivate."""
+"""Admin users API — list, create, change email, reset password, lock/unlock, deactivate/reactivate, revoke feeds."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.realtime.control import user_disabled
 from specivo.schemas.auth import ApiKeyCreate, ApiKeyCreated, ApiKeyOut
+from specivo.schemas.calendar_feed import CalendarFeedsRevoked
 from specivo.schemas.hermes import (
     HermesReceiverCreate,
     HermesReceiverCreated,
@@ -32,6 +33,7 @@ from specivo.services.api_key_scope import project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.auth_utils import hash_password
+from specivo.services.calendar_feed_revocation import admin_revoke_feeds, revoke_all_feeds
 from specivo.services.email_change_service import EmailChangeService
 from specivo.services.hermes_receiver_service import HermesReceiverService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -231,11 +233,12 @@ async def reset_password(
     user.locked_until = None
     user.must_change_password = forced_change
     # A reset is compromise recovery: every session of the account ends now,
-    # access tokens included.
+    # access tokens included, and so do its calendar feed URLs.
     await SessionService().revoke_user_sessions(db, user.id, reason="admin_password_reset", actor_id=admin.id)
+    feeds = await revoke_all_feeds(db, user.id)
     await db.flush()
 
-    await _audit_member_change(db, request, admin, "password_reset", user)
+    await _audit_member_change(db, request, admin, "password_reset", user, calendar_feeds_revoked=feeds)
 
     return {"detail": "Password reset successfully"}
 
@@ -405,7 +408,7 @@ _user_svc = UserService()
 @router.post(
     "/admin/users/{user_id}/deactivate/",
     response_model=UserDeactivatedOut,
-    summary="Deactivate a user: revoke every session and switch off every API key (admin only)",
+    summary="Deactivate a user: revoke every session and calendar feed, switch off every API key (admin only)",
     responses={
         400: {"description": "Cannot deactivate your own account"},
         409: {"description": "The last active administrator cannot be deactivated"},
@@ -420,9 +423,10 @@ async def deactivate_user(
     """Deactivate the account, for every kind of user (password, SSO, service account).
 
     In one transaction: ``status`` becomes ``deactivated``, every session is
-    revoked (its access tokens stop working on the next request) and every API
+    revoked (its access tokens stop working on the next request), every API
     key is switched off (``is_active=false``; the keys are kept for the audit
-    trail). Reactivating the account later does not switch the keys back on.
+    trail) and every calendar feed is revoked. Reactivating the account later
+    does not switch the keys back on, nor bring the feeds back.
     """
     if user_id == admin.id:
         raise AppError(code="self_deactivate", message="Cannot deactivate your own account", status_code=400)
@@ -437,6 +441,7 @@ async def deactivate_user(
             **UserOut.model_validate(user).model_dump(),
             "sessions_revoked": result.sessions_revoked,
             "api_keys_deactivated": result.api_keys_deactivated,
+            "calendar_feeds_revoked": result.calendar_feeds_revoked,
         }
     )
 
@@ -467,6 +472,34 @@ async def reactivate_user(
     return UserReactivatedOut.model_validate(
         {**UserOut.model_validate(user).model_dump(), "inactive_api_keys": inactive}
     )
+
+
+@router.post(
+    "/admin/users/{user_id}/calendar-feeds/revoke/",
+    response_model=CalendarFeedsRevoked,
+    summary="Revoke every calendar feed of a user (admin signed in only)",
+    responses={
+        403: {"description": "Not an administrator, or called with an API key (api_key_not_allowed)"},
+        404: {"description": "No such user"},
+    },
+)
+async def revoke_user_calendar_feeds(
+    user_id: int,
+    request: Request,
+    admin: Annotated[User, Depends(require_admin_session_api)],
+    db: AsyncSession = DB_SESSION,
+) -> CalendarFeedsRevoked:
+    """Revoke all of the person's calendar feeds at once: their URLs answer 404 from now on.
+
+    For incident response, without deactivating the account. Needs an
+    administrator signed in: an API key gets 403 ``api_key_not_allowed``.
+    Audited as ``calendar_feeds_revoked`` with the count (no token), also when
+    the person had none. Other people's feeds are untouched.
+    """
+    target = await _get_user_or_404(db, user_id)
+    revoked = await admin_revoke_feeds(db, target, admin, request=request)
+    await db.commit()
+    return CalendarFeedsRevoked(revoked=revoked)
 
 
 # ---------------------------------------------------------------------------

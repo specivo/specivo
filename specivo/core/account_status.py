@@ -11,8 +11,10 @@ user, ``$git`` and other ``$`` principals) never sign in.
   sign-in, so a locked account keeps its keys; an unverified one too.
 
 Authentication (``core.security.get_user_from_token``,
-``ApiKeyService.authenticate``) and the checks repeated within a request
-(``services.transcript_access``) call these, so the rules cannot drift.
+``ApiKeyService.authenticate``), the checks repeated within a request
+(``services.transcript_access``) and the calendar feed lookup
+(``services.calendar_feed_service.owner_may_use``: a feed URL is a
+credential like an API key) call these, so the rules cannot drift.
 """
 
 from __future__ import annotations
@@ -48,7 +50,12 @@ def require_session_account(user: User) -> None:
         )
 
 
+def may_use_api_key(user: User) -> bool:
+    """Whether *user* may act through an API key or another long-lived credential (see the module docstring)."""
+    return not user.is_system_principal and user.status != "deactivated"
+
+
 def require_api_key_account(user: User) -> None:
-    """401 unless *user* may act through an API key (see the module docstring)."""
-    if user.is_system_principal or user.status == "deactivated":
+    """401 unless *user* may act through an API key (:func:`may_use_api_key`)."""
+    if not may_use_api_key(user):
         raise AppError(code="api_key_invalid", message=_("Invalid API key"), status_code=401)

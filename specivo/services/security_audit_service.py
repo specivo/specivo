@@ -544,6 +544,14 @@ class AuditEvent(StrEnum):
     CALENDAR_FEED_CREATED = "calendar_feed_created"
     CALENDAR_FEED_ROTATED = "calendar_feed_rotated"
     CALENDAR_FEED_REVOKED = "calendar_feed_revoked"
+    # An administrator revoked every calendar feed of another person: ``user_id`` the administrator,
+    # ``resource_type`` ``user`` and ``resource_id`` the person; ``details``: ``reason`` (``admin``),
+    # ``target_user_id``, ``target_login`` and ``count`` (never a token). Feeds revoked with an
+    # account's other credentials are counted in that path's own entry (``calendar_feeds_revoked``).
+    CALENDAR_FEEDS_REVOKED = "calendar_feeds_revoked"
+    # The instance switch ``calendar_feeds_enabled`` turned on or off: ``user_id`` the administrator;
+    # ``details``: ``setting``, ``old``, ``new`` and ``active_feeds`` (the feeds whose URLs it affects).
+    CALENDAR_FEEDS_SWITCH_CHANGED = "calendar_feeds_switch_changed"
 
 
 _VALID_EVENTS = frozenset(e.value for e in AuditEvent)
@@ -699,6 +707,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CALENDAR_FEED_CREATED,
             AuditEvent.CALENDAR_FEED_ROTATED,
             AuditEvent.CALENDAR_FEED_REVOKED,
+            AuditEvent.CALENDAR_FEEDS_REVOKED,
+            AuditEvent.CALENDAR_FEEDS_SWITCH_CHANGED,
             AuditEvent.CREDENTIAL_ISSUED,
             AuditEvent.CREDENTIAL_REVOKED,
         ],
@@ -1819,12 +1829,18 @@ class SecurityAuditService:
         user_id: int,
         request: Request | None = None,
         revoked_sessions: int = 0,
+        calendar_feeds_revoked: int | None = None,
     ) -> SecurityAuditLog:
         """Log a successful self-service password change. Core feature.
 
         *revoked_sessions* records how many of the user's other sessions were
-        revoked as part of the change. No password material is ever recorded.
+        revoked as part of the change; *calendar_feeds_revoked*, given for a
+        forced change, how many of their calendar feeds. No password material
+        is ever recorded.
         """
+        details: dict[str, Any] = {"revoked_sessions": revoked_sessions}
+        if calendar_feeds_revoked is not None:
+            details["calendar_feeds_revoked"] = calendar_feeds_revoked
         info = self.request_info(request)
         return await self._persist(
             session,
@@ -1833,7 +1849,7 @@ class SecurityAuditService:
             ip_address=info["ip_address"],
             request_id=info["request_id"],
             user_agent=info["user_agent"],
-            details={"revoked_sessions": revoked_sessions},
+            details=details,
         )
 
     async def log_password_hash_upgraded(

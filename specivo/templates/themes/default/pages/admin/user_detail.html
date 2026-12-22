@@ -179,7 +179,7 @@
   {# --- Account status: deactivate / reactivate (server-rendered; plain forms) --- #}
   <section class="card sp-account-status" style="padding: var(--sp-space-xl); margin-bottom: var(--sp-space-lg); max-width: 720px;" aria-labelledby="sp-account-status-heading">
     <h2 id="sp-account-status-heading" style="font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600; margin-bottom: var(--sp-space-xs);">{% trans %}Account status{% endtrans %}</h2>
-    {% if not account_code.startswith("works_for") %}
+    {% if not account_code.startswith("works_for") and account_code != "feeds_revoked" %}
     {% if account_message %}
     <div class="flash flash-success" role="status" style="margin: var(--sp-space-md) 0;">{{ account_message }}</div>
     {% endif %}
@@ -208,6 +208,27 @@
     {% endif %}
     {% endif %}
   </section>
+
+  {# --- Calendar feeds: revoke them all (server-rendered; plain form) --- #}
+  {% if not target_user.is_system %}
+  <section class="card sp-card-pad sp-mb-lg" style="max-width: 720px;" aria-labelledby="sp-admin-feeds-heading" data-testid="admin-user-calendar-feeds">
+    <h2 id="sp-admin-feeds-heading">{% trans %}Calendar feeds{% endtrans %}</h2>
+    {% if account_code == "feeds_revoked" and account_message %}
+    <div class="flash flash-success sp-mb-md" role="status">{{ account_message }}</div>
+    {% endif %}
+    <p class="sp-text-muted sp-mb-md" data-testid="admin-user-calendar-feeds-count">
+      {% trans count=calendar_feeds %}This person has {{ count }} active calendar feed.{% pluralize %}This person has {{ count }} active calendar feeds.{% endtrans %}
+      {% trans %}A feed address lets anyone who has it read the person's dates without signing in. Revoking stops every address at once; the person can create new feeds afterwards.{% endtrans %}
+    </p>
+    {% if calendar_feeds %}
+    <form method="post" action="{{ base }}/admin/users/{{ target_user.id }}/calendar-feeds/revoke/">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="sp-btn sp-btn-danger sp-btn-auto" data-testid="admin-user-revoke-feeds"
+              data-confirm="{% trans count=calendar_feeds %}Revoke this person's calendar feed? Its address stops working at once. This cannot be undone.{% pluralize %}Revoke all {{ count }} calendar feeds of this person? Their addresses stop working at once. This cannot be undone.{% endtrans %}">{% trans %}Revoke all calendar feeds{% endtrans %}</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endif %}
 
   {# --- Connected SSO accounts (server-rendered; plain forms) --- #}
   {% if not target_user.is_service_account %}

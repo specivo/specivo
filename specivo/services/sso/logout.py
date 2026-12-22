@@ -372,6 +372,7 @@ async def _deprovision(db: AsyncSession, provider: SsoProvider, identity_id: int
     from specivo.models.user import User
     from specivo.services.api_key_service import ApiKeyService
     from specivo.services.auth_utils import is_sso_only_user
+    from specivo.services.calendar_feed_revocation import revoke_all_feeds
 
     sessions = SessionService()
     found = (
@@ -402,7 +403,8 @@ async def _deprovision(db: AsyncSession, provider: SsoProvider, identity_id: int
 
     revoked = await sessions.revoke_user_sessions(db, user.id, reason=DEPROVISION_REASON)
     keys = await ApiKeyService().deactivate_all(db, user.id)
-    if revoked or keys:
+    feeds = await revoke_all_feeds(db, user.id)
+    if revoked or keys or feeds:
         events.user_deprovisioned(
             user_id=user.id,
             actor_id=None,
@@ -412,5 +414,6 @@ async def _deprovision(db: AsyncSession, provider: SsoProvider, identity_id: int
             subject=subject,
             sessions_revoked=revoked,
             api_keys_deactivated=keys,
+            calendar_feeds_revoked=feeds,
         )
     return revoked

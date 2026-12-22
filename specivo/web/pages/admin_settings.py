@@ -58,6 +58,11 @@ async def admin_settings(
     )
 
     anonymous_access_enabled = await is_anonymous_access_enabled(db)
+    # Calendar feeds have their own card too: the switch is audited (``set_feeds_enabled``).
+    from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY as CALENDAR_FEEDS_SETTING_KEY
+    from specivo.services.calendar_feed_service import feeds_enabled
+
+    calendar_feeds_enabled = await feeds_enabled(db)
     anonymous_access_projects = await list_projects_with_anonymous_permissions(db)
     from specivo.services.search_engine_service import (
         SEARCH_ENGINE_INDEXING_SETTING_KEY,
@@ -81,6 +86,7 @@ async def admin_settings(
         | EXCHANGE_RATE_SETTING_KEYS
         | {
             ANONYMOUS_ACCESS_SETTING_KEY,
+            CALENDAR_FEEDS_SETTING_KEY,
             SEARCH_ENGINE_INDEXING_SETTING_KEY,
             SIMILAR_ISSUES_SETTING_KEY,
             SETTING,
@@ -101,6 +107,7 @@ async def admin_settings(
             "settings": generic_settings,
             "anonymous_access_enabled": anonymous_access_enabled,
             "anonymous_access_projects": anonymous_access_projects,
+            "calendar_feeds_enabled": calendar_feeds_enabled,
             "search_engine_indexing": search_engine_indexing,
             "language_choices": language_choices,
             "current_default_language": current_default,
@@ -188,6 +195,21 @@ async def cross_project_suggestions(
     await set_instance_opt_in(db, enabled == "true", user, request)
     await db.commit()
     return redirect_to("/admin/settings/", status_code=303)
+
+
+@router.post("/admin/settings/calendar-feeds/", response_model=None)
+async def admin_settings_calendar_feeds(
+    request: Request,
+    user: Annotated[User, Depends(require_admin)],
+    db: AsyncSession = DB_SESSION,
+    enabled: Literal["true", "false"] = Form(...),
+) -> Response:
+    """Turn calendar feeds on or off for the instance; audited (``set_feeds_enabled``)."""
+    from specivo.services.calendar_feed_service import set_feeds_enabled
+
+    await set_feeds_enabled(db, enabled == "true", user, request=request)
+    await db.commit()
+    return redirect_to("/admin/settings/#calendar-feeds", status_code=303)
 
 
 @router.post("/admin/settings/search-engines/", response_model=None)

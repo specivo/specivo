@@ -52,6 +52,7 @@ from specivo.schemas.auth import (
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.auth_service import AuthService
 from specivo.services.auth_utils import validate_password_policy
+from specivo.services.calendar_feed_revocation import revoke_all_feeds
 from specivo.services.email_change_service import EmailChangeService
 
 router = APIRouter()
@@ -262,13 +263,13 @@ async def logout(
 
 @router.post(
     "/logout-all/",
-    summary="Revoke all sessions for the authenticated user",
+    summary="Revoke all sessions and calendar feeds of the authenticated user",
 )
 async def logout_all(
     db: DbSession,
     current_user: Annotated[User, Depends(get_account_user)],
 ) -> JSONResponse:
-    """Revoke all sessions for the currently authenticated user."""
+    """Revoke all sessions of the currently authenticated user, and all of their calendar feeds."""
     count = await _service.logout_all(session=db, user_id=current_user.id)
     response = JSONResponse(content={"revoked_count": count}, status_code=status.HTTP_200_OK)
     clear_auth_cookies(response)
@@ -446,11 +447,15 @@ async def change_password(
 
     On success every *other* session of this user is revoked; the session
     making the request survives, so the caller is not signed out of the page
-    they changed their password on.
+    they changed their password on. A forced change (the account carried
+    ``must_change_password``) also revokes every calendar feed of the user.
     """
     from specivo.services.security_audit_service import SecurityAuditService
 
     audit = SecurityAuditService()
+    # A forced change ends the calendar feed URLs too: the account's password
+    # was set by somebody else (an administrator, an import, an expiry).
+    forced = bool(current_user.must_change_password)
 
     try:
         hash_upgraded_from = await _service.change_password(
@@ -482,6 +487,7 @@ async def change_password(
         keep_refresh_token_raw=refresh_token_cookie,
         caller_access_token_raw=_request_access_token(request, access_token_cookie),
     )
+    feeds_revoked = await revoke_all_feeds(db, current_user.id) if forced else None
 
     async with best_effort_audit(db, "password_changed", user_id=current_user.id):
         if hash_upgraded_from is not None:
@@ -496,6 +502,7 @@ async def change_password(
             user_id=current_user.id,
             request=request,
             revoked_sessions=revoked,
+            calendar_feeds_revoked=feeds_revoked,
         )
 
     # Commit before responding: the browser reloads its session state as soon

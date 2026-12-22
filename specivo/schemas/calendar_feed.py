@@ -59,3 +59,17 @@ class CalendarFeedCreated(CalendarFeedOut):
     """A feed just created or rotated: ``url`` is shown this once and cannot be read again."""
 
     url: str = Field(description="The secret feed URL to subscribe to; anyone with it can read the feed")
+
+
+class CalendarFeedsSwitch(BaseModel):
+    """The instance switch (``/api/v1/admin/settings/calendar-feeds/``): feeds on or off for everyone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+
+
+class CalendarFeedsRevoked(BaseModel):
+    """What ``POST /api/v1/admin/users/{id}/calendar-feeds/revoke/`` did."""
+
+    revoked: int = Field(description="How many active feeds of the person were revoked")

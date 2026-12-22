@@ -71,6 +71,7 @@ from specivo.realtime.publisher import drain
 from specivo.services.agent_owner_service import AgentOwnerService
 from specivo.services.anonymous_user_service import RESERVED_LOGIN_PREFIX, is_reserved_login
 from specivo.services.auth_utils import hash_password, legacy_hashes_expired
+from specivo.services.calendar_feed_revocation import revoke_all_feeds
 from specivo.services.metadata_schema_service import InvalidIssues, MetadataSchemaService
 from specivo.services.password_hashers import (
     BCRYPT_PREFIXES,
@@ -159,10 +160,11 @@ async def _reset_password(
     user.failed_login_count = 0
     user.locked_until = None
     # An operator reset is compromise recovery: every existing session of the
-    # account ends now, its access tokens included.
+    # account ends now, its access tokens included, and so do its calendar feed URLs.
     revoked = await SessionService().revoke_user_sessions(session, user.id, reason="admin_cli_password_reset")
+    feeds = await revoke_all_feeds(session, user.id)
     await session.commit()
-    print(f"Password reset for user '{login}'. Sessions revoked: {revoked}.")
+    print(f"Password reset for user '{login}'. Sessions revoked: {revoked}. Calendar feeds revoked: {feeds}.")
 
 
 async def _run_create(args: argparse.Namespace) -> None:
@@ -356,10 +358,12 @@ async def expire_legacy_passwords(session: AsyncSession, algorithm: str | None =
         return 0
     # The password is replaced by one nobody knows: every session of these
     # accounts ends now (a session left behind could not even complete the
-    # forced change, which asks for the current password).
+    # forced change, which asks for the current password). Their calendar feed
+    # URLs end too, as with every forced password change.
     sessions = SessionService()
     for user_id in user_ids:
         await sessions.revoke_user_sessions(session, user_id, reason="legacy_password_expired")
+        await revoke_all_feeds(session, user_id)
     # One hash of a discarded random secret serves every row: nobody can
     # produce a password matching it, so sharing it reveals nothing.
     unusable = hash_password(secrets.token_urlsafe(32))
