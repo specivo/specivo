@@ -74,6 +74,7 @@ docker compose up -d
 | `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`, at most `2000`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
 | `MEETING_MEDIA_PROJECT_QUOTA_GB` | Total size of the recordings of all meetings of one project, in GB. Default `20`; `0` means no quota. An upload that would pass it is refused with `413` (`media_quota_exceeded`). See [Meeting recordings](#meeting-recordings). |
 | `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` | Recording uploads one user may run at the same time. Default `2`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`). |
+| `MEETING_MEDIA_MAX_STREAMS_PER_USER` | Recording playback and download responses one user may have open at the same time. Default `10`; `0` means no cap. One more is refused with `429` (`media_streams_busy`) and `Retry-After: 5`. An agent acting for a person counts against that person. See [Meeting recordings](#meeting-recordings). |
 | `MEETING_MEDIA_MIN_FREE_GB` | Free space, in GB, the attachments volume keeps after a recording upload. Default `2`; `0` turns the check off. An upload that would leave less is refused with `507` (`insufficient_storage`). |
 | `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (bundled in the media image). A path that does not exist turns the metadata off. |
 | `FFPROBE_TIMEOUT_SECONDS` | Seconds one probe may run before it is killed. Default `30`. |
@@ -1315,6 +1316,21 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   explicitly on these routes; the timeout restarts on each write, so a slow read that keeps going is
   not cut off). Uploads have no
   connection cap in nginx; the per-user upload cap below applies.
+- **Playback and download per user:** `MEETING_MEDIA_MAX_STREAMS_PER_USER` (default 10, `0` turns
+  it off) bounds the playback and download responses one user has open at the same time, whatever
+  their addresses, so one account cannot take the instance's 200 connections alone. A request
+  counts from when it is accepted until its last byte is sent, it fails, or the client goes away;
+  each range request of a player counts only while it is open, and a `HEAD` request does not
+  count. One more gets `429` with the code `media_streams_busy` and a `Retry-After: 5` header,
+  and is not written to the audit log. API clients should wait that long and retry; a browser
+  player shows an error, and plays again once the page is reloaded after another recording has
+  finished. Requests
+  through an API key count against the person the key acts for: a person's own key, or an
+  agent working for that person, shares the person's allowance; an agent that works for nobody
+  has its own. The count lives in Valkey; if Valkey cannot be reached, playback is allowed and a
+  warning is logged. The bundled nginx closes a connection whose reader has paused for 60
+  seconds, which frees its place; behind a proxy of your own, set a send (write) timeout on
+  these routes too, or a paused player keeps its place while its connection stays open.
 - **Limits beyond one file**, each turned off with `0`, and each refused before the recording
   is stored, leaving nothing on disk:
   - `MEETING_MEDIA_PROJECT_QUOTA_GB` (default 20) bounds the recordings of all meetings of a

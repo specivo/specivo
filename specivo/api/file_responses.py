@@ -10,14 +10,19 @@ thumbnail, a meeting's recording) answers with :class:`HardenedFileResponse`:
 - the file is opened before anything is sent and served from that open
   file: one removed before the open is answered with the route's own 404
   error, rendered like any other error of the app, instead of a 500 or a
-  cut-off 200; one removed after it is still sent whole.
+  cut-off 200; one removed after it is still sent whole;
+- a route may give it a *hold*: something the answer keeps (a per-user
+  stream slot, renewed while it is kept) from before its first byte until
+  its last is sent, it fails, or the client goes away. Starlette's file
+  response watches for ``http.disconnect`` while it sends and stops there,
+  so a client that leaves mid-body ends the hold too.
 """
 
 from __future__ import annotations
 
 import os
 import stat
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import TYPE_CHECKING
 
 import anyio
@@ -28,7 +33,8 @@ from starlette.requests import Request
 from specivo.core.exceptions import app_error_handler
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncIterator, Callable, Mapping
+    from contextlib import AbstractAsyncContextManager
 
     from starlette.types import Message, Receive, Scope, Send
 
@@ -51,7 +57,9 @@ class HardenedFileResponse(FileResponse):
     """A :class:`FileResponse` with its headers on every answer, and *missing* instead of a 500 for a vanished file.
 
     *headers* default to :data:`FILE_HEADERS`. *missing* is the error the route
-    answers for a file it cannot serve (its ``NotFoundError``).
+    answers for a file it cannot serve (its ``NotFoundError``). *hold*, when
+    given, is entered around the whole answer, whichever it is (see the
+    module docstring).
 
     The file is opened before anything is sent, and every part of the answer
     is read from that open file (its size and dates from ``fstat``). So a
@@ -70,9 +78,11 @@ class HardenedFileResponse(FileResponse):
         media_type: str | None = None,
         filename: str | None = None,
         content_disposition_type: str = "attachment",
+        hold: Callable[[], AbstractAsyncContextManager[None]] | None = None,
     ) -> None:
         self._file_headers = dict(FILE_HEADERS if headers is None else headers)
         self._missing = missing
+        self._hold = hold
         self._handle: anyio.AsyncFile[bytes] | None = None
         super().__init__(
             path,
@@ -83,6 +93,12 @@ class HardenedFileResponse(FileResponse):
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async with AsyncExitStack() as stack:
+            if self._hold is not None:
+                await stack.enter_async_context(self._hold())
+            await self._serve(scope, receive, send)
+
+    async def _serve(self, scope: Scope, receive: Receive, send: Send) -> None:
         async def hardened(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
