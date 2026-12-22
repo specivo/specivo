@@ -335,6 +335,16 @@ async def _target_or_404(db: AsyncSession, user_id: int) -> User:
     return target
 
 
+async def _person_target_or_404(db: AsyncSession, user_id: int) -> User:
+    """As :func:`_target_or_404`, and 404 for every system account (they own no feeds or sessions)."""
+    from fastapi import HTTPException
+
+    target = await _target_or_404(db, user_id)
+    if target.is_system_principal:
+        raise HTTPException(status_code=404, detail="User not found")
+    return target
+
+
 def _user_page_redirect(user_id: int, account: str) -> RedirectResponse:
     return redirect_to(prefixed(f"/admin/users/{user_id}/?account={account}"), status_code=303)
 
@@ -382,13 +392,9 @@ async def admin_revoke_calendar_feeds(
     db: AsyncSession = DB_SESSION,
 ) -> RedirectResponse:
     """Revoke every calendar feed of the account (admin, signed-in session only); audited."""
-    from fastapi import HTTPException
-
     from specivo.services.calendar_feed_revocation import admin_revoke_feeds
 
-    target = await _target_or_404(db, user_id)
-    if target.is_system_principal:  # as the API route: system accounts own no feeds
-        raise HTTPException(status_code=404, detail="User not found")
+    target = await _person_target_or_404(db, user_id)
     await admin_revoke_feeds(db, target, user, request=request)
     await db.commit()
     return _user_page_redirect(user_id, "feeds_revoked")
@@ -402,13 +408,9 @@ async def admin_sign_out_everywhere(
     db: AsyncSession = DB_SESSION,
 ) -> RedirectResponse:
     """End every session and calendar feed of the account (admin, signed-in session only); audited."""
-    from fastapi import HTTPException
-
     from specivo.services.user_service import UserService
 
-    target = await _target_or_404(db, user_id)
-    if target.is_system_principal:  # as the API route: system accounts are never signed out
-        raise HTTPException(status_code=404, detail="User not found")
+    target = await _person_target_or_404(db, user_id)
     await UserService().admin_sign_out_everywhere(db, target, user, request=request)
     await db.commit()
     return _user_page_redirect(user_id, "signed_out")
@@ -417,21 +419,26 @@ async def admin_sign_out_everywhere(
 @router.post("/admin/users/{user_id}/email/", response_model=None)
 async def admin_change_user_email(
     user_id: int,
+    request: Request,
     user: Annotated[User, Depends(require_admin_session)],
     db: AsyncSession = DB_SESSION,
     email: Annotated[str, Form(max_length=320)] = "",
 ) -> RedirectResponse:
     """Change an account's address directly (set and marked verified); audited, both addresses notified.
 
-    Session-only like the API route: the address receives password reset links.
+    Session-only like the API route: the address receives password reset links. The person's
+    sessions and calendar feeds end; an administrator changing their own address stays signed in.
     """
+    from specivo.core.access_tokens import request_session_id
     from specivo.core.exceptions import AppError, ConflictError
     from specivo.services.anonymous_user_service import AnonymousUserProtectedError
     from specivo.services.email_change_service import EmailChangeService, can_receive_mail
 
     target = await _target_or_404(db, user_id)
     try:
-        old_email, _new_email = await EmailChangeService().admin_set_email(db, target, email, admin=user)
+        old_email, _new_email = await EmailChangeService().admin_set_email(
+            db, target, email, admin=user, caller_session_id=await request_session_id(request, db, user.id)
+        )
     except ConflictError:
         return _user_page_redirect(user_id, "email_taken")
     except AnonymousUserProtectedError:

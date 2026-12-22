@@ -37,6 +37,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.auth import ApiKey
 from specivo.models.user import User
 from specivo.realtime.control import user_disabled
+from specivo.services.account_recovery_links import invalidate_email_changes, invalidate_password_resets
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.calendar_feed_revocation import ensure_admin_session, revoke_all_feeds
@@ -47,11 +48,11 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ADMIN_SIGN_OUT_REASON",
+    "AccessRevoked",
     "DEACTIVATION_REVOKE_REASON",
     "LAST_ADMIN_LOCK_KEY",
     "DeactivationResult",
     "LastActiveAdminError",
-    "SignedOutEverywhere",
     "UserService",
     "another_active_admin_exists",
     "record_user_deprovisioned",
@@ -96,11 +97,13 @@ class DeactivationResult:
 
 
 @dataclass(frozen=True, slots=True)
-class SignedOutEverywhere:
-    """What an administrator's "sign out everywhere" ended."""
+class AccessRevoked:
+    """What :meth:`UserService.revoke_sessions_and_feeds` ended (and so "sign out everywhere")."""
 
     sessions_revoked: int
     calendar_feeds_revoked: int
+    email_changes_cancelled: int = 0
+    password_resets_cancelled: int = 0
 
 
 async def another_active_admin_exists(db: AsyncSession, user_id: int) -> bool:
@@ -231,31 +234,48 @@ class UserService:
 
     async def revoke_sessions_and_feeds(
         self, db: AsyncSession, user_id: int, *, reason: str, actor_id: int | None = None
-    ) -> tuple[int, int]:
-        """End every session and calendar feed of *user_id*.
+    ) -> AccessRevoked:
+        """End every session, calendar feed and pending recovery link of *user_id*.
 
         Compromise recovery (an administrator's or an operator's password reset, expired legacy
         passwords, an administrator's "sign out everywhere"): the feeds are swept first, under the
-        account's row lock (``calendar_feed_revocation``), then the sessions, and the feed count
-        goes into the ``SESSIONS_REVOKED`` entry as ``calendar_feeds_revoked``.
-        Returns ``(refresh rows deleted, feeds revoked)``.
+        account's row lock (``calendar_feed_revocation``), then a pending email-change link and
+        every unused password-reset link (``account_recovery_links``), then the sessions. The
+        counts go into the ``SESSIONS_REVOKED`` entry.
         """
         feeds = await revoke_all_feeds(db, user_id)
+        email_changes = await invalidate_email_changes(db, user_id)
+        password_resets = await invalidate_password_resets(db, user_id)
         sessions = await SessionService().revoke_user_sessions(
-            db, user_id, reason=reason, actor_id=actor_id, audit_details={"calendar_feeds_revoked": feeds}
+            db,
+            user_id,
+            reason=reason,
+            actor_id=actor_id,
+            audit_details={
+                "calendar_feeds_revoked": feeds,
+                "email_changes_cancelled": email_changes,
+                "password_resets_cancelled": password_resets,
+            },
         )
-        return sessions, feeds
+        return AccessRevoked(
+            sessions_revoked=sessions,
+            calendar_feeds_revoked=feeds,
+            email_changes_cancelled=email_changes,
+            password_resets_cancelled=password_resets,
+        )
 
     async def admin_sign_out_everywhere(
         self, db: AsyncSession, target: User, actor: User, request: Request | None = None
-    ) -> SignedOutEverywhere:
+    ) -> AccessRevoked:
         """End every session and calendar feed of *target* as administrator *actor*. Always audited.
 
         For a suspected account compromise: one step, feeds first under the owner's row lock, then
-        the sessions (:meth:`revoke_sessions_and_feeds`). A signed-in administrator only: 403 for
+        pending email-change and password-reset links, then the sessions
+        (:meth:`revoke_sessions_and_feeds`). A signed-in administrator only: 403 for
         anyone else and 403 ``api_key_not_allowed`` through an API key (REST or MCP). API keys,
-        the password and the account status stay as they are. Audited as ``member_change``
-        (``action`` ``signed_out_everywhere``) with both counts, never a token, also when there
+        the password and the account status stay as they are; *target* may not be *actor* (400
+        ``sign_out_self``). Audited as ``member_change``
+        (``action`` ``signed_out_everywhere``) with the counts, never a token, also when there
         was nothing to end.
         """
         from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -264,9 +284,14 @@ class UserService:
             actor, _("Signing another person out everywhere needs a signed-in session; API keys cannot do it.")
         )
         refuse_system_user(target)
-        sessions, feeds = await self.revoke_sessions_and_feeds(
-            db, target.id, reason=ADMIN_SIGN_OUT_REASON, actor_id=actor.id
-        )
+        if target.id == actor.id:
+            # It would end the very session the administrator is using; their own sessions page does it.
+            raise AppError(
+                code="sign_out_self",
+                message=_("Use Sign out everywhere on your own sessions page to end your own sessions."),
+                status_code=400,
+            )
+        done = await self.revoke_sessions_and_feeds(db, target.id, reason=ADMIN_SIGN_OUT_REASON, actor_id=actor.id)
         await SecurityAuditService().log_event(
             db,
             AuditEvent.MEMBER_CHANGE,
@@ -277,8 +302,10 @@ class UserService:
                 "action": ADMIN_SIGN_OUT_REASON,
                 "target_user_id": target.id,
                 "target_login": target.login,
-                "sessions_revoked": sessions,
-                "calendar_feeds_revoked": feeds,
+                "sessions_revoked": done.sessions_revoked,
+                "calendar_feeds_revoked": done.calendar_feeds_revoked,
+                "email_changes_cancelled": done.email_changes_cancelled,
+                "password_resets_cancelled": done.password_resets_cancelled,
             },
             request=request,
         )
@@ -286,10 +313,10 @@ class UserService:
             "user.signed_out_everywhere user_id=%s admin_id=%s sessions=%s calendar_feeds=%s",
             target.id,
             actor.id,
-            sessions,
-            feeds,
+            done.sessions_revoked,
+            done.calendar_feeds_revoked,
         )
-        return SignedOutEverywhere(sessions_revoked=sessions, calendar_feeds_revoked=feeds)
+        return done
 
     async def reactivate(self, db: AsyncSession, user: User, *, actor_id: int | None) -> int:
         """Set a deactivated ``user`` active again; returns how many of its API keys stay inactive.

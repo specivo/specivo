@@ -425,7 +425,7 @@ class TestRevokedWithTheAccount:
         assert await _answers(client, tokens) == [404, 404]
         assert await _answers(client, kept) == [200]
         [done] = [r for r in await _rows(db_session, AuditEvent.PASSWORD_RESET_COMPLETED) if r.user_id == user.id]
-        assert done.details == {"calendar_feeds_revoked": 2}
+        assert done.details == {"calendar_feeds_revoked": 2, "email_changes_cancelled": 0}
         rows = [
             r for r in await _rows(db_session, AuditEvent.SESSIONS_REVOKED) if r.details["reason"] == "password_reset"
         ]
@@ -614,6 +614,8 @@ class TestAdminSignOutEverywhere:
             "target_login": target.login,
             "sessions_revoked": 2,
             "calendar_feeds_revoked": 2,
+            "email_changes_cancelled": 0,
+            "password_resets_cancelled": 0,
         }
         assert all(token not in repr(row.details) for token in [*tokens, *sessions])
         ended = [r for r in await _rows(db_session, AuditEvent.SESSIONS_REVOKED) if target.id in r.details["user_ids"]]
@@ -720,7 +722,7 @@ class TestAdminSignOutEverywhere:
 
         resp = await browser.post(f"/admin/users/{target.id}/sign-out-everywhere/")
 
-        assert resp.status_code in (403, 404)
+        assert resp.status_code == 403
         assert await _answers(client, tokens) == [200]
 
 

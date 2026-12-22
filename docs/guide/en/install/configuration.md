@@ -1255,9 +1255,10 @@ curl -X POST https://specivo.example.com/api/v1/admin/users/42/sign-out-everywhe
   -H "Authorization: Bearer $ADMIN_SESSION_TOKEN"
 ```
 
-The answer gives both counts (`{"sessions_revoked": 3, "calendar_feeds_revoked": 2}`). API keys,
-the password and the account status are not changed: reset the password or deactivate the account
-as well if you need to. An API key gets 403 `api_key_not_allowed`, and there is no MCP tool for it.
+The answer gives both counts (`{"sessions_revoked": 3, "calendar_feeds_revoked": 2}`). A pending
+email address change and unused password reset links of the person stop working too. API keys, the
+password and the account status are not changed: reset the password or deactivate the account as
+well if you need to. To sign yourself out everywhere, use your own sessions page instead. An API key gets 403 `api_key_not_allowed`, and there is no MCP tool for it.
 It is recorded in the audit log as `member_change` with the action `signed_out_everywhere` and both
 counts.
 

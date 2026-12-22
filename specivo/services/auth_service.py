@@ -164,6 +164,7 @@ class PasswordResetDone:
 
     user_id: int
     calendar_feeds_revoked: int
+    email_changes_cancelled: int = 0
 
 
 #: ``secret_box`` purpose of ``RefreshToken.id_token_encrypted``.
@@ -823,16 +824,17 @@ class AuthService:
         """Reset a user's password using a valid reset token.
 
         A reset is the compromise-recovery path: every session and calendar feed of the account
-        ends (feeds first, under the account's row lock, as in ``calendar_feed_revocation``), and
-        the feed count goes into the ``SESSIONS_REVOKED`` entry. Returns who was reset and how
-        many feeds ended. Raises ``AppError`` if the token is invalid, expired, or already used.
+        ends, and so does a pending email-change link (feeds first, under the account's row lock,
+        as in ``calendar_feed_revocation``); the counts go into the ``SESSIONS_REVOKED`` entry.
+        Returns who was reset and what ended. Raises ``AppError`` if the token is invalid, expired, or already used.
         """
+        from specivo.services.account_recovery_links import invalidate_email_changes
         from specivo.services.calendar_feed_revocation import revoke_all_feeds
 
         token_hash = _hash_token(token)
 
-        # Find token record
-        stmt = select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+        # Find token record, locked: two requests with one link cannot both pass the used_at check.
+        stmt = select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash).with_for_update()
         result = await session.execute(stmt)
         record = result.scalar_one_or_none()
 
@@ -872,8 +874,10 @@ class AuthService:
                 status_code=400,
             )
 
-        # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
+        # Feeds first: the sweep locks the account's row, so no feed is created meanwhile. Then a
+        # pending email-change link: started before the reset, it could still move the account.
         feeds = await revoke_all_feeds(session, user.id)
+        email_changes = await invalidate_email_changes(session, user.id)
 
         # Update password
         user.password_hash = hash_password(new_password)
@@ -899,11 +903,11 @@ class AuthService:
             user.id,
             reason="password_reset",
             actor_id=user.id,
-            audit_details={"calendar_feeds_revoked": feeds},
+            audit_details={"calendar_feeds_revoked": feeds, "email_changes_cancelled": email_changes},
         )
 
         await session.flush()
-        return PasswordResetDone(user_id=user.id, calendar_feeds_revoked=feeds)
+        return PasswordResetDone(user_id=user.id, calendar_feeds_revoked=feeds, email_changes_cancelled=email_changes)
 
     # ------------------------------------------------------------------
     # Self-service password change

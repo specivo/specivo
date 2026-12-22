@@ -81,9 +81,13 @@ class TestResetPasswordWithToken:
                 "specivo.services.auth_service._sessions.revoke_user_sessions", new=AsyncMock(return_value=0)
             ) as revoke,
             patch("specivo.services.calendar_feed_revocation.revoke_all_feeds", new=AsyncMock(return_value=3)) as feeds,
+            patch(
+                "specivo.services.account_recovery_links.invalidate_email_changes", new=AsyncMock(return_value=1)
+            ) as email_changes,
         ):
             self.revoke = revoke
             self.feeds = feeds
+            self.email_changes = email_changes
             yield
 
     async def test_revokes_every_session_of_the_user(self):
@@ -108,9 +112,10 @@ class TestResetPasswordWithToken:
             user.id,
             reason="password_reset",
             actor_id=user.id,
-            audit_details={"calendar_feeds_revoked": 3},
+            audit_details={"calendar_feeds_revoked": 3, "email_changes_cancelled": 1},
         )
-        assert (done.user_id, done.calendar_feeds_revoked) == (user.id, 3)
+        self.email_changes.assert_awaited_once_with(session, user.id)
+        assert (done.user_id, done.calendar_feeds_revoked, done.email_changes_cancelled) == (user.id, 3, 1)
 
     async def test_resets_password_with_valid_token(self):
         """reset_password_with_token updates the user's password hash."""

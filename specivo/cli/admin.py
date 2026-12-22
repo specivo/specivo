@@ -160,9 +160,12 @@ async def _reset_password(
     user.locked_until = None
     # An operator reset is compromise recovery: every existing session of the
     # account ends now, its access tokens included, and so do its calendar feed URLs.
-    revoked, feeds = await UserService().revoke_sessions_and_feeds(session, user.id, reason="admin_cli_password_reset")
+    revoked = await UserService().revoke_sessions_and_feeds(session, user.id, reason="admin_cli_password_reset")
     await session.commit()
-    print(f"Password reset for user '{login}'. Sessions revoked: {revoked}. Calendar feeds revoked: {feeds}.")
+    print(
+        f"Password reset for user '{login}'. Sessions revoked: {revoked.sessions_revoked}. "
+        f"Calendar feeds revoked: {revoked.calendar_feeds_revoked}."
+    )
 
 
 async def _run_create(args: argparse.Namespace) -> None:

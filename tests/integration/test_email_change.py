@@ -410,6 +410,7 @@ async def test_admin_change_audits_and_notifies_both_addresses(
         "target_login": "emctarget",
         "old_email": "emc-target-old@example.com",
         "new_email": "emc-target-new@example.com",
+        "revoked_sessions": 0,
         "calendar_feeds_revoked": 0,
     }
 

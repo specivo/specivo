@@ -407,6 +407,7 @@ async def reset_password(
             user_id=done.user_id,
             request=request,
             calendar_feeds_revoked=done.calendar_feeds_revoked,
+            email_changes_cancelled=done.email_changes_cancelled,
         )
 
     return {"detail": "Password has been reset successfully."}

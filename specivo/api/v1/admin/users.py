@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.api.deps import refuse_api_key
 from specivo.api.v1.admin import require_admin_api, require_admin_session_api
 from specivo.api.v1.hermes_receivers import created_out, patched_out
+from specivo.core.access_tokens import request_session_id
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError
 from specivo.core.utils import utcnow
@@ -241,12 +242,19 @@ async def reset_password(
     user.must_change_password = forced_change
     # A reset is compromise recovery: every session of the account ends now,
     # access tokens included, and so do its calendar feed URLs.
-    _sessions, feeds = await _user_svc.revoke_sessions_and_feeds(
-        db, user.id, reason="admin_password_reset", actor_id=admin.id
-    )
+    revoked = await _user_svc.revoke_sessions_and_feeds(db, user.id, reason="admin_password_reset", actor_id=admin.id)
     await db.flush()
 
-    await _audit_member_change(db, request, admin, "password_reset", user, calendar_feeds_revoked=feeds)
+    await _audit_member_change(
+        db,
+        request,
+        admin,
+        "password_reset",
+        user,
+        calendar_feeds_revoked=revoked.calendar_feeds_revoked,
+        email_changes_cancelled=revoked.email_changes_cancelled,
+        password_resets_cancelled=revoked.password_resets_cancelled,
+    )
 
     return {"detail": "Password reset successfully"}
 
@@ -270,17 +278,22 @@ class AdminEmailChange(BaseModel):
 async def change_user_email(
     user_id: int,
     body: AdminEmailChange,
+    request: Request,
     admin: Annotated[User, Depends(require_admin_session_api)],
     db: AsyncSession = DB_SESSION,
 ) -> UserOut:
     """Set the address and mark it verified, without a confirmation link.
 
     Session-only: the address receives password reset links, so setting it
-    hands out a way to sign in. The change is audited (``email_changed``,
-    ``by: admin``) and both the old and the new address get a notice.
+    hands out a way to sign in. The person's sessions and calendar feeds end
+    (an administrator changing their own address keeps the session they call
+    with). The change is audited (``email_changed``, ``by: admin``) and both
+    the old and the new address get a notice.
     """
     target = await _get_user_or_404(db, user_id)
-    await EmailChangeService().admin_set_email(db, target, body.email, admin=admin)
+    await EmailChangeService().admin_set_email(
+        db, target, body.email, admin=admin, caller_session_id=await request_session_id(request, db, admin.id)
+    )
     await db.commit()
     await db.refresh(target)
     return UserOut.model_validate(target)
@@ -515,6 +528,7 @@ async def revoke_user_calendar_feeds(
     response_model=SignedOutEverywhereOut,
     summary="End every session and calendar feed of a user (admin signed in only)",
     responses={
+        400: {"description": "The administrator named themselves (sign_out_self): use /auth/logout-all/"},
         403: {"description": "Not an administrator, or called with an API key (api_key_not_allowed)"},
         404: {"description": "No such user"},
     },
