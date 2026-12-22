@@ -81,6 +81,10 @@ def test_a_bare_address_without_prefix_is_accepted(tmp_path):
         '["2001:db8::1::2"]',
         '["1.2.3.256"]',
         '["10.0.0.1; deny all"]',
+        '["1:2:3"]',
+        '["1:2:3:4:5:6:7:8:9"]',
+        '["1:2:3:4:5:6:7:8::"]',
+        '["10.0.0.1/0000"]',
         "notalist",
     ],
 )
@@ -104,3 +108,9 @@ def test_an_empty_hops_value_is_the_default_of_one(tmp_path):
     result, out = _run(tmp_path, '["10.0.0.1/32"]', "")
     assert result.returncode == 0, result.stderr
     assert "real_ip_recursive off;" in out.read_text().splitlines()
+
+
+def test_an_ipv6_address_with_a_double_colon_may_have_seven_groups(tmp_path):
+    result, out = _run(tmp_path, '["::1:2:3:4:5:6:7"]', "1")
+    assert result.returncode == 0, result.stderr
+    assert "set_real_ip_from ::1:2:3:4:5:6:7;" in out.read_text().splitlines()

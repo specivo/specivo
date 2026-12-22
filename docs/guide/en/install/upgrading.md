@@ -187,6 +187,8 @@ After that there is no way back except your backup.
 The bundled nginx now reads `TRUSTED_PROXIES` and `TRUSTED_PROXY_HOPS` from `.env` too, to take the
 client's address from `X-Forwarded-For` (see [Client addresses behind a proxy](configuration.md#client-addresses-behind-a-proxy)).
 If your outer proxy is in front of nginx, list it in `TRUSTED_PROXIES` as well.
+The `/health/` route now checks the client's address, so an uptime monitor that reaches it through an
+outer proxy is refused with `403` unless its address is allowed (see the proxy settings above).
 
 ### ffprobe runs in a sandbox
 

@@ -1129,7 +1129,14 @@ The outer one writes the client's address and nginx appends the outer proxy's ad
 ```bash
 # .env
 TRUSTED_PROXY_HOPS=2
+# The outer proxy's address as the bundled nginx sees it. On the same host that is the
+# gateway of the proxy network, 10.213.47.4 with the default subnet.
+TRUSTED_PROXIES=["10.213.47.2/32","10.213.47.4/32"]
 ```
+
+Trusting the gateway is safe only when nothing else can reach the published port directly: bind it
+to loopback (see below) or firewall it. Otherwise a direct client can choose its own address for
+the connection limits.
 
 - **nginx on the host** (for example the one that holds your certificates and forwards to
   `127.0.0.1:9933`): `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` appends the
@@ -1304,8 +1311,9 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   per client address: 20 open at once, then `429`. The address is the client's, as the proxy
   settings above decide it; IPv6 clients count per /64 network, so one host with many addresses
   gets one allowance. The whole instance may hold 200 playback or download connections at once.
-  The bundled nginx sends no data to a client that does not read for 60 seconds (the timeout
-  restarts on each write, so a slow read that keeps going is not cut off). Uploads have no
+  The bundled nginx gives up on a client that does not read for 60 seconds (its default, set
+  explicitly on these routes; the timeout restarts on each write, so a slow read that keeps going is
+  not cut off). Uploads have no
   connection cap in nginx; the per-user upload cap below applies.
 - **Limits beyond one file**, each turned off with `0`, and each refused before the recording
   is stored, leaving nothing on disk:

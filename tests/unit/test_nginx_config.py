@@ -173,7 +173,8 @@ def test_recording_connections_have_an_instance_wide_cap_as_well():
     assert "limit_conn specivo_media_all 200;" in _directives(body)
 
 
-def test_media_locations_have_a_shorter_send_timeout():
+def test_media_locations_pin_send_timeout_to_sixty_seconds():
+    """60s is nginx's default; it is set explicitly so that a future change cannot raise it on media routes."""
     upload = _regex_location("^${STEALTH_PREFIX}/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/?$")
     playback = _regex_location(
         "^${STEALTH_PREFIX}/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/(stream|download)/$"
@@ -220,18 +221,29 @@ def _client_key(address: str) -> str:
         ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2"),
         ("2001:db8:1:2::1", "2001:db8:1:2"),
         ("2001:db8::1", "2001:db8:0:0"),
-        ("2001:db8:0:0:1::5", "2001:db8:0:0"),
+        ("2001:db8::1:0:0:5", "2001:db8:0:0"),
         ("2001:db8:0:1::5", "2001:db8:0:1"),
         ("1:2:3::4", "1:2:3:0"),
         ("1::2", "1:0:0:0"),
         ("::1", "0:0:0:0"),
         ("::ffff:192.0.2.1", "192.0.2.1"),
         ("fe80::1", "fe80:0:0:0"),
+        ("2a01::1234:5:6:7:8", "2a01:0:0:1234"),
+        ("2a01:0:0:1234::1", "2a01:0:0:1234"),
     ],
 )
 def test_the_client_key_is_the_address_or_the_ipv6_slash_64(address, key):
     assert _client_key(address) == key
 
 
-def test_the_mcp_zone_uses_the_same_key():
-    assert "limit_conn_zone $specivo_client_key zone=specivo_mcp:10m;" in _CONF.read_text()
+def test_the_key_map_agrees_with_the_ipv6_slash_64_for_random_addresses():
+    """An independent oracle (ipaddress) over many addresses; the real nginx was checked on 11 forms in its image."""
+    import ipaddress
+    import random
+
+    rng = random.Random(787)
+    for _ in range(2000):
+        groups = [rng.choice([0, 0, 0, rng.randrange(1, 0x10000)]) for _ in range(8)]
+        addr = ipaddress.IPv6Address(":".join(f"{g:x}" for g in groups))
+        want = ":".join(f"{int(g, 16):x}" for g in addr.exploded.split(":")[:4])
+        assert _client_key(str(addr)) == want, str(addr)

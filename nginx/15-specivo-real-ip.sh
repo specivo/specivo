@@ -46,9 +46,16 @@ valid_cidr() {
             case "$rest" in
                 *::*) return 1 ;;
             esac
-            printf '%s\n' "$addr" | awk -F: '
-                NF > 8 { exit 1 }
+            # Without "::" exactly 8 groups; with one, at most 7 (the "::" stands for at least one).
+            case "$addr" in
+                *::*) want="max" ;;
+                *) want="exact" ;;
+            esac
+            printf '%s\n' "$addr" | awk -F: -v want="$want" '
                 { for (i = 1; i <= NF; i++) if (length($i) > 4) exit 1 }
+                { n = 0; for (i = 1; i <= NF; i++) if ($i != "") n++ }
+                want == "exact" && (NF != 8 || n != 8) { exit 1 }
+                want == "max" && (n > 7 || n < 1) { exit 1 }
             ' || return 1
             max=128
             ;;
@@ -58,7 +65,7 @@ valid_cidr() {
             max=32
             ;;
     esac
-    if [ -n "$prefix" ] && [ "$prefix" -gt "$max" ]; then
+    if [ -n "$prefix" ] && { [ "${#prefix}" -gt 3 ] || [ "$prefix" -gt "$max" ]; }; then
         return 1
     fi
     return 0
@@ -66,7 +73,7 @@ valid_cidr() {
 
 hops="$(printf '%s' "${TRUSTED_PROXY_HOPS:-1}" | tr -d ' \t\r\n')"
 case "$hops" in
-    '' | *[!0-9]*) fail "TRUSTED_PROXY_HOPS must be a whole number from 1 to 10, got '$hops'" ;;
+    '' | *[!0-9]* | ?????*) fail "TRUSTED_PROXY_HOPS must be a whole number from 1 to 10, got '$hops'" ;;
 esac
 if [ "$hops" -lt 1 ] || [ "$hops" -gt 10 ]; then
     fail "TRUSTED_PROXY_HOPS must be a whole number from 1 to 10, got '$hops'"
@@ -76,7 +83,7 @@ proxies="$(printf '%s' "${TRUSTED_PROXIES:-}" | tr -d ' \t\r\n')"
 case "$proxies" in
     '' | '[]') inner="" ;;
     '['*']') 
-        inner="${proxies#[}"
+        inner="${proxies#\[}"
         inner="${inner%]}"
         inner="$(printf '%s' "$inner" | tr -d '"')"
         ;;
