@@ -357,8 +357,60 @@ async def test_space_is_checked_again_once_the_file_is_on_disk(
     client: AsyncClient, world: World, upload_dir: Path, reserve_of_two: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     number = await _meeting(client, world)
-    _disk(monkeypatch, 10 * GB, reserve_of_two - 1)
+    # Before the body, after its one batch, then with the file on disk.
+    asked = _disk(monkeypatch, 10 * GB, 10 * GB, reserve_of_two - 1)
     _refused(await _upload(client, world, number, samples.mp3()), 507, "insufficient_storage")
+    assert _files(upload_dir) == []
+    assert len(asked) == 3
+
+
+async def _chunked(
+    client: AsyncClient, world: World, number: int, pieces: int, piece: bytes
+) -> tuple[Response, list[int]]:
+    """Upload *pieces* copies of *piece* as one file, chunked (no ``Content-Length``); the pieces sent."""
+    sent = [0]
+    boundary = "sp-space-boundary"
+
+    async def body() -> Any:
+        yield f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.mp3"\r\n\r\n'.encode()
+        for _ in range(pieces):
+            sent[0] += 1
+            yield piece
+        yield f"\r\n--{boundary}--\r\n".encode()
+
+    resp = await client.post(
+        f"{world.base}{number}/media/",
+        content=body(),
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Authorization": f"Bearer {world.keys['author']}",
+        },
+    )
+    return resp, sent
+
+
+async def test_without_content_length_the_largest_body_counts_against_the_reserve(
+    client: AsyncClient, world: World, upload_dir: Path, reserve_of_two: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    number = await _meeting(client, world)
+    # Room for this small file, not for the largest one an upload may send (500 MB by default).
+    _disk(monkeypatch, reserve_of_two + 10 * 1024 * 1024)
+    resp, sent = await _chunked(client, world, number, 8, samples.mp3(64 * 1024))
+    _refused(resp, 507, "insufficient_storage")
+    assert sent[0] < 8
+    assert _files(upload_dir) == []
+
+
+async def test_space_falling_while_the_body_is_written_is_507(
+    client: AsyncClient, world: World, upload_dir: Path, reserve_of_two: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    number = await _meeting(client, world)
+    # Before the body and after the first batch there is room; then the volume fills up.
+    asked = _disk(monkeypatch, 10 * GB, 10 * GB, reserve_of_two - 1)
+    resp, sent = await _chunked(client, world, number, 32, samples.mp3(256 * 1024))
+    _refused(resp, 507, "insufficient_storage")
+    assert len(asked) == 3
+    assert sent[0] < 32
     assert _files(upload_dir) == []
 
 

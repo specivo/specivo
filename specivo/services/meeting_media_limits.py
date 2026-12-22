@@ -12,8 +12,9 @@ Three instance settings, each ``0`` to turn it off:
   ``Retry-After``.
 - ``MEETING_MEDIA_MIN_FREE_GB`` (default 2): the free space the attachments
   volume keeps after an upload. 507 ``insufficient_storage`` when the upload
-  (its declared ``Content-Length``, if sent) would leave less, or when less is
-  free already.
+  would leave less: its declared ``Content-Length``, or the largest body an
+  upload may have when it sends none; then again while it is written, and
+  once it is on disk.
 
 When each is checked (:func:`admit` before the body, :func:`check_stored`
 after it):
@@ -26,10 +27,15 @@ after it):
    again once the file is on disk, under the meeting's row lock and the
    project's quota lock, before the file is moved into place: two uploads to
    different meetings of one project cannot both take the last room;
-4. free space again at that point, with the file on disk.
+4. free space while the body is written (``meeting_media_upload.receive``
+   checks once per batch of about 1 MiB), and again with the file on disk.
+
+Parallel uploads are not added up in a shared total: each write checks the
+volume's real free space, which already holds what the others wrote, so
+together they can pass the reserve by at most about one batch each.
 
 Every refusal leaves nothing on disk: before the body nothing was written,
-and after it the caller discards the received file.
+and after it the receiver or the caller discards the file.
 
 Upload leases are members of a sorted set per user, scored by when they
 expire (Valkey's own clock). A lease lasts :data:`LEASE_SECONDS` and is
@@ -46,7 +52,7 @@ import logging
 import shutil
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -142,9 +148,14 @@ def _existing(directory: Path) -> Path:
     return directory
 
 
+def reserve_bytes() -> int:
+    """The free space the attachments volume keeps (``MEETING_MEDIA_MIN_FREE_GB``) in bytes; 0 when unchecked."""
+    return get_settings().meeting_media_min_free_gb * GB
+
+
 def check_free_space(directory: Path, incoming: int) -> None:
     """507 when writing *incoming* more bytes would leave less than ``MEETING_MEDIA_MIN_FREE_GB`` free."""
-    reserve = get_settings().meeting_media_min_free_gb * GB
+    reserve = reserve_bytes()
     if reserve == 0:
         return
     free = shutil.disk_usage(_existing(directory)).free
@@ -225,9 +236,13 @@ async def _renew_until_cancelled(key: str, lease: str) -> None:
         await asyncio.sleep(RENEW_SECONDS)
         try:
             redis = await get_redis()
-            await redis.eval(_RENEW_SCRIPT, 1, key, lease, LEASE_SECONDS)
+            renewed = await redis.eval(_RENEW_SCRIPT, 1, key, lease, LEASE_SECONDS)
         except REDIS_ERRORS as exc:
             logger.warning("Meeting media upload cap: could not renew a lease (%s)", describe_error(exc))
+            continue
+        if not renewed:
+            # Expired or dropped (Valkey restarted): the upload goes on, uncounted; the free-space checks still hold.
+            logger.warning("Meeting media upload cap: an upload lost its lease and is no longer counted")
 
 
 async def _release(key: str, lease: str) -> None:
@@ -259,9 +274,9 @@ async def upload_slot(user_id: int) -> AsyncIterator[None]:
         yield
     finally:
         renewer.cancel()
-        with suppress(asyncio.CancelledError):
-            await renewer
-        await _release(key, lease)
+        # Wait for the renewer without swallowing a cancellation of this task, and release even if it is cancelled.
+        await asyncio.wait([renewer])
+        await asyncio.shield(_release(key, lease))
 
 
 # ---------------------------------------------------------------------------
@@ -276,16 +291,20 @@ class Admission:
     room: int | None
 
 
-def declared_size(request: Request) -> int:
-    """The request's ``Content-Length`` up to the largest body an upload may have; 0 when it sends none usable.
+def body_bound() -> int:
+    """The largest body an upload may have: the file limit and its envelope."""
+    return get_settings().meeting_media_max_size_mb * 1024 * 1024 + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES
+
+
+def declared_size(request: Request) -> int | None:
+    """The request's ``Content-Length`` up to :func:`body_bound`; None when it sends none usable.
 
     A larger one is refused as ``media_too_large`` by the receiver, not here.
     """
     raw = request.headers.get("content-length")
     if raw is None or not raw.isdigit():
-        return 0
-    bound = get_settings().meeting_media_max_size_mb * 1024 * 1024 + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES
-    return min(int(raw), bound)
+        return None
+    return min(int(raw), body_bound())
 
 
 @asynccontextmanager
@@ -294,14 +313,15 @@ async def admit(
 ) -> AsyncIterator[Admission]:
     """Let an upload in before its body is read, holding the user's upload slot for the block.
 
-    Free space for the declared body, then the concurrent cap, then the quota
-    for the smallest file the declared body can carry (the body less its
-    envelope; at least one byte, so a project at its quota is refused at once).
-    The caller receives the file and stores it inside the block.
+    Free space for the declared body (the largest allowed body when none is
+    declared), then the concurrent cap, then the quota for the smallest file
+    the declared body can carry (the body less its envelope; at least one
+    byte, so a project at its quota is refused at once). The caller receives
+    the file and stores it inside the block.
     """
     declared = declared_size(request)
-    check_free_space(directory, declared)
+    check_free_space(directory, body_bound() if declared is None else declared)
     async with upload_slot(user.id):
         room = await quota_room(session, meeting)
-        check_room(room, max(declared - MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES, 1))
+        check_room(room, max((declared or 0) - MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES, 1))
         yield Admission(room=room)
