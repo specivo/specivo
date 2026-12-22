@@ -61,6 +61,10 @@
 {% elif notice == "unlinked" %}<div class="flash flash-success" role="status">{% trans %}Detached.{% endtrans %}</div>
 {% elif notice == "imported" %}<div class="flash flash-success" role="status" data-testid="meeting-imported">{% trans %}Transcript imported.{% endtrans %}</div>
 {% elif notice == "purged" %}<div class="flash flash-success" role="status" data-testid="meeting-purged">{% trans %}Hidden text purged.{% endtrans %}</div>
+{% elif notice == "undone" %}<div class="flash flash-success" role="status" data-testid="meeting-undone">{% trans %}Redaction undone. Every reader sees the text again.{% endtrans %}</div>
+{% elif notice == "undone_unplaced" %}<div class="flash flash-info" role="status" data-testid="meeting-undone-unplaced">{% trans %}Redaction undone, but its words could not be put back in the passage: the passage changed since. The history shows them on the "Undid a redaction" row; edit the passage to add them.{% endtrans %}</div>
+{% elif notice == "undone_hidden" %}<div class="flash flash-info" role="status" data-testid="meeting-undone-hidden">{% trans %}Redaction undone, but its words could not be put back in the passage: another redaction of the passage still covers them. They stay hidden until that redaction is undone too.{% endtrans %}</div>
+{% elif notice == "undone_purged" %}<div class="flash flash-info" role="status" data-testid="meeting-undone-purged">{% trans %}Redaction undone, but its words could not be put back in the passage: another redaction that covered them was purged, so they are gone.{% endtrans %}</div>
 {% elif notice == "reprobed" %}<div class="flash flash-success" role="status" data-testid="meeting-reprobed">{% trans %}The recording will be probed again.{% endtrans %}</div>
 {% elif notice == "reprobe_none" %}<div class="flash flash-info" role="status" data-testid="meeting-reprobe-none">{% trans %}Nothing to probe again: the recording's metadata is not in a failed or unavailable state.{% endtrans %}</div>{% endif %}
 

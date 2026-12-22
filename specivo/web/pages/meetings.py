@@ -90,7 +90,12 @@ _series_pages = MeetingSeriesPageService()
 
 #: The tabs of a meeting page, in order; the first is the default.
 TABS = ("transcript", "summary", "links", "history")
-_NOTICES = frozenset({"created", "saved", "linked", "unlinked", "imported", "purged", "reprobed", "reprobe_none"})
+_NOTICES = frozenset(
+    {
+        *("created", "saved", "linked", "unlinked", "imported", "reprobed", "reprobe_none"),
+        *("purged", "undone", "undone_unplaced", "undone_hidden", "undone_purged"),
+    }
+)
 
 
 def list_path(key: str) -> str:
@@ -322,12 +327,13 @@ async def _tab_context(
     if ask.tab == "history":
         revisions, total = await _pages.history(db, meeting, user, ask.passage)
         rows = history_rows(revisions, _("Someone"))
-        purgeable = any(row.redaction_id and not row.purged for row in rows)
+        purgeable = any(row.redaction_id and not row.purged and not row.undone for row in rows)
         return {
             "revisions": rows,
             "revisions_total": total,
             "history_passage": ask.passage,
             "can_purge": purgeable and manage and await conversations.can_see_redacted(db, user, meeting.project_id),
+            "can_undo": purgeable and manage and conversations.can_undo_redaction(user),
         }
     return {}
 

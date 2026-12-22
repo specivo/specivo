@@ -53,6 +53,7 @@ EVENT_TRANSCRIPT_VERIFIED = "transcript_verified"
 EVENT_TRANSCRIPT_UNVERIFIED = "transcript_unverified"
 EVENT_TRANSCRIPT_REDACTED = "transcript_redacted"
 EVENT_TRANSCRIPT_REDACTION_PURGED = "transcript_redaction_purged"
+EVENT_TRANSCRIPT_REDACTION_UNDONE = "transcript_redaction_undone"
 EVENT_SPEAKER_MAPPED = "speaker_mapped"
 
 _policies: dict[str, ConversationPolicy] = {}

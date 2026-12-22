@@ -54,6 +54,7 @@ from specivo.conversations.policy import (
     EVENT_TRANSCRIPT_IMPORTED,
     EVENT_TRANSCRIPT_REDACTED,
     EVENT_TRANSCRIPT_REDACTION_PURGED,
+    EVENT_TRANSCRIPT_REDACTION_UNDONE,
     EVENT_TRANSCRIPT_UNVERIFIED,
     EVENT_TRANSCRIPT_VERIFIED,
     ConversationPolicy,
@@ -143,6 +144,7 @@ from specivo.conversations.services.passage_reads import (
     user_speaker_counts,
 )
 from specivo.conversations.services.passage_revisions import RevisionReader, transcript_changed_at
+from specivo.conversations.services.redaction_undo import can_undo as can_undo_redaction
 from specivo.conversations.services.soft_references import AGENT_SESSION as REF_AGENT_SESSION
 from specivo.conversations.services.soft_references import API_KEY as REF_API_KEY
 from specivo.conversations.services.soft_references import EXTERNAL_PARTICIPANT as REF_EXTERNAL_PARTICIPANT
@@ -185,6 +187,7 @@ __all__ = [
     "EVENT_TRANSCRIPT_IMPORTED",
     "EVENT_TRANSCRIPT_REDACTED",
     "EVENT_TRANSCRIPT_REDACTION_PURGED",
+    "EVENT_TRANSCRIPT_REDACTION_UNDONE",
     "EVENT_TRANSCRIPT_UNVERIFIED",
     "EVENT_TRANSCRIPT_VERIFIED",
     "FINDING_ACCESS_REPAIRED",
@@ -227,6 +230,7 @@ __all__ = [
     "TranscriptService",
     "TranscriptUpload",
     "can_see_redacted",
+    "can_undo_redaction",
     "conversations_spoken_in",
     "create",
     "delete_conversation",
