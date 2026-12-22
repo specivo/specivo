@@ -102,6 +102,19 @@ applications get "not found" and stop showing new changes (most keep the events 
 fetched until you remove the subscription there). A revoked feed cannot be brought back; create a
 new one instead.
 
+## When feeds are revoked for you
+
+Specivo revokes all of your feeds at once, as it ends your other sign-ins and keys, when:
+
+- you use **sign out everywhere**;
+- you set a new password because you had to (an administrator set your password, or the old one
+  expired); changing your password because you want to keeps your feeds;
+- an administrator resets your password, revokes your feeds, or deactivates your account;
+- your organisation's identity provider removes your account.
+
+Their addresses stop working at once. Create new feeds and subscribe to them again; reactivating an
+account does not bring the old feeds back.
+
 ## When feeds are turned off
 
 An administrator can turn calendar feeds off for the whole instance (see
