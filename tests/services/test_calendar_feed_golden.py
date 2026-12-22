@@ -41,6 +41,8 @@ CHANGED = datetime(2026, 11, 20, 8, 30, tzinfo=UTC)
 _UID_ID = re.compile(r"\b(issue|version|sprint|pattern)-(\d+)(?=[-@])")
 _URL_ID = re.compile(r"/(versions|sprints|recurring-patterns)/(\d+)/")
 _URL_KIND = {"versions": "version", "sprints": "sprint", "recurring-patterns": "pattern"}
+_EVENT = re.compile(r"BEGIN:VEVENT\n.*?END:VEVENT\n", re.S)
+_DTSTART = re.compile(r"^DTSTART[;:].*$", re.M)
 
 
 @pytest.fixture
@@ -69,7 +71,27 @@ def _normalized(body: bytes, cw: CalendarWorld) -> str:
     text = body.decode().replace("\r\n ", "").replace("\r\n", "\n")
     text = text.replace(absolute_url("/").rstrip("/"), "<app>").replace(f"@{feed_host()}\n", "@<host>\n")
     text = _UID_ID.sub(lambda m: f"{m[1]}-<{names.get((m[1], int(m[2])), m[2])}>", text)
-    return _URL_ID.sub(lambda m: f"/{m[1]}/<{names.get((_URL_KIND[m[1]], int(m[2])), m[2])}>/", text)
+    text = _URL_ID.sub(lambda m: f"/{m[1]}/<{names.get((_URL_KIND[m[1]], int(m[2])), m[2])}>/", text)
+    return _ordered(text)
+
+
+def _ordered(text: str) -> str:
+    """*text* with the events of one start day in a fixed order.
+
+    The feed sorts the events of a day by UID, and the UIDs hold ids that change between runs
+    (``issue-998`` sorts after ``issue-1001``), so the events of a day are put in the order of their text.
+    """
+    events = _EVENT.findall(text)
+    if not events:
+        return text
+    first = text.index(events[0])
+    last = text.index(events[-1]) + len(events[-1])
+    return text[:first] + "".join(sorted(events, key=_start_and_text)) + text[last:]
+
+
+def _start_and_text(event: str) -> tuple[str, str]:
+    start = _DTSTART.search(event)
+    return (start[0] if start else "", event)
 
 
 @pytest.mark.parametrize("span", [SPAN_DUE, SPAN_SPAN])
@@ -83,4 +105,4 @@ async def test_the_feed_body_matches_the_fixture(db_session: AsyncSession, cw: C
     if os.environ.get("SPECIVO_WRITE_FEED_FIXTURE") == "1":
         fixture.parent.mkdir(parents=True, exist_ok=True)
         fixture.write_text(found)
-    assert found == fixture.read_text()
+    assert found == _ordered(fixture.read_text())
