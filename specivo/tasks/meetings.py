@@ -2,8 +2,11 @@
 
 - expire_meeting_media: daily, delete the recordings of meetings held longer
   ago than their project's ``meeting_media_retention_days`` (transcripts stay;
-  ``MeetingMediaService.expire``), and remove upload files a killed process
-  left behind (``.media-*.part`` untouched for a day).
+  ``MeetingMediaService.expire``).
+- sweep_stale_media_parts: hourly, remove upload files a killed process left
+  behind (``.media-*.part`` untouched for longer than any upload may run,
+  ``meeting_media_pace.stale_part_age``), so they stop counting against free
+  space within hours.
 - probe_meeting_media: after an upload or replace, hand the recording to the
   isolated media worker (``specivo.tasks.media.probe_media_file``), and
   queue collect_meeting_media_probe, which picks up the result the media
@@ -21,7 +24,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
@@ -32,8 +34,6 @@ logger = logging.getLogger(__name__)
 
 _EXPIRE_LOCK_KEY = "specivo:expire_meeting_media"
 _EXPIRE_LOCK_TIMEOUT = 600  # seconds
-# An upload file not written to for this long belongs to no upload any more (a killed process).
-STALE_PART_AGE = timedelta(days=1)
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
@@ -48,9 +48,7 @@ def expire_meeting_media(self) -> None:
 
 async def _expire_meeting_media_async() -> int:
     from specivo.core.utils import utcnow
-    from specivo.services.attachment_service import AttachmentService
     from specivo.services.meeting_media_service import MeetingMediaService
-    from specivo.services.meeting_media_store import sweep_stale_parts
     from specivo.tasks._async import task_session
 
     async with beat_lock(_EXPIRE_LOCK_KEY, _EXPIRE_LOCK_TIMEOUT) as acquired:
@@ -63,10 +61,26 @@ async def _expire_meeting_media_async() -> int:
             await session.commit()
         if count:
             logger.info("Meeting media retention: deleted %d recordings", count)
-        stale = sweep_stale_parts(AttachmentService.upload_dir(), now - STALE_PART_AGE)
-        if stale:
-            logger.info("Meeting media: removed %d unfinished uploads left behind", stale)
         return count
+
+
+@celery_app.task(ignore_result=True, soft_time_limit=120, time_limit=150)
+def sweep_stale_media_parts() -> int:
+    """Remove ``.media-*.part`` files untouched for longer than any upload may run; how many.
+
+    Such a file belongs to no upload any more (a killed process): the age
+    (``meeting_media_pace.stale_part_age``) exceeds the deadline of the largest
+    upload any configuration accepts.
+    """
+    from specivo.core.utils import utcnow
+    from specivo.services.attachment_service import AttachmentService
+    from specivo.services.meeting_media_pace import stale_part_age
+    from specivo.services.meeting_media_store import sweep_stale_parts
+
+    stale = sweep_stale_parts(AttachmentService.upload_dir(), utcnow() - stale_part_age())
+    if stale:
+        logger.info("Meeting media: removed %d unfinished uploads left behind", stale)
+    return stale
 
 
 # ---------------------------------------------------------------------------

@@ -131,6 +131,13 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.meetings.expire_meeting_media",
                 "schedule": crontab(minute=30, hour=2),
             },
+            # Upload files a killed process left behind (``.media-*.part``), hourly: they count
+            # against the attachments volume's free space until removed.
+            "sweep-stale-media-parts": {
+                "task": "specivo.tasks.meetings.sweep_stale_media_parts",
+                "schedule": crontab(minute=35),
+                "options": {"expires": 3000},
+            },
             "sweep-orphan-attachments": {
                 "task": "specivo.tasks.cleanup.sweep_orphan_attachments",
                 "schedule": crontab(minute=40, hour=2),

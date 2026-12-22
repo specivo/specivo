@@ -399,14 +399,25 @@ TRANSCRIPT_MAX_MEETING_PASSAGES = 100_000
 TRANSCRIPT_UPLOAD_OVERHEAD_BYTES = 64 * 1024
 # Passages inserted per INSERT statement (bounded statement count for 20,000 passages).
 TRANSCRIPT_INSERT_BATCH = 1000
-# Meeting media uploads (``services/meeting_media_upload.py``): the longest a
-# media body may pause between two chunks (408 after it; a 500 MB file over a
-# slow link takes minutes in total, so there is no bound on the whole), and the
+# Meeting media uploads (``services/meeting_media_upload.py``, ``services/meeting_media_pace.py``):
+# the longest a media body may pause between two chunks (408 after it), and the
 # room the multipart envelope and the ignored form fields may take besides the file.
 MEETING_MEDIA_BODY_IDLE_SECONDS = 60.0
-# After that long, a media body arriving slower than this on average is refused (408).
-MEETING_MEDIA_MIN_BYTES_PER_SECOND = 8 * 1024
 MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES = 64 * 1024
+# The largest MEETING_MEDIA_MAX_SIZE_MB an operator may set.
+MEETING_MEDIA_MAX_SIZE_MB_CEILING = 2000
+# A media body must bring at least MIN_BYTES_PER_SECOND over every window of
+# RATE_WINDOW_SECONDS once the first window has passed (408 otherwise): a fast
+# start does not buy a trickle afterwards.
+MEETING_MEDIA_MIN_BYTES_PER_SECOND = 8 * 1024
+MEETING_MEDIA_RATE_WINDOW_SECONDS = 60.0
+# Each upload must end within max(DEADLINE_MIN_SECONDS, size / DEADLINE_BYTES_PER_SECOND),
+# size being the file limit or the declared Content-Length when that is smaller (408 after it).
+MEETING_MEDIA_DEADLINE_MIN_SECONDS = 600.0
+MEETING_MEDIA_DEADLINE_BYTES_PER_SECOND = 256 * 1024
+# Unfinished upload files (``.media-*.part``) are swept once untouched for this much longer than
+# the longest upload deadline (the deadline at MEETING_MEDIA_MAX_SIZE_MB_CEILING).
+MEETING_MEDIA_STALE_PART_MARGIN_SECONDS = 30 * 60
 # Project setting: days after a meeting was held that its media file is deleted (0 keeps it).
 MEETING_MEDIA_RETENTION_SETTING = "meeting_media_retention_days"
 MEETING_MEDIA_RETENTION_MAX_DAYS = 36_500

@@ -78,3 +78,32 @@ def test_unfinished_uploads_are_swept_after_a_day(tmp_path: Path) -> None:
     assert sweep_stale_parts(tmp_path, now - timedelta(days=1)) == 1
     assert sorted(p.name for p in tmp_path.iterdir()) == [".media-new.part", "b1c2.mp3"]
     assert sweep_stale_parts(tmp_path / "missing", now) == 0
+
+
+def test_unfinished_uploads_are_swept_hourly() -> None:
+    from specivo.tasks import celery_app
+
+    entry = celery_app.conf.beat_schedule["sweep-stale-media-parts"]
+    assert entry["task"] == "specivo.tasks.meetings.sweep_stale_media_parts"
+    assert isinstance(entry["schedule"], crontab)
+    assert entry["schedule"].hour == set(range(24))
+    assert "specivo.tasks.meetings.sweep_stale_media_parts" in celery_app.tasks
+
+
+def test_the_sweep_removes_parts_older_than_any_upload_may_run(tmp_path: Path) -> None:
+    import os
+    import time
+
+    from specivo.services.meeting_media_pace import stale_part_age
+    from specivo.tasks.meetings import sweep_stale_media_parts
+
+    age = stale_part_age().total_seconds()
+    now = time.time()
+    stale = tmp_path / ".media-stale.part"
+    running = tmp_path / ".media-running.part"
+    for path, mtime in ((stale, now - age - 60), (running, now - age + 600)):
+        path.write_bytes(b"x")
+        os.utime(path, (mtime, mtime))
+    with patch("specivo.services.attachment_service.AttachmentService.upload_dir", return_value=tmp_path):
+        assert sweep_stale_media_parts() == 1
+    assert [p.name for p in tmp_path.iterdir()] == [".media-running.part"]
