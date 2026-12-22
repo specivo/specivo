@@ -84,6 +84,9 @@ brings the hidden words back under new numbers.
 
 Span offsets go stale when the passage changes, so a span needs the
 passage's ``lock_version`` (409 when it changed); a whole passage does not.
+The kept ``start`` / ``end`` of the passage's other redactions follow the
+placeholder when a redaction or an undo changes the text before them
+(:func:`shift_spans`); text edits do not move them.
 
 Purge (:func:`purge`): a signed-in administrator (the same people as
 :func:`can_see_redacted`) may delete what a redaction hid, for good, so
@@ -134,7 +137,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
@@ -387,6 +390,30 @@ async def merged_into(session: AsyncSession, conversation: Conversation, number:
     return None
 
 
+async def shift_spans(session: AsyncSession, conversation: Conversation, number: int, after: int, delta: int) -> None:
+    """Move the spans of passage *number*'s redactions that start at or after *after* by *delta* code points.
+
+    Called whenever a redaction or an undo changes the passage's text, so each
+    redaction's ``start`` keeps pointing at its own placeholder (an undo looks
+    for it there). Text edits do not move them; an undo then falls back to the
+    only placeholder of the text.
+    """
+    if delta == 0:
+        return
+    await session.execute(
+        update(PassageRedaction)
+        .where(
+            PassageRedaction.kind == conversation.kind,
+            PassageRedaction.conversation_id == conversation.id,
+            PassageRedaction.passage_number == number,
+            PassageRedaction.start.is_not(None),
+            PassageRedaction.start >= after,
+        )
+        .values(start=PassageRedaction.start + delta, end=PassageRedaction.end + delta)
+        .execution_options(synchronize_session="fetch")
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Span:
     """The hidden span of a passage's text, already widened to whole characters."""
@@ -442,6 +469,7 @@ async def apply(
     if passage is not None:
         redaction.start, redaction.end, redaction.text = start, end, hidden_text
         passage.text = passage.text[:start] + REDACTED_PLACEHOLDER + passage.text[end:]
+        await shift_spans(session, conversation, number, end, len(REDACTED_PLACEHOLDER) - (end - start))
     session.add(redaction)
     await session.flush()
     _hide_rows(session, rows, redaction)

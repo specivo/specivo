@@ -14,7 +14,9 @@ Downgrade: the older release has no undo. The downgrade deletes the
 the text such a row kept (the words of an undone redaction that could not be
 put back in the passage) goes with it. What an undo restored stays restored:
 the passages and the history rows it gave back their text keep it, and the
-undone redaction stays gone.
+undone redaction stays gone. Its ``redact`` row keeps ``details.undone`` and
+the id of the gone redaction, which the older release ignores and offers to
+purge: that purge answers 404 and changes nothing.
 
 The values are written out here, not imported, so this revision stays as it
 is when the application's lists change.

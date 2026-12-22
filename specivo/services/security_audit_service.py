@@ -157,7 +157,8 @@ class AuditEvent(StrEnum):
     MEETING_TRANSCRIPT_REDACTION_PURGED = "meeting_transcript_redaction_purged"
     # A redaction was undone by a signed-in instance administrator: ``number``, ``passage_number``,
     # ``redaction_id``, ``revision_id`` (the ``redact`` row), ``unredact_revision_id``, the counts
-    # ``restored_revisions`` and ``kept_revisions`` and ``span_placed``; never the text, an offset or a length.
+    # ``restored_revisions`` and ``kept_revisions``, ``span_placed`` and ``unplaced`` (where unplaced words
+    # went); never the text, an offset or a length.
     MEETING_TRANSCRIPT_REDACTION_UNDONE = "meeting_transcript_redaction_undone"
     # A passage delete or a transcript replace removed held passage links whose target is dead (a wiki
     # page in the trash, an item of a project whose module is off), which nobody could unlink: the

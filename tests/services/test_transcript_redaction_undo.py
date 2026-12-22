@@ -496,3 +496,71 @@ async def test_unplaced_words_stay_hidden_while_another_redaction_covers_the_pas
     # A purge of the redaction that keeps them deletes them too.
     await _purge(db_session, meeting, admin, second)
     assert await _holding(db_session, meeting, SECRET) == []
+
+
+async def test_a_placeholder_a_later_redaction_moved_is_still_found(
+    db_session: AsyncSession, world: tuple[Project, User, User, User, Meeting]
+) -> None:
+    _project, admin, _reviewer, _manager, meeting = world
+    room = await _redact(db_session, meeting, admin, ROOM)
+    # A later redaction earlier in the text moves the first placeholder.
+    await _redact(db_session, meeting, admin, SECRET)
+
+    out = await _undo(db_session, meeting, admin, room)
+
+    assert out.span_placed is True
+    assert await _text(db_session, meeting, 2) == f"The vault code is [redacted] and we meet in {ROOM}."
+
+
+async def test_three_redactions_of_a_passage_are_undone_one_by_one(
+    db_session: AsyncSession, world: tuple[Project, User, User, User, Meeting]
+) -> None:
+    _project, admin, reviewer, _manager, meeting = world
+    redactions = [await _redact(db_session, meeting, admin, words) for words in ("vault", SECRET, ROOM)]
+    assert await _text(db_session, meeting, 2) == "The [redacted] code is [redacted] and we meet in [redacted]."
+
+    placed = [(await _undo(db_session, meeting, admin, redaction)).span_placed for redaction in redactions]
+
+    assert placed == [True, True, True]
+    assert await _text(db_session, meeting, 2) == FIXED
+    assert not [r for r in await _history(db_session, meeting, reviewer) if r.redacted]
+
+
+async def test_an_earlier_redaction_does_not_keep_a_later_row_hidden(
+    db_session: AsyncSession, world: tuple[Project, User, User, User, Meeting]
+) -> None:
+    _project, admin, reviewer, _manager, meeting = world
+    await _redact(db_session, meeting, admin, SECRET)
+    later = f"The vault code is [redacted] and we meet in {ROOM} at noon."
+    await _edit(db_session, meeting, admin, 2, later)
+    room = await _redact(db_session, meeting, admin, ROOM)
+
+    out = await _undo(db_session, meeting, admin, room)
+
+    # The second edit came after the first redaction, which never hid it: it is shown again.
+    assert (out.restored_revisions, out.kept_revisions) == (1, 0)
+    edits = [r for r in await _history(db_session, meeting, reviewer) if r.action == "edit_text"]
+    assert (edits[1].new_text, edits[1].redacted) == (later, False)
+    assert edits[0].redacted is True
+
+
+async def test_a_purged_earlier_redaction_is_not_handed_a_later_row(
+    db_session: AsyncSession, world: tuple[Project, User, User, User, Meeting]
+) -> None:
+    _project, admin, reviewer, _manager, meeting = world
+    purged = await _redact(db_session, meeting, admin, SECRET)
+    await _purge(db_session, meeting, admin, purged)
+    later = f"The vault code is [redacted] and we meet in {ROOM} at noon."
+    await _edit(db_session, meeting, admin, 2, later)
+    room = await _redact(db_session, meeting, admin, ROOM)
+
+    await _undo(db_session, meeting, admin, room)
+
+    edits = [r for r in await _history(db_session, meeting, reviewer) if r.action == "edit_text"]
+    assert (edits[1].new_text, edits[1].redacted) == (later, False)
+    owners = await db_session.scalars(
+        select(PassageRevisionOriginal.redaction_id).where(
+            PassageRevisionOriginal.conversation_id == meeting.conversation_id
+        )
+    )
+    assert set(owners) == {purged.id}
