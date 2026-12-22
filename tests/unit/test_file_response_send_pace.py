@@ -100,20 +100,26 @@ def clock() -> FakeClock:
     return FakeClock()
 
 
+@pytest.fixture(params=["2.3", "2.4"])
+def spec(request: pytest.FixtureRequest) -> str:
+    """The ASGI spec version: uvicorn reports 2.3, so Starlette also watches ``receive`` in a task group."""
+    return str(request.param)
+
+
 def _file(tmp_path: Path, chunks: int) -> Path:
     target = tmp_path / "recording.mp3"
     target.write_bytes(bytes(range(256)) * (chunks * CHUNK // 256))
     return target
 
 
-async def _serve(path: Path, hold: Hold, reader: Reader, *, rng: str | None = None) -> None:
+async def _serve(path: Path, hold: Hold, reader: Reader, spec: str, *, rng: str | None = None) -> None:
     response = HardenedFileResponse(
         path, missing=AppError(code="not_found", message="none", status_code=404), media_type="audio/mpeg", hold=hold
     )
     headers = [(b"range", rng.encode())] if rng else []
     scope: dict[str, Any] = {
         "type": "http",
-        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "asgi": {"version": "3.0", "spec_version": spec},
         "http_version": "1.1",
         "method": "GET",
         "path": "/recording/",
@@ -127,24 +133,24 @@ async def _serve(path: Path, hold: Hold, reader: Reader, *, rng: str | None = No
     await asyncio.wait_for(response(scope, receive, reader.send), timeout=10)
 
 
-async def test_a_steady_reader_gets_the_whole_file(tmp_path: Path, clock: FakeClock) -> None:
+async def test_a_steady_reader_gets_the_whole_file(tmp_path: Path, clock: FakeClock, spec: str) -> None:
     path = _file(tmp_path, 100)
     hold = Hold(SendPace(clock))
     reader = Reader(clock, step=2.0)  # 32 KiB/s for over three minutes
-    await _serve(path, hold, reader)
+    await _serve(path, hold, reader, spec)
     assert reader.finished
     assert bytes(reader.body) == path.read_bytes()
     assert hold.entered and hold.left
 
 
 async def test_a_reader_that_stops_reading_is_cut_off_and_its_hold_let_go(
-    tmp_path: Path, clock: FakeClock, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, clock: FakeClock, spec: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     path = _file(tmp_path, 20)
     hold = Hold(SendPace(clock))
     reader = Reader(clock, step=0.1, stall_after=3)
     with caplog.at_level(logging.INFO, logger=file_responses.__name__):
-        await _serve(path, hold, reader)
+        await _serve(path, hold, reader, spec)
     assert not reader.finished
     assert len(reader.body) == 3 * CHUNK
     assert hold.left
@@ -153,38 +159,38 @@ async def test_a_reader_that_stops_reading_is_cut_off_and_its_hold_let_go(
     assert "too_slow" in lines[0]
 
 
-async def test_a_fast_start_then_a_trickle_is_cut_off(tmp_path: Path, clock: FakeClock) -> None:
+async def test_a_fast_start_then_a_trickle_is_cut_off(tmp_path: Path, clock: FakeClock, spec: str) -> None:
     path = _file(tmp_path, 40)
     hold = Hold(SendPace(clock))
     # Ten chunks at once, then one chunk every 30 s (about 2 KiB/s).
     reader = Reader(clock, step=0.0, slow_after=10, slow_step=30.0)
-    await _serve(path, hold, reader)
+    await _serve(path, hold, reader, spec)
     assert not reader.finished
     assert 10 * CHUNK < len(reader.body) < 40 * CHUNK
     assert hold.left
 
 
-async def test_a_response_is_ended_at_its_maximum_lifetime(tmp_path: Path, clock: FakeClock) -> None:
+async def test_a_response_is_ended_at_its_maximum_lifetime(tmp_path: Path, clock: FakeClock, spec: str) -> None:
     path = _file(tmp_path, 40)
     hold = Hold(SendPace(clock, max_seconds=100.0))
     reader = Reader(clock, step=5.0)  # 12.8 KiB/s: fast enough, but 40 chunks take 200 s
-    await _serve(path, hold, reader)
+    await _serve(path, hold, reader, spec)
     assert not reader.finished
     assert len(reader.body) == 20 * CHUNK
     assert hold.left
 
 
-async def test_a_small_range_request_is_never_judged(tmp_path: Path, clock: FakeClock) -> None:
+async def test_a_small_range_request_is_never_judged(tmp_path: Path, clock: FakeClock, spec: str) -> None:
     path = _file(tmp_path, 4)
     hold = Hold(SendPace(clock))
     reader = Reader(clock, step=600.0)  # however slow the reader, one chunk ends the answer
-    await _serve(path, hold, reader, rng="bytes=0-999")
+    await _serve(path, hold, reader, spec, rng="bytes=0-999")
     assert reader.finished
     assert bytes(reader.body) == path.read_bytes()[:1000]
     assert hold.left
 
 
-async def test_a_failing_send_raises_as_it_is_and_lets_the_hold_go(tmp_path: Path, clock: FakeClock) -> None:
+async def test_a_failing_send_raises_as_it_is_and_lets_the_hold_go(tmp_path: Path, clock: FakeClock, spec: str) -> None:
     path = _file(tmp_path, 4)
     hold = Hold(SendPace(clock))
 
@@ -194,7 +200,7 @@ async def test_a_failing_send_raises_as_it_is_and_lets_the_hold_go(tmp_path: Pat
                 raise OSError("connection reset by peer")
 
     with pytest.raises(OSError, match="connection reset"):
-        await _serve(path, hold, Broken(clock, step=0.0))
+        await _serve(path, hold, Broken(clock, step=0.0), spec)
     assert hold.left
 
 

@@ -20,9 +20,10 @@ thumbnail, a meeting's recording) answers with :class:`HardenedFileResponse`:
   while it holds what it holds (a recording's ``SendPace``). It is asked
   after every chunk and every :data:`BOUND_CHECK_SECONDS` while a send
   waits (a reader that stops reading makes the send wait, not fail). Once
-  it says the answer must end, the body is cut there: the server closes
-  the connection (uvicorn logs that the answer was not completed), the hold
-  is let go, and one log line says why.
+  it says the answer must end, the body is cut there: the server resets
+  the connection, throwing away what it still had queued
+  (``core.http_protocol``; uvicorn logs that the answer was not completed),
+  the hold is let go, and one log line says why.
 """
 
 from __future__ import annotations
@@ -136,8 +137,11 @@ class HardenedFileResponse(FileResponse):
         not wrapped in an exception group.
         """
         with anyio.CancelScope() as cut:
+            complete = False
 
             def end_if_due() -> bool:
+                if complete:
+                    return False  # the body is whole: nothing left to cut
                 reason = bound.ended()
                 if reason is None:
                     return False
@@ -149,16 +153,25 @@ class HardenedFileResponse(FileResponse):
                 return True
 
             async def counted(message: Message) -> None:
+                nonlocal complete
                 await send(message)
-                if message["type"] == "http.response.body" and message.get("more_body", False):
-                    bound.sent(len(message.get("body", b"")))
-                    end_if_due()
+                if message["type"] != "http.response.body":
+                    return
+                if not message.get("more_body", False):
+                    complete = True
+                    return
+                bound.sent(len(message.get("body", b"")))
+                end_if_due()
 
             async def watch() -> None:
-                while True:
-                    if end_if_due():
-                        return
-                    await asyncio.sleep(BOUND_CHECK_SECONDS)
+                try:
+                    while not complete:
+                        if end_if_due():
+                            return
+                        await asyncio.sleep(BOUND_CHECK_SECONDS)
+                except Exception:
+                    # Never lost silently: the answer goes on, bounded by the server's own timeouts.
+                    logger.exception("File response bound failed: %s", scope.get("path", ""))
 
             watcher = asyncio.create_task(watch())
             try:

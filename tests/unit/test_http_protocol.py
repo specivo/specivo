@@ -1,0 +1,102 @@
+"""uvicorn with ``AbortingHttpToolsProtocol``: an unfinished answer resets its connection at once.
+
+A real uvicorn server on a loopback socket and a client that does not read:
+the app starts a large answer, gives up mid-body (as a recording response cut
+by its send pace does) and returns. With uvicorn's own protocol the
+connection would stay open until the client had read every queued byte;
+with this one it is reset, and the queued bytes never arrive.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import anyio
+import pytest
+import uvicorn
+
+from specivo.core.http_protocol import HTTP_PROTOCOL, AbortingHttpToolsProtocol
+
+pytestmark = pytest.mark.unit
+
+#: One body message: uvicorn queues it whole, then makes the next send wait for the reader.
+CHUNK = 32 * 1024 * 1024
+#: The declared length: more than is ever sent.
+DECLARED = 4 * CHUNK
+
+
+async def _cut_short(scope: dict, receive: object, send: object) -> None:
+    """Start a large answer, queue what the transport takes for half a second, then return unfinished."""
+    if scope["type"] == "lifespan":
+        return
+    await send(  # type: ignore[operator]
+        {"type": "http.response.start", "status": 200, "headers": [(b"content-length", str(DECLARED).encode())]}
+    )
+    with anyio.move_on_after(0.5):
+        for _ in range(DECLARED // CHUNK - 1):
+            await send({"type": "http.response.body", "body": b"x" * CHUNK, "more_body": True})  # type: ignore[operator]
+
+
+@asynccontextmanager
+async def _serving(protocol: type | str) -> AsyncIterator[int]:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    config = uvicorn.Config(_cut_short, http=protocol, lifespan="off", log_level="critical")
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve(sockets=[listener]))
+    for _ in range(500):
+        if server.started:
+            break
+        await asyncio.sleep(0.01)
+    try:
+        yield port
+    finally:
+        server.should_exit = True
+        server.force_exit = True
+        await asyncio.wait_for(task, timeout=10)
+        listener.close()
+
+
+async def _bytes_after_stalling(port: int) -> int:
+    """Ask, read nothing for a second (the app gives up meanwhile), then read until the connection ends."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"GET / HTTP/1.1\r\nhost: test\r\n\r\n")
+    await writer.drain()
+    await asyncio.sleep(1.5)
+    received = 0
+    try:
+        while True:
+            chunk = await asyncio.wait_for(reader.read(1024 * 1024), timeout=5)
+            if not chunk:
+                break
+            received += len(chunk)
+    except ConnectionResetError:
+        pass
+    finally:
+        writer.close()
+    return received
+
+
+async def test_an_unfinished_answer_resets_its_connection() -> None:
+    async with _serving(AbortingHttpToolsProtocol) as port:
+        received = await _bytes_after_stalling(port)
+    # The app queued a whole chunk before it gave up; the reset throws most of it away (what the
+    # kernels had already moved to the client's side may still arrive).
+    assert received < CHUNK // 2
+
+
+async def test_uvicorns_own_protocol_would_drain_it_all() -> None:
+    """The control: a graceful close delivers everything queued, at the reader's pace."""
+    async with _serving("httptools") as port:
+        received = await _bytes_after_stalling(port)
+    assert received >= CHUNK
+
+
+def test_the_option_names_the_class() -> None:
+    module, name = HTTP_PROTOCOL.split(":")
+    assert module == AbortingHttpToolsProtocol.__module__
+    assert name == AbortingHttpToolsProtocol.__name__

@@ -72,7 +72,7 @@ services:
     depends_on:
       frontend:
         condition: service_healthy
-    command: uvicorn specivo.main:app --host 0.0.0.0 --port 8000 --reload --ws-max-size 65536
+    command: uvicorn specivo.main:app --host 0.0.0.0 --port 8000 --reload --ws-max-size 65536 --http specivo.core.http_protocol:AbortingHttpToolsProtocol
 
   celery-worker:
     build: .

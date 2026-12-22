@@ -217,11 +217,11 @@ def test_a_send_is_never_judged_in_its_first_window() -> None:
 def test_a_stalled_send_is_too_slow_without_a_new_byte() -> None:
     clock = FakeClock()
     pace = SendPace(clock)
-    pace.sent(RATE * 30)  # a burst at the start, then nothing
-    clock.now += 30.0
+    pace.sent(RATE * 120)  # two windows' worth at the start, then nothing
+    clock.now += 59.0
     assert pace.ended() is None
-    clock.now += 31.0
-    assert pace.ended() == "too_slow"
+    clock.now += 2.0
+    assert pace.ended() == "too_slow"  # the burst is older than the window: only the stall counts
 
 
 def test_a_steady_send_keeps_going() -> None:
