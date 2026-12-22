@@ -334,7 +334,6 @@ async def test_a_purged_redaction_cannot_be_undone_and_nothing_changes(
         await _undo(db_session, meeting, admin, redaction)
 
     assert (refused.value.code, refused.value.status_code) == ("redaction_purged", 409)
-    await db_session.rollback()
     assert [(r.action, r.old_text, r.new_text, r.details) for r in await _history(db_session, meeting, admin)] == before
     assert len(await _redactions(db_session, meeting)) == 1
     assert await _text(db_session, meeting, 2) == f"The vault code is [redacted] and we meet in {ROOM}."
@@ -362,7 +361,6 @@ async def test_only_a_signed_in_instance_administrator_may_undo_and_only_when_co
     with acting_principal.signed_in(admin.id), pytest.raises(AppError) as refused:
         await _review.undo_redaction(db_session, conversation, redaction.id, PassageRedactionUndoIn(), admin)
     assert (refused.value.code, refused.value.status_code) == ("confirmation_required", 422)
-    await db_session.rollback()
     # Another conversation's redaction id is not found here.
     other = await add_meeting(db_session, project_id=project.id, number=2, author_id=admin.id, title="Other sync")
     await db_session.commit()
@@ -370,7 +368,6 @@ async def test_only_a_signed_in_instance_administrator_may_undo_and_only_when_co
         other_conversation = await conversation_of(db_session, other)
         await _review.undo_redaction(db_session, other_conversation, redaction.id, confirmed, admin)
     assert refused.value.status_code == 404
-    await db_session.rollback()
 
     assert len(await _redactions(db_session, meeting)) == 1
     assert await _text(db_session, meeting, 2) == f"The vault code is [redacted] and we meet in {ROOM}."
