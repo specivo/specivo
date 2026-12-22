@@ -28,6 +28,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import secret_box
+from specivo.core.access_tokens import access_token_session
 from specivo.core.config import get_settings
 from specivo.core.constants import CREDENTIAL_TOKEN_ENTROPY_BYTES, JWT_ALGORITHM, REFRESH_TOKEN_ENTROPY_BYTES
 from specivo.core.exceptions import AppError
@@ -599,7 +600,7 @@ class AuthService:
         presented with it. An expired token proves nothing about who holds it
         now: an old or leaked one must not let anybody end its owner's session.
         """
-        from specivo.core.security import access_token_session, blocklist_access_token
+        from specivo.core.security import blocklist_access_token
 
         session_ids: list[uuid.UUID] = []
         refresh_owner: int | None = None
@@ -664,8 +665,6 @@ class AuthService:
 
         Returns the number of refresh rows deleted.
         """
-        from specivo.core.security import access_token_session
-
         keep = await self.current_session_id(session, refresh_token_raw=keep_refresh_token_raw)
         caller = access_token_session(caller_access_token_raw)
         # Only the live token the caller authenticated with is spared.

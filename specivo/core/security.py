@@ -44,7 +44,6 @@ import logging
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 
 import jwt
 from fastapi import Depends, Request, Response
@@ -195,79 +194,6 @@ async def is_access_token_revoked(jti: str | None, sid: str | None) -> bool:
         return True
 
 
-@dataclass(frozen=True, slots=True)
-class AccessTokenSession:
-    """The session an access JWT names, as read by :func:`access_token_session`."""
-
-    session_id: uuid.UUID
-    user_id: int | None
-    expired: bool
-
-
-def access_token_session(token: str | None) -> AccessTokenSession | None:
-    """Return the session (``sid``) of an access JWT this instance signed, else ``None``.
-
-    The signature is verified, so a forged token cannot name a session.
-    Expiry is not enforced but reported: an expired token may be old or
-    leaked, so a caller must not act on its ``sid`` alone (see
-    ``AuthService.end_browser_session``).
-    """
-    if not token:
-        return None
-    try:
-        payload = jwt.decode(
-            token, get_settings().secret_key, algorithms=[JWT_ALGORITHM], options={"verify_exp": False}
-        )
-        sid = payload.get("sid")
-        if not sid:
-            return None
-        session_id = uuid.UUID(str(sid))
-        exp = payload.get("exp")
-        # Same rule as PyJWT's own check (no leeway): expired once exp <= now.
-        expired = not isinstance(exp, int | float) or exp <= utcnow().timestamp()
-        sub = payload.get("sub")
-        user_id = int(sub) if sub is not None and str(sub).isdigit() else None
-        return AccessTokenSession(session_id=session_id, user_id=user_id, expired=expired)
-    except jwt.InvalidTokenError, ValueError:
-        return None
-
-
-async def request_session(request: Request, db: AsyncSession) -> tuple[int, uuid.UUID] | None:
-    """``(user id, session id)`` of the session this request carries, or ``None`` (an API key, no session).
-
-    Read from a live access token: the one the silent refresh just minted,
-    else the ``Authorization: Bearer`` JWT, else the ``access_token`` cookie.
-    The signature is verified and an expired token does not count. Without
-    one, the session of the ``refresh_token`` cookie is used. Revocation is
-    not checked here: callers use the answer to *spare* a session or to key
-    something to it, never to authenticate.
-    """
-    refreshed = getattr(request.state, "refreshed_tokens", None)
-    token: str | None = refreshed.get("access_token") if isinstance(refreshed, dict) else None
-    if token is None:
-        header = request.headers.get("Authorization", "")
-        bearer = header[len("Bearer ") :] if header.startswith("Bearer ") else ""
-        token = bearer if bearer and not bearer.startswith(API_KEY_PREFIX) else request.cookies.get("access_token")
-    found = access_token_session(token)
-    if found is not None and not found.expired and found.user_id is not None:
-        return found.user_id, found.session_id
-    refresh_raw = request.cookies.get("refresh_token")
-    if not refresh_raw:
-        return None
-    import hashlib
-
-    from specivo.services.session_service import SessionService
-
-    row = await SessionService().session_for_refresh_token(db, hashlib.sha256(refresh_raw.encode()).hexdigest())
-    return (row[1], row[0]) if row is not None else None
-
-
-async def request_session_id(request: Request, db: AsyncSession, user_id: int) -> uuid.UUID | None:
-    """The session ``user_id`` made this request with (:func:`request_session`), or ``None``."""
-    found = await request_session(request, db)
-    return found[1] if found is not None and found[0] == user_id else None
-
-
 # ---------------------------------------------------------------------------
 # Forced password change
 # ---------------------------------------------------------------------------
@@ -328,6 +254,11 @@ def _enforce_password_change(user: User, request: Request) -> None:
 # ---------------------------------------------------------------------------
 
 
+def token_revoked() -> AppError:
+    """The refusal of an access token whose session was revoked (or that was blocklisted)."""
+    return AppError(code="auth_token_revoked", message="Access token has been revoked", status_code=401)
+
+
 async def _authenticate_jwt(token: str, db: AsyncSession) -> User:
     """Validate a JWT access token and return the associated User.
 
@@ -354,11 +285,7 @@ async def _authenticate_jwt(token: str, db: AsyncSession) -> User:
     jti = payload.get("jti")
     sid = payload.get("sid")
     if await is_access_token_revoked(str(jti) if jti else None, str(sid) if sid else None):
-        raise AppError(
-            code="auth_token_revoked",
-            message="Access token has been revoked",
-            status_code=401,
-        )
+        raise token_revoked()
 
     # Load user from DB (sub is stored as string, convert to int)
     sub = payload.get("sub")

@@ -9,7 +9,10 @@ person) may not open is 404, as everywhere in the module
 - **Upload** (:meth:`MeetingMediaService.store`): the route receives the body
   first, with no database connection held (``meeting_media_upload``); then
   the whole access check runs again under the meeting's row lock
-  (``transcript_access.recheck``), free space and the project's quota are
+  (``transcript_access.recheck``), the caller's credentials included: a
+  session revoked meanwhile, or an API key revoked, expired, outside its IP
+  allowlist or refused by the SSO policy meanwhile, is 401 and nothing is
+  stored (``request_credentials``); free space and the project's quota are
   checked again with the file on disk (``meeting_media_limits.check_stored``),
   the file is renamed into place as the meeting's attachment, and a previous file is deleted (after the commit).
   ``media_deleted_*`` are cleared. Then :func:`media_stored` runs: the

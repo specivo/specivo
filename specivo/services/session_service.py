@@ -28,10 +28,12 @@ import uuid
 from collections.abc import Iterable
 from typing import cast
 
-from sqlalchemy import ColumnElement, CursorResult, delete, select, text
+from sqlalchemy import ColumnElement, CursorResult, delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.sql_ids import values_in
+from specivo.core.utils import utcnow
 from specivo.models.auth import RefreshToken
 from specivo.services.security_audit_service import AuditEvent, record_event
 
@@ -124,6 +126,27 @@ class SessionService:
             )
         ).first()
         return (row[0], row[1]) if row is not None else None
+
+    async def live_session_ids(self, db: AsyncSession, session_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
+        """Which of *session_ids* are still live: they have a refresh row past neither of its expiries.
+
+        The database is authoritative: a revocation deletes the session's
+        refresh rows (the Redis marker only lasts one access-token lifetime).
+        """
+        ids = list(dict.fromkeys(session_ids))
+        if not ids:
+            return set()
+        now = utcnow()
+        rows = await db.execute(
+            select(RefreshToken.session_id)
+            .where(
+                values_in(RefreshToken.session_id, ids),
+                RefreshToken.expires_at > now,
+                or_(RefreshToken.absolute_expires_at.is_(None), RefreshToken.absolute_expires_at > now),
+            )
+            .distinct()
+        )
+        return set(rows.scalars())
 
     async def lock_sessions(self, db: AsyncSession, session_ids: Iterable[uuid.UUID]) -> None:
         """Take a transaction-scoped advisory lock on each session, in a fixed order.

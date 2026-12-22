@@ -57,7 +57,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
@@ -66,8 +66,7 @@ from starlette.websockets import WebSocketState
 from specivo.core.client_ip import get_client_ip, rate_limit_subject
 from specivo.core.config import get_settings
 from specivo.core.error_text import describe_error
-from specivo.core.sql_ids import id_in, values_in
-from specivo.core.utils import utcnow
+from specivo.core.sql_ids import id_in
 from specivo.realtime.broker import Broker
 from specivo.realtime.envelope import (
     CLOSE_AT_CAPACITY,
@@ -227,32 +226,20 @@ class RealtimeRuntime:
 
     async def live_state(self, user_ids: set[int], session_ids: list[str]) -> tuple[set[int], set[str]]:
         """Which of *user_ids* are active, and which of *session_ids* still have an unexpired refresh row."""
-        from specivo.models.auth import RefreshToken
         from specivo.models.user import User
+        from specivo.services.session_service import SessionService
 
         uuids = []
         for sid in session_ids:
             with contextlib.suppress(ValueError):
                 uuids.append(uuid.UUID(sid))
-        now = utcnow()
         async with self.open_session() as session:
             active = set(
                 (
                     await session.execute(select(User.id).where(id_in(User.id, user_ids), User.status == "active"))
                 ).scalars()
             )
-            live: set[str] = set()
-            if uuids:
-                rows = await session.execute(
-                    select(RefreshToken.session_id)
-                    .where(
-                        values_in(RefreshToken.session_id, uuids),
-                        RefreshToken.expires_at > now,
-                        or_(RefreshToken.absolute_expires_at.is_(None), RefreshToken.absolute_expires_at > now),
-                    )
-                    .distinct()
-                )
-                live = {str(sid) for sid in rows.scalars()}
+            live = {str(sid) for sid in await SessionService().live_session_ids(session, uuids)}
         return active, live
 
 

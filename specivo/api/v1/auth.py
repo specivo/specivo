@@ -22,6 +22,7 @@ from typing import Annotated
 from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 from fastapi.responses import JSONResponse
 
+from specivo.core.access_tokens import request_session, request_session_id
 from specivo.core.auth_cookies import ACCESS_COOKIE, REFRESH_COOKIE, clear_auth_cookies, set_auth_cookies
 from specivo.core.client_ip import get_client_ip
 from specivo.core.constants import API_KEY_PREFIX
@@ -29,7 +30,7 @@ from specivo.core.database import DbSession
 from specivo.core.exceptions import AppError
 from specivo.core.rate_limit import rate_limit
 from specivo.core.remember_claim import remember_claim
-from specivo.core.security import get_account_user, request_session, request_session_id
+from specivo.core.security import get_account_user
 from specivo.models.user import User
 from specivo.schemas.auth import (
     ChangePasswordRequest,

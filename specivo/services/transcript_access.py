@@ -8,11 +8,14 @@ body is read (:func:`authorize`, from the router and later MCP) and again
 after the parse, with the meeting's row lock held (:func:`recheck`), from
 fresh rows, before anything is written:
 
-1. the caller's account may still act the way it signed in
-   (``core.account_status``: a session needs ``active``, an API key anything
-   but ``deactivated``), and the API key the call came through is still
-   active and unexpired, its project limit and the person it works for
-   resolved again (401 otherwise);
+1. the caller may still act the way it signed in, with the checks and
+   answers of the request start (``request_credentials``, 401 otherwise): a
+   session needs an ``active`` account and a session that was not revoked
+   meanwhile (logout, an admin's revoke, a password change); an API key
+   needs an account that is not ``deactivated``, a key still active and
+   unexpired, the request's address in the key's IP allowlist and an SSO
+   policy that does not refuse the account's keys. The key's project limit
+   and the person it works for are resolved again;
 2. the project exists and the caller reaches it within the key's limit, the
    ``meetings`` module is on and the caller holds ``view_meetings`` (404);
 3. the caller may open the meeting (404, also for a deleted meeting), and
@@ -25,29 +28,23 @@ Every refusal uses the module's usual answers, which name neither the meeting
 nor anything in it. A permission refusal is audited with the HTTP request
 when there is one, as on the other meetings routes.
 
-Not checked again (accepted, each changes rarely and the window is the few
-seconds of a parse): a browser session revoked meanwhile (the account and its
-roles are checked again), the instance's "API keys refused" SSO policy and a
-key's IP allowlist. The import dialog's preview also reads the meeting's
+Without an HTTP request (MCP) the key's IP allowlist is not checked again:
+there is no address to check it against. The import dialog's preview also reads the meeting's
 passage count, links, redactions and kept speaker names after the parse
 without a second check: the reader held ``manage_meetings`` a moment before.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.account_status import require_api_key_account, require_session_account
 from specivo.core.exceptions import NotFoundError, UnauthorizedError
 from specivo.core.i18n import gettext as _
-from specivo.models.auth import ApiKey
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services import acting_principal
+from specivo.services import acting_principal, request_credentials
 from specivo.services.api_key_scope import activate_api_key_scope
 from specivo.services.meeting_access import guard, meeting_not_found, require_access
 from specivo.services.meeting_service import MeetingService
@@ -58,29 +55,16 @@ _projects = ProjectService()
 _meetings = MeetingService()
 
 
-def _key_usable(key: ApiKey | None, actor: User) -> bool:
-    if key is None or not key.is_active or key.user_id != actor.id:
-        return False
-    return key.expires_at is None or key.expires_at > datetime.now(UTC)
-
-
-async def _refresh_credentials(session: AsyncSession, actor: User) -> None:
-    """401 unless the caller may still act the way it signed in; the API key and its limit read again.
-
-    The account rule is the one of that way of signing in (``core.account_status``):
-    a session needs an active account, an API key any but a deactivated one.
-    """
+async def _refresh_credentials(session: AsyncSession, actor: User, request: Request | None) -> None:
+    """401 unless the caller may still act as it signed in (``request_credentials``); the key's limit read again."""
     current = await session.get(User, actor.id, populate_existing=True)
     if current is None:
         raise UnauthorizedError(_("Your account is not active."))
     principal = acting_principal.principal_for(actor.id)
     if principal is None or principal.api_key_id is None:
-        require_session_account(current)
+        await request_credentials.recheck_session(session, current, request)
         return
-    require_api_key_account(current)
-    key = await session.get(ApiKey, principal.api_key_id, populate_existing=True)
-    if key is None or not _key_usable(key, actor):
-        raise UnauthorizedError(_("The API key is no longer valid."))
+    key = await request_credentials.recheck_api_key(session, current, principal.api_key_id, request)
     await activate_api_key_scope(session, key)
     # A service account may have been given another person to work for meanwhile.
     await acting_principal.activate_checked(session, current, key, principal.agent_session_id)
@@ -88,7 +72,7 @@ async def _refresh_credentials(session: AsyncSession, actor: User) -> None:
 
 async def _check(session: AsyncSession, project: Project, number: int, actor: User, request: Request | None) -> Meeting:
     clear_role_cache(session)
-    await _refresh_credentials(session, actor)
+    await _refresh_credentials(session, actor, request)
     await _projects.require_project_access(session, project, actor)
     await require_access(session, actor, project, request=request)
     meeting = await _meetings.get_for_reader(session, project, number, actor, audit_as=Permission.MANAGE_MEETINGS)
