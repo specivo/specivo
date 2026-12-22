@@ -77,10 +77,13 @@ async def test_exchange_rate_import_form_renders_token_before_file_input(client:
 async def test_avatar_upload_with_form_token_only_passes_csrf(client: AsyncClient, admin: User) -> None:
     page = await client.get("/my/profile/", cookies=_cookies(admin))
     csrf = _csrf_cookie(page)
+    rendered = re.search(r'name="csrf_token" value="([^"]+)"', _form(page.text, "/my/profile/avatar/"))
+    assert rendered and rendered.group(1) == csrf
 
+    # What form.submit() sends: the rendered field, no header.
     resp = await client.post(
         "/my/profile/avatar/",
-        data={"csrf_token": csrf},
+        data={"csrf_token": rendered.group(1)},
         files={"file": ("avatar.png", _PNG, "image/png")},
         cookies={**_cookies(admin), "csrf_token": csrf},
         follow_redirects=False,

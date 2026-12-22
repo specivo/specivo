@@ -4,9 +4,15 @@ The CSRF middleware runs before anything checks the caller, so a cookie of any
 value is enough to reach this code. It therefore reads only the start of the
 body: the token field must begin within the first :data:`SCAN_BOUND` bytes, and
 only ``application/x-www-form-urlencoded`` and ``multipart/form-data`` bodies
-are looked at. Every Specivo form renders its hidden ``csrf_token`` input first,
-so the field always sits at the very start of the body; requests sent by
-JavaScript carry the ``X-CSRF-Token`` header and never reach this scan.
+are looked at. Specivo forms either render their hidden ``csrf_token`` input
+first or get one prepended on submit by ``frontend/js/modules/csrf.js``; a form
+sent with ``form.submit()`` skips that hook and must render the field first.
+Requests sent by JavaScript (htmx, ``spFetch``, XHR uploads) carry the
+``X-CSRF-Token`` header and never reach this scan.
+
+The bound applies to what is looked at; the read itself stops at the first
+message that reaches :data:`_READ_LIMIT`, so it can overshoot by one message of
+the server's chunk size (about 64 KiB with uvicorn).
 
 Whatever was read is handed back to the application unchanged, followed by the
 rest of the body straight from the server.
@@ -16,6 +22,7 @@ from __future__ import annotations
 
 from urllib.parse import unquote_plus
 
+from python_multipart.multipart import parse_options_header
 from starlette.types import Message, Receive
 
 # The token field must start within this many bytes of the body.
@@ -31,14 +38,9 @@ _MULTIPART = "multipart/form-data"
 
 
 def _parse_content_type(raw: bytes) -> tuple[str, dict[str, str]]:
-    """The lower-cased media type and its parameters (names lower-cased, quotes stripped)."""
-    media_type, _, rest = raw.decode("latin-1").partition(";")
-    params: dict[str, str] = {}
-    for item in rest.split(";"):
-        name, sep, value = item.partition("=")
-        if sep:
-            params[name.strip().lower()] = value.strip().strip('"')
-    return media_type.strip().lower(), params
+    """The lower-cased media type and its parameters, parsed as Starlette's form parser does."""
+    media_type, params = parse_options_header(raw)
+    return media_type.decode("latin-1").lower(), {k.decode("latin-1"): v.decode("latin-1") for k, v in params.items()}
 
 
 async def _read_prefix(receive: Receive) -> tuple[bytes, bool]:
@@ -52,8 +54,9 @@ async def _read_prefix(receive: Receive) -> tuple[bytes, bool]:
             # application the disconnect from *receive*, not a short complete body.
             return b"".join(parts), True
         chunk = message.get("body", b"")
-        parts.append(chunk)
-        size += len(chunk)
+        if chunk:
+            parts.append(chunk)
+            size += len(chunk)
         more = bool(message.get("more_body", False))
         if not more or size >= _READ_LIMIT:
             return b"".join(parts), more

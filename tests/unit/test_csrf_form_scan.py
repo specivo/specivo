@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
 from starlette.types import Message, Receive, Scope, Send
 
-from specivo.core.csrf_form import SCAN_BOUND
+from specivo.core.csrf_form import SCAN_BOUND, extract_form_token
 from specivo.core.middleware import CSRFMiddleware
 
 pytestmark = [pytest.mark.unit]
@@ -229,3 +230,101 @@ async def test_header_only_path_with_header_passes():
     status, _, app = await _post(data, _MULTIPART, header_token=_TOKEN, path=_UPLOAD_PATH)
     assert status == 200
     assert app.body == data
+
+
+# --- The bound applies inside the read window, not only to what is never read ---
+
+
+async def test_urlencoded_token_just_past_the_bound_inside_the_window_is_refused():
+    lead = "description="
+    pad = SCAN_BOUND + 100 - len(lead) - 1  # "&" before the token field
+    data = _urlencoded([("description", "x" * pad), ("csrf_token", _TOKEN), ("rest", "r" * _BIG)])
+    assert data.find(b"csrf_token=") == SCAN_BOUND + 100
+    status, _, app = await _post(data, _FORM)
+    assert status == 403
+    assert app.body is None
+
+
+async def test_multipart_token_just_past_the_bound_inside_the_window_is_refused():
+    def build(pad: int) -> bytes:
+        return _multipart(
+            [("note", b"n" * pad, None), ("csrf_token", _TOKEN.encode(), None), ("file", b"z" * _BIG, "z")]
+        )
+
+    marker = f'--{_BOUNDARY}\r\nContent-Disposition: form-data; name="csrf_token"'.encode()
+    data = build(SCAN_BOUND + 100 - build(0).find(marker))
+    assert data.find(marker) == SCAN_BOUND + 100
+    status, _, app = await _post(data, _MULTIPART)
+    assert status == 403
+    assert app.body is None
+
+
+# --- Replay ---
+
+
+def _source(messages: list[Message]) -> Receive:
+    queue = list(messages)
+
+    async def receive() -> Message:
+        return queue.pop(0)
+
+    return receive
+
+
+async def test_replay_hands_over_to_the_original_receive_after_a_complete_body():
+    after = {"type": "http.disconnect", "marker": "from-server"}
+    body = f"csrf_token={_TOKEN}&a=1".encode()
+    source = _source([{"type": "http.request", "body": body, "more_body": False}, after])
+    token, replay = await extract_form_token(source, {b"content-type": _FORM.encode()})
+    assert token == _TOKEN
+    assert await replay() == {"type": "http.request", "body": body, "more_body": False}
+    assert await replay() is after
+
+
+async def test_disconnect_during_the_scan_replays_the_prefix_as_unfinished():
+    prefix = f"csrf_token={_TOKEN}&a=1".encode()
+    source = _source(
+        [
+            {"type": "http.request", "body": prefix, "more_body": True},
+            {"type": "http.disconnect"},
+            {"type": "http.disconnect"},
+        ]
+    )
+    _, replay = await extract_form_token(source, {b"content-type": _FORM.encode()})
+    first = await replay()
+    assert first["body"] == prefix
+    assert first["more_body"] is True
+    assert (await replay())["type"] == "http.disconnect"
+
+
+async def test_quoted_boundary_with_a_semicolon_is_parsed_like_starlette():
+    boundary = "a;b"
+    data = (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="csrf_token"\r\n\r\n{_TOKEN}\r\n--{boundary}--\r\n'
+    ).encode()
+    status, _, app = await _post(data, f'multipart/form-data; boundary="{boundary}"')
+    assert status == 200
+    assert app.body == data
+
+
+# --- Templates ---
+
+_TEMPLATES = Path(__file__).resolve().parents[2] / "specivo" / "templates"
+_MULTIPART_FORM = re.compile(r"<form\b[^>]*enctype=\"multipart/form-data\"[^>]*>(.*?)</form>", re.S | re.I)
+_FIELD = re.compile(r"<(?:input|textarea|select)\b[^>]*>|\{%\s*include|\{\{\s*[\w.]+\(", re.I)
+
+
+def test_every_plain_multipart_form_renders_its_token_as_the_first_field():
+    """A multipart form sent without htmx must carry the token before any other field."""
+    checked = 0
+    for template in _TEMPLATES.rglob("*.html"):
+        for match in _MULTIPART_FORM.finditer(template.read_text()):
+            opening = template.read_text()[match.start() : match.start(1)]
+            if re.search(r"hx-(post|put|patch)", opening):
+                continue  # htmx sends the X-CSRF-Token header
+            first = _FIELD.search(match.group(1))
+            assert first and 'name="csrf_token"' in first.group(0), (
+                f"{template.name}: csrf_token is not the first field"
+            )
+            checked += 1
+    assert checked >= 2
