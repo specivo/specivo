@@ -393,6 +393,32 @@ def api_client(e2e_server, _admin_auth) -> Generator[httpx.Client]:
     client.close()
 
 
+def browser_session_client(base_url: str, cookies: list[dict]) -> httpx.Client:
+    """An httpx client that calls the API as the browser session of *cookies* (``_login_and_get_token``).
+
+    It sends the session cookie, the browser binding and a CSRF token, so it
+    passes the session-only admin routes, which refuse a Bearer login token.
+    """
+    jar = "; ".join(f"{c['name']}={c['value']}" for c in cookies if c["name"] in ("access_token", "browser_binding"))
+    client = httpx.Client(base_url=base_url, timeout=10)
+    resp = client.get("/api/v1/auth/sessions/", headers={"Cookie": jar})
+    assert resp.status_code == 200, resp.text  # noqa: S101
+    csrf = resp.cookies.get("csrf_token")
+    assert csrf, "the session set no csrf_token cookie"  # noqa: S101
+    client.headers["Cookie"] = f"{jar}; csrf_token={csrf}"
+    client.headers["x-csrf-token"] = csrf
+    return client
+
+
+@pytest.fixture
+def admin_session_api(e2e_server, _admin_auth) -> Generator[httpx.Client]:
+    """httpx Client signed in as the admin's browser session, for seeding through session-only admin routes."""
+    _, cookies = _admin_auth
+    client = browser_session_client(e2e_server, cookies)
+    yield client
+    client.close()
+
+
 # ---------------------------------------------------------------------------
 # The instance behind STEALTH_PREFIX (e2e_prefixed_server)
 # ---------------------------------------------------------------------------

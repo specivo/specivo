@@ -18,9 +18,10 @@ pytestmark = [pytest.mark.e2e]
 
 
 @pytest.fixture
-def provider(api_client: httpx.Client) -> Generator[dict]:
+def provider(admin_session_api: httpx.Client) -> Generator[dict]:
+    """Created and removed through the session-only SSO admin API, as the admin's browser session."""
     slug = f"e2e-scim-{uuid4().hex[:6]}"
-    resp = api_client.post(
+    resp = admin_session_api.post(
         "/api/v1/admin/sso/providers/",
         json={
             "slug": slug,
@@ -34,7 +35,7 @@ def provider(api_client: httpx.Client) -> Generator[dict]:
     assert resp.status_code == 201, resp.text
     body = resp.json()
     yield body
-    api_client.delete(f"/api/v1/admin/sso/providers/{body['id']}/")
+    admin_session_api.delete(f"/api/v1/admin/sso/providers/{body['id']}/")
 
 
 def test_generate_enable_and_revoke_scim_token(admin_page: Page, provider: dict, e2e_server: str) -> None:

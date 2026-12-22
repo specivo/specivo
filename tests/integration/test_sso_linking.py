@@ -27,6 +27,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.browser_binding import BINDING_COOKIE
 from specivo.models.auth import RefreshToken
 from specivo.models.sso import SsoProvider, UserIdentity
 from specivo.models.user import User
@@ -81,6 +82,8 @@ class Browser:
         body = resp.json()
         self.cookies["access_token"] = body["access_token"]
         self.cookies["refresh_token"] = body["refresh_token"]
+        # The binding the sign-in set: a browser session, not a replayed token.
+        self.cookies[BINDING_COOKIE] = _set_cookie_value(resp, BINDING_COOKIE)
         page = await self.get("/login/")
         token = _set_cookie_value(page, "csrf_token")
         assert token
@@ -338,6 +341,47 @@ async def test_link_finished_by_another_signed_in_user_is_refused(
     assert "sso_error=sso_state_invalid" in response.headers["location"]
     assert await _identities(db_session, first.id) == []
     assert await _identities(db_session, second.id) == []
+
+
+async def test_link_start_refuses_a_login_token(
+    client: AsyncClient, db_session: AsyncSession, sso_provider: SsoProvider, mock_idp: MockIdP
+) -> None:
+    """A linked identity signs in to a new browser session: a token alone must not start a link."""
+    browser, user = await _browser(client, db_session, login="lnktoken", email="lnk-token@example.com")
+    token = browser.cookies["access_token"]
+    bearer = await client.post(LINK_PATH, headers={"Authorization": f"Bearer {token}"})
+    replayed = await client.post(
+        LINK_PATH,
+        data={"csrf_token": browser.csrf},
+        headers={"Cookie": f"access_token={token}; csrf_token={browser.csrf}"},
+    )
+    for response in (bearer, replayed):
+        assert response.status_code == 403, response.text
+    assert mock_idp.calls["discovery"] == 0
+    assert await _identities(db_session, user.id) == []
+
+
+@pytest.mark.parametrize("channel", ["bearer", "replayed"])
+async def test_link_callback_refuses_a_login_token(
+    client: AsyncClient, db_session: AsyncSession, sso_provider: SsoProvider, mock_idp: MockIdP, channel: str
+) -> None:
+    """Started in the browser, finished by the same person's token without the binding: refused, nothing linked."""
+    browser, user = await _browser(client, db_session, login=f"lnkcb{channel}", email=f"lnk-cb-{channel}@example.com")
+    started = await browser.post(LINK_PATH)
+    assert started.status_code == 303, started.text
+    tx_cookie = _set_cookie_value(started, TX_COOKIE)
+    split = urlsplit(mock_idp.authorize(started.headers["location"]))
+    token = browser.cookies["access_token"]
+    if channel == "bearer":
+        headers = {"Authorization": f"Bearer {token}", "Cookie": f"{TX_COOKIE}={tx_cookie}"}
+    else:
+        headers = {"Cookie": f"access_token={token}; {TX_COOKIE}={tx_cookie}"}
+
+    response = await client.get(f"{split.path}?{split.query}", headers=headers)
+
+    assert response.status_code == 302
+    assert "sso_error=sso_state_invalid" in response.headers["location"]
+    assert await _identities(db_session, user.id) == []
 
 
 # ---------------------------------------------------------------------------

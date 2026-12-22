@@ -6,12 +6,12 @@ the login, sets the usual auth cookies and redirects to ``next``. Both are
 GET-only, so the CSRF middleware has nothing to exempt: the transaction's
 state, bound to the browser by the cookie, is the CSRF defence of the flow.
 
-``POST /auth/oidc/{slug}/link/`` (signed in, CSRF-protected by the
+``POST /auth/oidc/{slug}/link/`` (a browser session, CSRF-protected by the
 middleware, 5 per minute per user) starts the same flow with
 ``intent=link``. Its callback connects the identity to the signed-in user,
 starts no session, and returns to ``/my/profile/?sso_linked=<slug>``.
 
-``POST /auth/oidc/{slug}/reauth/`` (signed in, CSRF-protected, 5 per
+``POST /auth/oidc/{slug}/reauth/`` (a browser session, CSRF-protected, 5 per
 minute per user) starts the flow with ``intent=reauth``: a person without a
 password signs in again at a provider they are connected to before
 changing their email address. Its callback checks that the same identity
@@ -58,7 +58,9 @@ from specivo.core.rate_limit import enforce_rate_limit, rate_limit
 from specivo.core.utils import utcnow
 from specivo.models.sso import SsoProvider
 from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.audit_best_effort import best_effort_audit
+from specivo.services.browser_session import require_browser_session
 from specivo.services.security_audit_service import SecurityAuditService
 from specivo.services.sso.errors import SsoError, SsoTokenInvalidError
 from specivo.services.sso.flow import TX_COOKIE_NAME, TX_TTL_SECONDS, tx_cookie_path
@@ -228,7 +230,12 @@ async def _link_user(
     response: Response,
     user: Annotated[User, Depends(require_user)],
 ) -> User:
-    """The signed-in user, after the per-user link rate limit."""
+    """The signed-in user in a browser session, after the per-user link rate limit.
+
+    A linked identity signs in to a new browser session, so a login token
+    (Bearer, or replayed as the cookie) must not start a link: 403.
+    """
+    require_browser_session(user.id)
     request.state.rate_limit_user_id = user.id
     await enforce_rate_limit(request, response, *_LINK_RATE_LIMIT)
     return user
@@ -266,7 +273,8 @@ async def _reauth_user(
     response: Response,
     user: Annotated[User, Depends(require_user)],
 ) -> User:
-    """The signed-in user, after the per-user reauth rate limit."""
+    """The signed-in user in a browser session, after the per-user reauth rate limit (403 for a login token)."""
+    require_browser_session(user.id)
     request.state.rate_limit_user_id = user.id
     await enforce_rate_limit(request, response, *_REAUTH_RATE_LIMIT)
     return user
@@ -336,11 +344,12 @@ async def sso_callback(
         return _refuse("sso_state_invalid", settings)
 
     async def current_user_id() -> int | None:
+        """The user this browser is signed in as, for a link or a reauth: only a browser session counts."""
         try:
             user = await get_current_user_optional(request, db)
         except HTTPException:
             return None
-        return user.id if isinstance(user, User) else None
+        return user.id if isinstance(user, User) and acting_principal.in_browser(user.id) else None
 
     try:
         result = await _service.finish(
