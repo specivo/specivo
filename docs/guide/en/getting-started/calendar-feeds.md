@@ -73,7 +73,12 @@ and a project feed turns empty if you lose access to the project.
     updates.
 
 Calendar applications decide how often they check a feed. Specivo asks for every 15 minutes, but
-some applications check only every few hours, so a change can take a while to appear.
+some applications check only every few hours, so a change can take a while to appear. A change to
+the feed itself (its name, or what it includes) shows the next time the application checks.
+
+A feed answers up to 60 requests an hour, and a project feed up to 240, because a team often
+shares one project feed address. An application that checks more often gets "too many requests"
+for a while and tries again later.
 
 **Keep the address private.** Anyone who has it can read the items in the feed, without signing in.
 Do not paste it into chats, tickets or shared documents.

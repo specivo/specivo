@@ -14,8 +14,9 @@ time zone), at most 2,000 events.
 **Events** (wiki "Calendar and Scheduling", 5. ICS feeds):
 
 - issues: all-day on the due date (``VALUE=DATE``, end exclusive), or from
-  start to due when the feed's ``issue_span`` is ``span``; closed issues drop
-  out; ``SUMMARY`` ``ACME-41 Export invoices as CSV``;
+  start to due when the feed's ``issue_span`` is ``span`` (then an issue with
+  both dates is read once, as its span, and one with a due date alone on that
+  date); closed issues drop out; ``SUMMARY`` ``ACME-41 Export invoices as CSV``;
 - versions on their date, sprints from start to end, all-day;
 - recurring patterns (:mod:`specivo.services.ics_patterns`): one event with
   ``RRULE`` and ``EXDATE``, or single events for 180 days when RRULE cannot
@@ -27,7 +28,9 @@ time zone), at most 2,000 events.
 
 ``UID`` is ``<kind>-<id>@<host>`` (host of ``APP_URL``), ``DTSTAMP`` the
 item's last change and ``SEQUENCE`` its ``lock_version``, so an unchanged
-item writes the same bytes on every request. ``URL`` is absolute
+item writes the same bytes on every request. Versions and sprints have no
+``lock_version`` (no optimistic locking): their ``SEQUENCE`` stays 0 and an
+edit shows in ``DTSTAMP`` (``updated_at``) alone. ``URL`` is absolute
 (``APP_URL`` plus ``STEALTH_PREFIX``). ``DESCRIPTION`` holds the status, the
 assignee and the link only, never an issue's text or comments. Text is
 stripped of control characters before the library escapes it, so no value
@@ -379,7 +382,15 @@ async def _events(session: AsyncSession, scope: CalendarScope, ctx: FeedContext)
     out: list[tuple[date, Event]] = []
     if kinds:
         result = await calendar_service.CalendarService().items(
-            session, ctx.owner, scope, window, kinds, now=ctx.now, max_days=max_days, open_only=True
+            session,
+            ctx.owner,
+            scope,
+            window,
+            kinds,
+            now=ctx.now,
+            max_days=max_days,
+            open_only=True,
+            span_replaces_due=ISSUE_SPAN in kinds,
         )
         if result.truncated:
             logger.warning(

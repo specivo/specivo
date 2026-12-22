@@ -232,6 +232,7 @@ class CalendarService:
         max_days: int = MAX_WINDOW_DAYS,
         open_only: bool = False,
         assignee: str | User | None = None,
+        span_replaces_due: bool = False,
     ) -> CalendarResult:
         """The items *reader* may see, in order; see the module docstring for the arguments and limits.
 
@@ -239,7 +240,9 @@ class CalendarService:
         request's choice (the ICS feeds read 30 days back and 365 ahead).
         *open_only* leaves closed issues out before the limit and skips the
         overdue list (the feeds show neither). *assignee* narrows a project
-        scope to one person (see the module docstring).
+        scope to one person (see the module docstring). *span_replaces_due*
+        lists an issue that has both dates once, as its ``issue_span`` item
+        (:attr:`~specivo.services.calendar_model.CalendarQuery.span_replaces_due`).
         """
         parsed = parse_scope(scope)
         wanted = parse_kinds(kinds)
@@ -252,6 +255,7 @@ class CalendarService:
             window=frame,
             kinds=wanted,
             open_only=open_only,
+            span_replaces_due=span_replaces_due,
             assignee_id=await assignee_id(session, reader, resolved, assignee),
         )
         found: list[CalendarItem] = []

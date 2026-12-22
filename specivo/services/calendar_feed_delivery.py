@@ -11,15 +11,19 @@
    (its IPv4 address or its IPv6 /64, :func:`rate_limit_subject`), checked
    before the lookup (the bucket is the address, so a flood
    of made-up tokens cannot grow the store); and past 60 requests an hour for
-   one feed, checked after the lookup (the bucket is the feed's id). Both are
-   skipped when rate limiting is off for the instance.
+   one personal feed, 240 for a project feed (a team shares its URL), checked
+   after the lookup (the bucket is the feed's id). Both are skipped when rate
+   limiting is off for the instance.
 3. The body: from the feed's 60-second cache, or built
    (:func:`specivo.services.ics_service.build_feed`) as the owner now; a
    service account's as the account working for its person
    (``acting_principal.as_account``), as its API key would read: the
    :data:`NOT_FOUND` answer once that person is not active. The
-   cache key is the feed's id and its token hash, so a rotated URL never
-   reads the old body, and it is read only after the token resolved.
+   cache key is the feed's id, its token hash and a short hash of its stored
+   name and options (:func:`settings_version`), so a rotated URL never reads
+   the old body, and a body built from the options of before a change (by a
+   request that ran while the change was not committed yet) is never read
+   once the change is; it is read only after the token resolved.
 4. **304** when ``If-None-Match`` names the body's ``ETag``. The ETag is an
    HMAC of the body keyed by the token hash: equal bodies of two feeds do not
    share one, and it tells nothing to someone without the URL.
@@ -37,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -50,7 +55,7 @@ from specivo.core.config import get_settings
 from specivo.core.error_text import describe_error
 from specivo.core.rate_limit import RateLimiter
 from specivo.core.redis import REDIS_ERRORS
-from specivo.models.calendar_feed import CalendarFeed
+from specivo.models.calendar_feed import SCOPE_PROJECT, CalendarFeed
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import acting_principal, project_reach
@@ -68,12 +73,16 @@ CACHE_CONTROL = "private, max-age=900"
 CACHE_SECONDS = 60
 RATE_LIMIT_BUCKET = "calendar_feed"
 RATE_LIMIT_REQUESTS = 60
+#: A project feed's URL is shared across a team, each member's client polling it.
+PROJECT_LIMIT_BUCKET = "calendar_feed_project"
+PROJECT_LIMIT_REQUESTS = 240
 RATE_LIMIT_WINDOW = 3600
 CLIENT_LIMIT_BUCKET = "calendar_feed_client"
 CLIENT_LIMIT_REQUESTS = 600
 
 _NO_STORE = {"Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8"}
 _limiter = RateLimiter(RATE_LIMIT_BUCKET, RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)
+_project_limiter = RateLimiter(PROJECT_LIMIT_BUCKET, PROJECT_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)
 _client_limiter = RateLimiter(CLIENT_LIMIT_BUCKET, CLIENT_LIMIT_REQUESTS, RATE_LIMIT_WINDOW)
 _service = CalendarFeedService()
 
@@ -111,8 +120,19 @@ def _matches(if_none_match: str | None, etag: str) -> bool:
     return False
 
 
+def settings_version(feed: CalendarFeed) -> str:
+    """A short hash of what the owner set and the body shows: the feed's name and its stored options."""
+    stored = json.dumps({"name": feed.name, "options": feed.options}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(stored.encode()).hexdigest()[:12]
+
+
 def _cache_key(feed: CalendarFeed) -> str:
-    return f"ics:feed:{feed.id}:{feed.token_hash}"
+    return f"ics:feed:{feed.id}:{feed.token_hash}:{settings_version(feed)}"
+
+
+def feed_limiter(feed: CalendarFeed) -> RateLimiter:
+    """The per-feed limit of *feed*: 240 an hour for a project feed, 60 for a personal one."""
+    return _project_limiter if feed.scope == SCOPE_PROJECT else _limiter
 
 
 async def _redis() -> Any:
@@ -170,7 +190,7 @@ async def deliver(
     if resolved is None or not enabled:
         return NOT_FOUND
     feed, owner = resolved
-    allowed, retry_after = await _allowed(_limiter, str(feed.id))
+    allowed, retry_after = await _allowed(feed_limiter(feed), str(feed.id))
     if not allowed:
         return _too_many(retry_after)
     body = await _cached(feed)

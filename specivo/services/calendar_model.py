@@ -310,6 +310,9 @@ class CalendarQuery:
     #: A read that leaves the instance (an ICS feed): restricted meetings only when the reader takes part
     #: in them or wrote them, administrators included.
     own_restricted_only: bool = False
+    #: With ``issue_span`` asked too: an issue that has a span item gets no ``issue_due`` item of its own
+    #: (the ICS feeds' span mode), so it costs one item of the cap, not two.
+    span_replaces_due: bool = False
 
 
 class CalendarProvider(Protocol):
