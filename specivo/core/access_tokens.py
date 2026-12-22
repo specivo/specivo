@@ -21,21 +21,30 @@ from specivo.core.utils import utcnow
 
 
 @dataclass(frozen=True, slots=True)
+class AccessTokenClaims:
+    """What an access JWT this instance signed names, as read by :func:`access_token_claims`."""
+
+    user_id: int | None
+    token_id: str | None  # ``jti``, for the blocklist
+    session_id: uuid.UUID | None  # ``sid``; None for a token minted before the claim existed
+    expired: bool
+
+
+@dataclass(frozen=True, slots=True)
 class AccessTokenSession:
     """The session an access JWT names, as read by :func:`access_token_session`."""
 
     session_id: uuid.UUID
     user_id: int | None
     expired: bool
-    token_id: str | None = None  # the ``jti`` claim, for the blocklist
 
 
-def access_token_session(token: str | None) -> AccessTokenSession | None:
-    """Return the session (``sid``) of an access JWT this instance signed, else ``None``.
+def access_token_claims(token: str | None) -> AccessTokenClaims | None:
+    """The user, ``jti`` and session of an access JWT this instance signed, else ``None``.
 
-    The signature is verified, so a forged token cannot name a session.
+    The signature is verified, so a forged token cannot name anything.
     Expiry is not enforced but reported: an expired token may be old or
-    leaked, so a caller must not act on its ``sid`` alone (see
+    leaked, so a caller must not act on it alone (see
     ``AuthService.end_browser_session``).
     """
     if not token:
@@ -45,18 +54,23 @@ def access_token_session(token: str | None) -> AccessTokenSession | None:
             token, get_settings().secret_key, algorithms=[JWT_ALGORITHM], options={"verify_exp": False}
         )
         sid = payload.get("sid")
-        if not sid:
-            return None
-        session_id = uuid.UUID(str(sid))
         exp = payload.get("exp")
         # Same rule as PyJWT's own check (no leeway): expired once exp <= now.
         expired = not isinstance(exp, int | float) or exp <= utcnow().timestamp()
         sub = payload.get("sub")
         user_id = int(sub) if sub is not None and str(sub).isdigit() else None
         jti = payload.get("jti")
-        return AccessTokenSession(session_id, user_id, expired, str(jti) if jti else None)
+        return AccessTokenClaims(user_id, str(jti) if jti else None, uuid.UUID(str(sid)) if sid else None, expired)
     except jwt.InvalidTokenError, ValueError:
         return None
+
+
+def access_token_session(token: str | None) -> AccessTokenSession | None:
+    """The session (``sid``) of an access JWT this instance signed, else ``None``; see :func:`access_token_claims`."""
+    claims = access_token_claims(token)
+    if claims is None or claims.session_id is None:
+        return None
+    return AccessTokenSession(session_id=claims.session_id, user_id=claims.user_id, expired=claims.expired)
 
 
 def request_access_token(request: Request) -> str | None:

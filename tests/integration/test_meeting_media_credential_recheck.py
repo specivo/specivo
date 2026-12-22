@@ -376,3 +376,25 @@ async def test_a_session_account_deactivated_during_the_upload_is_401(
     assert resp.status_code == 401, resp.text
     await _assert_nothing_stored(db_session, world, number, upload_dir)
     assert audited == [("invalid_jwt", None)]
+
+
+async def test_a_token_without_a_session_is_checked_by_its_jti(
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A token minted before the ``sid`` claim existed names no session: its blocklist entry decides."""
+    from specivo.core.security import blocklist_access_token
+    from specivo.services.auth_service import _make_access_token
+
+    number = await _meeting(client, world)
+    token = _make_access_token(world.user("author"), get_settings())
+    assert access_token_session(token) is None
+    left_alone = await _upload(client, world, number, credential=token)
+    assert left_alone.status_code == 201, left_alone.text
+
+    async def sign_out() -> None:
+        await blocklist_access_token(token)
+
+    _during_upload(monkeypatch, sign_out)
+    resp = await _upload(client, world, number, credential=token)
+    _refused(resp, "auth_token_revoked")
+    assert len(_files(upload_dir)) == 1  # the first recording only

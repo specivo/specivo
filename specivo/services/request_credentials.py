@@ -34,7 +34,7 @@ from __future__ import annotations
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.access_tokens import access_token_session, request_access_token
+from specivo.core.access_tokens import access_token_claims, request_access_token
 from specivo.core.account_status import require_session_account
 from specivo.core.client_ip import get_client_ip
 from specivo.core.exceptions import AppError
@@ -57,13 +57,18 @@ async def _audit(session: AsyncSession, reason: str, request: Request, api_key_i
 
 
 async def _require_live_session(session: AsyncSession, user: User, request: Request) -> None:
-    """401 ``auth_token_revoked`` unless the request's access token and its session are still good."""
-    found = access_token_session(request_access_token(request))
+    """401 ``auth_token_revoked`` unless the request's access token and its session are still good.
+
+    A token without ``sid`` (minted before the claim existed) is checked by
+    its ``jti`` only, as at the request start: it names no session.
+    """
+    found = access_token_claims(request_access_token(request))
     if found is None or found.user_id != user.id:
         raise token_revoked()
-    if await is_access_token_revoked(found.token_id, str(found.session_id)):
+    sid = found.session_id
+    if await is_access_token_revoked(found.token_id, str(sid) if sid else None):
         raise token_revoked()
-    if found.session_id not in await _sessions.live_session_ids(session, [found.session_id]):
+    if sid is not None and sid not in await _sessions.live_session_ids(session, [sid]):
         raise token_revoked()
 
 
