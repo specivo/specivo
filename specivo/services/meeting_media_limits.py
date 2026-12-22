@@ -1,6 +1,6 @@
-"""Bounds on meeting recordings beyond the size of one file: project quota, concurrent uploads, free space.
+"""Bounds on meeting recordings beyond the size of one file: project quota, concurrent uploads and streams, free space.
 
-Three instance settings, each ``0`` to turn it off:
+Four instance settings, each ``0`` to turn it off:
 
 - ``MEETING_MEDIA_PROJECT_QUOTA_GB`` (default 20): the recordings of all
   meetings of one project together, whoever may open them. An upload that
@@ -10,6 +10,15 @@ Three instance settings, each ``0`` to turn it off:
 - ``MEETING_MEDIA_MAX_CONCURRENT_UPLOADS`` (default 2): media uploads one
   user runs at the same time. One more is 429 ``media_uploads_busy`` with
   ``Retry-After``.
+- ``MEETING_MEDIA_MAX_STREAMS_PER_USER`` (default 10): stream and download
+  responses of recordings one user has open at the same time
+  (:func:`take_stream_slot`: taken once the reader may have the file, before
+  its audit row, and held by the response until its body ends; a ``HEAD``
+  takes none). One more is
+  429 ``media_streams_busy`` with ``Retry-After: 5``, never audited (players
+  retry). An agent acting for a person counts against that person
+  (:func:`stream_subject`), so one person's browser and agents share the
+  allowance and cannot fill the bundled nginx's instance-wide cap alone.
 - ``MEETING_MEDIA_MIN_FREE_GB`` (default 2): the free space the attachments
   volume keeps after an upload. 507 ``insufficient_storage`` when the upload
   would leave less: its declared ``Content-Length``, or the largest body an
@@ -37,12 +46,14 @@ together they can pass the reserve by at most about one batch each.
 Every refusal leaves nothing on disk: before the body nothing was written,
 and after it the receiver or the caller discards the file.
 
-Upload leases are members of a sorted set per user, scored by when they
-expire (Valkey's own clock). A lease lasts :data:`LEASE_SECONDS` and is
-renewed while the upload runs, so a crashed process holds its slot for that
-long at most. If Valkey cannot be reached the upload is allowed (logged as a
-warning): the free-space check still protects the disk. A full connection pool
-is load, not an outage: 503, as for the rate limiter.
+Upload and stream leases (:class:`LeasePool`, one sorted set per pool and
+user) are scored by when they expire (Valkey's own clock). A lease lasts
+:data:`LEASE_SECONDS` and is renewed while the upload or the response runs,
+so a crashed process holds its slot for that long at most. If Valkey cannot
+be reached the upload or the stream is allowed (logged as a warning): for
+uploads the free-space check still protects the disk, for streams the nginx
+caps still hold. A full connection pool is load, not an outage: 503, as for
+the rate limiter.
 """
 
 from __future__ import annotations
@@ -51,8 +62,8 @@ import asyncio
 import logging
 import shutil
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -70,12 +81,14 @@ from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.redis import REDIS_ERRORS, get_redis, pool_exhausted
 from specivo.models.meeting import Meeting
 from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.meeting_media_store import project_media_bytes
 
 logger = logging.getLogger(__name__)
 
 CODE_QUOTA_EXCEEDED = "media_quota_exceeded"
 CODE_UPLOADS_BUSY = "media_uploads_busy"
+CODE_STREAMS_BUSY = "media_streams_busy"
 CODE_INSUFFICIENT_STORAGE = "insufficient_storage"
 GB = 1024**3
 #: How long an upload lease lasts without being renewed, and how often a running upload renews it.
@@ -83,7 +96,8 @@ LEASE_SECONDS = 120
 RENEW_SECONDS = 30
 #: What a 429 ``media_uploads_busy`` asks the client to wait, in seconds.
 BUSY_RETRY_AFTER_SECONDS = 30
-_LEASE_KEY = "meeting-media:uploads:{user_id}"
+#: What a 429 ``media_streams_busy`` asks the client to wait, in seconds: a player retries soon.
+STREAMS_BUSY_RETRY_AFTER_SECONDS = 5
 
 # Drop expired leases, then take one unless the user holds ARGV[1] (the cap) already: 1 taken, 0 refused.
 _ACQUIRE_SCRIPT = """
@@ -124,6 +138,16 @@ def uploads_busy() -> AppError:
         % {"n": get_settings().meeting_media_max_concurrent_uploads},
         status_code=429,
         headers={"Retry-After": str(BUSY_RETRY_AFTER_SECONDS)},
+    )
+
+
+def streams_busy() -> AppError:
+    return AppError(
+        code=CODE_STREAMS_BUSY,
+        message=_("You have %(n)s recordings playing or downloading already. Try again when one has finished.")
+        % {"n": get_settings().meeting_media_max_streams_per_user},
+        status_code=429,
+        headers={"Retry-After": str(STREAMS_BUSY_RETRY_AFTER_SECONDS)},
     )
 
 
@@ -213,11 +237,37 @@ async def check_stored(session: AsyncSession, meeting: Meeting, filesize: int, d
 
 
 # ---------------------------------------------------------------------------
-# Concurrent uploads
+# Concurrent uploads and streams: per-user lease pools
 # ---------------------------------------------------------------------------
 
 
-async def _acquire(key: str, lease: str, cap: int) -> bool | None:
+@dataclass(frozen=True)
+class LeasePool:
+    """One kind of per-user lease: its Valkey key, its cap (a setting, 0 = none) and its refusal."""
+
+    #: Names the pool in log lines ("upload", "stream").
+    name: str
+    #: The sorted set of one user's leases; ``{user_id}`` is filled in.
+    key: str
+    cap: Callable[[], int]
+    busy: Callable[[], AppError]
+
+
+UPLOADS = LeasePool(
+    name="upload",
+    key="meeting-media:uploads:{user_id}",
+    cap=lambda: get_settings().meeting_media_max_concurrent_uploads,
+    busy=uploads_busy,
+)
+STREAMS = LeasePool(
+    name="stream",
+    key="meeting-media:streams:{user_id}",
+    cap=lambda: get_settings().meeting_media_max_streams_per_user,
+    busy=streams_busy,
+)
+
+
+async def _acquire(pool: LeasePool, key: str, lease: str, cap: int) -> bool | None:
     """Take a lease: True taken, False the user is at the cap, None Valkey unreachable (fail open)."""
     try:
         redis = await get_redis()
@@ -225,58 +275,119 @@ async def _acquire(key: str, lease: str, cap: int) -> bool | None:
     except MaxConnectionsError:
         raise pool_exhausted() from None
     except REDIS_ERRORS as exc:
-        logger.warning("Meeting media upload cap: Valkey unavailable (%s), allowing the upload", describe_error(exc))
+        logger.warning(
+            "Meeting media %s cap: Valkey unavailable (%s), allowing the %s", pool.name, describe_error(exc), pool.name
+        )
         return None
     return bool(taken)
 
 
-async def _renew_until_cancelled(key: str, lease: str) -> None:
-    """Renew the lease every :data:`RENEW_SECONDS` while the upload runs; errors are logged, never raised."""
+async def _renew_until_cancelled(pool: LeasePool, key: str, lease: str) -> None:
+    """Renew the lease every :data:`RENEW_SECONDS` while it is held; errors are logged, never raised."""
     while True:
         await asyncio.sleep(RENEW_SECONDS)
         try:
             redis = await get_redis()
             renewed = await redis.eval(_RENEW_SCRIPT, 1, key, lease, LEASE_SECONDS)
         except REDIS_ERRORS as exc:
-            logger.warning("Meeting media upload cap: could not renew a lease (%s)", describe_error(exc))
+            logger.warning("Meeting media %s cap: could not renew a lease (%s)", pool.name, describe_error(exc))
             continue
         if not renewed:
-            # Expired or dropped (Valkey restarted): the upload goes on, uncounted; the free-space checks still hold.
-            logger.warning("Meeting media upload cap: an upload lost its lease and is no longer counted")
+            # Expired or dropped (Valkey restarted): the work goes on, uncounted; the other bounds still hold.
+            logger.warning("Meeting media %s cap: a %s lost its lease and is no longer counted", pool.name, pool.name)
 
 
-async def _release(key: str, lease: str) -> None:
+async def _release(pool: LeasePool, key: str, lease: str) -> None:
     try:
         redis = await get_redis()
         await redis.zrem(key, lease)
     except REDIS_ERRORS as exc:
         # It expires on its own after LEASE_SECONDS.
-        logger.warning("Meeting media upload cap: could not release a lease (%s)", describe_error(exc))
+        logger.warning("Meeting media %s cap: could not release a lease (%s)", pool.name, describe_error(exc))
+
+
+@dataclass(frozen=True)
+class Lease:
+    """A lease taken from a pool (:func:`take`); *key* is None when it is not counted (no cap, or no Valkey).
+
+    Taking and holding are apart so a lease can be taken before work that may
+    still fail (and must then :meth:`release` it) and held by what runs later
+    (a response, while it sends its body). One taken and never held nor
+    released lapses after :data:`LEASE_SECONDS`: nothing renews it.
+    """
+
+    pool: LeasePool
+    key: str | None = None
+    lease: str = ""
+
+    async def release(self) -> None:
+        """Give the lease back now, even if the caller is being cancelled."""
+        if self.key is not None:
+            await asyncio.shield(_release(self.pool, self.key, self.lease))
+
+    @asynccontextmanager
+    async def held(self) -> AsyncIterator[None]:
+        """Keep the lease for the block, renewed while it runs, and release it when the block ends, however."""
+        if self.key is None:
+            yield
+            return
+        renewer = asyncio.create_task(_renew_until_cancelled(self.pool, self.key, self.lease))
+        try:
+            yield
+        finally:
+            renewer.cancel()
+            # Wait for the renewer without swallowing a cancellation of this task, and release even if it is cancelled.
+            await asyncio.wait([renewer])
+            await self.release()
+
+
+async def take(pool: LeasePool, user_id: int) -> Lease:
+    """Take one of *user_id*'s leases of *pool*; the pool's refusal when they hold its cap already."""
+    cap = pool.cap()
+    if cap == 0:
+        return Lease(pool)
+    key = pool.key.format(user_id=user_id)
+    lease = uuid.uuid4().hex
+    taken = await _acquire(pool, key, lease, cap)
+    if taken is False:
+        raise pool.busy()
+    if taken is None:
+        return Lease(pool)
+    return Lease(pool, key, lease)
 
 
 @asynccontextmanager
-async def upload_slot(user_id: int) -> AsyncIterator[None]:
+async def lease_slot(pool: LeasePool, user_id: int) -> AsyncIterator[None]:
+    """Hold one of *user_id*'s leases of *pool* for the block, renewed while it runs; else the pool's refusal."""
+    lease = await take(pool, user_id)
+    async with lease.held():
+        yield
+
+
+def upload_slot(user_id: int) -> AbstractAsyncContextManager[None]:
     """Hold one of the user's upload slots (``MEETING_MEDIA_MAX_CONCURRENT_UPLOADS``) for the block; else 429."""
-    cap = get_settings().meeting_media_max_concurrent_uploads
-    if cap == 0:
-        yield
-        return
-    key = _LEASE_KEY.format(user_id=user_id)
-    lease = uuid.uuid4().hex
-    taken = await _acquire(key, lease, cap)
-    if taken is False:
-        raise uploads_busy()
-    if taken is None:
-        yield
-        return
-    renewer = asyncio.create_task(_renew_until_cancelled(key, lease))
-    try:
-        yield
-    finally:
-        renewer.cancel()
-        # Wait for the renewer without swallowing a cancellation of this task, and release even if it is cancelled.
-        await asyncio.wait([renewer])
-        await asyncio.shield(_release(key, lease))
+    return lease_slot(UPLOADS, user_id)
+
+
+def stream_slot(user_id: int) -> AbstractAsyncContextManager[None]:
+    """Hold one of the user's stream slots (``MEETING_MEDIA_MAX_STREAMS_PER_USER``) for the block; else 429."""
+    return lease_slot(STREAMS, user_id)
+
+
+def stream_subject(user: User) -> int:
+    """Whose stream allowance a request uses: the person an agent acts for, else the caller itself.
+
+    A person's own key or browser session is the person; a service account's
+    key working for a person is that person; an autonomous service account is
+    itself. Read from the request's acting principal, so call it while the
+    request is handled.
+    """
+    return acting_principal.person_acted_for(user.id) or user.id
+
+
+async def take_stream_slot(user: User) -> Lease:
+    """Take a stream slot of :func:`stream_subject` for a recording response; 429 ``media_streams_busy`` if full."""
+    return await take(STREAMS, stream_subject(user))
 
 
 # ---------------------------------------------------------------------------

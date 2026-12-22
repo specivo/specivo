@@ -23,6 +23,10 @@ never serve a recording. See ``specivo.services.meeting_media_files``.
 A recording whose probe crashed ffprobe (``media.download_only``) is never
 played: the stream answers 409 ``media_download_only`` (a ``Range`` request
 too), and the download sends it as ``application/octet-stream``.
+A ``GET`` of either holds one of the caller's stream slots until its body
+ends (``MEETING_MEDIA_MAX_STREAMS_PER_USER``; an agent counts for its
+person): one more is 429 ``media_streams_busy`` with ``Retry-After: 5``,
+with no audit row.
 
 ``DELETE /projects/{key}/meetings/{n}/media/`` deletes the file and answers
 the meeting with ``media_deleted_at`` set; passages and their times stay.
@@ -150,6 +154,7 @@ _FILE_RESPONSES: dict[int | str, dict[str, object]] = {
     206: {"description": "The range asked for"},
     404: {"description": "No such meeting, or no recording, for the caller"},
     416: {"description": "The range is outside the file"},
+    429: {"description": "media_streams_busy: the caller has as many recordings open as allowed"},
 }
 
 
@@ -167,6 +172,7 @@ def _send(served: meeting_media_files.ServedFile) -> FileResponse:
         media_type=served.content_type,
         filename=served.filename,
         content_disposition_type=served.disposition,
+        hold=served.hold,
     )
 
 
