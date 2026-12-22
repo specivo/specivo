@@ -228,7 +228,7 @@ export function initTranscriptImport() {
     const speakerPlayer = document.querySelector('[data-sp-speaker-player]');
     if (speakerPlayer) {
         const box = speakerPlayer.closest('.sp-transcript-player');
-        keepLoading(speakerPlayer, box && box.querySelector('[data-sp-player-retry]'));
+        keepLoading(speakerPlayer, box);
         initSpeakerPlay();
     }
 }

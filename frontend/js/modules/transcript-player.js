@@ -110,7 +110,7 @@ export function initTranscriptPlayer(editing = () => false) {
     const media = document.querySelector('[data-sp-transcript-player]');
     if (!media) return null;
     const box = media.closest('.sp-transcript-player');
-    keepLoading(media, box && box.querySelector('[data-sp-player-retry]'));
+    keepLoading(media, box);
     if (box && window.ResizeObserver) {
         // Passages and focused controls scroll clear of the sticky player (scroll-margin-top in the CSS).
         new ResizeObserver(() => {

@@ -6,9 +6,12 @@
    the same source again, keeping its time (and playing on if it was playing), at most RETRY_TRIES
    times in a row; a load that gets as far as the metadata starts the count again. The note under
    the player ([data-sp-player-retry], a polite live region) says it is trying again, and after the
-   last try that too many recordings are open elsewhere. Its texts come translated in the note's
-   data-msg-retrying and data-msg-busy attributes. An aborted load (the page left it) and a
-   decoding error (the file itself) are not retried. */
+   last try that too many recordings are open elsewhere, and a "Try again" button
+   ([data-sp-player-reload]) appears that starts the same tries over (a failed media element does not
+   load again when played). The texts come translated in the note's data-msg-retrying and
+   data-msg-busy attributes. An aborted load (the page left it) and a decoding error (the file
+   itself) are not retried. A load that failed before this code ran (the element loads while the page
+   is parsed) is handled as if it had just failed. */
 
 export const RETRY_DELAY_MS = 5000;
 export const RETRY_TRIES = 3;
@@ -26,19 +29,32 @@ function say(note, key) {
 }
 
 /**
- * Load *media* again after a failed load, as described above; *note* shows what happens (may be null).
+ * Load *media* again after a failed load, as described above; the note and the button are looked up
+ * in *box*, the player's container (either may be missing).
  * @param {HTMLMediaElement} media
- * @param {HTMLElement|null} note
+ * @param {HTMLElement|null} box
  * @param {{delay?: number, tries?: number}} [options]
  */
-export function keepLoading(media, note, { delay = RETRY_DELAY_MS, tries = RETRY_TRIES } = {}) {
+export function keepLoading(media, box, { delay = RETRY_DELAY_MS, tries = RETRY_TRIES } = {}) {
+    const note = box && box.querySelector('[data-sp-player-retry]');
+    const again = box && box.querySelector('[data-sp-player-reload]');
     let left = tries;
     let waiting = false;
     let resume = null;
-    media.addEventListener('error', () => {
+    const showAgain = (on) => { if (again) again.hidden = !on; };
+    if (again) {
+        again.addEventListener('click', () => {
+            left = tries;
+            showAgain(false);
+            say(note, null);
+            media.load();
+        });
+    }
+    const onError = () => {
         if (waiting || !retriable(media.error)) return;
         if (left <= 0) {
             say(note, 'busy');
+            showAgain(true);
             return;
         }
         left -= 1;
@@ -48,12 +64,14 @@ export function keepLoading(media, note, { delay = RETRY_DELAY_MS, tries = RETRY
         say(note, 'retrying');
         window.setTimeout(() => {
             waiting = false;
-            media.load();
+            if (media.isConnected) media.load();
         }, delay);
-    });
+    };
+    media.addEventListener('error', onError);
     media.addEventListener('loadedmetadata', () => {
         left = tries;
         say(note, null);
+        showAgain(false);
         if (!resume) return;
         const { time, play } = resume;
         resume = null;
@@ -63,4 +81,6 @@ export function keepLoading(media, note, { delay = RETRY_DELAY_MS, tries = RETRY
             if (started && started.catch) started.catch(() => {});
         }
     });
+    // The element starts loading while the page is parsed: its first answer may have failed already.
+    if (media.error) onError();
 }

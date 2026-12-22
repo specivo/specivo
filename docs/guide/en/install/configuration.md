@@ -1338,7 +1338,7 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   and is not written to the audit log. API clients should wait that long and retry. The players
   on the meeting page and the speakers page try again by themselves: after 5 seconds, up to three
   times, with a short note under the player; after the last try the note says that too many
-  recordings are open in other tabs or apps. Requests
+  recordings are open in other tabs or apps, and a **Try again** button starts over. Requests
   through an API key count against the person the key acts for: a person's own key, or an
   agent working for that person, shares the person's allowance, so a person's browser tabs,
   API keys and agents together hold at most this many; an agent that works for nobody has its
@@ -1346,12 +1346,17 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   warning is logged.
   A response cannot keep its place by reading slowly: once its first 60 seconds have passed,
   Specivo ends a playback or download response that sent less than 8 KiB per second over the
-  last 60 seconds, and any such response after 6 hours, however fast. It closes the connection,
-  frees the place and logs one line at `INFO` (`Ended a file response`, with the reason); the
-  server adds its own line, `ASGI callable returned without completing response.`. Nothing is
-  written to the audit log. A player that was paused for a while, or a download manager, asks again with a
-  range request and goes on from where it stopped; a short range request is never affected.
-  The bundled nginx also closes a connection whose reader has paused for 60 seconds.
+  last 60 seconds, and any such response after 6 hours, however fast. It resets the connection,
+  dropping what was still queued for the reader, so the bundled nginx closes its side too and
+  its connection count goes down at once. It frees the place and logs one line at `INFO`
+  (`Ended a file response`, with the reason); uvicorn adds its own line at `ERROR`,
+  `ASGI callable returned without completing response.`, which is expected here and needs no
+  alert. Nothing is written to the audit log. A player that was paused for a while, or a
+  download manager, asks again with a range request and goes on from where it stopped; a short
+  range request is never affected. The bundled nginx also closes a connection whose reader has
+  paused for 60 seconds. The reset needs the image's uvicorn option
+  `--http specivo.core.http_protocol:AbortingHttpToolsProtocol`; if you run uvicorn yourself
+  without it, the connection is closed only after the reader has taken what was queued.
 - **Limits beyond one file**, each turned off with `0`, and each refused before the recording
   is stored, leaving nothing on disk:
   - `MEETING_MEDIA_PROJECT_QUOTA_GB` (default 20) bounds the recordings of all meetings of a

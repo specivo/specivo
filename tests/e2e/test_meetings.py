@@ -128,6 +128,9 @@ def test_clicking_a_time_seeks_the_recording(admin_page: Page, project: str, see
     tracker.assert_no_errors()
 
 
+STREAM_URL = re.compile(r"/media/stream/$")
+
+
 def _refuse_streams(page: Page, times: int) -> list[str]:
     """Answer the first *times* stream requests with the app's 429 ``media_streams_busy``; let the rest through."""
     refused: list[str] = []
@@ -144,7 +147,7 @@ def _refuse_streams(page: Page, times: int) -> list[str]:
         else:
             route.continue_()
 
-    page.route(re.compile(r"/media/stream/$"), handle)
+    page.route(STREAM_URL, handle)
     return refused
 
 
@@ -160,6 +163,7 @@ def test_a_refused_recording_is_loaded_again(admin_page: Page, project: str, see
         "() => document.querySelector('[data-sp-transcript-player]').readyState >= 1", timeout=15_000
     )
     expect(note).to_be_empty()
+    expect(admin_page.get_by_test_id("player-reload")).to_be_hidden()
     assert len(refused) == 1
     assert not tracker.page_errors
 
@@ -178,6 +182,17 @@ def test_a_recording_refused_every_time_says_why_after_three_tries(
     assert tried >= 4, refused
     admin_page.wait_for_timeout(6_000)
     assert len(refused) == tried, refused
+
+    # Once a slot is free, "Try again" loads it.
+    again = admin_page.get_by_test_id("player-reload")
+    expect(again).to_be_visible()
+    admin_page.unroute(STREAM_URL)
+    again.click()
+    admin_page.wait_for_function(
+        "() => document.querySelector('[data-sp-transcript-player]').readyState >= 1", timeout=15_000
+    )
+    expect(note).to_be_empty()
+    expect(again).to_be_hidden()
     assert not tracker.page_errors
 
 
