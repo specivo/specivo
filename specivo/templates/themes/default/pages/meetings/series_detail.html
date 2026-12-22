@@ -67,7 +67,7 @@
               <input type="hidden" name="occurrence_at" value="{{ row.at }}">
               <button type="submit" name="action" value="prepare" class="sp-btn sp-btn-sm sp-btn-primary" data-testid="occurrence-prepare">{% if row.meeting_number %}{% trans %}Open{% endtrans %}{% else %}{% trans %}Prepare{% endtrans %}{% endif %}<span class="sp-visually-hidden"> {{ row.when.day }}</span></button>
               {% if row.can_cancel %}
-              <button type="submit" name="action" value="cancel" class="sp-btn sp-btn-sm sp-btn-ghost sp-occurrence-cancel" data-testid="occurrence-cancel" data-confirm="{% trans day=row.when.day %}Cancel the meeting of %(day)s?{% endtrans %}">{% trans %}Cancel this one{% endtrans %}<span class="sp-visually-hidden"> {{ row.when.day }}</span></button>
+              <button type="submit" name="action" value="cancel" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="occurrence-cancel" data-confirm="{% trans day=row.when.day %}Cancel the meeting of %(day)s?{% endtrans %}">{% trans %}Cancel this one{% endtrans %}<span class="sp-visually-hidden"> {{ row.when.day }}</span></button>
               {% endif %}
             </form>
             {% endif %}
@@ -97,7 +97,7 @@
         <li class="sp-meeting-row sp-series-past-row{% if m.status == 'cancelled' %} sp-meeting-row-cancelled{% endif %}" data-testid="series-past-meeting" data-number="{{ m.number }}">
           <div class="sp-meeting-row-main">
             <a class="sp-meeting-row-title" href="{{ meetings_url | prefixed }}{{ m.number }}/">{{ m.title }}</a>
-            <div class="sp-meeting-row-meta"><span class="sp-meeting-day">{{ row.when.day }}</span> {{ time_range(row.when, "past-when") }}</div>
+            <div class="sp-meeting-row-meta"><span>{{ row.when.day }}</span> {{ time_range(row.when, "past-when") }}</div>
           </div>
           <div class="sp-meeting-row-badges">
             {% if m.status != "scheduled" %}{{ status_badge(m.status) }}{% endif %}

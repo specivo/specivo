@@ -56,6 +56,12 @@
   gap: var(--sp-space-md);
   margin-left: auto;
 }
+/* The timer, bell and user menus open below their toggle, aligned to its end
+   edge. Bootstrap's dropdown script reads the placement from --bs-position on
+   the menu (what its .dropdown-menu-end set); the wrapper anchors the menu as
+   its .dropdown did. */
+.header-actions > :has(> .dropdown-menu) { position: relative; }
+.header-actions .dropdown-menu { --bs-position: end; }
 .header-timer {
   display: flex;
   align-items: center;

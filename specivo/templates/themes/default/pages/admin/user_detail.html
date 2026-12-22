@@ -52,10 +52,10 @@
           x-text="targetUser.display_name"></h1>
       <div style="display: flex; gap: var(--sp-space-sm); align-items: center;">
         <template x-if="targetUser.is_service_account">
-          <span class="sp-badge sp-badge-info">{% trans %}Service Account{% endtrans %}</span>
+          <span class="sp-badge-info">{% trans %}Service Account{% endtrans %}</span>
         </template>
         <template x-if="targetUser.must_change_password">
-          <span class="sp-badge sp-badge-warning">{% trans %}Password change pending{% endtrans %}</span>
+          <span class="sp-badge-warning">{% trans %}Password change pending{% endtrans %}</span>
         </template>
         <span class="sp-role" :class="targetUser.is_admin ? 'sp-role-admin' : 'sp-role-member'"
               x-text="targetUser.is_admin ? i18n.roleAdmin : i18n.roleMember"></span>
@@ -177,7 +177,7 @@
   {% endif %}
 
   {# --- Account status: deactivate / reactivate (server-rendered; plain forms) --- #}
-  <section class="card sp-account-status" style="padding: var(--sp-space-xl); margin-bottom: var(--sp-space-lg); max-width: 720px;" aria-labelledby="sp-account-status-heading">
+  <section class="card" style="padding: var(--sp-space-xl); margin-bottom: var(--sp-space-lg); max-width: 720px;" aria-labelledby="sp-account-status-heading">
     <h2 id="sp-account-status-heading" style="font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600; margin-bottom: var(--sp-space-xs);">{% trans %}Account status{% endtrans %}</h2>
     {% if not account_code.startswith("works_for") and account_code != "feeds_revoked" %}
     {% if account_message %}

@@ -76,7 +76,7 @@
   <h2 class="sp-np-title" id="sp-np-title">{% trans %}Notifications{% endtrans %}</h2>
   <p class="sp-np-intro">{% trans %}Choose what reaches your inbox and your e-mail. You are never notified about your own changes.{% endtrans %}</p>
 
-  <form class="sp-np-form" @submit.prevent="save()" novalidate>
+  <form @submit.prevent="save()" novalidate>
     {{ np_grid("global", false, _("Notifications for all projects")) }}
 
     <div class="form-group sp-np-field">
@@ -113,7 +113,7 @@
               <summary class="sp-np-project-summary"><span x-text="projectLabel(project)"></span></summary>
               <div class="sp-np-project-body">
                 {{ np_grid("project.grid", true, _("Project notifications")) }}
-                <button type="button" class="sp-btn sp-btn-ghost sp-np-remove" @click="removeProject(project)">
+                <button type="button" class="sp-btn sp-btn-ghost" @click="removeProject(project)">
                   {% trans %}Remove override{% endtrans %}<span class="sp-visually-hidden" x-text="': ' + project.key"></span>
                 </button>
               </div>

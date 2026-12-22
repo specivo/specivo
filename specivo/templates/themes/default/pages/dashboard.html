@@ -8,8 +8,8 @@
 
   <div class="sp-dash-head sp-greeting">
     <h1>{% trans %}Dashboard{% endtrans %}</h1>
-    <p class="sp-dash-head-meta sp-greeting-meta">
-      <span class="sp-dash-head-date">{{ today | localdate('yMMMMEEEEd') }}</span>
+    <p class="sp-greeting-meta">
+      <span>{{ today | localdate('yMMMMEEEEd') }}</span>
       &middot; <strong>{{ total_projects }}</strong> {{ _('project') if total_projects == 1 else _('projects') }}
       {# The unread count the header bell shows (``header_notifications``, put in every page's context by ``specivo.web.deps``). #}
       {% set _unread = header_notifications.unread if header_notifications else 0 %}
@@ -18,7 +18,7 @@
   </div>
 
   {# Needs your attention #}
-  <section class="sp-dash-attention" aria-labelledby="sp-dash-attention-title" data-testid="dash-attention">
+  <section aria-labelledby="sp-dash-attention-title" data-testid="dash-attention">
     <div class="sp-dash-section-head">
       <h2 id="sp-dash-attention-title">{% trans %}Needs your attention{% endtrans %}</h2>
       <a href="#sp-dash-issues">{% trans %}My open issues{% endtrans %} &rarr;</a>
@@ -65,7 +65,7 @@
 
     </div>
 
-    <div class="sp-dash-col sp-dash-side">
+    <div class="sp-dash-col">
 
       {# Release Tracking #}
       <section class="card sp-dash-card" aria-labelledby="sp-dash-releases-title" data-testid="dash-releases">

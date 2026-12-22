@@ -109,7 +109,7 @@
               <td><span class="badge-status" :class="issue.status_class" x-text="issue.status"></span></td>
               <td><span class="badge-priority" :class="issue.priority"></span></td>
               <td>
-                <div class="td-assignee" x-show="issue.assignee">
+                <div x-show="issue.assignee">
                   <template x-if="issue.assignee_avatar_url">
                     <img :src="spUrl(issue.assignee_avatar_url)" class="avatar-sm avatar-img" :alt="assigneeInitials(issue)">
                   </template>

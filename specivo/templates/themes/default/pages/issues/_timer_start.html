@@ -26,8 +26,8 @@
   <div class="sp-timer-start-confirm" role="dialog" aria-label="{{ _('A timer is already running') }}" x-show="confirming" x-cloak>
     <p>{% trans target=(active_timer.issue_key or active_timer.project_key) %}A timer is already running on %(target)s. Log its time (with the default activity) or discard it before starting a new one.{% endtrans %}</p>
     <div class="sp-timer-start-actions">
-      <button type="button" class="sp-btn sp-btn-sm sp-btn-primary sp-timer-log-start" :disabled="busy" @click="logAndStart">{% trans %}Log it and start{% endtrans %}</button>
-      <button type="button" class="sp-btn sp-btn-sm sp-btn-danger sp-timer-discard-start" :disabled="busy" @click="discardAndStart">{% trans %}Discard it and start{% endtrans %}</button>
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-primary" :disabled="busy" @click="logAndStart">{% trans %}Log it and start{% endtrans %}</button>
+      <button type="button" class="sp-btn sp-btn-sm sp-btn-danger" :disabled="busy" @click="discardAndStart">{% trans %}Discard it and start{% endtrans %}</button>
       <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" @click="cancel">{% trans %}Cancel{% endtrans %}</button>
     </div>
   </div>

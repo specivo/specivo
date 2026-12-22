@@ -1,7 +1,7 @@
 {# The evidence trail of an agent's write (specivo.services.evidence_trail.read), newest step first.
    Expects: trail, user. Loaded into a "How this was written" disclosure (pages/_evidence_trail_link.html). #}
 {% set kind_labels = {'search': _('Search'), 'read': _('Read'), 'write': _('Write')} %}
-<div class="sp-evidence-trail-content" data-testid="evidence-trail">
+<div data-testid="evidence-trail">
   {% if trail.entries %}
   <ol class="sp-evidence-trail-list">
     {% for entry in trail.entries %}

@@ -19,7 +19,7 @@
           {% if row.archived %}<span class="sp-glossary-mark sp-glossary-mark-archived">{% trans %}Archived{% endtrans %}</span>{% endif %}
           {% if aliases %}
           <p class="sp-glossary-entry-aliases"><span class="sp-glossary-aka">{% trans %}also{% endtrans %}</span>
-            {% for term in aliases[:4] %}<span class="sp-glossary-alias-inline">{{ term.term }}</span>{% if not loop.last %}, {% endif %}{% endfor %}
+            {% for term in aliases[:4] %}<span>{{ term.term }}</span>{% if not loop.last %}, {% endif %}{% endfor %}
             {% if aliases | length > 4 %}<span class="sp-glossary-more">{% trans count=aliases | length - 4 %}and %(count)s more{% pluralize %}and %(count)s more{% endtrans %}</span>{% endif %}
           </p>
           {% endif %}

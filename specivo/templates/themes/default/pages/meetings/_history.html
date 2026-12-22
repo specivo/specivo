@@ -27,7 +27,7 @@
         {%- if rev.on_behalf_of %} <span class="sp-meeting-history-for" data-testid="history-for">{% trans name=rev.on_behalf_of %}for %(name)s{% endtrans %}</span>
         {%- elif rev.via_agent and rev.autonomous %} <span class="sp-meeting-history-for">{% trans %}(agent acting on its own){% endtrans %}</span>{% endif -%}
       </span>
-      <span class="sp-meeting-history-what">{{ actions.get(rev.action, rev.action) }}
+      <span>{{ actions.get(rev.action, rev.action) }}
         {%- if rev.passage_number %} <a href="{{ base }}{{ meeting_url }}#p{{ rev.passage_number }}" aria-label="{% trans number=rev.passage_number %}Passage %(number)s{% endtrans %}">#{{ rev.passage_number }}</a>{% endif %}
         {%- if rev.action == "split" and rev.new_number %} {% trans first=rev.passage_number, second=rev.new_number %}into #%(first)s and #%(second)s{% endtrans %}{% endif %}
         {%- if rev.action == "merge" and rev.merged_number %} {% trans number=rev.merged_number %}with #%(number)s{% endtrans %}{% endif %}

@@ -21,14 +21,14 @@
   <p class="sp-media-current" data-testid="media-current">
     <span class="sp-media-name">{{ media.filename }}</span>
     <span class="sp-media-size">{{ media.filesize | filesizeformat }}</span>
-    <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost sp-media-delete" data-sp-media-delete
+    <button type="button" class="sp-btn sp-btn-sm sp-btn-ghost" data-sp-media-delete
             data-confirm-text="{{ _('Delete the recording? The transcript and its times stay.') }}"
             data-testid="media-delete">{% trans %}Delete recording{% endtrans %}</button>
   </p>
   {% else %}
   <p class="sp-meeting-none" data-testid="media-none">{% trans %}No recording uploaded. Specivo plays it next to the transcript; it never transcribes it.{% endtrans %}</p>
   {% endif %}
-  <div class="sp-form-row sp-media-upload">
+  <div class="sp-form-row">
     <div class="sp-form-field sp-media-field">
       <label class="filter-label" for="sp-media-file">{% if media %}{% trans %}Replace with another file{% endtrans %}{% else %}{% trans %}Audio or video file{% endtrans %}{% endif %}</label>
       <input type="file" id="sp-media-file" class="filter-input sp-media-file"

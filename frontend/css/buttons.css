@@ -48,5 +48,7 @@
 .sp-btn-sm:not(.sp-btn-primary):not(.sp-btn-success):not(.sp-btn-danger):not(.sp-btn-ghost):hover { background: var(--sp-bg-input); border-color: var(--sp-border-strong); }
 .sp-btn-sm.danger { color: var(--sp-danger-text); border-color: var(--sp-danger-border); }
 .sp-btn-sm.danger:hover { background: var(--sp-danger-subtle); }
+.sp-btn-sm.success { color: var(--sp-success-text); border-color: var(--sp-success-border); }
+.sp-btn-sm.success:hover { background: var(--sp-success-subtle); }
 .sp-btn-sm.warning { color: var(--sp-warning-text); border-color: var(--sp-warning-border); }
 .sp-btn-sm.warning:hover { background: var(--sp-warning-subtle); }

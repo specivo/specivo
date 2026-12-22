@@ -54,7 +54,7 @@
 
   {% if agent.estimate %}
   <p class="sp-agent-time-estimate" data-testid="agent-time-estimate">
-    <span class="sp-agent-time-estimate-label">{% trans %}Logged by agents (estimate){% endtrans %}:</span>
+    <span>{% trans %}Logged by agents (estimate){% endtrans %}:</span>
     <strong data-testid="agent-time-estimate-hours">{{ agent.estimate_hours }}</strong>
     <span class="sp-text-muted-xs" data-testid="agent-time-estimate-state">
       {%- if agent.estimate == "counted" %}{% trans %}counted, no measured time{% endtrans %}

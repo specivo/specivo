@@ -26,13 +26,13 @@
           <label class="sp-import-switch-option"><input type="radio" name="source" value="file" checked data-sp-import-source data-testid="import-source-file"> <span>{% trans %}Upload a file{% endtrans %}</span></label>
           <label class="sp-import-switch-option"><input type="radio" name="source" value="paste" data-sp-import-source data-testid="import-source-paste"> <span>{% trans %}Paste text{% endtrans %}</span></label>
         </div>
-        <div class="sp-import-pane" data-sp-import-pane="file">
+        <div data-sp-import-pane="file">
           <label class="sp-visually-hidden" for="sp-import-file">{% trans %}Transcript file{% endtrans %}</label>
           <input type="file" id="sp-import-file" name="file" class="form-input sp-import-file"
                  accept=".vtt,.srt,.json,.txt,text/vtt,text/plain,application/json,application/x-subrip"
                  aria-describedby="sp-import-limits" data-testid="import-file">
         </div>
-        <div class="sp-import-pane" data-sp-import-pane="paste" hidden>
+        <div data-sp-import-pane="paste" hidden>
           <label class="sp-visually-hidden" for="sp-import-content">{% trans %}Transcript text{% endtrans %}</label>
           <textarea id="sp-import-content" name="content" class="form-input sp-import-text" rows="8" spellcheck="false"
                     placeholder="{{ _('Alex Kim: Shall we start with the delivery dates?') }}"

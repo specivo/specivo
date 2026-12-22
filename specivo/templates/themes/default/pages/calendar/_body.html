@@ -16,7 +16,7 @@
     {%- if unknown_assignee %} {% trans %}The assignee filter was dropped.{% endtrans %}{% endif -%}
   </p>
   {% include "pages/calendar/_toolbar.html" %}
-  <div class="sp-cal-view-body">
+  <div>
     {% if state.view == 'month' %}
     {% include "pages/calendar/_overdue.html" %}
     {% include "pages/calendar/_month.html" %}

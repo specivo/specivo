@@ -65,7 +65,7 @@
         <h1 class="issue-title">{{ issue.subject }}</h1>
       </div>
       <div class="description-card">
-        <div class="description-body">
+        <div>
         {% if issue.description %}
         {{ issue.description | wiki_markdown(project.key) }}
         {% else %}
@@ -112,7 +112,7 @@
           {% if can_record_decision %}<a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ base }}/projects/{{ project.key }}/decisions/new/?source={{ issue.display_key | urlencode }}" data-testid="issue-record-decision">{% trans %}Record decision{% endtrans %}</a>{% endif %}
           <button class="sp-btn sp-btn-sm sp-btn-primary" @click="startEdit()">{% trans %}Edit{% endtrans %}</button>
         </div>
-        <div class="description-body">
+        <div>
         {% if issue.description %}
         {{ issue.description | wiki_markdown(project.key) }}
         {% else %}
@@ -318,7 +318,7 @@
        (web/partials/meeting_quotes.py). The answer is empty when the reader may open none of those
        meetings, and the placeholder is then swapped for nothing: no Meetings block at all. #}
     {% if not anonymous %}
-    <div class="sp-quotes-slot" hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
+    <div hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/meeting-quotes/" hx-trigger="load" hx-swap="outerHTML" data-testid="meeting-quotes-slot"></div>
     {% endif %}
 
     {# Activity tabs. Development is there only for a signed-in reader and

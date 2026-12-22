@@ -28,7 +28,7 @@
     {% set _t = active_timer.elapsed_seconds %}
     {% set _elapsed = '%d:%02d:%02d' | format(_t // 3600, (_t % 3600) // 60, _t % 60) %}
     {% set _timer_label = active_timer.issue_key or active_timer.project_key %}
-    <div class="dropdown sp-header-timer" x-data="headerTimer" data-elapsed="{{ _t }}" data-i18n='{{ {
+    <div class="sp-header-timer" x-data="headerTimer" data-elapsed="{{ _t }}" data-i18n='{{ {
       "loadFailed": _("Could not load the activities."),
       "stopFailed": _("Could not stop the timer."),
       "discardFailed": _("Could not discard the timer."),
@@ -42,7 +42,7 @@
         <span class="sp-header-timer-key">{{ _timer_label }}</span>
         <span id="sp-header-timer-elapsed" class="timer-elapsed" x-text="elapsedLabel">{{ _elapsed }}</span>
       </button>
-      <div class="dropdown-menu dropdown-menu-end timer-dropdown">
+      <div class="dropdown-menu timer-dropdown">
         <div class="timer-dropdown-header">
           <svg class="sp-timer-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
           <div>
@@ -62,8 +62,8 @@
           <div class="timer-big-display" x-text="elapsedLabel">{{ _elapsed }}</div>
 
           <div class="timer-actions" x-show="isIdle">
-            <button type="button" class="sp-btn sp-btn-primary sp-timer-stop" @click="openStop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg> {% trans %}Stop & log{% endtrans %}</button>
-            <button type="button" class="sp-btn sp-btn-ghost sp-timer-discard" @click="askDiscard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg> {% trans %}Discard{% endtrans %}</button>
+            <button type="button" class="sp-btn sp-btn-primary" @click="openStop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg> {% trans %}Stop & log{% endtrans %}</button>
+            <button type="button" class="sp-btn sp-btn-ghost" @click="askDiscard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg> {% trans %}Discard{% endtrans %}</button>
           </div>
 
           <form class="sp-timer-form" x-show="isStopping" x-cloak @submit.prevent="stop">
@@ -76,7 +76,7 @@
             <label class="sp-timer-label" for="sp-timer-comment">{% trans %}Comment{% endtrans %}</label>
             <input id="sp-timer-comment" class="sp-timer-input" type="text" maxlength="1024" x-model="comments" placeholder="{{ _('Comment (optional)') }}">
             <div class="timer-actions">
-              <button type="submit" class="sp-btn sp-btn-primary sp-timer-log" :disabled="cannotStop">{% trans %}Log time{% endtrans %}</button>
+              <button type="submit" class="sp-btn sp-btn-primary" :disabled="cannotStop">{% trans %}Log time{% endtrans %}</button>
               <button type="button" class="sp-btn sp-btn-ghost" @click="cancel">{% trans %}Cancel{% endtrans %}</button>
             </div>
           </form>
@@ -107,7 +107,7 @@
     {% set _hn = header_notifications %}
     {% set _unread = _hn.unread %}
     {% set _badge = '99+' if _unread > 99 else _unread | string %}
-    <div class="dropdown sp-notif-bell" x-data="notificationBell" data-unread-count="{{ _unread }}" data-announce="{{ 'true' if _hn.live_announcements else 'false' }}" data-i18n='{{ {
+    <div class="sp-notif-bell" x-data="notificationBell" data-unread-count="{{ _unread }}" data-announce="{{ 'true' if _hn.live_announcements else 'false' }}" data-i18n='{{ {
       "label": _("Notifications"),
       "labelOne": ngettext("Notifications, %(num)s unread", "Notifications, %(num)s unread", 1),
       "labelOther": ngettext("Notifications, %(num)s unread", "Notifications, %(num)s unread", 2),
@@ -123,7 +123,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
         <span class="sp-notif-badge" aria-hidden="true"{% if not _unread %} hidden{% endif %} :hidden="hasNoUnread" x-text="badgeText">{{ _badge }}</span>
       </button>
-      <div class="dropdown-menu dropdown-menu-end sp-notif-dropdown" id="sp-notif-popup">
+      <div class="dropdown-menu sp-notif-dropdown" id="sp-notif-popup">
         <div class="sp-notif-popup-header">
           <h2 class="sp-notif-popup-title">{% trans %}Notifications{% endtrans %}</h2>
           <button type="button" class="sp-notif-mark-all" :disabled="busy" @click="markAllRead">{% trans %}Mark all read{% endtrans %}</button>
@@ -133,7 +133,7 @@
         {# The popup fragment (GET /partials/notifications/popup/) goes here. #}
         <div class="sp-notif-popup-body" x-ref="list" @click="onListClick" @mouseenter="holdList" @mouseleave="releaseList" @focusin="holdList" @focusout="releaseListOnBlur"></div>
         {# Until the list has loaded (or when it fails), the link to the full page is still offered. #}
-        <div class="sp-notif-popup-footer sp-notif-popup-fallback" x-show="isNotLoaded">
+        <div class="sp-notif-popup-footer" x-show="isNotLoaded">
           <a href="{{ base }}/my/notifications/">{% trans %}View all notifications{% endtrans %}</a>
         </div>
       </div>
@@ -151,12 +151,12 @@
     {% endif %}
 
     {% if user is defined and user and not anonymous %}
-    <div class="dropdown">
+    <div>
       <div class="header-user" data-bs-toggle="dropdown" aria-expanded="false" style="cursor:pointer">
         <div class="header-user-avatar"{% if user.avatar_url %} style="background-image:url('{{ user.avatar_url }}');background-size:cover;background-position:center;color:transparent;"{% elif user.preferences.avatar_color|default('') %} style="background:{{ user.preferences.avatar_color }}"{% endif %}>{{ user.login[:2] | upper if user.login else '?' }}</div>
         <span class="header-user-name">{{ user.firstname if user.firstname else user.login }}</span>
       </div>
-      <div class="dropdown-menu dropdown-menu-end user-dropdown">
+      <div class="dropdown-menu user-dropdown">
         <div class="user-dropdown-header">
           <div class="header-user-avatar" style="width:36px;height:36px;font-size:13px;{% if user.avatar_url %}background-image:url('{{ user.avatar_url }}');background-size:cover;background-position:center;color:transparent;{% elif user.preferences.avatar_color|default('') %}background:{{ user.preferences.avatar_color }};{% endif %}">{{ user.login[:2] | upper }}</div>
           <div>
