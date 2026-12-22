@@ -401,9 +401,10 @@ async def _deprovision(db: AsyncSession, provider: SsoProvider, identity_id: int
         )
         return await sessions.revoke_by_identity(db, identity_id, reason=BACKCHANNEL_REVOKE_REASON)
 
+    # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
+    feeds = await revoke_all_feeds(db, user.id)
     revoked = await sessions.revoke_user_sessions(db, user.id, reason=DEPROVISION_REASON)
     keys = await ApiKeyService().deactivate_all(db, user.id)
-    feeds = await revoke_all_feeds(db, user.id)
     if revoked or keys or feeds:
         events.user_deprovisioned(
             user_id=user.id,

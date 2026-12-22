@@ -291,11 +291,12 @@ class ScimUserService:
         user.failed_login_count = 0
         user.locked_until = None
         await db.flush()
+        # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
+        feeds = await revoke_all_feeds(db, user.id)
         sessions = await SessionService().revoke_user_sessions(
             db, user.id, reason=SCIM_ADOPTED_UNVERIFIED_REASON, actor_id=None
         )
         keys = await ApiKeyService().deactivate_all(db, user.id)
-        feeds = await revoke_all_feeds(db, user.id)
         resets = await db.execute(
             delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id).returning(PasswordResetToken.id)
         )

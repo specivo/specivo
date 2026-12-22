@@ -12,6 +12,14 @@ A feed URL is a long-lived read credential, so it ends where a person's other cr
   audited as ``calendar_feeds_revoked`` with the count, never a token.
 
 A revoked feed's URL answers 404 from the next request on, like a feed its owner revoked.
+
+**No feed outlives the sweep.** :func:`revoke_all_feeds` locks the owner's row first, the lock
+``CalendarFeedService.create`` takes before it inserts, and holds it until the transaction ends.
+Every path calls it *before* it revokes the sessions or changes the account, in the same
+transaction. So a creation either commits before the sweep reads the feeds (and is swept), or waits
+for the whole revocation to commit and then finds its session revoked or the account unable to use
+credentials, and is refused. Both sides take the owner's row first and a session's advisory lock
+second, so they cannot deadlock.
 """
 
 from __future__ import annotations
@@ -24,6 +32,7 @@ from specivo.core.exceptions import AppError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.calendar_feed import CalendarFeed
+from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -32,7 +41,6 @@ if TYPE_CHECKING:
     from fastapi import Request
     from sqlalchemy.ext.asyncio import AsyncSession
 
-    from specivo.models.user import User
 
 #: ``details.reason`` of the administrator's revoke.
 ADMIN_REVOKE_REASON = "admin"
@@ -41,12 +49,14 @@ ADMIN_REVOKE_REASON = "admin"
 async def revoke_all_feeds(session: AsyncSession, user_id: int) -> int:
     """Revoke every active feed of *user_id*; returns how many were revoked.
 
-    The rows are locked, so a feed created or rotated at the same moment is either revoked here or
-    waits for this transaction. Their cached bodies are dropped; a body cached by a request that
-    raced this one is never served, because the lookup reads ``revoked_at`` first.
+    Call it before revoking the account's sessions (see the module docstring): it locks the owner's
+    row until the transaction ends, so no feed can be created meanwhile, then the feed rows, so a
+    rotation at the same moment waits too. Their cached bodies are dropped; a body cached by a
+    request that raced this one is never served, because the lookup reads ``revoked_at`` first.
     """
     from specivo.services.calendar_feed_delivery import drop_cache
 
+    await lock_owner(session, user_id)
     feeds = list(
         (
             await session.execute(
@@ -68,6 +78,11 @@ async def revoke_all_feeds(session: AsyncSession, user_id: int) -> int:
     for feed in feeds:
         await drop_cache(feed)
     return len(feeds)
+
+
+async def lock_owner(session: AsyncSession, user_id: int) -> None:
+    """Lock *user_id*'s row until the transaction ends: feeds are created and swept under it."""
+    await session.execute(select(User.id).where(User.id == user_id).with_for_update())
 
 
 async def count_active_feeds(session: AsyncSession, user_id: int) -> int:

@@ -236,7 +236,7 @@ class CalendarFeedService:
         if data.scope == SCOPE_PROJECT:
             resolved = await resolve_scope(session, owner, CalendarScope(SCOPE_PROJECT, (data.project or "").strip()))
             project = resolved.project
-        await self._check_limit(session, owner)
+        await self._check_limit(session, owner, request)
         token = new_token()
         feed = CalendarFeed(
             user_id=owner.id,
@@ -252,9 +252,13 @@ class CalendarFeedService:
         await self._audit(session, AuditEvent.CALENDAR_FEED_CREATED, feed, request)
         return feed, project.key if project is not None else None, token
 
-    async def _check_limit(self, session: AsyncSession, owner: User) -> None:
-        # The owner's row is locked so two creations at once cannot both pass the count.
-        await session.execute(select(User.id).where(User.id == owner.id).with_for_update())
+    async def _check_limit(self, session: AsyncSession, owner: User, request: Request | None) -> None:
+        # The owner's row is locked so two creations at once cannot both pass the count, and so a
+        # creation cannot interleave with a revocation of the owner's feeds (``calendar_feed_revocation``).
+        from specivo.services.calendar_feed_revocation import lock_owner
+
+        await lock_owner(session, owner.id)
+        await self._check_owner_still_may(session, owner, request)
         active = await session.scalar(
             select(func.count())
             .select_from(CalendarFeed)
@@ -267,6 +271,20 @@ class CalendarFeedService:
                 % {"count": MAX_ACTIVE_FEEDS},
                 status_code=422,
             )
+
+    @staticmethod
+    async def _check_owner_still_may(session: AsyncSession, owner: User, request: Request | None) -> None:
+        """401 unless, read again under the owner's lock, the account may hold credentials and the request's
+        session is still live: a revocation that committed while this request waited for the lock wins.
+        """
+        from specivo.core.security import token_revoked
+        from specivo.services.request_credentials import recheck_session
+
+        await session.refresh(owner, attribute_names=["status"])
+        if not may_use_api_key(owner):
+            raise token_revoked()
+        if request is not None:
+            await recheck_session(session, owner, request)
 
     async def update(
         self, session: AsyncSession, owner: User, feed_id: int, data: CalendarFeedPatch

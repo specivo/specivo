@@ -477,6 +477,8 @@ async def change_password(
         await db.commit()
         raise
 
+    # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
+    feeds_revoked = await revoke_all_feeds(db, current_user.id) if forced else None
     # Revoke the user's other sessions, keeping the caller's own refresh
     # token alive so a browser session survives its own password change. A
     # Bearer caller without one loses its refresh token too, but its access
@@ -487,7 +489,6 @@ async def change_password(
         keep_refresh_token_raw=refresh_token_cookie,
         caller_access_token_raw=_request_access_token(request, access_token_cookie),
     )
-    feeds_revoked = await revoke_all_feeds(db, current_user.id) if forced else None
 
     async with best_effort_audit(db, "password_changed", user_id=current_user.id):
         if hash_upgraded_from is not None:

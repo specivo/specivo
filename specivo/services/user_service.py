@@ -189,11 +189,12 @@ class UserService:
         user.status = "deactivated"
         user.deactivation_reason = reason[:64]
         await db.flush()
+        # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
+        feeds = await revoke_all_feeds(db, user.id)
         sessions = await SessionService().revoke_user_sessions(
             db, user.id, reason=DEACTIVATION_REVOKE_REASON, actor_id=actor_id
         )
         keys = await ApiKeyService().deactivate_all(db, user.id)
-        feeds = await revoke_all_feeds(db, user.id)
         user_disabled(db, user.id)
         record_user_deprovisioned(
             user_id=user.id,

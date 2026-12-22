@@ -234,8 +234,9 @@ async def reset_password(
     user.must_change_password = forced_change
     # A reset is compromise recovery: every session of the account ends now,
     # access tokens included, and so do its calendar feed URLs.
-    await SessionService().revoke_user_sessions(db, user.id, reason="admin_password_reset", actor_id=admin.id)
+    # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
     feeds = await revoke_all_feeds(db, user.id)
+    await SessionService().revoke_user_sessions(db, user.id, reason="admin_password_reset", actor_id=admin.id)
     await db.flush()
 
     await _audit_member_change(db, request, admin, "password_reset", user, calendar_feeds_revoked=feeds)

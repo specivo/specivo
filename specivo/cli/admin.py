@@ -161,8 +161,8 @@ async def _reset_password(
     user.locked_until = None
     # An operator reset is compromise recovery: every existing session of the
     # account ends now, its access tokens included, and so do its calendar feed URLs.
-    revoked = await SessionService().revoke_user_sessions(session, user.id, reason="admin_cli_password_reset")
     feeds = await revoke_all_feeds(session, user.id)
+    revoked = await SessionService().revoke_user_sessions(session, user.id, reason="admin_cli_password_reset")
     await session.commit()
     print(f"Password reset for user '{login}'. Sessions revoked: {revoked}. Calendar feeds revoked: {feeds}.")
 
@@ -362,8 +362,8 @@ async def expire_legacy_passwords(session: AsyncSession, algorithm: str | None =
     # URLs end too, as with every forced password change.
     sessions = SessionService()
     for user_id in user_ids:
-        await sessions.revoke_user_sessions(session, user_id, reason="legacy_password_expired")
         await revoke_all_feeds(session, user_id)
+        await sessions.revoke_user_sessions(session, user_id, reason="legacy_password_expired")
     # One hash of a discarded random secret serves every row: nobody can
     # produce a password matching it, so sharing it reveals nothing.
     unusable = hash_password(secrets.token_urlsafe(32))
