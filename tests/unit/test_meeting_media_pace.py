@@ -16,12 +16,17 @@ from specivo.core.constants import (
     MEETING_MEDIA_DEADLINE_MIN_SECONDS,
     MEETING_MEDIA_MAX_SIZE_MB_CEILING,
     MEETING_MEDIA_MIN_BYTES_PER_SECOND,
+    MEETING_MEDIA_SEND_MAX_SECONDS,
+    MEETING_MEDIA_STREAM_IDLE_SECONDS,
+    MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS,
+    MEETING_MEDIA_STREAM_MIN_BYTES_PER_SECOND,
 )
 from specivo.core.exceptions import AppError
 from specivo.services import meeting_media_pace, meeting_media_upload
 from specivo.services.meeting_media_pace import (
     RateWindow,
     SendPace,
+    StreamPace,
     UploadPace,
     deadline_seconds,
     longest_deadline_seconds,
@@ -239,3 +244,158 @@ def test_the_window_rule_is_the_uploads_one() -> None:
     window = RateWindow(0.0)
     assert window.min_rate == MEETING_MEDIA_MIN_BYTES_PER_SECOND
     assert window.window == meeting_media_pace.MEETING_MEDIA_RATE_WINDOW_SECONDS
+
+
+# ---------------------------------------------------------------------------
+# The pace of a stream (playback): only the time sends wait for the reader counts
+# ---------------------------------------------------------------------------
+
+STREAM_RATE = MEETING_MEDIA_STREAM_MIN_BYTES_PER_SECOND
+
+
+def _send(pace: StreamPace, clock: FakeClock, size: int, waited: float) -> None:
+    """One chunk handed over: its send waits *waited* seconds for the reader, then completes."""
+    pace.sending()
+    clock.now += waited
+    pace.sent(size)
+
+
+def test_a_paused_player_is_cut_only_after_one_send_waited_two_minutes() -> None:
+    assert MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS == 120.0
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    for _ in range(20):  # the read-ahead fills at once
+        _send(pace, clock, 64 * KIB, 0.01)
+    pace.sending()  # then the player pauses: this send waits
+    clock.now += 119.0
+    assert pace.ended() is None  # a download would have been cut after one window
+    clock.now += 1.0
+    assert pace.ended() == "stalled"
+
+
+def test_a_paused_player_that_resumes_within_two_minutes_goes_on() -> None:
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    for _ in range(20):  # the read-ahead: more than a window's worth at the floor
+        _send(pace, clock, 64 * KIB, 0.01)
+    _send(pace, clock, 64 * KIB, 110.0)  # paused, then resumed: the waiting send completes
+    for _ in range(100):
+        _send(pace, clock, 64 * KIB, 0.05)
+    assert pace.ended() is None
+
+
+def test_a_pause_restarts_the_window_and_a_trickle_after_it_is_still_cut() -> None:
+    assert MEETING_MEDIA_STREAM_IDLE_SECONDS < MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    for _ in range(20):
+        _send(pace, clock, 64 * KIB, 0.01)
+    _send(pace, clock, 64 * KIB, 90.0)  # a pause of the player: alone it would fail any window
+    assert pace.ended() is None
+    step = 64 * KIB / (STREAM_RATE / 2)
+    assert step < MEETING_MEDIA_STREAM_IDLE_SECONDS
+    ended = None
+    for _ in range(100):
+        _send(pace, clock, 64 * KIB, step)
+        ended = pace.ended()
+        if ended is not None:
+            break
+    assert ended == "too_slow"
+
+
+def test_a_pause_at_exactly_idle_restarts_the_window() -> None:
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    for _ in range(20):
+        _send(pace, clock, 64 * KIB, 0.01)
+    before = pace.blocked
+    _send(pace, clock, 64 * KIB, MEETING_MEDIA_STREAM_IDLE_SECONDS)
+    assert pace.blocked == before  # forgiven: not on the window's clock
+
+
+def test_waiting_just_past_idle_before_every_chunk_is_still_cut() -> None:
+    """Pauses are forgiven only after a window's worth at the floor, so they cannot be used to trickle."""
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    ended = None
+    for _ in range(50):
+        _send(pace, clock, 64 * KIB, MEETING_MEDIA_STREAM_IDLE_SECONDS + 1.0)
+        ended = pace.ended()
+        if ended is not None:
+            break
+    assert ended == "too_slow"
+    assert pace.blocked <= 3 * (MEETING_MEDIA_STREAM_IDLE_SECONDS + 1.0)
+
+
+def test_waiting_just_under_the_stall_limit_before_every_chunk_is_still_cut() -> None:
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    for _ in range(3):
+        _send(pace, clock, 64 * KIB, MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS - 1.0)
+        if pace.ended() is not None:
+            break
+    assert pace.ended() == "too_slow"
+
+
+def test_time_between_sends_does_not_count() -> None:
+    """The app being slow to hand over the next chunk is not the reader being slow."""
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    for _ in range(10):
+        _send(pace, clock, 64 * KIB, 0.01)
+        clock.now += 600.0  # nothing is being sent
+        assert pace.ended() is None
+
+
+def test_a_trickling_reader_is_still_cut() -> None:
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    ended = None
+    sends = 0
+    step = 64 * KIB / (STREAM_RATE / 2)  # half the floor, every second of it waiting for the reader
+    while ended is None and sends < 100:
+        _send(pace, clock, 64 * KIB, step)
+        sends += 1
+        ended = pace.ended()
+    assert ended == "too_slow"
+    # Judged once a window of waiting had passed, not hours later.
+    assert pace.blocked <= meeting_media_pace.MEETING_MEDIA_RATE_WINDOW_SECONDS + 2 * step
+
+
+def test_a_reader_just_above_the_floor_goes_on() -> None:
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    step = 64 * KIB / (STREAM_RATE * 1.1)  # each chunk waits a little less than the floor allows
+    for _ in range(500):
+        _send(pace, clock, 64 * KIB, step)
+        assert pace.ended() is None
+
+
+def test_a_fast_reader_is_never_cut() -> None:
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    for _ in range(10_000):
+        _send(pace, clock, 64 * KIB, 0.002)
+        assert pace.ended() is None
+    assert pace.sent_bytes == 10_000 * 64 * KIB
+
+
+def test_a_stream_ends_at_the_same_lifetime_as_a_download() -> None:
+    clock = FakeClock()
+    pace = StreamPace(clock)
+    assert pace.max_seconds == MEETING_MEDIA_SEND_MAX_SECONDS
+    clock.now += MEETING_MEDIA_SEND_MAX_SECONDS - 1
+    assert pace.ended() is None
+    clock.now += 1.0
+    assert pace.ended() == "too_long"
+
+
+def test_the_download_pace_still_counts_wall_time() -> None:
+    """The download keeps the wall-clock rule: a reader that stops for a window is cut, waiting or not."""
+    clock = FakeClock()
+    pace = SendPace(clock)
+    pace.sending()
+    pace.sent(64 * KIB)
+    pace.sending()
+    clock.now += 61.0
+    assert pace.ended() == "too_slow"

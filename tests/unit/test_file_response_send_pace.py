@@ -1,5 +1,8 @@
 """A recording response held to its send pace: ended when too slow or too old, its hold let go every time.
 
+``SendPace`` is the download's wall-clock rule; ``StreamPace`` (playback)
+counts only the time a send waits for the reader.
+
 The response is driven as raw ASGI with a fake ``send``: each body chunk moves a
 fake clock forward by a set step (the reader's speed), and a reader that stops
 reading is a ``send`` that never returns. The watcher's interval is patched
@@ -22,7 +25,7 @@ from specivo.api import file_responses
 from specivo.api.file_responses import HardenedFileResponse
 from specivo.core.constants import MEETING_MEDIA_SEND_MAX_SECONDS
 from specivo.core.exceptions import AppError
-from specivo.services.meeting_media_pace import SendPace
+from specivo.services.meeting_media_pace import SendPace, StreamPace
 
 pytestmark = pytest.mark.unit
 
@@ -73,16 +76,42 @@ class Reader:
         self.finished = not message.get("more_body", False)
 
 
+class PausingReader(Reader):
+    """A player: reads *before* chunks at once, then stops reading for *pause* seconds while a send waits.
+
+    The pause passes in two steps with a real moment between, so the watcher
+    judges the send while it waits; *resume* says whether reading goes on after it.
+    """
+
+    def __init__(self, clock: FakeClock, *, before: int, pause: float, resume: bool) -> None:
+        super().__init__(clock, step=0.01)
+        self.before = before
+        self.pause = pause
+        self.resume = resume
+        self.paused = False
+
+    async def send(self, message: Message) -> None:
+        if message["type"] == "http.response.body" and self.chunks == self.before and not self.paused:
+            self.paused = True
+            self.clock.now += self.pause - 2.0
+            await asyncio.sleep(0.1)  # the watcher looks at the waiting send
+            self.clock.now += 2.0
+            await asyncio.sleep(0.1)
+            if not self.resume:
+                await asyncio.Event().wait()
+        await super().send(message)
+
+
 class Hold:
     """A stand-in for the stream slot: entered, left, and the pace it yields."""
 
-    def __init__(self, pace: SendPace) -> None:
+    def __init__(self, pace: SendPace | StreamPace) -> None:
         self.pace = pace
         self.entered = False
         self.left = False
 
     @asynccontextmanager
-    async def __call__(self) -> AsyncIterator[SendPace]:
+    async def __call__(self) -> AsyncIterator[SendPace | StreamPace]:
         self.entered = True
         try:
             yield self.pace
@@ -215,3 +244,85 @@ def test_the_default_lifetime_is_six_hours() -> None:
     assert pace.ended() is None
     clock.now += 1.0
     assert pace.ended() == "too_long"
+
+
+# ---------------------------------------------------------------------------
+# The stream's pace: only the time a send waits for the reader counts
+# ---------------------------------------------------------------------------
+
+
+def _log_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == file_responses.__name__]
+
+
+async def test_a_paused_player_is_cut_only_after_two_minutes(
+    tmp_path: Path, clock: FakeClock, spec: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = _file(tmp_path, 20)
+    hold = Hold(StreamPace(clock))
+    reader = PausingReader(clock, before=10, pause=121.0, resume=False)
+    with caplog.at_level(logging.INFO, logger=file_responses.__name__):
+        await _serve(path, hold, reader, spec)
+    assert not reader.finished
+    assert len(reader.body) == 10 * CHUNK
+    assert hold.left
+    lines = _log_lines(caplog)
+    assert len(lines) == 1
+    assert "stalled" in lines[0]
+
+
+async def test_a_player_paused_under_two_minutes_gets_the_whole_file(
+    tmp_path: Path, clock: FakeClock, spec: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The same pause ends a download (a window without a byte), not a stream."""
+    path = _file(tmp_path, 20)
+    hold = Hold(StreamPace(clock))
+    reader = PausingReader(clock, before=10, pause=110.0, resume=True)
+    with caplog.at_level(logging.INFO, logger=file_responses.__name__):
+        await _serve(path, hold, reader, spec)
+    assert reader.finished
+    assert bytes(reader.body) == path.read_bytes()
+    assert _log_lines(caplog) == []
+
+    download = Hold(SendPace(clock))
+    paused = PausingReader(clock, before=10, pause=110.0, resume=True)
+    await _serve(path, download, paused, spec)
+    assert not paused.finished
+
+
+async def test_a_trickling_stream_reader_is_cut(tmp_path: Path, clock: FakeClock, spec: str) -> None:
+    path = _file(tmp_path, 40)
+    hold = Hold(StreamPace(clock))
+    # Every chunk waits for the reader: one chunk every 15 s is about 4 KiB/s.
+    reader = Reader(clock, step=0.0, slow_after=2, slow_step=15.0)
+    await _serve(path, hold, reader, spec)
+    assert not reader.finished
+    assert 2 * CHUNK < len(reader.body) < 40 * CHUNK
+    assert hold.left
+
+
+async def test_a_fast_stream_reader_gets_the_whole_file(tmp_path: Path, clock: FakeClock, spec: str) -> None:
+    path = _file(tmp_path, 100)
+    hold = Hold(StreamPace(clock))
+    reader = Reader(clock, step=0.5)  # 128 KiB/s
+    await _serve(path, hold, reader, spec)
+    assert reader.finished
+    assert hold.left
+
+
+async def test_a_reader_that_stops_before_the_last_chunk_is_cut(
+    tmp_path: Path, clock: FakeClock, spec: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The final send is timed too: a reader cannot hold its slot by never taking the last chunk."""
+    path = tmp_path / "recording.mp3"
+    path.write_bytes(b"x" * (19 * CHUNK + 1000))  # the last message is the short final chunk
+    hold = Hold(StreamPace(clock))
+    reader = PausingReader(clock, before=19, pause=121.0, resume=False)
+    with caplog.at_level(logging.INFO, logger=file_responses.__name__):
+        await _serve(path, hold, reader, spec)
+    assert not reader.finished
+    assert len(reader.body) == 19 * CHUNK
+    assert hold.left
+    lines = _log_lines(caplog)
+    assert len(lines) == 1
+    assert "stalled" in lines[0]

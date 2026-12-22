@@ -145,6 +145,7 @@ class OpenResponse:
             "headers": [(b"host", b"test"), (b"authorization", f"Bearer {key}".encode())],
             "client": ("127.0.0.1", 50000),
             "server": ("test", 80),
+            "state": {},  # as uvicorn gives it: one dict per request, shared by every copy of the scope
         }
         self.messages: list[Message] = []
         self._first_chunk = asyncio.Event()
@@ -180,6 +181,10 @@ class OpenResponse:
         first.cancel()
         assert self.messages, "the response sent nothing"
         return self
+
+    @property
+    def scope(self) -> dict[str, Any]:
+        return self._scope
 
     @property
     def status(self) -> int:
@@ -388,6 +393,38 @@ async def test_a_reader_that_stops_reading_is_cut_off_and_frees_its_slot(
     sent = b"".join(m.get("body", b"") for m in opened.messages if m["type"] == "http.response.body")
     assert 0 < len(sent) < len(CONTENT)
     assert opened.messages[-1].get("more_body") is True  # cut, never completed
+
+
+async def test_a_paused_player_is_cut_off_only_after_its_send_waited_two_minutes(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    cap: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stream counts only the time a send waits (``meeting_media_pace.StreamPace``), unlike the download."""
+    from specivo.api import file_responses
+    from specivo.core.http_protocol import was_cut
+    from specivo.services import meeting_media_files
+    from specivo.services.meeting_media_pace import StreamPace
+
+    now = [1000.0]
+    monkeypatch.setattr(meeting_media_files, "StreamPace", lambda: StreamPace(lambda: now[0]))
+    monkeypatch.setattr(file_responses, "BOUND_CHECK_SECONDS", 0.01)
+    number = await _meeting(client, world)
+    author = world.user("author").id
+    opened = await OpenResponse(client, _stream(world, number), world.keys["author"]).start()
+    assert opened.status == 200
+    now[0] += 119.0  # past the download's window, but one send has waited less than two minutes
+    await asyncio.sleep(0.1)
+    assert opened.task is not None and not opened.task.done()
+    assert await _leases(author) == 1
+    now[0] += 2.0
+    await opened.wait_ended()
+    assert await _leases(author) == 0
+    assert opened.messages[-1].get("more_body") is True  # cut, never completed
+    # Through every middleware, the server's protocol learns the cut was on purpose (INFO, not ERROR).
+    assert was_cut(opened.scope)
 
 
 # ---------------------------------------------------------------------------

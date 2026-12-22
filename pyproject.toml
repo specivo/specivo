@@ -8,7 +8,9 @@ requires-python = ">=3.14"
 
 dependencies = [
     "fastapi>=0.115",
-    "uvicorn[standard]>=0.34",
+    # specivo/core/http_protocol.py overrides a private method of uvicorn: a new minor is a
+    # deliberate upgrade, checked by tests/unit/test_http_protocol.py against a real server.
+    "uvicorn[standard]>=0.54,<0.55",
     "sqlalchemy[asyncio]>=2.0",
     "asyncpg>=0.30",
     "alembic>=1.14",

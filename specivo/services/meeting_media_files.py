@@ -70,10 +70,14 @@ before its audit row is written: one past the cap is 429
 the log). The response holds the slot (:attr:`ServedFile.hold`) until its
 body ends, fails or the client goes away; a failed audit write gives it back
 at once. A ``HEAD`` takes none. While it holds the slot the response keeps a
-pace (``meeting_media_pace.SendPace``): at least
-``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` over every window after the first, and
-at most ``MEETING_MEDIA_SEND_MAX_SECONDS`` in all. A reader that reads a few
-bytes now and then is cut off there, and the slot is given back.
+pace (``meeting_media_pace``): a download at least
+``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` over every window after the first
+(``SendPace``); a stream the same kind of floor counted only over the time
+its sends wait for the reader, and no single wait past
+``MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS`` (``StreamPace``: a player reads
+ahead and pauses); both at most ``MEETING_MEDIA_SEND_MAX_SECONDS`` in all. A
+reader that reads a few bytes now and then, or stops reading, is cut off
+there, and the slot is given back.
 
 A recording that is download only (``meeting_media_access.download_only``:
 its probe crashed ffprobe) is never played: the stream route answers 409
@@ -103,7 +107,7 @@ from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import meeting_not_found
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_media_access import download_only_reason, media_file
-from specivo.services.meeting_media_pace import SendPace
+from specivo.services.meeting_media_pace import SendPace, StreamPace
 from specivo.services.meeting_media_types import served_as
 from specivo.services.meeting_service import principal_details
 from specivo.services.security_audit_service import AuditEvent, current_request_info
@@ -176,7 +180,7 @@ class ServedFile:
     download_only: bool = False
     #: The caller's stream slot, for the response to hold while it sends, and the pace it keeps meanwhile
     #: (None for a ``HEAD``).
-    hold: Callable[[], AbstractAsyncContextManager[SendPace]] | None = None
+    hold: Callable[[], AbstractAsyncContextManager[SendPace | StreamPace]] | None = None
 
 
 async def stream(
@@ -193,7 +197,7 @@ async def stream(
     async def played() -> None:
         await _audit(session, AuditEvent.MEETING_MEDIA_PLAYED, meeting, user, served.attachment_id, PLAYED_POLICY)
 
-    return await _with_slot(served, user, played)
+    return await _with_slot(served, user, played, StreamPace)
 
 
 async def download(
@@ -220,15 +224,21 @@ async def download(
             partial=not whole,
         )
 
-    return await _with_slot(served, user, downloaded)
+    return await _with_slot(served, user, downloaded, SendPace)
 
 
-async def _with_slot(served: ServedFile, user: User, audit: Callable[[], Awaitable[None]]) -> ServedFile:
+async def _with_slot(
+    served: ServedFile,
+    user: User,
+    audit: Callable[[], Awaitable[None]],
+    pace: Callable[[], SendPace | StreamPace],
+) -> ServedFile:
     """Take the caller's stream slot (429 when full, nothing audited), then write the audit row; the slot to hold.
 
-    The response holds it with the pace it must keep (:class:`SendPace`): a
-    reader too slow over a window, or still reading after the maximum
-    lifetime, is cut off and the slot given back.
+    The response holds it with the pace it must keep, made by *pace*
+    (:class:`StreamPace` for playback, :class:`SendPace` for a download): a
+    reader too slow, or still reading after the maximum lifetime, is cut
+    off and the slot given back.
 
     If the row cannot be written the slot is given back at once. Once
     returned, the response holds it; should the response never run (the
@@ -243,9 +253,9 @@ async def _with_slot(served: ServedFile, user: User, audit: Callable[[], Awaitab
         raise
 
     @asynccontextmanager
-    async def paced() -> AsyncIterator[SendPace]:
+    async def paced() -> AsyncIterator[SendPace | StreamPace]:
         async with lease.held():
-            yield SendPace()
+            yield pace()
 
     return replace(served, hold=paced)
 
