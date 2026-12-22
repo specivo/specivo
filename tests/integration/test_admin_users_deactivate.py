@@ -70,7 +70,7 @@ def _code(resp: Response) -> str:
 
 class TestDeactivateApi:
     async def test_deactivation_cuts_off_sessions_and_keys(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         target = await _create(db_session, login="deact_target")
         access, refresh = await _sign_in(client, target.login)
@@ -79,7 +79,7 @@ class TestDeactivateApi:
         assert (await _get_me(client, access)).status_code == 200
         assert (await _get_me(client, raw)).status_code == 200
 
-        resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/deactivate/")
+        resp = await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/deactivate/")
 
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -101,21 +101,21 @@ class TestDeactivateApi:
         assert rows == 0
 
     async def test_service_account_deactivation_switches_off_its_keys(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         agent = await _create(db_session, ServiceAccountFactory, login="deact_agent", password_hash=None)
         _key, raw = await ApiKeyService().create_key(db_session, user_id=agent.id, name="agent")
         await db_session.commit()
 
-        resp = await admin_client.post(f"/api/v1/admin/users/{agent.id}/deactivate/")
+        resp = await admin_browser_client.post(f"/api/v1/admin/users/{agent.id}/deactivate/")
 
         assert resp.status_code == 200, resp.text
         assert resp.json()["api_keys_deactivated"] == 1
         assert (await _get_me(client, raw)).status_code == 401
 
-    async def test_cannot_deactivate_yourself(self, admin_client: AsyncClient) -> None:
-        me = admin_client.state.user  # type: ignore[attr-defined]
-        resp = await admin_client.post(f"/api/v1/admin/users/{me.id}/deactivate/")
+    async def test_cannot_deactivate_yourself(self, admin_browser_client: AsyncClient) -> None:
+        me = admin_browser_client.state.user  # type: ignore[attr-defined]
+        resp = await admin_browser_client.post(f"/api/v1/admin/users/{me.id}/deactivate/")
         assert resp.status_code == 400
         assert _code(resp) == "self_deactivate"
 
@@ -124,21 +124,21 @@ class TestDeactivateApi:
         resp = await auth_client.post(f"/api/v1/admin/users/{target.id}/deactivate/")
         assert resp.status_code == 403
 
-    async def test_unknown_user_is_404(self, admin_client: AsyncClient) -> None:
-        resp = await admin_client.post("/api/v1/admin/users/2000000000/deactivate/")
+    async def test_unknown_user_is_404(self, admin_browser_client: AsyncClient) -> None:
+        resp = await admin_browser_client.post("/api/v1/admin/users/2000000000/deactivate/")
         assert resp.status_code == 404
 
 
 class TestReactivateApi:
     async def test_reactivation_keeps_keys_inactive(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         target = await _create(db_session, login="react_target")
         _key, raw = await ApiKeyService().create_key(db_session, user_id=target.id, name="cli")
         await db_session.commit()
-        assert (await admin_client.post(f"/api/v1/admin/users/{target.id}/deactivate/")).status_code == 200
+        assert (await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/deactivate/")).status_code == 200
 
-        resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/reactivate/")
+        resp = await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/reactivate/")
 
         assert resp.status_code == 200, resp.text
         body = resp.json()
@@ -266,17 +266,17 @@ async def _audit_rows(db: AsyncSession, event: AuditEvent) -> list[SecurityAudit
 
 class TestAudit:
     async def test_admin_deactivation_is_audited_with_the_admin_as_actor(
-        self, admin_client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
     ) -> None:
         target = await _create(db_session, login="deact_audit")
         await ApiKeyService().create_key(db_session, user_id=target.id, name="cli")
         await db_session.commit()
 
-        resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/deactivate/")
+        resp = await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/deactivate/")
         assert resp.status_code == 200, resp.text
 
         [row] = await _audit_rows(db_session, AuditEvent.USER_DEPROVISIONED)
-        assert row.user_id == admin_client.state.user.id  # type: ignore[attr-defined]
+        assert row.user_id == admin_browser_client.state.user.id  # type: ignore[attr-defined]
         assert row.details["user_id"] == target.id
         assert row.details["reason"] == "admin"
 

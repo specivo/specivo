@@ -198,7 +198,7 @@ async def get_calendar_feeds_switch(
 @router.patch(
     "/admin/settings/calendar-feeds/",
     response_model=CalendarFeedsSwitch,
-    responses={403: {"description": "Not an administrator, or turning feeds on with an API key"}},
+    responses={403: {"description": "Not an administrator, or turning feeds on with an API key or a login token"}},
 )
 async def update_calendar_feeds_switch(
     data: CalendarFeedsSwitch,
@@ -211,8 +211,9 @@ async def update_calendar_feeds_switch(
     Off, every feed URL answers 404 and nobody can create or rotate a feed;
     on again, the existing URLs work again. Every change is written to the
     security audit log (``calendar_feeds_switch_changed``). Turning feeds on
-    needs a session: an API key gets 403 ``api_key_not_allowed``; turning
-    them off works with a key too, for incident automation.
+    needs a browser session: an API key or a login token gets 403
+    ``api_key_not_allowed``; turning them off works with a key too, for
+    incident automation.
     """
     enabled = await set_feeds_enabled(db, data.enabled, current_user, request=request)
     await db.commit()

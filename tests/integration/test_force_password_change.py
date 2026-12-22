@@ -429,10 +429,10 @@ async def _created_user(db: AsyncSession, login: str) -> User:
 
 class TestAdminCreate:
     async def test_a_new_account_with_a_password_is_flagged_by_default(
-        self, admin_client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
     ):
         """The admin typed this password, so it must not be the one that sticks."""
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             "/api/v1/admin/users/",
             json={
                 "login": "fpc_created",
@@ -446,8 +446,8 @@ class TestAdminCreate:
         user = await _created_user(db_session, "fpc_created")
         assert user.must_change_password is True
 
-    async def test_an_admin_can_opt_out(self, admin_client: AsyncClient, db_session: AsyncSession):
-        resp = await admin_client.post(
+    async def test_an_admin_can_opt_out(self, admin_browser_client: AsyncClient, db_session: AsyncSession):
+        resp = await admin_browser_client.post(
             "/api/v1/admin/users/",
             json={
                 "login": "fpc_created_optout",
@@ -463,9 +463,9 @@ class TestAdminCreate:
         assert user.must_change_password is False
 
     async def test_a_service_account_is_never_flagged_by_default(
-        self, admin_client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
     ):
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             "/api/v1/admin/users/",
             json={
                 "login": "fpc_created_agent",
@@ -479,9 +479,9 @@ class TestAdminCreate:
         user = await _created_user(db_session, "fpc_created_agent")
         assert user.must_change_password is False
 
-    async def test_flagging_a_service_account_is_a_readable_422(self, admin_client: AsyncClient):
+    async def test_flagging_a_service_account_is_a_readable_422(self, admin_browser_client: AsyncClient):
         """Not an integrity error leaking out of the database."""
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             "/api/v1/admin/users/",
             json={
                 "login": "fpc_created_agent_flagged",
@@ -505,12 +505,14 @@ class TestAdminCreate:
 
 
 class TestAdminResetPassword:
-    async def test_reset_flags_the_account_by_default(self, admin_client: AsyncClient, db_session: AsyncSession):
+    async def test_reset_flags_the_account_by_default(
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
+    ):
         user = UserFactory.build(login="fpc_reset_target", status="active")
         db_session.add(user)
         await db_session.commit()
 
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             f"/api/v1/admin/users/{user.id}/reset-password/",
             json={"password": "an-admin-chose-this"},
         )
@@ -519,12 +521,12 @@ class TestAdminResetPassword:
         await db_session.refresh(user)
         assert user.must_change_password is True
 
-    async def test_an_admin_can_opt_out(self, admin_client: AsyncClient, db_session: AsyncSession):
+    async def test_an_admin_can_opt_out(self, admin_browser_client: AsyncClient, db_session: AsyncSession):
         user = UserFactory.build(login="fpc_reset_optout", status="active")
         db_session.add(user)
         await db_session.commit()
 
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             f"/api/v1/admin/users/{user.id}/reset-password/",
             json={"password": "an-admin-chose-this", "must_change_password": False},
         )
@@ -534,13 +536,13 @@ class TestAdminResetPassword:
         assert user.must_change_password is False
 
     async def test_resetting_a_service_account_does_not_flag_it(
-        self, admin_client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
     ):
         agent = ServiceAccountFactory.build(login="fpc_reset_agent", status="active")
         db_session.add(agent)
         await db_session.commit()
 
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             f"/api/v1/admin/users/{agent.id}/reset-password/",
             json={"password": "an-admin-chose-this"},
         )
@@ -550,14 +552,14 @@ class TestAdminResetPassword:
         assert agent.must_change_password is False
 
     async def test_flagging_a_service_account_is_a_readable_422(
-        self, admin_client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
     ):
         agent = ServiceAccountFactory.build(login="fpc_reset_agent_flagged", status="active")
         db_session.add(agent)
         await db_session.commit()
         original_hash = agent.password_hash
 
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             f"/api/v1/admin/users/{agent.id}/reset-password/",
             json={"password": "an-admin-chose-this", "must_change_password": True},
         )

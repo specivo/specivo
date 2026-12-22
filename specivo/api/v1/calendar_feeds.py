@@ -56,7 +56,7 @@ async def create_feed(
     db: DbSession,
     current_user: Annotated[User, Depends(get_account_user)],
 ) -> CalendarFeedCreated:
-    """Create a feed; ``url`` is in this answer only. Signed-in session only."""
+    """Create a feed; ``url`` is in this answer only. Browser session only."""
     feed, key, token = await _service.create(db, current_user, body, request)
     await db.refresh(feed)
     return _created(feed, key, token)
@@ -93,6 +93,6 @@ async def rotate_feed(
     db: DbSession,
     current_user: Annotated[User, Depends(get_account_user)],
 ) -> CalendarFeedCreated:
-    """Give your feed a new URL (in this answer only); the old URL answers 404. Signed-in session only."""
+    """Give your feed a new URL (in this answer only); the old URL answers 404. Browser session only."""
     feed, key, token = await _service.rotate(db, current_user, feed_id, request)
     return _created(feed, key, token)

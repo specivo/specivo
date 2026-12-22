@@ -292,7 +292,7 @@ class AgentWorksFor(BaseModel):
     response_model=UserOut,
     summary="Set the person a service account works for (admin signed in only)",
     responses={
-        403: {"description": "Called with an API key (api_key_not_allowed)"},
+        403: {"description": "Called with an API key or a login token (api_key_not_allowed)"},
         404: {"description": "No such user"},
         422: {
             "description": (
@@ -312,7 +312,7 @@ async def set_works_for(
     """The AI usage the agent reports is billed through that person's billing accounts and plans.
 
     Its entries are resolved again at once; the change is audited. Needs an
-    administrator signed in: an API key, whoever it belongs to, gets 403
+    administrator in a browser session: an API key, whoever it belongs to, or a login token gets 403
     ``api_key_not_allowed``. The person decides what an administrator agent
     may do (``acting_principal.admin_held_back``), so an agent that could
     clear its own link, or another agent's, would keep its admin rights after
@@ -480,7 +480,7 @@ async def reactivate_user(
     response_model=CalendarFeedsRevoked,
     summary="Revoke every calendar feed of a user (admin signed in only)",
     responses={
-        403: {"description": "Not an administrator, or called with an API key (api_key_not_allowed)"},
+        403: {"description": "Not an administrator, or called with an API key or a login token (api_key_not_allowed)"},
         404: {"description": "No such user"},
     },
 )
@@ -493,7 +493,7 @@ async def revoke_user_calendar_feeds(
     """Revoke all of the person's calendar feeds at once: their URLs answer 404 from now on.
 
     For incident response, without deactivating the account. Needs an
-    administrator signed in: an API key gets 403 ``api_key_not_allowed``.
+    administrator in a browser session: an API key or a login token gets 403 ``api_key_not_allowed``.
     Audited as ``calendar_feeds_revoked`` with the count (no token), also when
     the person had none. Other people's feeds are untouched.
     """

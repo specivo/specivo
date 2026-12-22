@@ -34,10 +34,10 @@ async def _count(session_or_conn: AsyncSession, slug: str) -> int:
 
 
 async def test_buffered_audit_rows_stay_in_the_test_transaction(
-    admin_client: AsyncClient, db_session: AsyncSession, db_engine: AsyncEngine
+    admin_browser_client: AsyncClient, db_session: AsyncSession, db_engine: AsyncEngine
 ) -> None:
     slug = "batch-isolation"
-    created = await admin_client.post(
+    created = await admin_browser_client.post(
         "/api/v1/admin/sso/providers/",
         json={
             "slug": slug,

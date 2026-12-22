@@ -89,11 +89,13 @@ def test_can_receive_mail(address: str | None, expected: bool) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_api_changes_a_service_account_address(admin_client: AsyncClient, db_session: AsyncSession) -> None:
-    admin: User = admin_client.state.user  # type: ignore[attr-defined]
+async def test_api_changes_a_service_account_address(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    admin: User = admin_browser_client.state.user  # type: ignore[attr-defined]
     agent = await _agent(db_session, "emsaagent1")
     with patch(DELAY) as delay:
-        resp = await admin_client.patch(
+        resp = await admin_browser_client.patch(
             f"/api/v1/admin/users/{agent.id}/email/", json={"email": "  EMSA-Agent1@Example.com "}
         )
     assert resp.status_code == 200, resp.text
@@ -114,10 +116,10 @@ async def test_api_changes_a_service_account_address(admin_client: AsyncClient, 
     }
 
 
-async def test_api_notifies_both_real_addresses(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_api_notifies_both_real_addresses(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:
     agent = await _agent(db_session, "emsaagent2", email="emsa-agent2@example.com")
     with patch(DELAY) as delay:
-        resp = await admin_client.patch(
+        resp = await admin_browser_client.patch(
             f"/api/v1/admin/users/{agent.id}/email/", json={"email": "emsa-agent2-new@example.com"}
         )
     assert resp.status_code == 200, resp.text
@@ -125,13 +127,13 @@ async def test_api_notifies_both_real_addresses(admin_client: AsyncClient, db_se
 
 
 async def test_api_refuses_a_taken_address_case_insensitively(
-    admin_client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     agent = await _agent(db_session, "emsaagent3")
     db_session.add(UserFactory.build(login="emsaperson3", email="emsa-person3@example.com"))
     await db_session.flush()
     with patch(DELAY) as delay:
-        resp = await admin_client.patch(
+        resp = await admin_browser_client.patch(
             f"/api/v1/admin/users/{agent.id}/email/", json={"email": "EMSA-Person3@example.com"}
         )
     assert resp.status_code == 409
@@ -142,9 +144,11 @@ async def test_api_refuses_a_taken_address_case_insensitively(
 
 
 @pytest.mark.parametrize("email", ["not-an-address", "emsa@specivo.invalid", ""])
-async def test_api_refuses_an_invalid_address(admin_client: AsyncClient, db_session: AsyncSession, email: str) -> None:
+async def test_api_refuses_an_invalid_address(
+    admin_browser_client: AsyncClient, db_session: AsyncSession, email: str
+) -> None:
     agent = await _agent(db_session, "emsaagent4")
-    resp = await admin_client.patch(f"/api/v1/admin/users/{agent.id}/email/", json={"email": email})
+    resp = await admin_browser_client.patch(f"/api/v1/admin/users/{agent.id}/email/", json={"email": email})
     assert resp.status_code == 422
     await db_session.refresh(agent)
     assert agent.email == PLACEHOLDER
@@ -176,11 +180,13 @@ async def test_api_refuses_an_admin_api_key(db_session: AsyncSession, client: As
     assert agent.email == PLACEHOLDER
 
 
-async def test_api_refuses_a_system_account(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_api_refuses_a_system_account(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:
     git = await get_git_user(db_session)
     old = git.email
     with patch(DELAY) as delay:
-        resp = await admin_client.patch(f"/api/v1/admin/users/{git.id}/email/", json={"email": "emsa-git@example.com"})
+        resp = await admin_browser_client.patch(
+            f"/api/v1/admin/users/{git.id}/email/", json={"email": "emsa-git@example.com"}
+        )
     assert resp.status_code == 403
     delay.assert_not_called()
     await db_session.refresh(git)
@@ -192,26 +198,32 @@ async def test_api_refuses_a_system_account(admin_client: AsyncClient, db_sessio
 # ---------------------------------------------------------------------------
 
 
-async def test_page_shows_the_form_for_a_service_account(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_page_shows_the_form_for_a_service_account(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
     agent = await _agent(db_session, "emsaagent7")
-    page = await admin_client.get(f"/admin/users/{agent.id}/")
+    page = await admin_browser_client.get(f"/admin/users/{agent.id}/")
     assert page.status_code == 200
     assert f'action="/admin/users/{agent.id}/email/"' in page.text
     assert "A service account has no inbox to confirm from" in page.text
 
 
-async def test_page_hides_the_form_for_a_system_account(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_page_hides_the_form_for_a_system_account(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
     git = await get_git_user(db_session)
-    page = await admin_client.get(f"/admin/users/{git.id}/")
+    page = await admin_browser_client.get(f"/admin/users/{git.id}/")
     assert page.status_code == 200
     assert f'action="/admin/users/{git.id}/email/"' not in page.text
 
 
-async def test_web_form_changes_a_service_account_address(admin_client: AsyncClient, db_session: AsyncSession) -> None:
-    admin: User = admin_client.state.user  # type: ignore[attr-defined]
+async def test_web_form_changes_a_service_account_address(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    admin: User = admin_browser_client.state.user  # type: ignore[attr-defined]
     agent = await _agent(db_session, "emsaagent8")
     with patch(DELAY) as delay:
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             f"/admin/users/{agent.id}/email/", data={"email": "emsa-agent8@example.com"}, follow_redirects=False
         )
     assert resp.status_code == 303, resp.text
@@ -222,16 +234,16 @@ async def test_web_form_changes_a_service_account_address(admin_client: AsyncCli
     [event] = await _email_events(db_session)
     assert event.user_id == admin.id
     assert event.details["target_user_id"] == agent.id
-    page = await admin_client.get(resp.headers["location"])
+    page = await admin_browser_client.get(resp.headers["location"])
     assert "A notice went to the new address; the old one cannot receive mail." in page.text
 
 
 async def test_web_form_with_a_real_old_address_reports_both_notices(
-    admin_client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     agent = await _agent(db_session, "emsaagent9", email="emsa-agent9@example.com")
     with patch(DELAY):
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             f"/admin/users/{agent.id}/email/", data={"email": "emsa-agent9-new@example.com"}, follow_redirects=False
         )
     assert resp.headers["location"].endswith("?account=email_changed")
@@ -246,21 +258,25 @@ async def test_web_form_with_a_real_old_address_reports_both_notices(
         ("emsa-agent10@example.com", "email_same"),
     ],
 )
-async def test_web_form_errors(admin_client: AsyncClient, db_session: AsyncSession, email: str, code: str) -> None:
+async def test_web_form_errors(
+    admin_browser_client: AsyncClient, db_session: AsyncSession, email: str, code: str
+) -> None:
     agent = await _agent(db_session, "emsaagent10", email="emsa-agent10@example.com")
     db_session.add(UserFactory.build(login="emsaperson10", email="emsa-person10@example.com"))
     await db_session.flush()
-    resp = await admin_client.post(f"/admin/users/{agent.id}/email/", data={"email": email}, follow_redirects=False)
+    resp = await admin_browser_client.post(
+        f"/admin/users/{agent.id}/email/", data={"email": email}, follow_redirects=False
+    )
     assert resp.status_code == 303
     assert resp.headers["location"].endswith(f"?account={code}")
     await db_session.refresh(agent)
     assert agent.email == "emsa-agent10@example.com"
 
 
-async def test_web_form_refuses_a_system_account(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_web_form_refuses_a_system_account(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:
     git = await get_git_user(db_session)
     old = git.email
-    resp = await admin_client.post(
+    resp = await admin_browser_client.post(
         f"/admin/users/{git.id}/email/", data={"email": "emsa-git@example.com"}, follow_redirects=False
     )
     assert resp.status_code == 303

@@ -486,7 +486,7 @@ async def test_key_created_over_rest_with_a_limit_is_limited(client: AsyncClient
 
 
 async def test_key_created_by_admin_for_service_account_is_limited(
-    admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
 ):
     w = await build_world(db_session, client, "KSV")
     agent = ServiceAccountFactory.build(login="ksv_agent", status="active")
@@ -499,12 +499,12 @@ async def test_key_created_by_admin_for_service_account_is_limited(
     await _join(db_session, agent, w.b, role)
     await db_session.commit()
 
-    resp = await admin_client.post(
+    resp = await admin_browser_client.post(
         f"/api/v1/admin/users/{agent.id}/api-keys/", json={"name": "ksv-agent", "scopes": {"projects": [w.a.id]}}
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["project_keys"] == [w.a.key]
-    listed = (await admin_client.get(f"/api/v1/admin/users/{agent.id}/api-keys/")).json()
+    listed = (await admin_browser_client.get(f"/api/v1/admin/users/{agent.id}/api-keys/")).json()
     assert [k["project_keys"] for k in listed] == [[w.a.key]]
 
     _auth(client, resp.json()["raw_key"])
@@ -513,7 +513,7 @@ async def test_key_created_by_admin_for_service_account_is_limited(
 
 
 async def test_admin_route_accepts_a_project_the_service_account_is_not_in_yet(
-    admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
 ):
     """Existence only: membership may come later, and the key never exceeds its owner's roles."""
     w = await build_world(db_session, client, "KSW")
@@ -521,14 +521,14 @@ async def test_admin_route_accepts_a_project_the_service_account_is_not_in_yet(
     db_session.add(agent)
     await db_session.commit()
 
-    resp = await admin_client.post(
+    resp = await admin_browser_client.post(
         f"/api/v1/admin/users/{agent.id}/api-keys/", json={"name": "ksw-agent", "scopes": {"projects": [w.b.key]}}
     )
     assert resp.status_code == 201, resp.text
     _auth(client, resp.json()["raw_key"])
     assert (await client.get(f"/api/v1/issues/{w.b_issue['key']}/")).status_code == 404
 
-    resp = await admin_client.post(
+    resp = await admin_browser_client.post(
         f"/api/v1/admin/users/{agent.id}/api-keys/", json={"name": "ksw-typo", "scopes": {"projects": ["KSWNONE"]}}
     )
     assert _scopes_error(resp)["code"] == "validation_error"
@@ -862,7 +862,7 @@ async def test_api_keys_page_offers_the_project_limit(auth_client: AsyncClient, 
 
 
 async def test_service_account_page_offers_the_project_limit_and_shows_it(
-    admin_client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, db_session: AsyncSession
 ):
     project = await _project(db_session, "KSUI")
     agent = ServiceAccountFactory.build(login="ksui_agent", status="active")
@@ -875,7 +875,7 @@ async def test_service_account_page_offers_the_project_limit_and_shows_it(
     await service.create_key(db_session, agent.id, "ksui-open")
     await db_session.commit()
 
-    html = await _thai_page(admin_client, db_session, f"/admin/users/{agent.id}/")
+    html = await _thai_page(admin_browser_client, db_session, f"/admin/users/{agent.id}/")
 
     for msgid in _PICKER_MSGIDS:
         assert _th(msgid) in html, msgid

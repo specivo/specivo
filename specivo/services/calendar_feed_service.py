@@ -115,8 +115,8 @@ async def set_feeds_enabled(session: AsyncSession, enabled: bool, actor: User, r
     """Turn calendar feeds on or off for the instance; returns the new state.
 
     Instance administrators only (403 otherwise). Turning feeds on through an
-    API key is 403 ``api_key_not_allowed``: it brings back every feed URL,
-    revoked ones excepted, so it needs a person signed in; turning them off
+    API key or a login token is 403 ``api_key_not_allowed``: it brings back every feed URL,
+    revoked ones excepted, so it needs a browser session; turning them off
     stays key-accessible for incident automation. The setting row is locked,
     so two changes at once audit one real change each; a request that
     changes nothing writes nothing.

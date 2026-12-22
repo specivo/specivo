@@ -108,12 +108,12 @@ class TestSettingOff:
         assert _code(resp) == CODE
 
     async def test_admin_cannot_create_a_key_for_an_sso_only_user(
-        self, admin_client: AsyncClient, db_session: AsyncSession, sso_provider: SsoProvider
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession, sso_provider: SsoProvider
     ) -> None:
         user = await _sso_user(db_session, sso_provider, "akso_admin")
         await _disallow(db_session)
 
-        resp = await admin_client.post(f"/api/v1/admin/users/{user.id}/api-keys/", json={"name": "for-them"})
+        resp = await admin_browser_client.post(f"/api/v1/admin/users/{user.id}/api-keys/", json={"name": "for-them"})
 
         assert resp.status_code == 403, resp.text
         assert _code(resp) == CODE

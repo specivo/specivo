@@ -184,15 +184,15 @@ class TestSwitch:
         assert all(r.details["active_feeds"] >= 1 for r in rows)
 
     async def test_a_request_that_changes_nothing_writes_nothing(
-        self, admin_client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
     ) -> None:
-        assert (await admin_client.patch(SWITCH_URL, json={"enabled": True})).status_code == 200
+        assert (await admin_browser_client.patch(SWITCH_URL, json={"enabled": True})).status_code == 200
         assert await _rows(db_session, AuditEvent.CALENDAR_FEEDS_SWITCH_CHANGED) == []
 
     async def test_the_generic_settings_patch_refuses_the_key(
-        self, admin_client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
     ) -> None:
-        resp = await admin_client.patch("/api/v1/admin/settings/", json={ENABLED_SETTING_KEY: "false"})
+        resp = await admin_browser_client.patch("/api/v1/admin/settings/", json={ENABLED_SETTING_KEY: "false"})
         assert resp.status_code == 422
         error = resp.json()["errors"][0]
         assert error["code"] == "setting_managed_elsewhere"
@@ -334,23 +334,23 @@ class TestRevokedWithTheAccount:
         assert "calendar_feeds_revoked" not in row.details
 
     async def test_deactivation_revokes_the_feeds_and_reactivation_does_not_bring_them_back(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         target = await _person(db_session, "cfa_deact")
         tokens = await _feeds(db_session, target)
 
-        resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/deactivate/")
+        resp = await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/deactivate/")
 
         assert resp.status_code == 200, resp.text
         assert resp.json()["calendar_feeds_revoked"] == 2
         assert await _active(db_session, target) == 0
         rows = [r for r in await _rows(db_session, AuditEvent.USER_DEPROVISIONED) if r.details["user_id"] == target.id]
         assert [r.details["calendar_feeds_revoked"] for r in rows] == [2]
-        assert (await admin_client.post(f"/api/v1/admin/users/{target.id}/reactivate/")).status_code == 200
+        assert (await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/reactivate/")).status_code == 200
         assert await _answers(client, tokens) == [404, 404]
 
     async def test_a_reactivation_sweeps_feeds_left_from_before(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         target = await _person(db_session, "cfa_reactivate")
         tokens = await _feeds(db_session, target)
@@ -358,7 +358,7 @@ class TestRevokedWithTheAccount:
         target.status = "deactivated"
         await db_session.commit()
 
-        resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/reactivate/")
+        resp = await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/reactivate/")
 
         assert resp.status_code == 200, resp.text
         assert await _active(db_session, target) == 0

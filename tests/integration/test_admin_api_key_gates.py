@@ -296,13 +296,17 @@ async def test_ordinary_admin_routes_still_work_with_a_key(key_client: AsyncClie
     assert resp.status_code == 200, resp.text
 
 
-async def test_the_same_routes_work_with_a_session(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_the_same_routes_work_with_a_session(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:
     target = await _user(db_session)
-    resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/reset-password/", json={"password": NEW_PASSWORD})
+    resp = await admin_browser_client.post(
+        f"/api/v1/admin/users/{target.id}/reset-password/", json={"password": NEW_PASSWORD}
+    )
     assert resp.status_code == 200, resp.text
-    resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/api-keys/", json={"name": "minted"})
+    resp = await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/api-keys/", json={"name": "minted"})
     assert resp.status_code == 201, resp.text
-    resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/hermes-receivers/", json={"name": "minted"})
+    resp = await admin_browser_client.post(
+        f"/api/v1/admin/users/{target.id}/hermes-receivers/", json={"name": "minted"}
+    )
     assert resp.status_code == 201, resp.text
     assert TEST_PASSWORD  # the fixture admin signed in with it
 

@@ -8,7 +8,7 @@ A feed URL is a long-lived read credential, so it ends where a person's other cr
   change and "sign out everywhere". It writes no audit row of its own: each path puts the count
   in its own entry (``calendar_feeds_revoked``), as it does for sessions and API keys.
 - :func:`admin_revoke_feeds` is an administrator revoking another person's feeds, all of them,
-  from a signed-in session (an API key, REST or MCP, gets 403 ``api_key_not_allowed``). It is
+  from a browser session (an API key, REST or MCP, or a login token gets 403 ``api_key_not_allowed``). It is
   audited as ``calendar_feeds_revoked`` with the count, never a token.
 
 A revoked feed's URL answers 404 from the next request on, like a feed its owner revoked.
