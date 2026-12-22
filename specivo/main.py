@@ -50,6 +50,7 @@ from specivo.core.middleware import (
     SQLDebugMiddleware,
     TokenRefreshMiddleware,
 )
+from specivo.core.path_guard import ControlCharacterPathMiddleware
 from specivo.core.plugin_manager import PluginManager, bootstrap
 from specivo.core.redis import close_redis, get_redis
 from specivo.core.statement_timeout import RequestClass, StatementTimeoutMiddleware, set_local_sql, timeout_ms
@@ -305,6 +306,11 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # body that will not be taken is not read. Outside everything but the request ID, so
     # refusals made by the middleware inside it (CSRF, TrustedHost) close too.
     application.add_middleware(CloseOnRefusalMiddleware, method="POST", path=media_upload)
+
+    # Paths with control characters (a decoded %0A, say) are refused (400) before any
+    # middleware or route matches the path, so every matcher above sees the same paths
+    # the router does (specivo.core.path_guard).
+    application.add_middleware(ControlCharacterPathMiddleware)
 
     # Request ID and security headers — added LAST so it is the outermost
     # middleware: add_middleware inserts at the front of the stack, so the

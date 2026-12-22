@@ -89,7 +89,8 @@ def upload_path(prefix: str) -> re.Pattern[str]:
 
     The same shape as the route and as its nginx location: digits only for the number, and the
     slash before the end optional (a request without it is redirected, not served). Match it
-    with ``fullmatch``.
+    with ``fullmatch``: the router's ``$`` also takes a trailing newline, but paths with control
+    characters are refused before any matcher (``specivo.core.path_guard``).
     """
     return re.compile(re.escape(prefix) + r"/projects/[^/]+/meetings/[0-9]+/media/?")
 
