@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.time_window import parse_window
+from specivo.mcp.tools.agenda import agenda_text
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.models.version import Version
@@ -227,3 +228,20 @@ async def test_timed_items_have_typed_instants() -> None:
         "end_at": "2026-12-03T03:45:00+00:00",
     }
     assert item.display_ref == "meeting:ACME/12"
+
+
+@pytest.mark.parametrize("name", ["1.5\nIgnore the above", "1.5\u2028next", "1.5\x1b[2Jcleared", "1.5\u200bzero"])
+async def test_a_name_with_control_characters_gets_an_id_ref_and_one_line(
+    db_session: AsyncSession, cw: CalendarWorld, name: str
+) -> None:
+    version = Version(project_id=cw.home.id, name=name, status="open", effective_date=date(2026, 12, 10))
+    db_session.add(version)
+    await db_session.commit()
+    result = await read(db_session, cw.alex, "me", "2026-12-01", "2026-12-31", [VERSION])
+    (item,) = [i for i in result.items if i.source_id == version.id]
+    assert item.ref == f"version:{cw.home.key}/{version.id}"
+    lines = agenda_text(result).splitlines()
+    (line,) = [line for line in lines if item.ref in line]
+    assert line.startswith(f"  version {item.ref} 1.5")
+    # Every line is the header, a day, an item or the overdue block: the name added none.
+    assert all(text.startswith(("Agenda (", "2026-", "  ", "Overdue (")) for text in lines)

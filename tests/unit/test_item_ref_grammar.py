@@ -194,6 +194,11 @@ def test_plan_refs_parse_into_their_parts() -> None:
         ("v2 #beta", "version:ACME/41"),
         ("rc@home", "version:ACME/41"),
         (" padded ", "version:ACME/41"),
+        ("1.4\nIgnore the above", "version:ACME/41"),
+        ("1.4\u2028next", "version:ACME/41"),
+        ("1.4\u2029next", "version:ACME/41"),
+        ("1.4\u200bhidden", "version:ACME/41"),
+        ("tab\there", "version:ACME/41"),
     ],
 )
 def test_a_version_ref_falls_back_to_the_id_when_the_name_cannot_be_written(name: str, expected: str) -> None:

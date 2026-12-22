@@ -17,16 +17,21 @@ there (``entity_link_nodes``) and patterns are not in it. So their handlers
 live here, in :data:`REF_ONLY_TYPES`, and not in ``ITEM_TYPES``. Which of
 them a reader may open is :mod:`specivo.services.ref_resolution_plans`.
 
-A name the grammar cannot carry (one with ``#`` or ``@``, or with space
-around it) gets its ref by id instead (:func:`version_ref`, :func:`sprint_ref`).
+A name the grammar cannot carry (one with ``#`` or ``@``, with space around
+it, or with a control, format or line-separator character) gets its ref by id
+instead (:func:`version_ref`, :func:`sprint_ref`).
 """
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Any, ClassVar, override
 
 from specivo.services.entity_link_refs import MALFORMED, ItemRef, RefError, parse_number
 from specivo.services.entity_link_types import ItemType, keyed_body
+
+#: Unicode categories a name in a ref may not hold: controls, format characters, line and paragraph separators.
+_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 VERSION_REF = "version"
 SPRINT_REF = "sprint"
@@ -91,6 +96,9 @@ def _named_ref(node_type: str, project_key: str, name: str, row_id: int) -> str:
     """``<scheme>:KEY/<name>``, or ``<scheme>:KEY/<id>`` when the grammar would not read *name* back."""
     from specivo.services.entity_link_types import item_ref, parse_item_ref
 
+    if any(unicodedata.category(char) in _UNSAFE_CATEGORIES for char in name):
+        # A control, format or line-separator character would break an agent's one-line output.
+        return item_ref(node_type, project_key, str(row_id))
     text = item_ref(node_type, project_key, name)
     try:
         if parse_item_ref(text) == ItemRef(node_type, project_key.upper(), name):
