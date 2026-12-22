@@ -255,6 +255,7 @@ async def admin_user_detail(
     works_for = await db.get(UserModel, target_user.works_for_id) if target_user.works_for_id is not None else None
     admin_held_back = await _admin_held_back(db, target_user)
     from specivo.services.agent_owner_service import AgentOwnerService
+    from specivo.services.calendar_feed_revocation import count_active_feeds
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -270,6 +271,7 @@ async def admin_user_detail(
             "works_for": works_for,
             "admin_held_back": admin_held_back,
             "hidden_issues": await AgentOwnerService.hidden_assigned_issues(db, target_user),
+            "calendar_feeds": await count_active_feeds(db, target_user.id),
             "account_code": account or "",
             "account_message": _account_messages().get(account),
             "account_error": _account_errors().get(account),
@@ -296,6 +298,9 @@ def _account_messages() -> dict[str, str]:
         "email_changed": _("Email address changed. A notice went to the old and the new address."),
         "email_changed_new_only": _(
             "Email address changed. A notice went to the new address; the old one cannot receive mail."
+        ),
+        "feeds_revoked": _(
+            "Calendar feeds revoked. Their addresses stop working at once; the person can create new ones."
         ),
         "works_for_set": _("Saved. The agent's AI usage is now billed through that person's accounts and plans."),
         "works_for_cleared": _("Saved. The agent's AI usage is billed through its own accounts again."),
@@ -364,6 +369,26 @@ async def admin_reactivate_user(
     await UserService().reactivate(db, target, actor_id=user.id)
     await db.commit()
     return _user_page_redirect(user_id, "reactivated")
+
+
+@router.post("/admin/users/{user_id}/calendar-feeds/revoke/", response_model=None)
+async def admin_revoke_calendar_feeds(
+    user_id: int,
+    request: Request,
+    user: Annotated[User, Depends(require_admin_session)],
+    db: AsyncSession = DB_SESSION,
+) -> RedirectResponse:
+    """Revoke every calendar feed of the account (admin, signed-in session only); audited."""
+    from fastapi import HTTPException
+
+    from specivo.services.calendar_feed_revocation import admin_revoke_feeds
+
+    target = await _target_or_404(db, user_id)
+    if target.is_system_principal:  # as the API route: system accounts own no feeds
+        raise HTTPException(status_code=404, detail="User not found")
+    await admin_revoke_feeds(db, target, user, request=request)
+    await db.commit()
+    return _user_page_redirect(user_id, "feeds_revoked")
 
 
 @router.post("/admin/users/{user_id}/email/", response_model=None)

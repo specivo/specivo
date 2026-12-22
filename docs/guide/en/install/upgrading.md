@@ -219,6 +219,18 @@ the person it acts for, as playback already did. The bundled nginx's instance-wi
 from 20 to 200 and stays as a backstop. No action is needed; if you raised nginx's cap in a copy
 of `nginx/default.conf`, set the new setting instead (see [Meeting recordings](configuration.md#meeting-recordings)).
 
+### Calendar feeds: their own switch, and revoked with the account's credentials
+
+`calendar_feeds_enabled` now changes only through `PATCH /api/v1/admin/settings/calendar-feeds/`
+(`{"enabled": false}`) or the **Calendar feeds** card in **Administration**, **Settings**; every
+change is audited. The generic `PATCH /api/v1/admin/settings/` refuses the key with 422
+`setting_managed_elsewhere`: update scripts that set it there. The current value carries over.
+Feeds are now also revoked by an administrator's password reset, a forced password change,
+expiring legacy passwords, "sign out everywhere", deactivation and an identity provider's
+deprovisioning, and an administrator can revoke all feeds of one person (see
+[Calendar feeds](configuration.md#calendar-feeds)). Feeds of accounts deactivated before the upgrade
+answer 404 as before, and are revoked when such an account is reactivated. No action is needed.
+
 ## Upgrading to 0.20.0
 
 After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.

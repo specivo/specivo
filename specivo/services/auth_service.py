@@ -637,8 +637,23 @@ class AuthService:
         session: AsyncSession,
         user_id: int,
     ) -> int:
-        """Revoke every session of *user_id*. Returns the number of refresh rows deleted."""
-        return await _sessions.revoke_user_sessions(session, user_id, reason="logout_all", actor_id=user_id)
+        """Revoke every session and calendar feed of *user_id*. Returns the number of refresh rows deleted.
+
+        "Sign out everywhere" is what a person does when a device or a
+        credential got away from them, so the feed URLs (long-lived read
+        credentials) end with the sessions; the count goes into the
+        ``SESSIONS_REVOKED`` entry as ``calendar_feeds_revoked``.
+        """
+        from specivo.services.calendar_feed_revocation import revoke_all_feeds
+
+        feeds = await revoke_all_feeds(session, user_id)
+        return await _sessions.revoke_user_sessions(
+            session,
+            user_id,
+            reason="logout_all",
+            actor_id=user_id,
+            audit_details={"calendar_feeds_revoked": feeds},
+        )
 
     async def logout_other_sessions(
         self,

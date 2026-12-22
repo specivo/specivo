@@ -119,6 +119,27 @@
   </form>
 </div>
 
+<section class="card sp-card-pad sp-mb-xl" id="calendar-feeds" aria-labelledby="calendar-feeds-title" style="max-width: 720px;" data-testid="calendar-feeds-switch">
+  <h2 id="calendar-feeds-title">{% trans %}Calendar feeds{% endtrans %}</h2>
+  <p class="sp-text-muted sp-mb-md">
+    {% trans %}People can subscribe to their dates from a calendar application through a secret feed address. While feeds are off, every feed address answers "not found" and nobody can create a feed or give one a new address; people can still revoke theirs. Turning feeds on again brings the existing addresses back. Every change is recorded in the audit log.{% endtrans %}
+  </p>
+  <p class="sp-mb-md" data-testid="calendar-feeds-state">
+    {% if calendar_feeds_enabled %}<strong>{% trans %}Calendar feeds are on.{% endtrans %}</strong>{% else %}<strong>{% trans %}Calendar feeds are off.{% endtrans %}</strong>{% endif %}
+  </p>
+  <form method="post" action="{{ base }}/admin/settings/calendar-feeds/">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if calendar_feeds_enabled %}
+    <input type="hidden" name="enabled" value="false">
+    <button type="submit" class="sp-btn sp-btn-ghost sp-btn-auto" data-testid="calendar-feeds-turn-off"
+            data-confirm="{{ _('Turn calendar feeds off? Every feed address stops answering at once, until feeds are turned on again.') }}">{% trans %}Turn off{% endtrans %}</button>
+    {% else %}
+    <input type="hidden" name="enabled" value="true">
+    <button type="submit" class="sp-btn sp-btn-primary sp-btn-auto" data-testid="calendar-feeds-turn-on">{% trans %}Turn on{% endtrans %}</button>
+    {% endif %}
+  </form>
+</section>
+
 <section class="card" id="meeting-media" aria-labelledby="meeting-media-title" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-xl); max-width: 720px;" data-testid="meeting-media-card">
   <h2 id="meeting-media-title" style="font-size: var(--sp-font-size-md); font-weight: 600; margin-bottom: var(--sp-space-xs);">{% trans %}Meeting recordings{% endtrans %}</h2>
   <p style="font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin-bottom: var(--sp-space-md);">

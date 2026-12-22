@@ -129,6 +129,7 @@ class UserDeactivatedOut(UserOut):
 
     sessions_revoked: int
     api_keys_deactivated: int
+    calendar_feeds_revoked: int = 0
 
 
 class UserReactivatedOut(UserOut):

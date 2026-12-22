@@ -61,6 +61,7 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.realtime.control import access_changed
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.calendar_feed_revocation import revoke_all_feeds
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.scim import events
 from specivo.services.scim.config_service import scim_base_url
@@ -279,8 +280,8 @@ class ScimUserService:
         """Remove every credential of ``user`` if its email was never proven; ``True`` when it did.
 
         Such an account may have been set up by somebody else with the
-        person's address: its password, sessions, API keys, password-reset
-        tokens and SSO identities are theirs, not the person's.
+        person's address: its password, sessions, API keys, calendar feeds,
+        password-reset tokens and SSO identities are theirs, not the person's.
         """
         if user.email_verified_at is not None and user.status != "pending_verification":
             return False
@@ -290,8 +291,14 @@ class ScimUserService:
         user.failed_login_count = 0
         user.locked_until = None
         await db.flush()
+        # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
+        feeds = await revoke_all_feeds(db, user.id)
         sessions = await SessionService().revoke_user_sessions(
-            db, user.id, reason=SCIM_ADOPTED_UNVERIFIED_REASON, actor_id=None
+            db,
+            user.id,
+            reason=SCIM_ADOPTED_UNVERIFIED_REASON,
+            actor_id=None,
+            audit_details={"calendar_feeds_revoked": feeds},
         )
         keys = await ApiKeyService().deactivate_all(db, user.id)
         resets = await db.execute(
@@ -302,11 +309,12 @@ class ScimUserService:
         )
         events.logger.warning(
             "scim.user.adopted_unverified provider=%s user_id=%s sessions_revoked=%s api_keys_deactivated=%s "
-            "reset_tokens_removed=%s identities_removed=%s",
+            "calendar_feeds_revoked=%s reset_tokens_removed=%s identities_removed=%s",
             provider.slug,
             user.id,
             sessions,
             keys,
+            feeds,
             len(resets.all()),
             len(identities.all()),
         )

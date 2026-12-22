@@ -1200,19 +1200,58 @@ TRUSTED_PROXIES=["192.0.2.10/32"]
 ## Calendar feeds {#calendar-feeds}
 
 People can subscribe to their Specivo dates from a calendar application through a secret feed
-address (see [Calendar feeds](../getting-started/calendar-feeds.md)). Feeds are on by default. To
-turn them off for the whole instance, set the instance setting `calendar_feeds_enabled` to `false`
-as an administrator:
+address (see [Calendar feeds](../getting-started/calendar-feeds.md)). Feeds are on by default.
+
+### Turn feeds off or on
+
+To turn feeds off for the whole instance, open **Administration**, **Settings**, and select
+**Turn off** in the **Calendar feeds** card, then confirm. Or call the API as an administrator:
 
 ```bash
-curl -X PATCH https://specivo.example.com/api/v1/admin/settings/ \
+curl -X PATCH https://specivo.example.com/api/v1/admin/settings/calendar-feeds/ \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
-  -d '{"calendar_feeds_enabled": "false"}'
+  -d '{"enabled": false}'
 ```
 
-While it is `false`, every feed address answers 404 and nobody can create a feed or give one a new
-address; people can still list and revoke theirs. Set it back to `true` (or clear it with `null`) to
-turn feeds on again: the existing addresses work again.
+While feeds are off, every feed address answers 404 and nobody can create a feed or give one a new
+address; people can still list and revoke theirs. Turn them on again (**Turn on**, or
+`{"enabled": true}`) and the existing addresses work again. `GET` on the same address says whether
+feeds are on.
+
+Every change is recorded in the [audit log](audit-log.md) as `calendar_feeds_switch_changed`, with
+the old and new state and the number of active feeds. Turning feeds off works with an
+administrator's API key too, for incident automation; turning them on needs an administrator
+signed in, because it brings every existing address back. The generic
+`PATCH /api/v1/admin/settings/` no longer changes `calendar_feeds_enabled`: it answers 422
+`setting_managed_elsewhere` and names this endpoint.
+
+### Revoke a person's feeds
+
+To end every feed address of one person without deactivating the account (a lost phone, a feed
+address pasted somewhere it should not be), open **Administration**, **Users**, the person, and
+select **Revoke all calendar feeds** in the **Calendar feeds** card, then confirm. Or, from a
+signed-in session:
+
+```bash
+curl -X POST https://specivo.example.com/api/v1/admin/users/42/calendar-feeds/revoke/ \
+  -H "Authorization: Bearer $ADMIN_SESSION_TOKEN"
+```
+
+The answer says how many feeds were revoked (`{"revoked": 2}`). An API key gets 403
+`api_key_not_allowed`, and there is no MCP tool for it. The revoke is recorded in the audit log as
+`calendar_feeds_revoked`, with the count and never an address. Other people's feeds are not
+touched; the person can create new feeds afterwards.
+
+Specivo also revokes a person's feeds on its own wherever it ends their other credentials: an
+administrator's password reset (in the admin pages, the API or `make reset-password`),
+expiring legacy passwords, the person's forced password change, "sign out everywhere"
+(`POST /api/v1/auth/logout-all/`), deactivating the account, and an identity provider removing the
+person (SCIM, or back-channel logout set to deprovision). Each of these records the number of
+revoked feeds as `calendar_feeds_revoked` in its own audit entry. Reactivating an account does not
+bring its feeds back: any it still had are revoked then. A person's own password change, and a
+reset through the email link, keep their feeds.
+
+### Feed addresses in proxy logs
 
 The feed's secret is part of its URL path (`/calendar/feeds/<token>.ics`, after `STEALTH_PREFIX`).
 The bundled nginx and Specivo's own logs cut it to its first 8 characters. A proxy you put in front of

@@ -186,6 +186,7 @@ def user_deprovisioned(
     subject: str | None = None,
     sessions_revoked: int = 0,
     api_keys_deactivated: int | None = None,
+    calendar_feeds_revoked: int | None = None,
 ) -> None:
     """A user lost access because the IdP or an admin removed them (deactivated, sessions ended).
 
@@ -211,6 +212,7 @@ def user_deprovisioned(
             reason=reason,
             sessions_revoked=sessions_revoked,
             **({"api_keys_deactivated": api_keys_deactivated} if api_keys_deactivated is not None else {}),
+            **({"calendar_feeds_revoked": calendar_feeds_revoked} if calendar_feeds_revoked is not None else {}),
         ),
     )
 
