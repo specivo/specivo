@@ -121,7 +121,8 @@ async def test_a_recurring_occurrence_keeps_its_local_day_across_the_change(
     db_session: AsyncSession, cw: CalendarWorld
 ) -> None:
     reader = await _new_yorker(db_session, cw)
-    pattern = weekly_pattern(cw.world, cw.home, template_subject="Monday stand-up", timezone=NEW_YORK)
+    pattern = weekly_pattern(cw.world, cw.home, template_subject="Monday stand-up")
+    pattern.timezone = NEW_YORK
     # 00:30 in New York on Mondays: read as a fixed UTC time after the change, it would fall on Sunday.
     pattern.dtstart = datetime(2026, 10, 26, 4, 30, tzinfo=UTC)
     db_session.add(pattern)

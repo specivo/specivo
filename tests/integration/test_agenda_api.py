@@ -175,7 +175,11 @@ async def test_openapi_types_the_bounds(client: AsyncClient, cw: CalendarWorld) 
     props = schema["components"]["schemas"]["CalendarItemOut"]["properties"]
 
     def formats(name: str) -> set[str | None]:
-        return {option.get("format") for option in props[name].get("anyOf", [props[name]]) if option.get("type")}
+        return {
+            option.get("format")
+            for option in props[name].get("anyOf", [props[name]])
+            if option.get("type") not in (None, "null")
+        }
 
     assert formats("start_date") == formats("end_date") == {"date"}
     assert formats("start_at") == formats("end_at") == {"date-time"}
