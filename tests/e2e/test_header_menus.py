@@ -1,7 +1,8 @@
 """The header's menus open below their toggle, aligned to its end edge, inside the viewport.
 
-Bootstrap's dropdown script takes the placement from ``--bs-position`` on the menu. The header
-stylesheet sets it, so the menus need no Bootstrap placement class.
+Bootstrap's dropdown script takes the placement from ``--bs-position`` on the menu, which the header
+stylesheet sets in place of Bootstrap's ``dropdown-menu-end``. Popper would also flip a start-aligned
+menu that overflows the right edge, so this checks the outcome, not which of the two produced it.
 """
 
 from __future__ import annotations
