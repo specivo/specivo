@@ -338,11 +338,15 @@ class TestRevokedWithTheAccount:
         assert await _active(db_session, user) == 0
 
     async def test_expiring_legacy_passwords_revokes_the_feeds(self, db_session: AsyncSession) -> None:
+        import bcrypt
+
         from specivo.cli.admin import expire_legacy_passwords
+        from specivo.services.password_hashers import ForeignBcryptHasher
 
         user = await _person(db_session, "cfa_legacy")
         await _feeds(db_session, user)
-        user.password_hash = "$P$Bexamplelegacyhashvalue000000"  # a phpass hash: legacy
+        foreign = "$2y$" + bcrypt.hashpw(b"x", bcrypt.gensalt(4)).decode()[4:]
+        user.password_hash = ForeignBcryptHasher().from_source({"hash": foreign})  # an imported hash: legacy
         await db_session.flush()
         assert await expire_legacy_passwords(db_session) >= 1
         assert await _active(db_session, user) == 0
