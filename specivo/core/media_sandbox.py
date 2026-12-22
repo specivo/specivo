@@ -34,7 +34,7 @@ What the sandbox allows (Linux only):
   signals only to the tool itself (Landlock scopes them only from its ABI 6),
   including through ``fcntl(F_SETOWN/F_SETSIG/F_SETOWN_EX)``; limits,
   scheduling and memory policy only of the tool itself (``prlimit64``,
-  ``sched_set*``, ``setpriority``, ``ioprio_set``, ``*_pages``), no ``kcmp``
+  ``sched_set*``, ``*_pages``), no ``setpriority``, ``ioprio_set`` or ``kcmp``
   and no ``pidfd_*``; no namespace through ``clone`` (``clone3`` gets
   ``ENOSYS``, so libc falls back to ``clone``). Calls added since Linux 5.1
   are refused by their fixed number (so an older libseccomp cannot leave one
@@ -166,6 +166,9 @@ DENIED_CALLS: tuple[str, ...] = (
     "name_to_handle_at",
     "open_by_handle_at",
     "kcmp",
+    # Priorities by user or process group would reach the worker (same uid): never needed.
+    "setpriority",
+    "ioprio_set",
     # Watching directories would show the names of new recordings (Landlock does not cover it).
     "inotify_init1",
     "inotify_add_watch",
@@ -209,6 +212,7 @@ CLONE_NAMESPACE_FLAGS: tuple[int, ...] = (
     0x40000000,  # CLONE_NEWNET
 )
 #: Calls that act on another process when the argument at that index names one (0 is the caller).
+#: (``setpriority`` and ``ioprio_set`` are refused outright: their user and group forms take 0 too.)
 #: Allowed only for the tool itself: it may not change the worker's limits, scheduling or memory.
 PROCESS_CALLS: tuple[tuple[str, int], ...] = (
     ("prlimit64", 0),
@@ -216,8 +220,6 @@ PROCESS_CALLS: tuple[tuple[str, int], ...] = (
     ("sched_setscheduler", 0),
     ("sched_setparam", 0),
     ("sched_setattr", 0),
-    ("setpriority", 1),
-    ("ioprio_set", 1),
     ("migrate_pages", 0),
     ("move_pages", 0),
 )
