@@ -604,7 +604,11 @@ def ffprobe_info() -> ToolInfo:
 
 
 def redetect_ffprobe() -> ToolInfo:
-    """Detect ffprobe again now (the hourly tools report), so a changed or removed binary is noticed."""
+    """Detect ffprobe again now (the hourly tools report), so a changed or removed binary is noticed.
+
+    The detection is kept per process: this refreshes the process that runs it, which with the
+    shipped solo-pool media worker is the whole worker; prefork children refresh on their own.
+    """
     return FFPROBE_DETECTION.redetect()
 
 
