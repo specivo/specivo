@@ -1,4 +1,4 @@
-"""Meeting media upload pace: the minimum rate over a sliding window, the deadline, and the stale-part age.
+"""Meeting media pace: the minimum rate over a sliding window for uploads and sends, the deadline, the stale-part age.
 
 The body is a fake iterator and the clock a patched one: each chunk says at
 which second it arrives, so nothing here sleeps.
@@ -19,7 +19,14 @@ from specivo.core.constants import (
 )
 from specivo.core.exceptions import AppError
 from specivo.services import meeting_media_pace, meeting_media_upload
-from specivo.services.meeting_media_pace import UploadPace, deadline_seconds, longest_deadline_seconds, stale_part_age
+from specivo.services.meeting_media_pace import (
+    RateWindow,
+    SendPace,
+    UploadPace,
+    deadline_seconds,
+    longest_deadline_seconds,
+    stale_part_age,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -152,7 +159,7 @@ def test_the_ring_stays_short_for_a_body_of_tiny_chunks() -> None:
     pace = UploadPace(0.0, 10_000.0)
     for i in range(1, 200_000):
         pace.arrived(i / 1000, RATE)  # a chunk every millisecond, plenty fast
-    assert len(pace._samples) <= 2 * 61 + 2
+    assert len(pace._window._samples) <= 2 * 61 + 2
 
 
 # ---------------------------------------------------------------------------
@@ -193,3 +200,42 @@ def test_stale_parts_outlive_the_longest_upload() -> None:
 def test_the_longest_deadline_covers_every_allowed_limit() -> None:
     for mb in (1, 500, MEETING_MEDIA_MAX_SIZE_MB_CEILING):
         assert deadline_seconds(mb * MIB + 64 * KIB) <= longest_deadline_seconds()
+
+
+# ---------------------------------------------------------------------------
+# The send pace of a recording response
+# ---------------------------------------------------------------------------
+
+
+def test_a_send_is_never_judged_in_its_first_window() -> None:
+    clock = FakeClock()
+    pace = SendPace(clock)
+    clock.now += 59.0
+    assert pace.ended() is None
+
+
+def test_a_stalled_send_is_too_slow_without_a_new_byte() -> None:
+    clock = FakeClock()
+    pace = SendPace(clock)
+    pace.sent(RATE * 30)  # a burst at the start, then nothing
+    clock.now += 30.0
+    assert pace.ended() is None
+    clock.now += 31.0
+    assert pace.ended() == "too_slow"
+
+
+def test_a_steady_send_keeps_going() -> None:
+    clock = FakeClock()
+    pace = SendPace(clock)
+    for _ in range(600):
+        clock.now += 1.0
+        pace.sent(RATE)
+        assert pace.ended() is None
+    assert pace.sent_bytes == 600 * RATE
+
+
+def test_the_window_rule_is_the_uploads_one() -> None:
+    """Sends and uploads share one rule: the same minimum over the same window."""
+    window = RateWindow(0.0)
+    assert window.min_rate == MEETING_MEDIA_MIN_BYTES_PER_SECOND
+    assert window.window == meeting_media_pace.MEETING_MEDIA_RATE_WINDOW_SECONDS

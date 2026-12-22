@@ -1,0 +1,211 @@
+"""A recording response held to its send pace: ended when too slow or too old, its hold let go every time.
+
+The response is driven as raw ASGI with a fake ``send``: each body chunk moves a
+fake clock forward by a set step (the reader's speed), and a reader that stops
+reading is a ``send`` that never returns. The watcher's interval is patched
+down, so a stalled send is judged at once; nothing here waits for real time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+from starlette.types import Message
+
+from specivo.api import file_responses
+from specivo.api.file_responses import HardenedFileResponse
+from specivo.core.constants import MEETING_MEDIA_SEND_MAX_SECONDS
+from specivo.core.exceptions import AppError
+from specivo.services.meeting_media_pace import SendPace
+
+pytestmark = pytest.mark.unit
+
+CHUNK = HardenedFileResponse.chunk_size
+KIB = 1024
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 500.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Reader:
+    """The client side: reads a chunk every *step* seconds; after *slow_after* chunks every *slow_step*
+    seconds instead, and after *stall_after* chunks not at all."""
+
+    def __init__(
+        self,
+        clock: FakeClock,
+        step: float,
+        *,
+        stall_after: int | None = None,
+        slow_after: int | None = None,
+        slow_step: float = 0.0,
+    ) -> None:
+        self.clock = clock
+        self.step = step
+        self.stall_after = stall_after
+        self.slow_after = slow_after
+        self.slow_step = slow_step
+        self.chunks = 0
+        self.body = bytearray()
+        self.finished = False
+
+    async def send(self, message: Message) -> None:
+        if message["type"] != "http.response.body":
+            return
+        if self.stall_after is not None and self.chunks >= self.stall_after:
+            self.clock.now += 120.0  # the reader is gone quiet: two windows pass
+            await asyncio.Event().wait()
+        self.chunks += 1
+        slow = self.slow_after is not None and self.chunks > self.slow_after
+        self.clock.now += self.slow_step if slow else self.step
+        self.body += message.get("body", b"")
+        self.finished = not message.get("more_body", False)
+
+
+class Hold:
+    """A stand-in for the stream slot: entered, left, and the pace it yields."""
+
+    def __init__(self, pace: SendPace) -> None:
+        self.pace = pace
+        self.entered = False
+        self.left = False
+
+    @asynccontextmanager
+    async def __call__(self) -> AsyncIterator[SendPace]:
+        self.entered = True
+        try:
+            yield self.pace
+        finally:
+            self.left = True
+
+
+@pytest.fixture(autouse=True)
+def quick_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(file_responses, "BOUND_CHECK_SECONDS", 0.01)
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+def _file(tmp_path: Path, chunks: int) -> Path:
+    target = tmp_path / "recording.mp3"
+    target.write_bytes(bytes(range(256)) * (chunks * CHUNK // 256))
+    return target
+
+
+async def _serve(path: Path, hold: Hold, reader: Reader, *, rng: str | None = None) -> None:
+    response = HardenedFileResponse(
+        path, missing=AppError(code="not_found", message="none", status_code=404), media_type="audio/mpeg", hold=hold
+    )
+    headers = [(b"range", rng.encode())] if rng else []
+    scope: dict[str, Any] = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "GET",
+        "path": "/recording/",
+        "headers": headers,
+    }
+
+    async def receive() -> Message:
+        await asyncio.Event().wait()
+        return {"type": "http.disconnect"}
+
+    await asyncio.wait_for(response(scope, receive, reader.send), timeout=10)
+
+
+async def test_a_steady_reader_gets_the_whole_file(tmp_path: Path, clock: FakeClock) -> None:
+    path = _file(tmp_path, 100)
+    hold = Hold(SendPace(clock))
+    reader = Reader(clock, step=2.0)  # 32 KiB/s for over three minutes
+    await _serve(path, hold, reader)
+    assert reader.finished
+    assert bytes(reader.body) == path.read_bytes()
+    assert hold.entered and hold.left
+
+
+async def test_a_reader_that_stops_reading_is_cut_off_and_its_hold_let_go(
+    tmp_path: Path, clock: FakeClock, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = _file(tmp_path, 20)
+    hold = Hold(SendPace(clock))
+    reader = Reader(clock, step=0.1, stall_after=3)
+    with caplog.at_level(logging.INFO, logger=file_responses.__name__):
+        await _serve(path, hold, reader)
+    assert not reader.finished
+    assert len(reader.body) == 3 * CHUNK
+    assert hold.left
+    lines = [r.getMessage() for r in caplog.records if r.name == file_responses.__name__]
+    assert len(lines) == 1
+    assert "too_slow" in lines[0]
+
+
+async def test_a_fast_start_then_a_trickle_is_cut_off(tmp_path: Path, clock: FakeClock) -> None:
+    path = _file(tmp_path, 40)
+    hold = Hold(SendPace(clock))
+    # Ten chunks at once, then one chunk every 30 s (about 2 KiB/s).
+    reader = Reader(clock, step=0.0, slow_after=10, slow_step=30.0)
+    await _serve(path, hold, reader)
+    assert not reader.finished
+    assert 10 * CHUNK < len(reader.body) < 40 * CHUNK
+    assert hold.left
+
+
+async def test_a_response_is_ended_at_its_maximum_lifetime(tmp_path: Path, clock: FakeClock) -> None:
+    path = _file(tmp_path, 40)
+    hold = Hold(SendPace(clock, max_seconds=100.0))
+    reader = Reader(clock, step=5.0)  # 12.8 KiB/s: fast enough, but 40 chunks take 200 s
+    await _serve(path, hold, reader)
+    assert not reader.finished
+    assert len(reader.body) == 20 * CHUNK
+    assert hold.left
+
+
+async def test_a_small_range_request_is_never_judged(tmp_path: Path, clock: FakeClock) -> None:
+    path = _file(tmp_path, 4)
+    hold = Hold(SendPace(clock))
+    reader = Reader(clock, step=600.0)  # however slow the reader, one chunk ends the answer
+    await _serve(path, hold, reader, rng="bytes=0-999")
+    assert reader.finished
+    assert bytes(reader.body) == path.read_bytes()[:1000]
+    assert hold.left
+
+
+async def test_a_failing_send_raises_as_it_is_and_lets_the_hold_go(tmp_path: Path, clock: FakeClock) -> None:
+    path = _file(tmp_path, 4)
+    hold = Hold(SendPace(clock))
+
+    class Broken(Reader):
+        async def send(self, message: Message) -> None:
+            if message["type"] == "http.response.body":
+                raise OSError("connection reset by peer")
+
+    with pytest.raises(OSError, match="connection reset"):
+        await _serve(path, hold, Broken(clock, step=0.0))
+    assert hold.left
+
+
+def test_the_default_lifetime_is_six_hours() -> None:
+    assert MEETING_MEDIA_SEND_MAX_SECONDS == 6 * 3600
+    clock = FakeClock()
+    pace = SendPace(clock)
+    assert pace.max_seconds == MEETING_MEDIA_SEND_MAX_SECONDS
+    for _ in range(int(MEETING_MEDIA_SEND_MAX_SECONDS) - 1):
+        clock.now += 1.0
+        pace.sent(64 * KIB)
+    assert pace.ended() is None
+    clock.now += 1.0
+    assert pace.ended() == "too_long"

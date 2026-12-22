@@ -69,7 +69,11 @@ before its audit row is written: one past the cap is 429
 ``media_streams_busy`` and writes no row (a client that retries would fill
 the log). The response holds the slot (:attr:`ServedFile.hold`) until its
 body ends, fails or the client goes away; a failed audit write gives it back
-at once. A ``HEAD`` takes none.
+at once. A ``HEAD`` takes none. While it holds the slot the response keeps a
+pace (``meeting_media_pace.SendPace``): at least
+``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` over every window after the first, and
+at most ``MEETING_MEDIA_SEND_MAX_SECONDS`` in all. A reader that reads a few
+bytes now and then is cut off there, and the slot is given back.
 
 A recording that is download only (``meeting_media_access.download_only``:
 its probe crashed ffprobe) is never played: the stream route answers 409
@@ -81,6 +85,7 @@ included, and writes no played row; the download route sends it as
 from __future__ import annotations
 
 import stat
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -98,12 +103,13 @@ from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import meeting_not_found
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_media_access import download_only_reason, media_file
+from specivo.services.meeting_media_pace import SendPace
 from specivo.services.meeting_media_types import served_as
 from specivo.services.meeting_service import principal_details
 from specivo.services.security_audit_service import AuditEvent, current_request_info
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable
     from contextlib import AbstractAsyncContextManager
 
     from fastapi import Request
@@ -168,8 +174,9 @@ class ServedFile:
     size: int
     #: Never inline: only the download route sends it, as :data:`OPAQUE_TYPE`.
     download_only: bool = False
-    #: The caller's stream slot, for the response to hold while it sends (None for a ``HEAD``).
-    hold: Callable[[], AbstractAsyncContextManager[None]] | None = None
+    #: The caller's stream slot, for the response to hold while it sends, and the pace it keeps meanwhile
+    #: (None for a ``HEAD``).
+    hold: Callable[[], AbstractAsyncContextManager[SendPace]] | None = None
 
 
 async def stream(
@@ -219,6 +226,10 @@ async def download(
 async def _with_slot(served: ServedFile, user: User, audit: Callable[[], Awaitable[None]]) -> ServedFile:
     """Take the caller's stream slot (429 when full, nothing audited), then write the audit row; the slot to hold.
 
+    The response holds it with the pace it must keep (:class:`SendPace`): a
+    reader too slow over a window, or still reading after the maximum
+    lifetime, is cut off and the slot given back.
+
     If the row cannot be written the slot is given back at once. Once
     returned, the response holds it; should the response never run (the
     request's commit fails), the slot lapses on its own
@@ -230,7 +241,13 @@ async def _with_slot(served: ServedFile, user: User, audit: Callable[[], Awaitab
     except BaseException:
         await lease.release()
         raise
-    return replace(served, hold=lease.held)
+
+    @asynccontextmanager
+    async def paced() -> AsyncIterator[SendPace]:
+        async with lease.held():
+            yield SendPace()
+
+    return replace(served, hold=paced)
 
 
 async def _meeting(session: AsyncSession, project_key: str, number: int, user: User, request: Request) -> Meeting:
