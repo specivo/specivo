@@ -8,7 +8,8 @@ the reader may see. Of those, only projects where the reader holds
 A version is listed on its ``effective_date`` and carries
 ``version_overdue`` when it is open, dated before today and still has open
 issues the reader may see. A sprint is an all-day span from its start to its
-end date (one of them alone is a one-day item).
+end date (one of them alone is a one-day item). Both carry their ref
+(``version:ACME/1.4.0``, ``sprint:ACME/Sprint 12``: :mod:`specivo.services.plan_refs`).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from specivo.services.calendar_markers import (
     versions_with_open_issues,
 )
 from specivo.services.calendar_model import MAX_ITEMS, SPRINT, VERSION, CalendarItem, CalendarQuery
+from specivo.services.plan_refs import sprint_ref, version_ref
 
 
 def version_url(project_key: str, version_id: int) -> str:
@@ -106,6 +108,7 @@ async def _versions(query: CalendarQuery, projects: dict[int, str]) -> list[Cale
             kind=VERSION,
             title=version.name,
             url=version_url(projects[version.project_id], version.id),
+            ref=version_ref(projects[version.project_id], version.name, version.id),
             project_key=projects[version.project_id],
             start=version.effective_date,  # type: ignore[arg-type]  # filtered: not None
             status=version.status,
@@ -139,6 +142,7 @@ async def _sprints(query: CalendarQuery, projects: dict[int, str]) -> list[Calen
                 kind=SPRINT,
                 title=sprint.name,
                 url=sprint_url(projects[sprint.project_id], sprint.id),
+                ref=sprint_ref(projects[sprint.project_id], sprint.name, sprint.id),
                 project_key=projects[sprint.project_id],
                 start=start,  # type: ignore[arg-type]  # filtered: one date is set
                 end=end,

@@ -75,7 +75,7 @@ async def _agenda(
     since: str | None,
     until: str | None,
     scope: str,
-    kinds: Sequence[str] | None,
+    kinds: Sequence[str] | str | None,
     format: str = "text",
 ) -> str:
     if format not in AGENDA_FORMATS:

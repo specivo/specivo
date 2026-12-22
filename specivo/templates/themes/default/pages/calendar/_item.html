@@ -82,7 +82,7 @@
   <span class="sp-cal-kind">{{ kind_icon(item.kind) }}<span class="sp-cal-kind-text">{{ kind_label(item.kind) }}</span></span>
   <div class="sp-cal-item-main">
     <a class="sp-cal-item-link" href="{{ item.url | prefixed }}" hx-boost="false">
-      {%- if item.ref %}<span class="sp-cal-ref">{{ item.ref }}</span> {% endif -%}
+      {%- if item.display_ref %}<span class="sp-cal-ref">{{ item.display_ref }}</span> {% endif -%}
       <span class="sp-cal-title">{{ item.title }}</span>
     </a>
     <p class="sp-cal-meta">

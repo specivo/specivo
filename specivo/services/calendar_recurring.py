@@ -5,7 +5,8 @@ occurrences that already have an issue the reader may see are left out (that
 issue is listed as an issue instead); one whose issue is hidden from them is
 listed as not generated yet, so the calendar shows no hint of it. Each is an
 all-day item on the occurrence's date in the pattern's time zone, titled like
-the issue it will become (macros expanded), and is listed when that date is one of the window's days and the occurrence
+the issue it will become (macros expanded), with the pattern's ref
+(``pattern:ACME/3``), and is listed when that date is one of the window's days and the occurrence
 is not past.
 
 Which patterns: ``project:KEY`` every enabled pattern of the project;
@@ -47,6 +48,7 @@ from specivo.services.calendar_model import MAX_ITEMS, RECURRING, CalendarItem, 
 from specivo.services.occurrence_issues import everywhere_clause
 from specivo.services.pattern_visibility import visible_in_projects_clause
 from specivo.services.permission_service import Permission, projects_granting
+from specivo.services.plan_refs import pattern_ref
 from specivo.services.recurrence import expand_macros, expand_occurrences
 from specivo.services.recurring_pattern_service import RecurringPatternService
 
@@ -189,6 +191,7 @@ class RecurringItems:
             kind=RECURRING,
             title=title or pattern.template_subject,
             url=pattern_url(project.key, pattern.id),
+            ref=pattern_ref(project.key, pattern.id),
             project_key=project.key,
             start=local_date,
             timezone=pattern.timezone,

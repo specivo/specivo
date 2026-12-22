@@ -11,10 +11,16 @@
   or person that does not exist and one you may not see answer the same 404.
 - ``kinds``: repeated or comma-separated: ``issue_due``, ``issue_start``,
   ``issue_span``, ``version``, ``sprint``, ``recurring``, ``meeting``
-  (default: all but ``issue_span``). 422 for another. Meetings are timed:
-  ``start`` and ``end`` are instants, ``timezone`` the zone they were planned
-  in; an occurrence of a meeting series that has no meeting yet has no
-  ``ref`` and carries ``series_id``.
+  (default: all but ``issue_span``). 422 for another, or for more than 20.
+  Meetings are timed: ``start`` and ``end`` are instants, ``timezone`` the
+  zone they were planned in; an occurrence of a meeting series that has no
+  meeting yet has no ``ref`` and carries ``series_id``.
+
+Each item has a ``ref`` (``ACME-12``, ``meeting:ACME/12``,
+``version:ACME/1.4.0``, ``sprint:ACME/Sprint 12``, ``pattern:ACME/3``) that
+``POST /api/v1/refs/resolve/`` and the MCP tools take. ``start``/``end`` are
+ISO texts; the same bounds are typed in ``start_date``/``end_date`` (all-day
+items) or ``start_at``/``end_at`` (timed items), the other pair null.
 
 At most 2,000 items (``truncated``) and 200 overdue issues before the window
 (``overdue_truncated``). Read-only.
@@ -30,7 +36,7 @@ from specivo.core.security import get_current_user
 from specivo.core.time_window import TimeWindow
 from specivo.models.user import User
 from specivo.schemas.calendar import AgendaOut
-from specivo.services.calendar_model import MAX_SCOPE_CHARS
+from specivo.services.calendar_model import MAX_KINDS, MAX_SCOPE_CHARS
 from specivo.services.calendar_service import CalendarService
 
 router = APIRouter(prefix="/agenda", tags=["calendar"])
@@ -44,7 +50,7 @@ async def agenda(
     scope: str = Query("me", max_length=MAX_SCOPE_CHARS, description="me, project:KEY or user:<login>"),
     kinds: list[str] | None = Query(
         None,
-        max_length=20,
+        max_length=MAX_KINDS,
         description=(
             "issue_due, issue_start, issue_span, version, sprint, recurring, meeting (default: all but issue_span)"
         ),

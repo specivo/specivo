@@ -43,6 +43,10 @@ graph, and is never more visible than that item.
   request linked to an issue the reader may see. ``url`` is the pull request
   on its forge, else the issue's page.
 
+Versions, sprints and recurring patterns (``version:ACME/1.4.0``,
+``sprint:ACME/Sprint 12``, ``pattern:ACME/3``) are read by
+:mod:`specivo.services.ref_resolution_plans`, under the agenda's rule.
+
 A ref the reader may not open answers exactly like one that does not exist:
 ``visible`` false and nothing else, no "hidden" state, nothing counted. Both
 go through the same statements: each item type is read in one statement for
@@ -112,6 +116,7 @@ from specivo.services.entity_link_types import (
     parse_item_ref,
     wiki_url,
 )
+from specivo.services.plan_refs import PATTERN_REF, SPRINT_REF, VERSION_REF
 from specivo.services.project_keys import KeyedProject, resolve_project_keys
 from specivo.services.wiki_read_rule import (
     WikiFile,
@@ -713,6 +718,15 @@ async def _passages(session: AsyncSession, refs: list[ItemRef], items: dict[Item
     return out
 
 
+async def _plans(
+    session: AsyncSession, reader: User, refs: list[ItemRef], keys: dict[str, KeyedProject]
+) -> dict[ItemRef, _Found]:
+    """Versions, sprints or patterns (one type per call): ``ref_resolution_plans``."""
+    from specivo.services.ref_resolution_plans import PLAN_RESOLVERS
+
+    return await PLAN_RESOLVERS[refs[0].type](session, reader, refs, keys)
+
+
 #: The item types this check covers, and the statement that reads each for a batch.
 _RESOLVERS: dict[str, _Resolver] = {
     ISSUE: _issues,
@@ -722,4 +736,7 @@ _RESOLVERS: dict[str, _Resolver] = {
     ATTACHMENT: _attachments,
     COMMIT: _commits,
     PULL_REQUEST: _pull_requests,
+    VERSION_REF: _plans,
+    SPRINT_REF: _plans,
+    PATTERN_REF: _plans,
 }

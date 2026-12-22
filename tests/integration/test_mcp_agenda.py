@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 
 import pytest
+from mcp import Client
 from mcp.server.mcpserver.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.mcp import app as mcp_app
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.register.agenda import specivo_agenda
+from specivo.mcp.server import mcp
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
@@ -117,3 +119,31 @@ async def test_a_call_is_audited(db_session: AsyncSession, cw: CalendarWorld) ->
     # The project as stored, not as the caller wrote its key.
     assert agenda and agenda[0].project_id == project_id
     assert agenda[0].details["project_key"] == key
+
+
+async def test_kinds_as_one_comma_separated_text(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    await as_user(db_session, cw.alex)
+    key, pattern_id = cw.home.key, cw.pattern.id
+    for kinds in ("version,sprint", ["version,sprint"], [" Version ", "sprint"]):
+        body = json.loads(await specivo_agenda(since="2026-12-01", until="2026-12-31", kinds=kinds, format="json"))
+        assert {i["kind"] for i in body["items"]} == {"version", "sprint"}, kinds
+    body = json.loads(await specivo_agenda(since="2026-12-01", until="2026-12-31", kinds="recurring", format="json"))
+    assert {i["ref"] for i in body["items"]} == {f"pattern:{key}/{pattern_id}"}
+    assert all(i["start_date"] == i["start"] and i["start_at"] is None for i in body["items"])
+    with pytest.raises(ToolError, match="At most 20 kinds"):
+        await specivo_agenda(kinds=",".join(["version"] * 21))
+
+
+async def test_the_client_takes_a_text_or_a_list_of_kinds(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    await as_user(db_session, cw.alex)
+    window = {"since": "2026-12-01", "until": "2026-12-31", "format": "json"}
+    async with Client(mcp) as client:
+        text = await client.call_tool("specivo_agenda", {**window, "kinds": "version,sprint"})
+        assert text.is_error is False, text.content
+        listed = await client.call_tool("specivo_agenda", {**window, "kinds": ["version", "sprint"]})
+        assert listed.is_error is False, listed.content
+        assert text.content == listed.content
+        too_many = await client.call_tool("specivo_agenda", {**window, "kinds": ["version"] * 21})
+        assert too_many.is_error is True
+        twenty = await client.call_tool("specivo_agenda", {**window, "kinds": ["version"] * 20})
+        assert twenty.is_error is False, twenty.content

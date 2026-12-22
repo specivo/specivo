@@ -20,6 +20,7 @@ from specivo.services.entity_link_types import (
     ATTACHMENT,
     COMMIT,
     ISSUE,
+    ITEM_TYPES,
     MEETING,
     PULL_REQUEST,
     WIKI_PAGE,
@@ -28,6 +29,15 @@ from specivo.services.entity_link_types import (
     meeting_ref,
     parse_item_ref,
     wiki_ref,
+)
+from specivo.services.plan_refs import (
+    PATTERN_REF,
+    REF_ONLY_TYPES,
+    SPRINT_REF,
+    VERSION_REF,
+    pattern_ref,
+    sprint_ref,
+    version_ref,
 )
 
 pytestmark = pytest.mark.unit
@@ -44,6 +54,10 @@ CANONICAL = [
     "pr:3",
     "OTHER-1",
     "wiki:OTHER/home",
+    "version:ACME/1.4.0",
+    "version:ACME/41",
+    "sprint:ACME/Sprint 12",
+    "pattern:ACME/3",
 ]
 
 
@@ -68,6 +82,9 @@ def test_canonical_refs_round_trip(text: str) -> None:
         ("meeting: ACME/12", "meeting:ACME/12"),
         ("COMMIT:ABCDEF12", "commit:abcdef12"),
         ("PR: 3", "pr:3"),
+        ("Version: acme/1.4.0 ", "version:ACME/1.4.0"),
+        ("SPRINT:acme/ Sprint 12", "sprint:ACME/Sprint 12"),
+        ("pattern:acme/3", "pattern:ACME/3"),
     ],
 )
 def test_any_case_and_spacing_reads_to_the_canonical_form(text: str, canonical: str) -> None:
@@ -119,6 +136,15 @@ def test_builders_write_the_same_text() -> None:
         ("attachment:0", MALFORMED),
         ("commit:xyz", MALFORMED),
         ("ACME-١٢", MALFORMED),
+        ("version:ACME", MALFORMED),
+        ("version:ACME/", MALFORMED),
+        ("version:/1.4.0", MALFORMED),
+        ("sprint:ACME/  ", MALFORMED),
+        ("pattern:ACME/x", MALFORMED),
+        ("pattern:ACME/0", MALFORMED),
+        ("pattern:3", MALFORMED),
+        ("version:ACME/1.4.0#2", ANCHOR_NOT_ALLOWED),
+        ("pattern:ACME/3#p1", ANCHOR_NOT_ALLOWED),
         ("chat:ACME/7#p1532", UNKNOWN_TYPE),
         ("tag:ACME/backend", UNKNOWN_TYPE),
         ("meeting:ACME/12#41", ANCHOR_NOT_ALLOWED),
@@ -150,3 +176,38 @@ def test_the_time_ending_is_reserved_wherever_it_appears() -> None:
         with pytest.raises(RefError) as caught:
             parse_item_ref(text)
         assert caught.value.code == UNSUPPORTED_TIME
+
+
+def test_plan_refs_parse_into_their_parts() -> None:
+    assert parse_item_ref("version:acme/1.4.0") == ItemRef(VERSION_REF, "ACME", "1.4.0")
+    # A sprint name keeps its case and inner spaces; a number stays text (a name first, then an id).
+    assert parse_item_ref("sprint:ACME/Sprint 12") == ItemRef(SPRINT_REF, "ACME", "Sprint 12")
+    assert parse_item_ref("sprint:ACME/57") == ItemRef(SPRINT_REF, "ACME", "57")
+    assert parse_item_ref("pattern:ACME/3") == ItemRef(PATTERN_REF, "ACME", 3)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("1.4.0", "version:ACME/1.4.0"),
+        ("Release / spring", "version:ACME/Release / spring"),
+        ("v2 #beta", "version:ACME/41"),
+        ("rc@home", "version:ACME/41"),
+        (" padded ", "version:ACME/41"),
+    ],
+)
+def test_a_version_ref_falls_back_to_the_id_when_the_name_cannot_be_written(name: str, expected: str) -> None:
+    text = version_ref("acme", name, 41)
+    assert text == expected
+    assert parse_item_ref(text).text == text
+
+
+def test_sprint_and_pattern_builders() -> None:
+    assert sprint_ref("ACME", "Sprint 12", 7) == "sprint:ACME/Sprint 12"
+    assert sprint_ref("ACME", "Sprint #3", 7) == "sprint:ACME/7"
+    assert pattern_ref("acme", 3) == "pattern:ACME/3"
+
+
+def test_plan_refs_are_no_link_graph_nodes() -> None:
+    # Versions and sprints are hubs there; a graph read must never dispatch to a plan handler.
+    assert not set(REF_ONLY_TYPES) & set(ITEM_TYPES)
