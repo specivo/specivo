@@ -213,7 +213,8 @@ async def test_an_undo_gives_the_passage_and_its_history_back_to_every_reader(
     assert (redact.details or {}).get("undone") is True
     unredact = history[-1]
     assert unredact.action == "unredact" and unredact.id == out.revision_id and unredact.new_text is None
-    assert unredact.details == {
+    assert isinstance((unredact.details or {}).get("redact_seq"), int)
+    assert {k: v for k, v in (unredact.details or {}).items() if k != "redact_seq"} == {
         "numbers": [2],
         "redaction_id": str(redaction.id),
         "restored_revisions": 1,
@@ -564,3 +565,25 @@ async def test_a_purged_earlier_redaction_is_not_handed_a_later_row(
         )
     )
     assert set(owners) == {purged.id}
+
+
+async def test_words_kept_through_nested_undos_stay_hidden_while_a_redaction_covers_them(
+    db_session: AsyncSession, world: tuple[Project, User, User, User, Meeting]
+) -> None:
+    _project, admin, reviewer, _manager, meeting = world
+    # Three nested redactions: each later one hides a span around the earlier placeholder.
+    first = await _redact(db_session, meeting, admin, SECRET)
+    second = await _redact(db_session, meeting, admin, "is [redacted] and")
+    third = await _redact(db_session, meeting, admin, "code [redacted] we")
+    assert await _text(db_session, meeting, 2) == f"The vault [redacted] meet in {ROOM}."
+
+    assert (await _undo(db_session, meeting, admin, first)).unplaced == "hidden"
+    await _undo(db_session, meeting, admin, second)
+
+    # The third redaction still covers the first one's words: no ordinary reader gets them.
+    assert SECRET not in await _dumped(db_session, meeting, reviewer)
+    assert SECRET in await _dumped(db_session, meeting, admin)
+
+    await _purge(db_session, meeting, admin, third)
+    assert await _holding(db_session, meeting, SECRET) == []
+    assert SECRET not in await _dumped(db_session, meeting, admin)
