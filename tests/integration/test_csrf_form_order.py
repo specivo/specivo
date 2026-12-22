@@ -8,11 +8,13 @@ hidden field is the only token it sends.
 
 from __future__ import annotations
 
+import io
 import re
 
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
+from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
@@ -22,11 +24,15 @@ from tests.factories.user import AdminUserFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-# A 1x1 transparent PNG.
-_PNG = bytes.fromhex(
-    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-    "1f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082"
-)
+
+def _png() -> bytes:
+    """A small valid PNG image."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), (40, 120, 200)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+_PNG = _png()
 
 
 @pytest_asyncio.fixture
