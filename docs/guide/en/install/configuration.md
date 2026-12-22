@@ -1314,8 +1314,15 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   gets one allowance. The whole instance may hold 200 playback or download connections at once.
   The bundled nginx gives up on a client that does not read for 60 seconds (its default, set
   explicitly on these routes; the timeout restarts on each write, so a slow read that keeps going is
-  not cut off). Uploads have no
-  connection cap in nginx; the per-user upload cap below applies.
+  not cut off).
+- **Upload connections** (`.../media/`) are limited in the bundled nginx too: 4 open at once per
+  client address (counted like playback, IPv6 per /64), which leaves room for a few people behind
+  one address, and 20 on the whole instance; one more gets `429`. The per-user upload cap below
+  applies as well. When Specivo refuses an upload, its answer carries `Connection: close`, so the
+  rest of the body is not read: nginx stops passing it on, closes the connection after the answer
+  and throws away what the client still sends for at most 30 seconds (its `lingering_time`).
+  Specivo itself closes the connection once that answer is sent, so a proxy of your own does not
+  have to pass the rest of the body on either.
 - **Playback and download per user:** `MEETING_MEDIA_MAX_STREAMS_PER_USER` (default 10, `0` turns
   it off) bounds the playback and download responses one user has open at the same time, whatever
   their addresses, so one account cannot take the instance's 200 connections alone. A request
@@ -1355,7 +1362,9 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   given at least 10 minutes: about 33 minutes at the default 500 MB. A slower one gets `408`
   `request_timeout`, its partial file is removed and its upload slot freed. Partial files a
   crashed worker leaves behind are removed by an hourly job once untouched for about 2 hours
-  45 minutes.
+  45 minutes. The job compares a file's modification time with its own clock: when the API and
+  the media worker run on different hosts and share the attachments volume, keep their clocks in
+  sync (NTP).
 - **Playback and download** have routes of their own:
   `/api/v1/projects/<key>/meetings/<n>/media/stream/` plays the recording with HTTP range
   requests, so people can jump to any point, and `.../media/download/` downloads it. Both are for

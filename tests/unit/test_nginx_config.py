@@ -247,3 +247,36 @@ def test_the_key_map_agrees_with_the_ipv6_slash_64_for_random_addresses():
         addr = ipaddress.IPv6Address(":".join(f"{g:x}" for g in groups))
         want = ":".join(f"{int(g, 16):x}" for g in addr.exploded.split(":")[:4])
         assert _client_key(str(addr)) == want, str(addr)
+
+
+_UPLOAD = "^${STEALTH_PREFIX}/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/?$"
+
+
+def test_recording_uploads_have_their_own_connection_zones():
+    """Per client (IPv6 by /64) and instance-wide, apart from the playback zones so neither starves the other."""
+    text = _CONF.read_text()
+    assert "limit_conn_zone $specivo_client_key zone=specivo_media_upload:10m;" in text
+    assert "limit_conn_zone $server_name zone=specivo_media_upload_all:1m;" in text
+
+
+def test_the_upload_location_caps_open_connections_per_client_and_instance():
+    """4 per client key (the app allows two per person; a few people may share one NAT address), 20 in all."""
+    from specivo.core.config import Settings
+
+    directives = _directives(_regex_location(_UPLOAD))
+    assert {
+        "limit_conn specivo_media_upload 4;",
+        "limit_conn specivo_media_upload_all 20;",
+        "limit_conn_status 429;",
+    } <= directives
+    per_person = Settings.model_fields["meeting_media_max_concurrent_uploads"].default
+    assert per_person < 4
+    # The playback zones stay on the playback location only.
+    assert not any(d.startswith(("limit_conn specivo_media ", "limit_conn specivo_media_all ")) for d in directives)
+
+
+def test_the_upload_location_streams_the_body_and_lets_nginx_ask_the_app_to_close():
+    """Unbuffered, so a refusal stops the body at nginx; no Connection header is set, so nginx sends ``close``."""
+    directives = _directives(_regex_location(_UPLOAD))
+    assert "proxy_request_buffering off;" in directives
+    assert not any(d.startswith("proxy_set_header Connection") for d in directives)

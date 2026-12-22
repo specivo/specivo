@@ -18,12 +18,14 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from specivo.api.v1.meeting_media import upload_path as media_upload_path
 from specivo.api.v1.router import api_router
 from specivo.core.ai_usage_partitions import ready as ai_usage_partitions_ready
 from specivo.core.api_audit import ApiRequestAuditMiddleware, flush_open_windows
 from specivo.core.app_url import base_path
 from specivo.core.audit_batch import AuditBatchMiddleware
 from specivo.core.audit_batch import drain as drain_audit_batches
+from specivo.core.close_on_refusal import CloseOnRefusalMiddleware
 from specivo.core.config import get_settings
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.core.database import DB_SESSION, get_engine
@@ -296,6 +298,13 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # (specivo.core.statement_timeout). Outside everything below so that sessions
     # opened after the response (audit rows) and streamed bodies keep it.
     application.add_middleware(StatementTimeoutMiddleware)
+
+    # Connection: close on every refusal of a meeting recording upload, so the rest of a
+    # body that will not be taken is not read. Outside everything but the request ID, so
+    # refusals made by the middleware inside it (CSRF, TrustedHost) close too.
+    application.add_middleware(
+        CloseOnRefusalMiddleware, method="POST", path=media_upload_path(f"{sp}{api_router.prefix}")
+    )
 
     # Request ID and security headers — added LAST so it is the outermost
     # middleware: add_middleware inserts at the front of the stack, so the
