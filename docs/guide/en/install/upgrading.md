@@ -182,6 +182,12 @@ After that there is no way back except your backup.
 
 ## Upgrading to 0.21.0
 
+### The bundled nginx reads the proxy settings
+
+The bundled nginx now reads `TRUSTED_PROXIES` and `TRUSTED_PROXY_HOPS` from `.env` too, to take the
+client's address from `X-Forwarded-For` (see [Client addresses behind a proxy](configuration.md#client-addresses-behind-a-proxy)).
+If your outer proxy is in front of nginx, list it in `TRUSTED_PROXIES` as well.
+
 ### ffprobe runs in a sandbox
 
 `celery-media` now runs each ffprobe under `prlimit`, Landlock and seccomp, and hands it only the

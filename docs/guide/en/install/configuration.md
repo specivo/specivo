@@ -1094,6 +1094,15 @@ these two settings.
 
 ### The bundled stack
 
+The bundled nginx reads the same two settings at start (its entrypoint script writes them into its
+configuration, and an invalid value stops nginx with a message). It then takes the client's address
+from `X-Forwarded-For` for its own access log and for the connection limits on recordings and MCP
+(see [Meeting recordings](#meeting-recordings)). Its handling of `TRUSTED_PROXY_HOPS` is not a
+count: nginx skips the addresses in `TRUSTED_PROXIES` from the right and takes the first one it
+does not trust. This matches the app when every proxy between the client and Specivo is listed in
+`TRUSTED_PROXIES`. So list an outer proxy there too (see [Another proxy in front of nginx](#another-proxy-in-front-of-nginx)).
+Only the connection limits and the nginx log depend on that; the app's own rules are above.
+
 `docker-compose.yml` puts nginx and the api on their own network, `proxy`
 (`10.213.47.0/29`), with nginx at the fixed address `10.213.47.2`, and sets
 `TRUSTED_PROXIES=["10.213.47.2/32"]`. Docker hands out automatic addresses, such as the api's,
@@ -1135,6 +1144,14 @@ TRUSTED_PROXY_HOPS=2
 - **Cloudflare**: appends the visitor's address. Nginx must then only accept connections from
   Cloudflare (firewall the published port to Cloudflare's address ranges), because a request that
   goes around Cloudflare can put anything in the extra entry.
+
+**Docker's userland proxy.** When Docker relays a published port through its userland proxy, the
+connection reaches nginx from the gateway of the `proxy` network (`10.213.47.4` with the default
+subnet), not from the client. Then every client has one address for nginx and for the app: the
+per-address limits and the audit log cannot tell clients apart. Check with the audit log as below.
+On Linux, turn the userland proxy off in `/etc/docker/daemon.json` (`{"userland-proxy": false}`,
+then restart Docker), so the connection keeps the client's address. If your Docker host cannot do
+that, keep an outer proxy in front and set the settings above.
 
 With `TRUSTED_PROXY_HOPS=1` and an outer proxy, every client appears as the outer proxy's
 address. When the outer proxy runs on the same host, that is the gateway of the `proxy` network,
@@ -1283,6 +1300,13 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   whole server). Caddy and Traefik have no body limit by default. Many CDNs cap uploads at
   100 MB; set a lower `MEETING_MEDIA_MAX_SIZE_MB` behind one. An upload over the proxy's limit is
   refused by the proxy with its own `413` page.
+- **Playback and download connections** (`.../media/stream/` and `.../media/download/`) are limited
+  per client address: 20 open at once, then `429`. The address is the client's, as the proxy
+  settings above decide it; IPv6 clients count per /64 network, so one host with many addresses
+  gets one allowance. The whole instance may hold 200 playback or download connections at once.
+  The bundled nginx sends no data to a client that does not read for 60 seconds (the timeout
+  restarts on each write, so a slow read that keeps going is not cut off). Uploads have no
+  connection cap in nginx; the per-user upload cap below applies.
 - **Limits beyond one file**, each turned off with `0`, and each refused before the recording
   is stored, leaving nothing on disk:
   - `MEETING_MEDIA_PROJECT_QUOTA_GB` (default 20) bounds the recordings of all meetings of a
