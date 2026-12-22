@@ -6,7 +6,10 @@
   once, as due);
 - ``issue_span``: an issue with both dates whose range touches the window,
   as one item from start to due (for calendar grids and feeds; the agenda
-  leaves it out by default).
+  leaves it out by default). With ``span_replaces_due`` (the ICS feeds' span
+  mode) such an issue has no ``issue_due`` item besides: due items are then
+  read only for issues without a start date, or with one after the due date
+  (only imported rows: such an issue gets its due item and no span).
 
 Open issues are listed, and closed ones whose dates fall in the window, the
 latter without markers. Scope ``me`` and ``user:<login>`` read the person's
@@ -53,11 +56,19 @@ def _scope_clause(scope: ResolvedScope) -> ColumnElement[bool]:
     return Issue.assigned_to_id == scope.subject_id
 
 
-def _window_clause(window: CalendarWindow, kinds: frozenset[str]) -> ColumnElement[bool]:
+def _span_replaces_due(query: CalendarQuery, kinds: frozenset[str]) -> bool:
+    return query.span_replaces_due and ISSUE_SPAN in kinds
+
+
+def _window_clause(window: CalendarWindow, kinds: frozenset[str], span_replaces_due: bool) -> ColumnElement[bool]:
     first, last = window.first_day, window.last_day
     parts: list[ColumnElement[bool]] = []
     if ISSUE_DUE in kinds:
-        parts.append(Issue.due_date.between(first, last))
+        due: ColumnElement[bool] = Issue.due_date.between(first, last)
+        if span_replaces_due:
+            # An issue with a start on or before its due date is read through its span instead.
+            due = and_(due, or_(Issue.start_date.is_(None), Issue.start_date > Issue.due_date))
+        parts.append(due)
     if ISSUE_START in kinds:
         starts: ColumnElement[bool] = Issue.start_date.between(first, last)
         if ISSUE_DUE in kinds:
@@ -111,9 +122,10 @@ class IssueItems:
         kinds = query.kinds & self.kinds
         if not kinds or query.window.empty:
             return []
+        replaces = _span_replaces_due(query, kinds)
         stmt = (
             (await _base(query))
-            .where(_window_clause(query.window, kinds))
+            .where(_window_clause(query.window, kinds, replaces))
             .order_by(_first_listed(query.window, kinds), Issue.id)
             .limit(MAX_ITEMS + 1)
         )
@@ -124,7 +136,7 @@ class IssueItems:
         out: list[CalendarItem] = []
         for issue, status_name, closed in rows:
             row = _Row(issue, status_name, bool(closed), markers.get(issue.id, ()))
-            out.extend(_issue_items(row, query.window, kinds))
+            out.extend(_issue_items(row, query.window, kinds, span_replaces_due=replaces))
         return out
 
 
@@ -184,9 +196,22 @@ _ITEM_OF: dict[str, Callable[[_Row, CalendarWindow, frozenset[str]], CalendarIte
 }
 
 
-def _issue_items(row: _Row, window: CalendarWindow, kinds: frozenset[str]) -> list[CalendarItem]:
-    made = (_ITEM_OF[kind](row, window, kinds) for kind in (ISSUE_DUE, ISSUE_START, ISSUE_SPAN) if kind in kinds)
-    return [item for item in made if item is not None]
+def _issue_items(
+    row: _Row, window: CalendarWindow, kinds: frozenset[str], *, span_replaces_due: bool = False
+) -> list[CalendarItem]:
+    made = [_ITEM_OF[kind](row, window, kinds) for kind in (ISSUE_DUE, ISSUE_START, ISSUE_SPAN) if kind in kinds]
+    items = [item for item in made if item is not None]
+    if not span_replaces_due:
+        return items
+    # A start after the due date makes no valid span (its end would precede its start): the due item stays.
+    items = [item for item in items if item.kind != ISSUE_SPAN or not _inverted(row.issue)]
+    if any(item.kind == ISSUE_SPAN for item in items):
+        return [item for item in items if item.kind != ISSUE_DUE]
+    return items
+
+
+def _inverted(issue: Issue) -> bool:
+    return issue.start_date is not None and issue.due_date is not None and issue.start_date > issue.due_date
 
 
 async def overdue_items(query: CalendarQuery) -> tuple[list[CalendarItem], bool]:

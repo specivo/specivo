@@ -217,6 +217,9 @@ class CalendarFeedService:
     ) -> tuple[CalendarFeed, str | None]:
         """Rename *owner*'s feed or change what it includes; 404 when it is not theirs or revoked."""
         feed, key = await self.get(session, owner, feed_id)
+        # The cache key carries the name and options, so a body built from the old ones (even by a request
+        # that runs before this change commits) is never read afterwards; drop the old key's body now.
+        await forget_cached(feed)
         if data.name is not None:
             feed.name = data.name.strip()
         if data.kinds is not None or data.issue_span is not None:
@@ -226,7 +229,6 @@ class CalendarFeedService:
                 issue_span=data.issue_span or current.issue_span,
             ).stored()
         await session.flush()
-        await forget_cached(feed)
         return feed, key
 
     async def rotate(
