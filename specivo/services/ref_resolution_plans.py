@@ -16,9 +16,9 @@ The refs (:mod:`specivo.services.plan_refs`) and who may open each:
 
 As for every type, the answer for a hidden one is the answer for a missing
 one, and each type costs the same statements for any batch: the project rule
-is decided for every project the batch names (a key that names none asks
-under no project id), and the rows are read in one statement whatever is
-granted.
+is decided over the reader's own and the public projects (never over the
+asked ids), a key that names no project asks under no project id, and the rows
+are read in one statement whatever is granted.
 """
 
 from __future__ import annotations
@@ -47,10 +47,19 @@ def _asked(refs: list[ItemRef], keys: dict[str, KeyedProject]) -> dict[ItemRef, 
 
 
 async def _granted(session: AsyncSession, reader: User, keys: dict[str, KeyedProject]) -> set[int]:
-    """The projects of the batch where *reader* holds ``view_issues`` with issue tracking on."""
-    from specivo.services.calendar_access import readable_project_ids
+    """The projects of the batch where *reader* holds ``view_issues`` with issue tracking on.
 
-    return await readable_project_ids(session, reader, {project.id for project in keys.values()})
+    As for decisions (``decision_access.readable_among``): a non-administrator
+    is checked over their own and the public projects, never over the asked
+    ids, so a hidden project costs what a key that names none does.
+    """
+    from specivo.services.api_key_scope import acts_as_admin
+    from specivo.services.calendar_access import readable_project_ids
+    from specivo.services.decision_access import candidate_projects
+
+    wanted = {project.id for project in keys.values()}
+    candidates = wanted if acts_as_admin(reader) else {p.id for p in await candidate_projects(session, reader)}
+    return await readable_project_ids(session, reader, candidates) & wanted
 
 
 async def _named(
