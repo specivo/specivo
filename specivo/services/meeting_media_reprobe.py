@@ -13,19 +13,26 @@ Two scopes (:class:`ReprobeScope`):
 - **All** (:data:`SCOPE_ALL`): every recording a fix can change,
   ``failed: gave_up`` and every ``unavailable`` reason. Never another
   ``failed`` code: ``unreadable`` is the file's own verdict, and
-  ``ffprobe_crashed`` is a suspected attack on the decoder.
+  ``ffprobe_crashed`` is a suspected attack on the decoder. Nor a recording
+  that crashed ffprobe once and still carries the download-only mark (it
+  was probed again one by one and then gave up or found no ffprobe): only
+  someone choosing that meeting sends it to ffprobe again.
 - **One meeting** (:data:`SCOPE_MEETING`): its recording in any final
   ``failed`` or ``unavailable`` state, ``unreadable`` and ``ffprobe_crashed``
   included. A crashed recording keeps the download-only mark
   (``MEDIA_PROBE_KEPT_DOWNLOAD_ONLY``) until a probe succeeds, so it is
   never played inline meanwhile (``meeting_media_access.download_only``).
+  An upload whose stored verdict discarded it elsewhere (``unreadable``,
+  ``no_media_streams``, ``no_audio_stream`` on a row that still holds its
+  file) is deleted if the new probe says the same, as on upload.
 
 A recording already ``pending`` (queued or running) is left alone, so asking
 twice queues nothing twice. A recording whose upload was discarded has no
 file and is never in scope. At most :data:`~specivo.services.meeting_media_probe.SWEEP_BATCH`
 probes are queued at once, so a large instance does not flood the media
-queue: the rest stay ``pending`` without ``queued_at``, which the hourly
-sweep treats as lost and queues, a batch per run.
+queue. Those get ``queued_at`` now, so the sweep does not queue them a
+second time while they wait for a worker; the rest stay ``pending`` without
+it, which the hourly sweep treats as lost and queues, a batch per run.
 
 Each request writes one ``meeting_media_reprobe_requested`` audit row with
 the scope, how many were reset (``count``) and queued now (``queued``), and
@@ -36,15 +43,16 @@ with ``cli`` for the command line. The caller commits.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import Integer, and_, case, func, literal, null, or_, select, true, update
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.constants import MEDIA_PROBE_KEPT_DOWNLOAD_ONLY
+from specivo.core.utils import utcnow
 from specivo.models.meeting import Meeting
 from specivo.services.meeting_media_access import DOWNLOAD_ONLY_ERRORS
-from specivo.services.meeting_media_probe import PENDING, SWEEP_BATCH, queue_on_commit
+from specivo.services.meeting_media_probe import PENDING, SWEEP_BATCH, kept_download_only, queue_on_commit
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -52,8 +60,8 @@ if TYPE_CHECKING:
 
     from specivo.models.user import User
 
-SCOPE_ALL = "all"
-SCOPE_MEETING = "meeting"
+SCOPE_ALL: Literal["all"] = "all"
+SCOPE_MEETING: Literal["meeting"] = "meeting"
 #: The final states: a probe that ended without data and is not retried any more.
 FINAL_STATES: tuple[str, ...] = ("failed", "unavailable")
 #: The one ``failed`` code the bulk scope takes: the sweep gave up on a failure that may pass.
@@ -67,7 +75,7 @@ class ReprobeScope:
     meeting: Meeting | None = None
 
     @property
-    def name(self) -> str:
+    def name(self) -> Literal["all", "meeting"]:
         return SCOPE_ALL if self.meeting is None else SCOPE_MEETING
 
 
@@ -92,6 +100,7 @@ def bulk_scope() -> ColumnElement[bool]:
     return and_(
         _final(),
         or_(Meeting.media_probe_status == "unavailable", _error_code().in_(BULK_FAILED_CODES)),
+        kept_download_only().is_(False),
     )
 
 
@@ -107,10 +116,7 @@ async def count_bulk(session: AsyncSession) -> int:
 
 def _reset_state() -> ColumnElement[Any]:
     """``{"attempts": 0}``, plus the download-only mark for a crashed recording (or one that already had it)."""
-    kept = or_(
-        _error_code().in_(tuple(DOWNLOAD_ONLY_ERRORS)),
-        Meeting.media_probe[MEDIA_PROBE_KEPT_DOWNLOAD_ONLY].as_boolean().is_(True),
-    )
+    kept = or_(_error_code().in_(tuple(DOWNLOAD_ONLY_ERRORS)), kept_download_only())
     return func.jsonb_strip_nulls(
         func.jsonb_build_object(
             "attempts",
@@ -136,6 +142,19 @@ async def _reset(session: AsyncSession, where: ColumnElement[bool]) -> list[tupl
         .execution_options(synchronize_session=False)
     )
     return sorted((meeting_id, attachment_id) for meeting_id, attachment_id in rows.all() if attachment_id)
+
+
+async def _mark_queued(session: AsyncSession, batch: list[tuple[int, int]]) -> None:
+    """Give the probes queued now their ``queued_at``, so the sweep does not queue them again meanwhile."""
+    if not batch:
+        return
+    stamp = func.jsonb_build_object("queued_at", utcnow().isoformat())
+    await session.execute(
+        update(Meeting)
+        .where(Meeting.id.in_([meeting_id for meeting_id, _attachment in batch]), Meeting.media_probe_status == PENDING)
+        .values(media_probe=Meeting.media_probe.op("||")(stamp))
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def _audit(
@@ -173,6 +192,7 @@ async def request_reprobe(
     where = bulk_scope() if scope.meeting is None else and_(Meeting.id == scope.meeting.id, _final())
     reset = await _reset(session, where)
     batch = reset[:SWEEP_BATCH]
+    await _mark_queued(session, batch)
     queue_on_commit(session, batch)
     result = ReprobeResult(count=len(reset), queued=len(batch))
     await _audit(session, scope, result, actor, request)

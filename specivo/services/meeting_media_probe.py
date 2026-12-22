@@ -170,6 +170,11 @@ def _state(*pairs: Any) -> ColumnElement[Any]:
     return func.jsonb_strip_nulls(func.jsonb_build_object(*pairs, MEDIA_PROBE_KEPT_DOWNLOAD_ONLY, kept))
 
 
+def kept_download_only() -> ColumnElement[bool]:
+    """Whether the probe state carries the download-only mark (``MEDIA_PROBE_KEPT_DOWNLOAD_ONLY: true``), as SQL."""
+    return func.coalesce(Meeting.media_probe.contains({MEDIA_PROBE_KEPT_DOWNLOAD_ONLY: True}), False)
+
+
 def _holds(meeting_id: int, attachment_id: int) -> ColumnElement[bool]:
     return and_(Meeting.id == meeting_id, Meeting.media_attachment_id == attachment_id)
 
@@ -197,7 +202,7 @@ async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, now:
             .values(
                 media_probe_status="failed",
                 media_playable="unknown",
-                media_probe={"error": "outside_media_dir", "attempts": 0, "at": now.isoformat()},
+                media_probe=_state("error", "outside_media_dir", "attempts", 0, "at", now.isoformat()),
             )
             .execution_options(synchronize_session=False)
         )
@@ -274,7 +279,7 @@ async def apply_result(
     """
     row = (
         await session.execute(
-            select(_attempts(), Meeting.media_probe[MEDIA_PROBE_KEPT_DOWNLOAD_ONLY].as_boolean()).where(
+            select(_attempts(), kept_download_only()).where(
                 _holds(meeting_id, attachment_id), Meeting.media_probe_status == PENDING
             )
         )
@@ -283,8 +288,9 @@ async def apply_result(
         return None
     attempts, kept = row
     result = _validated(raw)
-    values = _stored_values(result, int(attempts), now, kept is True)
     discard = rejected(result)
+    # A discarded upload leaves no file to keep download only.
+    values = _stored_values(result, int(attempts), now, bool(kept) and not discard)
     if discard:
         values.update(
             media_attachment_id=None,
@@ -306,8 +312,30 @@ async def apply_result(
     if meeting is not None:
         if discard:
             await _discard(session, meeting, attachment_id, str(result.error), now)
+        elif kept and result.status == "ok":
+            await _audit_download_only_lifted(session, meeting, attachment_id)
         await domain_events.meeting_media_changed(session, meeting, None)
     return result
+
+
+async def _audit_download_only_lifted(session: AsyncSession, meeting: Meeting, attachment_id: int) -> None:
+    """Audit ``meeting_media_download_only_lifted``: a re-probed recording that once crashed ffprobe plays again.
+
+    The verdict comes from the media worker, which is not trusted; the row
+    makes the lifted restriction visible.
+    """
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED,
+        user_id=None,
+        resource_type="meeting",
+        resource_id=meeting.id,
+        project_id=meeting.project_id,
+        details={"number": meeting.number, "attachment_id": attachment_id},
+    )
+    logger.warning("Meeting media: the recording of meeting %d probed fine and plays inline again", meeting.id)
 
 
 #: Rejections across the instance within the window past which the media worker looks suspect.

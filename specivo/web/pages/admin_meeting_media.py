@@ -8,13 +8,15 @@
   **Probe again**, for that meeting's recording in any final failed or
   unavailable state.
 
-Instance administrators only, signed in (CSRF-checked like every form);
-anyone else gets 403 before the meeting is looked up. Audited by the service.
+Instance administrators only, signed in (CSRF-checked like every form). On
+the meeting route a reader of the project who is not one gets 403 before the
+meeting is looked up (a project they may not read is 404, as everywhere).
+Audited by the service.
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -22,38 +24,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import MAX_DB_INT
 from specivo.core.database import DB_SESSION
-from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.services.api_key_scope import is_global_admin
-from specivo.services.media_tools_status import media_tools_status
 from specivo.services.meeting_lookup import find_meeting
-from specivo.services.meeting_media_probe import recent_rejections, rejection_alarm
-from specivo.services.meeting_media_reprobe import ReprobeScope, count_bulk, request_reprobe
+from specivo.services.meeting_media_reprobe import ReprobeScope, request_reprobe
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.pages.admin import require_admin
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
-
-
-def _count_param(request: Request, name: str) -> int | None:
-    """A non-negative count from the query string, or None when it is missing or not one."""
-    raw = request.query_params.get(name, "")
-    if not raw.isdigit() or len(raw) > len(str(MAX_DB_INT)):
-        return None
-    return int(raw)
-
-
-async def media_card_context(db: AsyncSession, request: Request) -> dict[str, Any]:
-    """What the dashboard's Media metadata card shows, with the result of a "probe again" just done."""
-    rejections = await recent_rejections(db, utcnow())
-    return {
-        "media_tools": await media_tools_status(),
-        "media_rejections": rejections,
-        "media_rejection_alarm": rejection_alarm(rejections),
-        "media_reprobe_count": await count_bulk(db),
-        "media_reprobed": _count_param(request, "reprobed"),
-        "media_reprobe_queued": _count_param(request, "queued"),
-    }
 
 
 @router.post("/admin/meeting-media/reprobe/", response_model=None)

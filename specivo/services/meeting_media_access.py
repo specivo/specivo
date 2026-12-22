@@ -62,7 +62,7 @@ def download_only(meeting: Meeting) -> bool:
     unavailable for another reason): until a probe succeeds.
     """
     state = meeting.media_probe
-    if meeting.media_probe_status in (None, "ok") or not isinstance(state, dict):
+    if meeting.media_attachment_id is None or meeting.media_probe_status in (None, "ok") or not isinstance(state, dict):
         return False
     if state.get(KEPT_DOWNLOAD_ONLY) is True:
         return True

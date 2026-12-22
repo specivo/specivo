@@ -149,7 +149,8 @@ async def test_bulk_takes_gave_up_and_every_unavailable_reason_and_nothing_else(
     for meeting in taken:
         row = await _row(db_session, world, meeting.number)
         assert row.media_probe_status == "pending"
-        assert row.media_probe == {"attempts": 0}
+        # Queued now: stamped, so the sweep does not queue it a second time meanwhile.
+        assert set(row.media_probe) == {"attempts", "queued_at"} and row.media_probe["attempts"] == 0
         assert row.media_playable is None and row.media_duration_ms is None
     for name, meeting in left.items():
         row = await _row(db_session, world, meeting.number)
@@ -226,6 +227,8 @@ async def test_a_large_scope_queues_one_batch_and_the_sweep_takes_the_rest(
     assert (await _row(db_session, world, rest.number)).media_probe == {"attempts": 0}
     later = utcnow() + timedelta(minutes=11)
     assert (rest.id, rest.media_attachment_id) in await due_for_probe(db_session, later, 1000)
+    # The queued ones carry queued_at: not taken again before ten minutes.
+    assert not set(queued) & set(await due_for_probe(db_session, utcnow(), 1000))
     assert await give_up(db_session, later) == 0
 
 
@@ -238,7 +241,7 @@ async def test_a_crashed_recording_stays_download_only_until_a_probe_succeeds(
     assert download_only(meeting)
     await request_reprobe(db_session, ReprobeScope(meeting), world.user("admin"))
     row = await _row(db_session, world, meeting.number)
-    assert row.media_probe == {"attempts": 0, "download_only": True}
+    assert row.media_probe["download_only"] is True and row.media_probe["attempts"] == 0
     assert download_only(row)
     media = (await call(client, world, "member", "GET", f"{world.base}{meeting.number}/")).json()["media"]
     assert media["download_only"] is True and media["url"] is None
@@ -258,14 +261,64 @@ async def test_a_crashed_recording_stays_download_only_until_a_probe_succeeds(
     assert await give_up(db_session, utcnow()) >= 1
     row = await _row(db_session, world, meeting.number)
     assert row.media_probe["error"] == "gave_up" and download_only(row)
-    await request_reprobe(db_session, ReprobeScope(), world.user("admin"))
-    assert (await _row(db_session, world, meeting.number)).media_probe == {"attempts": 0, "download_only": True}
+    # The bulk scope leaves a once-crashed file alone; only its meeting's own action takes it.
+    assert await count_bulk(db_session) == 0
+    assert (await request_reprobe(db_session, ReprobeScope(), world.user("admin"))).count == 0
+    await request_reprobe(db_session, ReprobeScope(meeting), world.user("admin"))
+    assert (await _row(db_session, world, meeting.number)).media_probe["download_only"] is True
 
-    # A probe that succeeds drops it.
+    # Unavailable on the next try: still download only.
+    await claim(db_session, *ids, utcnow())
+    await apply_result(db_session, *ids, {"status": "unavailable", "error": "ffprobe_not_found"}, utcnow())
+    row = await _row(db_session, world, meeting.number)
+    assert row.media_probe_status == "unavailable" and download_only(row)
+
+    # A probe that succeeds drops it, audited.
+    await request_reprobe(db_session, ReprobeScope(meeting), world.user("admin"))
     await claim(db_session, *ids, utcnow())
     assert await apply_result(db_session, *ids, OK_RESULT, utcnow())
+    await db_session.flush()
     row = await _row(db_session, world, meeting.number)
     assert row.media_probe_status == "ok" and not download_only(row)
+    stmt = select(SecurityAuditLog).where(
+        SecurityAuditLog.event_type == "meeting_media_download_only_lifted", SecurityAuditLog.resource_id == meeting.id
+    )
+    lifted = list((await db_session.execute(only_own_audit_rows(stmt))).scalars())
+    assert [(r.user_id, r.details) for r in lifted] == [
+        (None, {"number": meeting.number, "attachment_id": meeting.media_attachment_id})
+    ]
+
+
+async def test_a_legacy_unreadable_upload_probed_again_is_discarded_like_on_upload(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    meeting = await _recording(client, world, db_session, "failed", "unreadable")
+    assert meeting.media_attachment_id is not None
+    ids = (meeting.id, meeting.media_attachment_id)
+    await request_reprobe(db_session, ReprobeScope(meeting), world.user("admin"))
+    await claim(db_session, *ids, utcnow())
+    await apply_result(db_session, *ids, {"status": "failed", "error": "unreadable"}, utcnow())
+    await db_session.flush()
+    row = await _row(db_session, world, meeting.number)
+    assert row.media_attachment_id is None and row.media_probe["rejected"] is True
+    stmt = select(SecurityAuditLog).where(
+        SecurityAuditLog.event_type == "meeting_media_rejected", SecurityAuditLog.resource_id == meeting.id
+    )
+    assert len(list((await db_session.execute(only_own_audit_rows(stmt))).scalars())) == 1
+
+
+async def test_a_discarded_crashed_upload_keeps_no_mark(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    meeting = await _recording(client, world, db_session, "failed", "ffprobe_crashed")
+    assert meeting.media_attachment_id is not None
+    ids = (meeting.id, meeting.media_attachment_id)
+    await request_reprobe(db_session, ReprobeScope(meeting), world.user("admin"))
+    await claim(db_session, *ids, utcnow())
+    await apply_result(db_session, *ids, {"status": "failed", "error": "no_audio_stream"}, utcnow())
+    row = await _row(db_session, world, meeting.number)
+    assert row.media_attachment_id is None
+    assert "download_only" not in row.media_probe and not download_only(row)
 
 
 async def test_a_discarded_upload_is_never_in_scope(

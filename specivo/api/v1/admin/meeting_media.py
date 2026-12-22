@@ -17,6 +17,8 @@ sweep queues the rest). Each request is audited
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Path, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,7 +39,7 @@ class ReprobeCountOut(BaseModel):
 
 
 class ReprobeOut(BaseModel):
-    scope: str = Field(description="all or meeting")
+    scope: Literal["all", "meeting"] = Field(description="all or meeting")
     count: int = Field(description="Recordings reset to pending")
     queued: int = Field(description="Probes queued at once; the hourly sweep queues the rest")
 

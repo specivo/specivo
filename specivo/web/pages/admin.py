@@ -30,6 +30,7 @@ from specivo.services.security_audit_service import AuditCategory
 from specivo.services.settings_service import SettingsService
 from specivo.services.version_service import VersionService
 from specivo.services.workflow_service import WorkflowService
+from specivo.web.admin_media_card import media_card_context
 from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
 from specivo.web.pages.admin_audit_view import user_audit_link, viewer_zone
 
@@ -107,8 +108,6 @@ async def admin_dashboard(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Render the admin dashboard."""
-    from specivo.web.pages.admin_meeting_media import media_card_context
-
     stats = await _settings_svc.get_dashboard_stats(db)
     database = await _database_report(db)
     partitions = await conversation_partitions.overview(db)

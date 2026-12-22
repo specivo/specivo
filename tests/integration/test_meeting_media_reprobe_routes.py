@@ -141,8 +141,10 @@ async def test_the_dashboard_shows_the_button_with_the_count_and_it_queues(
     assert 'data-testid="admin-media-reprobe"' not in page
     page = (await client.get("/admin/?reprobed=250&queued=100", headers=headers)).text
     assert "250 recordings will be probed again: 100 queued now" in page
-    page = (await client.get("/admin/?reprobed=abc", headers=headers)).text
-    assert 'data-testid="admin-media-reprobed"' not in page
+    for junk in ("abc", "\u00b2", "-1", "9" * 20):
+        resp = await client.get("/admin/", params={"reprobed": junk}, headers=headers)
+        assert resp.status_code == 200, junk
+        assert 'data-testid="admin-media-reprobed"' not in resp.text, junk
 
 
 async def test_the_dashboard_form_needs_its_csrf_token_and_an_administrator(
@@ -186,7 +188,7 @@ async def test_the_meeting_action_is_for_administrators_and_final_states(
     assert resp.status_code == 303, resp.text
     assert resp.headers["location"].endswith(f"{_page(world, crashed.number)}?notice=reprobed")
     row = await _row(db_session, world, crashed.number)
-    assert row.media_probe_status == "pending" and row.media_probe == {"attempts": 0, "download_only": True}
+    assert row.media_probe_status == "pending" and row.media_probe["download_only"] is True
     page = (await client.get(_page(world, crashed.number) + "?notice=reprobed", headers=admin)).text
     assert 'data-testid="meeting-reprobed"' in page
     assert 'data-testid="meeting-media-reprobe"' not in page  # pending now

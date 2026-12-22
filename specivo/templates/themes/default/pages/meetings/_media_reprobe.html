@@ -4,6 +4,11 @@
 <dt>{% trans %}Metadata{% endtrans %}</dt>
 <dd data-testid="meeting-media-probe-state">
   <span class="sp-media-probe-state">{{ out.media.probe_status }}{% if out.media.probe_error %}: <code>{{ out.media.probe_error }}</code>{% endif %}</span>
+  {% if out.media.probe_error in ("unreadable", "no_media_streams", "no_audio_stream") %}
+  <span class="sp-media-probe-state">{% trans %}If ffprobe finds it unreadable again, the recording is deleted, as on upload.{% endtrans %}</span>
+  {% elif out.media.probe_error == "ffprobe_crashed" %}
+  <span class="sp-media-probe-state">{% trans %}It stays download only until a probe succeeds.{% endtrans %}</span>
+  {% endif %}
   <form method="post" action="{{ meeting_url | prefixed }}media/reprobe/" class="sp-media-reprobe" data-testid="meeting-media-reprobe-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit" class="sp-btn sp-btn-ghost sp-btn-sm" data-testid="meeting-media-reprobe">{% trans %}Probe again{% endtrans %}</button>
