@@ -180,8 +180,9 @@ class AuditEvent(StrEnum):
     # ``count`` (reset to pending), ``queued`` (queued at once; the sweep takes the rest), and for one
     # meeting ``meeting_id`` and ``number``.
     MEETING_MEDIA_REPROBE_REQUESTED = "meeting_media_reprobe_requested"
-    # A recording kept download only after its probe crashed ffprobe probed fine when it was probed again,
-    # so it plays inline again (no user: the media worker's verdict): ``number``, ``attachment_id``.
+    # A recording kept download only (its probe crashed ffprobe and it was probed again, or it has the bytes
+    # of one that did) probed fine, so it plays inline again (no user: the media worker's verdict):
+    # ``number``, ``attachment_id``.
     MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED = "meeting_media_download_only_lifted"
     # An uploaded recording has the bytes (``content_hash``) of a recording anywhere on the instance whose
     # probe crashed ffprobe or that is kept download only, so it is kept download only from the start: the

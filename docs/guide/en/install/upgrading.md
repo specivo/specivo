@@ -203,8 +203,8 @@ six hours apart).
 
 ### Re-uploaded files that crashed ffprobe stay download only (migration `0177`)
 
-An upload with the same bytes as a recording whose probe crashed ffprobe is now download only from
-the start, in any project (see [Unreadable uploads are deleted](configuration.md#rejected-recordings)).
+An upload with the same bytes as a recording whose probe crashed ffprobe, or that is kept download
+only, is now download only from the start, in any project (see [Unreadable uploads are deleted](configuration.md#rejected-recordings)).
 Migration `0177` adds a partial index on the content hash of meeting recordings, built
 concurrently; no action is needed.
 

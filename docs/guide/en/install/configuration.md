@@ -1509,8 +1509,11 @@ crash is not retried, so a file built to crash the parser is not parsed again an
 crashed ffprobe stays but is never played, for anyone, administrators included: it can only be
 downloaded (as `application/octet-stream`), and the meeting says why. The same bytes uploaded again
 (compared by SHA-256), to any meeting of any project, are download only from the upload on, before
-their own probe runs; the uploader sees the usual notice and nothing about the other file, and the
-audit log records `meeting_media_download_only_inherited`. Like any download-only recording, the
+their own probe runs. The uploader sees the usual notice and no detail of the other file (its
+project, meeting or uploader), though a recording that is download only before its probe has run
+does show that the same bytes crashed ffprobe somewhere on the instance. The audit log records
+`meeting_media_download_only_inherited`. The check needs the original to be there: once it is
+deleted or replaced, the same bytes are again played while their own probe is pending. Like any download-only recording, the
 copy plays inline again only after a probe of it succeeds.
 
 **The risk accepted:** the verdict comes from the media worker, which parses untrusted files. A media

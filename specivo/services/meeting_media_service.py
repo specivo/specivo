@@ -26,7 +26,9 @@ person) may not open is 404, as everywhere in the module
   gets the download-only mark in the same transaction, so it is never
   served inline while its own probe is pending; a probe that succeeds
   lifts it, audited, as for any marked recording. The uploader sees the
-  usual download-only notice and nothing about the match; the audit row
+  usual download-only notice and no detail of the match (that a pending
+  upload is download only does tell them the bytes crashed somewhere);
+  the audit row
   ``meeting_media_download_only_inherited`` (instance administrators only)
   names the matched meeting and attachment.
 - **Delete** (:meth:`MeetingMediaService.delete`): the file goes, passages

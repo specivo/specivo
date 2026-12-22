@@ -61,7 +61,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import and_, func, literal, or_, select, update
+from sqlalchemy import Select, and_, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -197,6 +197,21 @@ def _crashed_or_kept() -> ColumnElement[bool]:
     )
 
 
+def crashed_copy_statement(content_hash: str) -> Select[int, int]:
+    """The lookup of :func:`crashed_copy`: ``(meeting_id, attachment_id)``, the oldest match first."""
+    return (
+        select(Meeting.id, Attachment.id)
+        .join(Meeting, Meeting.media_attachment_id == Attachment.id)
+        .where(
+            Attachment.container_type == literal(MEETING_CONTAINER, literal_execute=True),
+            Attachment.content_hash == content_hash,
+            _crashed_or_kept(),
+        )
+        .order_by(Attachment.id)
+        .limit(1)
+    )
+
+
 async def crashed_copy(session: AsyncSession, content_hash: str) -> CrashedCopy | None:
     """A recording anywhere on the instance with *content_hash* that is served download only; else None.
 
@@ -209,24 +224,17 @@ async def crashed_copy(session: AsyncSession, content_hash: str) -> CrashedCopy 
     """
     if not content_hash:
         return None
-    row = (
-        await session.execute(
-            select(Meeting.id, Attachment.id)
-            .join(Meeting, Meeting.media_attachment_id == Attachment.id)
-            .where(
-                Attachment.container_type == literal(MEETING_CONTAINER, literal_execute=True),
-                Attachment.content_hash == content_hash,
-                _crashed_or_kept(),
-            )
-            .order_by(Attachment.id)
-            .limit(1)
-        )
-    ).first()
+    row = (await session.execute(crashed_copy_statement(content_hash))).first()
     return None if row is None else CrashedCopy(int(row[0]), int(row[1]))
 
 
 def keep_download_only(meeting: Meeting) -> None:
-    """Set the download-only mark on the meeting's pending probe state; it is lifted only by a probe that succeeds."""
+    """Set the download-only mark on the meeting's pending probe state; it is lifted only by a probe that succeeds.
+
+    Only on a recording just stored (:func:`schedule` made it ``pending``).
+    """
+    if meeting.media_attachment_id is None or meeting.media_probe_status != PENDING:
+        raise ValueError("the download-only mark goes on a stored recording whose probe is pending")
     meeting.media_probe = {**(meeting.media_probe or {}), MEDIA_PROBE_KEPT_DOWNLOAD_ONLY: True}
 
 
@@ -374,7 +382,10 @@ async def apply_result(
 
 
 async def _audit_download_only_lifted(session: AsyncSession, meeting: Meeting, attachment_id: int) -> None:
-    """Audit ``meeting_media_download_only_lifted``: a re-probed recording that once crashed ffprobe plays again.
+    """Audit ``meeting_media_download_only_lifted``: a recording kept download only probed fine and plays again.
+
+    Kept download only: it crashed ffprobe and was probed again, or it has
+    the bytes of one that did (:func:`crashed_copy`).
 
     The verdict comes from the media worker, which is not trusted; the row
     makes the lifted restriction visible.

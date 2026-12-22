@@ -20,12 +20,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.utils import utcnow
+from specivo.models.attachment import Attachment
 from specivo.models.meeting import Meeting
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import attachment_service, meeting_media_probe
 from specivo.services.auth_service import _make_access_token
 from specivo.services.meeting_media_access import download_only
-from specivo.services.meeting_media_probe import apply_result, claim, crashed_copy
+from specivo.services.meeting_media_probe import CrashedCopy, apply_result, claim, crashed_copy
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.fixtures import meeting_media as samples
 from tests.integration.meeting_world import World, build_world, call, create_meeting
@@ -240,3 +241,38 @@ async def test_a_probe_that_succeeds_lifts_the_inherited_mark_audited(
 async def test_the_lookup_finds_nothing_for_an_empty_or_unknown_hash(db_session: AsyncSession) -> None:
     assert await crashed_copy(db_session, "") is None
     assert await crashed_copy(db_session, "0" * 64) is None
+
+
+async def test_only_a_meeting_s_current_recording_matches(
+    client: AsyncClient, world: World, db_session: AsyncSession, content: bytes
+) -> None:
+    source = await _crashed_source(client, world, db_session, content)
+    attachment = await db_session.get(Attachment, source.media_attachment_id)
+    assert attachment is not None and attachment.content_hash
+    # Another container with the same bytes (an issue's file) is not a recording.
+    db_session.add(
+        Attachment(
+            container_type="Issue",
+            container_id=1,
+            filename="notes.mp3",
+            disk_filename=f"issue-{attachment.disk_filename.rsplit('/', 1)[-1]}",
+            filesize=attachment.filesize,
+            author_id=world.user("author").id,
+            content_hash=attachment.content_hash,
+        )
+    )
+    await db_session.flush()
+    assert await crashed_copy(db_session, attachment.content_hash) == CrashedCopy(source.id, attachment.id)
+    # Once the meeting no longer holds it, nothing matches.
+    deleted = await call(client, world, "author", "DELETE", f"{world.base}{source.number}/media/")
+    assert deleted.status_code in (200, 204), deleted.text
+    assert await crashed_copy(db_session, attachment.content_hash) is None
+
+
+async def test_the_lookup_inlines_the_container_type_for_the_partial_index() -> None:
+    """``ix_attachments_meeting_content_hash`` is partial: a bound type misses it in a generic plan."""
+    from sqlalchemy.dialects import postgresql
+
+    stmt = meeting_media_probe.crashed_copy_statement("0" * 64)
+    sql = str(stmt.compile(dialect=postgresql.asyncpg.dialect(), compile_kwargs={"render_postcompile": True}))
+    assert "attachments.container_type = 'Meeting'" in sql
