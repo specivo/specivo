@@ -12,9 +12,15 @@ dropped with its passages): the words stay in the issue, so the record
 stays until the issue or the transcript is deleted
 (:func:`delete_for_conversations`). A forced replace import makes every
 copy of the conversation ``unknown`` (:func:`forget_numbers`): the old
-numbers no longer name the words. An issue whose subject repeats a run of
-the quoted words (the dialog fills it from the selection) is recorded as a
-copy too, ticked box or not (:func:`holds_words`).
+numbers no longer name the words; so does any import into it, and the
+delete of a passage a copy names (:func:`forget_numbers_of`).
+
+Every issue created from a selection is recorded, copy or not: its subject
+and description are the caller's words, and the dialog fills the subject
+from the selection, so they may hold the words in any form (a prefix,
+several parts, a paraphrase). The quote the service copied is ``copied``
+with its exact numbers; an issue without it is ``unknown``
+(:func:`record_unknown`, the selected numbers for information).
 
 A redaction goes through at once, never refused because of a copy, and
 nothing in the issues is changed: the redaction's answer lists the issues
@@ -42,7 +48,6 @@ meeting's reach before anyone notices.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, cast
 
@@ -64,32 +69,34 @@ if TYPE_CHECKING:
 
 _review = conversations.TranscriptReviewService()
 
-#: A subject holds the quoted words when it repeats a run of at least this many characters of them.
-SUBJECT_COPY_MIN_CHARS = 12
-_SPACES = re.compile(r"\s+")
-
-
-def _plain(text: str) -> str:
-    """*text* folded for comparing words: whitespace runs as one space, case folded, a trailing ``…`` cut."""
-    return _SPACES.sub(" ", text).strip().rstrip("…").strip().casefold()
-
-
-def holds_words(text: str | None, quote: conversations.ExcerptQuote) -> bool:
-    """Whether *text* (an issue subject) repeats the quote's words: a run of :data:`SUBJECT_COPY_MIN_CHARS` or more.
-
-    The issue dialog fills the subject from the selected words; a subject
-    like that is a copy as much as the description's quote is.
-    """
-    wanted = _plain(text or "")
-    if len(wanted) < SUBJECT_COPY_MIN_CHARS:
-        return False
-    words = _plain(" ".join(p.text for part in quote.parts for p in part.passages))
-    return wanted in words
-
 
 async def copy_forbidden(session: AsyncSession, meeting: Meeting) -> bool:
     """Whether the meeting's words may not be copied into issues: it has a redaction (dialog and service ask)."""
     return await conversations.has_redactions(session, meeting.conversation_id)
+
+
+def _parts(excerpt: conversations.ExcerptRef) -> list[dict[str, Any]]:
+    return [
+        {"from": p.number, "to": p.end_number, "span_start": p.span_start, "span_end": p.span_end}
+        for p in excerpt.parts
+    ]
+
+
+def _add(
+    session: AsyncSession, link: PassageLink, state: str, numbers: Iterable[int], parts: list[dict[str, Any]]
+) -> PassageQuoteCopy:
+    if link.target_issue_id is None:  # pragma: no cover - created_from links target the issue they made
+        raise ValueError("a quote is copied only into an issue")
+    copy = PassageQuoteCopy(
+        conversation_id=link.conversation_id,
+        issue_id=link.target_issue_id,
+        link_id=link.id,
+        quote_copy=state,
+        copied_numbers=sorted(set(numbers)),
+        copied_parts=parts,
+    )
+    session.add(copy)
+    return copy
 
 
 def record(
@@ -101,21 +108,17 @@ def record(
     the description's limit names only what it holds); the parts are the
     excerpt's at this moment.
     """
-    if link.target_issue_id is None:  # pragma: no cover - created_from links target the issue they made
-        raise ValueError("a quote is copied only into an issue")
-    copy = PassageQuoteCopy(
-        conversation_id=link.conversation_id,
-        issue_id=link.target_issue_id,
-        link_id=link.id,
-        quote_copy=QUOTE_COPIED,
-        copied_numbers=sorted({p.number for part in quote.parts for p in part.passages}),
-        copied_parts=[
-            {"from": p.number, "to": p.end_number, "span_start": p.span_start, "span_end": p.span_end}
-            for p in excerpt.parts
-        ],
-    )
-    session.add(copy)
-    return copy
+    numbers = {p.number for part in quote.parts for p in part.passages}
+    return _add(session, link, QUOTE_COPIED, numbers, _parts(excerpt))
+
+
+def record_unknown(session: AsyncSession, link: PassageLink, excerpt: conversations.ExcerptRef) -> PassageQuoteCopy:
+    """Record that the issue of *link* may hold words of *excerpt*: its subject or description is the caller's.
+
+    ``unknown``, so every redaction of the meeting lists it; the numbers are the selected passages' ends.
+    """
+    numbers = {n for p in excerpt.parts for n in (p.number, p.end_number) if n is not None}
+    return _add(session, link, QUOTE_COPY_UNKNOWN, numbers, _parts(excerpt))
 
 
 async def states_of_links(session: AsyncSession, link_ids: Iterable[int]) -> dict[int, str]:
@@ -130,13 +133,31 @@ async def states_of_links(session: AsyncSession, link_ids: Iterable[int]) -> dic
 
 
 async def forget_numbers(session: AsyncSession, conversation_id: int) -> None:
-    """The transcript is replaced: its copies may hold words of any passage now (``unknown``)."""
+    """An import into the conversation: its copies may hold words of any passage now (``unknown``)."""
     await session.execute(
         update(PassageQuoteCopy)
         .where(PassageQuoteCopy.conversation_id == conversation_id, PassageQuoteCopy.quote_copy == QUOTE_COPIED)
         .values(quote_copy=QUOTE_COPY_UNKNOWN)
         .execution_options(synchronize_session=False)
     )
+
+
+async def forget_numbers_of(session: AsyncSession, passages: Iterable[conversations.PassageRef]) -> None:
+    """Passages are about to be deleted: the copies naming them become ``unknown`` (any passage of the meeting)."""
+    by_conversation: dict[int, set[int]] = {}
+    for passage in passages:
+        by_conversation.setdefault(passage.conversation_id, set()).add(passage.number)
+    for conversation_id, numbers in sorted(by_conversation.items()):
+        await session.execute(
+            update(PassageQuoteCopy)
+            .where(
+                PassageQuoteCopy.conversation_id == conversation_id,
+                PassageQuoteCopy.quote_copy == QUOTE_COPIED,
+                PassageQuoteCopy.copied_numbers.overlap(sorted(numbers)),
+            )
+            .values(quote_copy=QUOTE_COPY_UNKNOWN)
+            .execution_options(synchronize_session=False)
+        )
 
 
 async def delete_for_conversations(session: AsyncSession, conversation_ids: Iterable[int]) -> None:

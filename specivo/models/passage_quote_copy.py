@@ -18,8 +18,9 @@
     ``copied_numbers``, the passage numbers the words came from, and
     ``copied_parts``, the excerpt's parts then: ``from``, ``to``,
     ``span_start``, ``span_end``) or ``unknown``: the issue may hold words of
-    any passage of the conversation (made before copies were recorded, or the
-    transcript was replaced since, so the numbers no longer name the words).
+    any passage of the conversation (made without the quote, whose subject and
+    description are the caller's; made before copies were recorded; or an
+    import or a passage delete since, so the numbers no longer name the words).
     An ``unknown`` copy matches every redaction of its conversation; its
     numbers are informational only.
 """

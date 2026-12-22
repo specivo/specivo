@@ -111,7 +111,8 @@ class QuoteCopyIssueOut(BaseModel):
     ref: str
     title: str
     url: str
-    #: ``unknown``: created before copies were recorded, or the transcript was replaced since: it may hold the words.
+    #: ``unknown``: made without the quote, before copies were recorded, or before an import or a
+    #: passage delete: it may hold the words.
     quote_copy: QuoteCopyState
 
 

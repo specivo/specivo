@@ -99,24 +99,33 @@ async def test_a_copy_is_recorded_with_its_passages_and_range(
     assert row.copied_numbers == [2, 3]
     assert row.copied_parts == [{"from": 2, "to": 3, "span_start": None, "span_end": None}]
 
+    # Without the quote the issue is still recorded: its subject and description are the caller's words.
     plain = await _issue(client, world, number, [{"from": 4}], copy_quote=False)
     assert plain["quote_copied"] is False and plain["quote_not_copied_reason"] == "not_requested"
-    assert plain["link"]["quote_copy"] is None
-    assert await _copies(db_session, plain["issue_id"]) == []
+    assert plain["link"]["quote_copy"] == "unknown"
+    [row] = await _copies(db_session, plain["issue_id"])
+    assert row.quote_copy == "unknown" and row.copied_numbers == [4]
 
 
-async def test_a_subject_that_repeats_the_words_is_a_copy_too(
-    client: AsyncClient, world: World, db_session: AsyncSession
+@pytest.mark.parametrize(
+    ("subject", "description"),
+    [
+        ("Follow-up: Write it down and we rotate it on Monday", None),  # a prefix before the words
+        ("The vendor code for the staging vault is … Write it down", None),  # a prefill of two parts
+        ("Rotate the code", "Nok said the code is Saffron Hall."),  # the words in the description
+        ("Rotate the code", None),  # only a typed title
+    ],
+)
+async def test_every_issue_made_from_a_selection_without_the_quote_is_an_unknown_copy(
+    client: AsyncClient, world: World, db_session: AsyncSession, subject: str, description: str | None
 ) -> None:
     number = await _meeting(client, world)
-    # What the dialog fills in from the selection, with the box left unticked.
-    made = await _issue(
-        client, world, number, [{"from": 3}], copy_quote=False, subject="Write it down and we rotate it…"
-    )
-    assert made["quote_copied"] is False
+    extra = {"description": description} if description else {}
+    made = await _issue(client, world, number, [{"from": 2}, {"from": 3}], copy_quote=False, subject=subject, **extra)
     [row] = await _copies(db_session, made["issue_id"])
-    assert row.quote_copy == "copied" and row.copied_numbers == [3]
-    assert _refs(await _redact(client, world, number, 3)) == [made["issue_ref"]]
+    assert row.quote_copy == "unknown" and row.copied_numbers == [2, 3]
+    # Unknown: any redaction of the meeting lists it, also of a passage it was not made from.
+    assert _refs(await _redact(client, world, number, 1)) == [made["issue_ref"]]
 
 
 async def test_redacting_a_copied_passage_lists_visible_issues_and_counts_hidden_ones(
@@ -127,22 +136,25 @@ async def test_redacting_a_copied_passage_lists_visible_issues_and_counts_hidden
     here = await _issue(client, world, number, [{"from": 2, "to": 3}], copy_quote=True)
     elsewhere = await _issue(client, world, number, [{"from": 3}], copy_quote=True, project_key=world.other.key)
     assert elsewhere["issue_ref"].startswith(f"{world.other.key}-")
-    await _issue(client, world, number, [{"from": 3}], copy_quote=False)  # holds no copy: never listed
+    typed = await _issue(client, world, number, [{"from": 4}], copy_quote=False)  # may hold words: unknown
 
     # Passage 3 is in the copied range but not its first passage; the redaction goes through at once.
     out = await _redact(client, world, number, 3)
     assert out["passages"][0]["text"] == "[redacted]"
     copies = out["quote_copies"]
-    assert [c["ref"] for c in copies["issues"]] == [here["issue_ref"]]
-    assert copies["issues"][0]["title"] == "Rotate the vault code" and copies["issues"][0]["quote_copy"] == "copied"
+    assert [(c["ref"], c["quote_copy"]) for c in copies["issues"]] == [
+        (here["issue_ref"], "copied"),
+        (typed["issue_ref"], "unknown"),
+    ]
+    assert copies["issues"][0]["title"] == "Rotate the vault code"
     assert copies["hidden_count"] == 1  # the issue of the other project, which the author may not see
     assert world.other.key not in str(copies)
     # Nothing in the issues changed: the copy is still there for someone to edit.
     issue = await db_session.get(Issue, here["issue_id"], populate_existing=True)
     assert issue is not None and LATER in (issue.description or "")
 
-    # A passage nobody copied lists nothing.
-    assert (await _redact(client, world, number, 1))["quote_copies"] == {"issues": [], "hidden_count": 0}
+    # A passage no copied quote names lists only the unknown copy.
+    assert _refs(await _redact(client, world, number, 1)) == [typed["issue_ref"]]
 
 
 async def test_a_copied_passage_split_later_is_still_found(client: AsyncClient, world: World) -> None:
@@ -184,7 +196,7 @@ async def test_a_meeting_with_a_redaction_copies_only_the_anchor(
         extra = {"copy_quote": asked} if asked is not None else {}
         made = await _issue(client, world, number, [{"from": 2}], **extra)
         assert made["quote_copied"] is False and made["quote_not_copied_reason"] == "meeting_has_redactions"
-        assert made["link"]["link_type"] == "created_from" and made["link"]["quote_copy"] is None
+        assert made["link"]["link_type"] == "created_from" and made["link"]["quote_copy"] == "unknown"
         issue = await db_session.get(Issue, made["issue_id"])
         assert issue is not None
         assert issue.description == f"meeting:{world.project.key}/{number}#p2"
@@ -321,3 +333,29 @@ async def test_deleting_the_meeting_deletes_its_copies_records(
     assert resp.status_code == 204, resp.text
     assert await _copies(db_session, made["issue_id"]) == []
     assert await db_session.get(Issue, made["issue_id"], populate_existing=True) is not None
+
+
+async def test_deleting_a_copied_passage_keeps_the_copy_listed(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    made = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
+    resp = await call(client, world, "manager", "DELETE", f"{world.base}{number}/passage-links/{made['link']['id']}/")
+    assert resp.status_code == 204, resp.text
+    resp = await call(client, world, "author", "DELETE", f"{world.base}{number}/passages/2/")
+    assert resp.status_code == 204, resp.text
+    [row] = await _copies(db_session, made["issue_id"])
+    assert row.quote_copy == "unknown"
+    assert _refs(await _redact(client, world, number, 4)) == [made["issue_ref"]]
+
+
+async def test_an_appended_import_keeps_the_copy_listed(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    made = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
+    resp = await import_transcript(client, world, number, ("Alex Kim", "One more line."), mode="append")
+    assert resp.status_code == 201, resp.text
+    [row] = await _copies(db_session, made["issue_id"])
+    assert row.quote_copy == "unknown"
+    assert _refs(await _redact(client, world, number, 1)) == [made["issue_ref"]]

@@ -25,7 +25,7 @@
   <ul class="sp-quote-copies-list">
     {% for copy in quote_copies.issues %}
     <li data-testid="history-quote-copy"><a href="{{ copy.url | prefixed }}">{{ copy.ref }}</a> {{ copy.title }}
-      {%- if copy.quote_copy == "unknown" %} <span class="sp-meeting-person-tag">{% trans %}may hold the words (created before copies were recorded, or the transcript was replaced since){% endtrans %}</span>{% endif %}</li>
+      {%- if copy.quote_copy == "unknown" %} <span class="sp-meeting-person-tag">{% trans %}may hold the words{% endtrans %}</span>{% endif %}</li>
     {% endfor %}
   </ul>
   {% endif %}

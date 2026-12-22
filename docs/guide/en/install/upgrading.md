@@ -233,8 +233,8 @@ answer 404 as before, and are revoked when such an account is reactivated. No ac
 
 ### Redactions list the issues that hold copied words (migration `0179`)
 
-An issue created from meeting passages with **Copy the quote** now records the copy on its link, and
-redacting such a passage lists the issues that still hold the words (see
+An issue created from meeting passages now records that it holds, or may hold, the passages' words,
+and redacting a passage lists the issues that still hold them (see
 [Issues that hold a copy of the words](../projects/meeting-review.md#issues-that-hold-a-copy-of-the-words)).
 In a meeting with a redaction, new issues get the link to the passages, never the words. Earlier
 versions did not record whether the quote was copied, so migration `0179` (new table

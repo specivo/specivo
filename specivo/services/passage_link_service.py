@@ -105,7 +105,7 @@ from specivo.services.meeting_link_service import authorize_target, resolve_targ
 from specivo.services.passage_link_hooks import PENDING_ORIGINS
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.provenance import confirmation_stamp, stamp
-from specivo.services.quote_copies import copy_forbidden, holds_words
+from specivo.services.quote_copies import copy_forbidden, record_unknown
 from specivo.services.quote_copies import record as record_copy
 
 CODE_LINK_EXISTS = "link_exists"
@@ -416,10 +416,13 @@ class PassageLinkService:
             actor,
         )
         link = await self._insert(session, meeting, excerpt.id, LINK_CREATED_FROM, (ISSUE, issue.id), actor)
-        # The subject may repeat the words (the dialog fills it from them): a copy too, whatever was ticked.
-        if quote is not None and (copy_words or holds_words(data.subject, quote)):
+        # Copy or not, the issue is recorded: its subject and description are the caller's words, which may
+        # hold the selection's (the dialog fills the subject from them). Only the quote copied here has exact numbers.
+        if copy_words and quote is not None:
             record_copy(session, link, excerpt, quote)
-            await session.flush()
+        else:
+            record_unknown(session, link, excerpt)
+        await session.flush()
         if copy_words:
             return CreatedIssue(issue, link, copied=True, not_copied_reason=None)
         reason = MEETING_HAS_REDACTIONS if redacted else (NOT_REQUESTED if not wanted else NO_WORDS)
