@@ -411,6 +411,10 @@ MEETING_MEDIA_MAX_SIZE_MB_CEILING = 2000
 # start does not buy a trickle afterwards.
 MEETING_MEDIA_MIN_BYTES_PER_SECOND = 8 * 1024
 MEETING_MEDIA_RATE_WINDOW_SECONDS = 60.0
+# A stream or download response of a recording is held to the same window rule on the bytes it
+# sends, and ended (connection closed, the reader's stream slot given back) once it has run this
+# long, however fast: a reader cannot keep a slot for days by reading a little at a time.
+MEETING_MEDIA_SEND_MAX_SECONDS = 6 * 3600.0
 # Each upload must end within max(DEADLINE_MIN_SECONDS, size / DEADLINE_BYTES_PER_SECOND),
 # size being the file limit or the declared Content-Length when that is smaller (408 after it).
 MEETING_MEDIA_DEADLINE_MIN_SECONDS = 600.0

@@ -34,6 +34,10 @@
 {% if has_player and media_url %}
 <div class="sp-transcript-player sp-speakers-player" data-testid="speakers-player">
   <audio controls preload="metadata" src="{{ media_url | prefixed }}" data-sp-speaker-player aria-label="{{ _('Meeting recording') }}"></audio>
+  <p class="sp-player-retry" role="status" data-sp-player-retry data-testid="player-retry"
+     data-msg-retrying="{{ _('The recording did not load. Trying again in a few seconds…') }}"
+     data-msg-busy="{{ _('Too many recordings are open in other tabs or apps. Close one and try again.') }}"></p>
+  <button type="button" class="sp-btn sp-btn-ghost sp-player-reload" data-sp-player-reload data-testid="player-reload" hidden>{% trans %}Try again{% endtrans %}</button>
 </div>
 {% endif %}
 

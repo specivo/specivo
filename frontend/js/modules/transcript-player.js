@@ -6,8 +6,10 @@
    passages' start times, transcript-review-rules.js) becomes the current one (.sp-transcript-current,
    aria-current) without taking the focus; with "Follow" pressed it is also scrolled into view, unless
    a passage is being edited. Passages loaded later (more pages, review edits) are picked up through a
-   MutationObserver on the list. Clicking a passage time to seek is transcript.js's. */
+   MutationObserver on the list. Clicking a passage time to seek is transcript.js's. A recording that
+   fails to load is loaded again a few times (media-retry.js). */
 
+import { keepLoading } from './media-retry';
 import { markCurrent } from './transcript';
 import { clockText, passageAt, timedPassages } from './transcript-review-rules';
 
@@ -108,6 +110,7 @@ export function initTranscriptPlayer(editing = () => false) {
     const media = document.querySelector('[data-sp-transcript-player]');
     if (!media) return null;
     const box = media.closest('.sp-transcript-player');
+    keepLoading(media, box);
     if (box && window.ResizeObserver) {
         // Passages and focused controls scroll clear of the sticky player (scroll-margin-top in the CSS).
         new ResizeObserver(() => {

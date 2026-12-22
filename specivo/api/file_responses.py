@@ -15,15 +15,25 @@ thumbnail, a meeting's recording) answers with :class:`HardenedFileResponse`:
   stream slot, renewed while it is kept) from before its first byte until
   its last is sent, it fails, or the client goes away. Starlette's file
   response watches for ``http.disconnect`` while it sends and stops there,
-  so a client that leaves mid-body ends the hold too.
+  so a client that leaves mid-body ends the hold too;
+- the hold may yield a :class:`SendBound`: the pace the answer must keep
+  while it holds what it holds (a recording's ``SendPace``). It is asked
+  after every chunk and every :data:`BOUND_CHECK_SECONDS` while a send
+  waits (a reader that stops reading makes the send wait, not fail). Once
+  it says the answer must end, the body is cut there: the server resets
+  the connection, throwing away what it still had queued
+  (``core.http_protocol``; uvicorn logs that the answer was not completed),
+  the hold is let go, and one log line says why.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import stat
 from contextlib import AsyncExitStack, asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import anyio
 from fastapi.responses import FileResponse
@@ -39,6 +49,25 @@ if TYPE_CHECKING:
     from starlette.types import Message, Receive, Scope, Send
 
     from specivo.core.exceptions import AppError
+
+logger = logging.getLogger(__name__)
+
+#: How often a waiting send asks its bound whether to go on.
+BOUND_CHECK_SECONDS = 2.0
+
+
+class SendBound(Protocol):
+    """The pace an answer must keep while it holds its hold (``meeting_media_pace.SendPace``)."""
+
+    @property
+    def sent_bytes(self) -> int: ...
+
+    def sent(self, size: int) -> None:
+        """Count *size* body bytes handed to the server now."""
+
+    def ended(self) -> str | None:
+        """Why the answer must end now, or None to go on."""
+
 
 #: Headers of every served file, so an uploaded file can never act as a page of this origin:
 #: a polyglot (valid audio and valid HTML at once) opened directly runs in a sandbox with nothing
@@ -78,7 +107,7 @@ class HardenedFileResponse(FileResponse):
         media_type: str | None = None,
         filename: str | None = None,
         content_disposition_type: str = "attachment",
-        hold: Callable[[], AbstractAsyncContextManager[None]] | None = None,
+        hold: Callable[[], AbstractAsyncContextManager[SendBound | None]] | None = None,
     ) -> None:
         self._file_headers = dict(FILE_HEADERS if headers is None else headers)
         self._missing = missing
@@ -94,9 +123,63 @@ class HardenedFileResponse(FileResponse):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         async with AsyncExitStack() as stack:
-            if self._hold is not None:
-                await stack.enter_async_context(self._hold())
-            await self._serve(scope, receive, send)
+            bound = None if self._hold is None else await stack.enter_async_context(self._hold())
+            if bound is None:
+                await self._serve(scope, receive, send)
+            else:
+                await self._serve_bounded(bound, scope, receive, send)
+
+    async def _serve_bounded(self, bound: SendBound, scope: Scope, receive: Receive, send: Send) -> None:
+        """Serve while *bound* allows it; cut the body where it says the answer must end.
+
+        The watcher is a plain task cancelling a cancel scope, not a task
+        group, so an error of the answer itself reaches the server as it is,
+        not wrapped in an exception group.
+        """
+        with anyio.CancelScope() as cut:
+            complete = False
+
+            def end_if_due() -> bool:
+                if complete:
+                    return False  # the body is whole: nothing left to cut
+                reason = bound.ended()
+                if reason is None:
+                    return False
+                if not cut.cancel_called:
+                    logger.info(
+                        "Ended a file response (%s) after %d bytes: %s", reason, bound.sent_bytes, scope.get("path", "")
+                    )
+                    cut.cancel()
+                return True
+
+            async def counted(message: Message) -> None:
+                nonlocal complete
+                await send(message)
+                if message["type"] != "http.response.body":
+                    return
+                if not message.get("more_body", False):
+                    complete = True
+                    return
+                bound.sent(len(message.get("body", b"")))
+                end_if_due()
+
+            async def watch() -> None:
+                try:
+                    while not complete:
+                        if end_if_due():
+                            return
+                        await asyncio.sleep(BOUND_CHECK_SECONDS)
+                except Exception:
+                    # Never lost silently: the answer goes on, bounded by the server's own timeouts.
+                    logger.exception("File response bound failed: %s", scope.get("path", ""))
+
+            watcher = asyncio.create_task(watch())
+            try:
+                await self._serve(scope, receive, counted)
+            finally:
+                watcher.cancel()
+                with anyio.CancelScope(shield=True):
+                    await asyncio.wait([watcher])
 
     async def _serve(self, scope: Scope, receive: Receive, send: Send) -> None:
         async def hardened(message: Message) -> None:

@@ -189,6 +189,10 @@ class OpenResponse:
         assert self.task is not None
         await asyncio.wait_for(asyncio.shield(self.task), timeout=10)
 
+    async def wait_ended(self) -> None:
+        """Wait for the server to end the answer by itself, the client still not reading."""
+        await self._ended()
+
     async def read_on(self) -> bytes:
         self._reading.set()
         await self._ended()
@@ -353,6 +357,37 @@ async def test_a_running_response_renews_its_slot(
     assert float(await redis.zscore(key, lease) or 0) > 1000
     await opened.read_on()
     assert await _leases(author) == 0
+
+
+async def test_a_reader_that_stops_reading_is_cut_off_and_frees_its_slot(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    cap: int,
+    monkeypatch: pytest.MonkeyPatch,
+    db_session: AsyncSession,
+) -> None:
+    """The send pace (``meeting_media_pace.SendPace``) ends a stalled response; its slot goes back, no audit row."""
+    from specivo.api import file_responses
+    from specivo.services import meeting_media_files
+    from specivo.services.meeting_media_pace import SendPace
+
+    now = [1000.0]
+    monkeypatch.setattr(meeting_media_files, "SendPace", lambda: SendPace(lambda: now[0]))
+    monkeypatch.setattr(file_responses, "BOUND_CHECK_SECONDS", 0.01)
+    number = await _meeting(client, world)
+    author = world.user("author").id
+    opened = await OpenResponse(client, _download(world, number), world.keys["author"]).start()
+    assert opened.status == 200
+    assert await _leases(author) == 1
+    rows = await _media_rows(db_session)
+    now[0] += 61.0  # one chunk in the first minute: far below the minimum rate
+    await opened.wait_ended()
+    assert await _leases(author) == 0
+    assert await _media_rows(db_session) == rows
+    sent = b"".join(m.get("body", b"") for m in opened.messages if m["type"] == "http.response.body")
+    assert 0 < len(sent) < len(CONTENT)
+    assert opened.messages[-1].get("more_body") is True  # cut, never completed
 
 
 # ---------------------------------------------------------------------------

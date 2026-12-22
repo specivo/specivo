@@ -20,6 +20,7 @@ import httpx
 import pytest
 from playwright.sync_api import BrowserContext, Page
 
+from specivo.core.http_protocol import HTTP_PROTOCOL
 from specivo.web.assets import missing_asset_manifests
 
 # ---------------------------------------------------------------------------
@@ -202,6 +203,8 @@ def _start_server(bind: str, port: int, env: dict[str, str], health_url: str) ->
             str(port),
             "--log-level",
             "warning",
+            "--http",
+            HTTP_PROTOCOL,
         ],
         env={**os.environ, **_E2E_SERVER_ENV, **env},
         stdout=subprocess.DEVNULL,
