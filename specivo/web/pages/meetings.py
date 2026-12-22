@@ -46,10 +46,12 @@ from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.meeting import STATUS_SCHEDULED, STATUSES, TRANSCRIPT_NONE, VISIBILITIES, Meeting
 from specivo.models.sprint import Sprint
+from specivo.services.api_key_scope import is_global_admin
 from specivo.services.meeting_access import require_access
 from specivo.services.meeting_history import history_rows
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
+from specivo.services.meeting_media_reprobe import can_reprobe
 from specivo.services.meeting_pages import PERIOD_DAYS, ListQuery, MeetingPageService
 from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_service import MeetingService
@@ -88,7 +90,7 @@ _series_pages = MeetingSeriesPageService()
 
 #: The tabs of a meeting page, in order; the first is the default.
 TABS = ("transcript", "summary", "links", "history")
-_NOTICES = frozenset({"created", "saved", "linked", "unlinked", "imported", "purged"})
+_NOTICES = frozenset({"created", "saved", "linked", "unlinked", "imported", "purged", "reprobed", "reprobe_none"})
 
 
 def list_path(key: str) -> str:
@@ -371,6 +373,7 @@ async def _render_detail(
         "link_error": link_form[0],
         "link_value": link_form[1],
         "can_manage": manage,
+        "can_reprobe": is_global_admin(user) and can_reprobe(meeting),
         "version_name": await _version_name(db, project, user, meeting.fixed_version_id),
         "sprint_name": await _sprint_name(db, project, meeting.sprint_id),
         "meeting_url": meeting_path(project.key, meeting.number),

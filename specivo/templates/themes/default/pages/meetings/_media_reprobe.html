@@ -1,0 +1,12 @@
+{# The recording's metadata state and "Probe again", for instance administrators, when its probe ended
+   without data for good (failed or unavailable; services/meeting_media_reprobe.py). A plain form: no JS. #}
+{% if can_reprobe and out.media %}
+<dt>{% trans %}Metadata{% endtrans %}</dt>
+<dd data-testid="meeting-media-probe-state">
+  <span class="sp-media-probe-state">{{ out.media.probe_status }}{% if out.media.probe_error %}: <code>{{ out.media.probe_error }}</code>{% endif %}</span>
+  <form method="post" action="{{ meeting_url | prefixed }}media/reprobe/" class="sp-media-reprobe" data-testid="meeting-media-reprobe-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="sp-btn sp-btn-ghost sp-btn-sm" data-testid="meeting-media-reprobe">{% trans %}Probe again{% endtrans %}</button>
+  </form>
+</dd>
+{% endif %}

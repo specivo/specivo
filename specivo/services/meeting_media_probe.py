@@ -53,6 +53,7 @@ across the instance log a warning and show on the admin dashboard
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -64,7 +65,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.after_commit import AfterCommitQueue
-from specivo.core.constants import MEETING_MEDIA_SUBDIR
+from specivo.core.constants import MEDIA_PROBE_KEPT_DOWNLOAD_ONLY, MEETING_MEDIA_SUBDIR
 from specivo.models.attachment import Attachment
 from specivo.models.meeting import Meeting
 from specivo.schemas.media_probe import ProbeResult
@@ -80,6 +81,8 @@ _PENDING_KEY = "meeting_media_probe:pending"
 PROBE_EXPIRES_SECONDS = 3000
 #: Attempts in all before a recording's probe is given up.
 MAX_ATTEMPTS = 5
+#: Probes the hourly sweep queues at most per run; an administrator's "probe again" queues as many at once.
+SWEEP_BATCH = 100
 #: A probe queued this long ago without a result is queued again.
 RETRY_PENDING_AFTER = timedelta(minutes=10)
 #: A probe that failed for a reason that may pass is tried again after this long.
@@ -137,6 +140,12 @@ def _queue_committed(items: list[tuple[int, int]]) -> None:
 _pending: AfterCommitQueue[tuple[int, int]] = AfterCommitQueue(_PENDING_KEY, _queue_committed)
 
 
+def queue_on_commit(session: AsyncSession, items: Iterable[tuple[int, int]]) -> None:
+    """Queue the probe of each ``(meeting_id, attachment_id)`` once the session's transaction commits."""
+    for item in items:
+        _pending.append(session, item)
+
+
 def pending_probes(session: AsyncSession) -> list[tuple[int, int]]:
     """The probes the session's transaction will queue when it commits (tests)."""
     return _pending.pending(session)
@@ -148,6 +157,17 @@ def _attempts() -> ColumnElement[int]:
 
 def _since(field: str) -> ColumnElement[datetime]:
     return since(Meeting.media_probe, field)
+
+
+def _state(*pairs: Any) -> ColumnElement[Any]:
+    """A new probe state from *pairs* (``jsonb_build_object``), keeping the current one's download-only mark.
+
+    The mark (``MEDIA_PROBE_KEPT_DOWNLOAD_ONLY``) is set when a recording whose
+    probe crashed ffprobe is probed again (``meeting_media_reprobe``); it
+    survives every state but a stored result.
+    """
+    kept = Meeting.media_probe[MEDIA_PROBE_KEPT_DOWNLOAD_ONLY]
+    return func.jsonb_strip_nulls(func.jsonb_build_object(*pairs, MEDIA_PROBE_KEPT_DOWNLOAD_ONLY, kept))
 
 
 def _holds(meeting_id: int, attachment_id: int) -> ColumnElement[bool]:
@@ -189,7 +209,7 @@ async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, now:
             media_probe_status=PENDING,
             media_duration_ms=None,
             media_playable=None,
-            media_probe=func.jsonb_build_object("attempts", _attempts() + 1, "queued_at", now.isoformat()),
+            media_probe=_state("attempts", _attempts() + 1, "queued_at", now.isoformat()),
         )
         .execution_options(synchronize_session=False)
     )
@@ -218,7 +238,7 @@ def _validated(raw: Any) -> ProbeResult:
         return ProbeResult(status="failed", error="invalid_result")
 
 
-def _stored_values(result: ProbeResult, attempts: int, now: datetime) -> dict[str, Any]:
+def _stored_values(result: ProbeResult, attempts: int, now: datetime, kept: bool) -> dict[str, Any]:
     if result.status == "ok" and result.probe is not None:
         return {
             "media_probe_status": "ok",
@@ -226,10 +246,13 @@ def _stored_values(result: ProbeResult, attempts: int, now: datetime) -> dict[st
             "media_probe": result.probe.model_dump(mode="json"),
             "media_playable": playability(result.probe)[0],
         }
+    state: dict[str, Any] = {"error": result.error or "unknown", "attempts": attempts, "at": now.isoformat()}
+    if kept:
+        state[MEDIA_PROBE_KEPT_DOWNLOAD_ONLY] = True
     return {
         "media_probe_status": result.status,
         "media_duration_ms": None,
-        "media_probe": {"error": result.error or "unknown", "attempts": attempts, "at": now.isoformat()},
+        "media_probe": state,
         "media_playable": "unknown",
     }
 
@@ -249,13 +272,18 @@ async def apply_result(
     :func:`rejected` verdict discards the upload (see the module docstring).
     The caller commits.
     """
-    attempts = await session.scalar(
-        select(_attempts()).where(_holds(meeting_id, attachment_id), Meeting.media_probe_status == PENDING)
-    )
-    if attempts is None:
+    row = (
+        await session.execute(
+            select(_attempts(), Meeting.media_probe[MEDIA_PROBE_KEPT_DOWNLOAD_ONLY].as_boolean()).where(
+                _holds(meeting_id, attachment_id), Meeting.media_probe_status == PENDING
+            )
+        )
+    ).first()
+    if row is None:
         return None
+    attempts, kept = row
     result = _validated(raw)
-    values = _stored_values(result, int(attempts), now)
+    values = _stored_values(result, int(attempts), now, kept is True)
     discard = rejected(result)
     if discard:
         values.update(
@@ -404,7 +432,7 @@ async def give_up(session: AsyncSession, now: datetime) -> int:
         .values(
             media_probe_status="failed",
             media_playable="unknown",
-            media_probe=func.jsonb_build_object("error", "gave_up", "attempts", _attempts(), "at", now.isoformat()),
+            media_probe=_state("error", "gave_up", "attempts", _attempts(), "at", now.isoformat()),
         )
         .execution_options(synchronize_session=False)
     )

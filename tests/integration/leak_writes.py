@@ -625,6 +625,14 @@ WRITES = tuple(sorted(WRITES, key=lambda case: _ORDER.index(case.id)))
 
 #: Write routes of the area that are not meeting writes, or have no agent path, with the reason.
 EXEMPT_WRITES: dict[tuple[str, str], str] = {
+    (
+        "POST",
+        "/api/v1/admin/meeting-media/reprobe/",
+    ): "administrators only; resets probe states and queues probes, returns counts only",
+    (
+        "POST",
+        "/api/v1/admin/meeting-media/{}/reprobe/",
+    ): "administrators only; resets one recording's probe state, returns counts only",
     ("POST", "/api/v1/admin/links/rebuild/"): "administrators only; queues a rebuild of derived graph rows",
     (
         "POST",

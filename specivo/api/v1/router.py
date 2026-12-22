@@ -15,6 +15,7 @@ from specivo.api.v1.admin.audit import router as admin_audit_router
 from specivo.api.v1.admin.email import router as admin_email_router
 from specivo.api.v1.admin.embedding_models import router as admin_embedding_models_router
 from specivo.api.v1.admin.maintenance_jobs import router as admin_maintenance_jobs_router
+from specivo.api.v1.admin.meeting_media import router as admin_meeting_media_router
 from specivo.api.v1.admin.metadata_presets import router as admin_metadata_presets_router
 from specivo.api.v1.admin.metadata_schemas import router as admin_metadata_schemas_router
 from specivo.api.v1.admin.projects import router as admin_projects_router
@@ -146,6 +147,7 @@ api_router.include_router(reactions_router)
 api_router.include_router(saved_filters_router)
 api_router.include_router(admin_embedding_models_router)
 api_router.include_router(admin_maintenance_jobs_router)
+api_router.include_router(admin_meeting_media_router)
 api_router.include_router(users_router)
 api_router.include_router(agent_sessions_router)
 api_router.include_router(evidence_trail_router)

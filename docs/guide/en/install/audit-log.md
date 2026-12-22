@@ -507,6 +507,7 @@ AI usage.
 | `meeting_media_uploaded`, `meeting_media_deleted` | the person or agent who uploaded or deleted the recording | `number` (the meeting's), for an upload `replaced`, the type and size; an agent's row adds `on_behalf_of` |
 | `meeting_media_expired` | none (the daily retention job) | `number`, `retention_days` |
 | `meeting_media_rejected` | none (the probe found the upload unreadable and deleted it) | `number`, `attachment_id`, `reason`, `main_side` |
+| `meeting_media_reprobe_requested` | the administrator who asked to probe recordings again (none from the command line) | `scope` (`all` or `meeting`), `count` (recordings reset to pending), `queued` (probes queued at once; the hourly job queues the rest), for one meeting `meeting_id` and `number`; from the command line `cli`, through an API key its principal |
 | `meeting_media_played` | whoever played the recording | `number`, `attachment_id`, `api_key_id` (none for a browser session); an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
 | `meeting_media_downloaded` | whoever downloaded the recording | the same; `partial` for ranges that do not include the first byte; `suppressed` when repeats were counted into this row |
 
