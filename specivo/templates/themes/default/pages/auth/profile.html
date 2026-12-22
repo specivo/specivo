@@ -44,6 +44,8 @@
           </form>
           {% endif %}
           <form method="post" action="{{ base }}/my/profile/avatar/" enctype="multipart/form-data" style="display:inline;margin-left:var(--sp-space-sm);">
+            {# Rendered first: the server reads the token only from the start of the body, and form.submit() skips the submit hook. #}
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <label class="sp-btn sp-btn-ghost" style="cursor:pointer;font-size:var(--sp-font-size-xs);">
               {% trans %}Upload photo{% endtrans %}
               <input type="file" name="file" accept="image/jpeg,image/png,image/webp" style="display:none;" data-avatar-upload>

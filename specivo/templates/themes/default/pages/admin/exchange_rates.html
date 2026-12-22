@@ -162,6 +162,8 @@
   <h3 class="sp-card-h3">{% trans %}Import a CSV file{% endtrans %}</h3>
   <p class="sp-text-muted sp-mb-md">{% trans size=csv_max_mb %}One rate per line: <code>date,base,quote,rate</code>, for example <code>2026-11-05,USD,THB,32.45</code>. The header line is optional; dates are YYYY-MM-DD and rates use a dot. A file with any bad line imports nothing. Up to {{ size }} MB.{% endtrans %}</p>
   <form method="post" action="{{ base }}/admin/exchange-rates/import/" enctype="multipart/form-data" class="sp-xr-import">
+    {# Rendered first: the server reads the token only from the start of the body. #}
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="file" name="file" accept=".csv,text/csv,text/plain" class="form-input" aria-label="{{ _('CSV file') }}">
     <textarea name="csv_text" rows="5" class="form-input sp-xr-textarea" placeholder="date,base,quote,rate" aria-label="{{ _('Or paste CSV lines') }}">{{ import_text }}</textarea>
     <div class="sp-xr-form">
