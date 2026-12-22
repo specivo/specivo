@@ -134,9 +134,10 @@ async def test_a_pending_change_of_another_column_is_kept(db_session: AsyncSessi
     """The UPDATE flushes first, so a change made on the object before it is not lost."""
     user = await _user(db_session, {})
     user.timezone = "Asia/Bangkok"
+    user_id = user.id
     await set_preference_key(db_session, user, "theme", "dark")
     db_session.expire_all()
-    reloaded = (await db_session.execute(select(User).where(User.id == user.id))).scalar_one()
+    reloaded = (await db_session.execute(select(User).where(User.id == user_id))).scalar_one()
     assert reloaded.timezone == "Asia/Bangkok" and reloaded.preferences == {"theme": "dark"}
 
 
