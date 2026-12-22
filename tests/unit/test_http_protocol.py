@@ -17,6 +17,7 @@ from contextlib import asynccontextmanager
 import anyio
 import pytest
 import uvicorn
+import uvloop
 
 from specivo.core.http_protocol import HTTP_PROTOCOL, AbortingHttpToolsProtocol
 
@@ -24,6 +25,8 @@ pytestmark = pytest.mark.unit
 
 #: One body message: uvicorn queues it whole, then makes the next send wait for the reader.
 CHUNK = 32 * 1024 * 1024
+#: The client's receive buffer.
+CLIENT_BUFFER = 64 * 1024
 #: The declared length: more than is ever sent.
 DECLARED = 4 * CHUNK
 
@@ -63,7 +66,12 @@ async def _serving(protocol: type | str) -> AsyncIterator[int]:
 
 async def _bytes_after_stalling(port: int) -> int:
     """Ask, read nothing for a second (the app gives up meanwhile), then read until the connection ends."""
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    # A small receive buffer, as a reader that has stopped would leave: the rest waits on the server's side.
+    client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, CLIENT_BUFFER)
+    client.connect(("127.0.0.1", port))
+    client.setblocking(False)
+    reader, writer = await asyncio.open_connection(sock=client)
     writer.write(b"GET / HTTP/1.1\r\nhost: test\r\n\r\n")
     await writer.drain()
     await asyncio.sleep(1.5)
@@ -81,18 +89,29 @@ async def _bytes_after_stalling(port: int) -> int:
     return received
 
 
-async def test_an_unfinished_answer_resets_its_connection() -> None:
-    async with _serving(AbortingHttpToolsProtocol) as port:
-        received = await _bytes_after_stalling(port)
-    # The app queued a whole chunk before it gave up; the reset throws most of it away (what the
-    # kernels had already moved to the client's side may still arrive).
-    assert received < CHUNK // 2
+LOOPS = {"asyncio": asyncio.new_event_loop, "uvloop": uvloop.new_event_loop}
 
 
-async def test_uvicorns_own_protocol_would_drain_it_all() -> None:
+async def _received(protocol: type | str) -> int:
+    async with _serving(protocol) as port:
+        return await _bytes_after_stalling(port)
+
+
+@pytest.mark.parametrize("loop", sorted(LOOPS))
+def test_an_unfinished_answer_resets_its_connection(loop: str) -> None:
+    """Run on both loops: the image's uvicorn picks uvloop."""
+    with asyncio.Runner(loop_factory=LOOPS[loop]) as runner:
+        received = runner.run(_received(AbortingHttpToolsProtocol))
+    # The app queued a whole chunk before it gave up; the reset throws it away, the kernel's send
+    # queue included (only what had already reached the client's side may still be read).
+    assert received < 2 * 1024 * 1024
+
+
+@pytest.mark.parametrize("loop", sorted(LOOPS))
+def test_uvicorns_own_protocol_would_drain_it_all(loop: str) -> None:
     """The control: a graceful close delivers everything queued, at the reader's pace."""
-    async with _serving("httptools") as port:
-        received = await _bytes_after_stalling(port)
+    with asyncio.Runner(loop_factory=LOOPS[loop]) as runner:
+        received = runner.run(_received("httptools"))
     assert received >= CHUNK
 
 

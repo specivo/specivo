@@ -1347,8 +1347,10 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   A response cannot keep its place by reading slowly: once its first 60 seconds have passed,
   Specivo ends a playback or download response that sent less than 8 KiB per second over the
   last 60 seconds, and any such response after 6 hours, however fast. It resets the connection,
-  dropping what was still queued for the reader, so the bundled nginx closes its side too and
-  its connection count goes down at once. It frees the place and logs one line at `INFO`
+  dropping what it still had queued for the reader. The bundled nginx closes its side once it
+  has passed on what it had already received from Specivo (a few MB at most): a reader that has
+  stopped is dropped by nginx's 60-second send timeout, and one that trickles keeps its
+  connection only that much longer. Specivo frees the place at once and logs one line at `INFO`
   (`Ended a file response`, with the reason); uvicorn adds its own line at `ERROR`,
   `ASGI callable returned without completing response.`, which is expected here and needs no
   alert. Nothing is written to the audit log. A player that was paused for a while, or a
