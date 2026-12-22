@@ -44,6 +44,10 @@ the link (and, in the meeting's project, the anchor) but never the words
 (``PassageLinkService.create_issue``): the transcript was found to hold
 something that must not spread, and a copy would carry it out of the
 meeting's reach before anyone notices.
+
+Not tracked: words copied on from such an issue into another (a copy of its
+description by hand or by a feature), words typed from passages not selected,
+and ``created_from`` links removed before migration 0179 (no row to backfill).
 """
 
 from __future__ import annotations

@@ -239,8 +239,9 @@ and redacting a passage lists the issues that still hold them (see
 In a meeting with a redaction, new issues get the link to the passages, never the words. Earlier
 versions did not record whether the quote was copied, so migration `0179` (new table
 `passage_quote_copies`) marks every issue created from passages before the upgrade as "may hold the
-words": every redaction of that meeting lists them. No
-action is needed.
+words": every redaction of that meeting lists them. An issue whose link to the passages was removed
+before the upgrade has no record and is not listed; if you redact such a meeting, check those issues
+yourself. No action is needed otherwise.
 
 ## Upgrading to 0.20.0
 
