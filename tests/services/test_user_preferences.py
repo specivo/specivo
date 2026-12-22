@@ -2,8 +2,9 @@
 
 A stale in-memory user (loaded before another change of a different key)
 never writes that other key back: neither through the helper nor through the
-callers that use it (week start, avatar colour, issue list view, activity
-page size, version sort).
+week start and avatar colour services. The other callers (issue list view,
+activity page size, version sort, sign-in) are covered by their integration
+tests in tests/integration/.
 """
 
 from __future__ import annotations
@@ -137,3 +138,18 @@ async def test_a_pending_change_of_another_column_is_kept(db_session: AsyncSessi
     db_session.expire_all()
     reloaded = (await db_session.execute(select(User).where(User.id == user.id))).scalar_one()
     assert reloaded.timezone == "Asia/Bangkok" and reloaded.preferences == {"theme": "dark"}
+
+
+async def test_a_pending_change_of_the_document_itself_is_merged(db_session: AsyncSession) -> None:
+    """An unflushed whole-document change is flushed first, then the key is merged into it."""
+    user = await _user(db_session, {})
+    user.preferences = {"theme": "dark"}
+    await set_preference_key(db_session, user, "activity_per_page", 50)
+    assert await _stored(db_session, user) == {"theme": "dark", "activity_per_page": 50}
+
+
+async def test_a_value_json_cannot_hold_is_refused(db_session: AsyncSession) -> None:
+    user = await _user(db_session, {"theme": "dark"})
+    with pytest.raises(ValueError, match="Out of range float"):
+        await set_preference_key(db_session, user, "ratio", float("nan"))
+    assert await _stored(db_session, user) == {"theme": "dark"}

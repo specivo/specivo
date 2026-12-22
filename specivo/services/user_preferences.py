@@ -22,6 +22,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.selectable import TextualSelect
 
     from specivo.models.user import User
 
@@ -54,7 +55,7 @@ def _checked_key(key: str) -> str:
     return key
 
 
-async def _write(session: AsyncSession, user: User, statement: Any, params: dict[str, Any]) -> None:
+async def _write(session: AsyncSession, user: User, statement: TextualSelect, params: dict[str, Any]) -> None:
     """Run *statement* for *user* and put the stored document on the in-memory object."""
     stored = (await session.execute(statement, {**params, "user_id": user.id})).scalar_one_or_none()
     if stored is None:
@@ -64,7 +65,7 @@ async def _write(session: AsyncSession, user: User, statement: Any, params: dict
 
 async def set_preference_key(session: AsyncSession, user: User, key: str, value: Any) -> None:
     """Store *value* (anything JSON can hold) under *key* in *user*'s preferences; other keys stay as stored."""
-    params = {"key": _checked_key(key), "value": json.dumps(value)}
+    params = {"key": _checked_key(key), "value": json.dumps(value, allow_nan=False)}
     await _write(session, user, _SET_KEY, params)
 
 

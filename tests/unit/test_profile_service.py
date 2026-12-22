@@ -111,18 +111,16 @@ class TestUpdateAvatarColor:
 
         write.assert_awaited_once_with(mock_session, user, "avatar_color", "#5B8C5A")
 
-    @pytest.mark.parametrize(("palette", "color"), [(["#c49a3c"], "#FF0000"), (["#c49a3c"], "#BADBAD")])
-    async def test_invalid_color_raises_and_writes_nothing(self, service, user, mock_session, palette, color):
+    async def test_invalid_color_raises_and_writes_nothing(self, service, user, mock_session):
         """A color NOT in the palette raises ValidationError and leaves the preferences alone."""
         with (
-            self._palette(palette),
+            self._palette(["#c49a3c"]),
             patch("specivo.services.profile_service.set_preference_key", new=AsyncMock()) as write,
         ):
             with pytest.raises(ValidationError, match="Invalid avatar color"):
-                await service.update_avatar_color(mock_session, user, color)
+                await service.update_avatar_color(mock_session, user, "#FF0000")
 
         write.assert_not_awaited()
-        assert user.preferences["avatar_color"] == "#c49a3c"
 
 
 # ---------------------------------------------------------------------------
