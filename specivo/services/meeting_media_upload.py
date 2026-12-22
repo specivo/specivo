@@ -18,6 +18,11 @@ Refusals, each leaving nothing on disk:
   whatever its name or declared type; 415 ``unsupported_media_type`` for a
   body that is not multipart;
 - 422 for a broken or cut-off form, no ``file`` part, more than one, or an empty file;
+- 413 ``media_quota_exceeded`` as soon as the file passes the room left in
+  the project's quota (*room*, from ``meeting_media_limits.admit``);
+- 507 ``insufficient_storage`` as soon as the attachments volume has less
+  than ``MEETING_MEDIA_MIN_FREE_GB`` free (checked after each batch of about
+  1 MiB is written, off the event loop);
 - 408 when the body pauses for longer than ``MEETING_MEDIA_BODY_IDLE_SECONDS``, or
   arrives slower than ``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` on average after that.
 
@@ -50,6 +55,7 @@ from specivo.core.constants import (
 )
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.services.meeting_media_limits import check_free_space, quota_exceeded, reserve_bytes
 from specivo.services.meeting_media_types import EXTENSIONS, SNIFF_BYTES, sniff
 
 CODE_TOO_LARGE = "media_too_large"
@@ -124,9 +130,10 @@ class _Part:
 class _Receiver:
     """The multipart callbacks: the ``file`` part goes to *out*, sniffed on its first bytes, counted and hashed."""
 
-    def __init__(self, out: IO[bytes], limit: int) -> None:
+    def __init__(self, out: IO[bytes], limit: int, room: int | None) -> None:
         self.out = out
         self.limit = limit
+        self.room = room
         self.digest = hashlib.sha256()
         self.size = 0
         self.other_bytes = 0
@@ -205,6 +212,8 @@ class _Receiver:
         self.size += len(chunk)
         if self.size > self.limit:
             raise too_large()
+        if self.room is not None and self.size > self.room:
+            raise quota_exceeded()
         if self.content_type is None:
             self.head += chunk[: SNIFF_BYTES - len(self.head)]
             if len(self.head) >= SNIFF_BYTES:
@@ -298,8 +307,9 @@ async def _batches(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
         yield b"".join(pending)
 
 
-async def _parse_into(request: Request, out: IO[bytes], limit: int) -> _Receiver:
-    receiver = _Receiver(out, limit)
+async def _parse_into(request: Request, out: IO[bytes], directory: Path, limit: int, room: int | None) -> _Receiver:
+    receiver = _Receiver(out, limit, room)
+    watch_space = reserve_bytes() > 0
     bound = limit + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES
     try:
         parser = MultipartParser(
@@ -312,6 +322,9 @@ async def _parse_into(request: Request, out: IO[bytes], limit: int) -> _Receiver
         async for piece in _batches(_chunks(request, bound)):
             # The callbacks write to disk: off the event loop.
             await asyncio.to_thread(parser.write, piece)
+            if watch_space:
+                # Other uploads and other writers share the volume: stop before it runs out.
+                await asyncio.to_thread(check_free_space, directory, 0)
         parser.finalize()
     except AppError:
         raise
@@ -320,15 +333,18 @@ async def _parse_into(request: Request, out: IO[bytes], limit: int) -> _Receiver
     return receiver
 
 
-async def receive(request: Request, upload_dir: Path) -> ReceivedMedia:
-    """Receive the request's ``file`` into *upload_dir*; see the module docstring for the refusals."""
+async def receive(request: Request, upload_dir: Path, *, room: int | None = None) -> ReceivedMedia:
+    """Receive the request's ``file`` into *upload_dir*; see the module docstring for the refusals.
+
+    *room* is the most the file may take within the project's quota (None: no quota).
+    """
     limit = file_limit()
     _check_declared(request, limit + MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES)
     await asyncio.to_thread(upload_dir.mkdir, parents=True, exist_ok=True)
     received = ReceivedMedia(path=upload_dir / f"{PART_PREFIX}{uuid.uuid4().hex}.part")
     try:
         with received.path.open("wb") as out:
-            receiver = await _parse_into(request, out, limit)
+            receiver = await _parse_into(request, out, upload_dir, limit, room)
         if not receiver.complete:
             raise ValidationError(_("The upload ended before the form did"), field=FILE_FIELD)
         if receiver.files == 0:

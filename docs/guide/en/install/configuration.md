@@ -72,6 +72,9 @@ docker compose up -d
 | `CORS_ORIGINS` | Other browser origins allowed to call the API with a signed-in user's cookies, e.g. `["https://tools.example.com"]`. Empty by default: Specivo's own pages need no entry. List only origins you trust. |
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
 | `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`, at most `2000`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
+| `MEETING_MEDIA_PROJECT_QUOTA_GB` | Total size of the recordings of all meetings of one project, in GB. Default `20`; `0` means no quota. An upload that would pass it is refused with `413` (`media_quota_exceeded`). See [Meeting recordings](#meeting-recordings). |
+| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` | Recording uploads one user may run at the same time. Default `2`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`). |
+| `MEETING_MEDIA_MIN_FREE_GB` | Free space, in GB, the attachments volume keeps after a recording upload. Default `2`; `0` turns the check off. An upload that would leave less is refused with `507` (`insufficient_storage`). |
 | `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (bundled in the media image). A path that does not exist turns the metadata off. |
 | `FFPROBE_TIMEOUT_SECONDS` | Seconds one probe may run before it is killed. Default `30`. |
 | `MEDIA_TOOL_MEMORY_MB` | Address space one ffprobe run may use, in MiB. Default `1024`. |
@@ -1279,6 +1282,24 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   whole server). Caddy and Traefik have no body limit by default. Many CDNs cap uploads at
   100 MB; set a lower `MEETING_MEDIA_MAX_SIZE_MB` behind one. An upload over the proxy's limit is
   refused by the proxy with its own `413` page.
+- **Limits beyond one file**, each turned off with `0`, and each refused before the recording
+  is stored, leaving nothing on disk:
+  - `MEETING_MEDIA_PROJECT_QUOTA_GB` (default 20) bounds the recordings of all meetings of a
+    project together, including meetings the uploader cannot open. An upload that would pass it
+    gets `413` with the code `media_quota_exceeded` (a single file over
+    `MEETING_MEDIA_MAX_SIZE_MB` stays `media_too_large`). Replacing a meeting's recording counts
+    the old file as freed. Lowering the quota deletes nothing; it only refuses new uploads.
+  - `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` (default 2) bounds the recording uploads one user
+    runs at the same time: one more gets `429` `media_uploads_busy` with a `Retry-After` header.
+    The count lives in Valkey; if Valkey cannot be reached, uploads are allowed and a warning is
+    logged.
+  - `MEETING_MEDIA_MIN_FREE_GB` (default 2) keeps that much free on the volume of the
+    attachments directory. Specivo checks it before the upload, counting the size the client
+    declares (or, when it declares none, the largest upload allowed: `MEETING_MEDIA_MAX_SIZE_MB`),
+    again after each megabyte written, and once the file has arrived: an upload that would leave
+    less gets `507` `insufficient_storage` and its partial file is removed. Keep it well above zero when the attachments share a volume with
+    PostgreSQL, so a full disk never stops the database. Sizes here are binary: 1 GB is
+    1024³ bytes.
 - **Playback and download** have routes of their own:
   `/api/v1/projects/<key>/meetings/<n>/media/stream/` plays the recording with HTTP range
   requests, so people can jump to any point, and `.../media/download/` downloads it. Both are for

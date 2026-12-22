@@ -409,6 +409,13 @@ class Settings(BaseSettings):
     # bundled nginx passes the media route through unbuffered under a fixed 2g
     # ceiling and lets the app enforce this limit (``nginx/default.conf``).
     meeting_media_max_size_mb: int = Field(default=500, ge=1, le=2000)
+    # Bounds beyond one file (``services/meeting_media_limits.py``), each 0 to turn it off:
+    # the recordings of all meetings of one project together (413 ``media_quota_exceeded``),
+    # media uploads one user runs at the same time (429 ``media_uploads_busy``), and the free
+    # space the attachments volume keeps after an upload (507 ``insufficient_storage``).
+    meeting_media_project_quota_gb: int = Field(default=20, ge=0)
+    meeting_media_max_concurrent_uploads: int = Field(default=2, ge=0)
+    meeting_media_min_free_gb: int = Field(default=2, ge=0)
 
     # Avatar photos
     avatar_upload_dir: str = "data/avatars"
