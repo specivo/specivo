@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.api.v1.admin import refuse_api_key, require_admin_api, require_admin_session_api
+from specivo.api.deps import refuse_api_key
+from specivo.api.v1.admin import require_admin_api, require_admin_session_api
 from specivo.api.v1.hermes_receivers import created_out, patched_out
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError

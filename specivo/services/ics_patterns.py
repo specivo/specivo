@@ -42,8 +42,17 @@ from specivo.services.calendar_recurring import (
     pattern_url,
     visible_patterns,
 )
+from specivo.services.ics_events import (
+    FALLBACK_DAYS,
+    FEED_RECURRING,
+    FeedContext,
+    FeedKind,
+    all_day,
+    clean_text,
+    new_event,
+    register_feed_kind,
+)
 from specivo.services.ics_rrule import UnsupportedRuleError, export_rule, fallback_reason
-from specivo.services.ics_service import FALLBACK_DAYS, FeedContext, all_day, clean_text, new_event
 from specivo.services.recurrence import RecurrenceSpec, expand_macros, expand_occurrences
 from specivo.services.recurrence.macros import has_macros
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -192,3 +201,6 @@ def _event(
     event.add("description", clean_text(_("Recurring task") + "\n" + url))
     event.add("url", url)
     return event
+
+
+register_feed_kind(FeedKind(FEED_RECURRING, frozenset(), pattern_events))

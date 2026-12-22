@@ -12,14 +12,13 @@ from specivo.core.app_url import absolute_url
 from specivo.core.logging import FeedTokenFilter, install_feed_token_redaction, redact_feed_tokens
 from specivo.models.user import User
 from specivo.services.calendar_model import ISSUE_DUE, ISSUE_SPAN, VERSION, CalendarItem
+from specivo.services.ics_events import FeedContext, clean_text
 from specivo.services.ics_service import (
     FEED_ISSUES,
     FEED_RECURRING,
     SPAN_SPAN,
-    FeedContext,
     FeedOptions,
     _default_event,
-    clean_text,
     empty_calendar,
     feed_kinds,
 )

@@ -24,7 +24,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response, status
 
-from specivo.api.v1.admin import refuse_api_key
+from specivo.api.deps import refuse_api_key
 from specivo.core.database import DbSession
 from specivo.core.security import get_account_user
 from specivo.models.calendar_feed import CalendarFeed
@@ -60,7 +60,6 @@ async def create_feed(
     """Create a feed; ``url`` is in this answer only. Signed-in session only."""
     refuse_api_key(request)
     feed, key, token = await _service.create(db, current_user, body, request)
-    await db.refresh(feed)
     return _created(feed, key, token)
 
 
