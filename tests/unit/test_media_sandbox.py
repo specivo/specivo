@@ -326,6 +326,35 @@ def test_no_signal_owner_and_no_change_to_another_process(tmp_path: Path) -> Non
 
 
 @needs_sandbox
+def test_priorities_cannot_be_set_for_any_process_user_or_group(tmp_path: Path) -> None:
+    """The worker runs under the same uid: PRIO_USER or a process group with 0 would reach it."""
+    code = (
+        "import ctypes, os, platform\n"
+        "libc = ctypes.CDLL(None, use_errno=True)\n"
+        "ioprio_set = {'x86_64': 251, 'aarch64': 30}[platform.machine()]\n"
+        + "".join(
+            (
+                attempt("user", "os.setpriority(os.PRIO_USER, 0, 19)"),
+                attempt("group", "os.setpriority(os.PRIO_PGRP, 0, 19)"),
+                attempt("process", "os.setpriority(os.PRIO_PROCESS, 0, 19)"),
+            )
+        )
+        + "for label, which in (('io_process', 1), ('io_group', 2), ('io_user', 3)):\n"
+        "    ctypes.set_errno(0)\n"
+        "    result = libc.syscall(ioprio_set, which, 0, (3 << 13) | 7)\n"  # IOPRIO_CLASS_IDLE
+        "    print(label, result, ctypes.get_errno())\n"
+    )
+    assert run_python(code, tmp_path).splitlines() == [
+        "user errno 1",
+        "group errno 1",
+        "process errno 1",
+        "io_process -1 1",
+        "io_group -1 1",
+        "io_user -1 1",
+    ]
+
+
+@needs_sandbox
 def test_newer_calls_are_refused_by_number_and_unreviewed_ones_do_not_exist(tmp_path: Path) -> None:
     """Raw numbers, as a libseccomp that does not know the names would leave them."""
     code = (
