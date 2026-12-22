@@ -5,6 +5,8 @@
   link asked for before the current password was set is refused at
   confirmation as well (defence in depth).
 - An unused password-reset link stops working after "sign out everywhere".
+- A voluntary password change ends both kinds of link, and a pending change
+  older than the current password gets no new link.
 - An administrator's direct email change ends the person's sessions; an
   administrator changing their own address keeps the session they used.
 """
@@ -238,3 +240,43 @@ class TestAdminSignOutRefusals:
         assert anonymous is not None
         refused = await admin_client.post(f"/api/v1/admin/users/{anonymous.id}/sign-out-everywhere/")
         assert (refused.status_code, _code(refused)) == (403, "anonymous_user_protected")
+
+
+class TestPasswordChangeEndsLinks:
+    async def test_a_voluntary_change_cancels_the_pending_links(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        user = await _person(db_session, "rl_voluntary")
+        link = await _pending_link(db_session, user, "rl-voluntary-new@example.com")
+        await _reset_link(db_session, user, "rl-voluntary-reset-token")
+        access = await _sign_in(client, user.login)
+
+        changed = await client.post(
+            "/api/v1/auth/change-password/",
+            json={"current_password": TEST_PASSWORD, "new_password": NEW_PASSWORD},
+            headers={"Authorization": f"Bearer {access}"},
+        )
+        assert changed.status_code == 200, changed.text
+
+        resp = await _confirm(client, link)
+        assert (resp.status_code, _code(resp)) == (400, "email_change_link_superseded")
+        reset = await client.post(
+            "/api/v1/auth/reset-password/",
+            json={"token": "rl-voluntary-reset-token", "new_password": "Yet-Another-Passw0rd!"},
+        )
+        assert (reset.status_code, _code(reset)) == (400, "password_reset_invalid")
+
+    async def test_resend_of_a_change_older_than_the_password_is_refused(self, db_session: AsyncSession) -> None:
+        from specivo.core.exceptions import AppError
+
+        user = await _person(db_session, "rl_resend_old")
+        await _pending_link(db_session, user, "rl-resend-old-new@example.com")
+        # The password changed after the request by a path that left the row alone.
+        user.password_changed_at = utcnow() + timedelta(seconds=1)
+        await db_session.commit()
+
+        with patch(MAIL_DELAY) as delay, pytest.raises(AppError) as refused:
+            await EmailChangeService().resend(db_session, user)
+
+        assert (refused.value.status_code, refused.value.code) == (404, "email_change_no_pending")
+        delay.assert_not_called()

@@ -501,7 +501,8 @@ class EmailChangeService:
         await self._refuse_unchangeable(db, user)
         await _check_rate(ACCOUNT_RATE_LIMIT, str(user.id))
         row = await self._live_row(db, user.id)
-        if row is None:
+        # A change asked for before the current password was set is over (see confirm): no new link.
+        if row is None or _older_than_password(row, user):
             raise _error("email_change_no_pending", 404)
         await _check_rate(ADDRESS_RATE_LIMIT, _address_bucket(row.new_email))
         return await self._issue(db, user, row.new_email, resend=True)
@@ -632,8 +633,8 @@ class EmailChangeService:
         if user is None or user.is_system_principal or user.status not in ("active", "locked"):
             return "email_change_link_invalid"
         if _older_than_password(row, user):
-            # Defence in depth: every password change also ends pending links (a recovery path
-            # invalidates the row), so a link from before the new password never moves the account.
+            # Defence in depth: every password change and recovery path also invalidates the row,
+            # so a link from before the current password never moves the account.
             return "email_change_link_superseded"
         if await self.managed_by_idp(db, user.id):
             return "email_change_managed_by_idp"

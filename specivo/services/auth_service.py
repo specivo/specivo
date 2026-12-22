@@ -931,8 +931,9 @@ class AuthService:
         the current one; ``AppError`` (422) when the new password fails the
         password policy.
 
-        The caller is responsible for revoking the user's other sessions and
-        for writing the audit trail.
+        A pending email-change link and unused password-reset links end with
+        the old password. The caller is responsible for revoking the user's
+        other sessions and for writing the audit trail.
         """
         # Accounts without a password (service accounts authenticate by API
         # key, SSO-only users through their identity provider) have nothing to
@@ -972,6 +973,16 @@ class AuthService:
                 status_code=400,
                 field="new_password",
             )
+
+        # A new password ends what was started under the old one: a pending
+        # email-change link and unused reset links, under the owner's row lock
+        # (the lock the feed sweep takes, so the forced path keeps its order).
+        from specivo.services.account_recovery_links import invalidate_email_changes, invalidate_password_resets
+        from specivo.services.calendar_feed_revocation import lock_owner
+
+        await lock_owner(session, user.id)
+        await invalidate_email_changes(session, user.id)
+        await invalidate_password_resets(session, user.id)
 
         # The current password verified. If it was stored under a legacy or
         # outdated hash, record that it is being upgraded — here by the new
