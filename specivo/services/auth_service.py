@@ -312,13 +312,14 @@ class AuthService:
             import random
 
             from specivo.services.settings_service import SettingsService
+            from specivo.services.user_preferences import AVATAR_COLOR_KEY, set_preference_key
 
             # The palette read falls back to the default palette itself, so
             # only a database error or a bug can raise here: let it fail the
             # sign-in rather than leave a broken transaction behind.
             palette = await SettingsService().get_avatar_palette(session)
             color = random.choice(palette)  # noqa: S311
-            user.preferences = {**user.preferences, "avatar_color": color}
+            await set_preference_key(session, user, AVATAR_COLOR_KEY, color)
 
         # 7 & 8. Generate tokens
         refresh_raw = _make_refresh_token()

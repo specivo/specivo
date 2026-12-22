@@ -412,7 +412,7 @@ async def update_preferences(
         user.timezone = timezone
 
     if calendar_week_start is not None:
-        set_week_start(user, calendar_week_start.strip().lower())
+        await set_week_start(db, user, calendar_week_start.strip().lower())
 
     await db.commit()
 

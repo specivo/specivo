@@ -80,76 +80,49 @@ class TestVerifyMagicBytes:
 
 @pytest.mark.unit
 class TestUpdateAvatarColor:
+    """Validation only; the write itself is covered in tests/services/test_user_preferences.py."""
+
     @pytest.fixture()
     def service(self):
         return ProfileService()
 
     @pytest.fixture()
     def user(self):
-        return UserFactory.build(preferences={})
+        return UserFactory.build(preferences={"avatar_color": "#c49a3c"})
 
     @pytest.fixture()
     def mock_session(self):
         return AsyncMock()
 
-    async def test_valid_color_updates_preferences(self, service, user, mock_session):
-        """A color present in the palette is persisted in user.preferences."""
-        palette = ["#5B8C5A", "#7B68AE", "#c49a3c"]
-        with patch(
+    @staticmethod
+    def _palette(colors):
+        return patch(
             "specivo.services.profile_service.SettingsService.get_avatar_palette",
-            new=AsyncMock(return_value=palette),
+            new=AsyncMock(return_value=colors),
+        )
+
+    async def test_valid_color_writes_only_the_avatar_key(self, service, user, mock_session):
+        """A color present in the palette is stored under ``avatar_color`` through the single-key helper."""
+        with (
+            self._palette(["#5B8C5A", "#7B68AE", "#c49a3c"]),
+            patch("specivo.services.profile_service.set_preference_key", new=AsyncMock()) as write,
         ):
             await service.update_avatar_color(mock_session, user, "#5B8C5A")
 
-        assert user.preferences["avatar_color"] == "#5B8C5A"
+        write.assert_awaited_once_with(mock_session, user, "avatar_color", "#5B8C5A")
 
-    async def test_second_call_overwrites_existing_color(self, service, user, mock_session):
-        """Calling update_avatar_color twice applies the latest color."""
-        palette = ["#5B8C5A", "#7B68AE"]
-        with patch(
-            "specivo.services.profile_service.SettingsService.get_avatar_palette",
-            new=AsyncMock(return_value=palette),
-        ):
-            await service.update_avatar_color(mock_session, user, "#5B8C5A")
-            await service.update_avatar_color(mock_session, user, "#7B68AE")
-
-        assert user.preferences["avatar_color"] == "#7B68AE"
-
-    async def test_invalid_color_raises_validation_error(self, service, user, mock_session):
-        """A color NOT in the palette must raise ValidationError."""
-        palette = ["#c49a3c"]
-        with patch(
-            "specivo.services.profile_service.SettingsService.get_avatar_palette",
-            new=AsyncMock(return_value=palette),
+    @pytest.mark.parametrize(("palette", "color"), [(["#c49a3c"], "#FF0000"), (["#c49a3c"], "#BADBAD")])
+    async def test_invalid_color_raises_and_writes_nothing(self, service, user, mock_session, palette, color):
+        """A color NOT in the palette raises ValidationError and leaves the preferences alone."""
+        with (
+            self._palette(palette),
+            patch("specivo.services.profile_service.set_preference_key", new=AsyncMock()) as write,
         ):
             with pytest.raises(ValidationError, match="Invalid avatar color"):
-                await service.update_avatar_color(mock_session, user, "#FF0000")
+                await service.update_avatar_color(mock_session, user, color)
 
-    async def test_invalid_color_does_not_mutate_preferences(self, service, user, mock_session):
-        """Failed update must leave user.preferences unchanged."""
-        user.preferences = {"avatar_color": "#c49a3c"}
-        palette = ["#c49a3c"]
-        with patch(
-            "specivo.services.profile_service.SettingsService.get_avatar_palette",
-            new=AsyncMock(return_value=palette),
-        ):
-            with pytest.raises(ValidationError):
-                await service.update_avatar_color(mock_session, user, "#BADBAD")
-
+        write.assert_not_awaited()
         assert user.preferences["avatar_color"] == "#c49a3c"
-
-    async def test_color_with_existing_preferences_preserved(self, service, mock_session):
-        """update_avatar_color merges into existing prefs, not replacing the dict."""
-        user = UserFactory.build(preferences={"theme": "dark", "avatar_color": "#old"})
-        palette = ["#5B8C5A"]
-        with patch(
-            "specivo.services.profile_service.SettingsService.get_avatar_palette",
-            new=AsyncMock(return_value=palette),
-        ):
-            await service.update_avatar_color(mock_session, user, "#5B8C5A")
-
-        assert user.preferences["theme"] == "dark"
-        assert user.preferences["avatar_color"] == "#5B8C5A"
 
 
 # ---------------------------------------------------------------------------

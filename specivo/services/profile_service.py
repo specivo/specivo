@@ -10,6 +10,7 @@ from specivo.core.config import get_settings
 from specivo.core.exceptions import ValidationError
 from specivo.models.user import User
 from specivo.services.settings_service import SettingsService
+from specivo.services.user_preferences import AVATAR_COLOR_KEY, set_preference_key
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ class ProfileService:
         palette = await SettingsService().get_avatar_palette(session)
         if color not in palette:
             raise ValidationError(f"Invalid avatar color. Choose from: {', '.join(palette)}")
-        user.preferences = {**user.preferences, "avatar_color": color}
+        await set_preference_key(session, user, AVATAR_COLOR_KEY, color)
 
     async def upload_avatar(
         self,

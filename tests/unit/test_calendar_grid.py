@@ -19,7 +19,6 @@ from specivo.services.week_start import (
     SUNDAY,
     first_weekday,
     language_week_start,
-    set_week_start,
     week_start_preference,
 )
 from specivo.web.calendar_grid import (
@@ -109,17 +108,14 @@ def test_language_week_start_uses_the_likely_region() -> None:
 
 
 def test_the_preference_overrides_the_language() -> None:
-    user = SimpleNamespace(language="en", preferences={})
-    assert first_weekday(user) == SUNDAY
-    assert set_week_start(user, "monday") and user.preferences == {PREFERENCE_KEY: "monday"}
+    # Storing the preference is covered in tests/services/test_user_preferences.py.
+    assert first_weekday(SimpleNamespace(language="en", preferences={})) == SUNDAY
+    user = SimpleNamespace(language="en", preferences={PREFERENCE_KEY: "monday"})
     assert first_weekday(user) == MONDAY and week_start_preference(user) == "monday"
     french = SimpleNamespace(language="fr", preferences={"avatar_color": "#123456", PREFERENCE_KEY: "saturday"})
     assert first_weekday(french) == SATURDAY
-    assert set_week_start(french, "auto")
-    assert french.preferences == {"avatar_color": "#123456"} and first_weekday(french) == MONDAY
-    assert set_week_start(french, "sunday") and set_week_start(french, "")
-    assert week_start_preference(french) == ""
-    assert not set_week_start(french, "friday") and week_start_preference(french) == ""
+    french.preferences = {"avatar_color": "#123456"}
+    assert first_weekday(french) == MONDAY and week_start_preference(french) == ""
     assert week_start_preference(SimpleNamespace(preferences={PREFERENCE_KEY: "nonsense"})) == ""
 
 
@@ -295,7 +291,6 @@ def test_month_lists_timed_items_on_their_start_day() -> None:
 def test_stored_preferences_that_are_not_an_object_follow_the_language():
     user = SimpleNamespace(language="fr", preferences=["broken"])
     assert week_start_preference(user) == "" and first_weekday(user) == MONDAY
-    assert set_week_start(user, "sunday") and user.preferences == {"calendar_week_start": "sunday"}
     user.preferences = {"calendar_week_start": ["sunday"]}
     assert week_start_preference(user) == ""
 

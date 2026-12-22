@@ -21,9 +21,9 @@ _journal_svc = JournalService()
 
 def _activity_per_page(user: User) -> int:
     """The reader's activity page size (their preference when it is one of the offered sizes)."""
-    from specivo.core.constants import ACTIVITY_DEFAULT_PER_PAGE, ACTIVITY_PER_PAGE_OPTIONS
+    from specivo.core.constants import ACTIVITY_DEFAULT_PER_PAGE, ACTIVITY_PER_PAGE_KEY, ACTIVITY_PER_PAGE_OPTIONS
 
-    per_page = user.preferences.get("activity_per_page", ACTIVITY_DEFAULT_PER_PAGE)
+    per_page = user.preferences.get(ACTIVITY_PER_PAGE_KEY, ACTIVITY_DEFAULT_PER_PAGE)
     return per_page if per_page in ACTIVITY_PER_PAGE_OPTIONS else ACTIVITY_DEFAULT_PER_PAGE
 
 

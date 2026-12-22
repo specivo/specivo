@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING
 
 from babel.core import Locale, UnknownLocaleError, get_global
 
+from specivo.services.user_preferences import drop_preference_key, set_preference_key
+
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from specivo.models.user import User
 
 #: The key in ``users.preferences``.
@@ -58,14 +62,17 @@ def first_weekday(user: User) -> int:
     return WEEK_STARTS[chosen] if chosen else language_week_start(user.language or "en")
 
 
-def set_week_start(user: User, value: str) -> bool:
-    """Store *value* (a key of :data:`WEEK_STARTS`; "" or ``auto`` follows the language); False for another value."""
+async def set_week_start(session: AsyncSession, user: User, value: str) -> bool:
+    """Store *value* (a key of :data:`WEEK_STARTS`; "" or ``auto`` follows the language); False for another value.
+
+    Only this key is written (atomically in the database); the user's other preferences stay as stored.
+    """
     if value == FOLLOW_LANGUAGE:
         value = ""
     if value and value not in WEEK_STARTS:
         return False
-    prefs = {key: val for key, val in _preferences(user).items() if key != PREFERENCE_KEY}
     if value:
-        prefs[PREFERENCE_KEY] = value
-    user.preferences = prefs
+        await set_preference_key(session, user, PREFERENCE_KEY, value)
+    else:
+        await drop_preference_key(session, user, PREFERENCE_KEY)
     return True

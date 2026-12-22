@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import ACTIVITY_PER_PAGE_OPTIONS
+from specivo.core.constants import ACTIVITY_PER_PAGE_KEY, ACTIVITY_PER_PAGE_OPTIONS
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ValidationError
 from specivo.core.rate_limit import rate_limit
@@ -15,6 +15,7 @@ from specivo.models.user import User
 from specivo.schemas.reaction import UserAutocompleteOut
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.user_listing import visible_users_clause
+from specivo.services.user_preferences import set_preference_key
 from specivo.services.version_service import VERSION_SORT_OPTIONS, VERSION_SORT_PREFERENCE
 
 router = APIRouter(tags=["users"])
@@ -79,9 +80,8 @@ async def update_activity_per_page(
     """Save the user's activity items-per-page preference."""
     if per_page not in ACTIVITY_PER_PAGE_OPTIONS:
         raise ValidationError(f"Invalid per_page. Allowed: {ACTIVITY_PER_PAGE_OPTIONS}")
-    current_user.preferences = {**current_user.preferences, "activity_per_page": per_page}
-    await db.flush()
-    return {"activity_per_page": per_page}
+    await set_preference_key(db, current_user, ACTIVITY_PER_PAGE_KEY, per_page)
+    return {ACTIVITY_PER_PAGE_KEY: per_page}
 
 
 @router.patch(
@@ -97,6 +97,5 @@ async def update_version_sort(
     """Save how the user sorts version lists (roadmap and project versions)."""
     if sort not in VERSION_SORT_OPTIONS:
         raise ValidationError(f"Invalid sort. Allowed: {list(VERSION_SORT_OPTIONS)}")
-    current_user.preferences = {**current_user.preferences, VERSION_SORT_PREFERENCE: sort}
-    await db.flush()
+    await set_preference_key(db, current_user, VERSION_SORT_PREFERENCE, sort)
     return {VERSION_SORT_PREFERENCE: sort}
