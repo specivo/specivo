@@ -1316,13 +1316,19 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   explicitly on these routes; the timeout restarts on each write, so a slow read that keeps going is
   not cut off).
 - **Upload connections** (`.../media/`) are limited in the bundled nginx too: 4 open at once per
-  client address (counted like playback, IPv6 per /64), which leaves room for a few people behind
-  one address, and 20 on the whole instance; one more gets `429`. The per-user upload cap below
-  applies as well. When Specivo refuses an upload, its answer carries `Connection: close`, so the
-  rest of the body is not read: nginx stops passing it on, closes the connection after the answer
-  and throws away what the client still sends for at most 30 seconds (its `lingering_time`).
-  Specivo itself closes the connection once that answer is sent, so a proxy of your own does not
-  have to pass the rest of the body on either.
+  client address (counted like playback, IPv6 per /64), which leaves room for a second person
+  behind one address, and 20 on the whole instance; one more gets `429`. Only uploads count;
+  deleting a recording does not. The per-user upload cap below applies as well. As with playback,
+  behind a proxy of your own that nginx does not trust (see
+  [Client addresses behind a proxy](#client-addresses-behind-a-proxy)), every client shares one
+  address, and the whole instance gets 4 uploads at once. When Specivo refuses an upload before
+  its body has arrived, nginx stops passing the body on, closes the connection after the answer
+  and throws away what the client still sends for at most 10 seconds (`lingering_time`, set on
+  this route); the connection counts against the limits until then.
+  Without the bundled nginx, Specivo's refusal carries `Connection: close` and Specivo closes the
+  connection once the answer is sent instead of reading the rest of the body. A proxy of your own
+  that streams request bodies to Specivo then stops there too; one that buffers the whole body
+  first (nginx's default, `proxy_request_buffering on`) has already taken it in.
 - **Playback and download per user:** `MEETING_MEDIA_MAX_STREAMS_PER_USER` (default 10, `0` turns
   it off) bounds the playback and download responses one user has open at the same time, whatever
   their addresses, so one account cannot take the instance's 200 connections alone. A request
@@ -1383,8 +1389,8 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   default) keeps recordings. A recording uploaded to a meeting already older than that is deleted
   at the next run.
 - **Clients:** a browser session uploading a recording sends the `X-CSRF-Token` header, as
-  Specivo's own pages do; a `csrf_token` form field is read only from forms up to the attachment
-  limit. API keys need neither.
+  Specivo's own pages do; without it the upload is refused with `403` at once, and its body is
+  never searched for a `csrf_token` form field. API keys need neither.
 
 ### Recording metadata (ffprobe) {#recording-metadata}
 

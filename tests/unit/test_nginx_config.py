@@ -255,8 +255,19 @@ _UPLOAD = "^${STEALTH_PREFIX}/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/?
 def test_recording_uploads_have_their_own_connection_zones():
     """Per client (IPv6 by /64) and instance-wide, apart from the playback zones so neither starves the other."""
     text = _CONF.read_text()
-    assert "limit_conn_zone $specivo_client_key zone=specivo_media_upload:10m;" in text
-    assert "limit_conn_zone $server_name zone=specivo_media_upload_all:1m;" in text
+    assert "limit_conn_zone $specivo_upload_key zone=specivo_media_upload:10m;" in text
+    assert "limit_conn_zone $specivo_upload_instance zone=specivo_media_upload_all:1m;" in text
+
+
+def test_only_uploads_count_against_the_upload_zones():
+    """The keys are empty for every method but POST, and nginx does not count an empty key."""
+    text = _CONF.read_text()
+    keys = (("$specivo_upload_key", "$specivo_client_key"), ("$specivo_upload_instance", "$server_name"))
+    for variable, value in keys:
+        block = re.search(r"map \$request_method " + re.escape(variable) + r" \{(?P<body>[^}]*)\}", text)
+        assert block, variable
+        rules = {" ".join(line.split()) for line in block.group("body").splitlines() if line.strip()}
+        assert rules == {f"POST {value};", 'default "";'}
 
 
 def test_the_upload_location_caps_open_connections_per_client_and_instance():
@@ -280,3 +291,6 @@ def test_the_upload_location_streams_the_body_and_lets_nginx_ask_the_app_to_clos
     directives = _directives(_regex_location(_UPLOAD))
     assert "proxy_request_buffering off;" in directives
     assert not any(d.startswith("proxy_set_header Connection") for d in directives)
+    # A refused upload keeps its slot while nginx drops the rest of its body: at most 10 s.
+    assert "lingering_time 10s;" in directives
+    assert not any(d.startswith("lingering_close") for d in directives)

@@ -235,3 +235,37 @@ async def test_refusals_on_other_routes_keep_the_connection(client: AsyncClient,
     delete = await call(client, world, "author", "DELETE", f"{world.base}{number}/media/")
     assert delete.status_code == 404
     assert "connection" not in delete.headers
+
+
+async def test_the_path_without_its_slash_is_redirected_and_closes(client: AsyncClient, world: World) -> None:
+    """The router redirects before reading the body: the client resends it on a new connection."""
+    number = await _meeting(client, world)
+    files = {"file": ("call.mp3", samples.mp3(), "audio/mpeg")}
+    resp = await call(client, world, "author", "POST", f"{world.base}{number}/media", files=files)
+    assert resp.status_code == 307, resp.text
+    assert resp.headers.get_list("connection") == ["close"]
+
+
+async def test_a_session_cookie_without_the_csrf_header_is_refused_before_the_body(
+    client: AsyncClient, world: World
+) -> None:
+    """Any cookie value makes the CSRF check apply; the upload's body is never searched for a form token."""
+    number = await _meeting(client, world)
+    boundary = "sp-csrf-boundary"
+    sent = 0
+
+    async def body() -> AsyncIterator[bytes]:
+        nonlocal sent
+        yield f'--{boundary}\r\nContent-Disposition: form-data; name="csrf_token"\r\n\r\nx\r\n'.encode()
+        for _ in range(50):
+            sent += 1
+            yield samples.mp3(64 * 1024)
+        yield f"\r\n--{boundary}--\r\n".encode()
+
+    resp = await client.post(
+        f"{world.base}{number}/media/",
+        content=body(),
+        headers={"Cookie": "access_token=x; csrf_token=x", "Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    _closes(resp, 403)
+    assert sent == 0

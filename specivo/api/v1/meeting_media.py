@@ -42,7 +42,8 @@ the request start gives (401; 403 for a key's IP allowlist and the SSO key
 policy) (``specivo.services.request_credentials``). See
 ``specivo.services.meeting_media_service``.
 
-Every refusal of an upload (any status of 400 or more) carries ``Connection:
+Every answer to an upload but a stored one (any status outside 2xx: refusals,
+and the redirect of the path without its slash) carries ``Connection:
 close``, so the server does not read the rest of a body it will not take
 (``specivo.core.close_on_refusal``, matched by :func:`upload_path`).
 """
@@ -87,9 +88,10 @@ def upload_path(prefix: str) -> re.Pattern[str]:
     """The upload route's paths under ``prefix`` (the base path and the API router's prefix).
 
     The same shape as the route and as its nginx location: digits only for the number, and the
-    slash before the end optional (a request without it is redirected, not served).
+    slash before the end optional (a request without it is redirected, not served). Match it
+    with ``fullmatch``.
     """
-    return re.compile("^" + re.escape(prefix) + r"/projects/[^/]+/meetings/[0-9]+/media/?$")
+    return re.compile(re.escape(prefix) + r"/projects/[^/]+/meetings/[0-9]+/media/?")
 
 
 _UPLOAD_BODY = {

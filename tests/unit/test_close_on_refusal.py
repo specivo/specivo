@@ -43,8 +43,16 @@ async def test_a_refused_upload_closes(status: int) -> None:
     assert (b"connection", b"close") in headers
 
 
-@pytest.mark.parametrize("status", [200, 201, 204, 307])
-async def test_an_answer_below_400_keeps_the_connection(status: int) -> None:
+@pytest.mark.parametrize("status", [301, 307, 308])
+async def test_a_redirect_of_an_upload_closes(status: int) -> None:
+    """The router redirects the path without its slash before reading the body."""
+    app = CloseOnRefusalMiddleware(_answering(status), method="POST", path=_PATH)
+    headers = await _headers(app, "POST", "/api/v1/projects/ACME/meetings/12/media")
+    assert (b"connection", b"close") in headers
+
+
+@pytest.mark.parametrize("status", [200, 201, 204])
+async def test_a_success_keeps_the_connection(status: int) -> None:
     app = CloseOnRefusalMiddleware(_answering(status), method="POST", path=_PATH)
     headers = await _headers(app, "POST", "/api/v1/projects/ACME/meetings/12/media/")
     assert all(name != b"connection" for name, _ in headers)
@@ -58,6 +66,7 @@ async def test_an_answer_below_400_keeps_the_connection(status: int) -> None:
         ("POST", "/api/v1/projects/ACME/meetings/12/transcript/"),
         ("POST", "/api/v1/attachments/"),
         ("POST", "/x/api/v1/projects/ACME/meetings/12/media/"),
+        ("POST", "/api/v1/projects/ACME/meetings/12/media/\n"),
     ],
 )
 async def test_other_requests_are_left_alone(method: str, path: str) -> None:
@@ -85,11 +94,11 @@ async def test_websockets_and_lifespan_pass_through() -> None:
 
 def test_the_pattern_has_the_routes_shape_under_the_stealth_prefix() -> None:
     pattern = upload_path("/hidden/api/v1")
-    assert pattern.match("/hidden/api/v1/projects/ACME/meetings/12/media/")
-    assert pattern.match("/hidden/api/v1/projects/ACME/meetings/12/media")
-    assert not pattern.match("/api/v1/projects/ACME/meetings/12/media/")
-    assert not pattern.match("/hidden/api/v1/projects/ACME/meetings/+1/media/")
-    assert not pattern.match("/hidden/api/v1/projects/ACME/meetings/12/media/stream/")
+    assert pattern.fullmatch("/hidden/api/v1/projects/ACME/meetings/12/media/")
+    assert pattern.fullmatch("/hidden/api/v1/projects/ACME/meetings/12/media")
+    assert not pattern.fullmatch("/api/v1/projects/ACME/meetings/12/media/")
+    assert not pattern.fullmatch("/hidden/api/v1/projects/ACME/meetings/+1/media/")
+    assert not pattern.fullmatch("/hidden/api/v1/projects/ACME/meetings/12/media/stream/")
 
 
 def test_the_app_wraps_the_upload_route_with_the_middleware() -> None:
@@ -105,4 +114,4 @@ def test_the_app_wraps_the_upload_route_with_the_middleware() -> None:
     # Outermost but the request ID (user_middleware lists the outermost first).
     assert order.index(RequestIDMiddleware) < order.index(CloseOnRefusalMiddleware) < order.index(CSRFMiddleware)
     sample = app.url_path_for("upload_media", project_key="ACME", number=12)
-    assert pattern.match(sample), (pattern.pattern, sample)
+    assert pattern.fullmatch(sample), (pattern.pattern, sample)

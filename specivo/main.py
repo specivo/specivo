@@ -241,7 +241,9 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     application.add_middleware(ApiRequestAuditMiddleware)
 
     # CSRF — double-submit cookie pattern for state-changing requests.
-    application.add_middleware(CSRFMiddleware)
+    # The recording upload's body is never read for a csrf_token field: its token comes in the header.
+    media_upload = media_upload_path(f"{sp}{api_router.prefix}")
+    application.add_middleware(CSRFMiddleware, header_only=media_upload)
 
     # Audit batch — collects audit events during the request and flushes
     # them in a single batch INSERT after the response is sent.
@@ -302,9 +304,7 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # Connection: close on every refusal of a meeting recording upload, so the rest of a
     # body that will not be taken is not read. Outside everything but the request ID, so
     # refusals made by the middleware inside it (CSRF, TrustedHost) close too.
-    application.add_middleware(
-        CloseOnRefusalMiddleware, method="POST", path=media_upload_path(f"{sp}{api_router.prefix}")
-    )
+    application.add_middleware(CloseOnRefusalMiddleware, method="POST", path=media_upload)
 
     # Request ID and security headers — added LAST so it is the outermost
     # middleware: add_middleware inserts at the front of the stack, so the
