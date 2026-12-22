@@ -173,9 +173,11 @@ async def test_no_view_issues_answers_before_the_assignee_lookup(
         named = await get(client, cw.omar, named_url)
     assert plain.status_code == named.status_code == 404
     assert plain.text == named.text
-    skip = {"date", "content-length"}
-    assert {k: v for k, v in plain.headers.items() if k not in skip} == {
-        k: v for k, v in named.headers.items() if k not in skip
+    # The request id and the CSRF cookie are new per answer; every other header is the same.
+    fresh = {"date", "x-request-id", "set-cookie"}
+    assert sorted(plain.headers.keys()) == sorted(named.headers.keys())
+    assert {k: v for k, v in plain.headers.items() if k not in fresh} == {
+        k: v for k, v in named.headers.items() if k not in fresh
     }
     assert len(named_statements) == len(plain_statements)
     assert not any("users" in s and "lower(users.login)" in s for s in named_statements)
