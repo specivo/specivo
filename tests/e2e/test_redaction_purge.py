@@ -1,4 +1,4 @@
-"""E2E: purging a redaction's hidden text from the meeting's History tab.
+"""E2E: purging a redaction's hidden text, and undoing a redaction, from the meeting's History tab.
 
 An administrator signed in opens the History tab of a meeting whose
 passage 2 was redacted, opens the danger confirm dialog from the redaction's
@@ -92,4 +92,38 @@ def test_an_administrator_purges_the_hidden_text_from_the_history(
     listed = admin_page.request.get(base + "redactions/").json()["items"][0]
     assert listed["text"] is None and listed["purged_at"]
     assert SECRET not in api_client.get(base + "revisions/").text
+    errors.assert_no_errors()
+
+
+def test_an_administrator_undoes_a_redaction_from_the_history(
+    admin_page: Page, api_client: httpx.Client, redacted: tuple[str, int, str]
+) -> None:
+    project, number, redaction_id = redacted
+    errors = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/projects/{project}/meetings/{number}/?tab=history")
+    button = admin_page.get_by_test_id("history-undo")
+    expect(button).to_have_count(1)
+    expect(button).to_have_attribute("data-sp-redaction", redaction_id)
+
+    dialog = admin_page.get_by_role("alertdialog", name="Undo this redaction?")
+    button.click()
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_test_id("undo-target")).to_contain_text("Passage 2")
+    expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+    admin_page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(button).to_be_focused()
+
+    button.click()
+    with admin_page.expect_navigation():
+        dialog.get_by_test_id("undo-confirm").click()
+    expect(admin_page.get_by_test_id("meeting-undone")).to_be_visible()
+    expect(admin_page.locator(f"#history-redaction-{redaction_id}")).to_be_focused()
+    expect(admin_page.get_by_test_id("history-undone")).to_have_count(1)
+    expect(admin_page.get_by_test_id("history-undo")).to_have_count(0)
+    expect(admin_page.get_by_test_id("history-purge")).to_have_count(0)
+
+    base = f"/api/v1/projects/{project}/meetings/{number}/"
+    assert admin_page.request.get(base + "redactions/").json()["items"] == []
+    assert SECRET in api_client.get(base + "passages/").text
     errors.assert_no_errors()
