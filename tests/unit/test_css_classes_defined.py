@@ -165,7 +165,10 @@ def _is_defined(token: str) -> bool:
 def _is_defined_tail(rest: str, known: frozenset[str]) -> bool:
     """A token that starts with template code: ``{% if x %}active{% endif %}`` or ``{{ x }}-on``."""
     piece = next((part for part in rest.split(_MARK) if part), "")
-    return not piece or piece in known or any(piece in name for name in known)
+    if not piece.startswith(("-", "_")):
+        # A whole class written right after the code must exist as it is.
+        return not piece or piece in known
+    return any(piece in name for name in known)
 
 
 def _tokens(value: str) -> list[str]:
@@ -281,6 +284,8 @@ def test_a_built_name_is_checked_by_its_literal_start() -> None:
     assert not _is_defined(f"sp-b{_MARK}")  # "sp-btn" goes on with a letter, not a separator
     assert _is_defined(f"{_MARK}sp-btn{_MARK}")
     assert not _is_defined(f"{_MARK}sp-no-such-class{_MARK}")
+    assert not _is_defined(f"{_MARK}btn{_MARK}")  # only part of "sp-btn"
+    assert _is_defined(f"{_MARK}-primary")
 
 
 def test_alpine_bindings_yield_keys_and_branches_not_compared_values() -> None:
