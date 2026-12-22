@@ -180,6 +180,18 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 After that there is no way back except your backup.
 
+## Upgrading to 0.21.0
+
+### ffprobe runs in a sandbox
+
+`celery-media` now runs each ffprobe under `prlimit`, Landlock and seccomp, and hands it only the
+recording it probes (see [Recording metadata](configuration.md#recording-metadata)). No action is
+needed on Linux 5.13 or later with Landlock enabled and Docker 23 or later. After the upgrade,
+`docker compose logs celery-media` should show "ffprobe runs sandboxed". If it says "ffprobe
+cannot be sandboxed here", probes are refused (`sandbox_unavailable`) until the host is updated;
+recordings still upload and play, and are probed again by the usual retries (up to five,
+six hours apart).
+
 ## Upgrading to 0.20.0
 
 After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.

@@ -171,17 +171,17 @@ def test_a_relative_path_is_probed_from_the_working_directory(
 # ---------------------------------------------------------------------------
 
 
-def test_the_command_is_an_argument_list_limited_to_local_files_and_known_demuxers() -> None:
-    path = Path("/data/-odd name.mp3")
-    command = ffprobe_command("/usr/bin/ffprobe", path)
+def test_the_command_is_an_argument_list_limited_to_one_open_file_and_known_demuxers() -> None:
+    command = ffprobe_command("/usr/bin/ffprobe", 7)
     assert isinstance(command, list) and all(isinstance(part, str) for part in command)
     assert command[0] == "/usr/bin/ffprobe"
-    assert command[command.index("-protocol_whitelist") + 1] == "file"
+    # No protocol that opens anything by name: only the descriptor the worker opened.
+    assert command[command.index("-protocol_whitelist") + 1] == "fd"
     assert set(command[command.index("-format_whitelist") + 1].split(",")) == set(media_probe.DEMUXERS)
     assert {"-show_format", "-show_streams"} <= set(command)
     assert "-show_frames" not in command and "-show_packets" not in command
-    # The path is the last argument, right after the end of the options.
-    assert command[-2:] == ["--", str(path)]
+    # The input is the last argument, right after the end of the options; no path at all.
+    assert command[-4:] == ["-fd", "7", "--", "fd:"]
 
 
 @needs_ffmpeg
@@ -195,8 +195,10 @@ def test_a_playlist_is_refused_and_opens_nothing_else(media_dir: Path, tmp_path:
         playlist.write_text(body, encoding="utf-8")
         result = probe_file(playlist)
         assert result.status == "failed", name
-        # Refused by the demuxer whitelist: an error, but not ffprobe's invalid-data verdict on the file.
-        assert result.error == "ffprobe_failed", result.error
+        # ffprobe reads the open file by content, with no name to go by: the concat list is refused by
+        # the demuxer whitelist, and an HLS playlist is not even taken for one (HLS needs its
+        # extension), so it is invalid data. Either way nothing else is opened.
+        assert result.error in ("ffprobe_failed", "unreadable"), result.error
         # The error names no path of the host.
         assert str(tmp_path) not in result.error
 
@@ -502,6 +504,8 @@ def test_the_media_worker_probes_without_database_url_or_secret_key(media_dir: P
         "REDIS_URL": "redis://localhost:1/0",
         "SPECIVO_MEDIA_WORKER": "1",
         "MEDIA_INPUT_DIR": str(tmp_path),
+        # Set by tests/conftest.py on a host without the sandbox (macOS); unset on Linux.
+        **{k: v for k, v in os.environ.items() if k == "MEDIA_ALLOW_UNSANDBOXED"},
     }
     code = (
         "import json, specivo.tasks as t\n"

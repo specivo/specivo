@@ -9,10 +9,19 @@ tool as little as possible:
   of the worker reach the tool, which is started by its full path;
 * no standard input, and every other file descriptor closed;
 * its own process group, killed whole on the wall-clock timeout;
-* resource limits set in the child before ``exec``: CPU seconds, address
-  space, the size of any file it writes (its standard output and error go to
-  files, so the same limit caps how much output is read back), open files,
-  and no core dumps;
+* resource limits set by ``prlimit`` before the tool starts: CPU seconds,
+  address space, the size of any file it writes (its standard output and
+  error go to files, so the same limit caps how much output is read back),
+  open files, and no core dumps;
+* a sandbox (:mod:`specivo.core.media_sandbox`) applied by a small launcher
+  that then ``exec``s the tool: Landlock lets it read only the system
+  libraries and its own binary, so the file it probes comes in as an open
+  file descriptor (``pass_fds``), and it can write, create or remove no
+  file; seccomp refuses sockets, ``ptrace`` and ``process_vm_*``. Fail
+  closed: when ``prlimit``, Landlock or seccomp is missing, or the launcher
+  does not confirm the sandbox, the run raises :class:`SandboxUnavailableError`
+  and the tool does not run (``MEDIA_ALLOW_UNSANDBOXED`` relaxes that for
+  development hosts only);
 * the worker's own unprivileged user (the image runs as uid 10001), in a
   worker process that is not dumpable (:func:`require_not_dumpable`): a tool
   taken over through a decoder bug, though it runs as the same user, cannot
@@ -35,6 +44,9 @@ the main :class:`~specivo.core.config.Settings` requires.
 
 from __future__ import annotations
 
+import errno
+import json
+import logging
 import os
 import shutil
 import signal
@@ -48,6 +60,10 @@ from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from specivo.core import media_sandbox
+
+logger = logging.getLogger(__name__)
 
 #: Environment given to a media tool: nothing of the worker's own (it is started by its full path).
 TOOL_ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
@@ -92,6 +108,10 @@ class MediaToolSettings(BaseSettings):
     #: Run media tools in a worker that is not the isolated one (``MEDIA_QUEUE=celery``, installs
     #: without Compose). Off: such a worker refuses, and the metadata is ``unavailable: not_isolated``.
     media_allow_unisolated: bool = False
+    #: Run media tools without the sandbox (seccomp, Landlock, prlimit) where this host cannot apply
+    #: it: development and test hosts only (macOS). Off: such a host refuses, and the metadata is
+    #: ``unavailable: sandbox_unavailable``. Where the sandbox works, it is always used.
+    media_allow_unsandboxed: bool = False
 
 
 def media_acl_rules(queue: str) -> str:
@@ -149,31 +169,119 @@ class ToolInfo:
         return self.path is not None
 
 
-def _limit(resource_id: int, value: int) -> None:
+#: Where ``prlimit`` (util-linux) is looked for; only these, never the worker's ``PATH``.
+PRLIMIT_SEARCH_PATH = "/usr/bin:/bin"
+
+
+class SandboxUnavailableError(RuntimeError):
+    """The media tool could not be sandboxed; it did not run. ``str()`` is a fixed word, safe to log."""
+
+
+@dataclass(frozen=True)
+class SandboxPlan:
+    """How a tool is started: under ``prlimit`` and the sandbox, or (explicitly allowed) without them."""
+
+    sandboxed: bool
+    prlimit: str | None = None
+
+
+def _prlimit_path() -> str | None:
+    return shutil.which("prlimit", path=PRLIMIT_SEARCH_PATH)
+
+
+def sandbox_problem() -> str | None:
+    """Why this host cannot run a media tool sandboxed (a fixed word), or None when it can."""
+    if _prlimit_path() is None:
+        return "no_prlimit"
+    return media_sandbox.sandbox_problem()
+
+
+def sandbox_plan() -> SandboxPlan:
+    """The plan for the next run; :class:`SandboxUnavailableError` when the sandbox is missing and not waived."""
+    problem = sandbox_problem()
+    if problem is None:
+        return SandboxPlan(sandboxed=True, prlimit=_prlimit_path())
+    if get_media_tool_settings().media_allow_unsandboxed:
+        _warn_unsandboxed(problem)
+        return SandboxPlan(sandboxed=False)
+    raise SandboxUnavailableError(problem)
+
+
+@lru_cache
+def _warn_unsandboxed(problem: str) -> None:
+    logger.warning("Media tools run without their sandbox (%s): MEDIA_ALLOW_UNSANDBOXED is set", problem)
+
+
+def _bounded(resource_name: str, value: int) -> int:
+    """*value*, lowered to this process's hard limit (an unprivileged ``prlimit`` cannot raise it)."""
     import resource
 
-    try:
-        _soft, hard = resource.getrlimit(resource_id)
-        if hard != resource.RLIM_INFINITY:
-            value = min(value, hard)
-        resource.setrlimit(resource_id, (value, value))
-    except ValueError, OSError:  # not supported here (macOS refuses some): the deployment limits still apply
-        pass
+    _soft, hard = resource.getrlimit(getattr(resource, resource_name))
+    return value if hard == resource.RLIM_INFINITY else min(value, hard)
 
 
-def _child_limits(limits: ToolLimits):  # a preexec_fn: runs in the child before exec
-    import resource
-
+def rlimits(limits: ToolLimits) -> dict[str, int]:
+    """The resource limits of a run, by ``resource`` name."""
     cpu = limits.cpu_seconds if limits.cpu_seconds is not None else int(limits.timeout_seconds) + 1
+    wanted = {
+        "RLIMIT_AS": limits.memory_bytes,
+        "RLIMIT_CPU": cpu,
+        "RLIMIT_FSIZE": limits.max_output_bytes,
+        "RLIMIT_NOFILE": limits.max_open_files,
+        "RLIMIT_CORE": 0,
+    }
+    return {name: _bounded(name, value) for name, value in wanted.items()}
 
-    def apply() -> None:
-        _limit(resource.RLIMIT_CPU, cpu)
-        _limit(resource.RLIMIT_AS, limits.memory_bytes)
-        _limit(resource.RLIMIT_FSIZE, limits.max_output_bytes)
-        _limit(resource.RLIMIT_NOFILE, limits.max_open_files)
-        _limit(resource.RLIMIT_CORE, 0)
 
-    return apply
+#: ``prlimit`` option of each limit.
+_PRLIMIT_OPTIONS = {
+    "RLIMIT_AS": "--as",
+    "RLIMIT_CPU": "--cpu",
+    "RLIMIT_FSIZE": "--fsize",
+    "RLIMIT_NOFILE": "--nofile",
+    "RLIMIT_CORE": "--core",
+}
+
+
+def sandbox_command(argv: Sequence[str], limits: ToolLimits, status_fd: int, plan: SandboxPlan) -> list[str]:
+    """The argument list that runs *argv* under ``prlimit`` and the sandbox launcher (see the module docstring).
+
+    ``prlimit --as=… --cpu=… --fsize=… --nofile=… --core=0 -- python -I -S -B
+    media_sandbox.py <spec> -- <argv>``. The launcher checks the limits,
+    applies Landlock and seccomp, reports on *status_fd* and ``exec``s *argv*.
+    Unsandboxed (explicitly allowed only) the launcher sets the limits itself.
+    """
+    values = rlimits(limits)
+    spec = {"status_fd": status_fd, "sandbox": plan.sandboxed, "limits": values, "executables": [argv[0]]}
+    launcher = [sys.executable, "-I", "-S", "-B", media_sandbox.__file__, json.dumps(spec), "--", *argv]
+    if not plan.sandboxed:
+        return launcher
+    if plan.prlimit is None:
+        raise SandboxUnavailableError("no_prlimit")
+    prlimit = [plan.prlimit, *(f"{_PRLIMIT_OPTIONS[name]}={value}" for name, value in values.items())]
+    return [*prlimit, "--", *launcher]
+
+
+def _launch_status(status_fd: int) -> bytes:
+    """What the launcher reported (empty when it never ran: ``prlimit`` failed)."""
+    os.set_blocking(status_fd, False)
+    try:
+        return os.read(status_fd, 64)
+    except BlockingIOError:
+        return b""
+
+
+def _check_launch(status: bytes, plan: SandboxPlan) -> None:
+    """Raise unless the launcher confirmed what *plan* asked for; ``OSError`` when the tool could not start."""
+    expected = media_sandbox.STATUS_SANDBOXED if plan.sandboxed else media_sandbox.STATUS_UNSANDBOXED
+    if not status.startswith(expected):
+        reason = status[1:].decode("ascii", "replace") if status.startswith(media_sandbox.STATUS_FAILED) else ""
+        logger.error("Media tool refused: its sandbox could not be applied (%s)", reason or "no launcher report")
+        raise SandboxUnavailableError(reason or "no_report")
+    rest = status[len(expected) :]
+    if rest.startswith(media_sandbox.STATUS_EXEC_FAILED):
+        code = int(rest[1:]) if rest[1:].isdigit() else 0
+        raise OSError(code or errno.ENOEXEC, "the media tool could not be started")
 
 
 def _kill_group(process: subprocess.Popen[bytes]) -> None:
@@ -304,49 +412,81 @@ def _give_up_cleaning(left: int, deadline: float) -> None:
         os._exit(1)
 
 
-def run_media_tool(argv: Sequence[str], limits: ToolLimits) -> ToolRun:
-    """Run *argv* with *limits* (see the module docstring); never raises for the tool's own failure.
+def run_media_tool(argv: Sequence[str], limits: ToolLimits, *, pass_fds: Sequence[int] = ()) -> ToolRun:
+    """Run *argv* with *limits* in the sandbox (see the module docstring); never raises for the tool's own failure.
 
-    Raises ``OSError`` only when the binary cannot be started at all, and
-    :class:`NotIsolatedError` in the isolated media worker when this process
-    cannot be made not dumpable (nothing is started then).
+    *pass_fds* are open descriptors the tool inherits under the same numbers
+    (the file it probes). Raises ``OSError`` only when the binary cannot be
+    started at all, :class:`NotIsolatedError` in the isolated media worker when
+    this process cannot be made not dumpable, and :class:`SandboxUnavailableError`
+    when the sandbox cannot be applied (in both cases the tool does not run).
     """
     require_not_dumpable()
+    plan = sandbox_plan()
     _become_subreaper()
     before = frozenset(_descendants(os.getpid()))
-    with tempfile.TemporaryDirectory(prefix="specivo-media-") as scratch:
-        out_path = Path(scratch) / "stdout"
-        err_path = Path(scratch) / "stderr"
-        with out_path.open("wb") as out, err_path.open("wb") as err:
-            process = subprocess.Popen(  # noqa: S603 - an argument list built by the caller, no shell
-                list(argv),
+    status_read, status_write = os.pipe()
+    handed_over = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="specivo-media-") as scratch:
+            command = sandbox_command(argv, limits, status_write, plan)
+            handed_over = True  # _run_in closes it
+            run = _run_in(scratch, command, limits, before, pass_fds, status_write)
+            status = _launch_status(status_read)
+            if not status and run.timed_out:  # stopped before the launcher got to exec: nothing ran
+                return run
+            _check_launch(status, plan)
+            return run
+    finally:
+        os.close(status_read)
+        if not handed_over:
+            os.close(status_write)
+
+
+def _run_in(
+    scratch: str,
+    command: list[str],
+    limits: ToolLimits,
+    before: frozenset[ProcessKey],
+    pass_fds: Sequence[int],
+    status_write: int,
+) -> ToolRun:
+    """Start *command* in *scratch*, wait for it within the limits, clean up; its output. Closes *status_write*."""
+    out_path = Path(scratch) / "stdout"
+    err_path = Path(scratch) / "stderr"
+    with out_path.open("wb") as out, err_path.open("wb") as err:
+        try:
+            process = subprocess.Popen(  # noqa: S603 - an argument list built here and by the caller, no shell
+                command,
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
                 env=TOOL_ENV,
                 cwd=scratch,
                 close_fds=True,
-                start_new_session=True,
-                preexec_fn=_child_limits(limits),  # the task process is single-threaded
+                pass_fds=(*pass_fds, status_write),
+                process_group=0,
             )
-            timed_out = False
-            try:
-                returncode = process.wait(timeout=limits.timeout_seconds)
-            except subprocess.TimeoutExpired:
-                timed_out = True
+        finally:
+            os.close(status_write)  # only the launcher holds it now: its report ends when it execs the tool
+        timed_out = False
+        try:
+            returncode = process.wait(timeout=limits.timeout_seconds)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _kill_group(process)
+            returncode = process.wait()
+        finally:
+            if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
                 _kill_group(process)
-                returncode = process.wait()
-            finally:
-                if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
-                    _kill_group(process)
-                    process.wait()
-                # Whatever the tool left in its group, then whatever left the group (setsid).
-                _kill_group(process)
-                kill_leftovers(before)
-        stdout = _read_capped(out_path, limits.max_output_bytes)
-        stderr = _read_capped(err_path, limits.max_output_bytes)
-        limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.max_output_bytes
-        return ToolRun(returncode, stdout, stderr, timed_out=timed_out, output_limited=limited)
+                process.wait()
+            # Whatever the tool left in its group, then whatever left the group (setsid).
+            _kill_group(process)
+            kill_leftovers(before)
+    stdout = _read_capped(out_path, limits.max_output_bytes)
+    stderr = _read_capped(err_path, limits.max_output_bytes)
+    limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.max_output_bytes
+    return ToolRun(returncode, stdout, stderr, timed_out=timed_out, output_limited=limited)
 
 
 def _read_capped(path: Path, cap: int) -> bytes:
@@ -367,7 +507,7 @@ def tool_version(path: str, name: str) -> str | None:
     limits = ToolLimits(timeout_seconds=VERSION_TIMEOUT_SECONDS, memory_bytes=512 * 1024 * 1024, max_output_bytes=65536)
     try:
         run = run_media_tool([path, "-version"], limits)
-    except OSError, NotIsolatedError:
+    except OSError, NotIsolatedError, SandboxUnavailableError:
         return None
     if run.returncode != 0:
         return None

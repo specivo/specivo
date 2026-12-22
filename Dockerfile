@@ -94,11 +94,13 @@ ENTRYPOINT ["/entrypoint.sh"]
 CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "65536", "--timeout-graceful-shutdown", "5"]
 
 
-# Only celery-media needs the distro's ffprobe, which Debian ships in ffmpeg.
+# Only celery-media needs the distro's ffprobe, which Debian ships in ffmpeg. Each run is
+# sandboxed with prlimit (util-linux) and seccomp (libseccomp2, through ctypes): both are in
+# the base image already, named here so the media image never loses them.
 FROM runtime AS media
 USER root
 RUN apt-get update -qq \
-    && apt-get install -y -qq --no-install-recommends ffmpeg \
+    && apt-get install -y -qq --no-install-recommends ffmpeg libseccomp2 util-linux \
     && rm -rf /var/lib/apt/lists/*
 USER $SPECIVO_UID:$SPECIVO_GID
 
