@@ -30,6 +30,7 @@ ProbeError = Literal[
     "ffprobe_not_found",
     "ffprobe_not_runnable",
     "not_isolated",
+    "sandbox_unavailable",
     "invalid_name",
     "file_missing",
     "timeout",

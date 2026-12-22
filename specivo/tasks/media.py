@@ -198,3 +198,19 @@ def _report_media_tools(sender: object = None, **_kwargs) -> None:
         logger.info("Media tools: ffprobe %s at %s", ffprobe["version"] or "(version unknown)", ffprobe["path"])
     else:
         logger.warning("Media tools: ffprobe not found (FFPROBE_PATH or PATH); media metadata will be unavailable")
+    _log_sandbox()
+
+
+def _log_sandbox() -> None:
+    """Say at start whether ffprobe can run in its sandbox (seccomp, Landlock, prlimit)."""
+    from specivo.core.media_sandbox import landlock_abi
+    from specivo.core.media_tools import get_media_tool_settings, sandbox_problem
+
+    problem = sandbox_problem()
+    if problem is None:
+        # Landlock ABI 3 and later also handles truncation, 4 TCP, 6 signal scoping (seccomp covers these too).
+        logger.info("Media tools: ffprobe runs sandboxed (seccomp, Landlock ABI %d, prlimit)", landlock_abi())
+    elif get_media_tool_settings().media_allow_unsandboxed:
+        logger.warning("Media tools: no sandbox here (%s); MEDIA_ALLOW_UNSANDBOXED runs ffprobe without it", problem)
+    else:
+        logger.error("Media tools: ffprobe cannot be sandboxed here (%s); probes will be sandbox_unavailable", problem)

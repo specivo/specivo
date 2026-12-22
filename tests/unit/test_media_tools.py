@@ -22,6 +22,16 @@ pytestmark = pytest.mark.unit
 LIMITS = ToolLimits(timeout_seconds=5, memory_bytes=1024 * 1024 * 1024, max_output_bytes=65536)
 
 
+@pytest.fixture
+def unsandboxed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run tools without the sandbox, for tests whose leftovers must be able to write a marker.
+
+    The sandbox would refuse that write and make a test of the clean-up pass whether or not
+    anything was killed (the sandbox itself is tested in ``test_media_sandbox.py``).
+    """
+    monkeypatch.setattr(media_tools, "sandbox_plan", lambda: media_tools.SandboxPlan(sandboxed=False))
+
+
 def script(directory: Path, name: str, body: str) -> Path:
     """An executable shell script *name* in *directory*."""
     path = directory / name
@@ -54,6 +64,7 @@ def test_no_standard_input(tmp_path: Path) -> None:
     assert run.stdout == b"done\n"
 
 
+@pytest.mark.usefixtures("unsandboxed")
 def test_a_tool_past_its_timeout_is_killed_with_its_children(tmp_path: Path) -> None:
     marker = tmp_path / "child-survived"
     sleeper = script(tmp_path, "sleeper", f"(sleep 3; touch {marker}) &\nsleep 30")
@@ -163,6 +174,7 @@ def test_not_dumpable_is_a_no_op_elsewhere() -> None:
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="needs /proc and PR_SET_CHILD_SUBREAPER")
+@pytest.mark.usefixtures("unsandboxed")
 def test_a_tool_that_escapes_its_process_group_is_killed_and_other_children_are_kept(tmp_path: Path) -> None:
     import subprocess
 
@@ -181,6 +193,7 @@ def test_a_tool_that_escapes_its_process_group_is_killed_and_other_children_are_
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="needs /proc and PR_SET_CHILD_SUBREAPER")
+@pytest.mark.usefixtures("unsandboxed")
 def test_a_forking_tool_that_ignores_sigterm_is_gone_within_the_deadline(tmp_path: Path) -> None:
     marker = tmp_path / "survived"
     # Grandchildren leave the group with setsid, ignore SIGTERM and keep forking for a while.
@@ -268,6 +281,8 @@ def test_a_tool_cannot_read_the_not_dumpable_worker_environment(tmp_path: Path) 
         "from specivo.core import media_tools as m\n"
         "from specivo.core.media_tools import ToolLimits, run_media_tool\n"
         "os.environ['SPECIVO_MEDIA_WORKER'] = '1'\n"
+        # Without the sandbox, whose Landlock rules would refuse /proc anyway: this tests not-dumpable alone.
+        "m.sandbox_plan = lambda: m.SandboxPlan(sandboxed=False)\n"
         "run = run_media_tool(['/bin/sh', '-c', f'cat /proc/{os.getpid()}/environ; echo rc=$?'],\n"
         "    ToolLimits(timeout_seconds=5, memory_bytes=1 << 30, max_output_bytes=65536))\n"
         "sys.stdout.buffer.write(run.stdout)\n"

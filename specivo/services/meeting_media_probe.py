@@ -94,6 +94,7 @@ RETRYABLE: tuple[str, ...] = (
     "ffprobe_not_found",
     "ffprobe_not_runnable",
     "not_isolated",
+    "sandbox_unavailable",
     "probe_error",
     "no_result",
 )

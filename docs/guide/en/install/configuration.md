@@ -81,6 +81,7 @@ docker compose up -d
 | `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
 | `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. For a self-managed worker with ffprobe installed, `celery` routes probes to `celery-worker` when `MEDIA_ALLOW_UNISOLATED=true`. |
 | `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
+| `MEDIA_ALLOW_UNSANDBOXED` | Let ffprobe run without its sandbox (Landlock, seccomp, prlimit) on a host that cannot apply it. Default `false`; development machines only. See [Recording metadata](#recording-metadata). |
 | `ATTACHMENT_FILE_SWEEP` | What the nightly attachment sweep (02:40 UTC) does with files in the attachments directory that no attachment row points at and that are over a day old: `delete` moves them to `.sweep-trash/<YYYY-MM-DD>/` inside the attachments directory, `dry_run` only logs each one (path, size, modification time) and touches nothing, `off` leaves them. Default `delete`. Rows whose issue, page, comment or meeting is gone are removed in every mode; their files are then left without a row and go through this sweep like any other. The attachments directory must belong to one Specivo instance: never let two instances share it. See [Attachment sweep trash](#attachment-sweep-trash). |
 | `ATTACHMENT_SWEEP_TRASH_DAYS` | Days a day folder of the sweep trash is kept before the sweep deletes it for good. Default `14`. `0` deletes the files in the same run, with no way back. Old folders are purged only in `delete` mode and only on a night the brake did not stop the sweep. |
 | `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT` / `ATTACHMENT_FILE_SWEEP_MIN_FILES` / `ATTACHMENT_FILE_SWEEP_MAX_FILES` | The brake on that sweep. It moves nothing and logs an `ERROR` with the counts when the database holds no attachment rows, when no file on disk matches any row, when more than `MAX_FILES` files would go (default `1000`), or when more than `MIN_FILES` would go (default `25`) and they are over `MAX_SHARE_PERCENT` of the attachment files (default `10`; thumbnails are not counted). It catches an empty or wrong database and a large mismatch. It cannot catch a small one, such as a database restored from a dump a few days old: what protects you there is the trash. In `dry_run` the log lists the files (at most 2000 lines) and then says whether the brake would have stopped the run. |
@@ -1354,19 +1355,49 @@ has run, the metadata is **pending**.
       container: a taken-over ffprobe can neither kill nor stop it, and anything it leaves
       behind, even outside its process group, is killed after the run.
 
-    Each ffprobe run also gets its own limits: `FFPROBE_TIMEOUT_SECONDS` of wall time (then its
-    process group is killed), CPU seconds, `MEDIA_TOOL_MEMORY_MB` of memory, 1 MiB of output, local
-    files only, only the demuxers of the allowed media types (no playlists or concat lists that
-    would open other files), and a clean environment. Only fixed failure codes leave the worker,
-    never ffprobe's own messages, and the metadata it returns holds no free text: stream types,
+    Each ffprobe run also gets its own limits, set with `prlimit` before it starts:
+    `FFPROBE_TIMEOUT_SECONDS` of wall time (then its process group is killed), CPU seconds,
+    `MEDIA_TOOL_MEMORY_MB` of memory, 1 MiB of output, 64 open files and no core dumps. It reads
+    only the demuxers of the allowed media types (no playlists or concat lists that would open
+    other files), with a clean environment. Only fixed failure codes leave the worker, never
+    ffprobe's own messages, and the metadata it returns holds no free text: stream types,
     containers, codec and profile names come from fixed lists, the version matches a short
     pattern, and the rest are bounded numbers. The main worker refuses any other result.
 
-    **Remaining risk:** the worker sees every recording, read-only, not only the one it probes. A
-    worker taken over through a decoder bug could read other meetings' recordings, and its only way
-    out is the metadata of the recording it probes, which the readers of that meeting see. With no
-    free text, that leaves about a kilobit (some 170 bytes) per probe in the numbers (durations, bit
-    rates, sizes, times), one probe per upload. Giving the worker only the file it probes is a planned improvement.
+    **Sandbox:** ffprobe runs in a sandbox the kernel enforces, which a decoder bug cannot
+    switch off:
+
+    - the worker opens the recording and hands ffprobe the open file; ffprobe takes no file name;
+    - **Landlock** lets ffprobe open by path only its system libraries (`/usr` and the like) and
+      its own binary: not the other recordings, not `/proc`, not `/tmp`. It can open no file for
+      writing and create, rename or remove none; the only output it writes is to the standard
+      output and error the worker gave it;
+    - **seccomp** refuses sockets, `ptrace`, reading or writing another process's memory,
+      `io_uring`, opening any file for writing, changing a file's size, mode, owner, times or
+      extended attributes, signals to any process but ffprobe itself, watching directories
+      (`inotify`, `fanotify`), and kernel interfaces ffprobe never needs (anonymous memory files,
+      keyrings, BPF, `userfaultfd`, performance counters, namespaces and mounts).
+
+    This needs Linux 5.13 or later with Landlock enabled (most distributions since 2022; check
+    `cat /sys/kernel/security/lsm` for `landlock`), a container runtime whose seccomp profile
+    allows the Landlock calls (current Docker releases do; the worker's start line says so if
+    not), and ffprobe 6.0 or later, which reads an open file (the `-media` image has FFmpeg 7.1,
+    `prlimit` and libseccomp). The start line in `docker compose logs celery-media` also names the
+    kernel's Landlock version: from version 3 (Linux 6.2) Landlock refuses truncation itself, from
+    4 (6.7) TCP, from 6 (6.12) signals outside the sandbox; seccomp covers all three on older
+    kernels. Where any part is missing, nothing runs: the worker logs "ffprobe cannot be
+    sandboxed here (…)" at start, and the metadata shows as **unavailable** with
+    `sandbox_unavailable`; like other failures that may pass, it is retried (see **Retries** below).
+    `MEDIA_ALLOW_UNSANDBOXED=true` lets ffprobe run without the sandbox on a host that cannot
+    apply it; it is meant for development machines (macOS), never for a server, and the
+    `celery-media` worker on Linux ignores it.
+
+    **Remaining risk:** ffprobe sees only the recording it probes, through the open file, but
+    the `celery-media` worker process itself still has every recording mounted read-only. A
+    decoder bug inside the sandbox cannot reach them. What the probed file's own metadata can
+    carry out stays as before: the numbers (durations, bit rates, sizes, times), about a kilobit
+    per probe, are visible to the readers of the meeting the file belongs to, who can already
+    download that recording.
 - **`MEDIA_VALKEY_PASSWORD`:** `make configure` generates it. The bundled Valkey creates the
   `specivo-media` user with it at every start; Compose stops with "MEDIA_VALKEY_PASSWORD is not
   set" until `.env` has one.
