@@ -216,9 +216,8 @@ uploads that are authenticated and allowed, so requests without valid credential
 take every upload slot. One upload more gets `429` `media_uploads_busy` with `Retry-After: 30`.
 The per-user cap, `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS`, now counts an agent's uploads against
 the person it acts for, as playback already did. The bundled nginx's instance-wide upload cap goes
-from 20 to 200 and stays as a backstop. No
-action is needed; if you raised nginx's cap in a copy of `nginx/default.conf`, set the new setting
-instead (see [Meeting recordings](configuration.md#meeting-recordings)).
+from 20 to 200 and stays as a backstop. No action is needed; if you raised nginx's cap in a copy
+of `nginx/default.conf`, set the new setting instead (see [Meeting recordings](configuration.md#meeting-recordings)).
 
 ## Upgrading to 0.20.0
 

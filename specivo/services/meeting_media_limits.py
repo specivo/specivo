@@ -60,11 +60,11 @@ user; the instance's uploads are one sorted set) are scored by when they
 expire (Valkey's own clock). A lease lasts :data:`LEASE_SECONDS` and is
 renewed while the upload or the response runs, so a crashed process holds
 its slot for that long at most. A request cancelled while its lease is being
-taken gives it back as soon as Valkey has answered (:func:`take`). If Valkey cannot
-be reached the upload or the stream is allowed (logged as a warning): for
-uploads the free-space check still protects the disk, for streams the nginx
-caps still hold. A full connection pool is load, not an outage: 503, as for
-the rate limiter.
+taken gives it back as soon as Valkey has answered (:func:`take`). If
+Valkey cannot be reached the upload or the stream is allowed (logged as a
+warning): for uploads the free-space check still protects the disk, for
+streams the nginx caps still hold. A full connection pool is load, not an
+outage: 503, as for the rate limiter.
 """
 
 from __future__ import annotations
@@ -400,8 +400,8 @@ async def _give_back_once_taken(acquiring: asyncio.Future[bool | None], pool: Le
     """Release *lease* if the acquire its cancelled taker left running takes it."""
     try:
         taken = await acquiring
-    except Exception:  # noqa: BLE001 - nothing was taken (pool exhausted): nothing to give back
-        return
+    except AppError:
+        return  # the pool was exhausted (503): nothing was taken
     if taken:
         await _release(pool, key, lease)
 
