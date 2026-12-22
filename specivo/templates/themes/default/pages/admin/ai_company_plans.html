@@ -39,7 +39,8 @@
         <tr data-plan-id="{{ s.id }}">
           <td><strong>{{ s.plan_name }}</strong> <span class="sp-text-muted-xs">{{ s.provider }}</span></td>
           <td>{{ covers(s) }}</td>
-          <td class="sp-sub-num">{{ s.fee }} <span class="sp-text-muted-xs">{{ period_label(s.billing_period) }}</span></td>
+          <td class="sp-sub-num">{{ s.fee }} <span class="sp-text-muted-xs">{{ period_label(s.billing_period) }}</span>
+            {% if s.tax %}<div class="sp-text-muted-xs">{% trans tax=s.tax %}Includes {{ tax }} tax{% endtrans %}</div>{% endif %}</td>
           <td class="sp-sub-num">{{ s.seats_held }} / {{ s.seat_count }}</td>
           <td class="sp-sub-dates">{{ s.starts_on }} &rarr; {{ s.ends_on or _('open') }}</td>
           <td>{{ status_badge(s.status) }}</td>

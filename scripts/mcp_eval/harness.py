@@ -143,11 +143,12 @@ def matches(actual: Any, expected: Any) -> bool:
 
 #: Arguments that name a wiki page. Specivo resolves them through ``slugify``, so a title
 #: ('Release Process') names the same page as its slug ('release-process').
-_PAGE_KEYS = frozenset({"slug", "parent_slug", "target_ref", "source_ref"})
+_PAGE_KEYS = frozenset({"slug", "parent_slug", "ref", "other_ref", "source_ref"})
 
 
-#: The same item under another argument name: specivo_get_links takes ``ref``, specivo_tag ``target_ref``.
-_ARGUMENT_ALIASES: dict[str, tuple[str, ...]] = {"issue_ref": ("ref", "target_ref")}
+#: The same item under another argument name: tools that take any kind of item
+#: (specivo_get_links, specivo_tag, specivo_metadata) call it ``ref``.
+_ARGUMENT_ALIASES: dict[str, tuple[str, ...]] = {"issue_ref": ("ref",)}
 
 
 def _argument(arguments: dict[str, Any], key: str) -> tuple[bool, Any]:

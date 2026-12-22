@@ -4,6 +4,14 @@
 :func:`report` logs and audits a run that skipped occurrences because of
 one. The generator (``recurring_generation``) records the skips.
 
+Issue tracking switched off
+    In a project whose issue tracking module is off nobody can see an issue,
+    administrators included, so the generator creates none: the run is
+    refused with ``issue_tracking_off`` before anything else is asked, and
+    each due occurrence is recorded as skipped with it. It is a project
+    setting, not a refused access, so it is logged and not audited. The
+    series resumes, without the skipped ones, when the module is on again.
+
 The person a save was made for
     A pattern records, when it is saved, the person each agent worked for
     at that moment: ``author_person_id`` for the author (set on create,
@@ -71,20 +79,24 @@ from specivo.models.recurrence_exception import (
     LAST_WRITER_PREFIX,
     REASON_AUTHOR_INACTIVE,
     REASON_AUTHOR_NOT_PERMITTED,
+    REASON_ISSUE_TRACKING_OFF,
     REASON_ON_BEHALF_OF_REASSIGNED,
+    REASON_TEMPLATE_STATUS_NOT_ALLOWED,
 )
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
-from specivo.services import acting_principal, issue_privacy
+from specivo.services import acting_principal, issue_privacy, issue_read_rule
+from specivo.services.agent_write_guard import workflow_allows
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.workflow_service import WorkflowService
 
 logger = logging.getLogger(__name__)
 
 #: The refusals that name a permission in ``RecurrenceException.missing_permission``.
 _NOT_PERMITTED = frozenset({acting_principal.CODE_NOT_PERMITTED, REASON_AUTHOR_NOT_PERMITTED})
 #: The refusals of the author itself (the others are of the person an agent works for).
-_AUTHOR_REFUSALS = frozenset({REASON_AUTHOR_INACTIVE, REASON_AUTHOR_NOT_PERMITTED})
+_AUTHOR_REFUSALS = frozenset({REASON_AUTHOR_INACTIVE, REASON_AUTHOR_NOT_PERMITTED, REASON_TEMPLATE_STATUS_NOT_ALLOWED})
 #: :attr:`Refusal.via` of a refusal that came from the agent that saved the pattern last.
 VIA_LAST_WRITER = "last_writer"
 VIA_AUTHOR = "author"
@@ -95,7 +107,7 @@ _ON_BEHALF_OF_PREFIX = "on_behalf_of_"
 class Refusal:
     """Why a pattern's issues may not be created now."""
 
-    #: The skip reason: ``author_*`` or ``on_behalf_of_*``.
+    #: The refusal code recorded on the skip.
     code: str
     #: The permission lacking, for a ``*_not_permitted`` code.
     permission: Permission = Permission.ADD_ISSUES
@@ -114,8 +126,10 @@ class Refusal:
 
     @property
     def audited_permission(self) -> Permission | None:
-        """The permission the audit row names: none for ``on_behalf_of_reassigned`` (no permission was asked)."""
-        return None if self.code == REASON_ON_BEHALF_OF_REASSIGNED else self.permission
+        """The permission the audit row names, when the refusal concerns a permission."""
+        if self.code in {REASON_ON_BEHALF_OF_REASSIGNED, REASON_TEMPLATE_STATUS_NOT_ALLOWED}:
+            return None
+        return self.permission
 
     @property
     def missing_permission(self) -> str | None:
@@ -130,15 +144,35 @@ async def check(
     author: User,
     principal: acting_principal.ActingPrincipal | None,
 ) -> Refusal | None:
-    """Why *pattern*'s issues may not be created now, or None: the author first, then the last writer.
+    """Why *pattern*'s issues may not be created now, or None: module, author, last writer, then workflow.
 
     Runs under the author's principal for the person recorded at the save
     (*principal*, from ``acting_principal.as_saved_account``; None for a person).
     """
+    if not await issue_read_rule.module_on(session, project.id):
+        return Refusal(REASON_ISSUE_TRACKING_OFF)
     refusal = await _check_author(session, pattern, project.id, author, principal)
     if refusal is None:
         refusal = await _check_last_writer(session, pattern, project.id, author.id)
-    return refusal
+    return refusal or await _check_template_workflow(session, pattern, author, principal)
+
+
+async def _check_template_workflow(
+    session: AsyncSession, pattern: RecurringPattern, author: User, principal: acting_principal.ActingPrincipal | None
+) -> Refusal | None:
+    """Check the template transition as the author and their recorded person under the run's principal."""
+    if pattern.template_status_id is None:
+        return None
+    write = await WorkflowService().template_write(
+        session, pattern.project_id, pattern.template_tracker_id, pattern.template_status_id
+    )
+    if not await workflow_allows(session, author, write):
+        return Refusal(REASON_TEMPLATE_STATUS_NOT_ALLOWED)
+    if principal is not None and principal.acts_for_someone_else:
+        binding = await acting_principal.read_binding(session, author)
+        if binding is None or binding.person is None or not await workflow_allows(session, binding.person, write):
+            return Refusal(REASON_TEMPLATE_STATUS_NOT_ALLOWED, agent=(author, principal))
+    return None
 
 
 async def _check_author(
@@ -284,7 +318,15 @@ async def report(
     (``author_id``) and which check refused (``via``: ``author`` or
     ``last_writer``).
     """
-    if refusal.code in _AUTHOR_REFUSALS:
+    if refusal.code == REASON_ISSUE_TRACKING_OFF:
+        logger.info(
+            "Recurring pattern %d: issue tracking is off in project %d; skipped %d occurrence(s)",
+            pattern.id,
+            project.id,
+            skipped,
+        )
+        return
+    if refusal.agent is None and refusal.code in _AUTHOR_REFUSALS:
         await _report_author_refusal(session, pattern, project, author, refusal, skipped)
         return
     if refusal.agent is None:  # a person's refusal comes only from ``_check_person``, which names the agent
@@ -300,6 +342,15 @@ async def report(
             agent.id,
             agent.works_for_id,
             principal.on_behalf_of_id,
+            project.id,
+            skipped,
+        )
+    elif refusal.code == REASON_TEMPLATE_STATUS_NOT_ALLOWED:
+        logger.warning(
+            "Recurring pattern %d: the workflow refused the template status for the person of agent %d "
+            "in project %d; skipped %d occurrence(s)",
+            pattern.id,
+            agent.id,
             project.id,
             skipped,
         )

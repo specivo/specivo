@@ -18,7 +18,8 @@ from fastapi.templating import Jinja2Templates
 from jinja2 import ChoiceLoader, FileSystemLoader, pass_context
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.app_url import base_path, is_under_base, prefixed, strip_base
+from specivo.core.app_url import base_path, prefixed, redirect_destination, strip_base
+from specivo.core.app_url import safe_next_path as safe_next_path
 from specivo.core.colour_contrast import readable_text_on
 from specivo.core.database import DB_SESSION
 from specivo.core.middleware import (
@@ -717,9 +718,9 @@ async def load_active_timer(request: Request, db: AsyncSession, user: object) ->
         return
     if hasattr(request.state, ACTIVE_TIMER_STATE_KEY):
         return
-    from specivo.services.time_entry_service import TimeEntryService
+    from specivo.services.time_entry_timers import TimeEntryTimerService
 
-    summary = await TimeEntryService().timer_summary(db, user)  # type: ignore[arg-type]
+    summary = await TimeEntryTimerService().timer_summary(db, user)  # type: ignore[arg-type]
     setattr(request.state, ACTIVE_TIMER_STATE_KEY, summary)
 
 
@@ -841,37 +842,6 @@ ANONYMOUS_WEB_ROUTES: frozenset[str] = frozenset(
 # sends through ``prefixed`` (it adds the stealth prefix, when one is set).
 LOGIN_PATH = "/login/"
 
-# A ``next`` longer than this is dropped rather than echoed into a redirect.
-_MAX_NEXT_LENGTH = 2000
-
-
-def safe_next_path(raw: str | None) -> str:
-    """Return *raw* if it is somewhere this application may send a browser.
-
-    Only a path within this site survives: it must start with a single ``/``
-    and carry nothing that could turn it into another origin or a second
-    header. Everything else becomes the empty string, which callers read as
-    "no destination" and fall back to the dashboard.
-
-    The path is the one the browser asked for, so behind a stealth prefix it
-    must lie under the prefix: anything outside it is not this application
-    and is refused like another origin. A value that passes is redirected to
-    as it is, never through ``prefixed`` again.
-
-    ``//evil.example`` and ``/\\evil.example`` are the two forms browsers
-    resolve as protocol-relative URLs, so both are refused even though they
-    look local.
-    """
-    if not raw or len(raw) > _MAX_NEXT_LENGTH:
-        return ""
-    if not raw.startswith("/") or raw.startswith(("//", "/\\")):
-        return ""
-    if any(ord(char) < 0x20 or char == "\x7f" for char in raw):
-        return ""
-    if not is_under_base(raw):
-        return ""
-    return raw
-
 
 def _current_path(request: Request) -> str:
     """The path and query the visitor asked for, as a single relative URL."""
@@ -904,15 +874,8 @@ def _csrf_token(ctx) -> str:
 
 
 def redirect_to(url: str, status_code: int = 302) -> RedirectResponse:
-    """A redirect to *url*, the one way the web layer sends a browser elsewhere.
-
-    A root-relative path gets the stealth prefix (:func:`prefixed`, so a path
-    that already carries it, such as a ``next`` value, is left as it is); an
-    absolute URL (an identity provider) and a query-only URL go unchanged.
-    """
-    if url.startswith("/") and not url.startswith(("//", "/\\")):
-        url = prefixed(url)
-    return RedirectResponse(url, status_code=status_code)
+    """Redirect within this site. Invalid destinations land at the application root."""
+    return RedirectResponse(redirect_destination(url), status_code=status_code)
 
 
 def login_redirect(request: Request) -> RedirectResponse:

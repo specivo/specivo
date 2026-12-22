@@ -53,7 +53,7 @@ from specivo.models.notification import Notification, NotificationKind, Notifica
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import notification_render_patterns as render_patterns
-from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, lookup_key
+from specivo.services.activity_lookups import ActivityLookups, activity_lookup_maps, is_parent_change, lookup_key
 from specivo.services.metadata_fields import humanise
 from specivo.services.permission_service import Permission, projects_granting
 from specivo.services.user_listing import visible_users_clause
@@ -395,6 +395,9 @@ class NotificationRenderer:
             if lookup_key("attr", name) is not None:
                 # An id: shown by name only, and left out when the reader may not be shown the record.
                 old_shown, new_shown = names.name(detail, old), names.name(detail, new)
+            elif is_parent_change(detail):
+                old_shown = names.name(detail, old) or old
+                new_shown = names.name(detail, new) or new
             else:
                 old_shown, new_shown = old, new
             out.append(ChangeView(name, _field_label(name), old_shown, new_shown))

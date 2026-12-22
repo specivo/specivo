@@ -377,7 +377,8 @@ async def specivo_list_recurrence_occurrences(
     person than the one it saved the pattern for. The same three for the
     agent that saved the pattern last (``last_written_by_id``, not the
     author) read ``last_writer_inactive``, ``last_writer_not_permitted``
-    and ``last_writer_reassigned``.
+    and ``last_writer_reassigned``. A template status refused by the workflow
+    is recorded as ``template_status_not_allowed``.
     The refusal is shown only to a caller who may manage recurring tasks;
     others see ``generator`` for a skip the generator recorded.
     """

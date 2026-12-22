@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.models.attachment import Attachment
-from specivo.services.entity_link_service import _Reader, resolve_root
+from specivo.services.entity_link_reader import GraphReader
+from specivo.services.entity_link_service import resolve_root
 from specivo.services.entity_link_types import ATTACHMENT, ISSUE, WIKI_PAGE, UnknownItemTypeError
 from tests.integration.link_graph_helpers import World, build_world, issue, page, wiki_ref
 
@@ -70,7 +71,7 @@ async def test_reader_loads_by_type_and_refuses_unknown_types(db_session, world)
     db_session.add(chart)
     await db_session.commit()
 
-    reader = _Reader(db_session, world.reader)
+    reader = GraphReader(db_session, world.reader)
     nodes = [(ISSUE, own.id), (ISSUE, private.id), (ISSUE, secret.id), (ATTACHMENT, chart.id), ("tag", 1)]
     await reader.load(nodes)
     assert [reader.visible(node) for node in nodes[:4]] == [True, False, False, False]
@@ -100,10 +101,10 @@ async def test_anonymous_reader_never_sees_attachments(db_session, world):
     anonymous = await get_anonymous_user(db_session)
     assert anonymous is not None
 
-    reader = _Reader(db_session, anonymous)
+    reader = GraphReader(db_session, anonymous)
     await reader.load([(ATTACHMENT, chart.id)])
     assert not reader.visible((ATTACHMENT, chart.id))
     # The same file is visible to the admin through its issue.
-    admin = _Reader(db_session, world.admin)
+    admin = GraphReader(db_session, world.admin)
     await admin.load([(ATTACHMENT, chart.id)])
     assert admin.visible((ATTACHMENT, chart.id))

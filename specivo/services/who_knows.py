@@ -186,11 +186,11 @@ async def rank_people(
     session: AsyncSession, user: User, items: Sequence[NodeKey], kinds: frozenset[str], limit: int
 ) -> list[dict[str, Any]]:
     """The *limit* people with the highest score over *items* (a neighbourhood), each with their evidence."""
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
     if not items or not shows_people(user):
         return []
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     edges = await reader.filter(await _edges(reader, items, kinds))
     people = {edge.target for edge in edges if edge.target is not None and reader.hubs.visible(edge.target)}
     described = await describe_people(session, {person[1] for person in people})
@@ -205,7 +205,7 @@ async def _edges(reader: Any, items: Sequence[NodeKey], kinds: frozenset[str]) -
     issues, pages, meetings = ids_of(items, ISSUE), ids_of(items, WIKI_PAGE), ids_of(items, MEETING)
     edges: list[_RawEdge] = []
     if KIND_ASSIGNED_TO in kinds and issues:
-        edges.extend((await hub_edges_of(reader.session, issues, set(), frozenset({KIND_ASSIGNED_TO}), _ROW_CAP))[0])
+        edges.extend((await hub_edges_of(reader.hubs, issues, set(), frozenset({KIND_ASSIGNED_TO}), _ROW_CAP))[0])
     edges.extend((await reader.hubs.people.item_edges(issues, pages, kinds, _ROW_CAP, meetings=meetings))[0])
     return [edge for edge in edges if edge.target is not None and edge.target[0] == NODE_USER]
 

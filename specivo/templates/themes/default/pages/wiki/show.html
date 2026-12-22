@@ -134,6 +134,8 @@
       {% endif %}
     </div>
 
+    {% include "pages/knowledge/_stale_banner.html" %}
+
     {# Rendered content #}
     <div class="wiki-content">
       {{ content.text | wiki_markdown(project.key, attachment_map) }}
@@ -362,7 +364,7 @@
     <button class="wiki-pages-trigger" x-data @click="$dispatch('wiki-panel-open')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
       {% trans %}Pages{% endtrans %}
-      <span class="wiki-pages-count">{{ pages|length }}</span>
+      <span class="wiki-pages-count">{{ page_count }}</span>
     </button>
     {% endif %}
   </div>
@@ -370,31 +372,7 @@
 
 {# Slide-out page tree panel #}
 {% if page_tree %}
-{% macro render_tree(parent_id) %}
-  {% for p in page_tree.get(parent_id, []) %}
-  {% set has_children = p.id in page_tree %}
-  <li>
-    <div class="wiki-tree-row{% if p.id == wiki_page.id %} active{% endif %}">
-      {% if has_children %}
-      <button class="wiki-tree-toggle" @click="expanded[{{ p.id }}] = !expanded[{{ p.id }}]" :class="{ 'open': expanded[{{ p.id }}] }">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6"/></svg>
-      </button>
-      {% endif %}
-      <a href="{{ base }}/projects/{{ project.key }}/wiki/{{ p.slug }}/"{% if p.id == wiki_page.id %} class="active"{% endif %}>{{ p.title }}</a>
-      {% if can_manage_wiki %}
-      <a href="{{ base }}/projects/{{ project.key }}/wiki/new/?parent={{ p.id }}" class="wiki-tree-add" title="{{ _('Add child page') }}">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-      </a>
-      {% endif %}
-    </div>
-    {% if has_children %}
-    <ul x-show="expanded[{{ p.id }}]">
-      {{ render_tree(p.id) }}
-    </ul>
-    {% endif %}
-  </li>
-  {% endfor %}
-{% endmacro %}
+{% from "pages/wiki/_tree.html" import render_tree with context %}
 <div class="wiki-panel-overlay"
      x-data="{ open: false, expanded: { {% for eid in expanded_ids %}{{ eid }}: true{% if not loop.last %}, {% endif %}{% endfor %} } }"
      :class="{ 'open': open }"
@@ -408,7 +386,7 @@
     </div>
     <div class="wiki-panel-body">
       <ul class="wiki-tree">
-        {{ render_tree(None) }}
+        {{ render_tree(page_tree.get(None, []), page_tree, wiki_page.id) }}
       </ul>
     </div>
     {% if can_manage_wiki or can_delete_wiki %}

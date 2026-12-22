@@ -2,8 +2,10 @@
 
 **Prefill** (:func:`prefill`): "Record decision" on an issue, a comment or a
 wiki page opens the form with ``source`` set; "Record as decision" adds a
-title, a status and an item to link as ``relates``; "Supersede with a new
-decision" adds ``supersedes`` and the old decision's title and statement.
+title, a status and an item to link as ``relates``; "Record a new decision
+that replaces this one" adds ``supersedes`` and the old decision's title
+(only the title: a statement would make the address too long, and the new
+decision states its own).
 
 **Source** (:func:`describe_source`): what the form says about the source it
 was opened with, only when the writer may open it; with a warning when the
@@ -12,11 +14,14 @@ will be visible to everyone who reads the project's decisions.
 
 **Deciders** are typed as one line: logins and names separated by commas. A
 token that is the login of a person the writer may see is that user; any
-other token is kept as a name, as written.
+other token is kept as a name, as written. A token in double quotes is
+always a name, and so is one equal to a name the decision already has.
 
 **Edits** send only what the form changed against the values it was
 rendered with (``*_was`` fields): a source the writer cannot see is not in
-the form, so leaving that field alone keeps it. Deciders the writer cannot
+the form, so leaving that field alone keeps it; the form says that there is
+one (:func:`has_hidden_source`), never what it is, and that it cannot be
+changed: typing a source there is refused under the field, with the text kept. Deciders the writer cannot
 see are not in the form either; the form counts them, and saving keeps them
 whatever the field says (``DecisionService.update``).
 
@@ -28,6 +33,7 @@ as the REST API. A refusal comes back as a sentence for the field it is about.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -44,21 +50,23 @@ from specivo.models.decision import (
     STATUS_SUPERSEDED,
     TITLE_MAX,
     Decision,
+    DecisionDecider,
 )
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
 from specivo.schemas.decision import MAX_DECIDERS, REF_MAX, TEXT_MAX, DeciderIn, DecisionCreate, DecisionUpdate
-from specivo.services import decision_relations
-from specivo.services.decision_items import load_view, resolve_source
-from specivo.services.decision_service import CHANNEL_WEB, DecisionService
+from specivo.services import decision_access, decision_relations
+from specivo.services.acting_principal import OnBehalfOfError
+from specivo.services.decision_items import describe, resolve_source
+from specivo.services.decision_service import CHANNEL_WEB, DecisionService, decision_number
 from specivo.services.nameable_users import viewers_users_clause
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.project import Project
-    from specivo.schemas.decision import DecisionOut
+    from specivo.schemas.decision import DeciderOut, DecisionOut
 
 _decisions = DecisionService()
 
@@ -77,6 +85,7 @@ FIELDS: tuple[str, ...] = (
     "lock_version",
     "deciders_was",
     "source_was",
+    "status_was",
     "by",
     "link_type",
     "target",
@@ -91,7 +100,19 @@ _TOKEN = re.compile(r'"([^"\n]*)"|([^,\n;"]+)')
 
 
 class FormErrors(dict[str, str]):
-    """Field name to the sentence shown under it (``_form`` for the whole form)."""
+    """Field name to the sentence shown under it (``_form`` for the whole form).
+
+    ``conflict``: the write was refused because someone saved the decision
+    since the form was opened (a stale ``lock_version``).
+    """
+
+    conflict: bool = False
+
+    @classmethod
+    def stale(cls, message: str) -> FormErrors:
+        errors = cls({FORM_ERROR: message})
+        errors.conflict = True
+        return errors
 
 
 def _clip(value: str, limit: int) -> str:
@@ -112,10 +133,21 @@ def prefill(params: dict[str, str]) -> dict[str, str]:
     }
 
 
+def deciders_text(deciders: list[DeciderOut]) -> str:
+    """The deciders as the form edits them: logins and names, comma-separated (hidden users left out)."""
+    return ", ".join(_decider_token(d) for d in deciders if not d.hidden and (d.login or d.name))
+
+
+def _decider_token(d: DeciderOut) -> str:
+    """A login as is; a name in double quotes when it holds a separator, so it reads back as one name."""
+    if d.login:
+        return d.login
+    name = (d.name or "").replace('"', "'")
+    return f'"{name}"' if any(sep in name for sep in ",;") else name
+
+
 def form_of(out: DecisionOut) -> dict[str, str]:
     """The edit form's values for a decision as its writer sees it."""
-    from specivo.services.decision_pages import deciders_text
-
     deciders = deciders_text(out.deciders)
     source = out.source.ref if out.source is not None else ""
     return {
@@ -129,8 +161,14 @@ def form_of(out: DecisionOut) -> dict[str, str]:
         "deciders_was": deciders,
         "source": source,
         "source_was": source,
+        "status_was": out.status,
         "lock_version": str(out.lock_version),
     }
+
+
+async def has_hidden_source(session: AsyncSession, writer: User, decision: Decision) -> bool:
+    """Whether *decision* has a live source *writer* may not open, so may not change; the form says so, never what."""
+    return await decision_access.source_locked(session, writer, decision)
 
 
 def posted(raw: dict[str, Any]) -> dict[str, str]:
@@ -160,8 +198,7 @@ async def describe_source(session: AsyncSession, writer: User, ref: str) -> Sour
         source = await resolve_source(session, writer, ref)
     except AppError:
         return None
-    probe = Decision(**source.columns())
-    shown = (await load_view(session, writer, [probe])).source(probe)
+    shown = await describe(session, writer, source)
     if shown is None:
         return None
     kind, shown_ref, url = shown["type"], shown["ref"], shown["url"]
@@ -192,14 +229,15 @@ async def _private(session: AsyncSession, source: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _tokens(text: str) -> list[str]:
-    """The comma-separated entries of *text*, trimmed, each once (any case)."""
-    tokens: list[str] = []
+def _tokens(text: str) -> list[tuple[str, bool]]:
+    """The comma-separated entries of *text*, trimmed, each once (any case), with whether it was in double quotes."""
+    tokens: list[tuple[str, bool]] = []
     seen: set[str] = set()
-    for token in ((q or bare).strip() for q, bare in _TOKEN.findall(text or "")):
+    for quoted, bare in _TOKEN.findall(text or ""):
+        token = (quoted or bare).strip()
         if token and token.lower() not in seen:
             seen.add(token.lower())
-            tokens.append(token)
+            tokens.append((token, bool(quoted)))
     return tokens
 
 
@@ -216,15 +254,34 @@ async def _known_logins(session: AsyncSession, writer: User, tokens: list[str]) 
     return set((await session.execute(stmt)).scalars())
 
 
-async def parse_deciders(session: AsyncSession, writer: User, text: str) -> list[DeciderIn]:
-    """The deciders of the one-line field (see the module docstring); ValueError with a sentence when too many."""
-    tokens = _tokens(text)
-    if len(tokens) > MAX_DECIDERS:
+async def parse_deciders(
+    session: AsyncSession, writer: User, text: str, names: Collection[str] = ()
+) -> list[DeciderIn]:
+    """The deciders of the one-line field (see the module docstring); ValueError with a sentence when too many.
+
+    A token in double quotes, and one equal to a name the decision already has
+    (*names*, any case), stays a name even when it is also a login: editing
+    the field never turns a stored name into somebody's account.
+    """
+    entries = _tokens(text)
+    if len(entries) > MAX_DECIDERS:
         raise ValueError(_("Name at most %(count)s deciders.") % {"count": MAX_DECIDERS})
-    if any(len(t) > DECIDER_NAME_MAX for t in tokens):
+    if any(len(t) > DECIDER_NAME_MAX for t, _quoted in entries):
         raise ValueError(_("A decider's name is at most %(count)s characters.") % {"count": DECIDER_NAME_MAX})
-    logins = await _known_logins(session, writer, tokens)
-    return [DeciderIn(login=t) if t.lower() in logins else DeciderIn(name=t) for t in tokens]
+    kept = {name.lower() for name in names}
+    lookup = [t for t, quoted in entries if not quoted and t.lower() not in kept]
+    logins = await _known_logins(session, writer, lookup)
+    return [DeciderIn(login=t) if t.lower() in logins else DeciderIn(name=t) for t, _quoted in entries]
+
+
+async def _stored_names(session: AsyncSession, decision: Decision) -> list[str]:
+    """The free-text decider names *decision* has (the form keeps them names, :func:`parse_deciders`)."""
+    rows = await session.execute(
+        select(DecisionDecider.name).where(
+            DecisionDecider.decision_id == decision.id, DecisionDecider.name.is_not(None)
+        )
+    )
+    return [name for name in rows.scalars() if name]
 
 
 def _date(raw: str) -> date | None:
@@ -276,8 +333,11 @@ def _lf(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-async def _parse(session: AsyncSession, writer: User, form: dict[str, str]) -> Parsed:
-    """The plain values of *form*, and the errors of the fields that are not pydantic's to check."""
+async def _parse(session: AsyncSession, writer: User, form: dict[str, str], names: Collection[str] = ()) -> Parsed:
+    """The plain values of *form*, and the errors of the fields that are not pydantic's to check.
+
+    *names*: the free-text decider names the decision already has (an edit).
+    """
     errors = FormErrors()
     fields: dict[str, Any] = {
         "title": form.get("title", "").strip(),
@@ -291,7 +351,7 @@ async def _parse(session: AsyncSession, writer: User, form: dict[str, str]) -> P
     except ValueError as exc:
         errors["decided_on"] = str(exc)
     try:
-        fields["deciders"] = await parse_deciders(session, writer, form.get("deciders", ""))
+        fields["deciders"] = await parse_deciders(session, writer, form.get("deciders", ""), names)
     except ValueError as exc:
         errors["deciders"] = str(exc)
     return Parsed(fields, errors)
@@ -308,19 +368,37 @@ def _lock(form: dict[str, str]) -> int | None:
 
 
 def number_of(raw: str) -> int | None:
-    raw = raw.strip().lstrip("#")
-    return int(raw) if raw.isascii() and raw.isdigit() and 0 < len(raw) <= 9 else None
+    return decision_number(raw)
 
 
 # The steps of a create after the decision itself: their refusals belong to these fields, not the target's.
 _STEP_FIELDS = frozenset({"supersedes", "relates"})
 
 
+def _forbidden(field: str) -> str:
+    """The sentence of a 403 on *field*: the writer may manage decisions, but not with what this field names."""
+    if field in _DECISION_FIELDS:
+        return _("You may not supersede this decision with that one.")
+    if field in ("relates", "target"):
+        return _("You may not link decisions to this item.")
+    return _("You may not record decisions from this source.")
+
+
 async def _refusal[T](write: Any, field: str) -> T | FormErrors:
+    """*write*'s result, or its refusal as the sentence of the field it is about (other errors propagate)."""
     try:
         result: T = await write()
     except AppError as exc:
         if exc.status_code == 409:
+            return FormErrors.stale(exc.message)
+        if isinstance(exc, OnBehalfOfError):
+            # What the field names is refused (the guard audited it, without naming the item).
+            return FormErrors({field: _forbidden(field)})
+        if exc.status_code == 403 and field == "source" and exc.field == "source":
+            # The decision's own source is refused (replacing one the writer may not open).
+            return FormErrors({field: exc.message})
+        if exc.status_code == 403:
+            # The writer may no longer manage decisions at all (a role changed while the form was open).
             return FormErrors({FORM_ERROR: exc.message})
         if exc.status_code != 422:
             raise
@@ -389,7 +467,9 @@ def _changes(form: dict[str, str], parsed: Parsed, decision: Decision) -> dict[s
     """The fields an edit sends: the plain ones always; status, deciders and source only when changed."""
     changes = {k: v for k, v in parsed.fields.items() if k not in ("deciders", "source")}
     status = form.get("status", "")
-    if status != decision.status and status != STATUS_SUPERSEDED:
+    # Against the status the form was rendered with, so a status someone else set since is not undone.
+    status_was = form.get("status_was") or decision.status
+    if status not in (status_was, decision.status, STATUS_SUPERSEDED):
         changes["status"] = status
     if form.get("deciders", "").strip() != form.get("deciders_was", "").strip():
         changes["deciders"] = parsed.fields["deciders"]
@@ -402,7 +482,7 @@ async def update(
     session: AsyncSession, project: Project, decision: Decision, form: dict[str, str], writer: User
 ) -> Decision | FormErrors:
     """Save the edit form; a stale ``lock_version`` is the form-level conflict message."""
-    parsed = await _parse(session, writer, form)
+    parsed = await _parse(session, writer, form, await _stored_names(session, decision))
     lock = _lock(form)
     if lock is None:
         parsed.errors[FORM_ERROR] = _("The form is out of date. Reload the page and make your changes again.")
@@ -412,9 +492,33 @@ async def update(
         data = DecisionUpdate(lock_version=lock, **_changes(form, parsed, decision))
     except PydanticValidationError as exc:
         return _validation_errors(exc)
-    return await _refusal(
+    done = await _refusal(
         lambda: _decisions.update(session, project, decision, data, writer, channel=CHANNEL_WEB), "source"
     )
+    if isinstance(done, FormErrors) and done.conflict:
+        done[FORM_ERROR] = _(
+            "Someone else saved this decision after you opened the form. Your text is kept below; "
+            "check it and save again to replace their version with yours."
+        )
+    return done
+
+
+def rebased(form: dict[str, str], current: DecisionOut) -> dict[str, str]:
+    """The typed *form* after a lock conflict, ready to save over the version *current* now holds.
+
+    The lock and the ``*_was`` fields come from *current*, so the next save
+    is not refused again. A deciders, source or status field the writer had
+    left as it was takes the saved value, so saving does not undo the other person's
+    change to it; everything typed is kept.
+    """
+    saved = form_of(current)
+    again = dict(form)
+    for name in ("deciders", "source", "status"):
+        if form.get(name, "").strip() == form.get(f"{name}_was", "").strip():
+            again[name] = saved[name]
+        again[f"{name}_was"] = saved[f"{name}_was"]
+    again["lock_version"] = saved["lock_version"]
+    return again
 
 
 async def supersede(
@@ -450,6 +554,10 @@ async def add_link(
     try:
         await decision_relations.link(session, project, decision, link_type, target, writer, channel=CHANNEL_WEB)
     except AppError as exc:
+        if isinstance(exc, OnBehalfOfError):
+            return _forbidden("target")
+        if exc.status_code == 403:
+            return exc.message
         if exc.status_code != 422:
             raise
         return _ref_error(exc, "target")

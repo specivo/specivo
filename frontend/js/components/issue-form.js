@@ -48,6 +48,10 @@ function formContext(initial) {
         trackerPrivateDefaults: initial.trackerPrivateDefaults || {},
         mode: initial.mode || 'create',
         projectKey: initial.projectKey || '',
+        parentKey: initial.parentKey || '',
+        parentErrorText: initial.parentErrorText || '',
+        parentLookupFailedText: initial.parentLookupFailedText,
+        parentError: '',
         displayKey: initial.displayKey || '',
         lockVersion: initial.lockVersion || 0,
         pendingTags: initial.tags || [],
@@ -56,7 +60,9 @@ function formContext(initial) {
         savedStart: initial.start_date || '',
         savedDue: initial.due_date || '',
         staleText: initial.staleText || '',
-        staleNotice: ''
+        staleNotice: '',
+        saveError: '',
+        saveFailedText: initial.saveFailedText || ''
     };
 }
 
@@ -331,6 +337,38 @@ export function issueForm(initial) {
                 return payload;
             },
 
+            async _setParentForSubmit(payload) {
+                this.parentError = '';
+                var key = this.$root.querySelector('#issue-parent-key').value.trim().toUpperCase();
+                if (key === this.parentKey) return true;
+                if (!key) {
+                    payload.parent_id = 0;
+                    return true;
+                }
+                if (!/^[A-Z][A-Z0-9_]*-[0-9]+$/.test(key)) {
+                    this.parentError = this.parentErrorText;
+                    return false;
+                }
+                var parent;
+                try {
+                    var response = await spFetch('/api/v1/issues/' + encodeURIComponent(key) + '/');
+                    if (!response.ok && response.status !== 403 && response.status !== 404) {
+                        this.parentError = this.parentLookupFailedText;
+                        return false;
+                    }
+                    parent = response.ok ? await response.json() : null;
+                } catch (_e) {
+                    this.parentError = this.parentLookupFailedText;
+                    return false;
+                }
+                if (!parent || parent.project_key !== this.projectKey || parent.key === this.displayKey) {
+                    this.parentError = this.parentErrorText;
+                    return false;
+                }
+                payload.parent_id = parent.id;
+                return true;
+            },
+
             /* Changed dates go through the reschedule preview first. Applied, the
                cascade has written them: the edit then saves the other fields
                with the issue's new lock version. "Change only this issue" and a
@@ -361,6 +399,7 @@ export function issueForm(initial) {
 
             async _submitEdit(payload, tagNames) {
                 this.staleNotice = '';
+                this.saveError = '';
                 if (!(await this._rescheduleBeforeEdit(payload))) return;
                 payload.lock_version = this.lockVersion;
                 var res = await spFetch('/api/v1/issues/' + this.displayKey + '/', {
@@ -368,8 +407,15 @@ export function issueForm(initial) {
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify(payload)
                 });
-                if (res.status === 409) this.staleNotice = this.staleText;
-                if (!res.ok) return;
+                if (!res.ok) {
+                    if (res.status === 409) {
+                        this.staleNotice = this.staleText;
+                    } else {
+                        var body = await res.json().catch(function () { return {}; });
+                        this.saveError = body.errors?.[0]?.message || this.saveFailedText;
+                    }
+                    return;
+                }
                 /* Files chosen in the form are recorded with the edit */
                 var updated = await res.json();
                 await this._uploadFiles(updated.id, updated.journal_id);
@@ -412,6 +458,9 @@ export function issueForm(initial) {
             _clearForNext() {
                 this.subject = '';
                 this.description = '';
+                var parentInput = this.$root.querySelector('#issue-parent-key');
+                parentInput.value = '';
+                parentInput.dispatchEvent(new Event('input'));
                 this.files = [];
                 this.pendingRelations = [];
                 this.pendingTags = [];
@@ -424,6 +473,7 @@ export function issueForm(initial) {
                 var payload = this._payload();
                 var tagNames = (this.pendingTags || []).map(function (t) { return t.name; });
                 try {
+                    if (!(await this._setParentForSubmit(payload))) return;
                     if (this.mode === 'edit') {
                         await this._submitEdit(payload, tagNames);
                     } else {
@@ -431,8 +481,9 @@ export function issueForm(initial) {
                     }
                 } catch (_e) {
                     /* request failed */
+                } finally {
+                    this.submitting = false;
                 }
-                this.submitting = false;
             }
         };
     }

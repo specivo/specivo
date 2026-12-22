@@ -15,6 +15,10 @@ There are two reports:
 
 ![The spend report of a project: spend, tokens, people and wall-clock tiles, the table grouped by person with Agent hours and Wall-clock hours columns, and the charts below](../../assets/img/ai-spend-project.webp)
 
+Subscription seat cost subtracts the [recoverable share of invoice tax](../install/ai-subscriptions.md#gross-fees-and-invoice-tax).
+Charges calculated from model token prices include no added tax. When a provider or reporter sends
+an actual API charge, Specivo uses the amount supplied and does not infer a tax breakdown.
+
 ## Drill down
 
 Both reports open as a drill-down: tiles with the **spend**, **entries**, **tokens** and **people**

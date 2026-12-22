@@ -551,6 +551,86 @@ async def test_leaves_are_visible_through_their_item(db_session: AsyncSession, c
 
 
 @pytest.mark.parametrize(
+    ("short", "long", "path"),
+    [
+        (SHA_OPEN[:7], SHA_OPEN[:8], f"https://forge.example.com/acme/commit/{SHA_OPEN}"),
+        (SHA_TYPED_OPEN[:7], SHA_TYPED_OPEN[:8], f"/issue/{P}-1/"),
+    ],
+)
+async def test_commit_prefix_folds_abbreviations(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves, short: str, long: str, path: str
+) -> None:
+    cast.open_issue.issue_metadata = {"commits": [short, long]}
+    await db_session.commit()
+
+    result = await _one(db_session, cast.world.user("member"), f"commit:{short}")
+
+    assert result.visible and result.url == path
+
+
+async def test_commit_prefix_does_not_follow_a_private_forge_link(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves
+) -> None:
+    cast.open_issue.issue_metadata = {"commits": [SHA_PRIVATE[:8]]}
+    await db_session.commit()
+
+    result = await _one(db_session, cast.world.user("member"), f"commit:{SHA_PRIVATE[:7]}")
+
+    assert result.visible and result.url == f"/issue/{P}-1/"
+    assert result.updated_at is None
+
+
+async def test_commit_prefix_rejects_a_distinct_match_alongside_abbreviations(
+    db_session: AsyncSession, cast: Cast, leaves: Leaves
+) -> None:
+    prefix = SHA_OPEN[:7]
+    second_sha = prefix + "f" * (len(SHA_OPEN) - len(prefix))
+    cast.open_issue.issue_metadata = {"commits": [SHA_OPEN[:8], SHA_OPEN, second_sha]}
+    await db_session.commit()
+
+    result = await _one(db_session, cast.world.user("member"), f"commit:{prefix}")
+
+    assert _shape(result) == NOTHING
+
+
+async def test_commit_prefix_needs_one_distinct_visible_sha(db_session: AsyncSession, cast: Cast, leaves: Leaves):
+    second_sha = "a1b2000000000000000000000000000000000000"
+    cast.open_issue.issue_metadata = {"commits": [SHA_OPEN.upper(), SHA_TYPED_OPEN]}
+    cast.private_issue.issue_metadata = {"commits": second_sha}
+    await db_session.commit()
+    prefix = f"commit:{SHA_OPEN[:4]}"
+
+    member = await _one(db_session, cast.world.user("member"), prefix)
+    author = await _one(db_session, cast.world.user("author"), prefix)
+    exact = await _one(db_session, cast.world.user("author"), f"commit:{second_sha}")
+
+    assert member.visible and member.url == f"https://forge.example.com/acme/commit/{SHA_OPEN}"
+    assert _shape(author) == NOTHING
+    assert exact.visible and exact.url == f"/issue/{P}-2/"
+
+
+async def test_comment_files_skip_unneeded_wiki_queries(db_session: AsyncSession, cast: Cast, leaves: Leaves):
+    from specivo.services.attachment_service import AttachmentService
+    from specivo.services.entity_link_reader import GraphReader
+
+    admin = cast.world.user("admin")
+    author = cast.world.user("author")
+    attachment = ("attachment", leaves.on_comment.id)
+    reader = GraphReader(db_session, admin)
+
+    with recorded_statements(db_session) as graph_sql:
+        await reader.load([attachment])
+    assert reader.visible(attachment)
+    assert not any("wiki_pages" in statement.lower() for statement in graph_sql)
+
+    with recorded_statements(db_session) as download_sql:
+        assert not await AttachmentService().can_view_container(
+            db_session, author, "Journal", leaves.on_wiki_comment.container_id
+        )
+    assert not any("wiki_pages" in statement.lower() for statement in download_sql)
+
+
+@pytest.mark.parametrize(
     ("reader", "hidden", "missing"),
     [
         ("member", "on_private_issue", MISSING_ATTACHMENT),

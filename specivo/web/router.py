@@ -6,8 +6,10 @@ from specivo.web.calendar_feeds import router as calendar_feed_route
 from specivo.web.pages.admin import router as admin_pages
 from specivo.web.pages.admin_agent_issues import router as admin_agent_issue_pages
 from specivo.web.pages.admin_ai_model_prices import router as admin_ai_model_price_pages
+from specivo.web.pages.admin_audit import router as admin_audit_pages
 from specivo.web.pages.admin_exchange_rates import router as admin_exchange_rate_pages
 from specivo.web.pages.admin_roles import router as admin_role_pages
+from specivo.web.pages.admin_settings import router as admin_settings_pages
 from specivo.web.pages.admin_sso import router as admin_sso_pages
 from specivo.web.pages.agent_sessions import router as agent_session_pages
 from specivo.web.pages.ai_billing_accounts import router as ai_billing_account_pages
@@ -31,6 +33,7 @@ from specivo.web.pages.hermes_receivers import router as hermes_receiver_pages
 from specivo.web.pages.issue_agents import router as issue_agent_pages
 from specivo.web.pages.issues import router as issue_pages
 from specivo.web.pages.issues import short_router as issue_short_pages
+from specivo.web.pages.knowledge_health import router as knowledge_health_pages
 from specivo.web.pages.meeting_series import router as meeting_series_pages
 from specivo.web.pages.meeting_transcript import router as meeting_transcript_pages
 from specivo.web.pages.meetings import router as meeting_pages
@@ -46,6 +49,7 @@ from specivo.web.pages.wiki import router as wiki_pages
 from specivo.web.partials.boards import router as board_partials
 from specivo.web.partials.context import router as context_partials
 from specivo.web.partials.dashboard import router as dashboard_partials
+from specivo.web.partials.evidence_trail import router as evidence_trail_partials
 from specivo.web.partials.issues import router as issue_partials
 from specivo.web.partials.links import router as link_partials
 from specivo.web.partials.meeting_quotes import router as meeting_quote_partials
@@ -80,6 +84,7 @@ web_router.include_router(issue_agent_pages)
 web_router.include_router(agent_session_pages)
 web_router.include_router(project_pages)
 web_router.include_router(wiki_pages)
+web_router.include_router(knowledge_health_pages)
 web_router.include_router(glossary_pages)
 web_router.include_router(glossary_action_pages)
 web_router.include_router(decision_pages)
@@ -90,6 +95,7 @@ web_router.include_router(issue_partials)
 web_router.include_router(link_partials)
 web_router.include_router(typed_link_partials)
 web_router.include_router(context_partials)
+web_router.include_router(evidence_trail_partials)
 web_router.include_router(dashboard_partials)
 web_router.include_router(notification_partials)
 web_router.include_router(board_partials)
@@ -99,6 +105,8 @@ web_router.include_router(recurring_pages)
 web_router.include_router(time_pages)
 web_router.include_router(search_pages)
 web_router.include_router(admin_pages)
+web_router.include_router(admin_audit_pages)
+web_router.include_router(admin_settings_pages)
 web_router.include_router(admin_agent_issue_pages)
 web_router.include_router(admin_role_pages)
 web_router.include_router(admin_sso_pages)

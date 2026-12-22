@@ -68,6 +68,7 @@ from specivo.core.constants import (
 from specivo.core.exceptions import AppError
 from specivo.core.statement_timeout import is_statement_timeout
 from specivo.schemas.search import SearchResultType, SearchSourceType
+from specivo.services import search_attachment_gate as attachment_sql
 from specivo.services import search_decisions
 
 if TYPE_CHECKING:
@@ -267,9 +268,32 @@ class FtsQuery:
     pinned_exclusion: str = ""
     wiki_tag_filter: str = ""
     tags_active: bool = False
+    walk_projects: bool = False
 
     def project_filter(self, column: str) -> str:
         return f"AND {column} = ANY(:project_ids)" if self.scoped else ""
+
+
+def _newest(q: FtsQuery, sql: str, project: str, row_id: str) -> str:
+    """Keep the newest matching rows, walking a scoped index per project when available.
+
+    Each walk applies the full visibility predicate and keeps the global
+    limit. Merging those bounded lists gives exactly the same top rows as
+    ordering the whole scope. Unscoped search retains the GIN/PK plan.
+    """
+    top = f"ORDER BY {row_id} DESC LIMIT :rank_candidates"
+    if not q.walk_projects:
+        return f"{sql} {top}"
+    return f"""
+        SELECT candidate.*
+        FROM unnest(CAST(:project_ids AS integer[])) AS scope_project(id)
+        CROSS JOIN LATERAL (
+            {sql}
+            AND {project} = scope_project.id
+            {top}
+        ) candidate
+        ORDER BY candidate.doc_id DESC LIMIT :rank_candidates
+    """  # noqa: S608
 
 
 #: A type's candidate rows for one branch: ``id`` (the result), ``doc_id`` (the row its text is in),
@@ -278,7 +302,7 @@ _Candidates = Callable[[FtsQuery, LanguageBranch, str], str]
 
 
 def _issue_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
-    return f"""
+    sql = f"""
         SELECT i.id, i.id AS doc_id, i.project_id AS pid, i.search_vector AS sv, {tsq} AS query
         FROM issues i
         WHERE i.search_vector @@ {tsq}
@@ -287,8 +311,8 @@ def _issue_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
         {q.issue_visibility}
         {q.issue_filter_sql}
         {q.pinned_exclusion}
-        ORDER BY i.id DESC LIMIT :rank_candidates
     """  # noqa: S608
+    return _newest(q, sql, "i.project_id", "i.id")
 
 
 def _wiki_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
@@ -317,7 +341,7 @@ def _comment_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
     indexes, and picks the language branch: a copy that lagged behind a move
     could hide a comment from a search, never show one outside its scope.
     """
-    return f"""
+    sql = f"""
         SELECT j.id, sc.id AS doc_id, sc.project_id AS pid, sc.search_vector AS sv, {tsq} AS query
         FROM search_chunks sc
         JOIN search_sources ss ON ss.id = sc.source_id AND ss.source_type = '{_SST_JOURNAL}'
@@ -328,8 +352,8 @@ def _comment_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
         {q.project_filter("sc.project_id")}
         {q.project_filter("ci.project_id")}
         {q.comment_visibility}
-        ORDER BY sc.id DESC LIMIT :rank_candidates
     """  # noqa: S608
+    return _newest(q, sql, "sc.project_id", "sc.id")
 
 
 def _attachment_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
@@ -339,28 +363,27 @@ def _attachment_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str
     has; the chunk's copy only narrows the rows early, for the indexes, and
     picks the language branch (as for comments).
     """
-    return f"""
+    sql = f"""
         SELECT att.id, sc.id AS doc_id, sc.project_id AS pid, sc.search_vector AS sv, {tsq} AS query
         FROM search_chunks sc
         JOIN search_sources ss ON ss.id = sc.source_id AND ss.source_type = '{_SST_ATTACHMENT}'
         JOIN attachments att ON att.id = ss.entity_id
-        LEFT JOIN issues ai ON att.container_type = 'Issue' AND ai.id = att.container_id
-        LEFT JOIN wiki_pages awp ON att.container_type = 'WikiPage' AND awp.id = att.container_id
-        LEFT JOIN wikis aw ON aw.id = awp.wiki_id
+        {attachment_sql.CONTAINER_JOINS}
         WHERE sc.source_type = '{_SST_ATTACHMENT}' AND sc.search_vector @@ {tsq}
         {branch.project_filter("sc.project_id")}
         {q.project_filter("sc.project_id")}
-        {q.project_filter("COALESCE(ai.project_id, aw.project_id)")}
+        {q.project_filter(attachment_sql.PROJECT_ID)}
         {q.attachment_visibility}
-        ORDER BY sc.id DESC LIMIT :rank_candidates
     """  # noqa: S608
+    return _newest(q, sql, "sc.project_id", "sc.id")
 
 
 def _decision_candidates(q: FtsQuery, branch: LanguageBranch, tsq: str) -> str:
     project_filter = "\n".join(
         (branch.project_filter("sc.project_id"), q.project_filter("sc.project_id"), q.project_filter("d.project_id"))
     )
-    return search_decisions.fts_candidates(q.user, tsq, project_filter)
+    sql = search_decisions.fts_candidates(q.user, tsq, project_filter)
+    return _newest(q, sql, "sc.project_id", "sc.id")
 
 
 #: The best ``:part_limit`` hits of a type as result rows: ``result_type, id, title, subtitle, doc, doc_id,
@@ -393,21 +416,14 @@ _PAGES: dict[str, str] = {
     """,  # noqa: S608
     "attachments": f"""
         SELECT '{_SRT_ATTACHMENT}' AS result_type, att.id,
-               CASE
-                   WHEN att.container_type = 'Issue' THEN ai_p.key || '-' || CAST(ai.sequence_number AS text)
-                   WHEN att.container_type = 'WikiPage' THEN awp.title
-                   ELSE CAST(att.container_id AS text)
-               END AS title,
+               {attachment_sql.TITLE} AS title,
                att.filename AS subtitle, sc.content AS doc, h.doc_id, h.cfg, h.query, h.score,
-               COALESCE(ai_p.key, aw_p.key) AS project_key
+               ap.key AS project_key
         FROM (SELECT * FROM attachments_hits ORDER BY score DESC, id DESC, doc_id DESC LIMIT :part_limit) h
         JOIN search_chunks sc ON sc.id = h.doc_id
         JOIN attachments att ON att.id = h.id
-        LEFT JOIN issues ai ON att.container_type = 'Issue' AND ai.id = att.container_id
-        LEFT JOIN projects ai_p ON ai_p.id = ai.project_id
-        LEFT JOIN wiki_pages awp ON att.container_type = 'WikiPage' AND awp.id = att.container_id
-        LEFT JOIN wikis aw ON aw.id = awp.wiki_id
-        LEFT JOIN projects aw_p ON aw_p.id = aw.project_id
+        {attachment_sql.CONTAINER_JOINS}
+        JOIN projects ap ON ap.id = {attachment_sql.PROJECT_ID}
     """,  # noqa: S608
     "decisions": search_decisions.fts_page("decisions_hits"),
 }

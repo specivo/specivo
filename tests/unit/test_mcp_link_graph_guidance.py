@@ -30,7 +30,7 @@ def test_the_tool_points_to_the_link_graph(name: str) -> None:
 
 @pytest.mark.parametrize("fmt", ["claude", "cursor", "generic"])
 def test_the_guide_prefers_relations_and_drops_the_old_advice(fmt: str) -> None:
-    guide = generate_setup_guide(fmt=fmt, mcp_server=mcp)
+    guide = generate_setup_guide(fmt=fmt)
     assert "so the graph finds them" not in guide
     assert "link graph" in guide
     assert "specivo_add_relation" in guide

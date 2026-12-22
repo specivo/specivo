@@ -234,7 +234,7 @@ async def test_prune_drops_old_partitions_only(committed: AsyncSession, db_engin
     await session.commit()
 
     # Cutoff: 1990-11-01, twelve months before November 1991. Far in the past, so no real partition goes.
-    dropped = await prune_partitions(db_engine, 12, today=date(1991, 11, 4))
+    dropped = (await prune_partitions(db_engine, 12, today=date(1991, 11, 4))).names
 
     assert {"security_audit_logs_1990_09", "security_audit_logs_1990_10"} <= set(dropped)
     assert "security_audit_logs_1990_11" not in dropped
@@ -254,7 +254,7 @@ async def test_prune_zero_months_keeps_everything(committed: AsyncSession, db_en
     await _insert(session, datetime(2019, 6, 5, tzinfo=UTC), "kept-default")
     await session.commit()
 
-    assert await prune_partitions(db_engine, 0, today=date(2030, 11, 4)) == []
+    assert (await prune_partitions(db_engine, 0, today=date(2030, 11, 4))).names == []
 
     assert await _home(session, "kept-partition") == "security_audit_logs_2020_01"
     assert await _home(session, "kept-default") == "security_audit_logs_default"
@@ -272,12 +272,15 @@ async def test_prune_gives_up_on_a_busy_partition_and_drops_it_next_time(
         await reader.begin()
         # An open transaction that read the parent holds ACCESS SHARE on it until it ends.
         await reader.execute(text("SELECT count(*) FROM security_audit_logs WHERE created_at < '1990-10-01'"))
-        assert await prune_partitions(db_engine, 12, today=date(1991, 12, 4)) == []
+        busy = await prune_partitions(db_engine, 12, today=date(1991, 12, 4))
+        assert busy.names == []
+        assert {f.target for f in busy.failures} == {"security_audit_logs_1990_09", "security_audit_logs_1990_10"}
+        assert all(f.sqlstate == "55P03" for f in busy.failures)  # lock_not_available
         await reader.rollback()
 
     assert await _is_partition(session, "security_audit_logs_1990_09")
     await session.rollback()
-    assert set(await prune_partitions(db_engine, 12, today=date(1991, 12, 4))) == {
+    assert set((await prune_partitions(db_engine, 12, today=date(1991, 12, 4))).names) == {
         "security_audit_logs_1990_09",
         "security_audit_logs_1990_10",
     }
@@ -292,7 +295,7 @@ async def test_prune_drops_a_monthly_table_left_detached(committed: AsyncSession
     await session.execute(text("CREATE TABLE security_audit_logs_1990_09_copy (id int)"))
     await session.commit()
 
-    dropped = await prune_partitions(db_engine, 12, today=date(1991, 11, 4))
+    dropped = (await prune_partitions(db_engine, 12, today=date(1991, 11, 4))).names
 
     assert dropped == ["security_audit_logs_1990_09"]
     assert not await _exists(session, "security_audit_logs_1990_09")
@@ -316,9 +319,9 @@ async def test_prune_does_nothing_while_another_run_holds_the_partition_lock(
             text("SELECT pg_advisory_xact_lock(:namespace, hashtext(:key))"),
             {"namespace": ADVISORY_NAMESPACE, "key": AUDIT_LOG.key},
         )
-        assert await prune_partitions(db_engine, 12, today=date(1991, 11, 4)) == []
+        assert (await prune_partitions(db_engine, 12, today=date(1991, 11, 4))).skipped
         await other.rollback()
 
     assert await _is_partition(session, "security_audit_logs_1990_09")
     await session.rollback()
-    assert await prune_partitions(db_engine, 12, today=date(1991, 11, 4)) == ["security_audit_logs_1990_09"]
+    assert (await prune_partitions(db_engine, 12, today=date(1991, 11, 4))).names == ["security_audit_logs_1990_09"]

@@ -15,11 +15,17 @@ added without a kind:
 - ``WRITE_GATING_READS``: a write permission that some reads are gated on
   as well (a project's webhooks, repository integrations, agent sessions,
   search and link graph status, metadata schemas; the wiki trash; why a
-  recurring occurrence was skipped). Its writes are checked like ``WRITE``; each of its reads
+  recurring occurrence was skipped; the similar issues of the new issue
+  form). Its writes are checked like ``WRITE``; each of its reads
   checks the person through ``agent_read_guard``. A read may only be gated
   on a ``READ`` or ``WRITE_GATING_READS`` permission: ``agent_read_guard``
   refuses a ``WRITE`` one outright, so gating a new read on a write
   permission means moving it here, where a review sees it.
+
+A flag that marks what its reader may change (the timeline's draggable rows,
+the scheduling preview, on ``edit_issues``) is not such a read: it shows
+nothing more, and it checks the person by hand as the write it prepares will.
+Those permissions stay ``WRITE`` (ADR 0004).
 
 The kind is about what a permission grants, not about its name: a
 permission called ``view_*`` that also gated a write, or a read permission
@@ -54,7 +60,8 @@ PERMISSION_KINDS: Mapping[Permission, PermissionKind] = MappingProxyType(
     {
         # --- Issues ---
         P.VIEW_ISSUES: R,
-        P.ADD_ISSUES: W,
+        # The similar issues of the new issue form (REST), together with view_issues on each issue.
+        P.ADD_ISSUES: WR,
         P.EDIT_ISSUES: W,
         P.DELETE_ISSUES: W,
         P.ADD_ISSUE_NOTES: W,

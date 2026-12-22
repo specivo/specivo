@@ -89,6 +89,7 @@ def _notes(edge: LinkEdge) -> str:
         f" (in {edge.via})" if edge.via else "",
         f" ({edge.excerpt})" if edge.excerpt else "",
         " (suggested)" if edge.suggested else "",
+        f" ({edge.method})" if edge.method else "",
         f" @{short_time(edge.at)}" if edge.at is not None else "",
     ]
     return "".join(notes)

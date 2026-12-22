@@ -11,6 +11,7 @@ the largest transcript import included.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import anyio
@@ -209,3 +210,65 @@ async def test_an_app_error_without_a_refusal_still_raises() -> None:
     client = _Client([b"{}"])
     with pytest.raises(RuntimeError):
         await BodyLimit(broken)(_scope(length=2), client.receive, client.send)
+
+
+class _SdkPostHandler:
+    """Reads the body as the Streamable HTTP transport does, and logs a failed read the way it does."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        from starlette.requests import Request
+
+        try:
+            if self.fail:
+                raise RuntimeError("the app broke")
+            await Request(scope, receive).body()
+        except Exception:
+            logging.getLogger("mcp.server.streamable_http").exception("Error handling POST request")
+            await send({"type": "http.response.start", "status": 500, "headers": []})
+            await send({"type": "http.response.body", "body": b"internal"})
+            return
+        await send({"type": "http.response.start", "status": 202, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+
+def _sdk_post_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "mcp.server.streamable_http"]
+
+
+async def test_a_refused_body_leaves_no_sdk_traceback_in_the_log(caplog: pytest.LogCaptureFixture) -> None:
+    client = _Client([b" " * (MCP_MAX_BODY_BYTES // 2)] * 3)
+    with caplog.at_level(logging.DEBUG):
+        await BodyLimit(_SdkPostHandler())(_scope(), client.receive, client.send)
+    assert client.status == 413
+    assert _sdk_post_records(caplog) == []
+
+
+async def test_a_slow_body_leaves_no_sdk_traceback_in_the_log(caplog: pytest.LogCaptureFixture) -> None:
+    client = _Client([b"{", b"}"], pause=0.2)
+    with caplog.at_level(logging.DEBUG):
+        await BodyLimit(_SdkPostHandler(), deadline=0.1)(_scope(), client.receive, client.send)
+    assert client.status == 408
+    assert _sdk_post_records(caplog) == []
+
+
+async def test_a_post_that_fails_for_another_reason_is_still_logged(caplog: pytest.LogCaptureFixture) -> None:
+    client = _Client([b"{}"])
+    with caplog.at_level(logging.DEBUG):
+        await BodyLimit(_SdkPostHandler(fail=True))(_scope(), client.receive, client.send)
+    assert [r.getMessage() for r in _sdk_post_records(caplog)] == ["Error handling POST request"]
+
+
+def test_the_filtered_record_is_the_one_the_sdk_logs() -> None:
+    """The filter matches the SDK's own message and logger; a change in the SDK shows up here."""
+    import inspect
+
+    from mcp.server import streamable_http
+
+    from specivo.mcp import body_limit
+
+    assert streamable_http.logger.name == body_limit._SDK_POST_LOGGER
+    source = inspect.getsource(streamable_http.StreamableHTTPServerTransport)
+    assert f'logger.exception("{body_limit._SDK_POST_FAILED}")' in source

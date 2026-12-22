@@ -41,6 +41,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from itertools import batched
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, delete, func, literal, or_, select, update
@@ -318,20 +319,24 @@ async def _delete_rows(session: AsyncSession, ids: list[int]) -> int:
         return 0
     result = await session.execute(
         delete(ConceptMention)
-        .where(ConceptMention.id.in_(ids), ConceptMention.origin == ORIGIN_RULE, ConceptMention.rejected_at.is_(None))
+        .where(
+            id_in(ConceptMention.id, ids), ConceptMention.origin == ORIGIN_RULE, ConceptMention.rejected_at.is_(None)
+        )
         .execution_options(synchronize_session=False)
     )
     return int(getattr(result, "rowcount", 0) or 0)
 
 
 async def _insert_rows(session: AsyncSession, rows: list[dict[str, Any]]) -> int:
-    if not rows:
-        return 0
+    # Stay below asyncpg's 32767 bind limit, even with passage fields and provenance.
     # A model's row written since the read wins the insert; the next run takes it over.
-    result = await session.execute(
-        pg_insert(ConceptMention).values(rows).on_conflict_do_nothing().returning(ConceptMention.id)
-    )
-    return len(result.all())
+    inserted = 0
+    for part in batched(rows, 1000, strict=False):
+        result = await session.execute(
+            pg_insert(ConceptMention).values(list(part)).on_conflict_do_nothing().returning(ConceptMention.id)
+        )
+        inserted += len(result.all())
+    return inserted
 
 
 async def match_sources(session: AsyncSession, project_id: int, sources: Sequence[Item]) -> MatchSummary:

@@ -140,7 +140,24 @@ async def test_upgrade_fills_the_rollup_and_downgrade_removes_it() -> None:
         await _entry(user_id, "m-b", "0.25")
         assert (await _rollup(user_id, deltas=False))["m-b"] == (1, 1000, 2, "0.50000000")  # not compacted yet
         assert (await _rollup(user_id))["m-b"] == (2, 2000, 4, "0.75000000")
-        for bad in ('{"input": 1.5}', '{"input": "7"}', '{"input": -1}', "[1]", '{"input": [1]}'):
+        for good in ("{}", "null", '{"input": 0, "output": 9999999999999, "reasoning": null}'):
+            await _execute(
+                "UPDATE ai_usage_entries SET long_context = CAST(:v AS jsonb)"
+                " WHERE user_id = :u AND excluded_at IS NOT NULL",
+                v=good,
+                u=user_id,
+            )
+        for bad in (
+            '{"input": 1.5}',
+            '{"input": 1.0}',
+            '{"input": "7"}',
+            '{"input": -1}',
+            '{"input": 10000000000000}',
+            '[{"input": 1}]',
+            '{"input": [1]}',
+            '{"input": {"nested": 1}}',
+            '{"input": true}',
+        ):
             with pytest.raises(IntegrityError, match="ck_ai_usage_entries_long_context_counts"):
                 await _execute(
                     "UPDATE ai_usage_entries SET long_context = CAST(:v AS jsonb) WHERE user_id = :u", v=bad, u=user_id
@@ -182,3 +199,47 @@ async def test_upgrade_stops_with_the_ids_of_entries_the_check_would_refuse() ->
         if user_id is not None:
             await _execute("DELETE FROM ai_usage_entries WHERE user_id = :u", u=user_id)
             await _execute("DELETE FROM users WHERE id = :u", u=user_id)
+
+
+async def _long_context_check() -> tuple[str, bool]:
+    [(definition, validated)] = await _execute(
+        "SELECT pg_get_constraintdef(oid), convalidated FROM pg_constraint"
+        " WHERE conrelid = 'ai_usage_entries'::regclass AND conname = 'ck_ai_usage_entries_long_context_counts'"
+    )
+    return str(definition), bool(validated)
+
+
+async def test_portable_check_replaces_the_shipped_constraint_without_changing_rows() -> None:
+    [(version,)] = await _execute("SELECT current_setting('server_version_num')::int")
+    if version < 170000:
+        pytest.skip("The constraint restored by the downgrade requires PostgreSQL 17 or newer")
+
+    user_id = await _user_id()
+    try:
+        _alembic("downgrade", "0163")
+        portable, validated = await _long_context_check()
+        assert "jsonb_path_query_array" in portable
+        assert validated
+        await _entry(user_id, "portable-check", "1", long_input=1234)
+
+        _alembic("downgrade", "-1")
+        legacy, validated = await _long_context_check()
+        assert ".string()" in legacy
+        assert validated
+
+        _alembic("upgrade", "0163")
+        assert await _long_context_check() == (portable, True)
+        assert (
+            await _execute("SELECT long_context->>'input' FROM ai_usage_entries WHERE user_id = :u", u=user_id)
+        ) == [("1234",)]
+        for invalid in ('{"input":"1"}', '{"input":1.5}', '{"input":10000000000000}'):
+            with pytest.raises(IntegrityError, match="ck_ai_usage_entries_long_context_counts"):
+                await _execute(
+                    "UPDATE ai_usage_entries SET long_context = CAST(:invalid AS jsonb) WHERE user_id = :u",
+                    invalid=invalid,
+                    u=user_id,
+                )
+    finally:
+        _alembic("upgrade", "head")
+        await _execute("DELETE FROM ai_usage_entries WHERE user_id = :u", u=user_id)
+        await _execute("DELETE FROM users WHERE id = :u", u=user_id)

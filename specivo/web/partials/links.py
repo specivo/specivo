@@ -115,7 +115,7 @@ async def render_links_block(
     from specivo.models.provenance import ORIGIN_RULE
     from specivo.services.entity_link_concepts import KIND_MENTIONS
     from specivo.services.entity_link_kinds import TEXT_LINK_KINDS
-    from specivo.services.entity_link_service import _Reader  # the reader the three reads share
+    from specivo.services.entity_link_reader import GraphReader  # the reader the three reads share
     from specivo.services.link_review import mention_review_rights
     from specivo.services.typed_link_service import ItemProjects
     from specivo.web.partials.typed_links import typed_rows
@@ -126,7 +126,7 @@ async def render_links_block(
 
     # One reader and one project cache for the whole block, so the root is described, and its
     # project read, once (the block's cost must not grow with its sections or its rows).
-    reader = _Reader(db, user)
+    reader = GraphReader(db, user)
     projects = ItemProjects(db)
     # Typed links have a section of their own (both ways, with Remove), so only text links are grouped here.
     graph = await _service.get_links(
@@ -248,7 +248,7 @@ async def _render_suggestions(
     of each, best score first, each with a plain-text preview of its content."""
     from specivo.core.constants import SIMILAR_LINKS_PREVIEW_CHARS, SIMILAR_LINKS_WEB_LIMIT_PER_TYPE
     from specivo.services.entity_link_kinds import KIND_SIMILAR
-    from specivo.services.link_suggestion_service import item_previews
+    from specivo.services.link_suggestion_previews import item_previews
 
     root = await _item_root(db, user, ref)
     if root is None:
@@ -260,12 +260,12 @@ async def _render_suggestions(
     from specivo.services.link_suggestion_decisions import decide_permissions
 
     allowed = await decide_permissions(db, user, root)
-    found: dict[str, list[tuple[float, Any]]] = {"issue": [], "wiki_page": []}
+    found: dict[str, list[tuple[float, Any, str | None]]] = {"issue": [], "wiki_page": []}
     for edge in graph.edges:
         node = nodes.get(edge.target)
         if not edge.suggested or node is None or node.type not in found:
             continue
-        found[node.type].append((float(edge.label or 0), node))
+        found[node.type].append((float(edge.label or 0), node, edge.method))
     groups: dict[str, list[dict[str, Any]]] = {}
     hidden: dict[str, int] = {}
     for node_type, scored in found.items():
@@ -279,11 +279,12 @@ async def _render_suggestions(
                 "url": node.url,
                 "status": node.status,
                 "score": f"{score:.3f}",
+                "method": method,
                 # Two issues are linked by a relation; anything else by a typed link.
                 "both_issues": root[0] == "issue" and node.type == "issue",
                 "can_decide": allowed.get(node.type, False),
             }
-            for score, node in scored[:SIMILAR_LINKS_WEB_LIMIT_PER_TYPE]
+            for score, node, method in scored[:SIMILAR_LINKS_WEB_LIMIT_PER_TYPE]
         ]
         hidden[node_type] = max(0, len(scored) - SIMILAR_LINKS_WEB_LIMIT_PER_TYPE)
     shown = [row for rows in groups.values() for row in rows]
@@ -376,11 +377,17 @@ async def _shown_after(
     from specivo.web.partials.context import VIEW_CONTEXT, clamped_budget, render_panel
 
     ref = str(form.get("ref") or "")[:300]
-    if str(form.get("view") or "") != VIEW_CONTEXT:
-        return await _render_suggestions(request, db, user, ref, error=error, done=done)
-    # The decision is already saved: a hand-edited budget must not turn the answer into an error.
-    budget = clamped_budget(str(form.get("budget") or "")[:20])
-    return await render_panel(request, db, user, ref, budget=budget, focus="suggested", error=error, done=done)
+    if str(form.get("view") or "") == VIEW_CONTEXT:
+        # The decision is saved: a hand-edited budget must not turn the answer into an error.
+        budget = clamped_budget(str(form.get("budget") or "")[:20])
+        response = await render_panel(request, db, user, ref, budget=budget, focus="suggested", error=error, done=done)
+        refresh = "sp-refresh-suggestions"
+    else:
+        response = await _render_suggestions(request, db, user, ref, error=error, done=done)
+        refresh = "sp-refresh-context"
+    if done:
+        response.headers["HX-Trigger-After-Swap"] = refresh
+    return response
 
 
 def _refusal(exc: Exception) -> str:

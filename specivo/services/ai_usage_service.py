@@ -176,6 +176,7 @@ from specivo.services.api_key_scope import (
     project_in_scope,
     scope_clause,
 )
+from specivo.services.issue_module_clause import module_off_projects
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -513,10 +514,39 @@ class AiUsageService:
 
     @staticmethod
     def _issue_visible(issues: ColumnElement[bool] | None) -> ColumnElement[bool] | None:
-        """Entries without an issue or on an issue matching *issues* (None: every issue)."""
+        """Entries without an issue or on an issue matching *issues* (None: every issue).
+
+        The issue is looked up per entry (``EXISTS``), as for time entries: an
+        ``IN`` over every visible issue is a subplan PostgreSQL hashes only
+        while it fits ``work_mem`` (an administrator's covers nearly all issues).
+        """
         if issues is None:
             return None
-        return or_(AiUsageEntry.issue_id.is_(None), AiUsageEntry.issue_id.in_(select(Issue.id).where(issues)))
+        on_issue = select(Issue.id).where(Issue.id == AiUsageEntry.issue_id, issues).correlate_except(Issue).exists()
+        return or_(AiUsageEntry.issue_id.is_(None), on_issue)
+
+    @staticmethod
+    async def _admin_issue_clause(session: AsyncSession, project_id: int | None = None) -> ColumnElement[bool] | None:
+        """The entries an administrator reads: all but those on issues of projects with issue tracking off.
+
+        Administrators see every other issue, so the per-issue ``EXISTS`` reduces
+        to the entry's project, which is always its issue's (writes refuse
+        another, a move moves the entries). None, so reports keep the daily
+        rollup, unless some entry is on an issue of such a project (only issues
+        from before the switch can carry one: a new entry needs a visible
+        issue); then the clause names ``issue_id``, which the rollup lacks.
+        """
+        off = module_off_projects(project_id)
+        on_hidden_issue = select(AiUsageEntry.id).where(
+            AiUsageEntry.issue_id.is_not(None), AiUsageEntry.project_id.in_(off)
+        )
+        if not await session.scalar(select(on_hidden_issue.exists())):
+            return None
+        return or_(
+            AiUsageEntry.issue_id.is_(None),
+            AiUsageEntry.project_id.is_(None),
+            AiUsageEntry.project_id.not_in(off.scalar_subquery()),
+        )
 
     async def visible_entries_clause(
         self, session: AsyncSession, user: User, project: Project
@@ -545,15 +575,16 @@ class AiUsageService:
         from specivo.services.issue_service import IssueService
         from specivo.services.permission_service import ai_usage_visibility
 
-        if admin_reaches(user, project.id):
-            return None
         own = AiUsageEntry.user_id.in_(own_ids)
-        visibility = await ai_usage_visibility(session, user, project)
+        if admin_reaches(user, project.id):
+            # Every entry but those on issues it cannot see (issue tracking off), kept rollup-friendly.
+            hidden = await self._admin_issue_clause(session, project.id)
+            return None if hidden is None else or_(own, hidden)
         issues = await IssueService().project_visible_issues_clause(session, user, project, bind=False)
         if issues is not None:
             issues = and_(Issue.project_id == project.id, issues)
         issue_ok = self._issue_visible(issues)
-        if visibility == AI_USAGE_VISIBILITY_ALL:
+        if await ai_usage_visibility(session, user, project) == AI_USAGE_VISIBILITY_ALL:
             if issue_ok is None:
                 return None
             return or_(own, issue_ok)
@@ -570,7 +601,9 @@ class AiUsageService:
         from specivo.services.permission_service import Permission, entry_visibility_projects
 
         if acts_as_admin(user):
-            return None
+            # Every entry but those on issues it cannot see (a project with issue tracking off), rollup-friendly.
+            hidden = await self._admin_issue_clause(session)
+            return None if hidden is None else or_(AiUsageEntry.user_id.in_(own_ids), hidden)
         projects = await entry_visibility_projects(session, user, Permission.VIEW_AI_USAGE, "ai_usage_visibility")
         others: ColumnElement[bool] = or_(
             AiUsageEntry.reporter_user_id.in_(own_ids), projects.clause(AiUsageEntry.project_id)
@@ -2216,8 +2249,7 @@ class AiUsageService:
 
         if key is None or not key.strip():
             return None
-        project = await ProjectService().get_by_key(session, key.strip().upper())
-        await ProjectService().require_project_access(session, project, actor)
+        project = await ProjectService().get_readable_by_key(session, key.strip().upper(), actor)
         return project.id
 
     async def references(self, session: AsyncSession, viewer: User, entries: list[AiUsageEntry]) -> EntryReferences:

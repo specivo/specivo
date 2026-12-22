@@ -69,13 +69,16 @@ from sqlalchemy.exc import DBAPIError
 from specivo.core.exceptions import AppError
 from specivo.core.statement_timeout import is_statement_timeout
 from specivo.models.knowledge_health import RULE_MAX, SUBJECT_COLUMNS
-from specivo.schemas.knowledge_health import KnowledgeHealthConfig
+from specivo.schemas.knowledge_health import KnowledgeHealthConfig, typed_link_hints_enabled
 
 if TYPE_CHECKING:
     from sqlalchemy import Row, Select
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.models.issue import Issue
     from specivo.models.project import Project
+    from specivo.models.user import User
+    from specivo.schemas.issue import IssueUpdateHint
     from specivo.services.knowledge_health_access import ReaderAccess
     from specivo.services.permission_service import Permission
 
@@ -108,6 +111,10 @@ class Finding:
     basis: dict[str, Any] | None = None
     #: The newest evidence the reader sees, when it depends on the reader: newer than a dismissal, it undoes it.
     evidence_at: datetime | None = None
+    #: Optional route for subjects whose report ref is not their page URL.
+    subject_url: str | None = None
+    #: A decision's recorded calendar day should not shift when viewed in another timezone.
+    date_is_calendar_day: bool = False
 
 
 def fingerprint(finding: Finding) -> str:
@@ -304,3 +311,36 @@ async def run_rule(rule: Rule, ctx: RuleContext) -> list[Finding] | None:
     except RuleTimeoutError:
         logger.info("Knowledge health rule %s timed out in project %s", rule.name, ctx.project.id)
         return None
+
+
+async def docs_link_hint(
+    session: AsyncSession, issue: Issue, reader: User, *, status_before: int
+) -> IssueUpdateHint | None:
+    """Offer the docs hint only when an update first moves a visible issue into a finished category."""
+    from specivo.core.i18n import gettext as _
+    from specivo.core.utils import utcnow
+    from specivo.models.lookups import IssueStatus
+    from specivo.models.project import Project
+    from specivo.schemas.issue import IssueUpdateHint
+    from specivo.services.entity_link_types import ISSUE
+    from specivo.services.knowledge_health_access import reader_access
+    from specivo.services.knowledge_health_report import subject_finding
+    from specivo.services.knowledge_health_rules import FINISHED, RESOLVED_WITHOUT_DOCS
+
+    if issue.status_id == status_before:
+        return None
+    status = await session.get(IssueStatus, issue.status_id)
+    before = await session.get(IssueStatus, status_before)
+    if status is None or status.category not in FINISHED or (before is not None and before.category in FINISHED):
+        return None
+    project = await session.get(Project, issue.project_id)
+    if project is None or not typed_link_hints_enabled(project.settings):
+        return None
+    access = await reader_access(session, reader, project)
+    if not access.wiki:  # no wiki to link from: a hint could neither be acted on nor stay quiet about the module
+        return None
+    ctx = RuleContext(session, access, settings_of(project), utcnow(), subject_type=ISSUE, subject_id=issue.id)
+    reported = await subject_finding(ctx, RESOLVED_WITHOUT_DOCS)
+    if reported is None or reported.dismissed:
+        return None
+    return IssueUpdateHint(code="no_docs_link", message=_("No wiki page documents this issue."))

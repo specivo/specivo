@@ -1,0 +1,46 @@
+{% set post_url = options.paging.href(report_path, options.params()) %}
+{% if item.rule in ("stale_page", "orphan_page") %}
+<a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ row.url | prefixed }}">{% trans %}Open page{% endtrans %}</a>
+{% elif item.rule == "broken_link" %}
+<a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ row.url | prefixed }}">{% trans %}Open source{% endtrans %}</a>
+{% elif item.rule == "action_item_without_issue" %}
+<a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ row.url | prefixed }}">{% trans %}Open meeting{% endtrans %}</a>
+{% endif %}
+
+{% if row.can_act %}
+  {% if item.rule == "resolved_without_docs" %}
+  <details>
+    <summary class="sp-btn sp-btn-sm sp-btn-ghost">{% trans %}Link a page{% endtrans %}</summary>
+    {% from "components/documentation_link.html" import documentation_link_fields with context %}
+    <form class="sp-form-row" hx-post="{{ post_url | prefixed }}">
+      <input type="hidden" name="op" value="link">
+      <input type="hidden" name="subject_ref" value="{{ item.subject_ref }}">
+      {{ documentation_link_fields(item.subject_ref, "health-docs-" ~ item.subject_id, "knowledge-docs-page") }}
+    </form>
+  </details>
+  {% elif item.rule == "decision_without_issue" %}
+  <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ row.url | prefixed }}#sp-decision-links">{% trans %}Link an issue{% endtrans %}</a>
+  <form hx-post="{{ post_url | prefixed }}">
+    <input type="hidden" name="op" value="no_implementation">
+    <input type="hidden" name="subject_ref" value="{{ item.subject_ref }}">
+    <button class="sp-btn sp-btn-sm sp-btn-ghost" type="submit">{% trans %}No implementation needed{% endtrans %}</button>
+  </form>
+  {% endif %}
+
+  {% if item.rule != "decision_without_issue" %}
+  {% set dismiss_text = _("Mark as reviewed") if item.rule == "stale_page" else (_("Documentation not needed") if item.rule == "resolved_without_docs" else _("Dismiss finding")) %}
+  <details>
+    <summary class="sp-btn sp-btn-sm sp-btn-ghost">{{ dismiss_text }}</summary>
+    {% set reason_id = "knowledge-dismiss-reason-" ~ item.subject_type ~ "-" ~ item.subject_id %}
+    <form hx-post="{{ post_url | prefixed }}" class="sp-form-row">
+      <input type="hidden" name="op" value="dismiss">
+      <input type="hidden" name="subject_ref" value="{{ item.subject_ref }}">
+      <div class="sp-form-field">
+        <label for="{{ reason_id }}" class="filter-label">{% trans %}Reason (optional){% endtrans %}</label>
+        <input id="{{ reason_id }}" class="form-input" name="reason" maxlength="255">
+      </div>
+      <button class="sp-btn sp-btn-primary" type="submit">{{ dismiss_text }}</button>
+    </form>
+  </details>
+  {% endif %}
+{% endif %}

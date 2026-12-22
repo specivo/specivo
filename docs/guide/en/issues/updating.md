@@ -16,6 +16,30 @@ you start, and to **Resolved** when you finish. Resolving an issue sets **% done
 automatically. See [Statuses & workflow](statuses-workflow.md) for the full set of statuses and how
 they drive the board.
 
+### When no wiki page documents the issue
+
+When you change the status in the issue's sidebar to a resolved or closed one, Specivo may show
+*No wiki page documents this issue.* under **Status**. It does so only when:
+
+- the issue would be listed under **Resolved issues without documentation** on the project's
+  [Knowledge health](../wiki/history-linking.md#knowledge-health) page: its tracker needs
+  documentation (**Feature** unless changed), and no wiki page links to it or mentions it;
+- the issue was not resolved or closed already, and the finding was not dismissed;
+- you can read the project's wiki;
+- the project has **Show a documentation hint when an issue is resolved** on (the default).
+
+The hint offers two actions:
+
+- **Link a page**: pick a wiki page and click **Add link**. The page gets a **Documents** link to the
+  issue. That needs *Manage wiki*; without it, the hint says why the link was refused.
+- **Documentation not needed**: hides the hint and removes the issue from the Knowledge health list.
+
+The hint is only a reminder: the status is saved either way. Over the REST API, the answer of
+`PATCH /api/v1/issues/<KEY>/` carries it in `hints` (code `no_docs_link`), and `specivo_update_issue`
+ends with a `Hint:` line that shows how to link a page with `specivo_link`.
+
+![The documentation hint under Status after an issue is resolved](../../assets/img/issue-docs-hint.webp)
+
 ## Reassign
 
 Change the **Assignee** to hand the issue to someone else. The new assignee is responsible for it from

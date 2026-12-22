@@ -238,6 +238,18 @@ the author is active and has the permission again; the occurrences skipped in th
 created after the fact. This applies to people, to agents that work for a person, and to agents that
 work for nobody alike.
 
+If the workflow no longer lets the author create in the template status, the generator skips
+occurrences as they become due. It checks the workflow of the person an agent author works for
+as well. The reason is `template_status_not_allowed` and the audit log records whose check refused.
+Restore the transition, change the template status, or have someone who can create in that status
+take over the series. Skipped occurrences stay skipped when generation resumes.
+
+If **Issue tracking** is switched off in the project's modules, nobody could see a new issue, so none
+is created either: each occurrence whose date has passed is skipped with the reason "Issue tracking
+is off in the project" (code `issue_tracking_off`). Nothing is written to the audit log for it, and
+taking the series over does not help. Generation resumes when the module is switched on again; the
+occurrences skipped in the meantime are not created after the fact.
+
 To hand a series over, someone who has **Manage recurring tasks** and **Add issues** in the project
 takes it over: they become the author, and the next due occurrence is created as them. The pattern's
 detail page shows its **Author** (and, when someone else saved it last, **Last saved by**) and, for
@@ -370,6 +382,6 @@ person than the one it saved the pattern for. The MCP tool
 `specivo_list_recurrence_occurrences` and the `skipped` list of the REST occurrences endpoint give the
 same reason as a code (`author_inactive`, `author_not_permitted` with `missing_permission` set to
 `add_issues` or `set_issues_private`, `on_behalf_of_inactive`, `on_behalf_of_not_permitted` with
-`missing_permission` set to `add_issues` or `set_issues_private`, or `on_behalf_of_reassigned`). Only
+`missing_permission` set to `add_issues` or `set_issues_private`, `on_behalf_of_reassigned`, or `template_status_not_allowed`). Only
 people and agents who may manage the project's recurring tasks see why the generator skipped an occurrence; others see that the generator skipped it (code
 `generator`).

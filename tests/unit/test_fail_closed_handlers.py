@@ -10,7 +10,6 @@ the secret the test used.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 from collections.abc import Mapping
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -273,23 +272,23 @@ class TestHashers:
     def test_a_wrapped_hash_that_cannot_be_read_does_not_match(self, monkeypatch, caplog, cheap_bcrypt):
         from specivo.services.password_hashers import WrappedLegacyHasher
 
-        class SaltedSha(WrappedLegacyHasher):
-            algorithm = "salted_sha_test"
+        class FixtureHasher(WrappedLegacyHasher):
+            algorithm = "fixture_legacy"
 
             def source_params(self, fields: Mapping[str, str]) -> tuple[dict[str, str], str]:
-                return {"salt": fields["salt"]}, fields["digest"]
+                return {}, fields["digest"]
 
             def inner_digest(self, password: str, params: Mapping[str, str]) -> str:
-                return hashlib.sha256((params["salt"] + password).encode()).hexdigest()
+                return "fixture-digest"
 
-        hasher = SaltedSha()
-        encoded = hasher.from_source({"salt": "ab", "digest": hashlib.sha256(f"ab{SECRET}".encode()).hexdigest()})
+        hasher = FixtureHasher()
+        encoded = hasher.from_source({"digest": "fixture-digest"})
         assert hasher.verify(SECRET, encoded) is True
 
         monkeypatch.setattr(hasher, "decode_params", MagicMock(side_effect=RuntimeError("parser bug")))
         with caplog.at_level(logging.WARNING, logger="specivo.services.password_hashers"):
             assert hasher.verify(SECRET, encoded) is False
-        assert len(_records_with(caplog, "Unreadable salted_sha_test password hash")) == 1
+        assert len(_records_with(caplog, "Unreadable fixture_legacy password hash")) == 1
         _assert_secret_absent(caplog)
 
 

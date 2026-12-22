@@ -11,7 +11,6 @@ Usage in tests/conftest.py::
 from __future__ import annotations
 
 import os
-import secrets
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 
@@ -50,8 +49,6 @@ os.environ["DEBUG"] = "false"  # Always disable debug in tests (Makefile exports
 # the production cost (12) is ~0.2 s per sign-in, which dominated the runtime of the suite.
 # 4 is bcrypt's minimum. Tests that care about the cost set bcrypt_rounds themselves.
 os.environ.setdefault("BCRYPT_ROUNDS", "4")
-# A random token per run: the app refuses a short or published KILL_TOKEN.
-os.environ.setdefault("KILL_TOKEN", secrets.token_urlsafe(48))
 
 # Default to core-only mode (no plugins). Plugin repos set INSTALLED_PLUGINS
 # in their own conftest.py *before* importing this module.
@@ -191,8 +188,13 @@ async def db_engine(request: pytest.FixtureRequest) -> AsyncGenerator[AsyncEngin
     try:
         yield engine
     finally:
-        await audit_rows.delete(engine)
-    await engine.dispose()
+        try:
+            await audit_rows.delete(engine)
+        finally:
+            # Disposing the pool leaves compiled statements on the engine, which
+            # can outlive the test through SQLAlchemy's event and execution objects.
+            engine.clear_compiled_cache()
+            await engine.dispose()
     if crossed:
         pytest.fail(cross_schema_guard.report(crossed), pytrace=False)
 

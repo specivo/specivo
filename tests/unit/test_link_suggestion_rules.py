@@ -44,7 +44,7 @@ def test_pick_gates_on_the_centred_score_and_keeps_the_raw_one():
         _Neighbour(root, 7, page, score=0.60, centred=float("nan")),  # equal to the mean: never passes
     ]
     chosen = _pick(neighbours, {7: 0.30}, set())
-    assert chosen == {pair_key(root, closer): (0.91, 7)}
+    assert chosen == {pair_key(root, closer): (0.91, 7, 7)}
     # The threshold is the project's: at 0.5 even the closer one is out.
     assert _pick(neighbours, {7: 0.5}, set()) == {}
 

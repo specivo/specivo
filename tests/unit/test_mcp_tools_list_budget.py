@@ -26,9 +26,9 @@ from specivo.mcp.toolsets import CORE, TOOLSETS, mcp_toolsets_var, tools_in
 pytestmark = pytest.mark.unit
 
 #: Characters of the tools/list JSON for the default connection (core).
-CORE_BUDGET = 39_000
+CORE_BUDGET = 36_500
 #: Characters of the tools/list JSON with ?toolsets=all.
-ALL_BUDGET = 94_500
+ALL_BUDGET = 87_500
 
 
 async def _listed(toolsets: frozenset[str] | None) -> list[dict[str, Any]]:
@@ -96,7 +96,15 @@ async def test_every_parameter_description_is_short() -> None:
         for name, prop in tool["inputSchema"].get("properties", {}).items()
         if len(prop.get("description", "")) > PARAM_DESCRIPTION_MAX
     ]
+    nested_too_long = [
+        f"{tool['name']}.{definition}.{name}"
+        for tool in tools
+        for definition, sub in (tool["inputSchema"].get("$defs") or {}).items()
+        for name, prop in sub.get("properties", {}).items()
+        if len(prop.get("description", "")) > PARAM_DESCRIPTION_MAX
+    ]
     assert too_long == []
+    assert nested_too_long == []
 
 
 async def test_every_tool_has_full_help() -> None:

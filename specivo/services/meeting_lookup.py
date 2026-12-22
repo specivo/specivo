@@ -47,8 +47,7 @@ async def find_meeting(
     audit_reads: bool = False,
 ) -> tuple[Project, Meeting]:
     """The project and meeting *number* *user* may open, then hold *permission* on; see the module docstring."""
-    project = await _projects.get_by_key(session, project_key.upper())
-    await _projects.require_project_access(session, project, user)
+    project = await _projects.get_readable_by_key(session, project_key.upper(), user)
     await require_access(session, user, project, request=request)
     reading = permission is Permission.VIEW_MEETINGS
     audit_as = permission if audit_reads or not reading else None

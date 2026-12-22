@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import SIMILAR_LINKS_MAX_PEERS
 from specivo.core.sql_ids import id_in
 from specivo.core.vector_partitions import vector_cast
 from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
@@ -99,22 +100,30 @@ def rescope_entity_vectors(conn: Connection, source_ids: Sequence[int], project_
 # ``kind`` lists the (project, kind) groups this statement ranks: a project's
 # issues and its pages may be ranked differently (exactly, or through the index).
 _NEIGHBOURS_SQL = """
-WITH centre AS (
+WITH enabled AS (
+    SELECT project_id, CASE name WHEN 'issue_tracking' THEN 'issue' ELSE 'wiki_page' END AS source_type
+    FROM enabled_modules
+    WHERE name IN ('issue_tracking', 'wiki')
+      AND project_id = ANY(CAST(:centre_projects AS integer[]))
+), centre AS (
     SELECT ev.project_id, avg(ev.vector::vector) AS m
-    FROM entity_vectors ev
+    FROM entity_vectors ev JOIN enabled USING (project_id, source_type)
     WHERE ev.model_id = {model_id}
-      AND ev.source_type IN ('issue', 'wiki_page')
-      AND ev.project_id = ANY(CAST(:kind_projects AS integer[]))
     GROUP BY ev.project_id
     HAVING count(*) >= :min_items
 )
 SELECT ev1.source_type AS item_type, ss1.entity_id AS item_id, ev1.project_id AS project_id,
-       nb.source_type AS other_type, ss2.entity_id AS other_id, nb.score AS score, {centred} AS centred
+       kind.project_id AS other_project_id, nb.source_type AS other_type,
+       ss2.entity_id AS other_id, nb.score AS score, {centred} AS centred
 FROM entity_vectors ev1
 JOIN search_sources ss1 ON ss1.id = ev1.search_source_id
 JOIN centre c ON c.project_id = ev1.project_id
+JOIN enabled ON enabled.project_id = ev1.project_id AND enabled.source_type = ev1.source_type
 JOIN unnest(CAST(:kind_projects AS integer[]), CAST(:kind_types AS text[])) AS kind(project_id, other_type)
-  ON kind.project_id = ev1.project_id
+  ON kind.project_id = ev1.project_id OR kind.project_id = ANY(CAST(:peer_ids AS integer[]))
+JOIN centre other_c ON other_c.project_id = kind.project_id
+JOIN enabled other_enabled ON other_enabled.project_id = kind.project_id
+                          AND other_enabled.source_type = kind.other_type
 CROSS JOIN LATERAL ({lateral}) nb
 JOIN search_sources ss2 ON ss2.id = nb.search_source_id
 WHERE ev1.model_id = {model_id}
@@ -128,7 +137,7 @@ _EXACT_NEIGHBOURS_SQL = """
     SELECT ev2.search_source_id, ev2.source_type, 1 - (ev2.vector <=> ev1.vector) AS score, ev2.vector
     FROM entity_vectors ev2
     WHERE ev2.model_id = {model_id}
-      AND ev2.project_id = ev1.project_id
+      AND ev2.project_id = kind.project_id
       AND ev2.source_type = kind.other_type
       AND ev2.search_source_id <> ev1.search_source_id
     ORDER BY ev2.vector <=> ev1.vector
@@ -145,7 +154,7 @@ _INDEXED_NEIGHBOURS_SQL = """
     SELECT ev2.search_source_id, ev2.source_type, 1 - ({distance}) AS score, ev2.vector
     FROM entity_vectors ev2
     WHERE ev2.model_id = {model_id}
-      AND ev2.project_id = ev1.project_id
+      AND ev2.project_id = kind.project_id
       AND ev2.source_type = kind.other_type
       AND ev2.search_source_id <> ev1.search_source_id
     ORDER BY {distance}
@@ -158,9 +167,10 @@ SELECT ev.project_id, ev.source_type, count(*) AS n
 FROM entity_vectors ev
 WHERE ev.model_id = {model_id}
   AND ev.source_type IN ('issue', 'wiki_page')
-  AND ev.project_id IN (SELECT ev1.project_id FROM entity_vectors ev1
+  AND (ev.project_id = ANY(CAST(:peer_ids AS integer[])) OR ev.project_id IN (
+                        SELECT ev1.project_id FROM entity_vectors ev1
                         JOIN search_sources ss1 ON ss1.id = ev1.search_source_id
-                        WHERE ev1.model_id = {model_id} AND {scope})
+                        WHERE ev1.model_id = {model_id} AND {scope}))
 GROUP BY ev.project_id, ev.source_type
 """
 
@@ -184,6 +194,7 @@ async def entity_neighbours(
     page_ids: Sequence[int] = (),
     index_above: int | None = None,
     ef_search: int | None = None,
+    peer_ids: Sequence[int] = (),
 ) -> list[Any]:
     """The nearest issues and pages of each item of a project (or of the issues and pages given).
 
@@ -202,16 +213,21 @@ async def entity_neighbours(
     0.8) every kind is ranked exactly.
     """
     scope, params = _neighbour_scope(project_id, issue_ids, page_ids)
-    params |= {"candidates": candidates, "min_items": min_items}
+    # At most eight peer projects add two target groups each. A group's exact scan
+    # follows the same size cutoff as home; larger groups use HNSW when supported.
+    peer_ids = tuple(dict.fromkeys(peer_ids))[:SIMILAR_LINKS_MAX_PEERS]
+    params |= {"candidates": candidates, "min_items": min_items, "peer_ids": list(peer_ids)}
     groups = await session.execute(text(_NEIGHBOUR_GROUPS_SQL.format(model_id=int(model_id), scope=scope)), params)
-    exact, indexed = _split_groups(groups.all(), index_above)
+    counts = groups.all()
+    params["centre_projects"] = sorted({row.project_id for row in counts})
+    exact, indexed = _split_groups(counts, index_above)
     if indexed and not await _prepare_neighbour_scan(session, model_id, candidates, indexed, ef_search):
         exact, indexed = exact + indexed, []
     rows: list[Any] = []
     for groups_, by_index in ((exact, False), (indexed, True)):
         if groups_:
             rows += await _ranked_neighbours(session, model_id, scope, params, groups_, indexed=by_index)
-    if exact and indexed:
+    if peer_ids or (exact and indexed):
         rows.sort(key=lambda r: (r.project_id, r.item_type, r.item_id, -r.score))
     return rows
 
@@ -253,7 +269,7 @@ async def _ranked_neighbours(
         lateral = _INDEXED_NEIGHBOURS_SQL.format(model_id=int(model_id), distance=distance)
     else:
         lateral = _EXACT_NEIGHBOURS_SQL.format(model_id=int(model_id))
-    centred = CENTRED_COSINE_SQL.format(a="nb.vector::vector", b="ev1.vector::vector", m="c.m")
+    centred = "1 - ((nb.vector::vector - other_c.m) <=> (ev1.vector::vector - c.m))"
     sql = _NEIGHBOURS_SQL.format(model_id=int(model_id), scope=scope, centred=centred, lateral=lateral)
     bound = {
         **params,

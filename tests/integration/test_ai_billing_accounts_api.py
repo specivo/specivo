@@ -118,7 +118,7 @@ async def _self_service(db: AsyncSession, enabled: bool) -> None:
     await db.commit()
 
 
-async def _audit(db: AsyncSession, event: AuditEvent) -> list[SecurityAuditLog]:
+async def _audit(db: AsyncSession, event: str) -> list[SecurityAuditLog]:
     rows = await db.execute(
         only_own_audit_rows(select(SecurityAuditLog))
         .where(SecurityAuditLog.event_type == event)
@@ -240,6 +240,71 @@ async def test_person_manages_own_accounts(client: AsyncClient, db_session: Asyn
 
     resp = await client.patch(f"{MY}{account_id}/", json={"is_active": True}, headers=_bearer(alice))
     assert resp.json()["is_active"] is True
+
+
+async def test_employer_tax_default_requires_admin_and_valid_share(client, admin, alice):
+    path = "/api/v1/admin/ai-billing-accounts/tax-default/"
+    headers = _bearer(admin)
+    response = await client.get(path, headers=headers)
+    assert response.status_code == 200 and response.json()["tax_recoverable_share"] == "0"
+    change = {"tax_recoverable_share": "0.5"}
+    assert (await client.patch(path, json=change, headers=_bearer(alice))).status_code == 403
+    response = await client.patch(path, json=change, headers=headers)
+    assert response.status_code == 200 and response.json() == change
+    response = await client.patch(path, json={"tax_recoverable_share": "1.01"}, headers=headers)
+    assert response.status_code == 422
+    assert (await client.get(path, headers=headers)).json() == change
+
+
+async def test_tax_default_audits_changes_from_api_and_web(client, db_session, admin):
+    api = ADMIN + "tax-default/"
+    page = "/admin/ai-billing-accounts/"
+    headers = _bearer(admin)
+    for value in ("0.5", "0.5000"):
+        response = await client.patch(api, json={"tax_recoverable_share": value}, headers=headers)
+        assert response.status_code == 200
+    response = await _post_form(client, admin, page + "tax-default/", {"tax_recoverable_share": "1"}, page)
+    assert response.status_code == 303
+    event = AuditEvent.AI_EMPLOYER_TAX_DEFAULT_CHANGED
+    assert EVENT_CATEGORIES[event] == AuditCategory.ADMINISTRATION
+    rows = await _audit(db_session, event)
+    assert [(row.user_id, row.resource_type, row.details) for row in rows] == [
+        (admin.id, "setting", {"old": "0", "new": "0.5"}),
+        (admin.id, "setting", {"old": "0.5", "new": "1"}),
+    ]
+
+
+async def test_employee_cannot_set_recoverable_tax_share_by_rest(client, admin, alice):
+    headers = _bearer(alice)
+    response = await client.post(MY, json={**PERSONAL_KEY, "tax_recoverable_share": "1"}, headers=headers)
+    assert response.status_code == 422
+    response = await client.post(MY, json=PERSONAL_KEY, headers=headers)
+    assert response.status_code == 201
+    account_id = response.json()["id"]
+    response = await client.patch(f"{MY}{account_id}/", json={"tax_recoverable_share": "1"}, headers=headers)
+    assert response.status_code == 422
+    response = await client.patch(f"{ADMIN}{account_id}/", json={"tax_recoverable_share": "1"}, headers=_bearer(admin))
+    assert response.status_code == 200 and response.json()["tax_recoverable_share"] == "1"
+
+
+async def test_account_recoverable_tax_share_can_override_and_restore_default(client, alice):
+    headers = _bearer(alice)
+    response = await client.post(
+        MY,
+        json={**PERSONAL_KEY, "payer": "employer", "reimburse_share": None, "tax_recoverable_share": "0.125"},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["tax_recoverable_share"] == "0.125"
+    url = f"{MY}{response.json()['id']}/"
+    response = await client.patch(url, json={"tax_recoverable_share": "0"}, headers=headers)
+    assert response.status_code == 200 and response.json()["tax_recoverable_share"] == "0"
+    response = await client.patch(url, json={"tax_recoverable_share": None}, headers=headers)
+    assert response.status_code == 200 and response.json()["tax_recoverable_share"] is None
+    response = await client.patch(url, json={"tax_recoverable_share": "1"}, headers=headers)
+    assert response.status_code == 200
+    response = await client.patch(url, json={"payer": "employee"}, headers=headers)
+    assert response.status_code == 200 and response.json()["tax_recoverable_share"] is None
 
 
 async def test_validation_and_conflicts(client: AsyncClient, db_session: AsyncSession, alice: User) -> None:
@@ -422,6 +487,21 @@ async def test_my_page_lists_adds_edits_and_deactivates(
     assert resp.status_code == 303
     await db_session.refresh(account)
     assert account.is_active is False
+
+
+async def test_employee_cannot_set_recoverable_tax_share_by_web(client, db_session, alice):
+    page = "/my/ai-billing-accounts/"
+    response = await _post_form(client, alice, page, _form(tax_recoverable_share="1"), page)
+    assert response.status_code == 422
+    assert "Only administrators can set recoverable tax for employee-paid accounts" in response.text
+
+    account = await _account(db_session, alice, owner=alice, slug="my-key", kind="api_key", payer="employee")
+    response = await _post_form(
+        client, alice, f"{page}{account.id}/", _form(tax_recoverable_share="1", is_active="1"), page
+    )
+    assert response.status_code == 422
+    await db_session.refresh(account)
+    assert account.tax_recoverable_share is None
 
 
 async def test_my_page_shows_errors_and_keeps_input(client: AsyncClient, db_session: AsyncSession, alice: User):

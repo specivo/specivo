@@ -26,7 +26,6 @@ _NO_COUNTERS = (
         "usage output (e.g. /cost): never estimate. idempotency_key makes retries safe. Needs log_ai_usage."
     ),
     params={
-        "input_tokens": "From a hook, the reporter or /cost.",
         "cost_type": "subscription, api, local, free or unknown; omit to derive.",
         "cost_amount": "Decimal string, e.g. '0.42'; needs cost_currency.",
         "usage_date": "UTC day YYYY-MM-DD (default: started_at's day, else today).",
@@ -36,6 +35,8 @@ _NO_COUNTERS = (
         "parent_session_id": "Parent session id (subagent, branch, continuation).",
         "unattended": "true for a run with nobody in the loop (cron).",
         "profile": "Agent profile, e.g. 'research'.",
+        "session_id": "",
+        "comments": "A short note; never prompts or code.",
     },
     description=(
         "Log one AI usage entry (tokens an AI tool used), the sibling of specivo_log_time. "
@@ -156,6 +157,13 @@ async def specivo_log_ai_usage(  # noqa: PLR0913
         "payer": "list: employer, employee or unknown; update: employer or employee.",
         "billing_account": "list: id, slug or 'none'; update: slug ('' clears).",
         "cost_amount": "update: e.g. '0.42' ('' without currency clears).",
+        "tool": "",
+        "model": "",
+        "provider": "",
+        "usage_date": "",
+        "comments": "",
+        "excluded": "list: true = excluded only, false = counted only.",
+        "unassigned": "list: true = unassigned only.",
     },
     description=(
         "Read and manage AI usage entries. Ops: list (a project's entries you may read with project_key, or "
@@ -288,13 +296,18 @@ async def specivo_ai_usage(  # noqa: PLR0913
     ),
     params={
         "project_key": "Project key; omit for the whole instance (admins).",
-        "group_by": "Comma list: version, sprint, user, project, issue, tool, model, payer, ... ('' = total).",
+        "group_by": "version, sprint, user, project, issue, tool, model, payer, ... ('' = total).",
         "period": "day, week or month buckets.",
         "rate_policy": "entry_date (default), latest or a date YYYY-MM-DD.",
         "attended": "'attended' or 'unattended'.",
         "profile": "Agent profile, or 'none'.",
         "billing_account": "Id or slug, or 'none'.",
-        "issue_ref": "Only this issue's usage, e.g. ACME-12.",
+        "tool": "",
+        "model": "",
+        "release": "A version name or id, or 'none'.",
+        "sprint": "A sprint name or id, or 'none'.",
+        "route": "A route (backend the usage went through), or 'none'.",
+        "payer": "employer, employee or unknown.",
     },
     description=(
         "AI spend report: AI usage grouped and totalled in one reporting currency. With project_key, the "

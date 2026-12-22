@@ -43,6 +43,13 @@ Carry-over / reset
     application; cross-instance relation/attachment cloning is OUT OF SCOPE
     (relations/attachments are treated as no-ops — see TODOs).
 
+Issue tracking switched off
+    In a project whose issue tracking module is off no issue is created
+    (nobody could see it): each due occurrence is recorded as skipped with
+    ``issue_tracking_off`` (``recurring_refusal``), and the series resumes
+    when the module is on again. ``CreateChecks(module=False)`` below only
+    spares the create path a second ask.
+
 The author must still be allowed
     Before creating anything each run asks whether the pattern's author is
     active and holds ``add_issues`` in the project now (and, for a pattern
@@ -55,7 +62,10 @@ The author must still be allowed
     and autonomous agents alike. A deactivated or locked author, one removed
     from the project, and one whose roles lost ``add_issues`` are refused:
     nothing is created, and each due occurrence is recorded as skipped with
-    ``author_inactive`` or ``author_not_permitted`` (naming the permission),
+    ``author_inactive`` or ``author_not_permitted`` (naming the permission).
+    The workflow checks the template status again for the author and their
+    person, and records ``template_status_not_allowed`` if either is refused.
+    Author refusals are
     audited once per run that skipped something
     (``recurring_author_refused``). The pattern stays as it is, so the series
     resumes when the author gets access back or a manager takes the series
@@ -143,10 +153,9 @@ logger = logging.getLogger(__name__)
 #: ``assignable_ids`` in ``_rotation_assignee`` (one check, not two).
 #: For an agent's pattern the person's ``set_issues_private`` is asked before the
 #: run (``recurring_refusal``), and the "on behalf of" guard, which has no switch,
-#: asks it again in ``issue_privacy.resolve``. The template status was judged by
-#: the workflow when the pattern was saved (``RecurringPatternService``), as a new
-#: issue's status is; a workflow changed since does not stop the series, and the
-#: field rules judge the generated issue's later edits.
+#: asks it again in ``issue_privacy.resolve``. The workflow judges the template
+#: status once per run in ``recurring_refusal``. Field rules judge the generated
+#: issue's later edits.
 _GENERATED_CHECKS = CreateChecks(
     privacy_permission=False,
     metadata=False,

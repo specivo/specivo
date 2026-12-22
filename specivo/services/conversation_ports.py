@@ -91,8 +91,8 @@ class CoreProjectAccess:
             autonomous=found.autonomous,
         )
 
-    def is_signed_in(self, actor: User) -> bool:
-        return acting_principal.is_signed_in(actor.id)
+    def in_browser(self, actor: User) -> bool:
+        return acting_principal.in_browser(actor.id)
 
     async def viewers(self, session: AsyncSession, actor: User) -> list[User]:
         return await nameable_users.viewers(session, actor)

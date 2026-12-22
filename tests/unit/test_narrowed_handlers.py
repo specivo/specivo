@@ -174,13 +174,13 @@ class TestInstanceOrigin:
 
         invalid = PydanticValidationError.from_exception_data("Settings", [])
         for error in (invalid, SettingsError("error parsing value for field APP_URL")):
-            with patch("specivo.core.config.get_settings", _raise(error)):
+            with patch("specivo.services.entity_link_digest.get_settings", _raise(error)):
                 assert instance_origin() is None
 
     def test_unexpected_error_propagates(self) -> None:
         from specivo.services.entity_link_digest import instance_origin
 
-        with patch("specivo.core.config.get_settings", _raise(BOOM)), pytest.raises(RuntimeError):
+        with patch("specivo.services.entity_link_digest.get_settings", _raise(BOOM)), pytest.raises(RuntimeError):
             instance_origin()
 
 

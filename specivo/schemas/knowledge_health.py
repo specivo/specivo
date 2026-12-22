@@ -19,6 +19,13 @@ from specivo.models.knowledge_health import REASON_MAX, RULE_MAX
 
 #: The key of the object in ``projects.settings``.
 KNOWLEDGE_HEALTH_SETTING = "knowledge_health"
+TYPED_LINK_HINTS_SETTING = "typed_link_hints"
+
+
+def typed_link_hints_enabled(settings: Mapping[str, Any] | None) -> bool:
+    return (settings or {}).get(TYPED_LINK_HINTS_SETTING) is not False
+
+
 #: The most tracker names ``resolved_without_docs`` takes.
 MAX_TRACKERS = 50
 #: The longest subject ref a dismissal takes.

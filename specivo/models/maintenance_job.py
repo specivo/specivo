@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Integer, String, Text, func
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -37,7 +37,7 @@ class MaintenanceJob(Base):
     job: Mapped[str] = mapped_column(String(40), primary_key=True)
     scope: Mapped[str] = mapped_column(String(40), primary_key=True)
     state: Mapped[str] = mapped_column(String(16), nullable=False)
-    # What the run was started with (``reembed``, ``force``, a language fingerprint):
+    # What the run was started with (``force``, a language fingerprint):
     # a run asked with other parameters starts over instead of resuming.
     params: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     # Where the last committed batch ended, for example ``{"phase": "journal", "last_id": 1234}``.
@@ -51,6 +51,14 @@ class MaintenanceJob(Base):
     # How many times a run of this pass was started: 1, plus one per resume.
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     task_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Who asked for the current run (fresh or resumed); None for a run the instance started itself.
+    requested_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_maintenance_jobs_requested_by_id_users"),
+        nullable=True,
+    )
+    # The choices the current run was asked with (``restart``, ``force``); ``params`` decides resuming, these do not.
+    run_options: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     last_batch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

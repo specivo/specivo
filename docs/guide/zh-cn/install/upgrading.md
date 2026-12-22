@@ -25,11 +25,11 @@ SPECIVO_VERSION=0.1.11
 
 ```bash
 docker compose pull
-docker compose stop api celery-worker celery-embeddings celery-beat
+docker compose stop api celery-worker celery-embeddings celery-media celery-beat
 docker compose up -d
 ```
 
-`pull` 拉取新镜像；`stop` 停止应用容器，确保一次性服务 `init-data` 准备数据目录时没有应用容器在运行；`up -d` 重新创建容器。启动时，入口脚本会等待数据库就绪，并自动应用新的迁移，不需要你自己执行迁移步骤。
+`pull` 拉取新镜像；`stop` 停止应用容器，确保一次性的 `init-data` 服务准备数据目录时没有应用容器在运行；`up -d` 重新创建容器。启动时，入口脚本会等待数据库就绪，并自动应用所有新的数据库迁移，不需要你自己执行迁移步骤。
 
 查看 API 日志，确认启动正常：
 
@@ -37,7 +37,7 @@ docker compose up -d
 docker compose logs -f api
 ```
 
-`api` 服务报告健康（healthy）后，升级就完成了。
+`api` 服务报告健康后，升级即告完成。
 
 ## 回滚 {#rolling-back}
 
@@ -64,14 +64,14 @@ docker compose up -d
 
 ## 升级 PostgreSQL {#upgrading-postgresql}
 
-每个 Specivo 版本都支持当前和上一个 PostgreSQL 主版本；只有在本页的升级说明明确写出时，某个版本才会停止支持某个主版本。新版本可能把内置的默认数据库换成更新的主版本；在你升级之前，只需在 `.env` 中加一行，就可以继续使用上一个主版本。
+每个 Specivo 版本都支持当前和上一个 PostgreSQL 主版本；只有在本页说明中明确写出时，某个版本才会停止支持一个主版本。新版本可能把内置的默认数据库改为更新的主版本；在你升级数据库之前，只需在 `.env` 中加一行就能继续使用上一个主版本。
 
 | PostgreSQL | 状态 |
 |---|---|
 | 18、19 | 已测试并受支持。内置默认版本为 19（自 0.17.0 起）。 |
-| 低于 18 | 自 0.19.0 起不支持。Specivo 拒绝启动。 |
+| 低于 18 | 自 0.19.0 起不再支持，Specivo 会拒绝启动。 |
 
-本节讲的是**内置**数据库（`db` 服务）。如果使用[自有数据库](configuration.md#external-database-and-redis)，请用数据库服务商提供的工具升级，然后按[升级外部数据库](configuration.md#upgrading-an-external-database)中的说明检查数据库，并重建一次搜索索引。
+本节讲的是 **内置** 数据库（`db` 服务）。如果使用[自己的数据库](configuration.md#external-database-and-redis)，请用数据库提供方的工具升级，然后按[升级外部数据库](configuration.md#upgrading-an-external-database)中的说明检查数据库，并重建一次搜索索引。
 
 ### 为什么需要脚本 {#why-a-script}
 
@@ -143,17 +143,130 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 删除之后，除了你的备份，就没有别的退路了。
 
+## 升级到 0.20.0 {#upgrading-to-0200}
+
+迁移后，每晚的链接建议任务会为使用关键词建议的项目中的现有内容建立关键词档案。
+
+### 跨项目链接建议 {#link-suggestions-across-projects}
+
+升级后，跨项目链接建议仍处于关闭状态。如需使用，请在升级后开启实例设置，并让两个项目各自启用。
+参阅[跨项目链接建议](../wiki/history-linking.md#suggestions-across-projects)。
+
+### 媒体 worker 改用独立镜像 {#the-media-worker-has-its-own-image}
+
+拉取并重启之前，先用 0.20.0 版本的 `docker-compose.yml` 更新你的文件。API 和通用 worker 仍使用 `SPECIVO_VERSION` 指定的镜像。`celery-media` 服务拉取的是同一标签加上 `-media` 后缀的镜像，例如 `specivo/specivo:0.20.0-media`。两个标签都发布在 Docker Hub 和 GHCR 上。媒体镜像中包含 `ffprobe`。
+
+如果你维护自己的 Compose 文件，请更新 `celery-media` 的镜像，并保留它的媒体网络、只读挂载和 Valkey ACL 设置。如果你使用镜像仓库同步镜像，请把两个标签都复制到你的仓库。如果媒体镜像的名称不同，或者你想固定它的 digest，请设置 `SPECIVO_MEDIA_IMAGE`。
+
+回滚到 0.20.0 之前的版本时，使用那个版本的 Compose 文件。如果保留新的 Compose 文件，请把 `SPECIVO_MEDIA_IMAGE` 指向旧的共用镜像，例如 `specivo/specivo:0.19.0`。
+
+### 每个客户端地址的 MCP 连接数 {#mcp-connections-per-client-address}
+
+请随新版本一起换用新的 `nginx/default.conf`。它在 `/mcp/` 上加入了 `limit_conn_zone specivo_mcp` 和 `limit_conn specivo_mcp 64`：同一个客户端地址最多可以保持 64 个打开的 MCP 连接，超过后 nginx 返回 HTTP 429。一个智能体只占用一条事件流，再加上每个正在运行的工具调用各一个连接，所以正常使用的智能体不会碰到这个上限。如果你把这个文件换成了自己的版本，或者 Specivo 前面还有别的代理，请参阅 [Specivo 前面的代理](configuration.md#proxies-in-front-of-specivo)：如果前面的代理不把客户端地址传下来，所有客户端会共用同一个地址，也就共用这一个上限。
+
+- **需要做什么**：换用新的 `nginx/default.conf`（或者把这两行加到你自己的文件里），然后执行 `docker compose restart nginx`，让 nginx 读取新配置。
+
+### `KILL_TOKEN` 已移除（迁移 `0161`） {#kill_token-is-gone-migration-0161}
+
+紧急终止开关从未真正启用过：它的 API 没有挂载，所以 `KILL_TOKEN` 不起任何作用。0.20.0 移除了这项设置、未使用的代码以及两张空表（`kill_events`、`kill_trigger_configs`）。要停止某个智能体，请停用它的账户，或者吊销它的 API 密钥和凭据，并关闭它的 Hermes 接收器。
+
+- **需要做什么**：如果 `.env` 中有 `KILL_TOKEN=` 这一行，把它删掉。留在那里的值会被忽略，不会阻止升级。
+
+### MCP 工具：参数改名，输出更短 {#mcp-tools-renamed-parameters-and-shorter-answers}
+
+用来指定对象的参数现在统一为一套命名：`ref` 表示任意类型的对象，`issue_ref` 表示工作项，`other_ref` 表示一对对象中的另一端。旧名称已移除（没有别名）：
+
+| 工具 | 旧参数 | 新参数 |
+|---|---|---|
+| `specivo_add_relation` | `issue_to_key` | `other_ref` |
+| `specivo_metadata` | `target_ref` | `ref` |
+| `specivo_tag` | `target_ref` | `ref` |
+| `specivo_dismiss_finding` | `subject_ref` | `ref` |
+| `specivo_decisions` | `target_ref`（link、unlink） | `other_ref` |
+| `specivo_decisions` | `item_ref`（列表筛选） | `ref` |
+| `specivo_link_passage` | `target_ref` | `other_ref` |
+
+REST API 的字段名不变（`POST /api/v1/issues/{key}/relations/` 仍使用 `issue_to_key`）。
+
+工具的输出内容也有变化：
+
+- `specivo_show_issue` 和 `specivo_read_wiki` 不再输出 `Lock version:`（没有哪个工作项或维基工具需要智能体提供它）。`Created:` 和 `Updated:` 的格式为 `2026-12-20 17:25 Asia/Bangkok`：精确到分钟，使用密钥所有者的时区，并写明时区名称。
+- 它们的 `Links to:`、`Linked from:`、`Related:` 和 `Decisions:` 各行最多列出 8 项，标题截断到 60 个字符，之后是 `+N more: specivo_get_links`。
+- `Possibly related (suggested, not linked):` 最多列出 3 项，不带分数；使用 `metadata_only=true` 时不输出这一行。分数可以通过 `specivo_get_links(ref, include_suggestions=true)` 获取。
+- `tools/list` 中的工具描述不再以 `Details: specivo_setup_guide(tool=...)` 结尾。
+- `specivo_setup_guide()` 的输出从 57 KB 减到约 15 KB，只包含概念、工具集和工作流。每个工具的细节在该工具的完整帮助中（`specivo_setup_guide(tool="<name>")`）。
+
+- **需要做什么**：更新用旧参数名调用这些工具的智能体技能、提示词和脚本。使用旧参数名或未知参数名的调用会失败，并返回该工具的参数列表，智能体可以据此自行纠正。
+
+### 外部 PostgreSQL 15 至 17（迁移 `0163`） {#external-postgresql-15-to-17-migration-0163}
+
+Specivo 可以再次在外部 PostgreSQL 15–17 上启动。如果你从 0.18.0 直接升级，请先做一次[备份](backup-restore.md)并停止整个 Specivo 服务栈，再用 0.20.0 镜像连接你现有的、受支持的外部数据库启动。镜像会应用中间的所有迁移。这些迁移所需的其他准备工作见 [0.19.0 升级步骤](#upgrade-steps-0190)。直接升级到 0.20.0 时，数据库服务器可以是 PostgreSQL 15 或更高版本。
+
+如果要把 0.19.0 的数据库迁到 PostgreSQL 15 或 16，请先在原服务器上把 Specivo 升级到 0.20.0，再导出转储。迁移 `0163` 会替换一个 AI 使用数据的约束，这个约束原来的表达式要求 PostgreSQL 17 或更高版本。跨过这个迁移降级，同样需要 PostgreSQL 17 或更高版本。[数据库检查](configuration.md#database-check)会显示服务器版本、扩展检查结果，以及针对不在持续测试范围内的主版本的警告。
+
+### 审计事件新增事件 ID（迁移 `0166`） {#audit-events-get-an-event-id-migration-0166}
+
+每条安全审计记录都会获得一个稳定的 `event_id` 和一个 `schema_version`，供新增的[导出流](audit-log.md#export-feed)使用。迁移会为已有的行补上这两个值，因此会在一个事务中把整个审计日志重写一遍：每 100 万行大约需要 1 分钟。迁移结束前审计日志一直被锁定（请求会等待，所以请照常在服务栈停止的状态下升级），并且需要 **大约等于整个审计日志及其索引大小的空闲磁盘空间**，这些空间之后由 autovacuum 释放。升级前先查看大小：
+
+```bash
+docker compose exec db psql -U specivo -d specivo -c \
+  "SELECT pg_size_pretty(sum(pg_total_relation_size(inhrelid))) FROM pg_inherits WHERE inhparent = 'security_audit_logs'::regclass"
+```
+
+如果磁盘空间不够，可以在升级前调低 `AUDIT_LOG_RETENTION_MONTHS`，让每日任务删掉旧月份，或者扩充磁盘空间。
+
+### 维护任务会记录发起人（迁移 `0167`） {#maintenance-runs-record-who-started-them-migration-0167}
+
+搜索索引重建、链接图重建和向量嵌入回填现在会记录当前这次运行是谁发起的（[任务记录](configuration.md#maintenance-jobs)中的 `requested_by_id`、`run_options`），请求重建索引或重建链接图时还会在审计日志中写入 `maintenance_run_requested`。审计日志自身的保留清理每删除一个月份会写一行记录，反复失败时也会写（见[保留期](audit-log.md#retention)）。升级前的运行记录没有发起人。无需手动操作。
+
+### AI 使用数据存储（迁移 `0168`） {#ai-usage-storage-migration-0168}
+
+迁移 `0168` 会把现有的 AI 使用数据复制到按月划分的数据库分区中。如果实例积累了大量使用历史，请为数据复制和索引构建留出时间。迁移期间，使用数据表以及引用它的表都会被加上排他锁。如果 30 秒内拿不到某个锁，迁移会指出是哪张表，你可以在业务空闲的维护窗口重试。磁盘空间要能同时容纳两份数据和数据库的预写日志。降级时会把这些行复制回单张表，并加同样的锁。
+
+### 替换嵌入模型（迁移 `0169`） {#replacing-the-embedding-model-migration-0169}
+
+嵌入模型现在有状态（`building`、`active`、`retired`）和模型文件的指纹；新模型可以在当前模型旁边构建，然后一步切换过去（见[更换模型](semantic-search.md#changing-the-model)）。迁移会把默认模型设为 `active`，把其他已注册的模型设为 `retired`（不带停用日期，所以自动删除不会动它；如果不再需要，请自己删除）。worker 启动时会填入当前活动模型的指纹。未使用的 `project_embedding_configs` 表会被删除。
+
+- **重命名**：删除模型现在称为 drop。它的状态接口从 `.../embedding-models/{id}/retire/status/` 改为 `.../{id}/drop/status/`，模型列表中显示 `dropping` 而不是 `retiring`，任务名为 `embedding_model_drop`，审计事件为 `embedding_model_drop_requested`、`embedding_model_dropped`、`embedding_model_drop_failed`。`embedding_model_retired` 现在表示模型已被替换；旧的记录保留原来的含义。
+- **移除**：`backfill_embeddings` 的 `--reembed` 以及后台回填的 `?reembed=true`。要使用新的模型文件，请把它们注册为新模型，不要覆盖旧文件；已注册模型下的文件一旦发生变化，会被拒绝（`embedding_model_files_changed`）。
+- **新设置**：`EMBEDDING_RETIRED_DROP_AFTER_DAYS`（默认 `7`）。
+- **需要做什么**：升级本身不需要任何操作。调用 `retire/status/` 或传入 `reembed` 的脚本需要改用新名称。
+
+### 搜索展示记录（迁移 `0171`） {#search-impressions-migration-0171}
+
+已登录的用户和智能体执行搜索时，现在会保存返回结果的 ID、排名和分数，用于离线比较嵌入模型（`make eval-search`）；见[搜索展示记录](../projects/index.md#search-impressions)。迁移会新增空表 `search_impressions`。
+
+- **新设置**：`SEARCH_IMPRESSIONS_ENABLED`（默认 `true`）和 `SEARCH_IMPRESSION_RETENTION_DAYS`（默认 `90`）。
+- **新的项目设置**：`search_impressions`。公开项目默认保存曝光记录，除非设为 `false`；私有项目在设为 `true` 之前不保存。
+- **需要做什么**：要在私有项目中收集曝光记录，由项目管理者在登录状态下调用 `PATCH /api/v1/projects/{key}/ {"search_impressions": true}`。如果完全不想保存，设置 `SEARCH_IMPRESSIONS_ENABLED=false`。
+
+### 智能体证据轨迹（迁移 `0172`） {#agent-evidence-trail-migration-0172}
+
+历史记录条目、维基版本和工作项现在会记录写入它们的智能体会话，读者可以打开查看[智能体在写入前搜索和阅读过的内容](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail)。迁移会给 `journals`、`wiki_contents` 和 `issues` 增加可为空的 `agent_session_id` 列，并给 `wiki_contents` 增加 `on_behalf_of_id`（智能体是为谁写下这个版本的）；它不重写任何行，很快就能完成。
+
+- **需要做什么**：无需操作。升级前的写入没有证据轨迹。证据轨迹最远可以追溯到 `SEARCH_IMPRESSION_RETENTION_DAYS` 和 `AUDIT_LOG_RETENTION_MONTHS` 中较短的那个期限。
+
+### 链接图日期（迁移 `0174`） {#link-graph-dates-migration-0174}
+
+启动时会按议题创建日期、评论日期或 Wiki 页面最早记录的日期，为已有的文本链接补上日期。这样，按日期窗口读取时可以包含来自较早导入或恢复的文本中的链接。当前文本中的链接使用来源日期；历史上已删除的链接仍然不会出现。
+
+链接图较大的实例请预留维护窗口：迁移 `0174` 会在链接表的排他锁下改写所有已存储的文本链接，期间链接的读写都要等待它结束（停机）。耗时和预写日志空间取决于这些链接的数量。如果 30 秒内拿不到锁，它会给出提示，你可以在空闲的维护窗口重试。降级会恢复它们原来的写入日期，并加同样的锁。
+
+### 链接建议记录两端的项目（迁移 `0176`） {#link-suggestions-record-both-projects-migration-0176}
+
+为了支持[跨项目链接建议](#link-suggestions-across-projects)，每条已存储的建议现在都会记录两端各自所属的项目。迁移 `0176` 会新增这一列，用一条 `UPDATE` 填充 `entity_suggestions` 的每一行，把这一列改为 `NOT NULL`，加上外键，并且不使用 `CONCURRENTLY` 构建索引。迁移运行期间这张表会被锁定，所以建议很多的实例请预留几分钟时间和预写日志空间；小实例很快就能完成。降级会删除跨项目建议以及允许跨项目建议的实例设置。
+
+- **需要做什么**：除了预留时间，无需操作。每晚的计算会像以前一样补充建议。
+
 ## 升级到 0.19.0 {#upgrading-to-0190}
 
-Specivo 0.19.0 面向大型实例。它会运行 23 个迁移（`0138` 到 `0160`），为请求和后台任务设置时间限制，开始删除两类旧数据行，并改变了几处 REST 和 MCP 的返回结果。请按顺序执行下面的步骤；后面的各节分别说明每项变更。
+Specivo 0.19.0 面向大型实例做了优化。它会运行 23 个迁移（`0138` 至 `0160`），给请求和后台任务加上时间限制，开始删除两类旧数据，并修改了少数 REST 和 MCP 的返回内容。请按顺序执行下面的步骤；步骤之后的各节逐一解释每项变更。
 
-### 升级步骤（按顺序） {#upgrade-steps-0190}
+### 升级步骤（按顺序执行） {#upgrade-steps-0190}
 
-**开始之前**，先做一次[备份](backup-restore.md)，并确认数据库运行的是 PostgreSQL 18 或更高版本：0.19.0 在更旧的服务器上拒绝启动（见
-[PostgreSQL 18 是最低版本](#postgresql-18-is-the-minimum-migration-0156)）。内置的 `db`
-服务已经运行 PostgreSQL 19。
+**开始之前**，先做一次[备份](backup-restore.md)，并确认数据库运行的是 PostgreSQL 18 或更高版本：0.19.0 在更旧的服务器上会拒绝启动（见[最低要求 PostgreSQL 18](#postgresql-18-is-the-minimum-migration-0156)）。内置的 `db` 服务已经是 PostgreSQL 19。
 
-1. **启动新版本之前，先停止整个栈。** 新旧版本对评论、子工作项树和智能体会话加锁时使用不同的键，因此两个版本绝不能同时运行。停止所有服务，固定新版本并拉取：
+1. **启动新版本之前，先停止整个服务栈**。新旧版本给评论、子工作项树和智能体会话加锁时使用不同的键，所以两者绝不能同时运行。停止所有服务，固定新版本并拉取：
 
     ```bash
     docker compose down
@@ -162,23 +275,22 @@ Specivo 0.19.0 面向大型实例。它会运行 23 个迁移（`0138` 到 `0160
     docker compose pull
     ```
 
-2. **启动新版本，让迁移 `0138` 到 `0160` 运行。** `api` 容器启动时会运行这些迁移：
+2. **启动，并等待迁移 `0138` 至 `0160` 运行**。`api` 容器启动时会执行这些迁移：
 
     ```bash
     docker compose up -d
     docker compose logs -f api
     ```
 
-    有几个迁移会锁住一张表，直到整个升级提交：在此期间，审计日志、搜索、链接图和 AI 使用都要等待。请把升级安排在空闲时段；下面各节给出了每百万行所需的时间。迁移 `0155` 和 `0156` 等待审计日志的锁最多 10 秒。如果有长事务持有这把锁，迁移会停下并给出说明，`api` 不会启动。停在并发索引构建中的升级，也按同样的方式完成。事务结束后，再次启动 `api`，它会运行剩下的迁移：
+    有几个迁移会锁住一张表，直到整个升级提交为止：审计日志、搜索、链接图和 AI 使用数据在此期间都要等待。请把升级安排在业务空闲的时段；下面各节给出了每 100 万行所需的时间。迁移 `0155` 和 `0156` 最多等待 10 秒来获取审计日志的锁。如果有长事务占着这个锁，迁移会停止并给出相应提示，`api` 不会启动。在并发构建索引时中断的升级，也用同样的方法完成。等那个事务结束后，再次启动 `api`，它会运行剩下的迁移：
 
     ```bash
     docker compose restart api
     ```
 
-    迁移 `0149` 也可能因为手工修改过的 AI 使用记录而停下；它会打印修复方法（见
-    [AI 支出读取每日汇总](#ai-spend-reads-a-daily-summary-migration-0149)）。
+    迁移 `0149` 遇到手动改过的 AI 使用记录时也可能停止；它会输出修复方法（见 [AI 支出改为读取每日汇总](#ai-spend-reads-a-daily-summary-migration-0149)）。
 
-3. **调整数据库设置的规模。** 内置的 PostgreSQL 现在以 `small` 设置档位启动，适合 2 到 4 GB 内存的主机。主机更大时，在 `.env` 中选择更大的档位，并重新创建数据库容器。如果你曾用 `ALTER SYSTEM` 或挂载的 `postgresql.conf` 调整过内置数据库，请改为设置 `DB_PROFILE=none`，否则档位会覆盖你的值：
+3. **按主机规格调整数据库设置**。内置的 PostgreSQL 现在以 `small` 配置档启动，适合 2 到 4 GB 内存的主机。主机更大时，在 `.env` 中选择更大的配置档，并重新创建数据库容器。如果你用 `ALTER SYSTEM` 或挂载的 `postgresql.conf` 调优过内置数据库，请改为设置 `DB_PROFILE=none`，否则配置档会覆盖你的值：
 
     ```bash
     # .env
@@ -187,17 +299,15 @@ Specivo 0.19.0 面向大型实例。它会运行 23 个迁移（`0138` 到 `0160
     docker compose up -d db
     ```
 
-    使用[自己的数据库](configuration.md#postgresql-profiles-external)时，按数据库主机的内存选择合适的档位，把它的 `postgresql.conf` 配置行加进去，保留你已有的更大的值，然后重启 PostgreSQL。接着检查 `max_connections`：
+    如果使用[自己的数据库](configuration.md#postgresql-profiles-external)，按数据库主机的内存选择合适的配置档，把其中的 `postgresql.conf` 配置行加进去，已有的更大的值保持不变，然后重启 PostgreSQL。接着检查 `max_connections`：
 
     ```bash
     docker compose exec db psql -U specivo specivo -c "SHOW max_connections"
     ```
 
-    它必须大于 Specivo 打开的连接数：每个 `api` 进程 30 个（`DB_POOL_SIZE` 10 加
-    `DB_MAX_OVERFLOW` 20），每个 worker 进程 2 个，另外预留约 10 个（见
-    [连接池](configuration.md#connection-pool)）。在 4 核主机上运行内置栈时，`small` 档位的 100 就够了。
+    它必须大于 Specivo 打开的连接数：每个 `api` 进程 30 个（`DB_POOL_SIZE` 10 加 `DB_MAX_OVERFLOW` 20），每个 worker 进程 2 个，再加约 10 个余量（见[连接池](configuration.md#connection-pool)）。`small` 配置档的 100 足够在 4 核主机上运行内置服务栈。
 
-4. **对重写过的表执行 VACUUM。** 迁移 `0141`、`0142`、`0147` 和 `0153` 会重写搜索表和维基历史中的数据行。执行一次下面的命令，回收空间并刷新查询规划器的统计信息：
+4. **对重写过的表执行 VACUUM**。迁移 `0141`、`0142`、`0147` 和 `0153` 会重写搜索表和维基历史中的行。执行一次以下命令，回收空间并刷新查询规划器的统计信息：
 
     ```bash
     docker compose exec db psql -U specivo specivo \
@@ -206,7 +316,7 @@ Specivo 0.19.0 面向大型实例。它会运行 23 个迁移（`0138` 到 `0160
       -c "VACUUM (ANALYZE) wiki_contents"
     ```
 
-5. **在第一个夜间任务运行之前，决定保留哪些旧数据行。** 两个新的夜间任务会删除旧数据行：超过 400 天的智能体工作活动（UTC 02:20），以及超过 24 个月的凭据审计记录（UTC 02:25）。要全部保留，请在第一次运行之前把两者都设为 `0`：
+5. **在第一个夜晚到来之前，决定保留哪些旧数据**。两个新的夜间任务会删除旧数据：超过 400 天的智能体工作动态（UTC 02:20），以及超过 24 个月的凭据审计记录（UTC 02:25）。要全部保留，请在首次运行前把两项都设为 `0`：
 
     ```bash
     # .env
@@ -215,29 +325,23 @@ Specivo 0.19.0 面向大型实例。它会运行 23 个迁移（`0138` 到 `0160
     docker compose up -d
     ```
 
-    见[工作活动保留 400 天](#work-activity-is-kept-for-400-days)和
-    [凭据审计记录保留 24 个月](#the-credential-audit-trail-is-kept-for-24-months-migration-0155)。
+    见[工作动态保留 400 天](#work-activity-is-kept-for-400-days)和[凭据审计记录保留 24 个月](#the-credential-audit-trail-is-kept-for-24-months-migration-0155)。
 
-6. **在每台发送使用数据的机器上更新 ai-usage 上报程序。** 服务器现在会以错误 `expired` 拒绝超过保留期限的工作活动；较新的上报程序会把这类记录处理掉，而不是把它们算作错误并再次发送。安装 0.10.2 或更高版本：
+6. **更新 ai-usage 上报程序**，每台上报使用数据的机器都要更新。服务器现在会拒绝超过保留期的工作动态，并返回错误 `expired`；新版上报程序会把这类记录视为已处理，不再计为错误并重复发送。请安装 0.10.2 或更高版本：
 
     ```bash
     uv tool install --force git+https://github.com/specivo/ai-usage-reporter@v0.10.2
     ```
 
-7. **修正分页或批量读取的脚本。** 以下 REST 和 MCP 返回结果有变化：
-    - 工作项列表拒绝大于 1,000 的 `offset`（`422`）。需要翻过这个位置的脚本，必须把每次返回的
-      `next_cursor` 作为 `cursor` 传入（见
-      [大规模工作项列表](#issue-lists-at-scale-migration-0151-api-changes)）。计数到
-      1,000 为止，并设置 `total_is_lower_bound`。
-    - 审计日志 API 默认读取最近 7 天，除非你传入 `after` 或 `all_time=true`（见
-      [审计日志新增三个索引](#the-audit-log-gets-three-indexes-in-migration-0148-and-a-7-day-default-range)）。
-    - 维基历史列表不再包含每个版本的 `text`，除非你传入 `include_text=true`。
-    - 删除嵌入模型返回 `202`，而不是 `204`。
-    - 超过时间限制的请求返回 `503`，错误码为 `statement_timeout`。
-    - 正在运行的工具调用数超过上限的 MCP 客户端会收到“繁忙”错误，应当重试（见
-      [MCP 工具调用有数量限制](#mcp-tool-calls-are-limited)）。
+7. **修改分页或批量读取的脚本**。以下 REST 和 MCP 的返回内容有变化：
+    - 工作项列表拒绝大于 1,000 的 `offset`（`422`）。翻页超过这个位置的脚本，必须把每次返回的 `next_cursor` 作为 `cursor` 传入（见[大规模下的工作项列表](#issue-lists-at-scale-migration-0151-api-changes)）。计数到 1,000 为止，并设置 `total_is_lower_bound`。
+    - 审计日志 API 默认只读取最近 7 天，除非传入 `after` 或 `all_time=true`（见[审计日志在迁移 `0148` 中新增三个索引，默认范围改为 7 天](#the-audit-log-gets-three-indexes-in-migration-0148-and-a-7-day-default-range)）。
+    - 维基历史列表不再包含每个版本的 `text`，除非传入 `include_text=true`。
+    - 删除嵌入模型返回 `202`，不再是 `204`。
+    - 请求超过时间限制时返回 `503`，错误码为 `statement_timeout`。
+    - MCP 客户端同时运行的工具调用超过上限时，会收到服务器繁忙的错误，应当重试（见 [MCP 工具调用有并发上限](#mcp-tool-calls-are-limited)）。
 
-8. **在 `celery-embeddings` 中运行 `backfill_embeddings`。** 嵌入模型现在位于这个 worker 中，而不在 `api` 中：
+8. **在 `celery-embeddings` 中运行 `backfill_embeddings`**。嵌入模型现在位于这个 worker 中，不在 `api` 里：
 
     ```bash
     make backfill-embeddings
@@ -245,74 +349,66 @@ Specivo 0.19.0 面向大型实例。它会运行 23 个迁移（`0138` 到 `0160
     docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings
     ```
 
-9. **如果你调高过 `api` 的内存上限，把它调回去。** `api` 不再加载嵌入模型，约需 300 MB；1 GB 的上限绰绰有余。`celery-embeddings` 仍需约 1 GB。见
-   [搜索查询由 `celery-embeddings` 嵌入](#search-queries-are-embedded-by-celery-embeddings-the-api-stays-small)。
+9. **如果调高过 `api` 的内存限制，可以调回来**。`api` 不再加载嵌入模型，大约需要 300 MB；1 GB 的限制绰绰有余。`celery-embeddings` 仍然需要约 1 GB。见[搜索查询由 `celery-embeddings` 生成向量，`api` 保持轻量](#search-queries-are-embedded-by-celery-embeddings-the-api-stays-small)。
 
-### 文件和工时记录会记下智能体服务的对象（迁移 `0138`） {#files-and-time-entries-record-the-person-an-agent-worked-for-migration-0138}
+### 文件和工时记录会记下智能体当时为谁工作（迁移 `0138`） {#files-and-time-entries-record-the-person-an-agent-worked-for-migration-0138}
 
-智能体上传的文件和记录的工时，现在会记下智能体当时服务的对象。这样的文件或工时记录只算作那个人自己的，而不算作智能体之后服务的人自己的：把智能体转给另一个人之后，新的服务对象需要有通用权限，才能修改原服务对象的文件和工时记录。迁移 `0138` 添加这一列，并根据工作项历史（上传记录，以及代表某人写的评论）为较早的文件填入值；历史中找不到依据的文件不算作任何人自己的。较早的工时记录不会被填入。
+智能体上传的文件和它记录的工时，现在会记下智能体当时是为谁工作的。这样的文件或工时记录只算作那个人自己的，不算作智能体之后所服务的人的：把智能体转给另一个人之后，新的这个人需要具备通用权限，才能修改原来那个人的文件和工时记录。迁移 `0138` 会新增这一列，并根据工作项历史（上传记录和代表某人写下的评论）为旧文件补上这个值；历史中找不到依据的文件不算任何人自己的。旧的工时记录不会补填。
 
-通过提交命令（`ACME-12 @2h`）记录的工时，现在以来源 `commit` 而不是 `manual` 保存，在个人的记录上显示 **提交** 标记（见
-[从提交记录工时](../projects/time-tracking.md#log-time-from-a-commit)）。升级前记录的工时保持 `manual`。你不需要运行任何命令。迁移 `0150` 为凭据验证添加一个小索引，同样无需任何操作。
+通过提交命令（`ACME-12 @2h`）记录的工时，现在保存时来源为 `commit` 而不是 `manual`，用户的工时记录上会显示 **提交** 标记（见[通过提交记录工时](../projects/time-tracking.md#log-time-from-a-commit)）。升级前记录的工时仍为 `manual`。无需执行任何操作。迁移 `0150` 为凭据校验增加了一个小索引，同样不需要你做什么。
 
-### 智能体只能读取其服务对象可见的内容 {#agents-read-only-what-their-person-may-see}
+### 智能体只能读取其所属用户可见的内容 {#agents-read-only-what-their-person-may-see}
 
-[为某人工作](../ai-agents/api-keys.md#what-the-agent-can-read)的智能体，现在只能读取双方都可见的内容：工作项、维基页面、搜索结果、工时和 AI 使用记录、摘录以及用户名。服务对象看不到的工作项，对智能体返回 `404`，就像它不存在一样；以前返回的是记入审计的 `403`。服务对象被停用后，智能体什么都读不到。提供给这类智能体的状态，只限服务对象的工作流允许的那些。
+[为某个用户工作](../ai-agents/api-keys.md#what-the-agent-can-read)的智能体，现在只能读取两者都有权查看的内容：工作项、维基页面、搜索结果、工时记录和 AI 使用记录、摘录以及用户名。用户看不到的工作项，对智能体返回 `404`，就像它不存在一样；以前返回的是 `403` 并记入审计。所属用户已被停用的智能体什么都读不到。可供这类智能体选择的状态，也只限于该用户的工作流允许的那些。
 
-升级后，在 **管理 → 用户** 中打开每个智能体的账户。如果它被指派到了服务对象看不到的工作项，会出现一条警告列出这些工作项，并提供一个按钮，把智能体从这些工作项上取消指派。管理员智能体不能再批准、拒绝其服务对象的 AI 报销申请，也不能把它标记为已支付。
+升级后，在 **管理 → 用户** 中打开每个智能体的账户。如果智能体被指派到了其所属用户看不到的工作项，页面会显示警告并列出这些工作项，还有一个按钮可以取消这些指派。管理员智能体不能再批准、拒绝其所属用户的 AI 报销申请，也不能把它标记为已支付。
 
-### 关闭工作项跟踪会对所有人隐藏工作项 {#switching-off-issue-tracking-hides-issues-from-everyone}
+### 关闭工作项追踪后，所有人都看不到工作项 {#switching-off-issue-tracking-hides-issues-from-everyone}
 
-关闭 **工作项跟踪** 模块后，项目的工作项对所有人隐藏，包括管理员，与维基和会议已有的行为一致（见
-[模块](../projects/index.md#modules)）。它的工作项页面返回 `404`，REST 和 MCP 列表以及搜索都不返回任何结果，新建工作项也会被拒绝。维基页面的文件同样遵循维基模块和页面回收站的规则，对管理员也是如此。不会删除任何数据：重新开启模块后，一切都会重新显示。
+**工作项追踪** 模块关闭后，项目的工作项对所有人隐藏，包括管理员，与维基和会议原有的行为一致（见[模块](../projects/index.md#modules)）。该项目的工作项页面返回 `404`，REST 和 MCP 的列表与搜索不返回任何结果，创建工作项也会被拒绝。维基页面的文件同样跟随维基模块和页面回收站的状态，对管理员也是如此。不会删除任何数据：重新打开模块后，一切恢复显示。
 
-### MCP 工具调用有数量限制 {#mcp-tool-calls-are-limited}
+### MCP 工具调用有并发上限 {#mcp-tool-calls-are-limited}
 
-一个 API 密钥最多可以同时运行 16 个 MCP 工具调用，一个人在其所有密钥上合计最多 24 个，每个 `api` 进程最多 64 个。超过上限的调用会立即失败，提示 **The server is busy with too many tool calls;
-retry in a moment**（服务器正忙，工具调用过多，请稍后重试）。工具调用的审计行在调用返回后不久（约十分之一秒）写入，而不是在返回之前。负载很高或数据库宕机时，部分审计行可能被丢弃；每次丢弃都会记录一条警告，写明事件类型及其数量。无需任何设置。
+一个 API 密钥最多同时运行 16 个 MCP 工具调用，一个用户名下的所有密钥合计 24 个，每个 `api` 进程 64 个。超出上限的调用会立即失败，并返回 **The server is busy with too many tool calls; retry in a moment**（服务器正忙，工具调用过多，请稍后重试）。工具调用的审计记录在调用返回后不久（约十分之一秒）写入，而不是在返回之前。在高负载下或数据库不可用时，部分审计记录可能被丢弃；每次丢弃都会记为一条警告日志，其中包含事件类型和数量。没有需要设置的选项。
 
 ### 迁移 `0139` 运行期间审计日志被锁定 {#the-audit-log-is-locked-while-migration-0139-runs}
 
-迁移 `0139` 在安全审计日志上建立一个索引（供审计限流的后台任务使用），并根据审计日志为每个被拒绝的概念提及填入拒绝者。索引用普通的 `CREATE INDEX` 建立，在完成之前会阻塞审计日志的写入；填充时会把审计日志读一遍。日志很大时需要几分钟，在此期间需要写审计行的请求都要等待。请把升级安排在空闲时段。你不需要运行任何命令：`api` 容器启动时会运行这个迁移。
+迁移 `0139` 会在安全审计日志上构建一个索引（供审计限流的后台任务使用），并根据审计日志补填每个被拒绝的概念提及是由谁拒绝的。索引用普通的 `CREATE INDEX` 构建，完成之前会阻塞对审计日志的写入；补填过程会把审计日志读一遍。日志很大时，这需要几分钟；在此期间，要写审计记录的请求会等待。请把升级安排在业务空闲的时段。无需执行任何操作：迁移在 `api` 容器启动时运行。
 
-### 重复模板保留智能体保存时服务的对象 {#recurring-patterns-keep-the-person-an-agent-saved-them-for}
+### 重复模板保留智能体保存时所代表的用户 {#recurring-patterns-keep-the-person-an-agent-saved-them-for}
 
-智能体保存重复模板时，有两列记录它当时服务的对象。迁移 `0140` 删除这两列上的外键（及其索引），这样删除那个人不会再让已停止的系列重新开始。对于最后由智能体代他人保存的模板，迁移还会在能够判断的情况下（由某人创建的模板），把记录下来的跳过原因改为新的 `last_writer_*` 代码。你不需要运行任何命令。如果某个系列因为其服务对象在升级前被删除而已经恢复，迁移无法找到它；如果你删除过这样的人，请检查其智能体保存的模板，接管它们或将其停用。
+重复模板中有两列用来记录智能体保存模板时是为谁工作的。迁移 `0140` 删除了这两列上的外键（及其索引），这样删除该用户后，已停止的重复序列不会再重新启动。对于最后由智能体代他人保存的模板，迁移还会在能够判断的情况下（由用户创建的模板），把已记录的跳过原因改为新的 `last_writer_*` 代码。无需执行任何操作。如果某个重复序列在升级前就因为所属用户被删除而恢复运行，迁移无法找出它；如果你删除过这样的用户，请检查其智能体保存的模板，接管或禁用它们。
 
-一旦删除了某个其智能体保存过重复模板的人，就不要降级到 `0140` 以下：降级会清除被删除者的 id，为其停止的系列会作为自主智能体的系列恢复运行。
+如果你已经删除了某个用户，而其智能体保存过重复模板，就不要降级到 `0140` 以下：降级会清除已删除用户的 ID，为该用户停止的重复序列会以自主智能体的身份恢复运行。
 
 ### 迁移 `0141` 和 `0142` 运行期间搜索被锁定 {#search-is-locked-while-migrations-0141-and-0142-run}
 
-关键词搜索现在对每个查询都使用全文索引。为此，有两个迁移会把搜索数据重写一次：
+关键词搜索现在对每个查询都使用全文索引。为此，两个迁移会把搜索数据重写一次：
 
-- `0141` 把每个搜索分块的项目和类型复制到分块上（`search_chunks`）。它先删除分块的全文索引，分批更新每个分块，然后重新建立索引。
-- `0142` 标记每个维基页面的当前版本（`wiki_contents.is_current`），并把覆盖所有维基版本的全文索引换成只覆盖当前版本的索引。
+- `0141` 把每个搜索分块所属的项目和类型复制到分块本身（`search_chunks`）。它先删除分块的全文索引，分批更新所有分块，再重新构建索引。
+- `0142` 标记每个维基页面的当前版本（`wiki_contents.is_current`），并把覆盖所有维基版本的全文索引替换为只覆盖当前版本的索引。
 
-两者都会在各自的表上持有排他锁。所有待执行的迁移在同一个事务中运行，所以这两把锁一直持有到整个升级提交，而不只是 `0141` 和 `0142` 运行期间：搜索、新内容的索引以及维基页面的读取和保存都要等到那时。每百万个搜索分块预计需要一到两分钟，每百万个维基版本约需一分钟。你不需要运行任何命令：`api` 容器启动时会运行这些迁移。升级后，对重写过的表执行 VACUUM（[第 4 步](#upgrade-steps-0190)）。
+两个迁移各自对所操作的表加排他锁。所有待执行的迁移在同一个事务中运行，所以这两个锁会一直保持到整个升级提交，而不只是 `0141` 和 `0142` 运行期间：搜索、新内容的索引、维基页面的读取和保存都要等到那时。预计每 100 万个搜索分块需要 1 到 2 分钟，每 100 万个维基版本约 1 分钟。无需执行任何操作：迁移在 `api` 容器启动时运行。升级后，对重写过的表执行 VACUUM（[第 4 步](#upgrade-steps-0190)）。
 
-大规模导入维基（数千个页面及其历史）完成后，运行一次
-`docker compose exec db psql -U specivo specivo -c "VACUUM (ANALYZE) wiki_contents"`：每个导入的版本会写入两次（先插入，再标记为当前版本），VACUUM 会回收空间，并刷新维基搜索规划时使用的统计信息。
+大批量导入维基（数千个页面及其历史）完成后，执行一次 `docker compose exec db psql -U specivo specivo -c "VACUUM (ANALYZE) wiki_contents"`：每个导入的版本会被写两次（先插入，再标记为当前版本），VACUUM 可以回收空间，并刷新维基搜索制定查询计划所依据的统计信息。
 
-关键词搜索的计数现在每类最多统计到 1,000 条匹配，超出时显示 **1000+**（见
-[语义搜索](semantic-search.md#keyword-semantic-and-hybrid)）。REST 客户端可以读取 `GET /api/v1/search/` 新增的
-`total_is_lower_bound` 字段。
+关键词搜索的计数现在每种类型到 1,000 条匹配为止，超过后显示 **1000+**（见[语义搜索](semantic-search.md#keyword-semantic-and-hybrid)）。REST 客户端可以读取 `GET /api/v1/search/` 新增的 `total_is_lower_bound` 字段。
 
 ### 迁移 `0143` 运行期间链接图被锁定 {#the-link-graph-is-locked-while-migration-0143-runs}
 
-迁移 `0143` 把存储的文本链接（`entity_links`）上的两个索引换成同时包含链接 id 的索引，这样拥有数千个链接的条目在显示链接图时只读取它要显示的链接。迁移先建立新索引，这会阻塞链接的写入；然后删除旧索引，这需要一把排他锁，读取也会被阻塞。所有待执行的迁移在同一个事务中运行，所以这把锁一直持有到整个升级提交：链接图、反向链接，以及在工作项、评论或维基页面编辑后更新其链接的后台任务，都要等到那时。每一千万个链接预计约需一分钟。你不需要运行任何命令：`api` 容器启动时会运行这个迁移。
+迁移 `0143` 把已保存的文本链接（`entity_links`）上的两个索引替换为同时包含链接 ID 的索引，这样即使某个对象有数千个链接，它的链接图也只读取要显示的那些。迁移先构建新索引，这会阻塞对链接的写入；然后删除旧索引，这需要排他锁，连读取也会阻塞。所有待执行的迁移在同一个事务中运行，所以锁会保持到整个升级提交：链接图、反向链接，以及在工作项、评论或维基页面被编辑后更新其链接的后台任务，都要等到那时。预计每 1,000 万个链接约需 1 分钟。无需执行任何操作：迁移在 `api` 容器启动时运行。
 
-### 维护任务可以续跑，链接重建会跳过未改变的文本 {#maintenance-jobs-resume-and-the-link-rebuild-skips-unchanged-texts}
+### 维护任务可以续跑，链接重建会跳过未变化的文本 {#maintenance-jobs-resume-and-the-link-rebuild-skips-unchanged-texts}
 
-迁移 `0144` 添加两张空表：`maintenance_jobs` 用于记录搜索索引重建、链接图重建和向量嵌入回填的进度；`link_source_digests` 用于记录链接图重建时每段文本建立链接时的样子（以及它是否提到了当时还不存在的编号或页面）。这个迁移只需片刻，无需你做任何操作。
+迁移 `0144` 新增两张空表：`maintenance_jobs`，供搜索索引重建、链接图重建和向量嵌入回填记录进度；`link_source_digests`，供链接图重建记住每段文本在构建链接时的内容（以及其中是否提到了当时还不存在的编号或页面）。迁移瞬间完成，不需要你做任何事。
 
-这些任务现在以小批次提交，再次启动时从上次停下的位置继续；见
-[长时间运行的维护任务](configuration.md#maintenance-jobs)。升级后的第一次完整链接图重建仍会读取并重建所有文本，因为此时还没有摘要；之后的重建会跳过未改变的文本。通过 REST API 启动任务的脚本仍然可用；新增的 `restart` 参数（以及链接重建的 `force` 参数）是可选的。同一模型的回填正在运行时，向量嵌入回填接口现在返回 `409`。
+这些任务现在分小批提交，再次启动时会从上次停下的地方继续；见[长时间运行的维护任务](configuration.md#maintenance-jobs)。升级后第一次完整的链接图重建仍然会读取并重建每一段文本，因为那时还没有摘要；之后的重建会跳过没有变化的文本。通过 REST API 启动任务的脚本可以照常工作；新增的 `restart` 参数（以及链接重建的 `force` 参数）是可选的。同一模型的回填正在运行时，向量嵌入回填接口现在会返回 `409`。
 
 ### 为仪表盘动态和工作项自动补全新增索引 {#new-indexes-for-the-dashboard-activity-and-issue-autocomplete}
 
-迁移 `0145` 按时间为日志（journals）建立索引（`ix_journals_created_at_id`），这样仪表盘的动态只读取最新的记录，而不是你能访问的所有记录。迁移 `0146` 在工作项主题上添加三元组索引（`ix_issues_subject_trgm`），供工作项自动补全使用；自动补全现在从三个字符起就能匹配主题（见[按编号或主题选择工作项](../issues/finding.md#picking-an-issue-by-key-or-subject)）。
+迁移 `0145` 按时间为 journals 建立索引（`ix_journals_created_at_id`），这样仪表盘动态只读取最新的条目，而不是你有权查看的全部条目。迁移 `0146` 在工作项主题上增加一个三元组（trigram）索引（`ix_issues_subject_trgm`），用于工作项自动补全；自动补全现在从输入 3 个字符起就会匹配主题（见[按编号或主题选择工作项](../issues/finding.md#picking-an-issue-by-key-or-subject)）。
 
-每个索引在建立期间都会阻塞所在表（`journals`、`issues`）的写入，而所有待执行的迁移在同一个事务中运行，所以写入要等到整个升级提交。在一个有 200 万条日志和 20 万个工作项的测试实例上，每个索引约用了三分之一秒；每一亿条日志预计需要几分钟，主题较长时每百万个工作项最多需要一分钟（磁盘较慢或 `maintenance_work_mem` 较小时会更久）。在大型实例上，你可以预先建立这两个索引而不阻塞写入；迁移发现它们已存在时会跳过：
+每个索引在构建期间都会阻塞对相应表（`journals`、`issues`）的写入，而所有待执行的迁移在同一个事务中运行，所以写入要等到整个升级提交。在一个有 200 万条 journals 和 20 万个工作项的测试实例上，每个索引大约用了三分之一秒；预计每 1 亿条 journals 需要几分钟，每 100 万个主题较长的工作项最多需要 1 分钟（磁盘较慢或 `maintenance_work_mem` 较小时会更久）。在大型实例上，可以提前构建这两个索引而不阻塞写入；迁移发现索引已存在就会跳过：
 
 ```bash
 docker compose exec db psql -U specivo specivo \
@@ -320,71 +416,55 @@ docker compose exec db psql -U specivo specivo \
   -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_issues_subject_trgm ON issues USING gin (subject gin_trgm_ops)"
 ```
 
-并发构建失败时会留下一个无效索引：删除它
-（`DROP INDEX CONCURRENTLY ix_issues_subject_trgm`）后再运行一次命令。除此之外，你不需要运行任何命令：`api` 容器启动时会运行这些迁移。
+并发构建如果失败，会留下一个无效索引：删除它（`DROP INDEX CONCURRENTLY ix_issues_subject_trgm`），然后重新执行命令。除此之外无需执行任何操作：迁移在 `api` 容器启动时运行。
 
 ### 迁移 `0147` 运行期间语义搜索被锁定 {#semantic-search-is-locked-while-migration-0147-runs}
 
-语义搜索和混合搜索现在只从读者可见的项目中读取候选结果（见
-[向量索引](semantic-search.md#vector-index)）。为此，迁移 `0147` 把每个分块的项目复制到它的向量嵌入上（`chunk_embeddings.project_id`，此后由触发器保持同步），并为其建立索引。它会重写每一行向量嵌入：对每个模型，先删除 HNSW 向量索引，分批复制项目，再重新建立索引，这比在索引存在的情况下更新各行快得多。
+语义搜索和混合搜索现在只从读者有权查看的项目中读取候选结果（见[向量索引](semantic-search.md#vector-index)）。为此，迁移 `0147` 把每个分块所属的项目复制到它的向量嵌入上（`chunk_embeddings.project_id`，此后由触发器保持同步），并为它建立索引。迁移会重写每一行向量嵌入：对每个模型，先删除 HNSW 向量索引，分批复制项目，再重新构建索引，这比带着索引更新这些行快得多。
 
-迁移会在向量嵌入上持有排他锁，并锁住搜索分块、禁止写入，以免在复制向量嵌入时分块换了项目。所有待执行的迁移在同一个事务中运行，所以这些锁一直持有到整个升级提交：语义搜索和混合搜索、新内容的索引及其向量嵌入都要等到那时。耗时主要在建立索引：在一个有 30 万个向量嵌入（每个 384 维）的测试实例上，复制用了不到 2 秒，建立索引约用了 4 分钟。
-预计耗时约等于你的模型第一次回填时建立索引所用的时间，再加上每百万个向量嵌入远不到一分钟的复制时间。没有嵌入模型或向量嵌入很少的实例几秒内就能完成。你不需要运行任何命令：`api` 容器启动时会运行这个迁移。升级后，对重写过的表执行 VACUUM（[第 4 步](#upgrade-steps-0190)）。
+迁移对向量嵌入加排他锁，并禁止写入搜索分块，以免在复制向量嵌入期间有分块更换项目。所有待执行的迁移在同一个事务中运行，所以这些锁会保持到整个升级提交：语义搜索和混合搜索、新内容的索引及其向量生成都要等到那时。时间主要花在索引构建上：在一个有 30 万条向量嵌入（每条 384 个数）的测试实例上，复制用了不到 2 秒，索引构建约 4 分钟。预计所需时间与你的模型首次回填时构建索引的时间相当，再加上复制的时间（每 100 万条向量嵌入远不到 1 分钟）。没有嵌入模型或向量嵌入很少的实例，几秒钟就能完成。无需执行任何操作：迁移在 `api` 容器启动时运行。升级后，对重写过的表执行 VACUUM（[第 4 步](#upgrade-steps-0190)）。
 
-此后，把工作项或维基页面移到另一个项目时，也会用一条语句更新其向量嵌入上的项目。每个被更新的向量嵌入都要重新插入 HNSW 索引，所以一次移动大量条目（批量移动数千个工作项）所需的索引工作，大约与当初为它们生成向量嵌入相当。
+此后，把工作项或维基页面移动到另一个项目时，也会用一条语句更新其向量嵌入上的项目。每条被更新的向量嵌入都会重新插入 HNSW 索引，所以一次移动大量对象（例如批量移动数千个工作项）所需的索引工作量，与当初为它们生成向量时大致相同。
 
 ### 语义搜索总数、模型删除和向量索引构建 {#semantic-totals-model-deletion-and-vector-index-builds}
 
-- **总数。** 语义搜索或混合搜索不再把查询与每个向量嵌入逐一比较来统计匹配数。总数来自找到结果的那些索引读取，所以在大型实例上它可能只是一个下限，显示为 `120+`（见
-  [语义搜索的总数](semantic-search.md#the-total-of-a-semantic-search)）。
-- **选择性强的筛选条件**（只有少数工作项处于的状态、某个标签、仅评论）会在它们留下的分块上精确排序，所以无论实例多大，都能找到真正最接近的匹配，并给出准确的总数。
-- **删除模型**（`DELETE /api/v1/admin/embedding-models/{id}/`）现在返回 `202`，并在 worker 任务中停用模型，不会锁住向量嵌入表；可以在
-  `.../embedding-models/{id}/retire/status/` 查看进度。预期返回 `204` 的脚本需要改用新的状态码。
-  分离操作完成之前，保存内容最多可能多花 3 秒（见
-  [更换模型](semantic-search.md#changing-the-model)）。
-- **审计日志**：停用请求、其结果以及后台回填的启动都会被记录
-  （`embedding_model_retire_requested`、`embedding_model_retired`、`embedding_model_retire_failed`、
-  `embedding_backfill_started`，归在“管理”类别下）。
-- **新设置**：`VECTOR_INDEX_BUILD_MEMORY`（默认 `256MB`）和
-  `VECTOR_INDEX_BUILD_PARALLEL_WORKERS`（默认 `0`），用于模型的索引构建，取值与以前相同。见[建立索引](semantic-search.md#building-the-index)。
-- **Compose 变更**：`db` 服务新增 `shm_size: ${DB_SHM_SIZE:-1g}`，让并行索引构建有共享内存可用。它在重新创建 `db` 容器时生效，[第 1 步](#upgrade-steps-0190)的 `docker compose down` 会完成这一点。
-- 每日 worker 任务（`analyze-vector-tables`，UTC 04:00）会维护向量嵌入表的查询规划统计信息；如果这些表还没有统计信息，第一次启动时会分析一次。
+- **总数**。语义搜索或混合搜索不再为了统计匹配数而把查询与每一条向量嵌入做比较。总数来自找到结果的那些索引读取，所以在大型实例上它可能只是一个下限，显示为 `120+`（见[语义搜索的总数](semantic-search.md#the-total-of-a-semantic-search)）。
+- **高选择性的筛选条件**（只有少数工作项处于的状态、某个标签、仅评论）会在筛选后剩下的分块上做精确排序，因此无论实例多大，都能找到真正最接近的匹配并给出精确的总数。
+- **删除模型**（`DELETE /api/v1/admin/embedding-models/{id}/`）现在返回 `202`，并在 worker 任务中停用模型，不会锁住向量嵌入表；可以通过 `.../embedding-models/{id}/retire/status/` 跟踪进度。原来期望 `204` 的脚本需要改用新的状态码。分离操作收尾期间，保存内容最多可能多花 3 秒（见[更换模型](semantic-search.md#changing-the-model)）。
+- **审计日志**：停用请求、其结果以及后台回填的启动都会被记录（`embedding_model_retire_requested`、`embedding_model_retired`、`embedding_model_retire_failed`、`embedding_backfill_started`，归在“管理”类别下）。
+- **新设置**：`VECTOR_INDEX_BUILD_MEMORY`（默认 `256MB`）和 `VECTOR_INDEX_BUILD_PARALLEL_WORKERS`（默认 `0`），用于模型的索引构建，默认值与之前的固定值相同。见[构建索引](semantic-search.md#building-the-index)。
+- **Compose 变更**：`db` 服务增加了 `shm_size: ${DB_SHM_SIZE:-1g}`，让并行索引构建有共享内存可用。它在 `db` 容器重新创建时生效，[第 1 步](#upgrade-steps-0190)中的 `docker compose down` 正好会做到这一点。
+- 一个每日运行的 worker 任务（`analyze-vector-tables`，UTC 04:00）负责维护向量嵌入表的查询规划器统计信息；如果这些表还没有统计信息，首次启动时会分析一次。
 
-### 迁移 `0148` 为审计日志新增三个索引，默认范围改为 7 天 {#the-audit-log-gets-three-indexes-in-migration-0148-and-a-7-day-default-range}
+### 审计日志在迁移 `0148` 中新增三个索引，默认范围改为 7 天 {#the-audit-log-gets-three-indexes-in-migration-0148-and-a-7-day-default-range}
 
-迁移 `0148` 为安全审计日志添加三个索引：
+迁移 `0148` 为安全审计日志增加三个索引：
 
-- 按时间（`ix_security_audit_created_at_id`，最新的在前），这样审计日志页面和
-  `GET /api/v1/admin/audit-logs/` 只读取一页，而不必对范围内的每一行排序；
-- 按管理员操作中提到的登录名（`ix_security_audit_target_login`）和登录失败时使用的登录名（`ix_security_audit_login_hint`），这样按一个已没有对应账户的登录名筛选时，不再需要读取整个日志。
+- 按时间（`ix_security_audit_created_at_id`，最新的在前），这样审计日志页面和 `GET /api/v1/admin/audit-logs/` 只读取一页，而不必对范围内的每一行排序；
+- 按管理操作所指向的登录名（`ix_security_audit_target_login`）和登录失败时所填的登录名（`ix_security_audit_login_hint`），这样按一个已不属于任何账户的登录名筛选时，不再需要读取整个日志。
 
-每个索引都用 `CREATE INDEX CONCURRENTLY` 逐个分区建立，所以构建期间审计日志的写入以及产生这些写入的请求都能照常进行。构建会等待开始时已在运行的事务。在一个有 300 万行审计记录的测试实例上，这些索引约用了 2 秒；磁盘较慢或 `maintenance_work_mem` 较小时，每百万行预计需要几秒。如果升级被中断，重新启动它即可：它会删除建了一半的索引，并建立其余的索引。你不需要运行任何命令：`api` 容器启动时会运行这个迁移。
+每个索引都用 `CREATE INDEX CONCURRENTLY` 逐个分区构建，所以构建期间审计写入以及产生这些写入的请求都照常进行。构建开始时，会等待当时正在运行的事务结束。在一个有 300 万条审计记录的测试实例上，这些索引大约用了 2 秒；磁盘较慢或 `maintenance_work_mem` 较小时，预计每 100 万行需要几秒。如果升级被中断，重新启动升级即可：它会删除构建到一半的索引，并把剩下的建完。无需执行任何操作：迁移在 `api` 容器启动时运行。
 
-本版本还包括：
+本版本的其他相关变更：
 
-- 没有指定起始日期时，审计日志页面读取 **最近 7 天**（以前是 30 天）；页面会填入起始日期。
-- 没有指定 `after` 时，API（`GET /api/v1/admin/audit-logs/`）读取最近 7 天；以前会读取全部记录。带有 `user_id`、`login` 或 `ip_address` 的查询仍然读取全部历史，`all_time=true` 对任何查询都会这样做。响应在 `after`（无下限时为 `null`）和 `before` 中返回它读取的范围。需要读取整个日志的脚本必须传入 `all_time=true` 或一个较早的 `after`。
-- 计数到 1,000 为止。超过时页面显示 `1000+`，API 返回
-  `total_is_lower_bound: true`，此时 `total_count` 是一个下限（比实际统计到的多一行，所以以 `offset < total_count` 为条件的循环会继续翻页）。请用新的 `has_more` 字段翻页。
-- 每日保留任务在自己的连接上分离旧月份，每条语句在单独的事务中执行，等待锁最多一秒（以前最多等待五秒，并且在整个任务结束前一直持有锁）。它还会删除中途停止的运行留下的已分离月份，无法删除的月份会作为错误记入日志。见[保留期限](audit-log.md#retention)。
+- 没有填写起始日期时，审计日志页面读取 **最近 7 天** 的记录（原来是 30 天）；页面会自动填上起始日期。
+- 没有传入 `after` 时，API（`GET /api/v1/admin/audit-logs/`）读取最近 7 天；以前是读取全部。带 `user_id`、`login` 或 `ip_address` 的查询仍然读取全部历史，`all_time=true` 则让任何查询都读取全部历史。响应会在 `after`（没有下限时为 `null`）和 `before` 中返回实际读取的范围。需要读取整个日志的脚本必须传入 `all_time=true` 或一个足够早的 `after`。
+- 计数到 1,000 为止。超过后页面显示 `1000+`，API 返回 `total_is_lower_bound: true`，此时 `total_count` 是一个下限（比已统计的行数多 1，所以 `offset < total_count` 这样的循环仍会继续翻页）。请使用新增的 `has_more` 字段翻页。
+- 每日的保留期清理任务在自己的连接上分离旧月份，每条语句各用一个事务，获取锁时最多等待 1 秒（以前最多等 5 秒，而且锁要保持到整个任务结束）。它还会删除某次中断的运行留下的已分离月份，并把无法删除的月份记为错误日志。见[保留期](audit-log.md#retention)。
 
-### AI 支出读取每日汇总（迁移 `0149`） {#ai-spend-reads-a-daily-summary-migration-0149}
+### AI 支出改为读取每日汇总（迁移 `0149`） {#ai-spend-reads-a-daily-summary-migration-0149}
 
-每小时的预算检查和 AI 支出报表不再把周期内的每条使用记录相加。迁移 `0149` 添加 `ai_usage_daily`：按天，以及按人员、项目、工具、提供商、模型、费用类型、套餐、付款方、计费账户、路由、运行类型、配置档和货币汇总的计入（未被排除）的使用量。`ai_usage_entries` 上的触发器会在同一个事务中，把每次写入作为一条变更记录到第二张表 `ai_usage_daily_delta`：包括上报程序、REST API、MCP 和导入发送的使用数据，编辑、排除和重新计入，移到其他人或项目，删除，重新计算费用，以及删除项目、套餐或计费账户。写入方只往那里添加行，所以并发的数据接收与正在运行的费用重新计算永远不会互相等待。
+每小时的预算检查和 AI 支出报表不再把统计周期内的每条使用记录逐一相加。迁移 `0149` 新增 `ai_usage_daily` 表，保存计入统计（未被排除）的使用量，按天以及按用户、项目、工具、提供商、模型、成本类型、套餐、付款方、计费账户、路由、运行类型、配置档和币种汇总。`ai_usage_entries` 上的触发器会在同一个事务中，把每次写入作为一条变更记到第二张表 `ai_usage_daily_delta` 中：上报程序、REST API、MCP 和导入送来的使用数据，编辑，排除与重新计入，移到其他用户或项目，删除，成本重算，以及项目、套餐或计费账户的删除。写入方只往这张表里追加行，所以并发的数据接收和正在运行的成本重算不会互相等待。
 
-新的 Celery beat 任务 `compact-ai-usage-rollup` 每分钟把这些变更合并到 `ai_usage_daily` 中。报表和预算检查会同时读取汇总和尚未合并的变更，所以写入一提交，结果就是准确的；这个任务只负责让变更表保持精简。如果
-`celery-beat` 长时间停止，报表仍然正确，但会随着变更表变大而变慢；`make ai-usage-rollup ARGS='--compact'` 可以手动合并。按工作项、分支、发布或冲刺分组或筛选的报表、智能体时长和墙钟时间，以及只能看到部分使用数据的人的报表，仍然读取原始记录（见
-[大型实例](../projects/ai-spend-reports.md#large-instances)）。
+新增的 Celery beat 任务 `compact-ai-usage-rollup` 每分钟把这些变更合并进 `ai_usage_daily`。报表和预算检查会同时读取汇总表和尚未合并的变更，所以写入一提交，结果就是准确的；这个任务只是让变更表保持短小。如果 `celery-beat` 长时间停止，报表仍然正确，但会随着变更表的增长而变慢；可以用 `make ai-usage-rollup ARGS='--compact'` 手动合并。按工作项、分支、发布版本或冲刺分组或筛选的报表，智能体工时与实际耗时，以及只能看到部分使用数据的用户的报表，仍然读取原始记录（见[大型实例](../projects/ai-spend-reports.md#large-instances)）。
 
-迁移还会添加一项检查：每条使用记录的 `long_context` 必须是整数 token 数，这也是 Specivo 一直写入的内容。添加检查之前，迁移会查找不符合的记录；如果有（被手工修改过的记录），它会停下，列出这些记录的 id，并给出一条可以运行的
-`UPDATE ... SET long_context = NULL WHERE id IN (...)`，不做任何修改。修正或清空这些记录后，再次启动升级。
+迁移还增加了一项检查：每条使用记录的 `long_context` 中必须是整数的 token 数，Specivo 自己写入的也从来只有这种值。添加检查之前，迁移会先查找不符合条件的记录；如果有（被手动改过的记录），它会停止，输出这些记录的 ID 和一条可以直接执行的 `UPDATE ... SET long_context = NULL WHERE id IN (...)`，并且不做任何修改。修正或清空这些记录后，重新启动升级。
 
-迁移在整个运行期间锁住 AI 使用记录：**AI 使用的读取和写入**（报表、预算检查、使用列表、数据接收）都要等到升级提交。开始之前，它会等待正在使用这些记录的事务结束，所以一个长事务（对大范围重新计算费用、一次长时间的导入）会把升级推迟到它结束为止。所有待执行的迁移在同一个事务中运行，所以等待会持续到整个升级提交。每百万条记录需要几秒：在一个有 300 万条记录的测试实例上，整个迁移（检查和填充）约用了 20 秒；每一千万条记录预计约需一分钟，磁盘较慢时更久。你不需要运行任何命令：`api` 容器启动时会运行这个迁移，beat 任务随 `celery-beat` 启动。
+迁移在整个运行期间锁住 AI 使用记录：**AI 使用数据的读写**（报表、预算检查、使用记录列表、数据接收）都要等到升级提交。开始之前，它会等待正在使用这些记录的事务结束，所以一个长事务（大范围的成本重算、耗时较长的导入）会把升级推迟到它结束为止。所有待执行的迁移在同一个事务中运行，所以等待会持续到整个升级提交。每 100 万条记录需要几秒：在一个有 300 万条记录的测试实例上，整个迁移（检查和填充）约用了 20 秒；预计每 1,000 万条记录约 1 分钟，磁盘较慢时更久。无需执行任何操作：迁移在 `api` 容器启动时运行，beat 任务随 `celery-beat` 启动。
 
-管理仪表盘会显示一张 **AI 使用汇总** 卡片，列出等待合并的变更，并在最早的一条等待超过 15 分钟时发出警告（`celery-beat` 或 worker 没有运行，或者合并失败；错误信息在 worker 日志中）。每小时的预算检查在读取之前也会先合并这些变更。
+管理仪表盘上有一张 **AI 使用汇总** 卡片，显示等待合并的变更数量；当最早的一条已等待超过 15 分钟时会发出警告（说明 `celery-beat` 或 worker 没有运行，或者合并失败；错误信息在 worker 日志中）。每小时的预算检查在读取之前也会先合并这些变更。
 
-要随时核对汇总与原始记录是否一致，并在不一致时重建汇总（恢复 **仅数据** 转储后必须这样做；见
-[备份与恢复](backup-restore.md#ai-usage-summary-after-restore)）：
+你可以随时对照原始记录检查汇总，并在两者不一致时重建汇总（恢复 **仅数据**（data-only）转储之后必须这样做；见[备份与恢复](backup-restore.md#ai-usage-summary-after-restore)）：
 
 ```bash
 make ai-usage-rollup                    # check; lists a few keys that differ
@@ -392,176 +472,128 @@ make ai-usage-rollup ARGS='--compact'   # fold the pending changes now (what the
 make ai-usage-rollup ARGS='--rebuild'   # rebuild from the entries (blocks usage writes meanwhile)
 ```
 
-重建期间，使用数据的写入以及读取汇总的报表都要等待。重建最多等待 30 秒，让正在写入使用数据的事务结束；如果这些事务仍未结束，它会停下，不做任何修改，并给出说明（退出状态 2）。稍后再运行一次。
+重建运行期间，使用数据的写入和读取汇总的报表都会等待。重建最多等待 30 秒，让正在写入使用数据的事务结束；如果它们仍未结束，重建会停止并给出提示（退出状态码 2），不做任何修改。请稍后再运行一次。
 
 ### 版本的系统级共享 {#system-sharing-for-versions}
 
-只有实例管理员才能开始在 **系统** 范围内共享版本。已有版本保留其共享范围。项目的版本管理者仍可以编辑这些版本或缩小其范围。
+只有实例管理员才能把版本的共享范围设为 **系统**。现有版本的共享范围保持不变。项目的版本管理者仍然可以编辑这些版本，或缩小它们的共享范围。
 
-### 大规模工作项列表（迁移 `0151`，API 变更） {#issue-lists-at-scale-migration-0151-api-changes}
+### 大规模下的工作项列表（迁移 `0151`，API 变更） {#issue-lists-at-scale-migration-0151-api-changes}
 
-迁移 `0151` 为时间线和日历在 `issues` 上添加三个小型部分索引
-（`ix_issues_project_start_date`、`ix_issues_project_due_date`、`ix_issues_project_dated_status`）。
-它们用 `CREATE INDEX CONCURRENTLY` 建立，所以构建期间可以新建和编辑工作项；60 万个工作项时，三个索引约需一秒。如果升级在构建期间被中断，运行 `docker compose restart api`：留下的无效索引会被删除并重新建立。
+迁移 `0151` 在 `issues` 上为时间线和日历增加三个小的部分索引（`ix_issues_project_start_date`、`ix_issues_project_due_date`、`ix_issues_project_dated_status`）。它们用 `CREATE INDEX CONCURRENTLY` 构建，所以构建期间可以照常创建和编辑工作项；60 万个工作项时，三个索引总共约需 1 秒。如果升级在构建过程中被中断，执行 `docker compose restart api`：留下的无效索引会被删除并重新构建。
 
-`GET /api/v1/projects/{key}/issues/` 中的不兼容变更：
+`GET /api/v1/projects/{key}/issues/` 的不兼容变更：
 
-- 计数在超过 1,000 条匹配一个工作项时停止；如果所请求的页面末尾（`offset` + `limit`）更靠后，则在超过页面末尾一个时停止。新字段 `total_is_lower_bound` 在计数停止时为 `true`：匹配的工作项比 `total_count` 显示的更多。
-- 大于 1,000 的 `offset` 会被拒绝（`422`，字段 `offset`）。请用新的 `cursor` 参数翻页：传入上一次返回的 `next_cursor`，并保持相同的筛选条件和 `sort`。最后一页为 `"next_cursor": null`。见[通过 REST API 翻页](../issues/finding.md#paging-through-the-rest-api)。
-- 用 `offset` 翻页直到达到 `total_count` 的脚本，必须改用 `next_cursor`。
+- 计数在 1,000 条匹配之后的下一个工作项处停止；如果所请求页面的末尾（`offset` + `limit`）更靠后，则在该末尾之后的下一个工作项处停止。计数提前停止时，新字段 `total_is_lower_bound` 为 `true`：实际匹配的工作项比 `total_count` 显示的多。
+- `offset` 大于 1,000 会被拒绝（`422`，字段 `offset`）。请用新的 `cursor` 参数翻页：传入上一次返回的 `next_cursor`，并保持相同的筛选条件和 `sort`。最后一页的返回中为 `"next_cursor": null`。见[通过 REST API 翻页](../issues/finding.md#paging-through-the-rest-api)。
+- 用 `offset` 一直翻到 `total_count` 的脚本，必须改用 `next_cursor`。
 
-MCP 工具 `specivo_list_issues` 也有同样的变化：超过 1,000 时，标题中的总数显示为 `1000+`，`offset` 最大为 1,000，最后一行 `Next page: cursor=...` 给出下一次调用要用的游标。只有不超过 5,000 个工作项的列表才会汇总工时；更大的列表会注明没有汇总。
+MCP 工具 `specivo_list_issues` 有同样的变化：超过 1,000 条时，头部的总数显示为 `1000+`，`offset` 最大为 1,000，最后一行 `Next page: cursor=...` 给出下一次调用要用的游标。工时合计只在列表不超过 5,000 个工作项时计算；更大的列表会说明没有求和。
 
 元数据筛选（`key=value`）现在使用元数据索引；匹配结果不变。
 
 ### 修复子工作项树（迁移 `0152`） {#sub-task-trees-are-repaired-migration-0152}
 
-把一个子工作项移到顶层时，同一父工作项下排在它后面的子工作项可能被一起带进被移动工作项的新树中。它们的父工作项没有变，但子工作项列表和父工作项列表不再把它们显示在正确的位置。迁移 `0152` 检查每棵树，并根据父子链接重建有问题的树。子工作项的顺序在能够恢复时保持不变；原有顺序丢失时，被带走的子工作项可能出现在同级中的其他位置。修复不会改变工作项的最后更新时间。20 万个工作项的检查约需四分之一秒；你不需要运行任何命令。
+以前把一个子工作项移到顶层时，同一父工作项下排在它后面的子工作项可能被一起带进它的新树。这些子工作项的父工作项没有变，但子工作项列表和父工作项列表不再把它们显示在正确的位置。迁移 `0152` 会检查每一棵树，并根据父子关系重建有问题的树。只要顺序还能恢复，子工作项的顺序就会保持；如果原来的顺序已经丢失，被带走的子工作项可能出现在同级工作项中的其他位置。修复不会改变工作项的最后更新时间。检查 20 万个工作项大约需要四分之一秒；无需执行任何操作。
 
-以后要检查这些树（例如恢复备份后），运行 `make issue-trees`；加上
-`ARGS='--fix'` 可以修复它报告的问题。修复运行期间，工作项的编辑会等待。父子链接形成循环的工作项会被列出，但不做处理：为其中一个指定另一个父工作项，然后再运行一次。
+如果以后要检查这些树（例如恢复备份之后），运行 `make issue-trees`；加上 `ARGS='--fix'` 可以修复它报告的问题。修复期间，对工作项的编辑会等待。父子关系形成环的工作项会被列出来，但不做处理：给其中一个换个父工作项，然后再运行一次。
 
-添加或移动子工作项时，也不再把同一棵树中的其他工作项标记为已更新：在它周围被重新编号的工作项（包括父工作项）保留原来的 `updated_at`（当父工作项的日期或进度随子工作项变化时，它的更新时间仍会改变）。按 `updated_after` 同步 `lft`、`rgt` 或
-`root_id` 的客户端今后会漏掉这些变化；请对这些字段做一次完整的重新同步。在同一棵树中同时创建的两个子工作项，不会再占据彼此的位置。
+另外，添加或移动子工作项时，不再把同一棵树中的其他工作项标记为已更新：周围被重新编号的工作项（包括父工作项）保留原来的 `updated_at`（如果父工作项的日期或进度随子工作项变化，它仍然会获得新的 `updated_at`）。按 `updated_after` 同步 `lft`、`rgt` 或 `root_id` 的客户端今后会漏掉这些变化；请把这些字段完整地重新同步一次。在同一棵树中同时创建的两个子工作项，也不会再互相占错位置。
 
-### 编辑后只重新嵌入改变的分块（迁移 `0153`，API 变更） {#edits-re-embed-only-changed-chunks-migration-0153-api-change}
+### 编辑后只为变化的分块重新生成向量（迁移 `0153`，API 变更） {#edits-re-embed-only-changed-chunks-migration-0153-api-change}
 
-编辑工作项、评论、维基页面或附件时，现在只重写文本有变化的搜索分块，而不是全部分块。未改变的分块保留原来的向量嵌入，所以编辑维基页面不会再重新嵌入整个页面，也不会在向量索引中留下死行。
+编辑工作项、评论、维基页面或附件时，现在只重写文本有变化的搜索分块，而不是全部分块。没有变化的分块保留原有的向量嵌入，所以编辑维基页面不会再为整个页面重新生成向量，也不会在向量索引中留下死行。
 
-迁移 `0153` 为 `search_chunks` 添加 `content_hash` 列（不重写表，也不回填：现有分块在其来源下次被编辑时得到哈希值），并把 `(source_id, chunk_index)` 上的唯一索引改为可延迟。新索引用 `CREATE INDEX CONCURRENTLY` 建立（每百万个分块需要几秒），所以构建期间搜索和保存都能照常进行；只有最后短暂的切换会等待正在运行的搜索。如果升级在构建期间被中断，运行
-`docker compose restart api`：留下的无效索引会被删除并重新建立。你不需要运行任何命令。
+迁移 `0153` 给 `search_chunks` 增加 `content_hash` 列（不重写表，不回填：现有分块在其来源下次被编辑时获得哈希值），并把 `(source_id, chunk_index)` 上的唯一索引改为可延迟（deferrable）。新索引用 `CREATE INDEX CONCURRENTLY` 构建（每 100 万个分块需要几秒），所以构建期间搜索和保存都照常进行；只有最后短暂的切换需要等待正在运行的搜索。如果升级在构建过程中被中断，执行 `docker compose restart api`：留下的无效索引会被删除并重新构建。无需执行任何操作。
 
-以前的维基编辑在向量索引中留下了死行。[第 4 步](#upgrade-steps-0190)的 VACUUM 会把它们占用的空间标记为可供新行复用（不会缩小文件）。
+以前编辑维基时在向量索引中留下了死行。[第 4 步](#upgrade-steps-0190)的 VACUUM 会把它们占用的空间标记为可供新行重用（不会缩小文件）。
 
-`GET /api/v1/projects/{key}/wiki/{slug}/versions/` 中的不兼容变更：历史列表不再包含每个版本的 `text`（值为 `null`）。传入 `include_text=true` 可以获取它，或者从 `.../versions/{version}/` 读取单个版本，那里仍然返回文本。
+`GET /api/v1/projects/{key}/wiki/{slug}/versions/` 的不兼容变更：历史列表不再包含每个版本的 `text`（值为 `null`）。传入 `include_text=true` 可以取回，或者从 `.../versions/{version}/` 读取单个版本，那里仍然返回文本。
 
-### 最繁忙的表上减少索引（迁移 `0154`） {#fewer-indexes-on-the-busiest-tables-migration-0154}
+### 最繁忙的表上索引更少（迁移 `0154`） {#fewer-indexes-on-the-busiest-tables-migration-0154}
 
-迁移 `0154` 在写入最多的表上删除了写入要付出代价、却没有任何读取需要的索引，这些表包括：AI 使用记录、链接、智能体工作活动、评论和历史（`journals`）以及工作项。每个被删除的索引所在的列，其父行从不会被删除（用户、货币、AI 工具、计费账户），也没有任何页面或报表需要为它建立索引。用户只会被停用，从不会被删除，所以其所在的列不需要为此建立索引。删除 API 密钥、订阅、价格、附件、版本或项目时需要的索引会保留，列表读取所用的工作项索引（追踪器、优先级、作者，以及智能体代为创建工作项的那个人）也会保留。有四个索引改为部分索引（只包含有值的行），并新增五个索引：按订阅和日期的 AI 使用记录索引（取代原来的订阅索引），`recurring_patterns` 上用于已删除的版本、冲刺和类别的三个索引，以及供下文清理使用的工作活动日期索引。`ix_tags_project_id` 被删除（唯一的标签名索引已经覆盖它）。迁移的文档字符串列出了每个索引及其原因。
+迁移 `0154` 删除了一批写入时要付出代价、读取时却用不到的索引，涉及写入最频繁的几张表：AI 使用记录、链接、智能体工作动态、评论与历史（`journals`）以及工作项。这些索引所在的列，其父行从不会被删除（用户、币种、AI 工具、计费账户），也没有任何页面或报表需要在这些列上使用索引。用户只会被停用，不会被删除，所以相关的列不需要为删除操作保留索引。删除 API 密钥、订阅、价格、附件、版本或项目时要用到的索引都保留了，列表读取所依赖的工作项索引（追踪器、优先级、作者，以及智能体是为谁创建工作项的）也保留了。有 4 个索引改为部分索引（只包含有值的行），另外新增 5 个：按订阅和日期的 AI 使用记录索引（取代原来的订阅索引），`recurring_patterns` 上针对已删除版本、冲刺和类别的 3 个索引，以及供下文清理任务使用的工作动态日期索引。`ix_tags_project_id` 被删除（标签名的唯一索引已经覆盖了它）。迁移的文档字符串列出了每个索引及其理由。
 
-所有索引都用 `CONCURRENTLY` 建立和删除，所以升级期间 Specivo 可以继续工作。每次删除都会等待所在表上正在运行的事务；每次建立都会读取所在表两次。如果升级被中断，运行 `docker compose restart api`。它的降级操作会重新建立被删除的索引。新旧版本对评论和智能体会话加锁时使用不同的键，这就是[第 1 步](#upgrade-steps-0190)要先停止整个栈的原因。
+所有索引的构建和删除都使用 `CONCURRENTLY`，所以升级期间 Specivo 可以继续工作。每次删除都要等待相应表上正在运行的事务；每次构建会把表读两遍。如果升级被中断，执行 `docker compose restart api`。降级时会重新构建被删除的索引。新旧版本给评论和智能体会话加锁时使用不同的键，这就是[第 1 步](#upgrade-steps-0190)要先停止整个服务栈的原因。
 
-### 工作活动保留 400 天 {#work-activity-is-kept-for-400-days}
+### 工作动态保留 400 天 {#work-activity-is-kept-for-400-days}
 
-ai-usage 上报程序发送的[工作活动](../ai-agents/reporting-ai-usage.md#work-activity)（每个智能体线程的文件、行数、测试和时间线），现在按 UTC 日期计算，满 400 天后删除，每天执行一次。升级后的第一次运行会分批删除所有更早的数据，需要几个晚上就用几个晚上。使用记录、费用和实测时间都会保留，智能体会话也会保留。较早的会话下次重建时（例如因为它的某条使用记录被移动），只根据其使用记录重建：它的子智能体行会被删除，会话页面不再显示那部分工作。每次删除了数据行的清理都会向
-[安全审计日志](audit-log.md#ai-usage)写入一行 `agent_activity_purged`。
-数据接收本来就拒绝超过 400 天的活动，所以上报程序再次发送旧记录也无法让它们恢复。
+ai-usage 上报程序发送的[工作动态](../ai-agents/reporting-ai-usage.md#work-activity)（文件、行数、测试以及每个智能体线程的时间线），现在满 400 天后就会被删除，按 UTC 日期计算，每天清理一次。升级后的首次运行会分批删除所有更早的数据，需要几个夜晚就用几个夜晚。使用记录、成本和实测时间都会保留，智能体会话也会保留。较早的会话下次被重建时（例如它的某条使用记录被移动了），只会根据使用记录来构建：其中的子智能体行会消失，会话页面也不再显示那部分工作。每次清理只要删除了行，就会在[安全审计日志](audit-log.md#ai-usage)中写入一条 `agent_activity_purged` 记录。数据接收端本来就拒绝超过 400 天的动态，所以上报程序即使重新发送旧记录，也无法把它们带回来。
 
-要全部保留，请在升级后的第一个晚上之前设置 `AGENT_ACTIVITY_RETENTION_DAYS=0`
-（[第 5 步](#upgrade-steps-0190)）。也可以设置更短的期限（至少 30 天；设为 1 到 29 时 Specivo 拒绝启动）；此后，数据接收会对早于这个期限的记录返回 `expired`。见[配置](configuration.md)。
+要全部保留，请在升级后的第一个夜晚之前设置 `AGENT_ACTIVITY_RETENTION_DAYS=0`（[第 5 步](#upgrade-steps-0190)）。也可以设置更短的期限（至少 30 天；设为 1 到 29 时 Specivo 会拒绝启动）；这时数据接收端会对早于该期限的记录返回 `expired`。见[配置](configuration.md)。
 
-现在，无论数据量多大，外发 webhook 的投递日志也能及时清理：每小时的清理任务会一直删除旧的投递记录，直到删完或者过了一分钟，而不是每次最多删除 50,000 条。
+出站 webhook 的投递日志现在在任何数据量下都能及时清理：每小时的清理任务会一直删除旧的投递记录，直到删完或者用满 1 分钟为止，而不再是每次最多删除 50,000 条。
 
-### 请求和后台任务有时间限制；内置 PostgreSQL 使用设置档位 {#requests-and-background-tasks-have-time-limits-the-bundled-postgresql-gets-a-settings-profile}
+### 请求和后台任务有了时间限制，内置 PostgreSQL 使用配置档 {#requests-and-background-tasks-have-time-limits-the-bundled-postgresql-gets-a-settings-profile}
 
-三个新的默认值可能改变安装实例的行为：
+有三项新的默认行为可能改变实例的表现：
 
-- **请求的每条数据库语句都有时间限制。** 读取（页面、`GET` API 调用、只读 MCP 工具、实时更新）在 **10 秒** 后停止，写入在 **30 秒** 后停止，报表、管理导出、删除项目和批量删除工作项在 **120 秒** 后停止，健康检查在 3 秒后停止。以前只有没有账户的访客有时间限制（2 秒，保持不变）。超过限制的请求返回 `503`，错误码为
-  `statement_timeout`（浏览器中显示为一个页面，MCP 中为工具错误），并作为警告连同其路由记入日志；被中断的写入会整体回滚。如果某个以前加载较慢的页面现在因这个错误而停止，请在 `.env` 中调高限制（例如
-  `DB_STATEMENT_TIMEOUT_READ_SECONDS=30`，或设为 `0` 交给数据库自身的设置），然后运行 `docker compose up -d`，并查看下面的数据库内存设置。见
-  [请求时间限制](configuration.md#statement-timeouts)。
-- **每个后台任务都有时间限制**：建立索引 30 分钟，回填和重建 6 小时，邮件、报表和清理任务更短。达到限制的维护任务会在当前批次完成后停止，在停下的位置被记录为失败，并在重试或下一次运行时继续。见
-  [后台任务时间限制](configuration.md#task-time-limits)。
-- **内置的 PostgreSQL 以 `small` 设置档位启动**，而不是镜像的默认设置：`shared_buffers` 256MB（原为 128MB），`work_mem` 8MB（原为 4MB），
-  `maintenance_work_mem` 128MB（原为 64MB），`max_connections` 100（不变），以及面向 SSD 的代价设置和更早触发的 autovacuum。它在 2 GB 内存的主机上是安全的。主机更大时，在 `.env` 中选择 `DB_PROFILE=medium`
-  或 `large`；`DB_PROFILE=none` 像以前一样保留镜像自己的设置。见
-  [PostgreSQL 设置档位](configuration.md#postgresql-profiles)。
+- **请求中的每条数据库语句都有时间限制**。读取（页面、`GET` API 调用、只读的 MCP 工具、实时更新）超过 **10 秒** 即停止，写入为 **30 秒**，报表、管理导出、项目删除和工作项批量删除为 **120 秒**，健康检查为 3 秒。在此之前只有未登录的访客有时间限制（2 秒，保持不变）。超过限制的请求返回 `503`，错误码为 `statement_timeout`（浏览器中显示为一个页面，MCP 中表现为工具错误），并连同路由记为一条警告日志；被中断的写入会整体回滚。如果某个以前只是加载较慢的页面现在因为这个错误而中止，请在 `.env` 中调高限制（例如 `DB_STATEMENT_TIMEOUT_READ_SECONDS=30`，或设为 `0` 以交由数据库自身的设置决定），然后执行 `docker compose up -d`，并检查下文所述的数据库内存设置。见[请求时间限制](configuration.md#statement-timeouts)。
+- **每个后台任务都有时间限制**：索引为 30 分钟，回填和重建为 6 小时，邮件、报表和清理任务更短。维护任务达到限制时，会在完成当前批次后停止，在停下的位置记为失败，并在重试或下次运行时继续。见[后台任务时间限制](configuration.md#task-time-limits)。
+- **内置 PostgreSQL 以 `small` 配置档启动**，不再使用镜像的默认值：`shared_buffers` 256MB（原为 128MB），`work_mem` 8MB（原为 4MB），`maintenance_work_mem` 128MB（原为 64MB），`max_connections` 100（不变），并采用面向 SSD 的成本参数和更早触发的 autovacuum。它在 2 GB 内存的主机上是安全的。主机更大时，在 `.env` 中选择 `DB_PROFILE=medium` 或 `large`；`DB_PROFILE=none` 则像以前一样保留镜像自身的设置。见 [PostgreSQL 配置档](configuration.md#postgresql-profiles)。
 
-  **如果你曾用 `ALTER SYSTEM` 或挂载的 `postgresql.conf` 调整过内置数据库，** 档位现在会覆盖它所列出的每一项设置，因为它通过命令行传递这些设置。在 `.env` 中设置
-  `DB_PROFILE=none` 以保留你自己的设置，或者把它们移到
-  `docker-compose.override.yml` 的 `command:` 中。当 `postgresql.auto.conf` 中有设置且启用了档位时，数据库会在启动时记录一条警告：`docker compose logs db | grep auto.conf`。
+  **如果你用 `ALTER SYSTEM` 或挂载的 `postgresql.conf` 调优过内置数据库**，配置档现在会覆盖它所包含的每一项设置，因为这些设置是通过命令行传入的。在 `.env` 中设置 `DB_PROFILE=none` 可以保留你自己的设置，也可以把它们移到 `docker-compose.override.yml` 的 `command:` 中。如果 `postgresql.auto.conf` 中有设置，同时又启用了配置档，数据库会在启动时记录一条警告：`docker compose logs db | grep auto.conf`。
 
-使用自己的数据库时，服务器上不会有任何变化：如果合适，请自己应用档位中的 `postgresql.conf` 配置行（[使用自己的数据库](configuration.md#postgresql-profiles-external)）。
-`api` 的连接池现在通过 `DB_POOL_SIZE` 和 `DB_MAX_OVERFLOW` 设置（默认值 10 和
-20 就是以前的固定值）；见[连接池](configuration.md#connection-pool)。
+如果使用自己的数据库，服务器上不会有任何变化：配置档中的 `postgresql.conf` 配置行如果适合你的服务器，请自行应用（[使用自己的数据库](configuration.md#postgresql-profiles-external)）。`api` 的连接池现在通过 `DB_POOL_SIZE` 和 `DB_MAX_OVERFLOW` 设置（默认值 10 和 20 就是以前的固定值）；见[连接池](configuration.md#connection-pool)。
 
-### 智能体会话页面从一列中读取每一步涉及的工作项（迁移 `0155`） {#agent-session-pages-read-the-issues-of-each-step-from-a-column-migration-0155}
+### 智能体会话页面从一个列中读取每一步涉及的工作项（迁移 `0155`） {#agent-session-pages-read-the-issues-of-each-step-from-a-column-migration-0155}
 
-迁移 `0155` 为安全审计日志添加 `issue_ids`：每一行提到的工作项（详情中的工作项编号、被移动工作项的旧编号、工作项 id，以及该行所涉及的工作项）。触发器会在每个新行上填入这一列。在每个月度分区上，用 `CONCURRENTLY` 为尚未填入该列的行建立一个小索引，所以升级期间 Specivo 可以继续工作。添加这一列时等待审计表的锁最多
-10 秒；如果有长事务持有这把锁，迁移会停下并给出说明：事务结束后运行 `docker compose restart api`。智能体会话页面、它们的 REST 事件以及工作项的 **智能体** 标签页现在都读取这一列，而不是在每次请求时搜索每一行的详情。
+迁移 `0155` 给安全审计日志增加 `issue_ids` 列：每一行提到的工作项（详情中的工作项编号、被移动工作项的旧编号、工作项 ID，以及该行所针对的工作项）。触发器会为每个新行填入这一列。迁移还会在每个按月分区上用 `CONCURRENTLY` 为尚未填入该列的行构建一个小索引，所以升级期间 Specivo 可以继续工作。添加这一列时，最多等待 10 秒来获取审计表的锁；如果有长事务占着这个锁，迁移会停止并给出相应提示：等那个事务结束后，执行 `docker compose restart api`。智能体会话页面、它们的 REST 事件以及工作项的 **智能体** 标签页现在都读取这一列，而不是在每次请求时搜索每一行的详情。
 
-升级之前写入的行由后台任务 `audit_issue_ids` 填充。它不需要任何人启动：worker 会自行启动它，从最新的月份开始，分成小段执行，重启后从停下的位置继续。只有在完整扫描一遍日志、没有找到需要填充的行之后，它才算完成。任何还没有这一列的行，无论任务完成前后，都按旧方式读取，所以任务运行期间页面不会有变化。可以在 `GET /api/v1/admin/maintenance-jobs/?job=audit_issue_ids` 查看进度。
-在新安装的实例上没有需要填充的内容，迁移会把这个任务标记为已完成。
+升级前写入的行由后台任务 `audit_issue_ids` 补填。不需要任何人启动它：worker 会自行启动，从最新的月份开始，分小段进行，重启后从停下的地方继续。只有完整扫过一遍日志、再也找不到需要补填的行时，它才算完成。无论任务完成之前还是之后，凡是没有这一列的行都按旧方式读取，所以任务运行期间页面内容不会有变化。可以通过 `GET /api/v1/admin/maintenance-jobs/?job=audit_issue_ids` 查看进度。全新安装时没有需要补填的内容，迁移会直接把任务标记为已完成。
 
-与旧方式有一处不同：匹配一行时，使用的是该行写入时已存在的工作项编号。写入时不对应任何工作项的编号（拼写错误，或者之后才用这个编号创建的工作项），之后不会被匹配。
+与旧方式有一点不同：一行记录是按它写入时已存在的工作项编号来匹配的。当时不对应任何工作项的编号（拼写错误，或者后来才用这个编号创建的工作项），之后也不会被匹配上。
 
 ### 凭据审计记录保留 24 个月（迁移 `0155`） {#the-credential-audit-trail-is-kept-for-24-months-migration-0155}
 
-凭据代理的审计记录（`credential_audit_logs`：为智能体访问外部系统签发的每个短期凭据，以及每次吊销）以前会无限增长。迁移 `0155` 按时间为它建立索引（用 `CONCURRENTLY` 建立），现在有一个每日任务删除早于
-`CREDENTIAL_AUDIT_RETENTION_MONTHS` 的行，默认 **24 个月**，与审计日志一样按 UTC 整月计算。升级后的第一次运行会分批删除所有更早的数据。每次删除了数据行的运行都会向[安全审计日志](audit-log.md#credential-audit-trail)写入一行 `credential_audit_purged`。
+凭据中介的审计记录（`credential_audit_logs`：为智能体签发的每一个用于外部系统的短期凭据，以及每一次吊销）以前会无限增长。迁移 `0155` 按时间为它建立索引（用 `CONCURRENTLY` 构建），并且现在有一个每日任务会删除早于 `CREDENTIAL_AUDIT_RETENTION_MONTHS` 的行，默认为 **24 个月**，与审计日志一样按完整的 UTC 月份计算。升级后的首次运行会分批删除所有更早的数据。每次运行只要删除了行，就会在[安全审计日志](audit-log.md#credential-audit-trail)中写入一条 `credential_audit_purged` 记录。
 
-要全部保留，请在升级后的第一个晚上之前设置 `CREDENTIAL_AUDIT_RETENTION_MONTHS=0`
-（[第 5 步](#upgrade-steps-0190)）。见[配置](configuration.md)。
+要全部保留，请在升级后的第一个夜晚之前设置 `CREDENTIAL_AUDIT_RETENTION_MONTHS=0`（[第 5 步](#upgrade-steps-0190)）。见[配置](configuration.md)。
 
-### 大型项目中的建议链接保持快速 {#suggested-links-stay-fast-in-large-projects}
+### 大型项目中的建议链接依然快速 {#suggested-links-stay-fast-in-large-projects}
 
-建议链接会把每个条目与所在项目中同类的其他条目进行比较。当一个项目中的工作项（或维基页面）超过 20,000 个时，现在会搜索语义索引（HNSW），而不是逐对比较，所以大型项目的完整重建只需原来的一小部分时间。这样的项目每次对 2,000 个条目排序，每批单独提交，且限时 10 分钟；达到后台任务时间限制的重建会在一个新任务中从停下的位置继续。除了并列的情况，结果与之前相同。较小的项目仍使用精确比较。无需任何操作。
+建议链接会把每个对象与同一项目中的其他同类对象做比较。项目中的工作项（或维基页面）超过 20,000 个时，现在改为搜索语义索引（HNSW），而不是两两比较，所以大型项目的完整重建只需要原来的一小部分时间。这样的项目每次排序 2,000 个对象，每批单独提交并限时 10 分钟；重建达到后台任务的时间限制时，会在新任务中从停下的地方继续。除了分数相同时的先后顺序，结果与之前相同。较小的项目仍然使用精确比较。无需操作。
 
-### PostgreSQL 18 是最低版本（迁移 `0156`） {#postgresql-18-is-the-minimum-migration-0156}
+### 最低要求 PostgreSQL 18（迁移 `0156`） {#postgresql-18-is-the-minimum-migration-0156}
 
-Specivo 0.19.0 需要 PostgreSQL 18 或更高版本，在更旧的服务器上拒绝启动。读取一段审计日志时会使用
-PostgreSQL 18 新增的 B-tree 索引跳跃扫描，因此迁移 `0156` 删除了审计日志 `created_at` 上的 BRIN
-索引。删除时会在审计日志上短暂持有排他锁，最多等待 10 秒；如果放弃了，请重新执行升级。内置的 `db`
-服务已经运行 PostgreSQL 19。如果外部数据库低于 18，请先
-[升级数据库服务器](configuration.md#upgrading-an-external-database)，再升级 Specivo。
+Specivo 0.19.0 需要 PostgreSQL 18 或更高版本，在更旧的服务器上会拒绝启动。读取审计日志中的一段时间范围时，会用到 B-tree 索引的跳跃扫描（skip scan），这是 PostgreSQL 18 新增的功能，因此迁移 `0156` 删除了审计日志在 `created_at` 上的 BRIN 索引。删除操作会对审计日志加一个短暂的排他锁，最多等待 10 秒；如果超时放弃，请重新运行升级。内置的 `db` 服务已经是 PostgreSQL 19。如果外部数据库低于 18，请先[升级数据库服务器](configuration.md#upgrading-an-external-database)，再升级 Specivo。
 
-### 转写历史保留在同一个月份中（迁移 `0157` 到 `0159`） {#transcript-history-stays-in-one-month-migrations-0157-to-0159}
+### 转录稿历史记录保持在同一个月份内（迁移 `0157` 至 `0159`） {#transcript-history-stays-in-one-month-migrations-0157-to-0159}
 
-转写内容按月份分区存储。现在，一次脱敏的记录以及它隐藏的历史记录都保存在其段落所在的月份（段落已不存在时，
-取被隐藏记录中最新的月份），因此每个月份都可以完整地从默认分区中拆出并删除，删除较早的月份也不会带走仍然
-保留的段落的脱敏记录。迁移 `0157` 会移动旧版本存放在其他月份中的记录（会议跨越月末，被拆分后又被脱敏）。
-被移动的历史记录会获得新的 id：API 中某条修订的 `id` 可能在脱敏隐藏它时改变。之前写入的审计事件保留旧 id。
-如果某个月份仍被其他月份指向，`/health/` 会报告 `"partitions": "blocked"`，仪表盘的“会话存储”部分会列出
-该月份。这样的月份留在默认分区中，永远不会被删除。健康状态读取的是每日分区任务的结果（升级后 worker
-运行一次之前显示 `unknown`）。
+转录稿按月分区存储。现在，一次遮蔽操作会把它自己的行以及它所隐藏的历史行都放在其段落所在的月份（如果段落已不存在，则放在被隐藏的行中最新的那个月份），这样任何一个月份都可以从默认分区中拆分出来并整体删除，而且删除较早的月份时，绝不会连带删掉仍然保留的段落的遮蔽记录。迁移 `0157` 会移动旧版本存到其他月份的行（会议跨过月底，被拆分，之后又被遮蔽的情况）。被移动的历史行会获得新的 ID：当遮蔽操作隐藏了某个修订版本时，它在 API 中的 `id` 可能发生变化。之前写入的审计事件保留旧 ID。如果某个月份仍然指向另一个月份，`/health/` 会报告 `"partitions": "blocked"`，仪表盘的对话存储部分会指出是哪个月份。这样的月份会留在默认分区中，永远不会被删除。健康状态读取的是每日分区任务的检查结果（升级后，在 worker 运行过一次之前显示 `unknown`）。
 
-现在改期会议时，其转写段落的时间也会随之移动。迁移 `0159` 会修正升级前已改期会议中带时间偏移的段落时间（其他段落保持不变）。每个段落仍留在
-存储时所在月份的分区中：删除某个月份时，改期会议的记录随其存储时的月份一起删除，而不是按会议的新日期。
+重新安排会议时间时，现在也会同步调整其转录稿各段落的时间。迁移 `0159` 会为升级前改过时间的会议设置这些时间（针对带时间偏移的段落；其他段落保持不变）。每个段落仍然留在它存储时所在月份的分区中：删除某个月份时，改过时间的会议的行会随它们存储时所在的月份一起删除，而不是随会议的新日期。
 
-迁移 `0158` 为转写中指向用户、API 密钥、智能体会话和外部参与者的列添加索引，删除其中之一时不再扫描整个转写
-历史。索引在 Specivo 继续写入时创建（`CREATE INDEX CONCURRENTLY`，逐个分区）；在大型实例上需要几分钟。
-升级无需你做任何操作。
+迁移 `0158` 在转录稿中指向用户、API 密钥、智能体会话和外部参会者的列上增加索引，这样删除其中任何一个时，不再需要扫描整个转录稿历史。索引在 Specivo 持续写入的同时构建（`CREATE INDEX CONCURRENTLY`，每次一个分区）；在大型实例上需要几分钟。升级不需要你做任何事。
 
-### 搜索查询由 `celery-embeddings` 嵌入，`api` 保持精简 {#search-queries-are-embedded-by-celery-embeddings-the-api-stays-small}
+### 搜索查询由 `celery-embeddings` 生成向量，`api` 保持轻量 {#search-queries-are-embedded-by-celery-embeddings-the-api-stays-small}
 
-`api` 不再加载嵌入模型。此前，每个 `api` 进程在启动后的第一次混合搜索或语义搜索时加载模型，容器内存从约 300 MB 涨到约 1 GB；内存上限为 1 GB 的容器会在这次搜索时被内核终止。现在，本来就为建立索引持有模型的 `celery-embeddings` worker 同时嵌入搜索查询，并通过 Valkey 返回向量。结果不变：模型和 `query: ` 前缀与之前相同，查询缓存仍然回答重复的查询。
+`api` 不再加载嵌入模型。在此之前，每个 `api` 进程会在启动后第一次执行混合搜索或语义搜索时加载模型，容器内存因此从约 300 MB 涨到约 1 GB；如果容器的内存限制为 1 GB，就会在这次搜索时被内核终止。现在，本来就为索引而持有模型的 `celery-embeddings` worker 也负责为搜索查询生成向量，并通过 Valkey 把向量传回。搜索结果不变：使用同一个模型和同样的 `query: ` 前缀，重复的查询仍然由查询缓存直接返回。
 
-**内置的 Compose 文件无需修改**，`.env` 也无需修改：`celery-embeddings` 本来就在运行，`SEARCH_QUERY_EMBEDDER=worker` 是默认值。升级之后：
+**内置的 compose 文件无需修改**，`.env` 也无需修改：`celery-embeddings` 已经在运行，`SEARCH_QUERY_EMBEDDER=worker` 是默认值。升级之后：
 
-- `api` 容器约需 300 MB。如果你曾为模型调高它的内存上限，可以调回去（1 GB 绰绰有余）。`celery-embeddings` 仍需约 1 GB。
-- `celery-embeddings` 停止期间，或启动后加载模型的几秒内，混合搜索返回关键词匹配，`api` 日志会说明嵌入 worker 没有回答。搜索最多等待 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` 秒（默认 3）。
-- **自己的 Compose 文件中没有 `celery-embeddings`：** 设置了 `EMBEDDING_QUEUE=celery` 时，由通用的 `celery-worker` 回答查询，它的每个进程在第一次查询时加载模型（每个进程要预留一份模型内存）。完全没有 Celery worker 时，在 `.env` 中设置 `SEARCH_QUERY_EMBEDDER=local`，像以前一样在 `api` 中嵌入。
-- 请求和回复使用由 `SECRET_KEY` 派生的密钥加密，所以 `api` 和 `celery-embeddings` 需要相同的 `SECRET_KEY`；内置的 Compose 文件已经把 `.env` 中的值提供给两者。使用自己的 Valkey 时，见[搜索查询在哪里嵌入](configuration.md#query-embedding)。
+- `api` 容器大约需要 300 MB。如果你曾为了模型调高它的内存限制，现在可以调回来（1 GB 绰绰有余）。`celery-embeddings` 仍然需要约 1 GB。
+- `celery-embeddings` 停止期间，或者它启动后加载模型的那几秒内，混合搜索只返回关键词匹配结果，`api` 日志中会提示向量嵌入 worker 没有响应。搜索最多等待它 `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` 秒（默认 3）。
+- **使用自己的 compose 文件且没有 `celery-embeddings`**：设置了 `EMBEDDING_QUEUE=celery` 时，由通用的 `celery-worker` 处理查询，它的每个进程会在第一次查询时加载模型（请按每个进程一份模型来预留内存）。如果完全没有 Celery worker，请在 `.env` 中设置 `SEARCH_QUERY_EMBEDDER=local`，像以前一样在 `api` 中生成向量。
+- 请求和响应使用由 `SECRET_KEY` 派生的密钥加密，所以 `api` 和 `celery-embeddings` 需要相同的 `SECRET_KEY`；内置的 compose 文件已经把 `.env` 中的那个值同时传给两者。如果使用自己的 Valkey，见[搜索查询在哪里生成向量](configuration.md#query-embedding)。
 - `make backfill-embeddings` 现在在模型所在的 `celery-embeddings` 中运行，而不是在 `api` 中（设置了 `EMBEDDING_QUEUE=celery` 时：`make backfill-embeddings EMBED_SERVICE=celery-worker`）。对应的命令是 `docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings`。
-- MCP 搜索工具现在按用户限速：每分钟 `SEARCH_RATE_LIMIT_PER_MINUTE` 次（默认 60），与页面和 REST API 上登录用户的搜索相同。`specivo_search` 和带 `query` 的 `specivo_who_knows` 共用这一额度。超过后，工具返回 `rate_limit_exceeded` 以及需要等待的秒数。
+- MCP 搜索工具现在按用户设有配额：每分钟 `SEARCH_RATE_LIMIT_PER_MINUTE` 次搜索（默认 60），与登录用户在页面和 REST API 上的搜索相同。`specivo_search` 和带 `query` 的 `specivo_who_knows` 共用这个配额。超出后，工具返回 `rate_limit_exceeded` 以及需要等待的秒数。
 
-见[搜索查询在哪里嵌入](configuration.md#query-embedding)。
+见[搜索查询在哪里生成向量](configuration.md#query-embedding)。
 
 ### 附件清理 {#attachment-clean-up}
 
-新增的每晚任务（UTC 02:40）会删除所属问题、页面、评论或会议已不存在的附件记录，然后清理附件目录中超过一天、
-没有任何记录指向的文件。升级后的第一次运行还会带走旧版本遗留的内容，例如已删除项目的文件。请在此之前备份
-附件目录。
+一个新的夜间任务（UTC 02:40）会删除所属工作项、页面、评论或会议已不存在的附件记录，然后清扫附件目录中存在超过一天、且没有任何记录指向的文件。升级后的首次运行还会清掉早期版本遗留的内容，例如已删除项目的文件。请在此之前备份附件目录。
 
-清理不会立即删除文件：它把文件移到附件目录内的 `.sweep-trash/<YYYY-MM-DD>/`，并在 14 天后删除这个日期文件夹
-（`ATTACHMENT_SWEEP_TRASH_DAYS`）；在 `dry_run` 或 `off` 模式下，回收站永远不会被清除。要撤销某一晚的清理，
-先修好数据库（或设置 `ATTACHMENT_FILE_SWEEP=off`），再把文件以硬链接的方式放回去，例如
-`docker compose exec celery-worker sh -c 'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'`
-（如果你修改过 `ATTACHMENT_UPLOAD_DIR`，请 `cd` 到该目录）。见[附件清理回收站](configuration.md#attachment-sweep-trash)。
+清扫不会立即删除文件：它把文件移到附件目录内的 `.sweep-trash/<YYYY-MM-DD>/`，并在 14 天后删除对应日期的文件夹（`ATTACHMENT_SWEEP_TRASH_DAYS`）；在 `dry_run` 或 `off` 模式下，这个回收目录永远不会被清空。要撤销某一晚的清扫，先修复数据库（或设置 `ATTACHMENT_FILE_SWEEP=off`），再把文件链接回去，例如 `docker compose exec celery-worker sh -c 'cd data/attachments && cp -al -n .sweep-trash/2026-12-20/. . && rm -r .sweep-trash/2026-12-20'`（如果你改过 `ATTACHMENT_UPLOAD_DIR`，请 `cd` 到那个目录）。见[附件清扫回收目录](configuration.md#attachment-sweep-trash)。
 
-如果想先看看它会带走什么，在 `.env` 中设置 `ATTACHMENT_FILE_SWEEP=dry_run` 并重启 `celery-worker`。worker 日志会
-逐个列出文件及其大小和修改时间，不会移动任何文件；孤立的附件记录仍会被删除，但它们的文件会保留。确认列表无误
-后改回 `delete`（默认值），或设为 `off` 保留所有文件。
+想先看看它会清掉哪些文件，可以在 `.env` 中设置 `ATTACHMENT_FILE_SWEEP=dry_run` 并重启 `celery-worker`。这时 worker 日志会列出每个文件及其大小和修改时间，不会移动任何文件；孤立的记录仍然会被删除，但它们的文件会留下。确认列表无误后，把它改回 `delete`（默认值）；如果要保留所有文件，则设为 `off`。
 
-当将要移走的文件超过 1000 个，或超过 25 个且超过文件总数的 10% 时，清理会自行停止，不移动任何文件，并记录一条
-`ERROR` 日志。如果升级后的第一次清理就这么大，而列表确实无误，请在 `.env` 中把
-`ATTACHMENT_FILE_SWEEP_MAX_FILES`（必要时还有 `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT`）临时调高一晚，重启
-`celery-worker`，第二天再删掉这一行。附件目录只能属于一个实例。这些设置见[配置](configuration.md#key-variables)。
+当待清扫的文件超过 1000 个，或者超过 25 个且占全部文件的 10% 以上时，清扫会自行停止，不移动任何文件，并记录一条 `ERROR` 日志。如果升级后的首次清理确实有这么大，而且列表无误，请在 `.env` 中把 `ATTACHMENT_FILE_SWEEP_MAX_FILES`（必要时还有 `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT`）设得足够高，只用一个晚上，重启 `celery-worker`，第二天再把这一行删掉。附件目录只能属于一个实例。这些设置见[配置](configuration.md#key-variables)。
 
-### 凭据代理的历史记录（迁移 `0160`） {#credential-broker-history-migration-0160}
+### 凭据中介的历史记录（迁移 `0160`） {#credential-broker-history-migration-0160}
 
-迁移 `0160` 会把凭据审计日志（`credential_audit_logs`）的每一行重写一次，以保留每行的外部系统名称和智能体登录名，
-因此耗时随该表的大小增长。降级时会删除升级后被删除的外部系统和智能体的审计行。
+迁移 `0160` 会把凭据审计日志（`credential_audit_logs`）的每一行重写一次，用来保留每行的系统名称和智能体登录名，所以耗时随这张表的大小增长。降级时，会删除升级后被删除的外部系统和智能体的审计记录。
 
 ## 升级到 0.18.0 {#upgrading-to-0180}
 
@@ -730,7 +762,7 @@ Docker Compose 不再内置 `SECRET_KEY`，并且只从 `.env` 读取设置；
 
 在 `docker-compose.yml` 所在的目录下执行以下步骤：
 
-1. **确认密钥在哪里。**
+1. **确认密钥在哪里**。
 
     ```bash
     grep -c '^SECRET_KEY=' .env
@@ -740,14 +772,14 @@ Docker Compose 不再内置 `SECRET_KEY`，并且只从 `.env` 读取设置；
     第一行输出 `1`：密钥在 `.env` 中，对它不需要再做什么。如果第二条命令也输出 `1`，说明两个文件各有一个密钥。`make up` 用的是
     `.env.local` 中的那个，直接运行 `docker compose` 用的是 `.env` 中的那个；用下面的方法比较哈希值，确认正在运行的服务用的是哪一个，并把那一个保留在 `.env` 中。
 
-2. **如果密钥只在 `.env.local` 中，把它移过来。** 用文本编辑器把整行 `SECRET_KEY=...` 复制到 `.env` 中。然后把 `.env.local` 中你需要的其他设置也都移到 `.env`，例如 SMTP 或 CAPTCHA 的值，或者 `SPECIVO_SSO_SECRET_*` 变量，因为现在已经没有任何程序读取
+2. **如果密钥只在 `.env.local` 中，把它移过来**。 用文本编辑器把整行 `SECRET_KEY=...` 复制到 `.env` 中。然后把 `.env.local` 中你需要的其他设置也都移到 `.env`，例如 SMTP 或 CAPTCHA 的值，或者 `SPECIVO_SSO_SECRET_*` 变量，因为现在已经没有任何程序读取
    `.env.local` 了。`.env` 不要让他人读到；确认 `.env.local` 中没有你还需要的内容后，把它删除：
 
     ```bash
     chmod 600 .env
     ```
 
-3. **在不打印密钥的前提下检查结果。**
+3. **在不打印密钥的前提下检查结果**。
 
     ```bash
     docker compose config > /dev/null && echo ok
@@ -813,24 +845,24 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会带
     docker compose stop
     ```
 
-2. **移除旧的 `redis` 容器。** 新的 `docker-compose.yml` 不再声明它，所以趁旧文件还认识这个服务，现在就把它移除：
+2. **移除旧的 `redis` 容器**。 新的 `docker-compose.yml` 不再声明它，所以趁旧文件还认识这个服务，现在就把它移除：
 
     ```bash
     docker compose rm -f redis
     ```
 
-3. **编辑 `.env`。** 这一次编辑涵盖发生变化的三项设置：`REDIS_URL`、两个密码和 `SECRET_KEY`。先在不打印机密信息的前提下，看看文件里现在有什么：
+3. **编辑 `.env`**。 这一次编辑涵盖发生变化的三项设置：`REDIS_URL`、两个密码和 `SECRET_KEY`。先在不打印机密信息的前提下，看看文件里现在有什么：
 
     ```bash
     grep -nE '^(DATABASE_URL|REDIS_URL|POSTGRES_PASSWORD|VALKEY_PASSWORD|KILL_TOKEN)=' .env | sed -E 's/=.*/=.../'
     ```
 
-    - **`REDIS_URL`。** 如果这一行指向内置服务器（`redis://redis:6379/0` 或
+    - **`REDIS_URL`**。 如果这一行指向内置服务器（`redis://redis:6379/0` 或
       `redis://valkey:6379/0`），**把它删除**：Compose 现在会根据
       `VALKEY_PASSWORD` 生成带密码的 URL。只有当它指向你自己的服务器时才保留这一行。如果保留的行里还是旧的主机名，`api` 容器将连不上缓存服务器，无法启动。
-    - **`DATABASE_URL`。** 如果这一行是 `postgresql+asyncpg://specivo:specivo@db:5432/specivo`
+    - **`DATABASE_URL`**。 如果这一行是 `postgresql+asyncpg://specivo:specivo@db:5432/specivo`
       （0.16.0 之前 `make configure` 写入的内容），同样**把它删除**，原因相同。只有当它指向你自己的数据库时才保留。
-    - **`VALKEY_PASSWORD`。** 添加一个生成的密码。这条命令会在不打印的情况下把它追加到文件中：
+    - **`VALKEY_PASSWORD`**。 添加一个生成的密码。这条命令会在不打印的情况下把它追加到文件中：
 
         ```bash
         printf '\nVALKEY_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
@@ -844,7 +876,7 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会带
         ```
 
       如果 `DATABASE_URL` 指向你自己的数据库，就不需要它。
-    - **`KILL_TOKEN`。** 如果你设置了它，它必须通过新的检查（见上文）；否则把它移除。
+    - **`KILL_TOKEN`**。 如果你设置了它，它必须通过新的检查（见上文）；否则把它移除。
 
     趁文件还开着，按
     [`SECRET_KEY` 现在放在 `.env` 中](#secret_key-now-lives-in-env)完成 `SECRET_KEY` 和 `.env.local` 的修改。然后检查 Compose 是否接受这个文件：
@@ -853,7 +885,7 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会带
     docker compose config > /dev/null && echo ok
     ```
 
-4. **获取新文件并拉取镜像。** 把你的克隆更新到该版本：它会带来新的
+4. **获取新文件并拉取镜像**。 把你的克隆更新到该版本：它会带来新的
    `docker-compose.yml` 和 `nginx/default.conf`。如果你固定了版本，先在 `.env` 中设置
    `SPECIVO_VERSION=0.16.0`。然后拉取：
 
@@ -865,7 +897,7 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会带
     如果你改过 `docker-compose.yml`，`git pull` 可能会因冲突而停止：把你的改动合并到新文件中。在无法联网的主机上，不要运行 `docker compose pull`，而是按
     [离线部署](air-gapped.md)中的方法传输并加载镜像。
 
-5. **启动新的服务。** 要消除第 7 步所说的吊销窗口期，请等到距离第 1 步已经过去
+5. **启动新的服务**。 要消除第 7 步所说的吊销窗口期，请等到距离第 1 步已经过去
    `ACCESS_TOKEN_EXPIRE_MINUTES` 分钟（默认 15）再启动。
 
     如果你在第 3 步为内置数据库设置了新的 `POSTGRES_PASSWORD`，先在数据库内部修改密码。只启动数据库并等待它变为健康状态（`--wait`），然后用容器自身环境中的值设置密码（密码不会出现在任何命令行中，也不会留在你的 shell 历史里）：
@@ -895,13 +927,13 @@ Valkey 在一个新的空目录上启动，所以内置 Redis 的数据不会带
     与数据库内部的密码不一致（重新执行上面的 `ALTER ROLE`；旧密码
     `specivo` 不能再用，Specivo 会拒绝它）；Valkey 报 `Authentication required`，说明 `.env` 中的 `REDIS_URL` 仍然指向不带密码的内置服务器（删除这一行）。
 
-6. **删除旧的 Redis 数据。** 已经没有任何程序读取 `<SPECIVO_DATA_DIR>/redis/` 了。其中的文件属于缓存服务器的用户，所以需要 `sudo`。使用默认数据目录时：
+6. **删除旧的 Redis 数据**。 已经没有任何程序读取 `<SPECIVO_DATA_DIR>/redis/` 了。其中的文件属于缓存服务器的用户，所以需要 `sudo`。使用默认数据目录时：
 
     ```bash
     sudo rm -rf ./specivo-data/redis
     ```
 
-7. **缓存服务器清空意味着什么：**
+7. **缓存服务器清空意味着什么**：
 
     - 网页端的登录状态会保留，因为它们存储在数据库中。MCP 智能体会自行开始新的会话。仍在队列中等待的后台任务会被丢弃。
     - 吊销标记和已封禁的访问令牌不会带过来。在第 1 步之前的最后 `ACCESS_TOKEN_EXPIRE_MINUTES` 分钟（默认 **15**）内退出登录或被吊销的会话，在其访问令牌过期之前可能重新生效。从第 1 步算起，让 API 保持停止
@@ -930,7 +962,7 @@ API 路由一并删除。新的 [AI 模型价格](ai-model-prices.md)表会用�
 
 ### 补全链接图 {#fill-in-the-link-graph}
 
-工作项上的“提及于”和维基页面上的“链接来源”来自存储的链接图。新建和编辑过的文本在保存时就会建立链接。升级之后，或者恢复较旧的导出文件之后，每个从未完整索引过的项目都会自动重建：有一个每小时运行的后台任务负责把重建加入队列，所以只要 worker 和调度器容器在运行，你就不需要做任何事。项目设置中的 **链接图** 卡片会显示 **上次重建：**，重建运行之前则显示 **尚未索引——已排队重建**。
+工作项上的“提及于”和维基页面上的“链接来源”来自存储的链接图。新建和编辑过的文本在保存时就会建立链接。升级之后，或者恢复较旧的导出文件之后，每个从未完整索引过的项目都会自动重建：有一个每小时运行的后台任务负责把重建加入队列，所以只要 worker 和调度器容器在运行，你就不需要做任何事。项目设置中的 **链接图** 卡片会显示 **上次重建**：，重建运行之前则显示 **尚未索引——已排队重建**。
 
 如果没有 worker 和调度器，运行一次下面的命令，为已有内容建立链接：
 

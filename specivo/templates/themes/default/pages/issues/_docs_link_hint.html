@@ -1,0 +1,16 @@
+{% from "components/documentation_link.html" import documentation_link_fields with context %}
+<div class="sp-docs-hint" data-testid="issue-docs-hint">
+  <p class="form-hint" role="status">{% trans %}No wiki page documents this issue.{% endtrans %}</p>
+  {% if docs_link_error %}<p role="alert">{{ docs_link_error }}</p>{% endif %}
+  <details{% if docs_link_error %} open{% endif %}>
+    <summary class="sp-btn sp-btn-sm sp-btn-ghost">{% trans %}Link a page{% endtrans %}</summary>
+    <form class="sp-form-row" hx-post="{{ base }}/partials/issues/{{ issue.display_key }}/docs-hint/" hx-target="closest [data-testid='issue-docs-hint']" hx-swap="outerHTML">
+      <input type="hidden" name="op" value="link">
+      {{ documentation_link_fields(issue.display_key, "issue-docs-page", "issue-docs-page") }}
+    </form>
+  </details>
+  <form hx-post="{{ base }}/partials/issues/{{ issue.display_key }}/docs-hint/" hx-target="closest [data-testid='issue-docs-hint']" hx-swap="outerHTML">
+    <input type="hidden" name="op" value="dismiss">
+    <button class="sp-btn sp-btn-sm sp-btn-ghost" type="submit">{% trans %}Documentation not needed{% endtrans %}</button>
+  </form>
+</div>

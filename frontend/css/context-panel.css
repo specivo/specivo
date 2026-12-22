@@ -46,9 +46,10 @@
 
 .sp-context-row {
   --sp-context-kind: var(--sp-border-strong);
+  --sp-context-icon-size: 1.75rem;
   --sp-context-kind-bg: var(--sp-bg-input);
   display: grid;
-  grid-template-columns: 1.75rem minmax(0, 1fr);
+  grid-template-columns: var(--sp-context-icon-size) minmax(0, 1fr);
   gap: 0 var(--sp-space-md);
   padding: var(--sp-space-sm) var(--sp-space-md);
   background: var(--sp-bg-surface);
@@ -65,8 +66,8 @@
 .sp-context-icon {
   display: grid;
   place-items: center;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: var(--sp-context-icon-size);
+  height: var(--sp-context-icon-size);
   border-radius: var(--sp-border-radius);
   background: var(--sp-context-kind-bg);
   color: var(--sp-context-kind);
@@ -136,21 +137,16 @@
     max-height: calc(100vh - 2 * var(--sp-space-xl)); overflow-y: auto; overscroll-behavior: contain;
   }
 }
-.wiki-sidebar .sp-context-row { grid-template-columns: minmax(0, 1fr); padding: var(--sp-space-sm); }
-.wiki-sidebar .sp-context-icon { display: none; }
 .wiki-sidebar .sp-context-toolbar .sp-context-hint { flex-basis: 100%; }
 
+@media (min-width: 1101px) {
+  .wiki-sidebar .sp-context-row { --sp-context-icon-size: 1.25rem; column-gap: var(--sp-space-sm); padding: var(--sp-space-sm); }
+}
 @media (max-width: 1100px) {
   .wiki-sidebar .sp-context-block { flex: 1 0 100%; }
-  .wiki-sidebar .sp-context-row { grid-template-columns: 1.75rem minmax(0, 1fr); padding: var(--sp-space-sm) var(--sp-space-md); }
-  .wiki-sidebar .sp-context-icon { display: grid; }
 }
-
 @media (max-width: 480px) {
-  .sp-context-row { grid-template-columns: minmax(0, 1fr); padding: var(--sp-space-sm); }
-  .sp-context-icon { display: none; }
-  .wiki-sidebar .sp-context-row { grid-template-columns: minmax(0, 1fr); }
-  .wiki-sidebar .sp-context-icon { display: none; }
+  .sp-context-row { --sp-context-icon-size: 1.25rem; column-gap: var(--sp-space-sm); padding: var(--sp-space-sm); }
 }
 
 /* Readable headings and loading text (the shared muted grey is too faint here). */

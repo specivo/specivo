@@ -431,10 +431,8 @@ async def _track_agent_session(request: Request, db: AsyncSession, api_key_id: i
             )
         # Writers that record where a row came from (time entries) read it here.
         request.state.agent_session_id = agent_session.id
-    except Exception as exc:  # noqa: BLE001 - the key is already checked; session tracking is bookkeeping, logged
-        logger.warning(
-            "Agent session tracking failed api_key_id=%s user_id=%s: %s", api_key_id, user_id, describe_error(exc)
-        )
+    except Exception:  # noqa: BLE001 - the key is already checked; session tracking is bookkeeping, logged
+        logger.warning("Agent session tracking failed api_key_id=%s user_id=%s", api_key_id, user_id)
 
 
 def _is_background(request: Request) -> bool:

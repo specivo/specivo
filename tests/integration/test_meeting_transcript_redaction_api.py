@@ -29,9 +29,9 @@ from specivo.main import app
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import attachment_service, meeting_media_probe
 from specivo.testing.conftest_base import only_own_audit_rows
-from specivo.testing.factories.user import TEST_PASSWORD
 from tests.factories.meeting import conversation_id_of
 from tests.fixtures import meeting_media as samples
+from tests.integration.browser_session import browser_headers, token_headers
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -63,9 +63,13 @@ def _vtt(*cues: tuple[str, str]) -> bytes:
 
 
 async def _session(client: AsyncClient, world: World, who: str) -> dict[str, str]:
-    resp = await client.post("/api/v1/auth/login/", json={"login": world.user(who).login, "password": TEST_PASSWORD})
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    """*who* signed in in a browser (session cookie and CSRF token)."""
+    return await browser_headers(client, world.user(who).login)
+
+
+async def _token(client: AsyncClient, world: World, who: str) -> dict[str, str]:
+    """*who* with a login token sent as ``Authorization: Bearer``: the person, but not a browser."""
+    return await token_headers(client, world.user(who).login)
 
 
 def _code(resp: Response) -> str:
@@ -190,6 +194,10 @@ async def test_redact_is_refused_to_api_keys_and_without_manage_meetings(client:
     for who in ("author", "manager", "admin"):
         resp = await call(client, world, who, "POST", f"{world.base}{number}/passages/2/redact/", json={})
         assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
+    # A login token is the person's identity, not a browser: refused like a key.
+    for who in ("author", "manager", "admin"):
+        resp = await _redact(client, world, number, 2, await _token(client, world, who))
+        assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
     resp = await _redact(client, world, number, 2, await _session(client, world, "participant"))
     assert resp.status_code == 403 and _code(resp) == "permission_denied"
     resp = await call(client, world, "agent", "POST", f"{world.base}{number}/passages/2/redact/", json={})
@@ -311,3 +319,19 @@ async def test_the_recording_of_a_redacted_meeting_is_for_signed_in_admins_only(
     assert (await client.get(stream, headers=await _session(client, world, "author"))).status_code == 404
     for who in ADMIN_SESSIONS:
         assert (await client.get(stream, headers=await _session(client, world, who))).status_code == 200, who
+
+
+async def test_administrators_with_a_login_token_see_only_the_placeholder(client: AsyncClient, world: World) -> None:
+    number = await _meeting_with_history(client, world)
+    start = len("The vault code is ")
+    resp = await _redact(
+        client, world, number, 2, await _session(client, world, "author"), start=start, end=start + len(SECRET)
+    )
+    assert resp.status_code == 200, resp.text
+    for who in ADMIN_SESSIONS:
+        headers = await _token(client, world, who)
+        for path in _meeting_get_paths(world, number):
+            resp = await client.get(path, headers=headers, params={"limit": 200})
+            assert not _leaks(resp.text), (who, path)
+        listed = (await client.get(f"{world.base}{number}/redactions/", headers=headers)).json()["items"]
+        assert [r["text"] for r in listed] == [None], who

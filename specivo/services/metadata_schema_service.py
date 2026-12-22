@@ -22,10 +22,11 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import AppError, NotFoundError, ValidationError
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.metadata_schema import MetadataSchema
+from specivo.models.user import User
 from specivo.schemas.metadata_schema import MetadataSchemaCreate, MetadataSchemaUpdate
 
 logger = logging.getLogger(__name__)
@@ -276,6 +277,34 @@ class MetadataSchemaService:
         if schema is None:
             raise NotFoundError(f"Metadata schema {schema_id} not found")
         return schema
+
+    async def discover(
+        self,
+        session: AsyncSession,
+        user: User,
+        project_id: int,
+        *,
+        tracker_id: int | None = None,
+        content_type: str | None = None,
+    ) -> list[MetadataSchema]:
+        """The schemas of *project_id* for the discovery reads (REST and MCP): anyone who reads its issues.
+
+        One rule on both surfaces: ``view_issues`` (an agent's person holds it
+        too, as for every read permission), else ``PermissionDeniedError``.
+        Managing the schemas (the admin list, usage, presets) needs
+        ``manage_project``. With *tracker_id*, the project-wide schemas and
+        that tracker's.
+        """
+        from specivo.services import acting_principal
+        from specivo.services.permission_service import Permission, check_permission
+
+        if not await check_permission(user, project_id, Permission.VIEW_ISSUES, session):
+            await acting_principal.refuse_held_back_admin(session, user)
+            raise PermissionDeniedError(_("You do not have permission to view issues in this project"))
+        schemas = await self.list_for_project(session, project_id, content_type=content_type)
+        if tracker_id is not None:
+            schemas = [s for s in schemas if s.tracker_id is None or s.tracker_id == tracker_id]
+        return schemas
 
     async def list_for_project(
         self,

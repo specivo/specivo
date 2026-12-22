@@ -26,8 +26,8 @@ from specivo.mcp.server import mcp
 from specivo.mcp.tool_help import (
     COMMON_PARAMS,
     FULL,
-    help_pointer,
     needs_override,
+    nested_overrides,
     short_param_description,
     tool_listing_var,
 )
@@ -66,15 +66,31 @@ def test_every_tool_has_a_summary() -> None:
 
 
 def test_no_parameter_needs_an_explicit_short_description() -> None:
-    """A parameter whose full text and first sentence are both too long needs ``params=`` on its tool."""
+    """A parameter whose full text and first sentence are both too long needs ``params=`` on its tool.
+
+    Fields of nested definitions count too (their override is keyed ``Definition.field``).
+    """
     missing = []
     for tool in _registered():
         doc = mcp.tool_doc(tool.name)
         assert doc is not None
-        for name, prop in compact_input_schema(tool.parameters).get("properties", {}).items():
+        schema = compact_input_schema(tool.parameters)
+        for name, prop in schema.get("properties", {}).items():
             if needs_override(name, prop.get("description"), doc.params):
                 missing.append(f"{tool.name}.{name}")
+        for definition, sub in (schema.get("$defs") or {}).items():
+            overrides = nested_overrides(definition, doc.params)
+            for name, prop in sub.get("properties", {}).items():
+                if needs_override(name, prop.get("description"), overrides):
+                    missing.append(f"{tool.name}.{definition}.{name}")
     assert missing == []
+
+
+def _real_parameter(parameters: dict[str, Any], name: str) -> bool:
+    definition, dot, field = name.partition(".")
+    if not dot:
+        return name in parameters["properties"]
+    return field in ((parameters.get("$defs") or {}).get(definition) or {}).get("properties", {})
 
 
 def test_overrides_name_real_parameters() -> None:
@@ -82,7 +98,7 @@ def test_overrides_name_real_parameters() -> None:
     for tool in _registered():
         doc = mcp.tool_doc(tool.name)
         assert doc is not None
-        stale += [f"{tool.name}.{name}" for name in doc.params if name not in tool.parameters["properties"]]
+        stale += [f"{tool.name}.{name}" for name in doc.params if not _real_parameter(tool.parameters, name)]
     assert stale == []
 
 
@@ -97,14 +113,15 @@ def test_short_parameter_descriptions_prefer_overrides_then_common_text() -> Non
     assert short_param_description("x", None, {}) is None
 
 
-async def test_the_listing_advertises_summaries_with_a_help_pointer(all_toolsets: None) -> None:
+async def test_the_listing_advertises_summaries_without_a_help_pointer(all_toolsets: None) -> None:
     async with Client(mcp) as client:
         tools = (await client.list_tools()).tools
     assert len(tools) == len(_registered())
     for tool in tools:
         doc = mcp.tool_doc(tool.name)
         assert doc is not None
-        assert tool.description == f"{doc.summary} {help_pointer(tool.name)}"
+        assert tool.description == doc.summary.strip()
+        assert "specivo_setup_guide(tool=" not in (tool.description or "")
 
 
 async def test_the_full_listing_is_the_original_text(all_toolsets: None) -> None:
@@ -155,6 +172,18 @@ async def test_an_unknown_tool_name_lists_the_known_tools() -> None:
     assert "specivo_create_issue" in text
 
 
+async def test_an_old_or_unknown_argument_is_refused_with_the_parameters(all_toolsets: None) -> None:
+    """An optional parameter under an old name (item_ref) must not be dropped silently."""
+    async with Client(mcp) as client:
+        result = await client.call_tool(
+            "specivo_decisions", {"project_key": "ACME", "op": "list", "item_ref": "ACME-1"}
+        )
+    assert result.is_error is True
+    text = result.content[0].text  # type: ignore[union-attr]
+    assert "specivo_decisions takes no argument item_ref" in text
+    assert "Parameters of specivo_decisions:" in text and "- `ref` (" in text
+
+
 async def test_a_missing_argument_teaches_the_parameters() -> None:
     async with Client(mcp) as client:
         result = await client.call_tool("specivo_create_issue", {"project_key": "ACME", "subject": "Broken"})
@@ -169,7 +198,7 @@ async def test_a_missing_argument_teaches_the_parameters() -> None:
 
 async def test_a_value_outside_the_enum_teaches_the_choices() -> None:
     async with Client(mcp) as client:
-        result = await client.call_tool("specivo_metadata", {"target_ref": "ACME-1", "key": "k", "op": "frobnicate"})
+        result = await client.call_tool("specivo_metadata", {"ref": "ACME-1", "key": "k", "op": "frobnicate"})
     assert result.is_error is True
     text = result.content[0].text  # type: ignore[union-attr]
     assert "Parameters of specivo_metadata:" in text

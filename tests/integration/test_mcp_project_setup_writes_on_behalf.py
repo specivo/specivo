@@ -232,7 +232,7 @@ async def test_wiki_page_tags_are_refused_when_the_person_may_not(
     target = f"wiki:{s.w.home.key}/{s.w.page_slug}"
     before = await counts(db_session, s)
     for op, value in (("add", "fresh"), ("remove", "kept"), ("set", ["other"])):
-        await _refused(db_session, s, who, specivo_tag, target_ref=target, op=op, value=value)
+        await _refused(db_session, s, who, specivo_tag, ref=target, op=op, value=value)
     assert await page_tag_names(db_session, s.w.page_id) == ["kept"]
     assert await counts(db_session, s) == before
     await _refused_for(db_session, s, who, "manage_wiki")
@@ -244,17 +244,17 @@ async def test_wiki_page_tags_work_for_an_agent_of_a_member_and_an_autonomous_on
 ) -> None:
     s = setup
     target = f"wiki:{s.w.home.key}/{s.w.page_slug}"
-    await _call(s, who, specivo_tag, target_ref=target, op="add", value="fresh")
-    await _call(s, who, specivo_tag, target_ref=target, op="remove", value="kept")
+    await _call(s, who, specivo_tag, ref=target, op="add", value="fresh")
+    await _call(s, who, specivo_tag, ref=target, op="remove", value="kept")
     assert await page_tag_names(db_session, s.w.page_id) == ["fresh"]
-    await _call(s, who, specivo_tag, target_ref=target, op="set", value=["set", "more"])
+    await _call(s, who, specivo_tag, ref=target, op="set", value=["set", "more"])
     assert await page_tag_names(db_session, s.w.page_id) == ["more", "set"]
 
 
 async def test_reading_wiki_page_tags_is_not_a_write(setup: Setup) -> None:
     """``dana`` reads ``home``'s wiki: her agent lists the page's tags."""
     target = f"wiki:{setup.w.home.key}/{setup.w.page_slug}"
-    assert "kept" in await _call(setup, "for_dana", specivo_tag, target_ref=target, op="get")
+    assert "kept" in await _call(setup, "for_dana", specivo_tag, ref=target, op="get")
 
 
 async def test_an_administrator_agent_is_held_to_its_person(db_session: AsyncSession, setup: Setup) -> None:

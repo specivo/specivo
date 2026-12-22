@@ -23,7 +23,7 @@ from specivo.models.auth import ApiKey
 from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
-from specivo.models.link_suggestion import EntitySuggestion
+from specivo.models.link_suggestion import METHOD_EMBEDDING, EntitySuggestion, pair_key
 from specivo.models.project import EnabledModule
 from specivo.models.relation import IssueRelation
 from specivo.models.security_audit import SecurityAuditLog
@@ -33,13 +33,17 @@ from specivo.services import acting_principal
 from specivo.services.acting_principal import OnBehalfOfError
 from specivo.services.agent_session_service import AgentSessionService
 from specivo.services.api_key_service import ApiKeyService
+from specivo.services.cross_project_suggestions import SETTING, set_instance_opt_in
 from specivo.services.link_suggestion_decisions import decide
+from specivo.services.link_suggestion_policy import METHOD_SETTING
+from specivo.services.link_suggestion_service import item_info
 from specivo.services.provenance import describe
 from specivo.services.relation_service import RelationService
 from tests.factories.project import ProjectFactory
 from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.link_graph_helpers import World, build_world, grant, issue, page
 from tests.integration.link_suggestion_helpers import default_model
+from tests.integration.link_suggestion_helpers import key as item_key
 
 pytestmark = [pytest.mark.vector_storage, pytest.mark.asyncio(loop_scope="function"), pytest.mark.service]
 
@@ -62,6 +66,7 @@ class Cast:
 @pytest.fixture
 async def cast(db_session: AsyncSession) -> Cast:
     world = await build_world(db_session, "LPV")
+    world.home.settings = {**world.home.settings, METHOD_SETTING: METHOD_EMBEDDING}
     alex = UserFactory.build(login="lpv_alex", status="active")
     priya = UserFactory.build(login="lpv_priya", status="active")
     db_session.add_all([alex, priya])
@@ -260,13 +265,19 @@ class TestOnBehalfOfGuard:
         assert await db_session.get(IssueRelation, relation_id) is not None
 
 
-async def _suggest(db: AsyncSession, cast: Cast, first: Issue | WikiPage, second: Issue | WikiPage) -> EntitySuggestion:
+async def _suggest(db: AsyncSession, first: Issue | WikiPage, second: Issue | WikiPage) -> EntitySuggestion:
     model = await default_model(db, "lpv-model")
-    columns = {}
-    for prefix, item in (("source", first), ("target", second)):
-        name = "issue" if isinstance(item, Issue) else "wiki_page"
-        columns[f"{prefix}_{name}_id"] = item.id
-    row = EntitySuggestion(project_id=cast.world.home.id, model_id=model.id, score=0.9, **columns)
+    source, target = pair_key(item_key(first), item_key(second))
+    project_id, _ = await item_info(db, source)
+    target_project_id, _ = await item_info(db, target)
+    row = EntitySuggestion(
+        project_id=project_id,
+        target_project_id=target_project_id,
+        model_id=model.id,
+        method=METHOD_EMBEDDING,
+        score=0.9,
+        **{f"source_{source[0]}_id": source[1], f"target_{target[0]}_id": target[1]},
+    )
     db.add(row)
     await db.commit()
     return row
@@ -278,7 +289,7 @@ class TestAcceptedSuggestions:
         from specivo.services.typed_link_service import LinkExistsError, add_typed_link
 
         handbook = await page(db_session, cast.world, cast.world.home, "Pairing handbook")
-        suggestion = await _suggest(db_session, cast, cast.a, handbook)
+        suggestion = await _suggest(db_session, cast.a, handbook)
         page_end, issue_end = ("wiki_page", handbook.id), ("issue", cast.a.id)
         with acting_principal.signed_in(cast.alex.id):
             await add_typed_link(db_session, cast.alex, page_end, issue_end, "documents")
@@ -299,7 +310,7 @@ class TestAcceptedSuggestions:
         assert exc.value.link_type == "documents"
 
     async def test_a_relation_accepted_in_the_browser_is_confirmed_by_the_person(self, db_session, cast):
-        await _suggest(db_session, cast, cast.a, cast.b)
+        await _suggest(db_session, cast.a, cast.b)
         with acting_principal.signed_in(cast.alex.id):
             decision = await decide(db_session, cast.alex, "accept", ("issue", cast.a.id), ("issue", cast.b.id))
         await db_session.commit()
@@ -312,7 +323,7 @@ class TestAcceptedSuggestions:
         assert describe(relation)["confirmation"] == "confirmed"
 
     async def test_an_accept_outside_a_request_does_not_claim_a_browser(self, db_session, cast):
-        await _suggest(db_session, cast, cast.a, cast.b)
+        await _suggest(db_session, cast.a, cast.b)
         decision = await decide(db_session, cast.alex, "accept", ("issue", cast.a.id), ("issue", cast.b.id))
         await db_session.commit()
         relation = await db_session.get(IssueRelation, decision.relation_id)
@@ -322,7 +333,7 @@ class TestAcceptedSuggestions:
 
     async def test_a_typed_link_accepted_through_a_key_is_agent_confirmed(self, db_session, cast):
         handbook = await page(db_session, cast.world, cast.world.home, "Harbour handbook")
-        suggestion = await _suggest(db_session, cast, cast.a, handbook)
+        suggestion = await _suggest(db_session, cast.a, handbook)
         key, agent_session_id = await _key(db_session, cast.bot)
         with _through(cast.bot, key, agent_session_id):
             await decide(
@@ -346,7 +357,7 @@ class TestAcceptedSuggestions:
         )
 
     async def test_a_suggestion_the_person_may_not_decide_is_refused(self, db_session, cast):
-        await _suggest(db_session, cast, cast.a, cast.b)
+        await _suggest(db_session, cast.a, cast.b)
         cast.bot.works_for_id = cast.priya.id
         await db_session.commit()
         key, agent_session_id = await _key(db_session, cast.bot)
@@ -364,7 +375,11 @@ class CrossProject:
 @pytest.fixture
 async def cross(db_session: AsyncSession, cast: Cast) -> CrossProject:
     """A second project: the bot may link in both, each person in the projects their name says."""
-    other = ProjectFactory.build(key="LPVO", name="LPV Other", is_public=False)
+    other = ProjectFactory.build(
+        key="LPVO", name="LPV Other", is_public=False, settings={METHOD_SETTING: METHOD_EMBEDDING, SETTING: True}
+    )
+    cast.world.home.settings = {**cast.world.home.settings, SETTING: True}
+    await set_instance_opt_in(db_session, True, cast.world.admin)
     db_session.add(other)
     await db_session.flush()
     db_session.add(EnabledModule(project_id=other.id, name="issue_tracking"))
@@ -439,7 +454,7 @@ class TestCrossProjectOnBehalfOf:
     async def test_a_cross_project_suggestion_is_refused_unless_the_person_may_link_in_both(
         self, db_session, cross, person
     ):
-        suggestion = await _suggest(db_session, cross.cast, cross.cast.a, cross.x)
+        suggestion = await _suggest(db_session, cross.cast.a, cross.x)
         suggestion_id = suggestion.id
         key, agent_session_id = await _bot_for(db_session, cross, person)
         names = _names(cross)
@@ -453,7 +468,7 @@ class TestCrossProjectOnBehalfOf:
         assert stored is not None and stored.status == "suggested"
 
     async def test_a_person_who_may_link_in_both_projects_lets_both_through(self, db_session, cross):
-        await _suggest(db_session, cross.cast, cross.cast.a, cross.x)
+        await _suggest(db_session, cross.cast.a, cross.x)
         key, agent_session_id = await _bot_for(db_session, cross, "both")
         with _through(cross.cast.bot, key, agent_session_id):
             accepted = await decide(

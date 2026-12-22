@@ -3,7 +3,7 @@
        migrate migrate-gen migrate-merge seed \
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
-       install sync lock help download-model backfill-embeddings rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup issue-trees reindex-fts import-data \
+       install sync lock help download-model backfill-embeddings embedding-models eval-search rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup issue-trees reindex-fts import-data \
        build bundle bundle-check sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso \
        bench-up bench-generate bench-run bench-concurrency bench-compare bench-reset bench-down
@@ -150,13 +150,19 @@ test-unit:
 	$(RUN) pytest -m unit
 
 test-integration:
-	$(RUN) pytest -m integration
+	@status=0; \
+	$(RUN) pytest -m 'integration and not serial and not e2e' || status=$$?; \
+	$(RUN) pytest -m 'integration and (serial or e2e)' -n 0 || status=$$?; \
+	exit $$status
 
 test-service:
 	$(RUN) pytest -m service
 
 test-cov:
-	$(RUN) pytest --cov=specivo --cov-report=html --cov-report=term --cov-report=xml
+	@status=0; \
+	$(RUN) pytest -m 'not serial and not e2e' --cov=specivo --cov-report= || status=$$?; \
+	$(RUN) pytest -m 'serial or e2e' -n 0 --cov=specivo --cov-append --cov-report=html --cov-report=term --cov-report=xml || status=$$?; \
+	exit $$status
 
 # E2E (Playwright) — requires test DB running (make test-db-up) and built
 # frontend bundles, which every e2e target builds first.
@@ -224,18 +230,16 @@ lint-js:
 			sh -c "npm ci --prefer-offline --no-audit --no-fund && npm run lint"; \
 	fi
 
-# Complexity report (informational): functions graded D or worse, and modules
-# with a maintainability index of B or worse.
+# Informational report of functions above cognitive complexity 15.
 complexity:
-	$(RUN) radon cc specivo -n D -s --total-average
-	$(RUN) radon mi specivo -n B -s
+	$(RUN) complexipy specivo --max-complexity-allowed 15 --failed --ignore-complexity --no-ignore --plain
 
 # The release branch this branch was cut from (newest local release/*).
 BASE ?= $(shell git for-each-ref --sort=-committerdate --format='%(refname:short)' 'refs/heads/release/*' | head -1)
 
 # Structure check of the current change only (committed or not) against BASE:
-# functions graded C or worse that are new or more complex, maintainability
-# drops, new complexity noqa, modules over 800 lines that grew. Run it once the
+# functions above cognitive complexity 15 that are new or more complex,
+# new complexity noqa, and modules over 800 lines that grew. Run it once the
 # code and its tests are written, before the first test run. Never fails.
 complexity-diff:
 	$(RUN) python scripts/complexity_diff.py --base "$(BASE)"
@@ -312,6 +316,7 @@ test-db-reset:
 # about 2 GB of memory; publishes SMOKE_PORT (9947).
 smoke-pg-upgrade:
 	docker build -t specivo/specivo:pg-upgrade-smoke .
+	docker build --target media -t specivo/specivo:pg-upgrade-smoke-media .
 	SPECIVO_VERSION=pg-upgrade-smoke tests/compose/pg_upgrade_smoke.sh
 
 # Compose smoke test of an external database: a PostgreSQL in its own compose project, TLS
@@ -319,13 +324,15 @@ smoke-pg-upgrade:
 # major (default pgvector/pgvector:pg18). Publishes SMOKE_PORT (9948).
 smoke-external-db:
 	docker build -t specivo/specivo:extdb-smoke .
+	docker build --target media -t specivo/specivo:extdb-smoke-media .
 	SPECIVO_VERSION=extdb-smoke tests/compose/external_db_smoke.sh
 
 # CI: start test DB, run tests, stop DB
 test-ci:
 	$(remove-old-test-redis)
 	$(TEST_COMPOSE) up -d --wait
-	$(RUN) pytest -m 'not e2e' || ($(TEST_COMPOSE) down; exit 1)
+	$(RUN) pytest -m 'not serial and not e2e' || ($(TEST_COMPOSE) down; exit 1)
+	$(RUN) pytest -m 'serial and not e2e' -n 0 || ($(TEST_COMPOSE) down; exit 1)
 	$(TEST_COMPOSE) down
 
 # -----------------------------------------------------------------------------
@@ -347,14 +354,16 @@ messages-compile:
 
 build:
 	docker build -t specivo/specivo:dev .
+	docker build --target media -t specivo/specivo:dev-media .
 
 bundle:
 	@set -e; \
 	VERSION=$$(cat VERSION 2>/dev/null || echo "dev"); \
-	echo "Building image..."; \
+	echo "Building images..."; \
 	docker build -t specivo/specivo:$$VERSION .; \
+	docker build --target media -t specivo/specivo:$$VERSION-media .; \
 	echo "Saving image to tar..."; \
-	docker save specivo/specivo:$$VERSION -o specivo-image.tar; \
+	docker save specivo/specivo:$$VERSION specivo/specivo:$$VERSION-media -o specivo-image.tar; \
 	echo "Generating SBOM..."; \
 	$(MAKE) --no-print-directory sbom; \
 	echo "Creating bundle..."; \
@@ -394,8 +403,14 @@ EMBED_SERVICE ?= celery-embeddings
 download-model:  ## Download the embedding model (~487 MB, checksum-verified) into the data dir (ARGS=--force)
 	$(APP_COMPOSE) exec api python -m specivo.cli.download_model $(ARGS)
 
-backfill-embeddings:  ## Rebuild search chunks and embed them (ARGS='--reembed --require-model')
+backfill-embeddings:  ## Rebuild search chunks and embed them (ARGS='--require-model')
 	$(APP_COMPOSE) exec $(EMBED_SERVICE) python -m specivo.cli.backfill_embeddings $(ARGS)
+
+embedding-models:  ## Replace the embedding model: list, register, backfill, check, activate, rebuild, drop (ARGS='list')
+	$(APP_COMPOSE) exec $(EMBED_SERVICE) python -m specivo.cli.embedding_models $(ARGS)
+
+eval-search:  ## Replay logged searches against a candidate model or mode before a cutover, read-only (ARGS='--candidate-model NAME')
+	$(APP_COMPOSE) exec $(EMBED_SERVICE) python -m specivo.cli.eval_search $(ARGS)
 
 rebuild-links:  ## Rebuild the stored links of issues, comments and wiki pages (optionally PROJECT=KEY, ARGS='--restart --force')
 	$(APP_COMPOSE) exec api python -m specivo.cli.rebuild_links $(if $(PROJECT),--project $(PROJECT),) $(ARGS)

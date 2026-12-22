@@ -1,5 +1,5 @@
 """The Celery side of suggested links: vectors follow the embedding task, the computation is queued for
-what changed, and the nightly sweep queues every project with embeddings."""
+what changed, and the nightly sweep queues every project with indexed content."""
 
 from __future__ import annotations
 
@@ -70,15 +70,15 @@ async def test_compute_task_runs_for_a_project_or_items(db_session, world, in_te
     assert [(r.source, r.target, r.status) for r in rows] == [(key(root), key(doc), "suggested")]
 
 
-async def test_sweep_queues_every_project_with_embeddings(db_session, world, in_test_session, _no_queued_tasks):
-    assert await tasks._sweep_async() == []  # no default model
+async def test_sweep_queues_projects_with_or_without_embeddings(db_session, world, in_test_session, _no_queued_tasks):
+    assert await tasks._sweep_async() == []  # no indexed content
     model = await default_model(db_session, "sgt-mock")
     root = await issue(db_session, world, world.home, "Root")
     await issue(db_session, world, world.hidden, "Not embedded")
     await embed(db_session, model, root, A)
 
-    assert await tasks._sweep_async() == [world.home.id]
-    assert _no_queued_tasks == [{"project_id": world.home.id}]
+    assert await tasks._sweep_async() == sorted([world.home.id, world.hidden.id])
+    assert _no_queued_tasks == [{"project_id": project_id} for project_id in sorted([world.home.id, world.hidden.id])]
 
 
 async def test_tasks_are_registered_and_the_sweep_is_scheduled():

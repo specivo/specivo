@@ -21,6 +21,7 @@ write path, so an oversized ``X-Request-ID`` or ``User-Agent`` loses no event.
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar, Token
@@ -205,6 +206,9 @@ class AuditEvent(StrEnum):
     PROJECT_AGENT_CONFIRM_CHANGED = "project_agent_confirm_changed"
     # A project's ``graph_people_edges`` changed (details: ``project_key``, ``old``, ``new``).
     PROJECT_PEOPLE_EDGES_CHANGED = "project_people_edges_changed"
+    CROSS_PROJECT_SUGGESTIONS_CHANGED = "cross_project_suggestions_changed"
+    # A project's ``search_impressions`` choice changed (details: ``project_key``, ``old``, ``new``, ``effective``).
+    PROJECT_SEARCH_IMPRESSIONS_CHANGED = "project_search_impressions_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -251,6 +255,10 @@ class AuditEvent(StrEnum):
     # The admin generated, rotated or revoked a provider's SCIM token, or switched SCIM.
     SCIM_CONFIG_CHANGED = "scim_config_changed"
     SESSIONS_REVOKED = "sessions_revoked"
+    # An administrator's log shipper read a page of the audit export feed (details: ``after``, the
+    # cursor it read from, or ``since``; ``next_cursor``; ``count``; ``profile``). Written only for a page
+    # that held other events, so polling an idle instance adds nothing.
+    AUDIT_EXPORT_READ = "audit_export_read"
     # Money. A currency switched on or off for pickers (details: ``code``,
     # ``is_active``); the instance or a project reporting currency changed
     # (``scope`` instance/project, ``project_key``, ``old``, ``new``; a
@@ -319,6 +327,7 @@ class AuditEvent(StrEnum):
     AI_BILLING_ACCOUNT_CREATED = "ai_billing_account_created"
     AI_BILLING_ACCOUNT_UPDATED = "ai_billing_account_updated"
     AI_BILLING_ACCOUNT_DEACTIVATED = "ai_billing_account_deactivated"
+    AI_EMPLOYER_TAX_DEFAULT_CHANGED = "ai_employer_tax_default_changed"
     AI_USAGE_PAYER_DEFAULT_CHANGED = "ai_usage_payer_default_changed"
     # A project's AI provider set or removed by an instance administrator (details: ``op``
     # ``set`` / ``removed``, ``project_key``, ``provider``, ``model``, ``host`` of the base URL,
@@ -398,6 +407,10 @@ class AuditEvent(StrEnum):
     # per run that deleted any, no user, and in ``details`` the ``cutoff`` (first day kept),
     # ``retention_months``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
     CREDENTIAL_AUDIT_PURGED = "credential_audit_purged"
+    # The daily purge deleted search impressions past ``SEARCH_IMPRESSION_RETENTION_DAYS``: one row per
+    # run that deleted any, no user, and in ``details`` the ``cutoff`` (first instant kept),
+    # ``retention_days``, ``deleted`` and whether the run ``stopped_early`` (the next run goes on).
+    SEARCH_IMPRESSIONS_PURGED = "search_impressions_purged"
     # MCP tool calls on AI usage (every MCP call is audited): logging, and editing, excluding or including.
     AI_USAGE_LOGGED = "ai_usage_logged"
     AI_USAGE_CHANGED = "ai_usage_changed"
@@ -429,17 +442,39 @@ class AuditEvent(StrEnum):
     # through a key, ``api_key_id``). Never the token or the scope's values.
     CREDENTIAL_ISSUED = "credential_issued"
     CREDENTIAL_REVOKED = "credential_revoked"
-    # An administrator asked to retire (delete) an embedding model, and how the retire task ended
-    # (``specivo.services.embedding_model_retire``). Details: ``model_id``, ``model_name``, ``task_id``,
-    # ``restarted`` (a failed or stale retire started again) and, through a key, ``api_key_id`` with
+    # The embedding model lifecycle (``specivo.services.embedding_model_lifecycle``): a model registered
+    # (``building``), activated (made the default; ``previous_model_id``), retired (the model it replaced;
+    # ``replaced_by``) or rebuilt (a retired model made ``building`` again). Details: ``model_id``,
+    # ``model_name``, ``fingerprint`` and, through a key, ``api_key_id`` with ``agent_session`` and
+    # ``on_behalf_of`` / ``autonomous``; from the command line ``cli``.
+    EMBEDDING_MODEL_REGISTERED = "embedding_model_registered"
+    EMBEDDING_MODEL_ACTIVATED = "embedding_model_activated"
+    EMBEDDING_MODEL_RETIRED = "embedding_model_retired"
+    EMBEDDING_MODEL_REBUILT = "embedding_model_rebuilt"
+    # Someone asked to drop (delete) an embedding model, and how the drop task ended
+    # (``specivo.services.embedding_model_drop``). Details: ``model_id``, ``model_name``, ``task_id``,
+    # ``restarted`` (a failed or stale drop started again), ``reason`` (``requested`` or ``grace_period``)
+    # and, through a key, ``api_key_id`` with
     # ``agent_session`` and ``on_behalf_of`` / ``autonomous``; the outcome rows add ``requested_by`` (the
     # administrator's id), ``dropped`` (the partitions) or ``error`` (the error's name and code only).
-    EMBEDDING_MODEL_RETIRE_REQUESTED = "embedding_model_retire_requested"
-    EMBEDDING_MODEL_RETIRED = "embedding_model_retired"
-    EMBEDDING_MODEL_RETIRE_FAILED = "embedding_model_retire_failed"
+    EMBEDDING_MODEL_DROP_REQUESTED = "embedding_model_drop_requested"
+    EMBEDDING_MODEL_DROPPED = "embedding_model_dropped"
+    EMBEDDING_MODEL_DROP_FAILED = "embedding_model_drop_failed"
     # An administrator started a background embedding backfill of a model: ``model_id``, ``model_name``,
-    # ``task_id``, ``reembed``, ``restart`` and the key's principal as above.
+    # ``task_id``, ``restart`` and the key's principal as above.
     EMBEDDING_BACKFILL_STARTED = "embedding_backfill_started"
+    # Someone asked for a full-text reindex or a link graph rebuild (``job`` fts_reindex or link_rebuild,
+    # ``scope`` instance or project:<id>, ``task_id``, ``restart``, ``force`` for a rebuild, and the key's
+    # principal as above). The job row records the same person (``maintenance_jobs.requested_by_id``).
+    MAINTENANCE_RUN_REQUESTED = "maintenance_run_requested"
+    # The audit log's own retention (``specivo.services.audit_retention``), written as the system: a month
+    # dropped (``partition``, ``bounds``, ``rows_estimate``, ``retention_months``, ``cutoff``), old rows
+    # deleted from the default partition (``rows``, ``cutoff``), a run that failed something (``failures``
+    # with each target's error class and SQLSTATE, ``consecutive_failures``), and the first clean run after.
+    AUDIT_PARTITION_DROPPED = "audit_partition_dropped"
+    AUDIT_ROWS_PRUNED = "audit_rows_pruned"
+    AUDIT_RETENTION_FAILED = "audit_retention_failed"
+    AUDIT_RETENTION_RECOVERED = "audit_retention_recovered"
     # The nightly conversations orphan sweep (``specivo.tasks.conversations``).
     CONVERSATION_ORPHAN_FOUND = "conversation_orphan_found"
     CONVERSATION_ACCESS_REPAIRED = "conversation_access_repaired"
@@ -574,7 +609,7 @@ _AI_SPEND_BUDGET_EVENTS = frozenset(
 )
 _AI_BILLING_EVENTS = (
     _AI_BILLING_ACCOUNT_ROW_EVENTS
-    | {AuditEvent.AI_USAGE_PAYER_DEFAULT_CHANGED}
+    | {AuditEvent.AI_USAGE_PAYER_DEFAULT_CHANGED, AuditEvent.AI_EMPLOYER_TAX_DEFAULT_CHANGED}
     | _AI_REIMBURSEMENT_CLAIM_EVENTS
     | _AI_SPEND_BUDGET_EVENTS
 )
@@ -644,6 +679,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.ROLE_DELETED,
             AuditEvent.PROJECT_ANONYMOUS_PERMISSIONS_CHANGED,
             AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
+            AuditEvent.CROSS_PROJECT_SUGGESTIONS_CHANGED,
+            AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,
             AuditEvent.CALENDAR_FEED_ROTATED,
@@ -795,6 +832,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.AI_BILLING_ACCOUNT_UPDATED,
             AuditEvent.AI_BILLING_ACCOUNT_DEACTIVATED,
             AuditEvent.AI_USAGE_PAYER_DEFAULT_CHANGED,
+            AuditEvent.AI_EMPLOYER_TAX_DEFAULT_CHANGED,
             AuditEvent.PROJECT_AI_PROVIDER_CHANGED,
             AuditEvent.AI_SPEND_BUDGET_CREATED,
             AuditEvent.AI_SPEND_BUDGET_UPDATED,
@@ -807,13 +845,24 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EXTERNAL_SYSTEM_DEACTIVATED,
             AuditEvent.EXTERNAL_SYSTEM_REACTIVATED,
             AuditEvent.CREDENTIAL_AUDIT_PURGED,
+            AuditEvent.SEARCH_IMPRESSIONS_PURGED,
             AuditEvent.CONVERSATION_ORPHAN_FOUND,
             AuditEvent.CONVERSATION_ACCESS_REPAIRED,
             AuditEvent.CONVERSATION_PARTITIONS_CREATED,
-            AuditEvent.EMBEDDING_MODEL_RETIRE_REQUESTED,
+            AuditEvent.EMBEDDING_MODEL_REGISTERED,
+            AuditEvent.EMBEDDING_MODEL_ACTIVATED,
             AuditEvent.EMBEDDING_MODEL_RETIRED,
-            AuditEvent.EMBEDDING_MODEL_RETIRE_FAILED,
+            AuditEvent.EMBEDDING_MODEL_REBUILT,
+            AuditEvent.EMBEDDING_MODEL_DROP_REQUESTED,
+            AuditEvent.EMBEDDING_MODEL_DROPPED,
+            AuditEvent.EMBEDDING_MODEL_DROP_FAILED,
             AuditEvent.EMBEDDING_BACKFILL_STARTED,
+            AuditEvent.MAINTENANCE_RUN_REQUESTED,
+            AuditEvent.AUDIT_PARTITION_DROPPED,
+            AuditEvent.AUDIT_ROWS_PRUNED,
+            AuditEvent.AUDIT_RETENTION_FAILED,
+            AuditEvent.AUDIT_RETENTION_RECOVERED,
+            AuditEvent.AUDIT_EXPORT_READ,
         ],
         AuditCategory.ADMINISTRATION,
     ),
@@ -906,6 +955,17 @@ def matching_events(query: str = "", category: AuditCategory | None = None) -> l
     )
 
 
+#: The version of each event type's ``details`` shape, for the export feed's ``schema_version``. Every
+#: type starts at 1 (not listed); raise a type's number when its details change in a way a receiver
+#: must know about (a key renamed, removed or given another meaning), and say so in the guide.
+EVENT_SCHEMA_VERSIONS: dict[AuditEvent, int] = {}
+
+
+def schema_version_of(event_type: str) -> int:
+    """The ``details`` schema version of *event_type* (1 unless :data:`EVENT_SCHEMA_VERSIONS` says otherwise)."""
+    return EVENT_SCHEMA_VERSIONS.get(AuditEvent(event_type), 1) if event_type in _VALID_EVENTS else 1
+
+
 #: Widths of the ``security_audit_logs`` columns a client's headers end up in.
 _REQUEST_ID_MAX = 36
 _USER_AGENT_MAX = 512
@@ -941,6 +1001,9 @@ def _bounded(event: dict[str, Any]) -> dict[str, Any]:
         details = {**details, "query": query[:SEARCH_QUERY_MAX]}
     return {
         **event,
+        # Made when the event is recorded (the first time it passes here), kept on later passes.
+        "event_id": event.get("event_id") or uuid.uuid7(),
+        "schema_version": event.get("schema_version") or schema_version_of(str(event.get("event_type") or "")),
         "request_id": _cut(event.get("request_id"), _REQUEST_ID_MAX),
         "user_agent": _cut(event.get("user_agent"), _USER_AGENT_MAX),
         "ip_address": _cut(event.get("ip_address"), _IP_ADDRESS_MAX),
@@ -1050,6 +1113,9 @@ def record_event(
     details: dict[str, Any] | None = None,
     resource_type: str | None = None,
     resource_id: int | None = None,
+    project_id: int | None = None,
+    permission: str | None = None,
+    agent_session_id: int | None = None,
 ) -> bool:
     """Append an event to the bound audit buffer; ``True`` when it was buffered.
 
@@ -1064,12 +1130,14 @@ def record_event(
         return False
     context.events.append(
         {
+            "event_id": uuid.uuid7(),
             "event_type": str(event_type),
             "user_id": user_id,
             "resource_type": resource_type,
             "resource_id": resource_id,
-            "project_id": None,
-            "permission": None,
+            "project_id": project_id,
+            "permission": permission,
+            "agent_session_id": agent_session_id,
             "ip_address": context.ip_address,
             "request_id": context.request_id,
             "user_agent": context.user_agent,
@@ -1599,14 +1667,20 @@ class SecurityAuditService:
         result_count: int = 0,
         type_counts: dict[str, int] | None = None,
         request: Request | None = None,
+        event_id: uuid.UUID | None = None,
     ) -> SecurityAuditLog:
-        """Log a search query. Core feature — always persisted."""
+        """Log a search query. Core feature — always persisted.
+
+        *event_id*, when given, is the search id its impression is stored under
+        (``specivo.services.search_impressions``): the row that holds the query text.
+        """
         info = self.request_info(request)
         details: dict[str, Any] = {
             "query": query,
             "mode": mode,
             "result_count": result_count,
         }
+        extra: dict[str, Any] = {"event_id": event_id} if event_id is not None else {}
         if scope:
             details["scope"] = scope
         if filters:
@@ -1621,6 +1695,7 @@ class SecurityAuditService:
             request_id=info["request_id"],
             user_agent=info["user_agent"],
             details=details,
+            **extra,
         )
 
     async def log_resource_viewed(
@@ -2084,9 +2159,8 @@ class SecurityAuditService:
         project_id: int | None = None,
         request: Request | None = None,
     ) -> SecurityAuditLog:
-        """Log an AI billing account added, changed or deactivated, a project's payer default changed,
-        a step of an AI reimbursement claim (``resource_type`` ``ai_reimbursement_claim``), or an AI
-        spend budget set, changed, removed or alerting (``ai_spend_budget``).
+        """Log an AI billing account change, a payer or tax default change,
+        an AI reimbursement claim step, or a spend budget change or alert.
 
         Written in the caller's transaction, in a savepoint, like
         :meth:`log_exchange_rate_change`.

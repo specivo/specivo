@@ -29,6 +29,27 @@ from specivo.mcp.untrusted import UserText
         "subscription_id": "The subscription or company plan ID.",
         "starts_on": "First day, YYYY-MM-DD.",
         "ends_on": "Last day, YYYY-MM-DD (update: '' reopens).",
+        "periods": "add: [{plan_key or provider + plan_name, amount, currency, starts_on, ...}].",
+        "provider": "",
+        "plan_name": "",
+        "billing_period": "month or year.",
+        "notes": "",
+        "seat_count": "update: a company plan's seats.",
+        "tool_slugs": "update: [] = the provider's tools.",
+        "amount": "update: e.g. '112.00'.",
+        "tax_amount": "update: tax included in the gross fee; '' clears.",
+        "plan_key": "update: a preset key or 'custom'.",
+        "SubscriptionPeriod.plan_key": "A preset key (op='presets') or 'custom'.",
+        "SubscriptionPeriod.provider": "Custom plan: e.g. anthropic.",
+        "SubscriptionPeriod.plan_name": "",
+        "SubscriptionPeriod.tool_slugs": "Default: the provider's tools.",
+        "SubscriptionPeriod.amount": "Fee per period, tax included, e.g. '112.00'.",
+        "SubscriptionPeriod.tax_amount": "Tax included in the gross fee, e.g. '12.00'.",
+        "SubscriptionPeriod.billing_period": "month (default) or year.",
+        "SubscriptionPeriod.starts_on": "First day, YYYY-MM-DD.",
+        "SubscriptionPeriod.ends_on": "Last day, included; omit while it runs.",
+        "SubscriptionPeriod.notes": "",
+        "SubscriptionPeriod.seat_count": "Company plans: seats paid for.",
     },
     description=(
         "Manage the personal flat-rate AI subscriptions (Claude Pro/Max, ChatGPT Plus/Pro, Cursor, Copilot, "
@@ -77,9 +98,7 @@ async def specivo_ai_subscriptions(  # noqa: PLR0913
     subscription_id: Annotated[
         int | None, Field(description="update, end, delete and the member ops: the subscription or company plan ID.")
     ] = None,
-    company: Annotated[
-        bool, Field(description="list, add: company seat plans instead of personal ones (administrators).")
-    ] = False,
+    company: Annotated[bool, Field(description="list, add: company seat plans (administrators).")] = False,
     seat_count: Annotated[int | None, Field(description="update: a company plan's number of seats.", ge=1)] = None,
     member_id: Annotated[int | None, Field(description="end_member, remove_member: the member ID.")] = None,
     plan_key: Annotated[str | None, Field(description="update: a preset key or 'custom'.")] = None,
@@ -90,6 +109,9 @@ async def specivo_ai_subscriptions(  # noqa: PLR0913
     ] = None,
     amount: Annotated[
         str | int | float | None, Field(description="update: the fee per period as a string, e.g. '112.00'.")
+    ] = None,
+    tax_amount: Annotated[
+        str | None, Field(description="update: invoice tax in the fee currency. Empty clears it.")
     ] = None,
     currency: Annotated[str | None, Field(description="update: ISO currency code.")] = None,
     billing_period: Annotated[str | None, Field(description="update: month or year.")] = None,
@@ -114,6 +136,7 @@ async def specivo_ai_subscriptions(  # noqa: PLR0913
         "plan_name": plan_name,
         "tool_slugs": tool_slugs,
         "amount": amount,
+        "tax_amount": tax_amount,
         "currency": currency,
         "billing_period": billing_period,
         "starts_on": starts_on,
@@ -152,6 +175,7 @@ async def specivo_ai_subscriptions(  # noqa: PLR0913
         "op": "",
         "owner": "'instance' for company accounts, or a login (admins).",
         "reimburse_share": "0 to 1 as a string, e.g. '0.5'; '' clears.",
+        "tax_recoverable_share": "Recoverable subscription tax share (0 to 1); '' restores the default.",
     },
     description=(
         "Manage AI billing accounts: what AI usage is paid through (a corporate gateway, a company plan, a "
@@ -189,6 +213,9 @@ async def specivo_ai_billing_accounts(  # noqa: PLR0913
     reimburse_share: Annotated[
         str | int | float | None, Field(description="create, update: 0 to 1 as a string, e.g. '0.5'; '' clears.")
     ] = None,
+    tax_recoverable_share: Annotated[
+        str | None, Field(description="Recoverable subscription tax share, 0 to 1.")
+    ] = None,
     route_patterns: Annotated[
         list[str] | None, Field(description="create, update: route patterns, e.g. ['corp-*'] ([] clears).")
     ] = None,
@@ -207,6 +234,7 @@ async def specivo_ai_billing_accounts(  # noqa: PLR0913
         "kind": kind,
         "payer": payer,
         "reimburse_share": reimburse_share,
+        "tax_recoverable_share": tax_recoverable_share,
         "route_patterns": route_patterns,
         "tool_slugs": tool_slugs,
         "default_cost_type": default_cost_type,
@@ -320,9 +348,7 @@ async def specivo_ai_spend_budgets(
     billing_account: Annotated[
         str | int | None, Field(description="create: the billing account, an id or slug (yours first).")
     ] = None,
-    payer: Annotated[
-        str | None, Field(description="create: employer or employee, for a budget on that payer's whole spend.")
-    ] = None,
+    payer: Annotated[str | None, Field(description="create: employer or employee (that payer's whole spend).")] = None,
     amount: Annotated[
         str | int | None, Field(description="create, update: the monthly budget as a string, e.g. '500'.")
     ] = None,

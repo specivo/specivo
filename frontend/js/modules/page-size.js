@@ -8,7 +8,13 @@ import { pageSize, sameOriginUrl } from '../lib/safe-url';
 
 function go(base, params) {
     var target = sameOriginUrl(base, params);
-    if (target) window.location.assign(spUrl(target));
+    if (!target) return;
+    var path = spUrl(target);
+    var query = path.indexOf('?');
+    var destination = new URL(window.location.origin);
+    destination.pathname = query === -1 ? path : path.slice(0, query);
+    destination.search = query === -1 ? '' : path.slice(query);
+    window.location.assign(destination.href);
 }
 
 export function initPageSize() {

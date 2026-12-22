@@ -26,6 +26,7 @@ from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
 from specivo.mcp.register.ai_spend import specivo_ai_reimbursement_claims
+from specivo.mcp.server import mcp as mcp_server
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
@@ -175,5 +176,5 @@ async def test_an_admin_agent_cannot_decide_its_persons_claim(
 async def test_hints_and_the_setup_guide() -> None:
     hints = TOOL_ANNOTATIONS["specivo_ai_reimbursement_claims"]
     assert hints.read_only_hint is False and hints.destructive_hint is True and hints.idempotent_hint is False
-    guide = generate_setup_guide()
-    assert "specivo_ai_reimbursement_claims" in guide and "Claim back AI usage you paid for" in guide
+    assert "reimbursement claims" in generate_setup_guide()
+    assert "withdraw" in (mcp_server.tool_help("specivo_ai_reimbursement_claims") or "")

@@ -36,8 +36,8 @@ async def _op(w: World, who: str, op: str, **kwargs: Any) -> str:
 async def world(db_session: AsyncSession) -> World:
     w = await build_world(db_session, "DGM")
     await _op(w, "recorder", "create", title="Shorten the token expiry", statement="One hour.", source=w.ref("open"))
-    await _op(w, "recorder", "link", number=1, link_type="implemented_by", target_ref=w.ref("open"))
-    await _op(w, "recorder", "link", number=1, link_type="documented_in", target_ref=w.page_ref)
+    await _op(w, "recorder", "link", number=1, link_type="implemented_by", other_ref=w.ref("open"))
+    await _op(w, "recorder", "link", number=1, link_type="documented_in", other_ref=w.page_ref)
     await _op(w, "recorder", "create", title="Hourly tokens", statement="Tokens expire hourly.")
     await _op(w, "recorder", "supersede", number=1, by=2)
     return w

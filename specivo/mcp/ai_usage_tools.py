@@ -270,9 +270,7 @@ async def _issue(session: AsyncSession, user: User, ref: str) -> Issue:
 
 
 async def _project(session: AsyncSession, user: User, key: str) -> Project:
-    project = await _projects.get_by_key(session, key.strip().upper())
-    await _projects.require_project_access(session, project, user)
-    return project
+    return await _projects.get_readable_by_key(session, key.strip().upper(), user)
 
 
 async def _session_issue(session: AsyncSession, user: User) -> tuple[Project, Issue] | None:

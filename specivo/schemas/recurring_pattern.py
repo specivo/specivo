@@ -269,6 +269,8 @@ class SkippedOccurrenceOut(BaseModel):
     ``last_writer_inactive``, ``last_writer_reassigned``. With a ``*_not_permitted`` code,
     ``missing_permission`` names what was lacking
     (``add_issues`` or ``set_issues_private``; None when unknown).
+    If the workflow refuses the template status, the reason is
+    ``template_status_not_allowed`` with no missing permission.
     A caller who may not manage recurring tasks sees ``generator`` and None instead.
     """
 

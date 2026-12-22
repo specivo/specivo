@@ -28,7 +28,7 @@ for a deployment you rely on, pin an explicit tag so you know exactly what is ru
 
 ```bash
 docker compose pull
-docker compose stop api celery-worker celery-embeddings celery-beat
+docker compose stop api celery-worker celery-embeddings celery-media celery-beat
 docker compose up -d
 ```
 
@@ -179,6 +179,212 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 ```
 
 After that there is no way back except your backup.
+
+## Upgrading to 0.20.0
+
+After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.
+
+### Link suggestions across projects
+
+The upgrade leaves cross-project suggestions off. After upgrading, enable the instance setting and
+opt in both projects if you want to use them. See [Suggestions across projects](../wiki/history-linking.md#suggestions-across-projects).
+
+### The media worker has its own image
+
+Refresh `docker-compose.yml` from the 0.20.0 release before you pull and
+restart. The API and general workers still use the image selected by
+`SPECIVO_VERSION`. The `celery-media` service pulls the matching tag with
+`-media` appended, for example `specivo/specivo:0.20.0-media`. Both tags are
+published to Docker Hub and GHCR. The media image contains `ffprobe`.
+
+If you maintain a custom Compose file, update the image for `celery-media`
+and keep its media network, read-only mount and Valkey ACL settings. If you
+mirror images, copy both tags to your registry. Set `SPECIVO_MEDIA_IMAGE` if
+the media image has a different name or you want to pin its digest.
+
+Rollback to a pre-0.20.0 version uses that version's Compose file. If you keep
+the new Compose file, point `SPECIVO_MEDIA_IMAGE` to the old shared image,
+for example `specivo/specivo:0.19.0`.
+
+### MCP connections per client address
+
+Take the new `nginx/default.conf` with the release. It adds `limit_conn_zone specivo_mcp` and
+`limit_conn specivo_mcp 64` on `/mcp/`: one client address may hold at most 64 open MCP connections,
+and nginx answers HTTP 429 past that. An agent holds one event stream plus one connection per tool
+call running, so ordinary agents never reach it. If you replaced the file with your own, or another
+proxy stands in front of Specivo, see
+[Proxies in front of Specivo](configuration.md#proxies-in-front-of-specivo): behind a proxy that does
+not pass the client's address on, every client shares one address and this one limit.
+
+- **What to do:** take the new `nginx/default.conf` (or add the two lines to your own copy), then
+  `docker compose restart nginx` so nginx reads it.
+
+### `KILL_TOKEN` is gone (migration `0161`)
+
+The emergency kill switch was never switched on: its API was not mounted, so `KILL_TOKEN` did
+nothing. 0.20.0 removes the setting, the unused code and its two empty tables (`kill_events`,
+`kill_trigger_configs`). To stop an agent, deactivate its account or revoke its API keys and
+credentials, and switch its Hermes receivers off.
+
+- **What to do:** delete the `KILL_TOKEN=` line from `.env` if you have one. A value left there is
+  ignored, so it does not stop the upgrade.
+
+### MCP tools: renamed parameters and shorter answers
+
+Parameters that name an item now follow one scheme: `ref` for an item of any kind, `issue_ref` for an
+issue, `other_ref` for the second end of a pairing. The old names are gone (no aliases):
+
+| Tool | Old parameter | New parameter |
+|---|---|---|
+| `specivo_add_relation` | `issue_to_key` | `other_ref` |
+| `specivo_metadata` | `target_ref` | `ref` |
+| `specivo_tag` | `target_ref` | `ref` |
+| `specivo_dismiss_finding` | `subject_ref` | `ref` |
+| `specivo_decisions` | `target_ref` (link, unlink) | `other_ref` |
+| `specivo_decisions` | `item_ref` (list filter) | `ref` |
+| `specivo_link_passage` | `target_ref` | `other_ref` |
+
+The REST API keeps its field names (`issue_to_key` on `POST /api/v1/issues/{key}/relations/`).
+
+What the tools print changed too:
+
+- `specivo_show_issue` and `specivo_read_wiki` no longer print `Lock version:` (no issue or wiki tool needs
+  it from the agent). `Created:` and `Updated:` read `2026-12-20 17:25 Asia/Bangkok`: to the minute, in the
+  key owner's time zone, named.
+- Their `Links to:`, `Linked from:`, `Related:` and `Decisions:` lines list at most 8 items, titles cut
+  at 60 characters, then `+N more: specivo_get_links`.
+- `Possibly related (suggested, not linked):` lists up to 3 items without scores, and is left out with
+  `metadata_only=true`. `specivo_get_links(ref, include_suggestions=true)` has the scores.
+- Tool descriptions in `tools/list` no longer end with `Details: specivo_setup_guide(tool=...)`.
+- `specivo_setup_guide()` is about 15 KB instead of 57 KB: concepts, toolsets and workflows. Per-tool
+  detail is in each tool's full help (`specivo_setup_guide(tool="<name>")`).
+
+- **What to do:** update agent skills, prompts and scripts that call these tools with the old names.
+  A call with an old or unknown parameter name fails with the tool's parameter list, so an agent can
+  correct it.
+
+### External PostgreSQL 15 to 17 (migration `0163`)
+
+External PostgreSQL 15–17 can start Specivo again. If you are upgrading directly from 0.18.0,
+take a [backup](backup-restore.md) and stop the whole Specivo stack before starting the 0.20.0
+image against your existing supported external database. The image applies the intervening
+migrations. The [0.19.0 upgrade steps](#upgrade-steps-0190) describe the other preparation for
+those migrations. For a direct upgrade to 0.20.0, the server can be PostgreSQL 15 or newer.
+
+If you are moving a 0.19.0 database to PostgreSQL 15 or 16, upgrade Specivo to 0.20.0
+on the original server before taking the dump. Migration `0163` replaces an AI usage
+constraint whose original expression requires PostgreSQL 17 or newer. A downgrade
+across that migration needs PostgreSQL 17 or newer.
+The [database check](configuration.md#database-check) shows the server version, extension
+checks, and the warning for majors outside continuous testing.
+
+### Audit events get an event id (migration `0166`)
+
+Every security audit row gets a stable `event_id` and a `schema_version`, for the new
+[export feed](audit-log.md#export-feed). The migration fills the rows already there, so it
+rewrites the whole audit log once, in one transaction: allow about a minute per million rows. The
+audit log is locked until it ends (requests wait, so upgrade with the stack stopped as usual), and
+it needs **free disk space about the size of the whole audit log with its indexes**, freed again
+by autovacuum afterwards. Check the size before you upgrade:
+
+```bash
+docker compose exec db psql -U specivo -d specivo -c \
+  "SELECT pg_size_pretty(sum(pg_total_relation_size(inhrelid))) FROM pg_inherits WHERE inhparent = 'security_audit_logs'::regclass"
+```
+
+If the disk is short, lower `AUDIT_LOG_RETENTION_MONTHS` and let the daily job drop old months
+before upgrading, or add space.
+
+### Maintenance runs record who started them (migration `0167`)
+
+The search index rebuild, the link graph rebuild and the embedding backfill now record who asked
+for the current run (`requested_by_id`, `run_options` in the
+[job records](configuration.md#maintenance-jobs)), and asking for a reindex or a rebuild writes
+`maintenance_run_requested` to the audit log. The audit log's own retention writes a row for each
+month it drops and for repeated failures (see [Retention](audit-log.md#retention)). Runs from
+before the upgrade name nobody. Nothing to do by hand.
+
+### AI usage storage (migration `0168`)
+
+Migration `0168` copies existing AI usage into monthly database partitions.
+On installations with substantial usage history, allow time for the copy and
+index builds. The migration holds exclusive locks on the usage table and the
+tables that reference it. If it cannot acquire a lock within 30 seconds, it
+names the table and you can retry in a quiet maintenance window. Allow disk
+space for both copies and the database write-ahead log. A downgrade copies the
+rows back into one table and takes the same locks.
+
+### Replacing the embedding model (migration `0169`)
+
+Embedding models now have a state (`building`, `active`, `retired`) and a fingerprint of their
+files, and a new model can be built next to the current one and switched to in one step (see
+[Changing the model](semantic-search.md#changing-the-model)). The migration makes the default model
+`active` and any other registered model `retired` (with no retire date, so the automatic drop
+leaves it alone; drop it yourself if you do not need it). The worker fills in the fingerprint of
+the active model when it starts. The unused `project_embedding_configs` table is dropped.
+
+- **Renamed:** deleting a model is now called a drop. Its status moved from
+  `.../embedding-models/{id}/retire/status/` to `.../{id}/drop/status/`, the model list says
+  `dropping` instead of `retiring`, the job is `embedding_model_drop`, and the audit events are
+  `embedding_model_drop_requested`, `embedding_model_dropped`, `embedding_model_drop_failed`.
+  `embedding_model_retired` now means a model was replaced; older rows keep their old meaning.
+- **Removed:** `--reembed` of `backfill_embeddings` and `?reembed=true` of the background backfill.
+  To use new model files, register them as a new model instead of writing them over the old ones;
+  changed files under a registered model are refused (`embedding_model_files_changed`).
+- **New setting:** `EMBEDDING_RETIRED_DROP_AFTER_DAYS` (default `7`).
+- **What to do:** nothing for the upgrade itself. Scripts that call `retire/status/` or pass
+  `reembed` need the new names.
+
+### Search impressions (migration `0171`)
+
+Searches by signed-in people and agents now keep the ids, ranks and scores of the results they
+returned, for the offline comparison of embedding models (`make eval-search`); see
+[Search impressions](../projects/index.md#search-impressions). The migration adds the empty
+`search_impressions` table.
+
+- **New settings:** `SEARCH_IMPRESSIONS_ENABLED` (default `true`) and
+  `SEARCH_IMPRESSION_RETENTION_DAYS` (default `90`).
+- **New project setting:** `search_impressions`. Public projects store impressions unless set to
+  `false`; private projects store none until set to `true`.
+- **What to do:** to collect impressions in a private project, a project manager sets
+  `PATCH /api/v1/projects/{key}/ {"search_impressions": true}` while signed in. To store none at
+  all, set `SEARCH_IMPRESSIONS_ENABLED=false`.
+
+### Agent evidence trail (migration `0172`)
+
+History entries, wiki versions and issues now record the agent session they were written in, so a
+reader can open [what the agent searched and read before the write](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail).
+The migration adds a nullable `agent_session_id` column to `journals`, `wiki_contents` and
+`issues`, and `on_behalf_of_id` (the person an agent wrote the version for) to `wiki_contents`; it
+rewrites no rows and takes a moment.
+
+- **What to do:** nothing. Writes made before the upgrade have no trail. A trail reaches back as far
+  as the shorter of `SEARCH_IMPRESSION_RETENTION_DAYS` and `AUDIT_LOG_RETENTION_MONTHS`.
+
+### Link graph dates (migration `0174`)
+
+Startup dates existing text links using the issue creation date, comment date,
+or first recorded wiki page date. Date-window reads can then include links from
+older imported or restored text. The source date is used for links in the
+current text, and historical links which were removed remain absent.
+
+Allow a maintenance window on instances with large link graphs: migration
+`0174` rewrites every stored text link under an exclusive lock on the link
+table, so link reads and writes wait until it ends (downtime). The duration and
+write-ahead log space depend on the number of those links. If it cannot acquire
+the lock within 30 seconds, it says so and you can retry in a quiet maintenance
+window. A downgrade restores their original write dates and takes the same lock.
+
+### Link suggestions record both projects (migration `0176`)
+
+For [link suggestions across projects](#link-suggestions-across-projects), every stored suggestion
+now records the project of each end. Migration `0176` adds the column, fills it with one `UPDATE` of
+every row of `entity_suggestions`, makes it `NOT NULL`, adds its foreign key and builds its index
+without `CONCURRENTLY`. The table is locked while it runs, so on an instance with many suggestions
+allow some minutes and write-ahead log space; on a small one it takes a moment. A downgrade deletes
+the cross-project suggestions and the instance setting that allows them.
+
+- **What to do:** nothing besides the time. The nightly computation fills in suggestions as before.
 
 ## Upgrading to 0.19.0
 

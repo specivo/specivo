@@ -59,6 +59,7 @@
 @import "./versions.css";
 @import "./attachments.css";
 @import "./backlinks.css";
+@import "./evidence-trail.css";
 @import "./context-panel.css";
 @import "./link-graph.css";
 @import "./sprints.css";
@@ -98,6 +99,7 @@
 @import "./pages/notifications.css";
 @import "./pages/notification-preferences.css";
 @import "./pages/reschedule-preview.css";
+@import "./pages/knowledge-health.css";
 
 /* Form control sizing and the select arrow: last, so it wins over the
    per-component control rules above. */

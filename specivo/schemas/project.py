@@ -150,6 +150,11 @@ class ProjectUpdate(BaseModel):
     branch_name: BranchNameConfig | None = None
     # Suggest similar issues on the new issue form (on unless set to false).
     similar_issues: bool | None = None
+    typed_link_hints: bool | None = None
+    # Store search impressions (result refs, ranks and scores of searches) for this project's items:
+    # true or false; an explicit null follows the visibility (a private project stores none, a public
+    # one stores). Left out: unchanged.
+    search_impressions: bool | None = None
     # The knowledge health rule parameters; replaces the stored object (what it leaves out takes the defaults).
     knowledge_health: KnowledgeHealthConfig | None = Field(
         default=None,
@@ -181,6 +186,9 @@ class ProjectUpdate(BaseModel):
             "stronger suggestions. Applies from the next computation of the project's suggestions."
         ),
     )
+    similar_links_cross_project: bool | None = None
+    similar_links_method: Literal["auto", "keyword", "embedding", "off"] | None = None
+    similar_links_keyword_threshold: float | None = Field(default=None, ge=0.05, le=0.9)
     # Concept extraction with the project's AI provider (off unless switched on).
     concept_extraction: bool | None = Field(
         default=None,
@@ -367,12 +375,21 @@ class ProjectOut(BaseModel):
     # Whether the project suggests similar issues on the new issue form (the
     # instance switch can still turn it off). ``None`` in list responses.
     similar_issues: bool | None = None
+    typed_link_hints: bool | None = None
+    # Detail only: the project's own search impressions choice (true, false, or null: follow the
+    # visibility) and whether its items' impressions are stored (off for a private project, on for a
+    # public one, unless the choice says otherwise).
+    search_impressions: bool | None = None
+    search_impressions_effective: bool | None = None
     # Detail only: the knowledge health rule parameters in effect (defaults filled in).
     knowledge_health: KnowledgeHealthConfig | None = None
     # The issue metadata keys that become link graph nodes (default ["component"]). ``None`` in list responses.
     graph_metadata_keys: list[str] | None = None
     # Detail only: the centred cosine similarity a suggested link needs in the project.
     similar_links_threshold: float | None = None
+    similar_links_cross_project: bool | None = None
+    similar_links_method: Literal["auto", "keyword", "embedding", "off"] | None = None
+    similar_links_keyword_threshold: float | None = None
     # Detail only: concept extraction switch, confidence threshold and run limit.
     concept_extraction: bool | None = None
     concept_confidence_threshold: float | None = None

@@ -171,7 +171,8 @@ def test_the_media_worker_is_isolated() -> None:
     assert {"--without-gossip", "--without-mingle", "--without-heartbeat"} <= set(command.split())
     # The task runs in PID 1 itself: a tool can neither kill nor stop it, and orphans are handed to it.
     assert "--pool=solo" in command.split()
-    assert media["image"] == compose["services"]["celery-worker"]["image"]
+    # The same release as the other workers, from the -media image: only that one carries ffprobe.
+    assert media["image"] == "${SPECIVO_MEDIA_IMAGE:-" + compose["services"]["celery-worker"]["image"] + "-media}"
 
     # No .env and no secrets: only the broker URL and its own settings.
     assert "env_file" not in media
@@ -238,16 +239,18 @@ def test_the_general_workers_do_not_take_the_media_queue() -> None:
 def test_the_dev_overlay_keeps_the_media_worker_isolated() -> None:
     services = _compose("docker-compose.yml", "docker-compose.dev.yml")["services"]
     media = services["celery-media"]
-    assert media["image"] == "specivo/specivo:dev"
+    assert media["image"] == "specivo/specivo:dev-media"
+    assert services["celery-worker"]["image"] == "specivo/specivo:dev"
     assert set(media["environment"]) == {"REDIS_URL", "PYTHONPATH"}
     assert all(volume.endswith(":ro") for volume in media["volumes"])
 
 
-def test_the_image_installs_ffmpeg_in_the_patched_apt_layer() -> None:
+def test_only_the_media_image_installs_ffmpeg() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text()
-    layer = re.search(r"RUN apt-get update -qq && apt-get upgrade -y -qq(.*?)\n\n", dockerfile, re.S)
-    assert layer is not None
-    assert "apt-get install -y -qq --no-install-recommends ffmpeg" in layer.group(1)
+    stages = dict(re.findall(r"^FROM \S+ AS (\S+)\n(.*?)(?=^FROM |\Z)", dockerfile, re.MULTILINE | re.DOTALL))
+    assert "apt-get install -y -qq --no-install-recommends ffmpeg" in stages["media"]
+    installs = {name for name, body in stages.items() for line in body.splitlines() if "ffmpeg" in line.split("#")[0]}
+    assert installs == {"media"}
 
 
 _docker = shutil.which("docker")

@@ -9,12 +9,16 @@ session, then call them.
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.i18n import recipient_timezone
 from specivo.mcp.client_context import agent_session_id_var
 from specivo.mcp.untrusted import content, one_line
 from specivo.models.agent_session import AgentSession
@@ -60,8 +64,12 @@ async def _log_tool(
     tool_name: str,
     details: dict | None = None,
     project_id: int | None = None,
+    *,
+    event_id: uuid.UUID | None = None,
 ) -> None:
     """Log an MCP tool call, with where the call came from when the request's audit context reaches it.
+
+    *event_id* names the row when the caller needs to point at it (a search's impression does).
 
     A call that names a project (``project_key`` in *details*) without *project_id* gets that
     project's id, so the row shows on the project's agent session timeline.
@@ -77,7 +85,10 @@ async def _log_tool(
         project_id = await session.scalar(
             select(Project.id).where(func.upper(Project.key) == log_details["project_key"].strip().upper())
         )
-    session.add(_tool_row(user, event_type, log_details, project_id))
+    row = _tool_row(user, event_type, log_details, project_id)
+    if event_id is not None:
+        row.event_id = event_id
+    session.add(row)
     agent_session_id = agent_session_id_var.get()
     if agent_session_id is not None:
         await session.execute(
@@ -118,6 +129,15 @@ class MeetingRef:
     def text(self) -> str:
         """The ref without its anchor, as the tools print it."""
         return meeting_ref(self.project_key, self.number)
+
+
+def stamped(moment: datetime, user: User) -> str:
+    """``2026-12-03 17:00 Asia/Bangkok``: *moment* to the minute in *user*'s time zone (else UTC), named."""
+    if moment.tzinfo is None:  # stored values are UTC; a naive one must not read as the server's zone
+        moment = moment.replace(tzinfo=UTC)
+    zone = recipient_timezone(user.timezone)
+    name = str(getattr(zone, "key", None) or "UTC")
+    return f"{moment.astimezone(zone).strftime('%Y-%m-%d %H:%M')} {name}"
 
 
 def _echo(ref: str) -> str:
@@ -168,8 +188,7 @@ async def _get_project(session: AsyncSession, user: User, key: str) -> Project:
     reveal that the project exists, or what a retired key was renamed to.
     """
     try:
-        project = await _project_svc.get_by_key(session, key)
-        await _project_svc.require_project_access(session, project, user)
+        project = await _project_svc.get_readable_by_key(session, key, user)
     except NotFoundError:
         raise NotFoundError(f"Project '{key}' not found") from None
     return project
@@ -198,7 +217,33 @@ async def _require_permission(
         # backstop, so it names no key at all.
         raise NotFoundError("Project not found") from None
     if not await check_permission(user, project_id, permission, session):
+        await _record_denied(session, user, project_id, str(permission))
         raise PermissionDeniedError(f"Permission '{permission}' denied for this project")
+
+
+async def _record_denied(session: AsyncSession, user: User, project_id: int, permission: str) -> None:
+    """Audit a refused tool call as ``access_denied``, naming its agent session and key; throttled.
+
+    Through ``audit_throttle`` (one row a minute per account, key, project and permission, repeats
+    counted), so an agent retrying in a loop cannot flood the log. Never raises.
+    """
+    from specivo.services import acting_principal, audit_throttle
+
+    principal = acting_principal.principal_for(user.id)
+    key_id = principal.api_key_id if principal is not None else None
+    details: dict[str, Any] = {"source": "mcp", "permission": permission, "api_key_id": key_id}
+    if principal is not None and principal.acts_for_someone_else:
+        details["on_behalf_of"] = principal.on_behalf_of_id
+    await audit_throttle.write(
+        session,
+        f"{AuditEvent.ACCESS_DENIED}:mcp:{user.id}:{key_id or '-'}:{project_id}:{permission}",
+        AuditEvent.ACCESS_DENIED,
+        user_id=user.id,
+        project_id=project_id,
+        permission=permission,
+        agent_session_id=agent_session_id_var.get(),
+        details=details,
+    )
 
 
 async def _require_read_permission(session: AsyncSession, user: User, project_id: int, permission: Permission) -> None:

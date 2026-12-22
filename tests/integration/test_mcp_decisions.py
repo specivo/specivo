@@ -84,12 +84,27 @@ async def test_supersede_link_and_unlink(world: World) -> None:
     cycle = await refused(world, "recorder", specivo_decisions, project_key="DLM", op="supersede", number=2, by=1)
     assert "superseded by this one" in cycle
 
-    linked = await _op(world, "recorder", "link", number=2, link_type="implemented_by", target_ref=world.ref("open"))
+    linked = await _op(world, "recorder", "link", number=2, link_type="implemented_by", other_ref=world.ref("open"))
     assert f"implemented_by {world.ref('open')}" in linked
-    await _op(world, "recorder", "link", number=2, link_type="relates", target_ref=world.page_ref)
-    removed = await _op(world, "recorder", "unlink", number=2, target_ref=world.page_ref)
+    await _op(world, "recorder", "link", number=2, link_type="relates", other_ref=world.page_ref)
+    removed = await _op(world, "recorder", "unlink", number=2, other_ref=world.page_ref)
     assert removed.startswith("Removed link #")
     assert world.page_ref not in removed.split("\n", 1)[1]
+
+
+async def test_unlink_by_target_requires_the_type_when_the_target_has_two_links(world: World) -> None:
+    await _op(world, "recorder", "create", title="Record the rollout", statement="Start with the pilot.")
+    target = world.ref("open")
+    for link_type in ("implemented_by", "relates"):
+        await _op(world, "recorder", "link", number=1, link_type=link_type, other_ref=target)
+
+    message = await refused(
+        world, "recorder", specivo_decisions, project_key=world.prefix, op="unlink", number=1, other_ref=target
+    )
+
+    assert "give link_type or link_id" in message
+    shown = await _op(world, "recorder", "get", number=1)
+    assert f"implemented_by {target}" in shown and f"relates {target}" in shown
 
 
 async def test_unknown_op_and_missing_arguments(world: World) -> None:

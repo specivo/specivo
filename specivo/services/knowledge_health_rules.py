@@ -10,8 +10,8 @@
     changed; the newest change first.
 ``resolved_without_docs``
     An issue of one of the configured trackers in a done or closed status,
-    finished within the window, with no typed link to or from a wiki page and
-    no page whose text mentions it. It was finished at its newest status
+    finished within the window, with no typed link to or from a readable wiki page
+    and no readable page whose text mentions it. It was finished at its newest status
     change into done or closed, else at ``closed_on`` (imports), else when it
     was created.
 ``decision_without_issue``
@@ -21,15 +21,16 @@
 ``orphan_page``, ``broken_link``
     In ``knowledge_health_link_rules``.
 
-Every rule is one statement through :meth:`RuleContext.fetch`. A typed link,
-a mention or an implementing issue the reader may not see still counts: it
-makes a finding go away, and an absent finding shows nothing. A change
+Every rule is one statement through :meth:`RuleContext.fetch`. For decisions
+and orphan pages, an implementing issue or incoming link the reader may not
+see still counts and makes the finding go away. A change
 recorded in a private journal (an import can put attribute changes on a
 private note) counts for nobody, so it shows no reader a hidden change.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -39,12 +40,13 @@ from sqlalchemy.orm import aliased
 
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import ngettext
+from specivo.core.sql_ids import id_in
 from specivo.models.decision import LINK_IMPLEMENTED_BY, STATUS_ACCEPTED, Decision, DecisionLink
 from specivo.models.entity_link import KIND_TYPED_LINK, EntityLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.lookups import IssueStatus, Tracker
-from specivo.models.wiki import WikiContent, WikiPage
+from specivo.models.wiki import Wiki, WikiContent, WikiPage
 from specivo.services import knowledge_health_subjects as subjects
 from specivo.services.entity_link_types import DECISION, ISSUE, WIKI_PAGE, decision_ref, wiki_ref
 from specivo.services.knowledge_health import Finding, Rule, RuleContext, register_rule
@@ -216,29 +218,36 @@ _CHANGE_WORDS = {
 }
 
 
-def _stale_finding(ctx: RuleContext, row: Any) -> Finding:
-    issues = [
-        {"issue_id": i["issue_id"], "ref": i["ref"], "change": i["change"], "changed_at": _from_json(i["changed_at"])}
-        for i in row.issues
-    ]
+def stale_reason(
+    issues: list[dict[str, Any]], edited_at: str, format_day: Callable[[str], str] = lambda value: value[:10]
+) -> str:
+    """Summarize the newest visible issue change, with dates formatted for the caller."""
     first = issues[0]
     reason = _(_CHANGE_WORDS[first["change"]]) % {
         "ref": first["ref"],
-        "changed": first["changed_at"][:10],
-        "edited": day(row.edited_at),
+        "changed": format_day(first["changed_at"]),
+        "edited": format_day(edited_at),
     }
     if len(issues) > 1:
         more = len(issues) - 1
         reason += " " + ngettext("(%(count)d more issue changed)", "(%(count)d more issues changed)", more) % {
             "count": more
         }
+    return reason
+
+
+def _stale_finding(ctx: RuleContext, row: Any) -> Finding:
+    issues = [
+        {"issue_id": i["issue_id"], "ref": i["ref"], "change": i["change"], "changed_at": _from_json(i["changed_at"])}
+        for i in row.issues
+    ]
     return Finding(
         rule=STALE_PAGE,
         subject_type=WIKI_PAGE,
         subject_id=row.page_id,
         subject_ref=wiki_ref(ctx.project.key, row.slug),
         title=row.title,
-        reason=reason,
+        reason=stale_reason(issues, row.edited_at.astimezone(UTC).isoformat()),
         facts={"page_version_id": row.version_id, "edited_at": iso(row.edited_at), "issues": issues},
         detected_at=row.last_change,
         # The issues are the ones the reader sees: a dismissal holds for the page version until a newer change.
@@ -255,25 +264,28 @@ def _from_json(value: str) -> str:
 # -- resolved_without_docs --------------------------------------------------------------------
 
 
-def _undocumented(issue_id: Any) -> ColumnElement[bool]:
+def _undocumented(issue_id: Any, wiki_projects: frozenset[int]) -> ColumnElement[bool]:
     """No page (out of the trash) links or mentions the issue, and the issue has no typed link to a page.
 
     Two ``NOT EXISTS`` rather than ``NOT (EXISTS OR EXISTS)``, which PostgreSQL cannot plan as anti-joins.
     """
+    readable_page = and_(WikiPage.deleted_at.is_(None), id_in(Wiki.project_id, sorted(wiki_projects)))
     from_page = (
         select(literal(1))
         .select_from(EntityLink)
         .join(WikiPage, WikiPage.id == EntityLink.source_wiki_page_id)
-        .where(EntityLink.target_issue_id == issue_id, WikiPage.deleted_at.is_(None))
+        .join(Wiki, Wiki.id == WikiPage.wiki_id)
+        .where(EntityLink.target_issue_id == issue_id, readable_page)
     )
     to_page = (
         select(literal(1))
         .select_from(EntityLink)
         .join(WikiPage, WikiPage.id == EntityLink.target_wiki_page_id)
+        .join(Wiki, Wiki.id == WikiPage.wiki_id)
         .where(
             EntityLink.source_issue_id == issue_id,
             EntityLink.kind == KIND_TYPED_LINK,
-            WikiPage.deleted_at.is_(None),
+            readable_page,
         )
     )
     return and_(~exists(from_page), ~exists(to_page))
@@ -308,7 +320,7 @@ async def resolved_without_docs(ctx: RuleContext) -> list[Finding]:
             # source's last update), and closed_on is there for an import that left updated_at older.
             or_(Issue.updated_at >= cutoff, Issue.closed_on >= cutoff),
             finished_at >= cutoff,
-            _undocumented(Issue.id),
+            _undocumented(Issue.id, ctx.access.wiki_projects),
             ctx.access.visible_issue(),
         )
         .order_by(finished_at.desc(), Issue.id)
@@ -368,6 +380,7 @@ async def decision_without_issue(ctx: RuleContext) -> list[Finding]:
             reason=_("Accepted on %(day)s and still needs implementation, but no issue implements it")
             % {"day": day(row.taken_at)},
             facts={"taken_at": iso(row.taken_at)},
+            date_is_calendar_day=row.decided_on is not None,
             detected_at=row.taken_at,
         )
         for row in await ctx.fetch(stmt)

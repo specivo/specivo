@@ -94,8 +94,9 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}glossary.queue_glossary_backfill": TaskFamily.MAINTENANCE,
     f"{_T}link_suggestions.sweep_similar_links": TaskFamily.MAINTENANCE,
     f"{_T}concepts.sweep_concept_extraction": TaskFamily.MAINTENANCE,
-    f"{_T}vector_storage.retire_embedding_model": TaskFamily.MAINTENANCE,
+    f"{_T}vector_storage.drop_embedding_model": TaskFamily.MAINTENANCE,
     f"{_T}vector_storage.analyze_vector_tables": TaskFamily.MAINTENANCE,
+    f"{_T}vector_storage.drop_retired_embedding_models": TaskFamily.MAINTENANCE,
     f"{_T}agent_sessions.backfill_agent_work_sessions": TaskFamily.MAINTENANCE,
     f"{_T}agent_sessions.rebuild_agent_work_sessions": TaskFamily.MAINTENANCE,
     f"{_T}ai_usage.recompute_ai_usage_costs": TaskFamily.MAINTENANCE,
@@ -119,6 +120,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}cleanup.purge_old_notifications": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_agent_work_activities": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_credential_audit_logs": TaskFamily.RETENTION,
+    f"{_T}cleanup.purge_search_impressions": TaskFamily.RETENTION,
     f"{_T}meetings.expire_meeting_media": TaskFamily.RETENTION,
     # Cleanup.
     f"{_T}cleanup.cleanup_expired_tokens": TaskFamily.CLEANUP,

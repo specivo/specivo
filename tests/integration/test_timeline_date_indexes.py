@@ -24,6 +24,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
+from specivo.services import timeline_service
 from specivo.services.calendar_markers import CLOSED_CATEGORIES
 from specivo.services.timeline_service import TimelineService, _Days, _open_status_ids, _overlaps, _scheduled
 from tests.integration.timeline_world import NOW, TimelineWorld, build_timeline_world, close, dated, dec
@@ -86,6 +87,27 @@ async def test_the_window_selects_the_same_issues_as_before(db_session: AsyncSes
             assert new == old, (days, today)
 
 
+async def test_bounded_date_walks_keep_the_same_top_rows(db_session: AsyncSession, monkeypatch) -> None:
+    tw = await build_timeline_world(db_session, "TDC")
+    for start in _DATES:
+        for due in _DATES:
+            if (start is None and due is None) or (start is not None and due is not None and start > due):
+                continue
+            await dated(db_session, tw, "Open work", start, due)
+            await close(db_session, tw, await dated(db_session, tw, "Closed work", start, due))
+
+    monkeypatch.setattr(timeline_service, "MAX_ROWS", 4)
+    conditions = [Issue.project_id == tw.home.id, _scheduled()]
+    open_ids = await _open_status_ids(db_session)
+    for today in (dec(1), dec(15), date(2027, 3, 1)):
+        order = timeline_service._nearest_today(today)
+        old = await TimelineService._read(db_session, conditions, order)
+        candidates = timeline_service._nearest_candidates(conditions, today, open_ids)
+        new = await TimelineService._read(db_session, [Issue.id.in_(candidates)], order)
+
+        assert new == old and new[1]
+
+
 async def _seed_undated(db: AsyncSession, tw: TimelineWorld, like: int, rows: int) -> None:
     columns = (
         await db.execute(
@@ -134,4 +156,7 @@ async def test_the_timeline_reads_through_the_date_indexes(db_session: AsyncSess
             used,
             sql,
         )
-        assert "ix_issues_project_created" not in used and "issues_pkey" not in used, (used, sql)
+        assert "ix_issues_project_created" not in used, (used, sql)
+        # The default window may use the primary key to fetch the bounded set of candidate IDs.
+        if "UNION ALL" not in sql:
+            assert "issues_pkey" not in used, (used, sql)

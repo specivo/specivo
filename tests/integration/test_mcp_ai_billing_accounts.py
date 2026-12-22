@@ -25,6 +25,7 @@ from specivo.mcp.ai_subscription_tools import SubscriptionPeriod
 from specivo.mcp.auth import mcp_raw_key_var
 from specivo.mcp.docs import generate_setup_guide
 from specivo.mcp.register.ai_spend import specivo_ai_billing_accounts, specivo_ai_subscriptions
+from specivo.mcp.server import mcp as mcp_server
 from specivo.models.ai_billing_account import AiBillingAccount
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
@@ -191,6 +192,16 @@ async def test_people_manage_their_own_accounts(db_session: AsyncSession, w: Wor
     assert row.details["owner"] == "mba_alice"
 
 
+async def test_employee_cannot_set_recoverable_tax_share_by_mcp(db_session: AsyncSession, w: World) -> None:
+    fields = {"slug": "my-key", "name": "My key", "kind": "api_key", "payer": "employee"}
+    message = "Only administrators can set recoverable tax for employee-paid accounts"
+    assert message in await _refused(w, "alice", "create", **fields, tax_recoverable_share="1")
+    account_id = _id(await _call(w, "alice", "create", **fields))
+    assert message in await _refused(w, "alice", "update", account_id=account_id, tax_recoverable_share="1")
+    [account] = await _accounts(db_session, w.ids["alice"])
+    assert account.tax_recoverable_share is None
+
+
 async def test_admin_creates_an_account_for_someone(db_session: AsyncSession, w: World) -> None:
     text = await _call(w, "admin", "create", owner="mba_bob", slug="bob-key", name="Bob key", kind="api_key",
                        payer="employee")  # fmt: skip
@@ -237,4 +248,6 @@ async def test_subscription_tool_shows_the_account_link(db_session: AsyncSession
 
 def test_setup_guide_lists_the_tool() -> None:
     guide = generate_setup_guide(fmt="generic")
-    assert "specivo_ai_billing_accounts" in guide and "ai_billing_accounts_changed" in guide
+    assert "billing accounts" in guide
+    help_text = mcp_server.tool_help("specivo_ai_billing_accounts") or ""
+    assert "deactivate" in help_text and "route_patterns" in help_text

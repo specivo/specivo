@@ -151,8 +151,8 @@ context pack: the issues, pages and decisions around a topic, cut to a token bud
 
 **Single sign-on** — OpenID Connect with Keycloak, authentik, Microsoft Entra ID or any OIDC provider. Several providers at once, accounts created on first sign-in, group and admin mapping, sign-out at the provider and back-channel logout, with a break-glass way back in.
 
-**Security** — every release ships a signed SBOM and VEX statements; agents act through
-permission-checked, audited tools and project-limited API keys.
+**Security** — releases include a signed SBOM. Agents act through permission-checked, audited
+tools and project-limited API keys. See the [release VEX process](docs/development/vex.md).
 
 **i18n** — ships with English, Russian, Chinese, French, Spanish and Thai. Per-user language and workspace default. Extensible via `.po` files.
 
@@ -175,7 +175,7 @@ For any other system, [migration-sdk](https://github.com/specivo/migration-sdk) 
 ## Tech
 
 - Python 3.14, FastAPI, SQLAlchemy 2.0 async, Pydantic V2
-- PostgreSQL with ltree and pgvector (tested and supported on 18 and 19; below 18 does not work), Valkey (Redis protocol)
+- PostgreSQL 15 or newer with ltree and pgvector (continuous testing covers 18 and 19), Valkey (Redis protocol)
 - Celery for background jobs
 - Jinja2, Alpine.js, htmx on the frontend
 

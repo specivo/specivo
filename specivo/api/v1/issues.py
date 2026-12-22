@@ -82,6 +82,7 @@ from specivo.services.issue_list_paging import check_paging
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from
 from specivo.services.journal_service import JournalService
+from specivo.services.knowledge_health import docs_link_hint
 from specivo.services.metadata_fields import field_labels, humanise, issue_schemas
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
@@ -134,6 +135,7 @@ def _issue_out(issue: Issue, computed: dict | None = None) -> IssueOut:
 async def issue_autocomplete(
     q: str = Query(..., min_length=2, max_length=100),
     limit: int = Query(8, ge=1, le=25),
+    project: str | None = Query(None, max_length=50),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> list[dict]:
@@ -142,7 +144,8 @@ async def issue_autocomplete(
     Returns only issues the user may see, with the same visibility rules as
     issue listing. An exact key comes first, then the most recently updated.
     """
-    return await _service.autocomplete(db, q, current_user, limit=limit)
+    project_keys = [project.upper()] if project else None
+    return await _service.autocomplete(db, q, current_user, limit=limit, project_keys=project_keys)
 
 
 # ---------------------------------------------------------------------------
@@ -163,8 +166,7 @@ async def create_issue(
     db: AsyncSession = DB_SESSION,
 ) -> IssueOut:
     """Create a new issue in the given project."""
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, current_user)
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     if not await check_permission(current_user, project.id, "add_issues", db, request=request):
         raise PermissionDeniedError("You do not have permission to create issues in this project")
     # Override project_key in body to match path param
@@ -407,10 +409,11 @@ async def similar_issues(
     request.state.rate_limit_user_id = current_user.id
     await enforce_rate_limit(request, response, *_SIMILAR_ISSUES_RATE_LIMIT)
 
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, current_user)
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     if not await check_permission(current_user, project.id, Permission.ADD_ISSUES, db, request=request):
         raise PermissionDeniedError("You do not have permission to create issues in this project")
+    # A read gated on a write permission: an agent's person must hold it too.
+    await agent_read_guard.require(db, current_user, Permission.ADD_ISSUES, project.id)
     if not await _similar_service.is_enabled(db, project):
         return []
 
@@ -655,7 +658,9 @@ async def update_issue(
         raise PermissionDeniedError("You do not have permission to edit issues in this project")
     # The service checks a privacy change (``set_issues_private``, for an agent's person too).
     # The service emits the domain event that notifies the people concerned.
+    status_before = issue.status_id
     issue, journal = await _service.update_with_journal(db, issue, data, current_user)
+    hint = await docs_link_hint(db, issue, current_user, status_before=status_before)
 
     # Reload with relationships
     issue = await _service.get_with_relations(db, issue.id)
@@ -665,7 +670,10 @@ async def update_issue(
     conflicts = conflicts_out(await issue_conflicts(db, current_user, issue)) if dates_sent else []
     await db.commit()  # commit before response to avoid reload race condition
     return IssueUpdateOut(
-        **out.model_dump(), journal_id=journal.id if journal is not None else None, schedule_conflicts=conflicts
+        **out.model_dump(),
+        journal_id=journal.id if journal is not None else None,
+        schedule_conflicts=conflicts,
+        hints=[hint] if hint is not None else [],
     )
 
 
@@ -687,8 +695,7 @@ async def move_issue(
     issue = await _service.get_by_display_key(db, issue_ref, user=current_user)
     if not await check_permission(current_user, issue.project_id, "edit_issues", db):
         raise PermissionDeniedError("You do not have permission to move this issue")
-    target = await _project_service.get_by_key(db, data.target_project_key.upper())
-    await _project_service.require_project_access(db, target, current_user)
+    target = await _project_service.get_readable_by_key(db, data.target_project_key.upper(), current_user)
     if not await check_permission(current_user, target.id, "add_issues", db):
         raise PermissionDeniedError("You do not have permission to create issues in the target project")
     issue = await _service.move(db, issue, target, current_user, notes=data.notes)

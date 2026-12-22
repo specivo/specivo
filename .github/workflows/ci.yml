@@ -66,20 +66,15 @@ jobs:
       # Every remote action in every workflow must be pinned by commit SHA.
       - name: Pinned actions
         run: sh scripts/check-action-pins.sh
-      # Informational: lists the functions above complexity grade C and the
-      # modules with a low maintainability index. It never fails the build.
-      - name: Complexity report (radon)
+      # Informational report of functions above cognitive complexity 15.
+      - name: Complexity report (complexipy)
         if: always()
         run: |
           {
             echo "## Complexity report"
-            echo '### Functions with cyclomatic complexity grade D or worse'
+            echo '### Functions above cognitive complexity 15'
             echo '```'
-            uv run radon cc specivo -n D -s --total-average
-            echo '```'
-            echo '### Modules with maintainability index grade B or worse'
-            echo '```'
-            uv run radon mi specivo -n B -s
+            make -s complexity
             echo '```'
           } | tee complexity-report.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload complexity report
@@ -94,7 +89,7 @@ jobs:
     needs: lint
     services:
       postgres:
-        # The bundled default. Both full suites use this image.
+        # The bundled default for the backend and browser suites.
         image: &test_postgres_image pgvector/pgvector:pg19
         env:
           POSTGRES_DB: specivo_test
@@ -282,8 +277,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build image
-        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Build application and media images
+        run: |
+          docker build -t specivo/specivo:ci-smoke .
+          docker build --target media -t specivo/specivo:ci-smoke-media .
       # The default stack needs SECRET_KEY, POSTGRES_PASSWORD and VALKEY_PASSWORD in
       # .env; the setup script generates them. Its answers: instance name, admin
       # login, email, password twice, bundled PostgreSQL, bundled Valkey, no
@@ -296,6 +293,10 @@ jobs:
         run: docker compose up -d --wait --wait-timeout 300
       - name: nginx answers on the published port
         run: curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors http://localhost:9933/health/
+      - name: Check the application worker and isolated media probe
+        env:
+          SPECIVO_VERSION: ci-smoke
+        run: bash tests/compose/check-image-split.sh
       - name: Show container state and logs
         if: failure()
         env:
@@ -312,27 +313,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build image
-        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Build application and media images
+        run: |
+          docker build -t specivo/specivo:ci-smoke .
+          docker build --target media -t specivo/specivo:ci-smoke-media .
       - name: Upgrade PostgreSQL 18 to 19
         env:
           SPECIVO_VERSION: ci-smoke
         run: tests/compose/pg_upgrade_smoke.sh
 
   # Runs the stack on a PostgreSQL of its own compose project (TLS only, a role that
-  # is not a superuser, the bundled db turned off), on both supported majors.
+  # is not a superuser, the bundled db turned off), on both majors in the CI support range.
   compose-external-db:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        postgres: [pg18, pg19]
+        postgres: [pg15, pg18, pg19]
     name: compose-external-db (${{ matrix.postgres }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build image
-        run: docker build -t specivo/specivo:ci-smoke .
+      - name: Build application and media images
+        run: |
+          docker build -t specivo/specivo:ci-smoke .
+          docker build --target media -t specivo/specivo:ci-smoke-media .
       - name: Specivo on an external PostgreSQL
         env:
           SPECIVO_VERSION: ci-smoke

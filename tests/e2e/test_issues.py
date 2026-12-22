@@ -78,6 +78,46 @@ def test_create_issue_via_form(admin_page: Page, api_client: httpx.Client) -> No
     expect(admin_page.locator("h1.issue-title", has_text=subject).first).to_be_visible()
 
 
+def test_reparent_from_the_issue_form_records_history(admin_page: Page, api_client: httpx.Client) -> None:
+    project = _create_project(api_client)
+    first = _create_issue(api_client, project["key"], "Initial parent")
+    second = _create_issue(api_client, project["key"], "Replacement parent")
+    child = _create_issue(api_client, project["key"], "Child issue", parent_id=first["id"])
+
+    admin_page.goto(f"/issue/{child['key']}/edit/")
+    parent_input = admin_page.get_by_role("combobox", name="Parent issue (optional)")
+    expect(parent_input).to_have_value(first["key"])
+    parent_input.fill(second["subject"])
+    admin_page.get_by_role("option", name=re.compile(re.escape(second["key"]))).click()
+    admin_page.get_by_role("button", name="Save", exact=True).click()
+
+    admin_page.wait_for_url(f"**/issue/{child['key']}/")
+    history = admin_page.locator(".journal-entry").filter(has_text="Parent changed from")
+    expect(history.locator(".sp-change-old")).to_have_text(first["key"])
+    expect(history.locator(".sp-change-new")).to_have_text(second["key"])
+
+
+@pytest.mark.parametrize("lookup_fails", [False, True])
+def test_parent_lookup_requires_a_key_and_reports_network_failure(
+    admin_page: Page, api_client: httpx.Client, lookup_fails: bool
+) -> None:
+    project = _create_project(api_client)
+    parent = _create_issue(api_client, project["key"], "Possible parent")
+    child = _create_issue(api_client, project["key"], "Child issue")
+    admin_page.goto(f"/issue/{child['key']}/edit/")
+    parent_input = admin_page.get_by_role("combobox", name="Parent issue (optional)")
+
+    if lookup_fails:
+        admin_page.route(f"**/api/v1/issues/{parent['key']}/", lambda route: route.abort())
+        parent_input.fill(parent["key"])
+        error = "Could not look up the parent issue. Try again."
+    else:
+        parent_input.fill(str(parent["id"]))
+        error = "Choose an issue from this project as the parent."
+    admin_page.get_by_role("button", name="Save", exact=True).click()
+    expect(admin_page.get_by_text(error)).to_be_visible()
+
+
 def test_new_issue_form_renders(admin_page: Page, api_client: httpx.Client) -> None:
     """New issue form loads with Alpine.js issueForm component."""
     project = _create_project(api_client)

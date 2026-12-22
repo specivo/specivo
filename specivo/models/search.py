@@ -6,9 +6,13 @@ The vectors themselves are in :mod:`specivo.models.vectors`, reached through
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
+    DateTime,
     FetchedValue,
     ForeignKey,
     Index,
@@ -24,13 +28,29 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from specivo.models.base import Base, TimestampMixin
 
+#: The states of an embedding model (``embedding_models.state``); see
+#: :mod:`specivo.services.embedding_model_lifecycle` for the transitions.
+MODEL_BUILDING = "building"
+MODEL_ACTIVE = "active"
+MODEL_RETIRED = "retired"
+MODEL_STATES = (MODEL_BUILDING, MODEL_ACTIVE, MODEL_RETIRED)
+
 
 class EmbeddingModel(Base, TimestampMixin):
-    """Registry of embedding models.
+    """Registry of embedding models and where each stands in its lifecycle.
 
-    Only the bundled local model (provider ``local``, registered by the seed
-    command) is supported; ``mock`` is used by the tests. At most one row is the
-    default, enforced by a partial unique index.
+    Providers: ``local`` (ONNX files in ``data/models``) and ``mock`` (tests).
+    ``state`` is ``building`` (registered, being backfilled, written with every
+    new chunk but never searched), ``active`` (the model search uses: the one
+    row with ``is_default``) or ``retired`` (replaced; its storage kept for a
+    grace period, then dropped with the row). At most one row is building and
+    one the default, and the default is active. A non-default ``active`` row
+    (one an older release left, or a test's) is idle: neither written nor
+    searched.
+
+    ``fingerprint`` identifies the files the vectors were made with (see
+    :mod:`specivo.services.embedding_fingerprint`): files that no longer match
+    are refused for embedding. New files mean a new row.
     """
 
     __tablename__ = "embedding_models"
@@ -41,6 +61,9 @@ class EmbeddingModel(Base, TimestampMixin):
             unique=True,
             postgresql_where=text("is_default"),
         ),
+        Index("uq_embedding_models_single_building", "state", unique=True, postgresql_where=text("state = 'building'")),
+        CheckConstraint("state IN ('building', 'active', 'retired')", name="ck_embedding_models_state"),
+        CheckConstraint("NOT is_default OR state = 'active'", name="ck_embedding_models_default_is_active"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -50,6 +73,12 @@ class EmbeddingModel(Base, TimestampMixin):
     dimensions: Mapped[int] = mapped_column(Integer, nullable=False)  # 384
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)  # unused: no hosted providers
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default=MODEL_ACTIVE, server_default=MODEL_ACTIVE)
+    #: Hex SHA-256 of the model's files (or of provider, name and size for the mock); NULL until first computed.
+    fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: When it was replaced; NULL on a retired row means it is never dropped automatically.
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Prefix prepended to text when generating embeddings for indexing.
     # Empty string means no prefix. NULL means "use provider default" (auto-detect).
@@ -60,25 +89,7 @@ class EmbeddingModel(Base, TimestampMixin):
     query_prefix: Mapped[str | None] = mapped_column(String(500), nullable=True, default=None)
 
     def __repr__(self) -> str:
-        return f"<EmbeddingModel id={self.id} name={self.name!r} provider={self.provider!r}>"
-
-
-class ProjectEmbeddingConfig(Base, TimestampMixin):
-    """Per-project embedding model selection."""
-
-    __tablename__ = "project_embedding_configs"
-
-    __table_args__ = (UniqueConstraint("project_id", "model_id", name="uq_project_embedding_config"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # Led by uq_project_embedding_config (project_id, model_id).
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
-    model_id: Mapped[int] = mapped_column(ForeignKey("embedding_models.id", ondelete="CASCADE"), nullable=False)
-
-    model: Mapped[EmbeddingModel] = relationship("EmbeddingModel", lazy="raise")
-
-    def __repr__(self) -> str:
-        return f"<ProjectEmbeddingConfig project_id={self.project_id} model_id={self.model_id}>"
+        return f"<EmbeddingModel id={self.id} name={self.name!r} provider={self.provider!r} state={self.state!r}>"
 
 
 class SearchSource(Base, TimestampMixin):

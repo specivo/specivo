@@ -15,7 +15,7 @@ from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.core.lookup_cache import get_lookups as _get_cached_lookups
 from specivo.models.version import Version
-from specivo.services import decision_detail, issue_read_rule
+from specivo.services import decision_detail, evidence_trail, issue_read_rule, search_impressions
 from specivo.services.activity_lookups import activity_lookup_maps, metadata_value_names
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
@@ -673,6 +673,14 @@ async def issue_detail(
     project, issue = resolved
     if redirect := _retired_ref_redirect(request, issue_ref, issue):
         return redirect
+    await search_impressions.record_open(
+        db,
+        user,
+        request.query_params.get("sid"),
+        request.query_params.get("sr"),
+        refs=(f"issue:{issue.id}",),
+        kinds=("comment", "journal"),
+    )
     # Opening the issue marks the reader's unread notifications about it
     # read; the store queues ``notification.changed`` for their other tabs.
     # The header's badge, counted before this, drops them too. With nothing
@@ -765,6 +773,7 @@ async def issue_detail(
             "project": project,
             "issue": issue,
             "thread_tree": build_thread_tree(journals),
+            "trail_journal_ids": await evidence_trail.journal_ids(db, user, project.id, journals),
             "members": members,
             "lookup_maps": lookup_maps,
             "imported_from": issue_imported_from,
@@ -843,6 +852,15 @@ async def issue_edit_form(
 
     issue_tags = _tags_to_dicts(await _tag_svc.tags_for_issue(db, issue.id))
 
+    parent_key = ""
+    if issue.parent_id is not None:
+        try:
+            parent = await _issue_svc.get_by_id(db, issue.parent_id, user=user)
+        except NotFoundError:
+            pass
+        else:
+            parent_key = parent.display_key
+
     templates = get_templates()
     return templates.TemplateResponse(
         request,
@@ -854,6 +872,7 @@ async def issue_edit_form(
             "project": project,
             "issue": issue,
             "mode": "edit",
+            "parent_key": parent_key,
             "can_manage_relations": can_manage_relations,
             "can_set_private": can_set_private,
             "members": members,
@@ -1102,12 +1121,11 @@ async def move_issue_form(
 
     try:
         moved = await _issue_svc.move(db, issue, target, user, notes=notes or None)
-    except ValidationError as exc:
-        raise HTTPException(status_code=400, detail=exc.message) from exc
     except AppError as exc:
-        # A field rule of the issue's status protects a field the move would clear.
-        if exc.code not in WORKFLOW_CODES:
-            raise
-        raise HTTPException(status_code=422, detail=exc.message) from exc
+        if isinstance(exc, ValidationError):
+            raise HTTPException(status_code=400, detail=exc.message) from exc
+        if exc.code in WORKFLOW_CODES:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        raise
 
     return redirect_to(f"/issue/{moved.display_key}/", status_code=302)

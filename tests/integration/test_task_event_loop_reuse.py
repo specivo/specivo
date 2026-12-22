@@ -120,7 +120,7 @@ async def real_db_session() -> AsyncIterator[AsyncSession]:
             if tracked["embedding_models"]:
                 async with AsyncSession(bind=conn) as vector_session:
                     for model_id in tracked["embedding_models"]:
-                        await vectors.retire_model_storage(vector_session, model_id)
+                        await vectors.drop_model_storage(vector_session, model_id)
                 await conn.execute(delete(EmbeddingModel).where(EmbeddingModel.id.in_(tracked["embedding_models"])))
                 # Restore the seeded default model that the mock_model fixture un-defaulted.
                 await conn.execute(

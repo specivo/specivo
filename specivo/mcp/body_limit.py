@@ -18,14 +18,20 @@ objects, many times its size. :class:`BodyLimit` wraps both MCP transports
   the app answered.
 
 A refusal is a JSON-RPC error with no id, as for a body that cannot be
-parsed. Requests without a body (the SSE stream's GET, a session's DELETE)
+parsed. The Streamable HTTP transport logs the "client went away" it was
+given as a failed POST, with a traceback; that record is dropped
+(:class:`_RefusedBodyLogFilter`) for a request this guard refused, so a client
+with a valid key cannot fill the log with tracebacks by sending oversize or
+slow bodies. Requests without a body (the SSE stream's GET, a session's DELETE)
 pass through as they are, and once the body is complete the app's later
 ``receive`` calls (waiting for a disconnect) have no deadline.
 """
 
 from __future__ import annotations
 
+import contextvars
 import json
+import logging
 import time
 from typing import Any
 
@@ -43,6 +49,26 @@ MCP_BODY_READ_SECONDS = 60.0
 _INVALID_REQUEST = -32600
 _TOO_LARGE = 413
 _TOO_SLOW = 408
+
+
+#: The guard of the request being handled, for the log filter below.
+_current_guard: contextvars.ContextVar[_Guard | None] = contextvars.ContextVar("mcp_body_guard", default=None)
+#: The SDK logger and message of a POST whose body could not be read (``mcp.server.streamable_http``).
+_SDK_POST_LOGGER = "mcp.server.streamable_http"
+_SDK_POST_FAILED = "Error handling POST request"
+
+
+class _RefusedBodyLogFilter(logging.Filter):
+    """Drop the SDK's "Error handling POST request" record when this guard refused the body: the refusal answered."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.msg != _SDK_POST_FAILED:
+            return True
+        guard = _current_guard.get()
+        return guard is None or guard.refusal is None
+
+
+logging.getLogger(_SDK_POST_LOGGER).addFilter(_RefusedBodyLogFilter())
 
 
 class BodyLimit:
@@ -64,6 +90,7 @@ class BodyLimit:
             await _refuse(send, _TOO_LARGE, f"Request body is larger than {self.limit // (1024 * 1024)} MiB")
             return
         guard = _Guard(receive, send, self.limit, self.deadline)
+        token = _current_guard.set(guard)
         try:
             await self.app(scope, guard.receive, guard.send)
         except Exception:
@@ -72,6 +99,7 @@ class BodyLimit:
             if guard.refusal is None:
                 raise
         finally:
+            _current_guard.reset(token)
             await guard.finish()
 
 

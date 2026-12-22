@@ -298,7 +298,9 @@ async def test_the_page_carries_the_tab_but_not_the_panel(client, db_session, ca
     assert 'data-testid="context-tab"' in resp.text
     assert f'hx-get="/partials/projects/{cast.world.home.key}/context/?ref={root}"' in resp.text
     assert 'hx-trigger="sp-show-tab-context from:body once"' in resp.text
-    assert "sp-context-panel" not in resp.text and "documents this issue" not in resp.text
+    # The issue form carries the (hidden) documentation hint, whose text is not the panel's.
+    page = resp.text.replace("No wiki page documents this issue.", "")
+    assert "sp-context-panel" not in page and "documents this issue" not in page
 
     resp = await client.get(f"/projects/{cast.world.home.key}/wiki/retry-policy/")
     assert resp.status_code == 200, resp.text

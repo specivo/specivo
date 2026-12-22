@@ -193,11 +193,11 @@ async def test_merge_needs_force_across_speakers_and_returns_the_merged_passage(
 
 async def test_a_linked_passage_is_not_deleted_until_unlinked(world: World, db_session: AsyncSession) -> None:
     await add_issue(db_session, world, "Rollout")
-    await _link(world, number=4, op="link", target_ref="MMP-1")
+    await _link(world, number=4, op="link", other_ref="MMP-1")
     refusal = await refused_fresh(db_session, world, "author", specivo_edit_passage, ref=REF, number=4, op="delete")
     assert "p4 of meeting:MMP/1 is linked, so it was not deleted" in refusal and "op='unlink'" in refusal
     assert 4 in await _passages(db_session, world)
-    await _link(world, number=4, op="unlink", target_ref="MMP-1")
+    await _link(world, number=4, op="unlink", other_ref="MMP-1")
     answer = await _edit(world, number=4, op="delete")
     assert answer.startswith(f"Deleted p4 of {REF}. Later passages keep their numbers.")
     assert sorted(await _passages(db_session, world)) == [1, 2, 3]
@@ -215,7 +215,7 @@ async def test_an_unknown_passage_number_is_named(world: World, db_session: Asyn
         db_session, world, "author", specivo_link_passage, ref=REF, number=99, op="decision", title="t", statement="s"
     )
     assert "no passage" in await refused_fresh(
-        db_session, world, "author", specivo_link_passage, ref=REF, number=99, op="link", target_ref="MMP-1"
+        db_session, world, "author", specivo_link_passage, ref=REF, number=99, op="link", other_ref="MMP-1"
     )
     anchored = await refused_fresh(
         db_session, world, "author", specivo_edit_passage, ref=f"{REF}#p1", number=1, op="delete"
@@ -332,22 +332,22 @@ async def test_redacted_words_never_come_back_through_the_tools(world: World, db
 
 async def test_link_and_unlink_are_safe_to_repeat(world: World, db_session: AsyncSession) -> None:
     await add_issue(db_session, world, "Rollout")
-    first = await _link(world, number=1, op="link", target_ref="MMP-1")
+    first = await _link(world, number=1, op="link", other_ref="MMP-1")
     assert first.startswith(f"Linked p1 of {REF}.")
     assert '-> MMP-1 "Rollout subject" (discussed)' in first
     stored = await _links(db_session, world, 1)
     assert [(k.target_ref, k.link_type, k.provenance.origin) for k in stored] == [("MMP-1", "discussed", "agent")]
-    again = await _link(world, number=1, op="link", target_ref="MMP-1")
+    again = await _link(world, number=1, op="link", other_ref="MMP-1")
     assert again == f"p1 of {REF} is already linked to MMP-1 (discussed); nothing was changed."
     # The same passages again as parts, or as the excerpt the link printed, are the same selection.
     excerpt_id = stored[0].excerpt_id
-    assert "is already linked" in await _link(world, op="link", target_ref="MMP-1", parts=[{"from": 1}])
-    assert "is already linked" in await _link(world, op="link", target_ref="MMP-1", excerpt_id=excerpt_id)
+    assert "is already linked" in await _link(world, op="link", other_ref="MMP-1", parts=[{"from": 1}])
+    assert "is already linked" in await _link(world, op="link", other_ref="MMP-1", excerpt_id=excerpt_id)
     assert len(await _links(db_session, world, 1)) == 1
-    removed = await _link(world, number=1, op="unlink", target_ref="MMP-1")
+    removed = await _link(world, number=1, op="unlink", other_ref="MMP-1")
     assert removed == f"Removed 1 link of p1 of {REF} to MMP-1."
     assert await _links(db_session, world, 1) == []
-    repeat = await _link(world, number=1, op="unlink", target_ref="MMP-1")
+    repeat = await _link(world, number=1, op="unlink", other_ref="MMP-1")
     assert repeat == f"p1 of {REF} was not linked to MMP-1; nothing was changed."
     assert await _links(db_session, world, 1) == []
     outcomes = [
@@ -360,14 +360,14 @@ async def test_link_and_unlink_are_safe_to_repeat(world: World, db_session: Asyn
 
 async def test_a_range_link_and_an_unlink_of_one_type(world: World, db_session: AsyncSession) -> None:
     await add_issue(db_session, world, "Rollout")
-    answer = await _link(world, op="link", target_ref="MMP-1", parts=[{"from": 1, "to": 3}])
+    answer = await _link(world, op="link", other_ref="MMP-1", parts=[{"from": 1, "to": 3}])
     assert "p1-p3 -> MMP-1" in answer
-    await _link(world, number=1, op="link", target_ref="MMP-1", link_type="action_for")
+    await _link(world, number=1, op="link", other_ref="MMP-1", link_type="action_for")
     assert {(k.link_type, k.parts[0].last) for k in await _links(db_session, world, 1)} == {
         ("discussed", 3),
         ("action_for", None),
     }
-    await _link(world, number=1, op="unlink", target_ref="MMP-1", link_type="action_for")
+    await _link(world, number=1, op="unlink", other_ref="MMP-1", link_type="action_for")
     assert [k.link_type for k in await _links(db_session, world, 1)] == ["discussed"]
 
 
@@ -375,7 +375,7 @@ async def test_a_link_takes_offsets_of_a_span_or_of_a_range(world: World, db_ses
     await add_issue(db_session, world, "Rollout")
     words = TEXTS[4].index("vault")
     answer = await _link(
-        world, op="link", target_ref="MMP-1", parts=[{"from": 4, "start_offset": words, "end_offset": words + 5}]
+        world, op="link", other_ref="MMP-1", parts=[{"from": 4, "start_offset": words, "end_offset": words + 5}]
     )
     assert "p4 -> MMP-1" in answer
     # A range from the second Thai word of p3 to "The vault code" in p4 (an action of the same target).
@@ -383,7 +383,7 @@ async def test_a_link_takes_offsets_of_a_span_or_of_a_range(world: World, db_ses
     answer = await _link(
         world,
         op="link",
-        target_ref="MMP-1",
+        other_ref="MMP-1",
         link_type="action_for",
         parts=[{"from": 3, "to": 4, "start_offset": start, "end_offset": stop}],
     )
@@ -396,18 +396,18 @@ async def test_a_link_takes_offsets_of_a_span_or_of_a_range(world: World, db_ses
         {"from": 3, "start_offset": 6, "end_offset": 2},
     ):
         message = await refused_fresh(
-            db_session, world, "author", specivo_link_passage, ref=REF, op="link", target_ref="MMP-1", parts=[bad]
+            db_session, world, "author", specivo_link_passage, ref=REF, op="link", other_ref="MMP-1", parts=[bad]
         )
         assert "span" in message or "offset" in message, message
     # A selection is one of number, parts and excerpt_id; unlink takes a number only.
     both = await refused_fresh(
         db_session, world, "author", specivo_link_passage, ref=REF, op="link", number=3, parts=[{"from": 3}],
-        target_ref="MMP-1",
+        other_ref="MMP-1",
     )  # fmt: skip
     assert "Give one of number, parts or excerpt_id" in both
     unlink = await refused_fresh(
         db_session, world, "author", specivo_link_passage, ref=REF, op="unlink", parts=[{"from": 3}],
-        target_ref="MMP-1",
+        other_ref="MMP-1",
     )  # fmt: skip
     assert "op='unlink' takes number" in unlink
     assert len(await _links(db_session, world)) == 2
@@ -415,7 +415,7 @@ async def test_a_link_takes_offsets_of_a_span_or_of_a_range(world: World, db_ses
 
 async def test_two_parts_are_one_link_and_one_quote_in_time_order(world: World, db_session: AsyncSession) -> None:
     await add_issue(db_session, world, "Rollout")
-    answer = await _link(world, op="link", target_ref="MMP-1", parts=[{"from": 4}, {"from": 1, "to": 2}])
+    answer = await _link(world, op="link", other_ref="MMP-1", parts=[{"from": 4}, {"from": 1, "to": 2}])
     assert "p1-p2, p4 -> MMP-1" in answer
     [stored] = await _links(db_session, world)
     assert [(p.first, p.last) for p in stored.parts] == [(1, 2), (4, None)]
@@ -435,7 +435,7 @@ async def test_a_target_the_caller_may_not_see_is_not_found(world: World, db_ses
             ref=REF,
             number=1,
             op=op,
-            target_ref=f"MMP-{hidden.sequence_number}",
+            other_ref=f"MMP-{hidden.sequence_number}",
         )
         assert "not found" in message and "Private plan" not in message
     assert await _links(db_session, world, 1) == []
@@ -547,7 +547,7 @@ async def test_create_issue_needs_its_fields(world: World, db_session: AsyncSess
         tracker="MMP Task",
         assignee="nobody_here",
     )
-    assert "needs target_ref" in await refused_fresh(
+    assert "needs other_ref" in await refused_fresh(
         db_session, world, "author", specivo_link_passage, ref=REF, number=1, op="link"
     )
 
@@ -587,11 +587,11 @@ async def test_a_range_ending_on_a_passage_blocks_its_delete_until_unlinked_ther
     world: World, db_session: AsyncSession
 ) -> None:
     await add_issue(db_session, world, "Rollout")
-    await _link(world, op="link", target_ref="MMP-1", parts=[{"from": 1, "to": 3}])
+    await _link(world, op="link", other_ref="MMP-1", parts=[{"from": 1, "to": 3}])
     refusal = await refused_fresh(db_session, world, "author", specivo_edit_passage, ref=REF, number=3, op="delete")
     assert "p3 of meeting:MMP/1 is linked" in refusal and "Linked to: MMP-1 (p1-p3)." in refusal
     assert 3 in await _passages(db_session, world)
-    assert await _link(world, number=3, op="unlink", target_ref="MMP-1") == f"Removed 1 link of p3 of {REF} to MMP-1."
+    assert await _link(world, number=3, op="unlink", other_ref="MMP-1") == f"Removed 1 link of p3 of {REF} to MMP-1."
     assert await _links(db_session, world) == []
     assert (await _edit(world, number=3, op="delete")).startswith(f"Deleted p3 of {REF}.")
     assert sorted(await _passages(db_session, world)) == [1, 2, 4]
@@ -620,10 +620,10 @@ async def test_an_existing_link_to_a_hidden_target_is_not_found_and_stays(
 ) -> None:
     hidden = await add_issue(db_session, world, "Private plan", private_by="manager")
     key = f"MMP-{hidden.sequence_number}"
-    await _link(world, "manager", number=1, op="link", target_ref=key)
+    await _link(world, "manager", number=1, op="link", other_ref=key)
     for target in (key, "MMP-999"):
         message = await refused_fresh(
-            db_session, world, "author", specivo_link_passage, ref=REF, number=1, op="unlink", target_ref=target
+            db_session, world, "author", specivo_link_passage, ref=REF, number=1, op="unlink", other_ref=target
         )
         assert message.endswith("not found"), message
         assert "Private plan" not in message

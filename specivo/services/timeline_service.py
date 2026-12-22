@@ -62,7 +62,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, case, exists, func, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 
@@ -357,6 +357,37 @@ def _nearest_today(today: date) -> list[ColumnElement[Any]]:
     return [case((past, 1), else_=0), case((past, _last_date(today))).desc().nulls_first(), _first_date()]
 
 
+def _nearest_candidates(
+    conditions: Sequence[ColumnElement[bool]], today: date, open_ids: Sequence[int]
+) -> Select[tuple[int]]:
+    """Bound each date-index walk before applying the timeline's combined order.
+
+    Current and future rows sort by their first date; past rows sort by
+    their last date, descending. Each group uses a single date column when
+    split by the presence of a start or due date. These arms are disjoint,
+    and a row outside its arm's limit cannot reach the combined limit.
+    """
+    starts = Issue.start_date.is_not(None)
+    no_due = Issue.due_date.is_(None)
+    current_start = or_(
+        Issue.due_date >= today, and_(no_due, or_(Issue.start_date >= today, id_in(Issue.status_id, open_ids)))
+    )
+    past_start = and_(no_due, Issue.start_date < today, Issue.status_id.not_in(open_ids))
+    arms = (
+        (and_(starts, current_start), (Issue.start_date.asc(),)),
+        (and_(Issue.start_date.is_(None), Issue.due_date >= today), (Issue.due_date.asc(),)),
+        (Issue.due_date < today, (Issue.due_date.desc(), _first_date().asc())),
+        (past_start, (Issue.start_date.desc(),)),
+    )
+    candidates = union_all(
+        *(
+            select(Issue.id).where(*conditions, condition).order_by(*order, Issue.id).limit(MAX_ROWS + 1)
+            for condition, order in arms
+        )
+    ).subquery()
+    return select(candidates.c.id)
+
+
 def _key_of(ref: str) -> tuple[str, int] | None:
     """The project key and number of an issue key (``ACME-12``: ``("ACME", 12)``); None for anything else."""
     prefix, _sep, number = ref.strip().rpartition("-")
@@ -427,9 +458,10 @@ class TimelineService:
         open_ids = await _open_status_ids(session)
         span = (None, None) if days.first and days.last else await _span(session, scheduled, days, today, open_ids)
         first, last = window_of(days, span, today)
-        rows, more = await self._read(
-            session, [*scheduled, *_overlaps(_Days(first, last), today, open_ids)], _nearest_today(today)
-        )
+        in_window = [*scheduled, *_overlaps(_Days(first, last), today, open_ids)]
+        if days.first is None and days.last is None:
+            in_window = [Issue.id.in_(_nearest_candidates(in_window, today, open_ids))]
+        rows, more = await self._read(session, in_window, _nearest_today(today))
         rows.sort(key=lambda r: (r.start_date or r.due_date, r.id))
         loose, more_loose = await self._read(
             session, [*base, Issue.start_date.is_(None), Issue.due_date.is_(None)], [Issue.id.desc()]

@@ -273,35 +273,6 @@ def is_weak_service_password(value: str) -> bool:
     return len(value) < MIN_SERVICE_PASSWORD_CHARS or value.lower() in PUBLISHED_SERVICE_PASSWORDS
 
 
-# KILL_TOKEN is optional (empty: the token path of the kill switch is off), but
-# a value that is set must be strong: it is a bearer token that revokes agent
-# access without any other sign-in.
-MIN_KILL_TOKEN_BYTES = 32
-_MIN_DISTINCT_KILL_TOKEN_CHARS = 8
-_PUBLIC_KILL_TOKEN_PREFIXES = (
-    *_PUBLIC_SECRET_KEY_PREFIXES,
-    "test-kill-token",
-    "kill-token",
-    "your-",
-    "secret",
-    "password",
-    "token",
-)
-
-
-def kill_token_problem(value: str) -> str:
-    """Why a KILL_TOKEN is refused, or "" when it is acceptable (or unset)."""
-    if not value:
-        return ""
-    if len(value.encode()) < MIN_KILL_TOKEN_BYTES:
-        return f"it is shorter than {MIN_KILL_TOKEN_BYTES} bytes"
-    if value.strip().lower().startswith(_PUBLIC_KILL_TOKEN_PREFIXES):
-        return "it is a placeholder or a value published in the source code"
-    if len(set(value)) < _MIN_DISTINCT_KILL_TOKEN_CHARS:
-        return "it repeats too few distinct characters"
-    return ""
-
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -402,9 +373,6 @@ class Settings(BaseSettings):
     # domain of SMTP_FROM.
     smtp_message_id_domain: str = ""
 
-    # Kill switch — emergency token for mobile/unauthenticated kill
-    kill_token: str = Field(default="", repr=False)
-
     # Custom themes — directory for user-provided theme overrides.
     # Relative to app root, inside the data mount. Missing dir is silently ignored.
     custom_themes_dir: str = "data/themes"
@@ -469,6 +437,10 @@ class Settings(BaseSettings):
     # setting on purpose, not an admin setting: how long security evidence is
     # kept must not be changeable from an admin session or key.
     audit_log_retention_months: int = Field(default=12, ge=0)
+    # The audit export feed (``GET /api/v1/admin/audit/export/``) serves only rows at least this many
+    # seconds old: rows are written after the response and in batches, so a newer row can still commit
+    # below one already served. Raise it if a receiver reports gaps; 0 turns the guard off.
+    audit_export_lag_seconds: int = Field(default=30, ge=0, le=3600)
 
     # Credential audit trail (``credential_audit_logs``: credentials the broker issued to agents
     # for external systems, and revocations): whole months kept, like the audit log; older rows are
@@ -492,6 +464,13 @@ class Settings(BaseSettings):
     # Usage entries, costs and the agent session rows stay. 0 keeps everything; otherwise at
     # least 30, so a reporter that was offline for a few weeks can still send its backlog.
     agent_activity_retention_days: int = Field(default=400, ge=0)
+
+    # Search impressions (``search_impressions``: the result refs, ranks and scores of each signed-in
+    # search, no text; ``specivo.services.search_impressions``). Off with false. A private project
+    # stores none unless its ``search_impressions`` setting opts in. Rows older than the retention are
+    # deleted daily (``purge_search_impressions``); there is no "keep forever": they are personal data.
+    search_impressions_enabled: bool = True
+    search_impression_retention_days: int = Field(default=90, ge=1, le=730)
 
     # MCP Streamable HTTP sessions.
     # How long a session may go unused before it expires: the Redis entry's
@@ -561,6 +540,11 @@ class Settings(BaseSettings):
     # matching (specivo.services.query_embedding_relay).
     search_query_embedder: Literal["worker", "local"] = "worker"
     search_query_embedding_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
+    # Days a replaced (retired) embedding model keeps its vectors before a daily
+    # task drops them with the model, so the replacement can be rolled back
+    # meanwhile (specivo.services.embedding_model_lifecycle). 0 never drops one
+    # on its own; an administrator drops it.
+    embedding_retired_drop_after_days: int = Field(default=7, ge=0)
     # AI usage charts and spend reports per minute one user may load (the My
     # AI usage page, the report pages, the report API and CSV, the MCP report
     # tool; specivo.core.ai_report_limits). Each one groups and converts a
@@ -771,17 +755,6 @@ class Settings(BaseSettings):
                 "(run 'make configure'; see 'Upgrading to 0.16.0' in the upgrade guide)."
             )
         return self
-
-    @field_validator("kill_token")
-    @classmethod
-    def refuse_weak_kill_token(cls, v: str) -> str:
-        problem = kill_token_problem(v)
-        if problem:
-            raise ValueError(
-                f"KILL_TOKEN is refused: {problem}. Leave it unset to turn the token path off, or set "
-                '`python -c "import secrets; print(secrets.token_urlsafe(48))"` in .env.'
-            )
-        return v
 
     @field_validator("password_min_length")
     @classmethod

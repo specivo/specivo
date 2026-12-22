@@ -3,7 +3,7 @@
 :class:`NeighbourCap` gives each edge-family read, for each node of the frontier:
 
 - the reader's checks as SQL, applied before the limit, mirroring
-  ``_Reader.filter`` (the issue visibility predicate, live pages of readable
+  ``GraphReader.filter`` (the issue visibility predicate, live pages of readable
   wikis, readable comments, the own-wiki reading of ``[[KEY:Page]]``, links
   to missing targets only where the reader could see the target, files only
   where the reader may open their container). A row the reader cannot see
@@ -34,6 +34,7 @@ from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services.api_key_scope import acts_as_admin, is_global_admin, scope_clause
+from specivo.services.entity_link_source import wiki_created_at
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
@@ -144,7 +145,7 @@ class NeighbourCap:
         )
 
     async def _missing_ok(self) -> ColumnElement[bool]:
-        """``_Reader._broken_visible`` as SQL: a missing issue where the reader views issues, and so on."""
+        """``GraphReader._broken_visible`` as SQL: a missing issue where the reader views issues, and so on."""
         project, target_type = EntityLink.target_project_id, EntityLink.target_type
         issues = await self.items.readable_issue_ids()
         wikis = await self.items.readable_wiki_ids()
@@ -199,7 +200,7 @@ class NeighbourCap:
 
     def child_page_window(self) -> ColumnElement[bool]:
         """A child page's edge is dated by its creation (``entity_link_time``): the whole window applies."""
-        return self.window.clause(WikiPage.created_at)
+        return self.window.clause(wiki_created_at())
 
     def child_issue_window(self, parent_id: Any) -> ColumnElement[bool]:
         """A child issue's edge is dated by its newest change of parent, else its creation; never before creation.

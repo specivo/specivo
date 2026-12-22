@@ -27,12 +27,13 @@
     <a class="filter-tab" :class="{ active: tab === 'metadata' }" @click.prevent="tab = 'metadata'" href="#">{% trans %}Metadata{% endtrans %}</a>
     <a class="filter-tab" :class="{ active: tab === 'tags' }" @click.prevent="tab = 'tags'" href="#">{% trans %}Tags{% endtrans %}</a>
     <a class="filter-tab" :class="{ active: tab === 'search' }" @click.prevent="tab = 'search'" href="#">{% trans %}Search{% endtrans %}</a>
+    <a class="filter-tab" :class="{ active: tab === 'knowledge_health' }" @click.prevent="tab = 'knowledge_health'" href="#">{% trans %}Knowledge health{% endtrans %}</a>
     <a class="filter-tab" :class="{ active: tab === 'webhooks' }" @click.prevent="tab = 'webhooks'" href="#">{% trans %}Webhooks{% endtrans %}</a>
     <a class="filter-tab" :class="{ active: tab === 'repositories' }" @click.prevent="tab = 'repositories'" href="#">{% trans %}Repositories{% endtrans %}</a>
   </div>
 
   <!-- General tab -->
-  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, agentConfirm: {{ ai_agent_confirm | tojson }}, peopleEdges: {{ graph_people_edges | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
+  <div x-show="tab === 'general'" x-data='projectGeneralSettings({ name: {{ project.name | tojson }}, description: {{ (project.description or "") | tojson }}, projectKey: {{ project.key | tojson }}, parentId: {{ project.parent_id | tojson }}, availableParents: {{ available_parents | tojson }}, similarIssues: {{ similar_issues | tojson }}, typedLinkHints: {{ typed_link_hints | tojson }}, graphMetadataKeys: {{ graph_metadata_keys | tojson }}, agentConfirm: {{ ai_agent_confirm | tojson }}, peopleEdges: {{ graph_people_edges | tojson }}, similarLinksCrossProject: {{ similar_links_cross_project | tojson }}, similarLinksMethod: {{ similar_links_method | tojson }}, similarLinksKeywordThreshold: {{ similar_links_keyword_threshold | tojson }}, reportingCurrency: {{ (project.reporting_currency_code or "") | tojson }}, payerDefault: {{ ai_usage_payer_default | tojson }}, i18n: {{ {
     "saved": _("Saved successfully."),
     "errorWithMessage": _("Error: %(message)s"),
     "saveFailed": _("Failed to save"),
@@ -65,6 +66,10 @@
         <textarea class="form-input" rows="4" x-model="description"></textarea>
       </div>
       <div class="form-group sp-form-group-mb-md">
+        <label class="checkbox-row" for="project-typed-link-hints">
+          <input type="checkbox" id="project-typed-link-hints" x-model="typedLinkHints" class="sp-checkbox-accent-pointer">
+          {% trans %}Show a documentation hint when an issue is resolved{% endtrans %}
+        </label>
         <label class="checkbox-row" for="project-similar-issues">
           <input type="checkbox" id="project-similar-issues" x-model="similarIssues" class="sp-checkbox-accent-pointer">
           {% trans %}Suggest similar issues on the new issue form{% endtrans %}
@@ -74,6 +79,26 @@
         {% else %}
         <div class="form-hint" data-testid="similar-issues-instance-off">{% trans %}This setting has no effect while similar issues are turned off for the whole instance.{% endtrans %}{% if user.is_admin %} <a href="{{ base }}/admin/settings/">{% trans %}Instance settings{% endtrans %}</a>{% endif %}</div>
         {% endif %}
+      </div>
+      <div class="form-group sp-form-group-mb-md">
+        <label class="form-label" for="project-similar-links-method">{% trans %}Link suggestion method{% endtrans %}</label>
+        <select class="form-input" id="project-similar-links-method" x-model="similarLinksMethod">
+          <option value="auto">{% trans %}Automatic{% endtrans %}</option>
+          <option value="keyword">{% trans %}Similar wording{% endtrans %}</option>
+          <option value="embedding">{% trans %}Similar meaning{% endtrans %}</option>
+          <option value="off">{% trans %}Off{% endtrans %}</option>
+        </select>
+      </div>
+      <div class="form-group sp-form-group-mb-md">
+        <label class="form-label" for="project-similar-links-threshold">{% trans %}Keyword similarity threshold{% endtrans %}</label>
+        <input class="form-input" id="project-similar-links-threshold" type="number" x-model.number="similarLinksKeywordThreshold" min="0.05" max="0.9" step="any" required>
+      </div>
+      <div class="form-group sp-form-group-mb-md">
+        <label class="checkbox-row">
+          <input type="checkbox" x-model="similarLinksCrossProject" class="sp-checkbox-accent-pointer">
+          {% trans %}Suggest links to other projects{% endtrans %}
+        </label>
+        <div class="form-hint">{% trans %}The instance and the other project must allow cross-project suggestions.{% endtrans %}</div>
       </div>
       <div class="form-group sp-form-group-mb-md">
         <label class="form-label" for="project-graph-metadata-keys">{% trans %}Metadata keys in the link graph{% endtrans %}</label>
@@ -155,6 +180,10 @@
       <button class="sp-btn sp-btn-primary sp-btn-auto sp-mt-md" @click="save()" :disabled="saving">{% trans %}Save{% endtrans %}</button>
     </div>
     {% endif %}
+  </div>
+
+  <div x-show="tab === 'knowledge_health'" x-cloak>
+    {% include "pages/knowledge/_health_settings.html" %}
   </div>
 
   <!-- Members tab -->

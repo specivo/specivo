@@ -91,6 +91,61 @@ def _hybrid(project: str | None) -> Call:
     return call
 
 
+def _hybrid_logged() -> Call:
+    """``search.hybrid.global`` plus what a signed-in search adds: its impression, written as the routes write it.
+
+    Every project counts as opted in, so the INSERT always runs (the worst case); the runner rolls it back.
+    """
+
+    async def call(session: AsyncSession, _f: Fixtures, user: User, _a: dict[str, Any]) -> Any:
+        from unittest.mock import patch
+
+        from specivo.services import search_impressions, search_trace
+        from specivo.services.search_service import SearchService
+
+        with search_trace.tracing() as trace:
+            page = await SearchService().hybrid_page(session, " ".join(COMMON), user)
+        record = search_impressions.SearchRecord(
+            search_id=search_impressions.new_search_id(),
+            channel="api",
+            mode="hybrid",
+            scope="all",
+            results=page.results,
+            total=page.total,
+            trace=trace,
+        )
+        with patch.object(search_impressions, "project_allows", lambda *_a: True):
+            await search_impressions.record(session, user, record)
+        return page
+
+    return call
+
+
+async def _impression_prepare(session: AsyncSession, _f: Fixtures, user: User) -> dict[str, Any]:
+    from specivo.services.search_service import SearchService
+
+    return {"page": await SearchService().hybrid_page(session, " ".join(COMMON), user)}
+
+
+async def _impression_only(session: AsyncSession, _f: Fixtures, user: User, args: dict[str, Any]) -> Any:
+    """The impression of a prepared 25-result page alone: the project lookup, the savepoint and the INSERT."""
+    from unittest.mock import patch
+
+    from specivo.services import search_impressions
+
+    page = args["page"]
+    record = search_impressions.SearchRecord(
+        search_id=search_impressions.new_search_id(),
+        channel="api",
+        mode="hybrid",
+        scope="all",
+        results=page.results,
+        total=page.total,
+    )
+    with patch.object(search_impressions, "project_allows", lambda *_a: True):
+        return await search_impressions.record(session, user, record)
+
+
 async def _semantic(session: AsyncSession, _f: Fixtures, user: User, _a: dict[str, Any]) -> Any:
     from specivo.services.search_service import SearchService
 
@@ -371,6 +426,8 @@ _SEARCH = [
     Scenario("search.keyword.wiki", "search", _keyword(COMMON[0], "wiki")),
     Scenario("search.keyword.comments", "search", _keyword(COMMON[0], "comments")),
     Scenario("search.hybrid.global", "search", _hybrid(None)),
+    Scenario("search.hybrid.global.logged", "search", _hybrid_logged(), write=True),
+    Scenario("search.impression.record", "search", _impression_only, _impression_prepare, write=True),
     Scenario("search.hybrid.small_project", "search", _hybrid("small_project")),
     Scenario("search.hybrid.largest_project", "search", _hybrid("largest_project")),
     Scenario("search.semantic.with_count", "search", _semantic),

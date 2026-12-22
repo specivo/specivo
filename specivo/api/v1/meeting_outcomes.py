@@ -189,8 +189,7 @@ async def list_project_action_items(
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[ActionItemOut]:
     """A page of the action items of the project's meetings the caller may open, newest meeting first."""
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, current_user)
+    project = await _projects.get_readable_by_key(db, project_key.upper(), current_user)
     await require_access(db, current_user, project, request=request)
     items, total = await meeting_action_item_reads.for_project(
         db, project, current_user, state=state, series_id=series_id, offset=offset, limit=limit

@@ -23,6 +23,7 @@ from specivo.mcp.tools._common import (
     _require_permission,
     _tag_svc,
     _version_svc,
+    stamped,
 )
 from specivo.mcp.tools.estimates import (
     can_see_spent,
@@ -47,6 +48,7 @@ from specivo.services.activity_lookups import metadata_value_names
 from specivo.services.computed_metadata_service import load_project_settings, merge_computed
 from specivo.services.issue_list_paging import check_paging
 from specivo.services.issue_source_ref_service import imported_from
+from specivo.services.knowledge_health import docs_link_hint
 from specivo.services.metadata_fields import field_labels, humanise, issue_schemas
 from specivo.services.permission_service import check_permission
 from specivo.services.security_audit_service import AuditEvent
@@ -302,8 +304,8 @@ async def _show_issue(
     source = await imported_from(session, issue.id)
     if source is not None:
         lines.append(f"Imported from: {one_line(source.label)}")
-    lines.append(f"Created: {issue.created_at}")
-    lines.append(f"Updated: {issue.updated_at}")
+    lines.append(f"Created: {stamped(issue.created_at, user)}")
+    lines.append(f"Updated: {stamped(issue.updated_at, user)}")
     if issue.start_date:
         lines.append(f"Start date: {issue.start_date}")
     if issue.due_date:
@@ -319,13 +321,12 @@ async def _show_issue(
     tags = await _tag_svc.tags_for_issue(session, issue.id)
     if tags:
         lines.append("Tags: " + ", ".join(one_line(t.name) for t in tags))
-    lines.append(f"Lock version: {issue.lock_version}")
     comments_count = await _journal_svc.count_comments(session, issue.id)
     lines.append(f"Comments: {comments_count}")
     lines.extend(await _agent_time_lines(session, user, issue))
     lines.extend(await _commit_lines(session, issue.id))
     lines.extend(await _pull_request_lines(session, issue.id))
-    lines.extend(await _link_lines(session, user, ("issue", issue.id)))
+    lines.extend(await _link_lines(session, user, ("issue", issue.id), suggestions=not metadata_only))
 
     if not metadata_only:
         lines.extend(_description_lines(issue.description or "", search))
@@ -610,6 +611,7 @@ async def _update_issue(  # noqa: PLR0913
     *,
     start_date: str | None = None,
     due_date: str | None = None,
+    tracker_id: int | None = None,
 ) -> str:
     issue = await _issue_svc.get_by_display_key(session, issue_ref, user=user)
     await _require_permission(session, user, issue.project_id, "edit_issues")
@@ -634,23 +636,18 @@ async def _update_issue(  # noqa: PLR0913
     # service layer uses that set to distinguish "not provided" from
     # "explicitly cleared" for fixed_version_id / sprint_id. Including None
     # for an omitted field would otherwise wipe it.
-    supplied: dict[str, Any] = {}
-    if subject is not None:
-        supplied["subject"] = subject
-    if description is not None:
-        supplied["description"] = description
-    if status_id is not None:
-        supplied["status_id"] = status_id
-    if priority_id is not None:
-        supplied["priority_id"] = priority_id
-    if assigned_to_id is not None:
-        supplied["assigned_to_id"] = assigned_to_id
-    if done_ratio is not None:
-        supplied["done_ratio"] = done_ratio
-    if fixed_version_id is not None:
-        supplied["fixed_version_id"] = fixed_version_id
-    if sprint_id is not None:
-        supplied["sprint_id"] = sprint_id
+    fields = {
+        "subject": subject,
+        "description": description,
+        "tracker_id": tracker_id,
+        "status_id": status_id,
+        "priority_id": priority_id,
+        "assigned_to_id": assigned_to_id,
+        "done_ratio": done_ratio,
+        "fixed_version_id": fixed_version_id,
+        "sprint_id": sprint_id,
+    }
+    supplied: dict[str, Any] = {name: value for name, value in fields.items() if value is not None}
     if parent_ref is not None:
         # The service takes 0 for "move to root".
         supplied["parent_id"] = parent.id if parent is not None else 0
@@ -675,7 +672,18 @@ async def _update_issue(  # noqa: PLR0913
     result = f"Updated issue {updated.display_key}: {one_line(updated.subject)}\nLock version: {updated.lock_version}"
     if estimates:
         result += "\nHours: " + (issue_hours_text(updated, None) or "no estimates")
-    return result + await dates_answer(session, user, updated, sent=bool(dates))
+    result += await dates_answer(session, user, updated, sent=bool(dates))
+    return result + await _docs_hint_answer(session, user, updated, status_before)
+
+
+async def _docs_hint_answer(session: AsyncSession, user: User, issue: Issue, status_before: int) -> str:
+    if await docs_link_hint(session, issue, user, status_before=status_before) is None:
+        return ""
+    ref = issue.display_key
+    return (
+        f'\nHint: no wiki page documents {ref}. Link one with specivo_link(op="add", '
+        f'ref="wiki:{issue.project_key}/<slug>", other_ref="{ref}", link_type="documents"), or ignore.'
+    )
 
 
 async def _is_active(session: AsyncSession, issue: Issue) -> bool:

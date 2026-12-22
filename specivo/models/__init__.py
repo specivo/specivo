@@ -33,7 +33,6 @@ from specivo.models.import_id_map import ImportIdMapping
 from specivo.models.issue import Issue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
-from specivo.models.kill_switch import KillEvent, KillTriggerConfig
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
 from specivo.models.link_source_digest import LinkSourceDigest
 from specivo.models.link_suggestion import EntitySuggestion
@@ -52,7 +51,7 @@ from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.notification import Notification, NotificationPreference
 from specivo.models.passage_link import PassageLink
-from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
+from specivo.models.project import EnabledModule, Project, ProjectKeyAlias, ProjectKeyRefreshRequest
 from specivo.models.reaction import Mention, Reaction
 from specivo.models.recurrence_exception import RecurrenceException
 from specivo.models.recurring_pattern import RecurringPattern
@@ -74,7 +73,8 @@ from specivo.models.repository import (
 from specivo.models.role import Role
 from specivo.models.saved_filter import SavedFilter
 from specivo.models.scim import ScimResource
-from specivo.models.search import EmbeddingModel, ProjectEmbeddingConfig, SearchChunk, SearchSource
+from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
+from specivo.models.search_impression import SearchImpression
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.setting import Setting
 from specivo.models.sprint import Sprint
@@ -155,8 +155,8 @@ __all__ = [
     "SavedFilter",
     "ScimResource",
     "EmbeddingModel",
-    "ProjectEmbeddingConfig",
     "SearchChunk",
+    "SearchImpression",
     "SearchSource",
     "SecurityAuditLog",
     "TimeEntry",
@@ -176,6 +176,7 @@ __all__ = [
     "ExchangeRate",
     "ExternalParticipant",
     "ProjectKeyAlias",
+    "ProjectKeyRefreshRequest",
     "Decision",
     "DecisionDecider",
     "DecisionLink",
@@ -212,8 +213,6 @@ __all__ = [
     "CredentialAuditLog",
     "ExternalSystem",
     "IssuedCredential",
-    "KillEvent",
-    "KillTriggerConfig",
     "WorkflowFieldRule",
     "WorkflowTransition",
 ]

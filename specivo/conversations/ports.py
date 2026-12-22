@@ -94,8 +94,8 @@ class ProjectAccess(Protocol):
         """The acting principal of *actor*'s call; None for a plain signed-in person or a task."""
         ...
 
-    def is_signed_in(self, actor: User) -> bool:
-        """Whether *actor* is a person signed in for this request (not an API key, an agent or a task)."""
+    def in_browser(self, actor: User) -> bool:
+        """Whether *actor* is a person signed in with a browser session (not a login token, a key or a task)."""
         ...
 
     async def viewers(self, session: AsyncSession, actor: User) -> list[User]:

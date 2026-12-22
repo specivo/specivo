@@ -32,7 +32,8 @@ A person is never assumed: a write counts as the person's own only when
 :func:`sign_in` marked that person for the request (``authenticate_request``
 does, for a browser session or a login token). A login token is not a
 browser, though: where only a person at the browser may act (link
-confirmation as a person, the agent confirmation setting), a token counts
+confirmation as a person, the agent confirmation setting, redacting and
+purging transcript text and reading what a redaction hid), a token counts
 like a key (:func:`in_browser`, :func:`through_key_or_token`). Code outside a request (a
 Celery task, a command, startup code) that sets neither a principal nor a
 signed-in person gets origin ``unknown``
@@ -662,9 +663,9 @@ async def _refusal_code(
 
 async def sees_all(session: AsyncSession, user: User, items: list[Item]) -> bool:
     """Whether *user* may see every item of *items* (issue and wiki page visibility)."""
-    from specivo.services.entity_link_service import _Reader
+    from specivo.services.entity_link_reader import GraphReader
 
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     await reader.load(items)
     return all(reader.visible(item) for item in items)
 

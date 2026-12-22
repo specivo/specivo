@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from fastapi import Request
-from sqlalchemy import CursorResult, and_, delete, exists, func, or_, select, text, union
+from sqlalchemy import and_, delete, exists, func, or_, select, text, union
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
-from specivo.core.constants import MEETING_MEDIA_RETENTION_SETTING
 from specivo.core.exceptions import (
     AnonymousAccessDeniedError,
     AppError,
@@ -23,33 +22,30 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.core.sql_ids import id_in
-from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import EnabledModule, Project, ProjectKeyAlias
+from specivo.models.project import EnabledModule, Project
 from specivo.models.role import Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.realtime.control import access_changed
-from specivo.schemas.knowledge_health import KNOWLEDGE_HEALTH_SETTING
 from specivo.schemas.project import KNOWN_MODULES, ProjectCreate, ProjectUpdate
 from specivo.services import agent_write_guard, project_reach
 from specivo.services.anonymous_user_service import real_users_clause, refuse_anonymous_user
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
-from specivo.services.branch_name import BRANCH_NAME_SETTINGS_KEY
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
-from specivo.services.entity_link_nodes import GRAPH_METADATA_KEYS_SETTING
-from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
+from specivo.services.entity_link_key_refresh import request_key_refresh
 from specivo.services.permission_service import (
     Permission,
     check_permission,
     clear_role_cache,
     projects_granting,
 )
+from specivo.services.project_keys import rename_project_key
 from specivo.services.project_privacy_settings import apply_audited_settings, refuse_key_privilege_settings
-from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
+from specivo.services.project_settings import build_settings_changes
 
 logger = logging.getLogger(__name__)
 
@@ -150,36 +146,6 @@ class Principal:
         if self.kind == "user":
             return Member.user_id == self.id
         return Member.group_id == self.id
-
-
-def _plain_settings() -> tuple[tuple[str, str], ...]:
-    """(``ProjectUpdate`` field, ``project.settings`` key) of the settings stored as given."""
-    from specivo.services.concept_extraction import RUN_LIMIT_SETTING
-    from specivo.services.concept_extraction import THRESHOLD_SETTING as CONCEPT_THRESHOLD_SETTING
-    from specivo.services.link_suggestion_service import THRESHOLD_SETTING
-    from specivo.services.provenance import AGENT_CONFIRM_SETTING
-
-    return (
-        ("computed_metadata", COMPUTED_METADATA_SETTINGS_KEY),
-        ("similar_issues", SIMILAR_ISSUES_PROJECT_KEY),
-        ("graph_metadata_keys", GRAPH_METADATA_KEYS_SETTING),
-        ("similar_links_threshold", THRESHOLD_SETTING),
-        ("concept_confidence_threshold", CONCEPT_THRESHOLD_SETTING),
-        ("concept_extraction_run_limit", RUN_LIMIT_SETTING),
-        ("meeting_media_retention_days", MEETING_MEDIA_RETENTION_SETTING),
-        ("ai_agent_confirm", AGENT_CONFIRM_SETTING),
-        ("graph_people_edges", PEOPLE_EDGES_SETTING),
-    )
-
-
-def _settings_changes(data: ProjectUpdate) -> dict[str, Any]:
-    """The ``project.settings`` entries a partial update replaces."""
-    changes = {key: getattr(data, field) for field, key in _plain_settings() if getattr(data, field) is not None}
-    if data.branch_name is not None:
-        changes[BRANCH_NAME_SETTINGS_KEY] = data.branch_name.model_dump()
-    if data.knowledge_health is not None:
-        changes[KNOWLEDGE_HEALTH_SETTING] = data.knowledge_health.model_dump()
-    return changes
 
 
 async def _concept_extraction_changes(
@@ -335,6 +301,7 @@ class ProjectService:
                 session.add(EnabledModule(project_id=project.id, name=module_name))
 
         await session.flush()
+        await request_key_refresh(session, project.id, project.key)
         return project
 
     async def get_by_key(self, session: AsyncSession, key: str) -> Project:
@@ -395,7 +362,10 @@ class ProjectService:
 
         Signed-in users are unaffected and keep the ADR-0004 rule: 404 for a
         project that does not exist, and 404 for a private one they hold no
-        membership on.
+        membership on. Both name the key as the caller wrote it: the stored
+        key would tell a hidden project apart from a missing one (a retired
+        key answers with the current one, a key in other case with its stored
+        case).
         """
         try:
             project = await self.get_by_key(session, key)
@@ -403,7 +373,11 @@ class ProjectService:
             if user.is_anonymous:
                 raise AnonymousAccessDeniedError() from None
             raise
-        await self.require_project_access(session, project, user)
+        try:
+            await self.require_project_access(session, project, user)
+        except NotFoundError as exc:
+            # The same class: a caller tells a person's audited refusal apart (``project_reach``).
+            raise type(exc)(f"Project '{key}' not found") from None
         return project
 
     async def get_permitted_by_key(
@@ -419,10 +393,7 @@ class ProjectService:
         non-member can never tell a private project from a missing one
         (ADR-0004).
         """
-        try:
-            project = await self.get_readable_by_key(session, key, user)
-        except NotFoundError:
-            raise NotFoundError(f"Project '{key}' not found") from None
+        project = await self.get_readable_by_key(session, key, user)
         if not await check_permission(user, project.id, permission, session):
             raise PermissionDeniedError(f"You do not have the '{permission}' permission in this project")
         return project
@@ -506,7 +477,8 @@ class ProjectService:
         When ``parent_id`` is present in the request payload (detected via
         ``model_fields_set``), the project is reparented.  A value of ``None``
         moves the project to root; an integer value sets a new parent. The new
-        parent is checked before anything changes.
+        parent is checked before anything changes. Moving under another root
+        narrows versions shared up the tree (``version_sharing_move``).
         """
         # Before anything changes: an API key may not let agents confirm links, nor make the graph name people.
         refuse_key_privilege_settings(actor, project, data)
@@ -539,7 +511,9 @@ class ProjectService:
             project.status = data.status
         if data.color is not None:
             project.color = data.color
-        settings_changes = _settings_changes(data) | await _concept_extraction_changes(session, project, data, actor)
+        settings_changes = build_settings_changes(data) | await _concept_extraction_changes(
+            session, project, data, actor
+        )
         if settings_changes:
             await apply_audited_settings(session, project, settings_changes, actor, request)
         if "reporting_currency_code" in data.model_fields_set:
@@ -557,12 +531,29 @@ class ProjectService:
             )
 
         if "parent_id" in data.model_fields_set:
-            project = await self._reparent(session, project, data.parent_id)
-            return project  # noqa: RET504
+            return await self._move(session, project, data.parent_id, actor, request)
 
         session.add(project)
         await session.flush()
         await session.refresh(project)
+        return project
+
+    async def _move(
+        self,
+        session: AsyncSession,
+        project: Project,
+        new_parent_id: int | None,
+        actor: User | None,
+        request: Request | None,
+    ) -> Project:
+        """:meth:`_reparent`, then narrow versions shared up the old tree (``version_sharing_move``)."""
+        from specivo.services import version_sharing_move
+
+        old_root = version_sharing_move.root_label(project.path)
+        project = await self._reparent(session, project, new_parent_id)
+        if actor is not None:
+            # Versions shared up the old tree must not reach the new one unasked.
+            await version_sharing_move.narrow_after_move(session, project, old_root, actor, request)
         return project
 
     async def _require_new_parent_manageable(
@@ -638,16 +629,15 @@ class ProjectService:
         # Bulk-update descendants first (before changing project.path)
         if old_path != new_path:
             await session.execute(
+                # Matched by ltree labels, not LIKE: a label may hold "_" (``specivo.core.ltree``).
                 text(
                     "UPDATE projects "
-                    "SET path = :new_prefix || substring(path FROM length(:old_prefix) + 1) "
-                    "WHERE path::text LIKE :old_prefix_dot"
+                    "SET path = :new_prefix || substring(path FROM length(:old_text) + 1) "
+                    "WHERE CAST(path AS ltree) <@ CAST(:prefix AS ltree) "
+                    "AND CAST(path AS ltree) <> CAST(:prefix AS ltree)"
                 ),
-                {
-                    "new_prefix": new_path,
-                    "old_prefix": old_path,
-                    "old_prefix_dot": f"{old_path}.%",
-                },
+                # Two names for the old path: one cast to ltree, one used as text (a parameter has one type).
+                {"new_prefix": new_path, "prefix": old_path, "old_text": old_path},
             )
 
         project.parent_id = new_parent_id
@@ -671,42 +661,9 @@ class ProjectService:
         Admin-only. Re-keys all issues atomically. Stores old key as alias
         for redirect lookups.
         """
-        from sqlalchemy import update
-
         issues_rekeyed = 0
-
         if new_key and new_key != project.key:
-            # Check conflict with live projects
-            conflict = await session.execute(select(Project.id).where(Project.key == new_key, Project.id != project.id))
-            if conflict.scalar_one_or_none() is not None:
-                raise ConflictError(message=f"Project key '{new_key}' is already in use")
-
-            # Check conflict with aliases
-            alias_conflict = await session.execute(select(ProjectKeyAlias).where(ProjectKeyAlias.old_key == new_key))
-            existing_alias = alias_conflict.scalar_one_or_none()
-            if existing_alias is not None:
-                if existing_alias.project_id == project.id:
-                    # Reverting to a previous key — delete the alias
-                    await session.delete(existing_alias)
-                else:
-                    raise ConflictError(message=f"Key '{new_key}' is a retired key of another project")
-
-            # Store old key as alias
-            session.add(
-                ProjectKeyAlias(
-                    old_key=project.key,
-                    project_id=project.id,
-                    renamed_at=utcnow(),
-                    renamed_by_id=admin_user.id,
-                )
-            )
-
-            # Bulk re-key all issues
-            rekey_stmt = update(Issue).where(Issue.project_id == project.id).values(project_key=new_key)
-            result = await session.execute(rekey_stmt)
-            issues_rekeyed = int(cast(CursorResult, result).rowcount or 0)
-
-            project.key = new_key
+            issues_rekeyed = await rename_project_key(session, project, new_key, admin_user.id)
 
         if new_identifier and new_identifier != project.identifier:
             # Check conflict
@@ -723,17 +680,13 @@ class ProjectService:
             parts = old_path.rsplit(".", 1)
             new_path = f"{parts[0]}.{new_label}" if len(parts) > 1 else new_label
 
-            # Update descendants
+            # Update the project and its descendants, matched by ltree labels (``specivo.core.ltree``).
             await session.execute(
                 text(
-                    "UPDATE projects SET path = :new_prefix || substring(path FROM length(:old_prefix) + 1) "
-                    "WHERE path::text = :old_prefix OR path::text LIKE :old_prefix_dot"
+                    "UPDATE projects SET path = :new_prefix || substring(path FROM length(:old_text) + 1) "
+                    "WHERE CAST(path AS ltree) <@ CAST(:prefix AS ltree)"
                 ),
-                {
-                    "new_prefix": new_path,
-                    "old_prefix": old_path,
-                    "old_prefix_dot": f"{old_path}.%",
-                },
+                {"new_prefix": new_path, "prefix": old_path, "old_text": old_path},
             )
 
             project.identifier = new_identifier
@@ -766,6 +719,7 @@ class ProjectService:
         from specivo.services.meeting_conversation import delete_project_transcripts
 
         await delete_project_transcripts(session, project.id)
+        await request_key_refresh(session, project.id, project.key, deleted=True)
         await session.delete(project)
         await session.flush()
         # A concurrent issue move can take an attachment out of the cascade.

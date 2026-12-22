@@ -220,8 +220,10 @@ ENTITY_LINKS_EDGES_PER_NEIGHBOUR = 20
 RESOLVE_REFS_MAX = 100
 # Neighbours of the first hop expanded when depth=2.
 ENTITY_LINKS_MAX_EXPANDED = 50
-# Linked items listed inline by specivo_show_issue / specivo_read_wiki per direction.
-ENTITY_LINKS_INLINE_LIMIT = 20
+# Linked items listed inline by specivo_show_issue / specivo_read_wiki per list; specivo_get_links lists all.
+ENTITY_LINKS_INLINE_LIMIT = 8
+# Characters of a linked item's title those inline lists show.
+INLINE_TITLE_MAX = 60
 # How deep a read from a hub root (tag, component, version, sprint, user) may go; items stop at 2.
 ENTITY_LINKS_HUB_MAX_DEPTH = 3
 # Path finding (specivo_get_links to=): hops at most, and nodes discovered before giving up.
@@ -295,12 +297,13 @@ GRAPH_METADATA_KEY_MAX_LENGTH = 64
 # many are listed inline by show_issue / read_wiki; how many of each type ("Issues", "Wiki pages")
 # the web pages list; and the length of the plain-text preview each web row shows.
 SIMILAR_LINKS_TOP_K = 10
+SIMILAR_LINKS_MAX_PEERS = 8
 SIMILAR_LINKS_DEFAULT_THRESHOLD = 0.30
 SIMILAR_LINKS_MIN_THRESHOLD = 0.0
 SIMILAR_LINKS_MAX_THRESHOLD = 0.95
 SIMILAR_LINKS_MIN_ITEMS = 10
 SIMILAR_LINKS_CANDIDATE_MARGIN = 20
-SIMILAR_LINKS_INLINE_LIMIT = 5
+SIMILAR_LINKS_INLINE_LIMIT = 3
 SIMILAR_LINKS_WEB_LIMIT_PER_TYPE = 10
 SIMILAR_LINKS_PREVIEW_CHARS = 220
 # Above this many vectors of one kind (issues, or pages) in a project, the neighbours of that kind

@@ -58,23 +58,21 @@ def visible_sql(user: User, project_id_column: str) -> str:
     """A predicate, without a leading AND, admitting the decisions of the project in *project_id_column*.
 
     Needs the ``user_visibility`` CTE (none for administrators) and the
-    parameters of both module gates; for an agent working for a person, each
-    arm asks the person's ``person_visibility`` too (``search_person_binding``).
+    parameters of both module gates. The CTE holds the person's permissions
+    too when the reader is a bound agent.
     """
     issues = ISSUE_GATE.sql(project_id_column)
     wiki = WIKI_GATE.sql(project_id_column)
     if acts_as_admin(user):
         return f"({issues} OR {wiki})"
-    person_issues = search_person_binding.project_sql(user, project_id_column, "pv.visibility_level > 0")
-    person_wiki = search_person_binding.wiki_sql(user, project_id_column)
-    return f"""((EXISTS (SELECT 1 FROM user_visibility uv
-                     WHERE uv.project_id = {project_id_column} AND uv.visibility_level > 0) AND {issues}{person_issues})
-             OR (EXISTS (SELECT 1 FROM user_visibility uv
-                     WHERE uv.project_id = {project_id_column} AND uv.can_view_wiki) AND {wiki}{person_wiki}))"""  # noqa: S608
+    issue_condition = search_person_binding.decision_issue_condition(user)
+    projects = "SELECT project_id FROM user_visibility WHERE"
+    return f"""(({project_id_column} IN ({projects} {issue_condition}) AND {issues})
+             OR ({project_id_column} IN ({projects} can_view_wiki) AND {wiki}))"""
 
 
 def fts_candidates(user: User, tsquery: str, project_filter: str) -> str:
-    """Keyword candidates among decisions (``search_keyword``): the newest matches, at most ``:rank_candidates``.
+    """The matching decision chunks before the keyword candidate limit.
 
     *tsquery* is the branch's constant tsquery; *project_filter* the branch's
     and the search's project clauses (on ``sc.project_id`` / ``d.project_id``).
@@ -87,7 +85,6 @@ def fts_candidates(user: User, tsquery: str, project_filter: str) -> str:
         WHERE sc.source_type = '{_SST}' AND sc.search_vector @@ {tsquery}
         {project_filter}
         AND {visible_sql(user, "d.project_id")}
-        ORDER BY sc.id DESC LIMIT :rank_candidates
     """  # noqa: S608
 
 

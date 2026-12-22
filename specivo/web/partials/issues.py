@@ -16,7 +16,7 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.sql_ids import id_in
 from specivo.models.attachment import Attachment
 from specivo.models.project import Project
-from specivo.services import decision_detail
+from specivo.services import decision_detail, evidence_trail
 from specivo.services.activity_lookups import activity_lookup_maps
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.issue_list_filters import parse_assignee, parse_id, parse_version
@@ -184,6 +184,7 @@ async def issue_activity_partial(
             "issue": issue,
             "journals": journals,
             "thread_tree": thread_tree,
+            "trail_journal_ids": await evidence_trail.journal_ids(db, user, issue.project_id, journals),
             "user": user,
             "lookup_maps": lookup_maps,
             "reactions_by_journal": reactions_by_journal,
@@ -465,3 +466,34 @@ async def issue_development_timeline_partial(
             **development_context(development, kinds=chosen, can_edit=await can_edit_development(db, user, project.id)),
         },
     )
+
+
+@router.post("/issues/{issue_ref}/docs-hint/", response_class=HTMLResponse)
+async def issue_docs_hint_action(request: Request, issue_ref: str, db: AsyncSession = DB_SESSION) -> Response:
+    """Link the chosen page to an issue or dismiss its documentation finding."""
+    from specivo.core.exceptions import AppError
+    from specivo.services.knowledge_health_report import dismiss
+    from specivo.services.knowledge_health_rules import RESOLVED_WITHOUT_DOCS
+    from specivo.services.typed_link_service import link_documentation
+    from specivo.web.partials.typed_links import _refusal
+
+    user_obj = await get_current_user_optional(request, db)
+    if user_obj is None:
+        return login_redirect(request)
+    user = cast("User", user_obj)
+    issue = await _issue_svc.get_by_display_key(db, issue_ref, user=user)
+    form = await request.form()
+    op = form.get("op")
+    if op == "dismiss":
+        await dismiss(db, user, await _issue_project(db, issue), RESOLVED_WITHOUT_DOCS, issue.display_key)
+    elif op == "link":
+        try:
+            async with db.begin_nested():
+                await link_documentation(db, user, issue, str(form.get("page_ref") or "")[:300], request)
+        except (AppError, ValueError) as exc:
+            return get_templates().TemplateResponse(
+                request, "pages/issues/_docs_link_hint.html", {"issue": issue, "docs_link_error": _refusal(exc)}
+            )
+    else:
+        return HTMLResponse(status_code=400)
+    return HTMLResponse("")

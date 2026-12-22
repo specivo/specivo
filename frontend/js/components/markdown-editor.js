@@ -1,3 +1,5 @@
+import { attachWikiLinkAutocomplete } from "../lib/wiki-link-autocomplete.js";
+
 export function markdownEditor(initial) {
         initial = initial || {};
         var i18n = Object.assign({
@@ -172,6 +174,11 @@ export function markdownEditor(initial) {
                 if (wrapper && wrapper.classList && wrapper.classList.contains('EasyMDEContainer')) {
                     wrapper.classList.add('sp-md-editor');
                     this._localizeChrome(wrapper);
+                    if (initial.wikiLinksUrl) {
+                        wrapper._spWikiLinkCleanup = attachWikiLinkAutocomplete(
+                            cm, wrapper, initial.wikiLinksUrl, initial.wikiLinksLabel
+                        );
+                    }
                 }
 
                 /* When the editor lives inside a hidden ancestor (x-show="editing"),
@@ -205,6 +212,7 @@ export function markdownEditor(initial) {
                 /* Disconnect the visibility observer attached to the wrapper. */
                 var ta = this.$refs && this.$refs.textarea;
                 var wrapper = ta && ta.nextElementSibling;
+                if (wrapper && wrapper._spWikiLinkCleanup) wrapper._spWikiLinkCleanup();
                 if (wrapper && wrapper._spVisibilityObserver) {
                     try { wrapper._spVisibilityObserver.disconnect(); } catch (_e) { /* already gone */ }
                     wrapper._spVisibilityObserver = null;

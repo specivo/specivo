@@ -29,7 +29,8 @@ glance. See [Creating & editing pages](editing.md#every-save-is-a-new-version).
 Deleting a wiki page is a **soft delete** — the page moves to the wiki's **trash** rather than being
 destroyed, and you can **restore** it from there with its history intact. Both need the
 **Delete wiki pages** permission (see [Roles](../install/roles.md)); without it, the page shows no
-**Delete** button and the wiki shows no **Trash** link.
+**Delete** button and the wiki shows no **Trash** link. The trash and restoring from it also need
+**View wiki**, over the API and MCP too.
 
 To delete a page, open it, click **Delete** and confirm. You land on the list of all pages. The Home
 page has no **Delete** button: every wiki keeps one.
@@ -78,6 +79,11 @@ Put the other project's key and a colon in front of the page name:
 The speech service is described in [[OPS:Service Design]].
 See [[OPS:Service Design|the design of the speech service]] for the details.
 ```
+
+In the wiki editor, type `[[` followed by a title to see matching pages in the current wiki.
+Type a project key and colon, such as `[[OPS:Run`, to search that project's wiki. Pick a
+suggestion with the mouse or use the arrow keys and <kbd>Enter</kbd> to insert the link.
+Suggestions include only pages you may read.
 
 `[[KEY:Page Name]]` links to the page in project `KEY`'s wiki, and `[[KEY:Page Name|text]]` shows
 *text* instead. The key may be written in any case, and the old key of a renamed project still works.
@@ -265,7 +271,7 @@ agents confirm, is recorded in the [audit log](../install/audit-log.md) as `acce
 
 ## Possibly related: suggested links
 
-When semantic search is on (the bundled embedding model is installed), Specivo also suggests links
+Specivo suggests links
 that nobody wrote: issues and wiki pages of the same project whose content is close to each other
 and that are not linked in any way yet. They are hints, not links. You find them in two places:
 
@@ -285,7 +291,8 @@ suggested only when the two items are clearly closer to each other than two typi
 same project. Specivo checks this by comparing the two items after removing what all of the
 project's items have in common. The score shown is still the plain one. A project with fewer than
 10 issues and pages whose text has been embedded gets no suggestions, because there are too few
-items to tell what is typical.
+items to tell what is typical. The same minimum applies to keyword suggestions. See
+[Link suggestions without an embedding model](../install/semantic-search.md#link-suggestions-without-an-embedding-model).
 
 If you may link the two items, each suggestion has a **Link as** choice and two buttons:
 
@@ -297,6 +304,9 @@ If you may link the two items, each suggestion has a **Link as** choice and two 
   like a written link (in **Mentioned in** and **Linked from**) with its type, and is kept when the
   text is edited, because it is not written in the text.
 - **Dismiss** hides the suggestion for good; it is not suggested again. It needs the same permission.
+
+After you accept or dismiss a suggestion, any open **Context** and **Possibly related**
+sections refresh to show the result.
 
 Suggestions are recomputed when an issue or page is saved (once its text has been embedded) and for
 every project each night. Pairs that are already linked (a written link, a typed link, a relation,
@@ -310,6 +320,110 @@ computation uses it. To compute the suggestions at once instead of waiting for t
 administrator runs `python -m specivo.cli.similar_links` (or `--project ACME`) in the API container.
 After an upgrade that changes how suggestions are chosen, the nightly computation brings every
 project up to date, or run that command to do it at once.
+
+### Suggestions across projects
+
+Suggestions stay within one project by default. To allow cross-project suggestions, turn on
+**Administration → Settings → Allow link suggestions across projects**, then enable
+**Suggest links to other projects** under **Project settings → General** in both projects.
+The project settings must allow the same matching method. You need read access to both items,
+and project-limited API keys can see a suggestion only when both projects are in scope.
+Accepting or dismissing a suggestion requires the matching link permission in each project.
+Each computation considers up to eight eligible peer projects in project ID order. Matches
+from those projects have a separate quota from matches within the current project.
+
+Turning off either project’s setting hides the cross-project suggestions immediately. The next
+sweep removes pending cross-project suggestions. Accepted links and dismissal decisions are preserved.
+Instance and project setting changes appear in the security audit log.
+
+## Knowledge health
+
+A project's **Knowledge health** page lists what has gone out of date or is missing in its issues,
+wiki and decisions: pages that no longer match the issues they describe, finished work nobody
+wrote up, links that lead nowhere. Open it from **Knowledge health** in the project's sidebar, next
+to **Glossary**, **Graph** and **Decisions**.
+
+The page needs no AI model: each check is a fixed rule, run again every time you open the page.
+You need *View issues* or *View wiki* in the project to open it. It lists only what you may see
+yourself: a finding about an issue, a page or a meeting you cannot open, or one whose evidence you
+cannot open, is left out of the list and out of the counts.
+
+![The Knowledge health page of a project, on the Stale wiki pages tab](../../assets/img/knowledge-health.webp)
+
+### What it checks
+
+Each check has a tab with its number of findings. A count ending in **+** means the check found
+more than 500 and the list stops there. If a check takes too long, its tab says so; reload the page
+to run it again.
+
+| Tab | What it lists |
+|---|---|
+| **Stale wiki pages** | Pages that document or implement an issue (a **Documents** or **Implements** link, either way round) where the issue was resolved, closed or reopened, or its subject or description changed, after the page was last edited. A change within the first day after the edit does not count (the usual order is to write the page, then close the issue). |
+| **Resolved issues without documentation** | Issues of the trackers that need documentation (**Feature** unless changed) that were resolved or closed in the last 90 days, and that no wiki page links to or mentions. A page in the trash does not count. |
+| **Decisions without an issue** | Accepted decisions that still need an implementing issue, decided (or recorded, when they have no date) more than 14 days ago, with no **Implemented by** link. See [Decision log](decisions.md). |
+| **Orphan wiki pages** | Top-level pages (no parent, not the home page) that nothing links to: no link from an issue, a comment or another page, and no decision documented in them. |
+| **Broken links** | Issues and pages whose text, or a comment on them, links to something you cannot open: it does not exist, or you may not see it. The two look the same, so the list never tells whether a hidden item exists. Links into a project you cannot read are left out. |
+| **Meeting action items without an issue** | Open action items of the project's meetings that no issue tracks, recorded more than 3 days ago. See [Citing meeting passages](../projects/meeting-passages.md#summary-and-outcomes). |
+
+Each finding shows the issue, page, decision or meeting it is about, linked, and why it was
+listed, for example *ACME-12 was resolved on Dec 3, 2026, after the page was last edited on Nov 28,
+2026*. Dates are in your own time zone.
+
+### Act on a finding
+
+The title of each finding opens it; stale and orphan pages also have **Open page**, broken links
+**Open source** and action items **Open meeting**. The other actions depend on the check and need
+a permission in the project:
+
+| Check | Actions | Needs |
+|---|---|---|
+| Stale wiki pages | **Mark as reviewed** | *Manage wiki* |
+| Resolved issues without documentation | **Link a page**: pick a wiki page, and **Add link** stores a **Documents** link from it to the issue. **Documentation not needed** | *Edit issues*; linking also needs *Manage wiki* |
+| Decisions without an issue | **Link an issue** opens the decision's **Issues and pages**. **No implementation needed** unticks **Needs an implementing issue** on the decision | *Manage decisions* |
+| Orphan wiki pages | **Dismiss finding** | *Manage wiki* |
+| Broken links | **Dismiss finding** | *Edit issues* for an issue, *Manage wiki* for a page |
+| Meeting action items without an issue | **Dismiss finding** | *Manage meetings* |
+
+**Mark as reviewed**, **Documentation not needed** and **Dismiss finding** take an optional reason.
+They hide the finding for everyone in the project, but only until what it was about changes: a stale
+page comes back when an issue it describes changes again, a resolved issue when it is finished
+again later, a broken link when a newer broken link turns up. **Show dismissed findings** lists the
+hidden ones of the tab, with the reason.
+
+AI agents read the same report with `specivo_knowledge_report` and dismiss findings with
+`specivo_dismiss_finding`. Over the REST API, `GET /api/v1/projects/<KEY>/knowledge-report/` lists
+the findings, `POST .../knowledge-report/dismissals/` dismisses one and
+`DELETE .../knowledge-report/dismissals/<id>/` shows it again.
+
+### Knowledge health settings
+
+Project managers change the numbers the checks use in **Project settings → Knowledge health**:
+
+- **Days before a page can become stale** (default 1): how long after a page is edited a change of
+  its issue still does not make it stale.
+- **Trackers that need documentation** (default `Feature`): tracker names, separated by commas.
+  Leave the field empty to turn off **Resolved issues without documentation**.
+- **Days to look back for resolved issues** (default 90).
+- **Days before a decision needs an issue** (default 14).
+- **Days before a meeting action item needs an issue** (default 3).
+
+Over the REST API they are the `knowledge_health` object of `PATCH /api/v1/projects/<KEY>/`.
+
+**Show a documentation hint when an issue is resolved**, in **Project settings → General**, is on
+unless you untick it. It controls the hint described in
+[When no wiki page documents the issue](../issues/updating.md#when-no-wiki-page-documents-the-issue)
+(`typed_link_hints` over the REST API).
+
+![The Knowledge health tab of the project settings](../../assets/img/knowledge-health-settings.webp)
+
+### The review banner on wiki pages
+
+When a page is on the **Stale wiki pages** list, people who may manage the wiki see a box above
+its text that says why, for example which issue was resolved after the page's last edit. Update the
+page if it needs it, then click **Mark as reviewed**: the box goes away and the page leaves the list
+until an issue it describes changes again. Readers without *Manage wiki* do not see the box.
+
+![The review banner above a stale wiki page](../../assets/img/wiki-stale-banner.webp)
 
 ## What's next
 

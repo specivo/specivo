@@ -21,6 +21,8 @@ Tasks:
   ``AGENT_ACTIVITY_RETENTION_DAYS`` (see ``specivo.services.agent_activity_retention``).
 - purge_credential_audit_logs: Delete credential audit rows older than
   ``CREDENTIAL_AUDIT_RETENTION_MONTHS`` (see ``specivo.services.credential_audit_retention``).
+- purge_search_impressions: Delete search impressions older than
+  ``SEARCH_IMPRESSION_RETENTION_DAYS`` (see ``specivo.services.search_impression_retention``).
 """
 
 from __future__ import annotations
@@ -58,6 +60,10 @@ _ACTIVITY_PURGE_LOCK_TIMEOUT = 900  # seconds
 _CREDENTIAL_AUDIT_PURGE_LOCK_KEY = "specivo:purge_credential_audit_logs"
 # Above the purge's own time budget (``credential_audit_retention.PURGE_TIME_BUDGET_SECONDS``).
 _CREDENTIAL_AUDIT_PURGE_LOCK_TIMEOUT = 900  # seconds
+
+_IMPRESSION_PURGE_LOCK_KEY = "specivo:purge_search_impressions"
+# Above the purge's own time budget (``search_impression_retention.PURGE_TIME_BUDGET_SECONDS``).
+_IMPRESSION_PURGE_LOCK_TIMEOUT = 900  # seconds
 
 _ATTACHMENT_SWEEP_LOCK_KEY = "specivo:sweep-orphan-attachments"
 _ATTACHMENT_SWEEP_LOCK_TIMEOUT = 1800  # seconds
@@ -214,20 +220,16 @@ def ensure_audit_partitions(self) -> None:
 
 
 async def _ensure_audit_partitions_async() -> None:
-    from sqlalchemy.ext.asyncio import AsyncEngine
-
     from specivo.core.config import get_settings
+    from specivo.services import audit_retention
     from specivo.tasks._async import task_session
-    from specivo.tasks.partition_management import ensure_partitions, prune_partitions
+    from specivo.tasks.partition_management import ensure_ai_usage_partitions
 
     async with task_session() as session:
-        await ensure_partitions(session)
+        # Retention records the audit partition changes and any failures.
+        await audit_retention.run(session, get_settings().audit_log_retention_months)
+        await ensure_ai_usage_partitions(session)
         await session.commit()
-        # Retention runs in autocommit on a connection of its own (no lock outlives its statement).
-        engine = session.bind
-        if not isinstance(engine, AsyncEngine):
-            raise TypeError("task_session is bound to an engine")
-        await prune_partitions(engine, get_settings().audit_log_retention_months)
     # Rows written before ``issue_ids`` existed: their backfill runs until it has finished.
     from specivo.tasks.audit_issue_ids import queue_if_unfinished
 
@@ -410,4 +412,31 @@ async def _purge_credential_audit_logs_async() -> int:
             count = await purge_expired_credential_audit(session, months)
         if count:
             logger.info("Credential audit purge: deleted %d rows older than %d months", count, months)
+        return count
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
+def purge_search_impressions(self) -> None:
+    """Delete search impressions past ``SEARCH_IMPRESSION_RETENTION_DAYS`` (default 90)."""
+    try:
+        run_async(_purge_search_impressions_async())
+    except Exception as exc:
+        logger.warning("Search impression purge failed: %s", describe_error(exc))
+        raise self.retry(exc=exc) from exc
+
+
+async def _purge_search_impressions_async() -> int:
+    from specivo.core.config import get_settings
+    from specivo.services.search_impression_retention import purge_expired_impressions
+    from specivo.tasks._async import task_session
+
+    retention_days = get_settings().search_impression_retention_days
+    async with beat_lock(_IMPRESSION_PURGE_LOCK_KEY, _IMPRESSION_PURGE_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Search impression purge skipped — another worker holds the lock")
+            return 0
+        async with task_session() as session:
+            count = await purge_expired_impressions(session, retention_days)
+        if count:
+            logger.info("Search impression purge: deleted %d rows older than %d days", count, retention_days)
         return count

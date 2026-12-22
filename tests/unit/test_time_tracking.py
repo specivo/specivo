@@ -18,7 +18,7 @@ class TestTimerElapsedHours:
 
     def test_timer_calculates_elapsed_hours(self) -> None:
         """Start at T, now at T+90min -> 1.5 hours."""
-        from specivo.services.time_entry_service import _compute_elapsed_hours
+        from specivo.services.time_entry_timers import _compute_elapsed_hours
 
         started_at = datetime(2026, 3, 22, 10, 0, 0, tzinfo=UTC)
         now = started_at + timedelta(minutes=90)
@@ -27,7 +27,7 @@ class TestTimerElapsedHours:
 
     def test_timer_overnight_protection(self) -> None:
         """Elapsed > 12h -> capped at 12.0."""
-        from specivo.services.time_entry_service import _compute_elapsed_hours
+        from specivo.services.time_entry_timers import _compute_elapsed_hours
 
         started_at = datetime(2026, 3, 22, 10, 0, 0, tzinfo=UTC)
         now = started_at + timedelta(hours=15)
@@ -36,7 +36,7 @@ class TestTimerElapsedHours:
 
     def test_time_entry_hours_precision(self) -> None:
         """Decimal('1.25') stays precise, no float drift."""
-        from specivo.services.time_entry_service import _compute_elapsed_hours
+        from specivo.services.time_entry_timers import _compute_elapsed_hours
 
         started_at = datetime(2026, 3, 22, 10, 0, 0, tzinfo=UTC)
         now = started_at + timedelta(hours=1, minutes=15)

@@ -53,7 +53,7 @@ from specivo.core.redis import REDIS_ERRORS
 from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services import acting_principal
+from specivo.services import acting_principal, project_reach
 from specivo.services.calendar_feed_service import (
     CalendarFeedService,
     feeds_enabled,
@@ -195,7 +195,8 @@ async def _built(session: AsyncSession, feed: CalendarFeed, owner: User, now: da
     (its key gets 403 ``on_behalf_of_inactive`` then).
     """
     project_key = await _project_key(session, feed)
-    with acting_principal.as_account(owner) as principal:
+    # A calendar client polls, not the agent: a project its person no longer reaches is left out unaudited.
+    with acting_principal.as_account(owner) as principal, project_reach.quietly():
         if principal is not None:
             try:
                 await acting_principal.require_active_person(session, owner, principal)

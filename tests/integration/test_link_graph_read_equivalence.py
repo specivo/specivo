@@ -164,8 +164,8 @@ async def _suggestion_reads(db: AsyncSession, rw: ReadsWorld) -> dict[str, Any]:
         return sorted(names.get(tuple(end), str(end)) for end in p)
 
     return {
-        "items": sorted(pair(p) for p in await linked_pairs(db, items=items)),
-        "project": sorted(pair(p) for p in await linked_pairs(db, project_id=rw.projects["home"].id)),
+        "items": sorted(pair(p) for p in await linked_pairs(db, items=items, note_ok=None)),
+        "project": sorted(pair(p) for p in await linked_pairs(db, project_id=rw.projects["home"].id, note_ok=None)),
         "pending": [
             [names.get(s.other, str(s.other)), round(s.score, 3)]
             for s in await pending_suggestions(db, node_of(rw, "root"), model_id)

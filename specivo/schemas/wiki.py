@@ -106,6 +106,13 @@ class WikiDeletedPageOut(WikiPageOut):
     deleted_by_id: int | None = None
 
 
+class WikiLinkSuggestion(BaseModel):
+    """A title and the text the editor can insert between wiki link brackets."""
+
+    title: str
+    target: str
+
+
 class WikiPageListResponse(BaseModel):
     items: list[WikiPageOut]
 

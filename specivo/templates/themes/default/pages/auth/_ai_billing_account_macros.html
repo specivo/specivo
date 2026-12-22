@@ -3,11 +3,13 @@
 {% if code == "self_service_off" %}{% trans %}An administrator manages AI billing accounts on this instance. Ask one to change yours.{% endtrans %}
 {% elif code == "ai_billing_account_owner_invalid" %}{% trans %}Service accounts do not own AI billing accounts.{% endtrans %}
 {% elif code == "ai_billing_account_exists" %}{% trans %}An account with this slug exists. Choose another slug.{% endtrans %}
+{% elif code == "ai_billing_account_tax_share_restricted" %}{% trans %}Only administrators can set recoverable tax for employee-paid accounts.{% endtrans %}
 {% elif code == "ai_billing_account_invalid" %}
   {% if field == "slug" %}{% trans %}The slug is 1 to 64 lower case letters, digits, dots, dashes and underscores, starting with a letter or digit.{% endtrans %}
   {% elif field == "name" %}{% trans %}Enter a name of at most 100 characters.{% endtrans %}
   {% elif field == "kind" %}{% trans %}Choose the kind of account.{% endtrans %}
   {% elif field == "payer" %}{% trans %}Choose who pays.{% endtrans %}
+  {% elif field == "tax_recoverable_share" %}{% trans %}Enter the recoverable tax share as a number from 0 to 1 with at most 4 decimal places.{% endtrans %}
   {% elif field == "reimburse_share" %}{% trans %}Enter the reimbursed share as a number from 0 to 1 with at most 4 decimal places, such as 0.5. Only accounts the employee pays for have one.{% endtrans %}
   {% elif field == "route_patterns" %}{% trans %}Enter at most 20 route patterns, separated by spaces or commas, each without spaces and at most 100 characters.{% endtrans %}
   {% elif field == "tool_slugs" %}{% trans %}One of the tools no longer exists. Choose the tools again.{% endtrans %}

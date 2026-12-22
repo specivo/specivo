@@ -26,8 +26,14 @@
     <input id="sub-provider" type="text" name="provider" class="form-input" maxlength="50" value="{{ form.provider }}" placeholder="anthropic">
   </div>
   <div class="sp-sub-field">
-    <label class="form-label" for="sub-amount">{% trans %}Fee{% endtrans %}</label>
+    <label class="form-label" for="sub-amount">{% trans %}Gross fee{% endtrans %}</label>
     <input id="sub-amount" type="text" inputmode="decimal" name="amount" class="form-input" value="{{ form.amount }}" placeholder="20.00" required>
+  </div>
+  <div class="sp-sub-field">
+    <label class="form-label" for="sub-tax">{% trans %}Tax included (optional){% endtrans %}</label>
+    <input id="sub-tax" type="text" inputmode="decimal" name="tax_amount" class="form-input" value="{{ form.tax_amount }}"
+           aria-describedby="sub-tax-hint"{% if error is defined and error.field == "tax_amount" %} aria-invalid="true"{% endif %}>
+    <p class="form-hint" id="sub-tax-hint">{% trans %}Enter the total tax shown on the invoice in the fee currency.{% endtrans %}</p>
   </div>
   {% if show_seats is defined and show_seats %}
   <div class="sp-sub-field">

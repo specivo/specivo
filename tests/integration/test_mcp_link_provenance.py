@@ -77,11 +77,11 @@ async def test_mcp_records_the_agent_and_does_not_leak_into_the_next_call(use_te
     loner_key, loner_raw = await _raw_key(db_session, loner)
 
     mcp_raw_key_var.set(alex_raw)
-    await specivo_add_relation(issue_ref=refs["a"], issue_to_key=refs["b"], relation_type="blocks")
+    await specivo_add_relation(issue_ref=refs["a"], other_ref=refs["b"], relation_type="blocks")
     assert acting_principal.current() is None
 
     mcp_raw_key_var.set(loner_raw)
-    await specivo_add_relation(issue_ref=refs["b"], issue_to_key=refs["c"], relation_type="blocks")
+    await specivo_add_relation(issue_ref=refs["b"], other_ref=refs["c"], relation_type="blocks")
     assert acting_principal.current() is None
 
     by_alex = await _relation(db_session, ids["a"], ids["b"])
@@ -110,7 +110,7 @@ async def test_mcp_history_names_a_reversed_relation_from_each_issue_s_side(
     _key_id, raw = await _raw_key(db_session, alex)
 
     mcp_raw_key_var.set(raw)
-    await specivo_add_relation(issue_ref=a.display_key, issue_to_key=b.display_key, relation_type=given)
+    await specivo_add_relation(issue_ref=a.display_key, other_ref=b.display_key, relation_type=given)
 
     client.headers["Authorization"] = f"Bearer {raw}"
     assert await relation_history(client, a) == [(given, b.display_key, None)]

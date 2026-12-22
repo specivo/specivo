@@ -1,17 +1,19 @@
 ---
-description: 在 Specivo 的 AI 支出报告中，按成员、模型、工具、项目、工作项、发布、冲刺、分支、付款方、计费账户和时间段查看 AI 编程工具的花费，统一货币，订阅费用分摊到使用量，并对照 API 等价价值和可报销金额。
+description: 按成员、模型、工具、项目、工作项及其他维度查看 AI 支出，统一报告货币，了解订阅费用分摊，并对照 API 等价价值和可报销金额。
 ---
 
 # AI 支出报告 {#ai-spend-reports}
 
-[AI 使用](ai-usage.md)列表展示的是一条条记录。**支出报告** 则回答团队负责人或管理员关心的问题：谁用了哪些模型和工具，用在哪些项目和工作项（Issue）上，花了多少钱。金额统一为一种货币，订阅费用也计算在内。
+[AI 使用](ai-usage.md)列表展示的是一条条记录。**支出报告** 回答的则是团队负责人或管理员关心的问题：谁用了哪些模型和工具，用在哪些项目和工作项（Issue）上，花了多少钱。金额统一换算为一种货币，订阅费用也计算在内。
 
 报告有两种：
 
 - **项目支出报告**：打开项目的 **AI 使用**，点击 **支出报告**；
 - 面向整个实例的 **AI 支出** 页面：**管理 → AI 支出**，仅管理员可用。
 
-![某个项目的支出报告：支出、令牌、人员和墙钟时间磁贴，按成员分组并带有智能体工时和墙钟工时两列的表格，以及下方的图表](../../assets/img/ai-spend-project.webp)
+![某个项目的支出报告：支出、令牌、人员和墙钟时间卡片，按成员分组并带有“智能体工时”和“墙钟工时”两列的表格，以及下方的图表](../../assets/img/ai-spend-project.webp)
+
+订阅席位费用会扣除[发票税额中可抵扣的部分](../install/ai-subscriptions.md#gross-fees-and-invoice-tax)。按模型 token 价格计算出的费用不含任何附加税。如果提供商或上报程序发来的是实际的 API 费用，Specivo 直接采用该金额，不推算其中的税额构成。
 
 ## 逐级下钻 {#drill-down}
 
@@ -165,16 +167,16 @@ description: 在 Specivo 的 AI 支出报告中，按成员、模型、工具、
 
 ## 下载 {#download}
 
-**下载 CSV** 按当前显示的样子保存报告，并带上你所打开路径的筛选条件：每行一条（包含所有行，也包括 **其他** 中的行），外加一条总计行；金额以报告货币表示，另有一列列出未换算的金额。如果有使用量的付款方已知，总计行之后还有 `total:employer`、`total:employee` 和 `total:unknown` 各一行。报告显示 **可报销** 的地方，CSV 中也有这一列。`agent_hours` 和 `wall_hours` 两列以十进制小时表示[智能体时间](#agent-hours-and-wall-clock)，没有测量数据时为空；总计行的墙钟时间是全部使用量的并集，不是该列之和。在 **会话** 层级，CSV 列出每个模型的支出。
+**下载 CSV** 按当前显示的样子保存报告，并沿用你打开的路径所带的筛选条件：每行数据对应一行（全部导出，包括归入 **其他** 的行），外加一行总计；金额以报告的货币表示，另有一列列出未能换算的金额。如果部分使用记录的付款方已知，总计行之后还会各有一行 `total:employer`、`total:employee` 和 `total:unknown`。报告中显示 **可报销** 列时，CSV 中也会有这一列。`agent_hours` 和 `wall_hours` 两列以十进制小时记录[智能体工时](#agent-hours-and-wall-clock)，没有实测数据时留空；总计行的墙钟时间是全部使用记录的并集，而不是该列的合计。在 **会话** 层级，CSV 会列出每个模型的支出。
 
-同一份报告也可以通过 REST API 获取（`GET /api/v1/projects/{key}/ai-usage/report/`，以及面向管理员的 `GET /api/v1/ai-usage/report/`，两者都支持 `format=csv`；`issue`、`branch`、`version`、`sprint` 以及实例报告上的 `project` 与路径一样用于缩小范围，`-` 表示无；`group_by=version,sprint` 按发布和冲刺分组；`group_by=payer,billing_account,route` 以及筛选参数 `payer`、`billing_account`（id 或 slug）、`route` 和 `scope=organization` 对应付款方相关功能，响应中会列出 `payer_totals`；每一行和总计都带有 `agent_hours`、`wall_hours` 和 `measured_entries`，`agent_time_versions` 列出出现过的测量版本）。AI 智能体通过 `specivo_ai_usage_report` MCP 工具获取报告，该工具接受 `release` 和 `sprint`（名称或 id，`none` 表示无），以及 `payer`、`billing_account`、`route` 和 `scope`。有测量时间的行会附加 `agent_time=1.20h wall=0.90h`。响应的末尾是按付款方统计的总计。每个人能看到什么，各处都遵循同样的规则。
+同一份报告也可以通过 REST API 获取（`GET /api/v1/projects/{key}/ai-usage/report/`，管理员还可以使用 `GET /api/v1/ai-usage/report/`，两者都加 `format=csv`；`issue`、`branch`、`version`、`sprint` 以及实例报告上的 `project` 与路径一样用来缩小范围，`-` 表示“无”；`group_by=version,sprint` 按发布和冲刺分组；`group_by=payer,billing_account,route` 以及筛选参数 `payer`、`billing_account`（id 或 slug）、`route` 和 `scope=organization` 用于查看付款方，响应中会列出 `payer_totals`；每一行和总计都带有 `agent_hours`、`wall_hours` 和 `measured_entries`，`agent_time_versions` 则列出其中出现的测量版本）。AI 智能体通过 MCP 工具 `specivo_ai_usage_report` 获取报告，该工具接受 `release` 和 `sprint`（名称或 id，`none` 表示“无”），以及 `payer`、`billing_account`、`route` 和 `scope`。有实测时间的行会附加 `agent_time=1.20h wall=0.90h`。响应末尾是按付款方统计的总计。无论通过哪种方式获取，每个人能看到哪些内容都遵循同一套规则。
 
 ## 大型实例 {#large-instances}
 
-预算检查和大多数报告读取的是使用量的 **每日汇总**。每当一条使用记录被写入、修改、排除或删除，Specivo 都会在同一步操作中把这次变更记在汇总旁边，后台任务大约每分钟把这些变更记录合并进汇总一次。报告会同时读取汇总和尚未合并的变更记录，所以无论后台任务是否已经运行，变更一经保存，报告中的数字就与记录完全一致；后台任务只是让变更记录保持简短。无论记录有多少，报告都能很快打开。只有少数读取仍会遍历时间段内的每一条记录：
+预算检查和大多数报告读取的是使用数据的 **每日汇总**。每当一条使用记录写入、修改、被排除或删除时，Specivo 都会在同一步操作中把这次变更记在汇总旁边，后台任务大约每分钟一次把这些变更记录合并进汇总。报告会同时读取汇总和尚未合并的变更记录，因此变更一保存，报告中的数字就与记录完全一致，与后台任务是否已经运行无关；后台任务的作用只是让变更记录保持简短。无论记录有多少，报告都能很快打开。只有少数读取操作仍需遍历时间段内的每一条记录：
 
 - 按 **工作项**、**分支**、**发布** 或 **冲刺** 分组或筛选；
-- [智能体工时与墙钟时间](#agent-hours-and-wall-clock)；
-- 为只能看到部分使用量的人生成的报告（只能看自己的记录、看不到所有工作项、为某个人工作的智能体，或仅限部分项目的 API 密钥）。
+- [智能体工时和墙钟时间](#agent-hours-and-wall-clock)；
+- 为只能看到部分使用数据的人生成报告（只能看自己的记录、不能看所有工作项、代表某个人工作的智能体，或仅限部分项目的 API 密钥）。
 
-在有数百万条记录的实例上，时间段较长时这些读取会更慢。管理员可以用 `make ai-usage-rollup` 核对汇总与记录是否一致（参见[升级到 0.19.0](../install/upgrading.md#ai-spend-reads-a-daily-summary-migration-0149)）。
+在记录数达到数百万条的实例上，如果时间段较长，这些操作会更慢。管理员可以用 `make ai-usage-rollup` 核对汇总与记录是否一致（参见[升级到 0.19.0](../install/upgrading.md#ai-spend-reads-a-daily-summary-migration-0149)）。

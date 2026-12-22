@@ -32,11 +32,13 @@ from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.time_entry_service import TimeEntryOrigin, TimeEntryService
+from specivo.services.time_entry_timers import TimeEntryTimerService
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["time-entries"])
 _service = TimeEntryService()
+_timer_service = TimeEntryTimerService()
 _project_service = ProjectService()
 _audit = SecurityAuditService()
 
@@ -123,7 +125,7 @@ async def create_time_entry(
     of that project the caller can see. The entry's ``source`` is ``api``
     under an API key and ``manual`` for a signed-in session.
     """
-    project = await _project_service.get_by_key(db, project_key.upper())
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     await _service.require_can_log(db, current_user, project, data.issue_id, request=request)
     entry = await _service.create(db, project.id, data, current_user, origin=TimeEntryOrigin.from_request(request))
     entry = await _service.get_by_id(db, entry.id)
@@ -157,8 +159,7 @@ async def list_time_entries(  # noqa: PLR0913
     it has ``time_entries_visibility = 'own'``, the list holds only the
     caller's own entries.
     """
-    project = await _project_service.get_by_key(db, project_key.upper())
-    await _project_service.require_project_access(db, project, current_user)
+    project = await _project_service.get_readable_by_key(db, project_key.upper(), current_user)
     if not await check_permission(current_user, project.id, Permission.VIEW_TIME_ENTRIES, db, request=request):
         raise PermissionDeniedError("You do not have permission to view time entries in this project")
     entries, total = await _service.list_for_project(
@@ -251,7 +252,7 @@ async def get_timer(
     db: AsyncSession = DB_SESSION,
 ) -> TimerOut | None:
     """Get the current active timer for the authenticated user."""
-    timer = await _service.get_current_timer(db, current_user)
+    timer = await _timer_service.get_current_timer(db, current_user)
     if timer is None:
         return None
     return _timer_out(timer)
@@ -276,7 +277,7 @@ async def start_timer(
     caller may no longer log time where it ran; ``replaced`` says which
     (``None`` when no timer was running).
     """
-    timer, replaced = await _service.start_timer_replacing(
+    timer, replaced = await _timer_service.start_timer_replacing(
         db,
         current_user,
         project_id=data.project_id,
@@ -315,7 +316,7 @@ async def stop_timer(
     Permissions are checked again: a timer the caller may no longer log is
     discarded and the request refused (404 or 403).
     """
-    entry = await _service.stop_timer(
+    entry = await _timer_service.stop_timer(
         db, current_user, data.activity_id, data.comments, request=request, origin=TimeEntryOrigin.from_request(request)
     )
     entry = await _service.get_by_id(db, entry.id)
@@ -337,7 +338,7 @@ async def discard_timer(
     Only the caller's own timer is ever touched. The discard is recorded in
     the security audit log.
     """
-    timer = await _service.discard_timer(db, current_user)
+    timer = await _timer_service.discard_timer(db, current_user)
     elapsed = int((utcnow() - timer.started_at).total_seconds())
     try:
         await _audit.log_event(

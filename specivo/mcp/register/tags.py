@@ -89,13 +89,13 @@ async def specivo_delete_tag(
         "missing names; reuse names from specivo_list_tags."
     ),
     params={
-        "target_ref": "'ACME-12' or 'wiki:ACME/slug'.",
+        "ref": "'ACME-12' or 'wiki:ACME/slug'.",
         "op": "",
         "value": "A tag name or list; set: the full list.",
     },
 )
 async def specivo_tag(
-    target_ref: Annotated[
+    ref: Annotated[
         str,
         Field(
             description=(
@@ -122,4 +122,4 @@ async def specivo_tag(
     project access; mutations are recorded in the audit log.
     """
     async with _get_session_and_user() as (session, user):
-        return await _tag(session, user, target_ref, op, value)
+        return await _tag(session, user, ref, op, value)

@@ -42,12 +42,9 @@ async def _list_metadata_schemas(
     from specivo.services.metadata_schema_service import MetadataSchemaService
 
     project = await _get_project(session, user, project_key)
-    await _require_permission(session, user, project.id, "view_issues")
-
-    svc = MetadataSchemaService()
-    schemas = await svc.list_for_project(session, project.id, content_type=content_type)
-    if tracker_id is not None:
-        schemas = [s for s in schemas if s.tracker_id is None or s.tracker_id == tracker_id]
+    schemas = await MetadataSchemaService().discover(
+        session, user, project.id, tracker_id=tracker_id, content_type=content_type
+    )
 
     if not schemas:
         return f"No metadata schemas configured for project {project.key}."
@@ -310,7 +307,7 @@ async def _metadata(  # noqa: C901, PLR0912, PLR0915
     target = registry.get(scheme)
     if target is None:
         known = ", ".join(registry.schemes()) or "(none)"
-        raise ValidationError(f"unknown metadata target scheme '{scheme}'. Known schemes: {known}", field="target_ref")
+        raise ValidationError(f"unknown metadata target scheme '{scheme}'. Known schemes: {known}", field="ref")
 
     if not key:
         raise ValidationError("key must be a non-empty string", field="key")

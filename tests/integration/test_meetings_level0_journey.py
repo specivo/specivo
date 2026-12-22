@@ -136,7 +136,7 @@ async def test_the_whole_feature_works_with_no_ai(
     assert "single sign-on slipped by two weeks" in transcript
     answer = await mcp_call(
         world, "agent_for_author", specivo_link_passage,
-        ref=f"meeting:{key}/{number}", op="link", number=4, target_ref=ref2, link_type="discussed",
+        ref=f"meeting:{key}/{number}", op="link", number=4, other_ref=ref2, link_type="discussed",
     )  # fmt: skip
     assert ref2 in answer
     agent_quote = await call(client, world, "author", "GET", f"/api/v1/issues/{ref2}/meeting-quotes/")

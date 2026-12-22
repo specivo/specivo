@@ -31,10 +31,12 @@ from specivo.schemas.role import (
     RoleProjectOut,
     RoleUpdate,
 )
+from specivo.services.key_access_widening import refuse_key_widening_access
 from specivo.services.key_self_grant import refuse_key_editing_held_role
 from specivo.services.permission_catalogue import FULL_ACCESS, catalogue_payload
 from specivo.services.role_service import RoleService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.workflow_service import WorkflowService
 
 logger = logging.getLogger(__name__)
 
@@ -225,6 +227,8 @@ async def delete_role(
     (``"automation"``), and with 409 ``role_in_use`` while any project
     membership holds it (``details.projects`` lists where).
     """
+    # Its transitions go with it: an API key may not take away the last one (an empty table allows everything).
+    refuse_key_widening_access(admin, widening=await WorkflowService().role_delete_empties_workflow(db, role_id))
     facts = await _service.delete(db, role_id)
     await _audit_role(db, request, admin, AuditEvent.ROLE_DELETED, role_id, facts["role_name"], facts)
     await db.commit()  # commit before response to avoid reload race condition

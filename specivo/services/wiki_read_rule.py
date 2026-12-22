@@ -121,9 +121,12 @@ async def readable_wiki_containers(
     wiki page are wiki containers; any other container is never in the answer
     (an issue's comment follows its issue, decided by the caller).
     """
+    from specivo.services.api_key_scope import acts_as_admin
+
+    admin = acts_as_admin(reader)
     containers = list(containers)
     page_ids = [cid for ctype, cid in containers if ctype == PAGE_CONTAINER]
-    journal_ids = [cid for ctype, cid in containers if ctype == COMMENT_CONTAINER]
+    journal_ids = [cid for ctype, cid in containers if ctype == COMMENT_CONTAINER] if admin else []
     if not page_ids and not journal_ids:
         return set()
     # Live pages only: a file whose page is in the trash has no row, so it is not readable.

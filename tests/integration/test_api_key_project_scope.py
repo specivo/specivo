@@ -772,8 +772,8 @@ async def test_search_folds_a_forbidden_refusal_into_not_found(
     client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ):
     """A 403-style refusal from the access check reads as a missing key, not as a 403."""
-    from specivo.api.v1 import search as search_api
     from specivo.core.exceptions import PermissionDeniedError
+    from specivo.services import search_projects
 
     w = await build_world(db_session, client, "KSF")
     a_key = w.a.key
@@ -781,7 +781,7 @@ async def test_search_folds_a_forbidden_refusal_into_not_found(
     async def forbid(_db, _project, _user):
         raise PermissionDeniedError("You may not search this project")
 
-    monkeypatch.setattr(search_api._project_service, "require_project_access", forbid)
+    monkeypatch.setattr(search_projects._projects, "require_project_access", forbid)
     _auth(client, w.open_raw)
     forbidden = await client.get("/api/v1/search/", params={"q": "quokka", "project_key": a_key})
     missing = await client.get("/api/v1/search/", params={"q": "quokka", "project_key": "KSFNONE"})

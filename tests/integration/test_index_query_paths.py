@@ -18,6 +18,7 @@ indexes are.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -41,6 +42,17 @@ _INDEX_NODES = frozenset({"Index Scan", "Index Only Scan", "Bitmap Index Scan"})
 async def _analyze(db: AsyncSession, *tables: str) -> None:
     for table in tables:
         await db.execute(text(f"ANALYZE {table}"))
+        # ANALYZE of a partitioned table samples its partitions but leaves their own statistics
+        # empty, and the planner reads those (a skip scan needs the n_distinct of the skipped column).
+        parts = await db.scalars(
+            text(
+                "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+                "WHERE i.inhparent = CAST(:t AS regclass)"
+            ),
+            {"t": table},
+        )
+        for part in list(parts):
+            await db.execute(text(f"ANALYZE {part}"))
 
 
 def _nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:
@@ -356,6 +368,9 @@ async def test_a_projects_usage_by_day_uses_the_unattended_index(db_session) -> 
     # ix_ai_usage_entries_project_date went: (project, unattended, day) serves a day range
     # without "unattended" through a skip scan over its two values (PostgreSQL 18+), which
     # EXPLAIN ANALYZE shows as more than one search of the index.
+    # Rows and the queried range lie in one month, the monthly partition the table keeps for it (or its default), and
+    # the range is selective: a skip scan only pays when it leaves out most of each project's rows.
+    first = date.today().replace(day=1)
     user = UserFactory.build(login="iqp_usage", status="active")
     projects = [ProjectFactory.build(key=f"IQPU{n}", name=f"IQP usage {n}") for n in range(20)]
     db_session.add_all([user, *projects])
@@ -364,22 +379,26 @@ async def test_a_projects_usage_by_day_uses_the_unattended_index(db_session) -> 
         text(
             "INSERT INTO ai_usage_entries (project_id, user_id, reporter_user_id, source, tool_slug, model,"
             " usage_date, priced_at, unattended) "
-            "SELECT p.id, :user, :user, 'manual', 'claude-code', 'iqp-model', current_date - (g % 365),"
+            "SELECT p.id, :user, :user, 'manual', 'claude-code', 'iqp-model', CAST(:first AS date) + (g % 28),"
             " now(), g % 3 = 0 FROM projects p, generate_series(1, 400) g WHERE p.key LIKE 'IQPU%'"
         ),
-        {"user": user.id},
+        {"user": user.id, "first": first},
     )
     await _analyze(db_session, "ai_usage_entries")
     sql = (
         f"SELECT id FROM ai_usage_entries WHERE project_id = {projects[3].id}"
-        " AND usage_date BETWEEN current_date - 10 AND current_date"
+        f" AND usage_date BETWEEN '{first}' AND '{first + timedelta(days=1)}'"
     )
     assert "ix_ai_usage_entries_project_unattended_date" in await _indexes_used(db_session, sql, "ai_usage_entries")
     result = await db_session.execute(text(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}"))
+    plan = result.scalar_one()[0]["Plan"]
+    # ai_usage_entries is partitioned by month: the plan reads the partitions' own indexes, which
+    # are attached to the parent index of the same definition.
     scans = [
         node
-        for node in _nodes(result.scalar_one()[0]["Plan"])
-        if node.get("Index Name") == "ix_ai_usage_entries_project_unattended_date"
+        for node in _nodes(plan)
+        if "Index Name" in node
+        and await _parent_index(db_session, node["Index Name"]) == "ix_ai_usage_entries_project_unattended_date"
     ]
     assert scans and all(node["Index Searches"] > 1 for node in scans), scans
 

@@ -54,13 +54,13 @@ docker compose up -d
 | `SPECIVO_DATA_DIR` | Persistent data directory: database files, logs, attachments, themes. Default `./specivo-data`. |
 | `SPECIVO_VERSION` | Image tag — `latest`, or a pinned release like `0.12.0`. |
 | `SPECIVO_IMAGE` | Where the image is pulled from. Default `specivo/specivo` (Docker Hub). Set `ghcr.io/specivo/specivo` to pull the same image from the GitHub Container Registry, for example where Docker Hub is blocked. |
+| `SPECIVO_MEDIA_IMAGE` | Full image reference for `celery-media`. Defaults to the application repository and version with `-media` appended to the tag. |
 | `POSTGRES_PASSWORD` | **Required** while the bundled `db` service is in use. The password of the bundled PostgreSQL, random, with letters, digits and `-._~` only. Compose builds `DATABASE_URL` from it and stops with a message when it is missing. See [Secrets](#secrets-secret_key). |
 | `POSTGRES_DB` / `POSTGRES_USER` | Database name and user of the bundled Postgres. Default `specivo`. |
 | `SPECIVO_PG_IMAGE` | Image of the bundled PostgreSQL, which sets its major version. Default `pgvector/pgvector:pg19`; `pgvector/pgvector:pg18` is also supported. Choose it before the first start, see [PostgreSQL version](#postgresql-version). |
 | `DATABASE_URL` | Not set by default: Compose builds `postgresql+asyncpg://<user>:<POSTGRES_PASSWORD>@db:5432/<db>`. Set it to use your own database; it then wins, and no `POSTGRES_PASSWORD` is needed. |
 | `VALKEY_PASSWORD` | **Required.** The password of the bundled Valkey: the server starts with it and refuses clients without it. Same character rules as `POSTGRES_PASSWORD`. |
 | `REDIS_URL` | Not set by default: Compose builds `redis://:<VALKEY_PASSWORD>@valkey:6379/0`, the bundled Valkey. Set it to use an external Redis-compatible server; it then wins. Where this guide says Valkey, it means the server in `REDIS_URL`. |
-| `KILL_TOKEN` | Optional emergency token for the kill switch. Unset, the token path is off. A value that is set must be at least 32 bytes and not a placeholder, or Specivo does not start. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`. |
 | `APP_URL` | The public address of Specivo, for example `https://specivo.example.com`. Links in emails, repository webhook URLs and [single sign-on](single-sign-on/index.md) addresses are built from it. See [Public address (`APP_URL`)](#public-address-app_url). |
 | `STEALTH_PREFIX` | A secret path the whole instance is served under, for example `/x7k2-tracker`. Unset by default. See [Path prefix (`STEALTH_PREFIX`)](#path-prefix-stealth_prefix). |
 | `SECRET_KEY` | **Required.** Signs sessions and tokens and derives the key that encrypts stored secrets. A unique random value of at least 32 bytes, in `.env`. Docker Compose stops with a message when it is missing, and Specivo refuses placeholder and published keys. See [Secrets](#secrets-secret_key). |
@@ -72,11 +72,11 @@ docker compose up -d
 | `CORS_ORIGINS` | Other browser origins allowed to call the API with a signed-in user's cookies, e.g. `["https://tools.example.com"]`. Empty by default: Specivo's own pages need no entry. List only origins you trust. |
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
 | `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`, at most `2000`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
-| `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (the image bundles it). A path that does not exist turns the metadata off. |
+| `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (bundled in the media image). A path that does not exist turns the metadata off. |
 | `FFPROBE_TIMEOUT_SECONDS` | Seconds one probe may run before it is killed. Default `30`. |
 | `MEDIA_TOOL_MEMORY_MB` | Address space one ffprobe run may use, in MiB. Default `1024`. |
 | `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
-| `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. `celery` runs them in `celery-worker` instead, only together with `MEDIA_ALLOW_UNISOLATED=true` (then scale `celery-media` to 0). |
+| `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. For a self-managed worker with ffprobe installed, `celery` routes probes to `celery-worker` when `MEDIA_ALLOW_UNISOLATED=true`. |
 | `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
 | `ATTACHMENT_FILE_SWEEP` | What the nightly attachment sweep (02:40 UTC) does with files in the attachments directory that no attachment row points at and that are over a day old: `delete` moves them to `.sweep-trash/<YYYY-MM-DD>/` inside the attachments directory, `dry_run` only logs each one (path, size, modification time) and touches nothing, `off` leaves them. Default `delete`. Rows whose issue, page, comment or meeting is gone are removed in every mode; their files are then left without a row and go through this sweep like any other. The attachments directory must belong to one Specivo instance: never let two instances share it. See [Attachment sweep trash](#attachment-sweep-trash). |
 | `ATTACHMENT_SWEEP_TRASH_DAYS` | Days a day folder of the sweep trash is kept before the sweep deletes it for good. Default `14`. `0` deletes the files in the same run, with no way back. Old folders are purged only in `delete` mode and only on a night the brake did not stop the sweep. |
@@ -85,6 +85,8 @@ docker compose up -d
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `AGENT_ACTIVITY_RETENTION_DAYS` | Days the [work activity](../ai-agents/reporting-ai-usage.md#work-activity) that the ai-usage reporter sends is kept, counted by its UTC day; older records are deleted once a day, and the ingest refuses records that old (`expired`). Usage entries, costs, measured time and agent sessions are kept: an older session no longer shows files, lines, tests or the timeline of its work, and loses its subagent rows when it is next rebuilt. Each run that deletes rows is audited as `agent_activity_purged`. Default `400`, the oldest day the ingest accepts anyway. `0` keeps everything; otherwise at least `30` (Specivo does not start with 1 to 29). |
 | `CREDENTIAL_AUDIT_RETENTION_MONTHS` | Whole months of the credential audit trail to keep before the current one: the record of every short-lived credential the credential broker issued to an agent for an external system (GitHub, GitLab) and of every revocation. Older rows are deleted once a day; the credentials themselves are not touched. Counted like `AUDIT_LOG_RETENTION_MONTHS` (in UTC): with `24`, on 18 December 2026 the oldest kept day is 1 December 2024. Each run that deletes rows is audited as `credential_audit_purged`. Default `24`. `0` keeps everything; the shortest other value, `1`, still keeps the current month and the whole month before it. |
+| `SEARCH_IMPRESSIONS_ENABLED` | Whether searches store their impressions: for each search by a signed-in person or agent (web page, REST, MCP), the refs, ranks and scores of the page it returned and the embedding model that ranked it, under the id of the search's `search_query` audit row (which alone holds the query text). No titles, snippets or query text are stored. A private project stores none unless its `search_impressions` project setting is `true`; a public one stores unless it is `false`. Only the offline replay (`make eval-search`) and an agent's [evidence trail](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail) (which issues a search returned and the agent then read) read them. Default `true`; `false` stores none. |
+| `SEARCH_IMPRESSION_RETENTION_DAYS` | Days search impressions are kept; older rows are deleted once a day, and each run that deletes rows is audited as `search_impressions_purged`. The query texts stay in the audit log under `AUDIT_LOG_RETENTION_MONTHS`. Default `90`, from `1` to `730`: there is no "keep everything", since impressions say what each person searched for. The shorter of this and `AUDIT_LOG_RETENTION_MONTHS` is also how far back an agent's evidence trail reaches. |
 | `TRUSTED_PROXIES` | Address of the reverse proxy allowed to name the client in `X-Forwarded-For`, as a JSON list of addresses or networks. Default `[]` (the connection's address is the client); the bundled stack sets the bundled nginx, `["10.213.47.2/32"]`. See [Client addresses behind a proxy](#client-addresses-behind-a-proxy). |
 | `TRUSTED_PROXY_HOPS` | How many proxies in a row stand in front of Specivo. Default `1`. |
 | `REALTIME_ENABLED` | Live updates in the browser over a WebSocket at `/ws/`. Default `true`. A reverse proxy of your own must let it through. See [Live updates (WebSockets)](#live-updates-websockets). |
@@ -168,6 +170,13 @@ own database or cache server see [External database and Redis](#external-databas
     Also review `REGISTRATION_MODE`. With `open`, anyone who can reach the URL can create an
     account. For a private deployment, switch to a closed mode and invite people instead.
 
+### External system credentials
+
+When registering a system with the credential broker, keep each public text
+value in `config` at 2,048 characters or fewer. Use structured data for larger
+public settings. Send credentials in the write-only `secrets` field, which
+accepts up to 8 KiB per value.
+
 ## External database and Redis
 
 The bundled `db` and `valkey` services are convenient but optional. To use your own servers or
@@ -231,8 +240,8 @@ bundled database only. For backups of your own database, see
 
 ### Versions and extensions
 
-The same PostgreSQL majors apply as for the bundled database: **18** and **19** are tested and
-supported, and below 18 Specivo refuses to start. See
+External PostgreSQL is supported from **15**. The external database smoke test runs on **15**,
+**18**, and **19**. Specivo refuses to start on older majors. See
 [PostgreSQL version](#postgresql-version).
 
 The database needs four extensions:
@@ -251,7 +260,7 @@ iterative index scans, and compares every embedding on older releases (the bundl
 ### The database role and its privileges {#database-role}
 
 Specivo does not need a superuser. The migrations run as the role in `DATABASE_URL`, and the app
-uses the same role. Two setups work; both were tested on PostgreSQL 18 and 19.
+uses the same role. Choose one of the following privilege setups.
 
 **The role owns the database (simplest).** A superuser (or your cloud's admin role) runs, once:
 
@@ -263,9 +272,8 @@ CREATE EXTENSION vector;
 ```
 
 The migrations then create `pg_trgm`, `ltree` and `btree_gist` themselves: they are trusted
-extensions, which the owner of a database may create. pgvector is not a trusted extension on
-PostgreSQL 18 or 19, so the superuser creates it. As the owner, the role also has `CREATE` on the
-`public` schema, where Specivo keeps its tables.
+extensions, which the owner of a database may create. pgvector needs a superuser to create it.
+As the owner, the role also has `CREATE` on the `public` schema, where Specivo keeps its tables.
 
 **Someone else owns the database.** Then the role needs `USAGE` and `CREATE` on the `public` schema
 (PostgreSQL 15 and later no longer grant `CREATE` there to everyone), and either `CREATE` on the
@@ -451,12 +459,10 @@ the other's files as left over.
 
 ## PostgreSQL version
 
-Specivo supports PostgreSQL **18** and **19**. The full test suite runs on 19.
-PostgreSQL 18 is covered by the external database smoke test and the upgrade smoke test from 18 to 19.
-Below 18 Specivo does not start (see [Database check](#database-check)): since 0.19.0 its reads of
-the audit log rely on index skip scans, which PostgreSQL 18 added. The bundled database has always
-been 18 or newer; move an older [own database](#external-database-and-redis) to 18 or 19 with your
-provider's major version upgrade first (see [Upgrading an external database](#upgrading-an-external-database)).
+Specivo supports an [external PostgreSQL server](#external-database-and-redis) from **15**.
+The full test suite runs on 19. CI runs external database smoke tests on 15, 18, and 19,
+and tests the bundled upgrade from 18 to 19. [Database check](#database-check) warns on 15–17
+because they are outside the primary test range. PostgreSQL 15 is required for `NULLS NOT DISTINCT` unique constraints.
 
 The bundled database is PostgreSQL 19 unless you choose otherwise with `SPECIVO_PG_IMAGE`:
 
@@ -472,8 +478,8 @@ refuses to start and says so. To move an
 existing database to a newer major, run `scripts/pg-upgrade.sh`, as described in
 [Upgrading PostgreSQL](upgrading.md#upgrading-postgresql).
 
-With your [own database](#external-database-and-redis), the same majors apply, and
-`SPECIVO_PG_IMAGE` does not apply: see [Upgrading an external database](#upgrading-an-external-database).
+Use your provider's major version upgrade process to move an external server to a newer major.
+See [Upgrading an external database](#upgrading-an-external-database).
 
 ## PostgreSQL settings profiles {#postgresql-profiles}
 
@@ -715,7 +721,7 @@ Database check passed.
 It **stops the start** when Specivo cannot use the database: the container exits, the log says why
 and how to fix it, and Docker restarts the container until the database is fixed. That happens when:
 
-- the server is older than PostgreSQL 18;
+- the server is older than PostgreSQL 15;
 - one of the extensions Specivo needs, `vector` (pgvector **0.8** or later), `pg_trgm`,
   `btree_gist` and `ltree`, is not installed and the database role cannot create it: the server
   does not provide it, provides a pgvector older than 0.8, or refuses the role. The check tries
@@ -725,7 +731,7 @@ and how to fix it, and Docker restarts the container until the database is fixed
 - pgvector is installed but older than 0.8. Install a newer pgvector on the server and run
   `ALTER EXTENSION vector UPDATE;` as a superuser or the extension's owner.
 
-It **warns and starts** on a major newer than 19: it is not tested.
+It **warns and starts** on PostgreSQL 15–17 or on a major newer than 19.
 
 **Administration → Admin Dashboard** shows the PostgreSQL and pgvector versions in its
 **Database** card, with the same warnings. The card shows the installed pgvector only.
@@ -770,7 +776,7 @@ beginning when:
 - the previous run finished;
 - you ask for it: `?restart=true` on the REST call that starts the job, or `--restart` on the
   command (`make reindex-fts ARGS=--restart`, `make rebuild-links ARGS=--restart`);
-- it was asked differently: an embedding backfill with another `reembed`, a link rebuild with
+- it was asked differently: a link rebuild with
   another `force`, or a search index rebuild after a search language changed.
 
 Only one run of a job per scope can be active at a time. Asking for a second one answers `409`, and the
@@ -801,21 +807,25 @@ records over the REST API:
 curl -H "Authorization: Bearer $TOKEN" https://specivo.example.com/api/v1/admin/maintenance-jobs/
 ```
 
-Each entry names the job (`embedding_backfill`, `embedding_model_retire`, `fts_reindex`, `link_rebuild`) and its scope
+Each entry names the job (`embedding_backfill`, `embedding_model_drop`, `fts_reindex`, `link_rebuild`) and its scope
 (`instance`, `project:<id>`, `model:<id>`), with `state` (`running`, `done` or `failed`, with the
 `error`: the error's type only, the full error is in the worker log), `processed` out of `total` (an estimate from the database statistics for an instance-wide
 run, flagged by `total_is_estimate`), `percent`, `started_at`, `last_batch_at` and `attempts`
-(1 plus one per resume). A job that still says `running` but whose `last_batch_at` is old lost its
+(1 plus one per resume). `requested_by_id` and `requested_by_login` name who started the current
+run, a resume included, and `run_options` how (`restart`, and `force` for a link rebuild); both
+are empty for a run the instance started itself (the hourly link backfill, the backfill after an
+upgrade, a command-line run). Asking for a run also writes `maintenance_run_requested` to the
+[audit log](audit-log.md#embedding-models). A job that still says `running` but whose `last_batch_at` is old lost its
 worker; start it again to resume. The status endpoints of each job carry the same record as `job`:
 `.../search/reindex/status/`, `.../links/rebuild/status/`,
-`/api/v1/admin/embedding-models/{id}/backfill/status/` and, for a model being deleted,
-`/api/v1/admin/embedding-models/{id}/retire/status/`. A model's retire is a background task that
+`/api/v1/admin/embedding-models/{id}/backfill/status/` and, for a model being dropped,
+`/api/v1/admin/embedding-models/{id}/drop/status/`. A model's drop is a background task that
 tries again with growing pauses; its status says `stale: true` when its task was lost, and another
 `DELETE` of the model starts it again (see [Changing the model](semantic-search.md#changing-the-model)).
 
 A project manager who is not an administrator sees a project's search index and link rebuild
 progress (`state`, `processed`, `total`, `resumable`) and source count, but not the job's `cursor`,
-`params` or `task_id`, nor how many link sources were rebuilt or skipped and the per-source errors:
+`params`, `task_id` or who started it, nor how many link sources were rebuilt or skipped and the per-source errors:
 those depend on links into projects the manager may not see.
 
 A failed embedding backfill is retried once after a minute. Until then it keeps the model's run
@@ -1240,6 +1250,16 @@ Traefik, a load balancer, Cloudflare) stands in front of Specivo, make sure that
   bundled nginx sets `client_max_body_size 4m;` on `/mcp/` and, like most proxies, takes in a whole
   body before it passes the request on, so the key check runs after the proxy has the body; a proxy
   in front may refuse larger bodies earlier, but should not refuse smaller ones.
+- **allows enough open connections per client.** The bundled nginx allows 64 open `/mcp/`
+  connections per client address and answers HTTP 429 past that (`limit_conn specivo_mcp 64;`).
+  An agent holds one event stream plus one connection per tool call running, and Specivo runs at
+  most 64 tool calls at once, so this only stops one address from holding many bodies open. Behind
+  a proxy that does not pass the client's address on to nginx, every client shares the proxy's
+  address and this one limit: raise it there, or apply a per-client limit at that proxy instead.
+
+An agent's event stream stays open only while its API key is usable: a stream opens only for a key
+that is valid right now, and an open one is closed within a minute of its key being revoked or
+expiring (or its owner being deactivated). Every tool call checks the key as well.
 
 A proxy that cuts a stream does not end the session: the agent reconnects and carries on.
 
@@ -1287,8 +1307,8 @@ After each upload, Specivo reads the recording's real duration, container and co
 whether current browsers can play it, and whether the transcript runs past its end. Until the probe
 has run, the metadata is **pending**.
 
-- **Bundled:** the image installs Debian's `ffmpeg` package, which provides `ffprobe`; `apt-get
-  upgrade` in the image build keeps it patched. It adds about 585 MB to the image (on disk).
+- **Bundled:** `celery-media` uses the image whose tag ends in `-media`. It includes
+  Debian's `ffmpeg` package for `ffprobe`.
 - **Isolated:** ffprobe parses files people uploaded, so it runs only in the `celery-media`
   container:
     - no `.env`, no database URL and no `SECRET_KEY`;
@@ -1341,7 +1361,8 @@ has run, the metadata is **pending**.
   (`MEDIA_INPUT_DIR`, default `data/attachments/meeting-media`), and
   `celery -A specivo.tasks worker --queues=media --pool=solo --without-gossip --without-mingle --without-heartbeat`.
   For a small install you may instead run probes in your main worker: set `MEDIA_QUEUE=celery`
-  and `MEDIA_ALLOW_UNISOLATED=true`. No ACL user is needed then, but ffprobe runs next to your
+  and `MEDIA_ALLOW_UNISOLATED=true`, and run `celery-worker` from the `-media` image (with Docker,
+  only that image contains ffprobe). No ACL user is needed then, but ffprobe runs next to your
   database credentials and secret key; without `MEDIA_ALLOW_UNISOLATED` that worker refuses and
   the metadata shows as **unavailable**.
 - **Without ffprobe** (not installed, or `FFPROBE_PATH` pointing nowhere): recordings still upload
@@ -1619,14 +1640,16 @@ no bring-your-own-key (BYOK) option and no way to switch to another model (see
 [Changing the model](semantic-search.md#changing-the-model)).
 
 Embeddings are stored as half-precision vectors, in a partition of their own per model with its own
-vector index; a model of up to 4,000 numbers is indexed, and deleting a model drops its vectors in
-the background without locking search. See
+vector index; a model of up to 4,000 numbers is indexed, and dropping a model drops its vectors in
+the background without locking search. A replaced (retired) model is dropped automatically after a
+grace period; see [Changing the model](semantic-search.md#changing-the-model). See
 [Vector index](semantic-search.md#vector-index).
 
 | Variable | Purpose / default |
 |---|---|
 | `EMBEDDING_ONNX_THREADS` | CPU threads the model may use. Default `2`; `0` uses every core. |
 | `EMBEDDING_WORKER_CONCURRENCY` | Processes in the `celery-embeddings` container. Default `1`; each one loads its own copy of the model. |
+| `EMBEDDING_RETIRED_DROP_AFTER_DAYS` | Days a replaced (retired) embedding model and its vectors are kept, so you can switch back, before a nightly task drops them. Default `7`; `0` keeps them until you drop them yourself. |
 | `EMBEDDING_QUEUE` | Celery queue for embedding jobs. Default `embeddings`, read by `celery-embeddings`; `celery` runs them in `celery-worker` instead. |
 | `SEARCH_QUERY_EMBEDDER` | Where a search query is embedded: `worker` (default), by the worker that reads `EMBEDDING_QUEUE`, so the `api` never loads the model; `local`, in each `api` process, for a setup with no Celery worker. See [Where search queries are embedded](#query-embedding). |
 | `SEARCH_QUERY_EMBEDDING_TIMEOUT_SECONDS` | Seconds a search waits for the worker's query embedding before it falls back to keyword matching. Default `3` (at most `10`). |

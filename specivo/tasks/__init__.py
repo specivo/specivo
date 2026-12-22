@@ -121,6 +121,11 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.cleanup.purge_credential_audit_logs",
                 "schedule": crontab(minute=25, hour=2),
             },
+            # Search impressions past SEARCH_IMPRESSION_RETENTION_DAYS (the audit rows with the queries stay).
+            "purge-search-impressions": {
+                "task": "specivo.tasks.cleanup.purge_search_impressions",
+                "schedule": crontab(minute=27, hour=2),
+            },
             # Meeting recordings past their project's meeting_media_retention_days (transcripts stay).
             "expire-meeting-media": {
                 "task": "specivo.tasks.meetings.expire_meeting_media",
@@ -207,6 +212,11 @@ celery_app.config_from_object(
             "analyze-vector-tables": {
                 "task": "specivo.tasks.vector_storage.analyze_vector_tables",
                 "schedule": crontab(minute=0, hour=4),
+            },
+            # Retired embedding models past EMBEDDING_RETIRED_DROP_AFTER_DAYS: their vectors and rows dropped.
+            "drop-retired-embedding-models": {
+                "task": "specivo.tasks.vector_storage.drop_retired_embedding_models",
+                "schedule": crontab(minute=5, hour=4),
             },
             # Concept extraction with each project's own AI provider: only projects that switched
             # it on, and only their changed issues and pages, up to each project's run limit.

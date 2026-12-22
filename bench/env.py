@@ -100,12 +100,11 @@ def app_environment() -> dict[str, str]:
         # No query embedding cache: every semantic search embeds (the bench supplies a fixed vector).
         "SEARCH_QUERY_EMBEDDING_CACHE_SECONDS": "0",
         "DEBUG": "false",
-        # Mail goes nowhere (the discard port on loopback, no credentials); no kill-switch token.
+        # Mail goes nowhere (the discard port on loopback, no credentials).
         "SMTP_HOST": "127.0.0.1",
         "SMTP_PORT": "9",
         "SMTP_USER": "",
         "SMTP_PASSWORD": "",
-        "KILL_TOKEN": "",
         **{name: str(data / name.lower()) for name in _DATA_DIRS},
     }
 

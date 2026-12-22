@@ -11,7 +11,7 @@ read per node inside the statement (``entity_link_frontier_ranks``), so each
 node keeps exactly what a read of that node alone kept.
 
 Every capped family keeps in SQL, before its limit, only the rows the
-reader's own filter (``_Reader.filter``) would keep (:class:`NeighbourCap`):
+reader's own filter (``GraphReader.filter``) would keep (:class:`NeighbourCap`):
 the far end an issue or live page the reader may see, a text link's comment
 one they may read, not the own-wiki reading of a ``[[KEY:Page]]`` link they
 see as a link into ``KEY``, inside the read's time window. So content the
@@ -25,7 +25,7 @@ the first sighting of an edge or a node decides where it is shown.
 
 Hubs (tags, versions, people, concepts) list their visible members one hub at
 a time (``HubReader.member_edges``, at most a few hubs per frontier).
-Decisions and meetings are read in batches by ``_Reader.batched_edges``.
+Decisions and meetings are read in batches by ``GraphReader.batched_edges``.
 """
 
 from __future__ import annotations
@@ -141,7 +141,7 @@ class _FrontierRead:
         if not self.items:
             return []
         out: list[Family] = []
-        if KIND_SIMILAR in self.kinds and self.model_id is not None:
+        if KIND_SIMILAR in self.kinds:
             out.append(await self._similar(self.model_id))
         text_kinds = self.kinds & STORED_LINK_KINDS
         if text_kinds and self.direction in ("out", "both"):
@@ -286,7 +286,7 @@ class _FrontierRead:
 
     # -- suggestions -----------------------------------------------------------------
 
-    async def _similar(self, model_id: int) -> Family:
+    async def _similar(self, model_id: int | None) -> Family:
         """The open suggested links of each item, labelled with their score; the reader filters them."""
         from specivo.models.link_suggestion import EntitySuggestion
         from specivo.services.link_suggestion_service import pending_suggestions_of
@@ -302,7 +302,9 @@ class _FrontierRead:
                 )
             )
         items = [(t, int(i)) for t, i in self.items]
-        found = await pending_suggestions_of(self.session, items, model_id, (ends_ok[0], ends_ok[1]))
+        found = await pending_suggestions_of(
+            self.session, items, model_id, (ends_ok[0], ends_ok[1]), note_ok=self.cap.note_ok()
+        )
         return {
             node: [
                 _RawEdge(
@@ -310,6 +312,7 @@ class _FrontierRead:
                     suggestion.other,
                     KIND_SIMILAR,
                     label=f"{suggestion.score:.3f}",
+                    method=suggestion.method,
                     identity=(KIND_SIMILAR, suggestion.id),
                     suggested=True,
                 )

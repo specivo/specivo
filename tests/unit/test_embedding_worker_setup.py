@@ -149,8 +149,8 @@ def test_container_targets_use_the_production_compose_file_in_a_bundle(bundle_di
 def test_container_targets_use_the_dev_stack_in_a_checkout_unless_prod(bundle_dir):
     (bundle_dir / "docker-compose.dev.yml").write_text("services: {}\n")
     assert "-f docker-compose.dev.yml exec celery-embeddings" in _dry_run(bundle_dir, "backfill-embeddings")
-    prod = _dry_run(bundle_dir, "backfill-embeddings", "PROD=1", "ARGS=--reembed")
-    assert "docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings --reembed" in prod
+    prod = _dry_run(bundle_dir, "backfill-embeddings", "PROD=1", "ARGS=--require-model")
+    assert "docker compose exec celery-embeddings python -m specivo.cli.backfill_embeddings --require-model" in prod
 
 
 @pytest.mark.skipif(_make is None, reason="make is not installed")

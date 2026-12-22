@@ -27,6 +27,7 @@ from datetime import datetime
 from typing import Any
 
 from celery.exceptions import SoftTimeLimitExceeded
+from fastapi import Request
 from sqlalchemy import and_, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,8 +44,8 @@ logger = logging.getLogger(__name__)
 JOB_EMBEDDING_BACKFILL = "embedding_backfill"
 JOB_FTS_REINDEX = "fts_reindex"
 JOB_LINK_REBUILD = "link_rebuild"
-#: Retiring an embedding model: its vector partitions detached and dropped, then its row deleted.
-JOB_MODEL_RETIRE = "embedding_model_retire"
+#: Dropping an embedding model: its vector partitions detached and dropped, then its row deleted.
+JOB_MODEL_DROP = "embedding_model_drop"
 
 #: Longest error text kept on a failed job.
 _ERROR_MAX = 1000
@@ -81,6 +82,56 @@ class JobTakenOverError(RuntimeError):
     """The job's row names another run now: this one must stop (its committed batches stay)."""
 
 
+@dataclass(frozen=True, slots=True)
+class Requested:
+    """Who asked for a run and the choices beyond ``restart`` (None and False: the instance started it)."""
+
+    by_id: int | None = None
+    force: bool | None = None
+
+    def columns(self, *, restart: bool) -> dict[str, Any]:
+        """The row's ``requested_by_id`` and ``run_options`` for a run started with *restart*."""
+        options: dict[str, Any] = {"restart": restart}
+        if self.force is not None:
+            options["force"] = self.force
+        return {"requested_by_id": self.by_id, "run_options": options}
+
+
+@dataclass(frozen=True, slots=True)
+class RunAsked:
+    """A run someone asked for, as its audit row records it."""
+
+    job: str
+    scope: str
+    task_id: str
+    restart: bool
+    force: bool | None = None
+    project_id: int | None = None
+
+
+async def audit_request(session: AsyncSession, user: User, asked: RunAsked, request: Request | None = None) -> None:
+    """Write the ``maintenance_run_requested`` row of *asked* (after the response, in a request)."""
+    from specivo.services.audit_principal import principal_details
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    details: dict[str, Any] = {
+        "job": asked.job,
+        "scope": asked.scope,
+        "task_id": asked.task_id,
+        "restart": asked.restart,
+    }
+    if asked.force is not None:
+        details["force"] = asked.force
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.MAINTENANCE_RUN_REQUESTED,
+        user_id=user.id,
+        project_id=asked.project_id,
+        details=details | principal_details(user),
+        request=request,
+    )
+
+
 async def estimate_rows(session: AsyncSession, table: str) -> int:
     """Rows in *table* by the planner's statistics (``pg_class.reltuples``); a count when it was never analyzed."""
     estimate = await session.scalar(
@@ -101,13 +152,17 @@ async def start(
     restart: bool = False,
     task_id: str | None = None,
     total: Callable[[], Awaitable[tuple[int | None, bool]]] | None = None,
+    requested: Requested | None = None,
 ) -> JobRun:
     """Begin a run of *job* over *scope*: resume the unfinished one, or start over (see the module docstring).
 
     *total* is awaited for ``(rows, is_estimate)`` on a fresh start only; a
-    resumed run keeps the total taken when its pass began. The caller commits.
+    resumed run keeps the total taken when its pass began. *requested* (who
+    asked, and the ``force`` choice) is recorded on the row, with *restart*,
+    on every start, a resume included. The caller commits.
     """
     params = params or {}
+    who = (requested or Requested()).columns(restart=restart)
     row = await session.scalar(
         select(MaintenanceJob)
         .where(MaintenanceJob.job == job, MaintenanceJob.scope == scope)
@@ -115,7 +170,7 @@ async def start(
         .execution_options(populate_existing=True)
     )
     if row is not None and _resumes(row, params, restart):
-        return await _resume(session, row, task_id)
+        return await _resume(session, row, task_id, who)
 
     rows, estimated = await total() if total is not None else (None, False)
     fresh = {
@@ -132,6 +187,7 @@ async def start(
         "started_at": func.now(),
         "last_batch_at": None,
         "finished_at": None,
+        **who,
     }
     stmt = pg_insert(MaintenanceJob).values(job=job, scope=scope, **fresh)
     await session.execute(stmt.on_conflict_do_update(index_elements=["job", "scope"], set_=fresh))
@@ -143,11 +199,11 @@ def _resumes(row: MaintenanceJob, params: dict[str, Any], restart: bool) -> bool
     return not restart and row.state != JOB_DONE and row.params == params and bool(row.cursor)
 
 
-async def _resume(session: AsyncSession, row: MaintenanceJob, task_id: str | None) -> JobRun:
+async def _resume(session: AsyncSession, row: MaintenanceJob, task_id: str | None, who: dict[str, Any]) -> JobRun:
     await session.execute(
         update(MaintenanceJob)
         .where(MaintenanceJob.job == row.job, MaintenanceJob.scope == row.scope)
-        .values(state=JOB_RUNNING, task_id=task_id, error=None, finished_at=None, attempts=row.attempts + 1)
+        .values(state=JOB_RUNNING, task_id=task_id, error=None, finished_at=None, attempts=row.attempts + 1, **who)
         .execution_options(synchronize_session=False)
     )
     logger.info("Resuming %s (%s) after %d row(s), at %s", row.job, row.scope, row.processed, row.cursor)
@@ -281,7 +337,7 @@ async def describe(session: AsyncSession, job: str, scope: str) -> dict[str, Any
         .where(MaintenanceJob.job == job, MaintenanceJob.scope == scope)
         .execution_options(populate_existing=True)
     )
-    return None if row is None else serialize(row)
+    return None if row is None else (await _serialized(session, [row]))[0]
 
 
 async def list_jobs(session: AsyncSession, job: str | None = None) -> list[dict[str, Any]]:
@@ -292,7 +348,21 @@ async def list_jobs(session: AsyncSession, job: str | None = None) -> list[dict[
     stmt = stmt.order_by(
         func.coalesce(MaintenanceJob.last_batch_at, MaintenanceJob.started_at).desc()
     ).execution_options(populate_existing=True)
-    return [serialize(row) for row in (await session.execute(stmt)).scalars()]
+    return await _serialized(session, list((await session.execute(stmt)).scalars()))
+
+
+async def _serialized(session: AsyncSession, rows: list[MaintenanceJob]) -> list[dict[str, Any]]:
+    """:func:`serialize` of each row, with ``requested_by_login`` (one query for all)."""
+    ids = {row.requested_by_id for row in rows if row.requested_by_id is not None}
+    logins: dict[int, str] = {}
+    if ids:
+        logins = {r.id: r.login for r in await session.execute(select(User.id, User.login).where(User.id.in_(ids)))}
+    out = []
+    for row in rows:
+        data = serialize(row)
+        data["requested_by_login"] = logins.get(row.requested_by_id) if row.requested_by_id is not None else None
+        out.append(data)
+    return out
 
 
 def serialize(row: MaintenanceJob) -> dict[str, Any]:
@@ -315,6 +385,8 @@ def serialize(row: MaintenanceJob) -> dict[str, Any]:
         "cursor": row.cursor,
         "params": row.params,
         "task_id": row.task_id,
+        "requested_by_id": row.requested_by_id,
+        "run_options": row.run_options,
         "stats": row.stats,
         "error": row.error,
         "started_at": _iso(row.started_at),
@@ -324,7 +396,7 @@ def serialize(row: MaintenanceJob) -> dict[str, Any]:
 
 
 #: What a job row tells beyond its progress: shown to global admins only (``for_viewer``).
-_ADMIN_ONLY_FIELDS = frozenset({"cursor", "params", "task_id"})
+_ADMIN_ONLY_FIELDS = frozenset({"cursor", "params", "task_id", "requested_by_id", "requested_by_login", "run_options"})
 
 
 def for_viewer(job: dict[str, Any] | None, user: User) -> dict[str, Any] | None:

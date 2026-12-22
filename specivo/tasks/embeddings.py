@@ -1,9 +1,11 @@
 """Celery tasks for async embedding generation.
 
 Tasks:
-- embed_search_sources: Embed the chunks of the given sources that have no embedding yet.
-  Queued after every commit that writes chunks (see ``search_index_service``).
-- backfill_model_embeddings: Embed every chunk that has no embedding for a model, or re-embed them all.
+- embed_search_sources: Embed the chunks of the given sources that have no embedding yet, for
+  every model being written. Queued after every commit that writes chunks (see ``search_index_service``).
+- backfill_model_embeddings: Embed every chunk that has no embedding for a model; for a model being
+  built, then build its vector indexes and document vectors
+  (``embedding_model_lifecycle.finish_backfill``).
 
 Both run on the ``EMBEDDING_QUEUE`` queue (see ``specivo.tasks``), so only the
 worker that consumes it loads the model. Each process of that worker also
@@ -29,7 +31,7 @@ logger = logging.getLogger(__name__)
     bind=True, ignore_result=True, max_retries=CELERY_MAX_RETRIES, default_retry_delay=CELERY_RETRY_DELAY_EMBEDDING
 )
 def embed_search_sources(self, sources: list[list]) -> None:
-    """Embed the chunks of *sources* that have no embedding for the default model.
+    """Embed the chunks of *sources* that have no embedding, for the default model and one being built.
 
     Idempotent: a source deleted or already embedded since the task was queued
     is skipped, so a duplicate or late task costs one query per source. Does
@@ -54,42 +56,56 @@ def embed_search_sources(self, sources: list[list]) -> None:
 
 
 async def _embed_sources_async(sources: list[tuple[str, int]]) -> None:
-    """Embed each source in its own transaction, so one failure loses only that source.
+    """Embed each source for every model being written, each source and model in its own transaction.
 
-    Then the document vectors of the issues and wiki pages among them are
-    brought in line with their chunks, and the suggested links of those whose
-    vector changed are recomputed (``compute_similar_links``).
+    The models are the default and the one being built to replace it, if any
+    (``embedding_service.write_targets``): a model being built gets every new
+    chunk while its backfill walks the old ones. One failure loses only that
+    source for that model. Then each model's document vectors of the issues and
+    wiki pages among them are brought in line with their chunks; the suggested
+    links of those whose vector changed are recomputed for the default model
+    only (``compute_similar_links``), since only it is searched.
     """
-    from specivo.core.error_text import describe_error
     from specivo.services.embedding_service import EmbeddingService
 
     service = EmbeddingService()
 
     async with task_session() as session:
-        model = await service.get_default_model(session)
-        if model is None or not service.is_model_usable(model):
+        models = [(model.id, model.is_default) for model in await service.usable_targets(session)]
+        if not models:
             logger.debug("No usable embedding model; skipping %d search source(s)", len(sources))
             return
-        model_id = model.id
-
-        embedded: list[tuple[str, int]] = []
-        for source_type, entity_id in sources:
-            try:
-                count = await service.embed_pending(session, [(source_type, entity_id)], model_id=model_id)
-                await session.commit()
-            except Exception as exc:  # one bad source must not block the rest
-                await session.rollback()
-                logger.warning("Embedding failed for %s %d: %s", source_type, entity_id, describe_error(exc))
-                logger.debug("Embedding failure for %s %d", source_type, entity_id, exc_info=True)
-                continue
-            embedded.append((source_type, entity_id))
-            if count:
-                logger.info("Embedded %d chunk(s) for %s %d", count, source_type, entity_id)
-        await _refresh_document_vectors(session, model_id, embedded)
+        for model_id, is_default in models:
+            embedded = await _embed_for_model(session, service, model_id, sources)
+            await _refresh_document_vectors(session, model_id, embedded, suggest=is_default)
 
 
-async def _refresh_document_vectors(session, model_id: int, sources: list[tuple[str, int]]) -> None:
-    """Update the vectors of the embedded issues and pages, and queue their suggested links when one changed.
+async def _embed_for_model(session, service, model_id: int, sources: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    """Embed each of *sources* for *model_id* in a transaction of its own; the sources that went through."""
+    from specivo.core.error_text import describe_error
+
+    embedded: list[tuple[str, int]] = []
+    for source_type, entity_id in sources:
+        try:
+            count = await service.embed_pending(session, [(source_type, entity_id)], model_id=model_id)
+            await session.commit()
+        except Exception as exc:  # one bad source must not block the rest
+            await session.rollback()
+            logger.warning(
+                "Embedding failed for %s %d (model %d): %s", source_type, entity_id, model_id, describe_error(exc)
+            )
+            logger.debug("Embedding failure for %s %d", source_type, entity_id, exc_info=True)
+            continue
+        embedded.append((source_type, entity_id))
+        if count:
+            logger.info("Embedded %d chunk(s) for %s %d (model %d)", count, source_type, entity_id, model_id)
+    return embedded
+
+
+async def _refresh_document_vectors(
+    session, model_id: int, sources: list[tuple[str, int]], *, suggest: bool = True
+) -> None:
+    """Update the vectors of the embedded issues and pages, and with *suggest* queue their suggested links.
 
     Suggestions are hints: a failure here is logged and left to the nightly sweep,
     never retried with the embedding task.
@@ -108,7 +124,7 @@ async def _refresh_document_vectors(session, model_id: int, sources: list[tuple[
         await session.rollback()
         logger.warning("Could not update the document vectors of %d item(s): %s", len(items), describe_error(exc))
         return
-    if changed:
+    if changed and suggest:
         dispatch_compute(items=changed)
 
 
@@ -135,10 +151,13 @@ def _log_embedding_model_status(sender: object = None, **_kwargs) -> None:
 
 
 async def _log_model_status_async() -> None:
+    """Store the fingerprints rows from before fingerprints lack (this worker holds the files), then say the status."""
+    from specivo.services.embedding_model_lifecycle import fill_missing_fingerprints
     from specivo.services.embedding_service import EmbeddingService
 
     service = EmbeddingService()
     async with task_session() as session:
+        await fill_missing_fingerprints(session)
         model = await service.get_default_model(session)
     if model is None:
         logger.info("Semantic indexing is off: no default embedding model is registered")
@@ -153,19 +172,19 @@ async def _log_model_status_async() -> None:
         )
     else:
         logger.info(
-            "Semantic indexing is off: the files for embedding model %s are not in data/models; "
+            "Semantic indexing is off: the files for embedding model %s are missing from data/models or changed; "
             "keyword search is unaffected",
             model.name,
         )
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
-def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restart: bool = False) -> None:
-    """Embed the chunks that have no embedding for a model, or all chunks with *reembed*.
+def backfill_model_embeddings(self, model_id: int, restart: bool = False, requested_by_id: int | None = None) -> None:
+    """Embed the chunks that have no embedding for a model; for a model being built, then build its indexes.
 
     Dispatched by the admin API after it took the model's Redis run lock
     under this task's id (``backfill_lock_key``). Resumes an unfinished run
-    with the same *reembed* unless *restart* (``EmbeddingService.backfill_model``).
+    unless *restart* (``EmbeddingService.backfill_model``).
 
     A failed attempt that will be retried keeps the run lock, so no other
     backfill of the model starts in between; the retry (same task id) resumes
@@ -173,8 +192,8 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
 
     Args:
         model_id: ID of the EmbeddingModel to backfill.
-        reembed: Recompute embeddings that already exist too.
         restart: Start from the first chunk instead of resuming.
+        requested_by_id: The account that asked for the backfill, recorded on the job row.
     """
     from specivo.core.error_text import describe_error
 
@@ -184,8 +203,8 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
             _backfill_async(
                 self.request.id,
                 model_id,
-                reembed,
                 restart,
+                requested_by_id=requested_by_id,
                 retrying=retries > 0,
                 keep_lock_on_error=retries < int(self.max_retries or 0),
             )
@@ -195,15 +214,15 @@ def backfill_model_embeddings(self, model_id: int, reembed: bool = False, restar
         reason = describe_error(exc)
         logger.warning("Failed to backfill model %d: %s", model_id, reason)
         logger.debug("Backfill failure for model %d", model_id, exc_info=True)
-        raise self.retry(args=[model_id, reembed, False], exc=RuntimeError(reason)) from None
+        raise self.retry(args=[model_id, False], exc=RuntimeError(reason)) from None
 
 
 async def _backfill_async(
     task_id: str | None,
     model_id: int,
-    reembed: bool = False,
     restart: bool = False,
     *,
+    requested_by_id: int | None = None,
     retrying: bool = False,
     keep_lock_on_error: bool = False,
 ) -> None:
@@ -238,7 +257,7 @@ async def _backfill_async(
                 return
             keep = False
             try:
-                await _backfill_locked(model_id, reembed, restart, task_id, lock, token)
+                await _backfill_locked(engine, model_id, restart, task_id, lock, requested_by_id)
             except LockLostError:
                 raise
             except Exception, asyncio.CancelledError:  # cancelled: stopped at the soft time limit
@@ -285,14 +304,14 @@ async def _keep_for_retry(lock, token: str) -> None:
         logger.warning("Could not reach Redis to keep %s for the retry", lock.key)
 
 
-async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id: str | None, lock, token: str) -> None:
+async def _backfill_locked(
+    engine, model_id: int, restart: bool, task_id: str | None, lock, requested_by_id: int | None = None
+) -> None:
     from specivo.core.locks import LockLostError, LockUnavailableError
-    from specivo.models.search import EmbeddingModel
-    from specivo.search import vectors
-    from specivo.services import embedding_model_retire
+    from specivo.services import embedding_model_lifecycle as lifecycle
     from specivo.services.embedding_service import EMBED_BACKFILL_LOCK_TTL, EmbeddingService
 
-    embedding = EmbeddingService()
+    token = task_id or ""  # the run lock's token, as the caller took it
 
     async def heartbeat(_run) -> None:
         try:
@@ -304,32 +323,19 @@ async def _backfill_locked(model_id: int, reembed: bool, restart: bool, task_id:
             # Every batch is committed with its cursor, so stopping here loses nothing.
             raise LockLostError(f"The run lock {lock.key} was taken over")
 
-    # The model's partitions first, committed on their own: creating them stops
-    # content writes until the transaction ends, so not for the whole backfill.
     async with task_session() as session:
-        if await embedding_model_retire.is_retiring(session, model_id):
-            # Its partitions may be half gone: writing would bring them back.
-            logger.info("Embedding model %d is being retired; not backfilling it", model_id)
+        if not await lifecycle.prepare_backfill(session, model_id):
             return
-        model = await session.get(EmbeddingModel, model_id)
-        if model is not None and embedding.is_model_usable(model):
-            await vectors.ensure_model_storage_with_retries(session, model)
-            await session.commit()
-
-    async with task_session() as session:
-        count = await embedding.backfill_model(
-            session, model_id, reembed=reembed, restart=restart, task_id=task_id, progress=heartbeat
+        count = await EmbeddingService().backfill_model(
+            session,
+            model_id,
+            restart=restart,
+            task_id=task_id,
+            progress=heartbeat,
+            requested_by_id=requested_by_id,
         )
-        if count:
-            # The parents' statistics feed the join estimates; nothing else refreshes them.
-            await vectors.analyze(session)
-            await session.commit()
         logger.info("Backfill complete: %d embeddings for model %d", count, model_id)
-        # Every vector may have moved: recompute the suggested links of each project now.
-        from specivo.services.link_suggestion_service import dispatch_compute, projects_with_vectors_or_embeddings
-
-        for project_id in await projects_with_vectors_or_embeddings(session, model_id):
-            dispatch_compute(project_id=project_id)
+        await lifecycle.finish_backfill(engine, session, model_id, count)
 
 
 # ---------------------------------------------------------------------------

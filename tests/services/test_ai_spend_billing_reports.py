@@ -331,6 +331,17 @@ async def test_reimbursable_for_administrators(db_session: AsyncSession, b: Bill
     assert amount(payers["employer"].reimbursable) == 0
 
 
+async def test_personal_seat_cost_is_net_while_reported_reimbursement_is_gross(db_session, b):
+    b.w.subs["alice"].tax_amount = Decimal(20)
+    b.alice_max.tax_recoverable_share = Decimal("0.5")
+    await db_session.flush()
+
+    report = await run(db_session, b.w.admin, group_by=["user"])
+    holder = by(report, user=b.w.alice.id)
+    assert amount(holder.seat_allocated) == Decimal(90)
+    assert amount(holder.reimbursable) == Decimal("47.5")
+
+
 async def test_reimbursable_only_to_administrators_and_the_holder(db_session: AsyncSession, b: Billing) -> None:
     db = db_session
     w = b.w

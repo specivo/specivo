@@ -56,7 +56,8 @@
           <td><a href="{{ base }}/admin/ai-subscriptions/?user_id={{ s.user_id }}">{{ s.owner_name }}</a> <span class="sp-text-muted-xs">{{ s.owner_login }}</span></td>
           <td><strong>{{ s.plan_name }}</strong> <span class="sp-text-muted-xs">{{ s.provider }}</span></td>
           <td>{{ covers(s) }}</td>
-          <td class="sp-sub-num">{{ s.fee }} <span class="sp-text-muted-xs">{{ period_label(s.billing_period) }}</span></td>
+          <td class="sp-sub-num">{{ s.fee }} <span class="sp-text-muted-xs">{{ period_label(s.billing_period) }}</span>
+            {% if s.tax %}<div class="sp-text-muted-xs">{% trans tax=s.tax %}Includes {{ tax }} tax{% endtrans %}</div>{% endif %}</td>
           <td class="sp-sub-dates">{{ s.starts_on }} &rarr; {{ s.ends_on or _('open') }}</td>
           <td>{{ status_badge(s.status) }}</td>
           <td>{% if s.billing_account_id %}<a href="{{ base }}/admin/ai-billing-accounts/{{ s.billing_account_id }}/">{{ s.billing_account_slug or s.billing_account_id }}</a>{% endif %}</td>

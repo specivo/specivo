@@ -20,7 +20,7 @@ from specivo.tasks._async import raise_named, run_async
 logger = logging.getLogger(__name__)
 
 _BACKFILL_LOCK_KEY = "specivo:queue_link_graph_backfill"
-_BACKFILL_LOCK_TIMEOUT = 300  # seconds; a tick only reads projects and queues tasks
+_BACKFILL_LOCK_TIMEOUT = 300  # seconds; a tick scans pending key changes (one commit per key) and queues tasks
 
 
 @celery_app.task(bind=True, max_retries=CELERY_MAX_RETRIES, default_retry_delay=CELERY_RETRY_DELAY_LINK_GRAPH)
@@ -87,6 +87,7 @@ def rebuild_link_graph_task(
     backfill: bool = False,
     restart: bool = False,
     force: bool = False,
+    requested_by_id: int | None = None,
 ):
     """Rebuild every stored link of a project (or the instance), reporting progress.
 
@@ -107,7 +108,14 @@ def rebuild_link_graph_task(
 
     return run_async(
         _full_rebuild_async(
-            self.request.id, project_id, triggered_by, progress, backfill=backfill, restart=restart, force=force
+            self.request.id,
+            project_id,
+            triggered_by,
+            progress,
+            backfill=backfill,
+            restart=restart,
+            force=force,
+            requested_by_id=requested_by_id,
         )
     )
 
@@ -144,6 +152,7 @@ async def _full_rebuild_async(
     backfill: bool = False,
     restart: bool = False,
     force: bool = False,
+    requested_by_id: int | None = None,
 ) -> dict:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from sqlalchemy.pool import NullPool
@@ -206,6 +215,7 @@ async def _full_rebuild_async(
                     restart=restart,
                     force=force,
                     task_id=task_id,
+                    requested_by_id=requested_by_id,
                 )
             except Exception as exc:
                 logger.error("Link graph rebuild failed (project_id=%s): %s", project_id, describe_error(exc))

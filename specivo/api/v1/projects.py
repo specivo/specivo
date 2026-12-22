@@ -17,7 +17,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup
 from specivo.schemas.common import PaginatedResponse
-from specivo.schemas.knowledge_health import KnowledgeHealthConfig
+from specivo.schemas.knowledge_health import KnowledgeHealthConfig, typed_link_hints_enabled
 from specivo.schemas.project import (
     AssigneeSuggestionOut,
     BranchNameConfig,
@@ -35,15 +35,19 @@ from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.branch_name import BranchNameSettings
 from specivo.services.computed_metadata_service import computed_values
 from specivo.services.concept_extraction import confidence_threshold, extraction_enabled, run_limit
+from specivo.services.cross_project_suggestions import project_opted_in
 from specivo.services.currency_service import reporting_currency_for
 from specivo.services.entity_link_nodes import graph_metadata_keys
 from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_self_grant import refuse_key_granting_self
+from specivo.services.link_suggestion_policy import keyword_threshold, suggestion_mode
 from specivo.services.link_suggestion_service import similarity_threshold
 from specivo.services.meeting_media_store import retention_days
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import Principal, ProjectService
 from specivo.services.provenance import agent_confirm_allowed
+from specivo.services.search_impressions import project_allows as search_impressions_allowed
+from specivo.services.search_impressions import project_setting as search_impressions_setting
 from specivo.services.security_audit_service import AuditEvent, MemberAction, SecurityAuditService
 from specivo.services.similar_issues import project_setting_enabled
 
@@ -140,9 +144,15 @@ def _detail_settings(project) -> dict[str, Any]:
     return {
         "branch_name": _branch_name(project),
         "similar_issues": project_setting_enabled(settings),
+        "typed_link_hints": typed_link_hints_enabled(settings),
+        "search_impressions": search_impressions_setting(settings),
+        "search_impressions_effective": search_impressions_allowed(project.is_public, settings),
         "knowledge_health": KnowledgeHealthConfig.from_project_settings(settings),
         "graph_metadata_keys": list(graph_metadata_keys(settings)),
         "similar_links_threshold": similarity_threshold(settings),
+        "similar_links_cross_project": project_opted_in(settings),
+        "similar_links_method": suggestion_mode(settings),
+        "similar_links_keyword_threshold": keyword_threshold(settings),
         "concept_extraction": extraction_enabled(settings),
         "concept_confidence_threshold": confidence_threshold(settings),
         "concept_extraction_run_limit": run_limit(settings),

@@ -33,6 +33,7 @@ from specivo.services.entity_link_neighbours import (
     links_touching,
     target_node,
 )
+from specivo.services.entity_link_source import wiki_created_at
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
 
 
@@ -66,7 +67,7 @@ async def item_edges(
 
     One query per edge family, each with at most ``cap.limit`` rows, and each
     keeping in SQL, before the limit, only rows the reader's own filter would
-    keep (``_Reader.filter`` checks them again): both ends issues or live
+    keep (``GraphReader.filter`` checks them again): both ends issues or live
     pages the reader may see (``cap.items``), a text link's comment one they
     may read, and not the own-wiki reading of a ``[[KEY:Page]]`` link they see
     as a link into KEY (``cap.own_reading``). A target is judged where it is
@@ -128,7 +129,7 @@ async def _hierarchy_of(
             or_(id_in(child.id, ids) & child.parent_id.is_not(None), id_in(child.parent_id, ids)),
             await visible(child.id),
             await visible(child.parent_id),
-            cap.window.created_clause(child.created_at),
+            cap.window.created_clause(child.created_at if node_type == ISSUE else wiki_created_at(child)),
         )
         .order_by(child.id)
         .limit(cap.limit)

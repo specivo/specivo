@@ -50,8 +50,7 @@ async def _managed_project(project_key: str, user: User, db: AsyncSession, *, wr
 
     An agent's person must manage it too: ``agent_write_guard`` for a *write*, ``agent_read_guard`` for a read.
     """
-    project = await _project_service.get_by_key(db, project_key)
-    await _project_service.require_project_access(db, project, user)
+    project = await _project_service.get_readable_by_key(db, project_key, user)
     if not await check_permission(user, project.id, Permission.MANAGE_PROJECT, db):
         await acting_principal.refuse_held_back_admin(db, user)
         raise PermissionDeniedError("Permission required: manage_project")

@@ -313,8 +313,7 @@ async def project_ai_spend_report(  # noqa: PLR0913
     totals' is computed over every entry, never summed from the rows) and
     ``measured_entries``. The CSV has ``agent_hours`` and ``wall_hours`` columns.
     """
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, current_user)
+    project = await _projects.get_readable_by_key(db, project_key.upper(), current_user)
     return await _report(
         request,
         response,
@@ -470,8 +469,7 @@ async def project_ai_spend_people(
     Ordered by display name and paged with ``offset``/``limit``; a page
     shorter than ``limit`` is the last.
     """
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, current_user)
+    project = await _projects.get_readable_by_key(db, project_key.upper(), current_user)
     return _people_out(await AiUsageService().search_people(db, current_user, project, q, offset=offset, limit=limit))
 
 
@@ -514,8 +512,7 @@ async def project_ai_spend_models(
     Ordered by name and paged with ``offset``/``limit``; a page shorter than
     ``limit`` is the last.
     """
-    project = await _projects.get_by_key(db, project_key.upper())
-    await _projects.require_project_access(db, project, current_user)
+    project = await _projects.get_readable_by_key(db, project_key.upper(), current_user)
     return _models_out(await AiUsageService().search_models(db, current_user, project, q, offset=offset, limit=limit))
 
 

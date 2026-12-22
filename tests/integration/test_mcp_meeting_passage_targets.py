@@ -170,7 +170,7 @@ async def test_a_key_limited_to_the_meetings_project_reaches_no_target_and_creat
     before = await _state(db_session, w)
     target = _key(w, "Open")
     linked = await refused_fresh(
-        db_session, w, "limited", specivo_link_passage, ref=REF, number=1, op="link", target_ref=target
+        db_session, w, "limited", specivo_link_passage, ref=REF, number=1, op="link", other_ref=target
     )
     assert "not found" in linked and "Open subject" not in linked, linked
     created = await refused_fresh(
@@ -193,7 +193,7 @@ async def test_a_key_limited_to_the_meetings_project_reaches_no_target_and_creat
     assert await _state(db_session, w) == before
 
     # Positive control: the same person's unlimited key reaches both.
-    done = await call(w, "limited_full", specivo_link_passage, ref=REF, number=1, op="link", target_ref=target)
+    done = await call(w, "limited_full", specivo_link_passage, ref=REF, number=1, op="link", other_ref=target)
     assert done.startswith(f"Linked p1 of {REF}."), done
     made = await call(
         w,
@@ -216,7 +216,7 @@ async def test_an_agent_sees_a_target_its_person_does_not_and_is_answered_not_fo
     before = await _state(db_session, w)
     hidden = _key(w, "Agent's own")
     message = await refused_fresh(
-        db_session, w, "agent_for_deleter", specivo_link_passage, ref=REF, number=1, op="link", target_ref=hidden
+        db_session, w, "agent_for_deleter", specivo_link_passage, ref=REF, number=1, op="link", other_ref=hidden
     )
     assert "not found" in message and "Agent's own subject" not in message, message
     assert await _state(db_session, w) == before
@@ -231,7 +231,7 @@ async def test_an_agent_whose_person_sees_but_may_not_edit_the_target_is_refused
     before = await _state(db_session, w)
     target = _key(w, "Open")
     message = await refused_fresh(
-        db_session, w, "agent_for_deleter", specivo_link_passage, ref=REF, number=1, op="link", target_ref=target
+        db_session, w, "agent_for_deleter", specivo_link_passage, ref=REF, number=1, op="link", other_ref=target
     )
     assert PERSON_REFUSED in message, message
     resp = await link(client, w, "agent_for_deleter", 1, 1, target)

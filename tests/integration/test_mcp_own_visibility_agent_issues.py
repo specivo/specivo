@@ -88,7 +88,7 @@ async def test_the_agent_works_on_the_issue_it_created_and_the_person_sees_it(
 
     await _call(w, "for_omar", specivo_update_issue, issue_ref=key, subject="Audit Q3")
     await _call(w, "for_omar", specivo_add_comment, issue_ref=key, notes="Started")
-    await _call(w, "for_omar", specivo_tag, target_ref=key, op="add", value=["finance"])
+    await _call(w, "for_omar", specivo_tag, ref=key, op="add", value=["finance"])
     await _call(w, "for_omar", specivo_update_issue, issue_ref=key, status_id=w.done.id, notes="Done")
 
     stored = await stored_issue(db_session, issue_id)
@@ -105,7 +105,7 @@ async def test_an_agent_for_another_own_person_finds_no_issue_and_that_person_do
 
     await _refused(db_session, w, "for_nina", specivo_update_issue, hidden=True, issue_ref=key, subject="Taken over")
     await _refused(db_session, w, "for_nina", specivo_add_comment, hidden=True, issue_ref=key, notes="Mine")
-    await _refused(db_session, w, "for_nina", specivo_tag, hidden=True, target_ref=key, op="add", value=["x"])
+    await _refused(db_session, w, "for_nina", specivo_tag, hidden=True, ref=key, op="add", value=["x"])
 
     stored = await stored_issue(db_session, issue_id)
     assert stored.subject == "Audit"

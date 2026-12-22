@@ -24,11 +24,7 @@ from specivo.mcp.untrusted import UserText
 @mcp.tool(
     user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_list_issues"],
-    summary=(
-        "List a project's issues (tags shown inline). Filters: status ('open' default, 'closed', 'all', a status name "
-        "or id), sprint_id, metadata_filters ['key=value'], parent_ref, assignee (login, 'me', 'none'), tag, release "
-        "(version name or 'none'). An unknown filter value is an error."
-    ),
+    summary=("List a project's issues. Filter by status, sprint, metadata, parent, assignee, tag or release."),
     params={
         "status": "'open' (default), 'closed', 'all', a status name or a status id.",
         "sort": "field:direction, e.g. 'created_at:desc'.",
@@ -184,9 +180,12 @@ async def specivo_show_issue(
     attachments the issue's description and comments link to and the issues,
     comments and wiki pages that link to it; ``Related:`` lists its relations
     and ``Broken links:`` targets that do not exist. Only items you may see are
-    listed, at most 20 per line. These lines are the issue's neighbours in the
-    link graph; specivo_get_links is the link graph tool for more, a second
-    hop or filters.
+    listed, at most 8 per line (then ``+N more: specivo_get_links``), titles
+    cut at 60 characters. These lines are the issue's neighbours in the link
+    graph; specivo_get_links is the link graph tool for more, a second hop or
+    filters. ``Possibly related (suggested, not linked):`` lists up to three
+    suggested links with a keyword or semantic label, and is left out with metadata_only=true.
+    ``Created:`` and ``Updated:`` are to the minute in your time zone (named).
     A ``Development:`` line then sums up reviews, CI, deployments and releases
     when there are any; use specivo_issue_development for the details.
     ``Agent time: 54 min wall clock, 1 h 12 min summed (measured)`` gives the
@@ -200,6 +199,8 @@ async def specivo_show_issue(
     the issue page's "Time logged": people's time entries on the issue that
     you may read, without agent-logged entries or measured agent time; shown
     only with the view_time_entries permission.
+    ``Imported from: RT #123`` names the source of an imported issue
+    (specivo_search finds it by that number).
     Use metadata_only=true to skip the description body and save tokens
     (tags, commits, pull requests and links are still included).
     Use search= to extract only the section containing specific text.
@@ -387,12 +388,12 @@ async def specivo_create_issue(  # noqa: PLR0913
     user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_update_issue"],
     summary=(
-        "Update an issue (ACME-12); pass only the fields to change. IDs from specivo_list_lookups / "
-        "specivo_list_members / specivo_list_versions / specivo_list_sprints. notes adds a journal comment. parent_ref "
-        "re-parents ('' = top-level). Prefer specivo_edit_description for description patches."
+        "Patch an issue. Set status, dates, assignee and other fields. notes adds a comment. "
+        "Resolving may return a documentation hint."
     ),
     params={
         "parent_ref": "New parent key; '' makes it top-level; omit to keep.",
+        "tracker_id": "New tracker ID from list_lookups.",
         "description": "Full replacement; prefer specivo_edit_description.",
         "estimated_hours": "Decimal hours, e.g. 1.5; 0 clears. The same for the other two estimates.",
         "original_estimate_hours": "",
@@ -439,10 +440,12 @@ async def specivo_update_issue(  # noqa: PLR0913
         str | None, Field(description="Start date, ISO YYYY-MM-DD; '' clears it; omit to keep.")
     ] = None,
     due_date: Annotated[str | None, Field(description="Due date, ISO YYYY-MM-DD; '' clears it; omit to keep.")] = None,
+    tracker_id: Annotated[int | None, Field(description="New tracker ID.")] = None,
 ) -> str:
     """Update an issue. Lock version is handled automatically.
 
     Only pass fields you want to change; others remain unchanged.
+    The destination workflow must use the retained status or allow the requested transition.
     For description patches, prefer specivo_edit_description instead.
     parent_ref re-parents the issue (its children move with it). An unknown
     parent or one you may not see, a parent that is the issue itself or one
@@ -482,6 +485,7 @@ async def specivo_update_issue(  # noqa: PLR0913
             remaining_estimate_hours,
             start_date=start_date,
             due_date=due_date,
+            tracker_id=tracker_id,
         )
 
 

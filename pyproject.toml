@@ -1,6 +1,6 @@
 [project]
 name = "specivo"
-version = "0.19.0"
+version = "0.20.0"
 description = "Your team's knowledge, finally findable. Self-hosted project tracking, wiki, and search that understands what you wrote."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -49,7 +49,7 @@ dev = [
     "mypy>=1.13",
     "import-linter>=2.16",
     "diff-cover>=11.0.1",
-    "radon>=6.0.1",
+    "complexipy>=9.0.0",
     "pre-commit>=4.7.0",
 ]
 

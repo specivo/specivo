@@ -26,9 +26,9 @@ services:
   # written by root; when nothing is to change it exits at once. Everything
   # else in this file runs as uid 10001.
   # Run it while no app container (api, celery-worker, celery-embeddings,
-  # celery-beat) is running: `up` starts it before the api, but on an upgrade
+  # celery-media, celery-beat) is running: `up` starts it before the api, but on an upgrade
   # stop the old app containers first (`docker compose stop api celery-worker
-  # celery-embeddings celery-beat`). Directories the app already owns are not
+  # celery-embeddings celery-media celery-beat`). Directories the app already owns are not
   # entered; `docker compose run --rm init-data fix-permissions --all` does,
   # with the app containers stopped.
   init-data:
@@ -147,9 +147,10 @@ services:
   # apply under solo; each tool run has its own wall-clock limit.
   # With REDIS_URL pointing at your own server, create the same ACL user there
   # and set MEDIA_REDIS_URL, and attach this service to a network that reaches
-  # it (an override file). With MEDIA_QUEUE=celery, scale it to 0.
+  # it (an override file). With MEDIA_QUEUE=celery, scale it to 0 and run
+  # celery-worker from the -media image: only that image contains ffprobe.
   celery-media:
-    image: ${SPECIVO_IMAGE:-specivo/specivo}:${SPECIVO_VERSION:-latest}
+    image: ${SPECIVO_MEDIA_IMAGE:-${SPECIVO_IMAGE:-specivo/specivo}:${SPECIVO_VERSION:-latest}-media}
     command: >-
       celery -A specivo.tasks worker --loglevel=info
       --queues=media

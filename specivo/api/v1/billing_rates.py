@@ -28,8 +28,7 @@ async def _require_project_permission(
     db: AsyncSession, project_key: str, user: User, permission: Permission, request: Request, message: str
 ) -> Project:
     """Return the project *user* may open and holds *permission* in; 404 or 403 otherwise."""
-    project = await _project_service.get_by_key(db, project_key)
-    await _project_service.require_project_access(db, project, user)
+    project = await _project_service.get_readable_by_key(db, project_key, user)
     if not await check_permission(user, project.id, permission, db, request=request):
         await acting_principal.refuse_held_back_admin(db, user)
         raise PermissionDeniedError(message)
@@ -142,8 +141,7 @@ async def get_billing_report(
     db: AsyncSession = DB_SESSION,
 ) -> BillingReportOut:
     """Billable time in the period at the effective rates; requires ``view_time_entries`` (403 without it)."""
-    project = await _project_service.get_by_key(db, project_key)
-    await _project_service.require_project_access(db, project, current_user)
+    project = await _project_service.get_readable_by_key(db, project_key, current_user)
     if not await check_permission(current_user, project.id, Permission.VIEW_TIME_ENTRIES, db, request=request):
         raise PermissionDeniedError("You do not have permission to view time entries in this project")
     report = await _billing_service.billable_report(db, project, current_user, date_from, date_to)

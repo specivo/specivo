@@ -12,6 +12,7 @@ redirects with a ``notice`` code. Dates are UTC days.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Any
 from urllib.parse import urlencode
@@ -100,6 +101,7 @@ def subscription_row(
         "provider": sub.provider,
         "tools": [tool_names.get(s, s) for s in sub.tool_slugs or []],
         "fee": sub.fee.format(locale),
+        "tax": tax.format(locale) if (tax := sub.tax) is not None else "",
         "billing_period": sub.billing_period,
         "starts_on": sub.starts_on.isoformat(),
         "ends_on": sub.ends_on.isoformat() if sub.ends_on else "",
@@ -115,6 +117,7 @@ def _form_from_row(sub: AiSubscription) -> dict[str, Any]:
         "plan_name": sub.plan_name,
         "tool_slugs": list(sub.tool_slugs or []),
         "amount": format_decimal_plain(sub.fee.quantize().amount),
+        "tax_amount": format_decimal_plain(tax.quantize().amount) if (tax := sub.tax) is not None else "",
         "currency": sub.currency_code,
         "billing_period": sub.billing_period,
         "starts_on": sub.starts_on.isoformat(),
@@ -132,6 +135,7 @@ def _form_for_preset(key: str, today: date) -> dict[str, Any]:
         "plan_name": "",
         "tool_slugs": [],
         "amount": "",
+        "tax_amount": "",
         "currency": "USD",
         "billing_period": "month",
         "starts_on": today.isoformat(),
@@ -184,14 +188,20 @@ async def _tool_names(db: AsyncSession) -> dict[str, str]:
     return {t.slug: t.name for t in await _tools.list_tools(db, active_only=False)}
 
 
+@dataclass(frozen=True, slots=True)
+class InvoiceFeeForm:
+    amount: str
+    tax_amount: str
+    currency: str
+
+
 def _read_form(
     *,
     plan_key: str,
     provider: str,
     plan_name: str,
     tool_slugs: list[str],
-    amount: str,
-    currency: str,
+    fee: InvoiceFeeForm,
     billing_period: str,
     starts_on: str,
     ends_on: str,
@@ -202,8 +212,9 @@ def _read_form(
         "provider": provider.strip(),
         "plan_name": plan_name.strip(),
         "tool_slugs": [s for s in tool_slugs if s],
-        "amount": amount.strip(),
-        "currency": currency.strip().upper(),
+        "amount": fee.amount.strip(),
+        "tax_amount": fee.tax_amount.strip(),
+        "currency": fee.currency.strip().upper(),
         "billing_period": billing_period.strip() or "month",
         "starts_on": starts_on.strip(),
         "ends_on": ends_on.strip(),
@@ -219,6 +230,7 @@ def _changes(form: dict[str, Any]) -> dict[str, Any]:
         "plan_name": form["plan_name"],
         "tool_slugs": form["tool_slugs"],
         "amount": form["amount"],
+        "tax_amount": form["tax_amount"],
         "currency": form["currency"],
         "billing_period": form["billing_period"],
         "starts_on": _parse_date(form["starts_on"], "starts_on"),
@@ -298,6 +310,7 @@ async def my_ai_subscription_create(  # noqa: PLR0913
     plan_name: str = Form(""),
     tool_slugs: list[str] = Form([]),
     amount: str = Form(""),
+    tax_amount: str = Form(""),
     currency: str = Form(""),
     billing_period: str = Form("month"),
     starts_on: str = Form(""),
@@ -310,8 +323,7 @@ async def my_ai_subscription_create(  # noqa: PLR0913
         provider=provider,
         plan_name=plan_name,
         tool_slugs=tool_slugs,
-        amount=amount,
-        currency=currency,
+        fee=InvoiceFeeForm(amount=amount, tax_amount=tax_amount, currency=currency),
         billing_period=billing_period,
         starts_on=starts_on,
         ends_on=ends_on,
@@ -392,6 +404,7 @@ async def my_ai_subscription_update(  # noqa: PLR0913
     plan_name: str = Form(""),
     tool_slugs: list[str] = Form([]),
     amount: str = Form(""),
+    tax_amount: str = Form(""),
     currency: str = Form(""),
     billing_period: str = Form("month"),
     starts_on: str = Form(""),
@@ -407,8 +420,7 @@ async def my_ai_subscription_update(  # noqa: PLR0913
         provider=provider,
         plan_name=plan_name,
         tool_slugs=tool_slugs,
-        amount=amount,
-        currency=currency,
+        fee=InvoiceFeeForm(amount=amount, tax_amount=tax_amount, currency=currency),
         billing_period=billing_period,
         starts_on=starts_on,
         ends_on=ends_on,
@@ -541,6 +553,7 @@ async def admin_ai_subscription_create(  # noqa: PLR0913
     plan_name: str = Form(""),
     tool_slugs: list[str] = Form([]),
     amount: str = Form(""),
+    tax_amount: str = Form(""),
     currency: str = Form(""),
     billing_period: str = Form("month"),
     starts_on: str = Form(""),
@@ -552,8 +565,7 @@ async def admin_ai_subscription_create(  # noqa: PLR0913
         provider=provider,
         plan_name=plan_name,
         tool_slugs=tool_slugs,
-        amount=amount,
-        currency=currency,
+        fee=InvoiceFeeForm(amount=amount, tax_amount=tax_amount, currency=currency),
         billing_period=billing_period,
         starts_on=starts_on,
         ends_on=ends_on,
@@ -625,6 +637,7 @@ async def admin_ai_subscription_update(  # noqa: PLR0913
     plan_name: str = Form(""),
     tool_slugs: list[str] = Form([]),
     amount: str = Form(""),
+    tax_amount: str = Form(""),
     currency: str = Form(""),
     billing_period: str = Form("month"),
     starts_on: str = Form(""),
@@ -639,8 +652,7 @@ async def admin_ai_subscription_update(  # noqa: PLR0913
         provider=provider,
         plan_name=plan_name,
         tool_slugs=tool_slugs,
-        amount=amount,
-        currency=currency,
+        fee=InvoiceFeeForm(amount=amount, tax_amount=tax_amount, currency=currency),
         billing_period=billing_period,
         starts_on=starts_on,
         ends_on=ends_on,

@@ -82,6 +82,7 @@ class AiSubscription(Base, TimestampMixin):
     __table_args__ = (
         CheckConstraint("billing_period IN ('month', 'year')", name="ck_ai_subscriptions_billing_period"),
         CheckConstraint("amount > 0 OR (user_id IS NULL AND amount >= 0)", name="ck_ai_subscriptions_amount_positive"),
+        CheckConstraint("tax_amount BETWEEN 0 AND amount", name="ck_ai_subscriptions_tax_amount"),
         CheckConstraint(
             "(user_id IS NULL) = (seat_count IS NOT NULL) AND (seat_count IS NULL OR seat_count >= 1)",
             name="ck_ai_subscriptions_company_seats",
@@ -108,6 +109,7 @@ class AiSubscription(Base, TimestampMixin):
         ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
     )
     amount: Mapped[Decimal] = amount_column("amount")
+    tax_amount: Mapped[Decimal | None] = amount_column("amount", nullable=True)
     currency_code: Mapped[str] = currency_column()
     billing_period: Mapped[str] = mapped_column(String(5), nullable=False)
     starts_on: Mapped[date] = mapped_column(Date, nullable=False)
@@ -125,6 +127,10 @@ class AiSubscription(Base, TimestampMixin):
     @property
     def fee(self) -> Money:
         return Money(self.amount, self.currency_code)
+
+    @property
+    def tax(self) -> Money | None:
+        return Money(self.tax_amount, self.currency_code) if self.tax_amount is not None else None
 
     @property
     def is_company(self) -> bool:

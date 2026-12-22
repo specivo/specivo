@@ -5,7 +5,8 @@
   caller cannot reach, one where they may do neither, and a key that names
   no project answer the same 404, built from the key as the caller wrote it
   (:func:`project_for_reader`), so neither the project nor its decision
-  numbers can be probed. An agent reads with its own roles, as everywhere.
+  numbers can be probed. An agent working for a person needs the same read
+  permission for both accounts, as with other project reads.
 - **Write** (record, edit, supersede, delete, link): ``manage_decisions``
   (issue tracking on), 403 without it once the project is readable
   (:func:`require_manage`). An agent acting for a person also passes
@@ -22,16 +23,22 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
+
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
+from specivo.models.journal import Journal
+from specivo.models.wiki import WikiPage
 from specivo.services import acting_principal
+from specivo.services.decision_items import Source, describe, stored_source
 from specivo.services.permission_service import Permission, check_module_permission, projects_granting
 from specivo.services.project_service import ProjectService
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from specivo.models.decision import Decision
     from specivo.models.project import Project
     from specivo.models.user import User
 
@@ -117,12 +124,22 @@ async def project_for_reader(session: AsyncSession, reader: User, key: str) -> P
         project = await ProjectService().get_readable_by_key(session, wanted, reader)
     except NotFoundError:
         raise project_not_found(wanted) from None
-    if not await can_read(session, reader, project.id):
-        if reader.is_anonymous:
-            # The anonymous visitor's answer for a project it cannot reach (``get_readable_by_key``).
-            raise AnonymousAccessDeniedError()
-        raise project_not_found(wanted)
+    await require_read(session, reader, project, wanted)
     return project
+
+
+async def require_read(session: AsyncSession, reader: User, project: Project, key: str | None = None) -> None:
+    """The 404 of the module docstring unless *reader* may read the decisions of *project*, already found.
+
+    For a caller that has the project (a web page's ``ProjectForReader``): no
+    second lookup by key. *key* is the key the 404 names (the project's own by
+    default). An anonymous visitor gets the uniform 401 of ``get_readable_by_key``.
+    """
+    if await can_read(session, reader, project.id):
+        return
+    if reader.is_anonymous:
+        raise AnonymousAccessDeniedError()
+    raise project_not_found(key or project.key)
 
 
 async def can_manage(session: AsyncSession, actor: User, project_id: int) -> bool:
@@ -141,3 +158,51 @@ async def require_manage(
     if not await check_module_permission(session, actor, project.id, Permission.MANAGE_DECISIONS):
         raise PermissionDeniedError(_("You do not have permission to manage decisions"))
     await acting_principal.require(session, actor, Permission.MANAGE_DECISIONS, project.id, list(items))
+
+
+async def require_source_readable(session: AsyncSession, actor: User, decision: Decision) -> None:
+    """403 on ``source`` when *actor* may neither replace nor clear the source of *decision* (:func:`source_locked`).
+
+    The refusal never names or describes the source; the edit form already
+    says that a hidden one exists.
+    """
+    if await source_locked(session, actor, decision):
+        raise PermissionDeniedError(
+            _("You cannot change or clear this decision's source, because you may not open it."), field="source"
+        )
+
+
+async def source_locked(session: AsyncSession, actor: User, decision: Decision) -> bool:
+    """Whether *decision* has a live source that *actor*, or the person an agent acts for, may not open.
+
+    A source that is gone for everyone (a wiki page in the trash, a comment on
+    one, an excerpt whose meeting was deleted) does not lock: replacing it
+    tells the writer nothing that a read does not already show. The edit form
+    and ``DecisionService.update`` both ask this, so they always agree.
+    """
+    source = stored_source(decision)
+    if not await _live(session, source):
+        return False
+    if await describe(session, actor, source) is None:
+        return True
+    binding = await acting_principal.read_binding(session, actor)
+    if binding is None:
+        return False
+    return binding.person is None or await describe(session, binding.person, source) is None
+
+
+async def _live(session: AsyncSession, source: Source) -> bool:
+    """Whether *source* names something that still exists and is not in the trash."""
+    if source.meeting_id is not None or source.issue_id is not None:
+        return True
+    page_id = source.wiki_page_id
+    if source.journal_id is not None:
+        journal = await session.get(Journal, source.journal_id)
+        if journal is None or journal.wiki_page_id is None:
+            return journal is not None
+        page_id = journal.wiki_page_id
+    if page_id is None:
+        return False
+    found = await session.execute(select(WikiPage.deleted_at).where(WikiPage.id == page_id))
+    row = found.first()
+    return row is not None and row[0] is None

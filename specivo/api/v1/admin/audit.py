@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.admin import require_admin_api
@@ -17,6 +17,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import ValidationError
 from specivo.models.user import User
 from specivo.schemas.security_audit import AuditLogListResponse, AuditLogOut
+from specivo.services import audit_export
 from specivo.services.audit_log_paging import effective_start
 from specivo.services.security_audit_service import SecurityAuditService, is_audit_event
 
@@ -103,4 +104,45 @@ async def list_audit_logs(  # noqa: PLR0913
             )
             for item in page.items
         ],
+    )
+
+
+@router.get(
+    "/admin/audit/export/",
+    response_class=Response,
+    responses={
+        200: {"content": {audit_export.MEDIA_TYPE: {}}, "description": "One event per line, then a cursor line"}
+    },
+)
+async def export_audit_events(
+    request: Request,
+    after: str | None = Query(None, max_length=200, description="The next_cursor of the previous answer"),
+    since: datetime | None = Query(
+        None, description="Without a cursor: start at this time (with a time zone). Neither: the oldest row kept"
+    ),
+    limit: int = Query(audit_export.DEFAULT_LIMIT, ge=1, le=audit_export.MAX_LIMIT, description="Events per answer"),
+    profile: audit_export.Profile = Query(
+        audit_export.Profile.SECURITY, description="security leaves out text people wrote; full keeps every key"
+    ),
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """Audit events after a cursor, oldest first, as NDJSON, for log shippers and SIEM. Admin-only.
+
+    Each line but the last is one event (``event_id``, ``schema_version``, ``type``, ``occurred_at``,
+    ``actor``, ``project``, ``resource``, ``agent_session``, ``request_id``, ``details``...). The last
+    line is ``{"next_cursor": ..., "count": n, "feed_version": 1, "lag_seconds": 30}``: store the cursor
+    and ask again with ``after``. Only rows older than ``lag_seconds`` are served, so a row that commits
+    late is never skipped. Contract: guide page ``install/audit-log``, "Export feed".
+    """
+    page = await audit_export.export(
+        db,
+        audit_export.ExportRequest(after=after, since=since, limit=limit, profile=profile),
+        user_id=current_user.id,
+        http_request=request,
+    )
+    return Response(
+        content=page.body(),
+        media_type=audit_export.MEDIA_TYPE,
+        headers={"Cache-Control": "no-store", "X-Specivo-Audit-Feed": str(audit_export.FEED_VERSION)},
     )

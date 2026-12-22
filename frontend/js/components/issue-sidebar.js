@@ -23,6 +23,27 @@ function clearsDate(edit) {
 export function issueSidebar(initial) {
         return {
             updating: false,
+            showDocsHint: false,
+
+            init() {
+                if (!initial.docsHint) return;
+                try {
+                    const key = 'sp-issue-docs-hint:' + this.displayKey;
+                    this.showDocsHint = sessionStorage.getItem(key) === String(this.lockVersion);
+                    sessionStorage.removeItem(key);
+                } catch (_e) {
+                    // Browser storage can be disabled.
+                }
+            },
+
+            rememberDocsHint(issue) {
+                if (!issue.hints?.some(hint => hint.code === 'no_docs_link')) return;
+                try {
+                    sessionStorage.setItem('sp-issue-docs-hint:' + this.displayKey, String(issue.lock_version));
+                } catch (_e) {
+                    // Saving the issue does not depend on the hint.
+                }
+            },
             _datesPending: false,
             displayKey: initial.displayKey || '',
             lockVersion: initial.lockVersion || 0,
@@ -116,6 +137,9 @@ export function issueSidebar(initial) {
                         body: JSON.stringify(payload)
                     });
                     if (res.ok) {
+                        if (initial.docsHint && Object.hasOwn(values, 'status_id')) {
+                            this.rememberDocsHint(await res.json());
+                        }
                         window.location.reload();
                     }
                 } catch (_e) {

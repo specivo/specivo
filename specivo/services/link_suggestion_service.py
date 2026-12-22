@@ -46,14 +46,12 @@ Accepting and dismissing are in :mod:`specivo.services.link_suggestion_decisions
 from __future__ import annotations
 
 import logging
-import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, delete, false, func, or_, select, text, true, tuple_
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy import ColumnElement, and_, delete, false, func, or_, select, text, true, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -79,17 +77,21 @@ from specivo.models.link_suggestion import (
     ITEM_ISSUE,
     ITEM_TYPES,
     ITEM_WIKI_PAGE,
+    METHOD_EMBEDDING,
+    METHOD_KEYWORD,
     STATUS_SUGGESTED,
     EntitySuggestion,
     pair_key,
 )
 from specivo.models.project import Project
 from specivo.models.relation import IssueRelation
-from specivo.models.search import EmbeddingModel, SearchSource
-from specivo.models.wiki import Wiki, WikiContent, WikiPage
+from specivo.models.search import SearchSource
+from specivo.models.wiki import Wiki, WikiPage
 from specivo.search import vectors
+from specivo.services import cross_project_suggestions as cross
+from specivo.services import keyword_similarity
+from specivo.services import link_suggestion_policy as policy
 from specivo.services.entity_link_neighbours import links_touching
-from specivo.services.wiki_utils import WIKI_LINK_RE
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +122,7 @@ def similarity_threshold(settings: dict[str, Any] | None) -> float:
 
 async def default_model_id(session: AsyncSession) -> int | None:
     """The id of the default embedding model, whose vectors suggestions are made from."""
-    return await session.scalar(select(EmbeddingModel.id).where(EmbeddingModel.is_default.is_(True)).limit(1))
+    return await policy.active_model_id(session)
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +131,7 @@ async def default_model_id(session: AsyncSession) -> int | None:
 
 
 def _source_scope(project_id: int | None, items: Iterable[Item] | None) -> Any:
-    clauses: list[Any] = [SearchSource.source_type.in_(ITEM_TYPES)]
+    clauses: list[Any] = [policy.enabled_source()]
     if project_id is not None:
         clauses.append(SearchSource.project_id == project_id)
     if items is not None:
@@ -172,20 +174,24 @@ def _ids(items: Iterable[Item], item_type: str) -> list[int]:
 
 
 async def linked_pairs(
-    session: AsyncSession, *, project_id: int | None = None, items: Iterable[Item] | None = None
+    session: AsyncSession,
+    *,
+    note_ok: ColumnElement[bool] | None,
+    project_id: int | None = None,
+    items: Iterable[Item] | None = None,
 ) -> set[Pair]:
     """Pairs of issues and pages joined by a stored link or a structured edge, touching the project or *items*.
 
     Stored: text links (in descriptions, comments and pages) and typed links
     between two items. Structured: relations, and parent and child (issues and
     pages). Shared tags, versions and other hubs do not count: they are not a
-    link between the two.
+    link between the two. *note_ok* filters the notes whose links count.
     """
     item_list = [] if items is None else list(items)
     issue_ids, page_ids = _ids(item_list, ITEM_ISSUE), _ids(item_list, ITEM_WIKI_PAGE)
     if project_id is None and not issue_ids and not page_ids:
         return set()
-    pairs = await _stored_link_pairs(session, project_id, issue_ids, page_ids)
+    pairs = await _stored_link_pairs(session, project_id, issue_ids, page_ids, note_ok)
     pairs |= await _structured_pairs(session, project_id, issue_ids, page_ids)
     return pairs
 
@@ -206,7 +212,11 @@ def _link_source_item(
 
 
 async def _stored_link_pairs(
-    session: AsyncSession, project_id: int | None, issue_ids: list[int], page_ids: list[int]
+    session: AsyncSession,
+    project_id: int | None,
+    issue_ids: list[int],
+    page_ids: list[int],
+    note_ok: ColumnElement[bool] | None,
 ) -> set[Pair]:
     stmt = (
         select(
@@ -220,6 +230,8 @@ async def _stored_link_pairs(
         .outerjoin(Journal, Journal.id == EntityLink.source_journal_id)
         .where(or_(EntityLink.target_issue_id.is_not(None), EntityLink.target_wiki_page_id.is_not(None)))
     )
+    if note_ok is not None:
+        stmt = stmt.where(note_ok)
     if project_id is not None:
         stmt = stmt.where(or_(EntityLink.source_project_id == project_id, EntityLink.target_project_id == project_id))
     else:
@@ -285,7 +297,7 @@ def _end_in(items: list[Item], end: str) -> Any:
 
 
 async def _decided_pairs(
-    session: AsyncSession, model_id: int, *, project_id: int | None = None, items: Iterable[Item] | None = None
+    session: AsyncSession, model_id: int | None, *, project_id: int | None = None, items: Iterable[Item] | None = None
 ) -> set[Pair]:
     """Pairs accepted or dismissed for *model_id* that touch the project's items or *items*."""
     stmt = select(EntitySuggestion).where(
@@ -324,16 +336,36 @@ class _Neighbour:
     project_id: int
     other: Item
     score: float  # raw cosine: the order, and the stored score
-    centred: float  # cosine around the project's mean vector: the threshold is checked on it
+    centred: float  # similarity used for the threshold; centred for vectors
+    other_project_id: int | None = None
+
+    @property
+    def target_project(self) -> int:
+        return self.other_project_id if self.other_project_id is not None else self.project_id
+
+
+@dataclass(frozen=True, slots=True)
+class _ComputeScope:
+    project_id: int
+    method: policy.SuggestionMethod
+    peers: tuple[int, ...]
+
+    @property
+    def projects(self) -> tuple[int, ...]:
+        return (self.project_id, *self.peers)
+
+
+async def _compute_scope(session: AsyncSession, project_id: int, method: policy.SuggestionMethod) -> _ComputeScope:
+    return _ComputeScope(project_id, method, await cross.peer_projects(session, project_id, method))
 
 
 async def _neighbours(
-    session: AsyncSession, model_id: int, *, project_id: int | None = None, items: Iterable[Item] | None = None
+    session: AsyncSession, model_id: int, scope: _ComputeScope, *, items: Iterable[Item] | None = None
 ) -> list[_Neighbour]:
     issue_ids: list[int] = []
     page_ids: list[int] = []
-    if project_id is None:
-        item_list = sorted(set(items or []))
+    if items is not None:
+        item_list = sorted(set(items))
         issue_ids, page_ids = _ids(item_list, ITEM_ISSUE), _ids(item_list, ITEM_WIKI_PAGE)
         if not issue_ids and not page_ids:
             return []
@@ -342,59 +374,92 @@ async def _neighbours(
         model_id,
         candidates=SIMILAR_LINKS_TOP_K + SIMILAR_LINKS_CANDIDATE_MARGIN,
         min_items=SIMILAR_LINKS_MIN_ITEMS,
-        project_id=project_id,
+        project_id=scope.project_id if items is None else None,
         issue_ids=issue_ids,
         page_ids=page_ids,
         index_above=SIMILAR_LINKS_INDEX_ABOVE,
         ef_search=SIMILAR_LINKS_INDEX_EF_SEARCH,
+        peer_ids=scope.peers,
     )
     return [
-        _Neighbour((r.item_type, r.item_id), r.project_id, (r.other_type, r.other_id), float(r.score), float(r.centred))
+        _Neighbour(
+            (r.item_type, r.item_id),
+            r.project_id,
+            (r.other_type, r.other_id),
+            float(r.score),
+            float(r.centred),
+            r.other_project_id,
+        )
         for r in rows
     ]
 
 
-async def _thresholds(session: AsyncSession, project_ids: Iterable[int]) -> dict[int, float]:
-    wanted = sorted(set(project_ids))
-    if not wanted:
-        return {}
-    rows = await session.execute(select(Project.id, Project.settings).where(Project.id.in_(wanted)))
-    return {pid: similarity_threshold(settings) for pid, settings in rows}
+async def _thresholds(
+    session: AsyncSession, neighbours: list[_Neighbour], threshold: Callable[[dict[str, Any] | None], float]
+) -> dict[int, float]:
+    project_ids = sorted({nb.project_id for nb in neighbours} | {nb.target_project for nb in neighbours})
+    rows = await session.execute(select(Project.id, Project.settings).where(Project.id.in_(project_ids)))
+    return {pid: threshold(settings) for pid, settings in rows}
 
 
-async def _lock_project(session: AsyncSession, project_id: int) -> None:
-    await session.execute(select(func.pg_advisory_xact_lock(_COMPUTE_LOCK_NAMESPACE, project_id)))
+async def _lock_compute(
+    session: AsyncSession, projects: Iterable[int], replacing: ColumnElement[bool] | None = None
+) -> None:
+    project_ids = set(projects)
+    if replacing is not None:
+        rows = await session.execute(
+            select(EntitySuggestion.project_id, EntitySuggestion.target_project_id)
+            .where(replacing, EntitySuggestion.status == STATUS_SUGGESTED)
+            .distinct()
+        )
+        project_ids.update(project for row in rows for project in row)
+    # Replacement deletes open pairs. The insert conflict check alone cannot protect
+    # those deletes, so lock both ends of new and existing pairs in project-ID order.
+    for project_id in sorted(project_ids):
+        await session.execute(select(func.pg_advisory_xact_lock(_COMPUTE_LOCK_NAMESPACE, project_id)))
 
 
-def _pick(neighbours: list[_Neighbour], thresholds: dict[int, float], skip: set[Pair]) -> dict[Pair, tuple[float, int]]:
-    """The top-k admissible issues and top-k pages of each item, as ``pair -> (score, project id)``.
+def _pick(
+    neighbours: list[_Neighbour], thresholds: dict[int, float], skip: set[Pair]
+) -> dict[Pair, tuple[float, int, int]]:
+    """The top-k admissible issues and top-k pages of each item, as ``pair -> (score, source project, target project)``.
 
-    *neighbours* come best raw score first; a neighbour is admissible when its
-    centred score passes the project's threshold and the pair is not in *skip*.
+    *neighbours* come best raw score first. Local and cross-project matches
+    have separate quotas so enabling peers preserves the local suggestions.
     """
-    chosen: dict[Pair, tuple[float, int]] = {}
-    taken: dict[tuple[Item, str], int] = defaultdict(int)
+    chosen: dict[Pair, tuple[float, int, int]] = {}
+    taken: dict[tuple[Item, str, bool], int] = defaultdict(int)
     for nb in neighbours:
-        if taken[(nb.item, nb.other[0])] >= SIMILAR_LINKS_TOP_K:
+        bucket = (nb.item, nb.other[0], nb.project_id == nb.target_project)
+        if taken[bucket] >= SIMILAR_LINKS_TOP_K:
             continue
-        if not passes_threshold(nb.centred, thresholds.get(nb.project_id, SIMILAR_LINKS_DEFAULT_THRESHOLD)):
+        threshold = max(
+            thresholds.get(nb.project_id, SIMILAR_LINKS_DEFAULT_THRESHOLD),
+            thresholds.get(nb.target_project, SIMILAR_LINKS_DEFAULT_THRESHOLD),
+        )
+        if not passes_threshold(nb.centred, threshold):
             continue
         pair = pair_key(nb.item, nb.other)
         if pair in skip:
             continue
-        taken[(nb.item, nb.other[0])] += 1
+        taken[bucket] += 1
         if pair not in chosen or chosen[pair][0] < nb.score:
-            chosen[pair] = (nb.score, nb.project_id)
+            projects = (nb.project_id, nb.target_project)
+            if pair[0] != nb.item:
+                projects = projects[::-1]
+            chosen[pair] = (nb.score, *projects)
     return chosen
 
 
-async def _store(session: AsyncSession, model_id: int, chosen: dict[Pair, tuple[float, int]]) -> int:
+async def _store(session: AsyncSession, model_id: int | None, chosen: dict[Pair, tuple[float, int, int]]) -> int:
     rows = []
-    for (source, target), (score, project_id) in chosen.items():
+    for (source, target), (score, project_id, target_project_id) in sorted(chosen.items()):
         rows.append(
             {
                 "project_id": project_id,
+                "target_project_id": target_project_id,
                 "model_id": model_id,
+                "method": METHOD_EMBEDDING if model_id is not None else METHOD_KEYWORD,
                 "source_issue_id": source[1] if source[0] == ITEM_ISSUE else None,
                 "source_wiki_page_id": source[1] if source[0] == ITEM_WIKI_PAGE else None,
                 "target_issue_id": target[1] if target[0] == ITEM_ISSUE else None,
@@ -414,14 +479,7 @@ async def _store(session: AsyncSession, model_id: int, chosen: dict[Pair, tuple[
 
 
 async def compute_for_project(session: AsyncSession, project_id: int, model_id: int | None = None) -> int:
-    """Recompute every open suggestion of a project from fresh vectors; return how many are stored.
-
-    Open suggestions of the project (of any model) are replaced; accepted and
-    dismissed pairs stay as they are. A project ranked exactly is done in the
-    caller's transaction, holding the project's compute lock until it ends; a
-    project ranked through the index is done in committed chunks
-    (:func:`compute_project_chunks`), all of them.
-    """
+    """Recompute a project's open suggestions, committing any chunks as they finish."""
     stored, _resume = await compute_project_chunks(session, project_id, model_id)
     return stored
 
@@ -434,126 +492,172 @@ async def compute_project_chunks(
     after: Item | None = None,
     should_stop: Callable[[], bool] = lambda: False,
 ) -> tuple[int, Item | None]:
-    """Recompute a project's open suggestions; ``(stored, where to resume or None when done)``.
-
-    A project with at most ``SIMILAR_LINKS_INDEX_ABOVE`` vectors of each kind
-    is ranked exactly, in one pass in the caller's transaction. A larger one
-    is ranked through the index: its open suggestions are deleted and that is
-    committed, then its items are ranked ``SIMILAR_LINKS_INDEX_CHUNK`` at a
-    time, in (type, id) order, each chunk in a transaction of its own under
-    ``SIMILAR_LINKS_INDEX_STATEMENT_SECONDS`` of statement timeout, committed.
-    When *should_stop* says so between chunks (the task's soft time limit),
-    the last item done comes back: a call with it as *after* goes on from
-    there without deleting anything. Every pair is stored once whichever of
-    its items' chunks finds it (the score is symmetric), so the chunks store
-    what one pass would.
-    """
-    model_id = model_id if model_id is not None else await default_model_id(session)
-    if model_id is None:
-        return 0, None
+    """Recompute open suggestions and return a cursor if the task stops between committed chunks."""
+    model_id = await policy.active_model_id(session, model_id)
+    settings = await session.scalar(select(Project.settings).where(Project.id == project_id))
+    method = await policy.method_for(session, settings, project_id, model_id)
+    scope = await _compute_scope(session, project_id, method)
     if after is None:
-        await _lock_project(session, project_id)
-        await refresh_vectors(session, model_id, project_id=project_id)
-        await session.execute(
-            delete(EntitySuggestion)
-            .where(EntitySuggestion.project_id == project_id, EntitySuggestion.status == STATUS_SUGGESTED)
-            .execution_options(synchronize_session=False)
-        )
-        if not await _ranked_by_index(session, model_id, project_id):
-            stored = await _compute_whole(session, model_id, project_id)
-            logger.info("Stored %d suggested link(s) in project %d", stored, project_id)
-            return stored, None
+        outgoing = EntitySuggestion.project_id == project_id
+        await _lock_compute(session, scope.projects, outgoing | (EntitySuggestion.target_project_id == project_id))
+        await cross.prune_disabled(session, project_id)
+        await _delete_pending(session, outgoing)
+        if method.name == METHOD_KEYWORD:
+            await keyword_similarity.refresh_profiles(session, project_id)
+        elif method.model_id is not None:
+            await refresh_vectors(session, method.model_id, project_id=project_id)
+            if not scope.peers and not await _ranked_by_index(session, method.model_id, project_id):
+                return await _compute_embedding(session, method.model_id, scope), None
+        else:
+            return 0, None
         await session.commit()
+    return await _compute_chunks(session, scope, after, should_stop)
+
+
+_WIDE_RANKING_CHUNK = 100
+
+
+async def _compute_chunks(
+    session: AsyncSession, scope: _ComputeScope, after: Item | None, should_stop: Callable[[], bool]
+) -> tuple[int, Item | None]:
+    limit = SIMILAR_LINKS_INDEX_CHUNK
+    if scope.method.name == METHOD_KEYWORD or scope.peers:
+        limit = min(limit, _WIDE_RANKING_CHUNK)
     stored = 0
     while True:
-        chunk = await _next_items(session, model_id, project_id, after)
-        if not chunk:
-            break
-        await _lock_project(session, project_id)
+        await _lock_compute(session, scope.projects)
         await session.execute(
             text("SELECT set_config('statement_timeout', :limit, true)"),
             {"limit": f"{SIMILAR_LINKS_INDEX_STATEMENT_SECONDS}s"},
         )
-        stored += await _compute_items(session, model_id, chunk)
+        count, done, item = await _rank_chunk(session, scope, after, limit)
+        stored += count
         await session.commit()
-        after = chunk[-1]
-        if len(chunk) < SIMILAR_LINKS_INDEX_CHUNK:
-            break
+        if done:
+            return stored, None
+        after = item
         if should_stop():
-            logger.info("Project %d: %d suggested link(s) so far, resuming after %s", project_id, stored, after)
+            logger.info("Project %d: %d suggested link(s) so far, resuming after %s", scope.project_id, stored, after)
             return stored, after
-    logger.info("Stored %d suggested link(s) in project %d, in chunks", stored, project_id)
-    return stored, None
+
+
+async def _rank_chunk(
+    session: AsyncSession, scope: _ComputeScope, after: Item | None, limit: int
+) -> tuple[int, bool, Item | None]:
+    """Rank the next items, returning the stored count, completion flag and last item."""
+    if scope.method.name == METHOD_KEYWORD:
+        chunk = await keyword_similarity.profile_chunk(session, scope.project_id, after, limit)
+        items = [(kind, entity_id) for kind, entity_id, _ in chunk]
+        count = await _compute_keyword(session, scope, sources=[r[2] for r in chunk], items=items) if items else 0
+    elif (model_id := scope.method.model_id) is not None:
+        items = await vectors.entity_items_after(session, model_id, scope.project_id, after, limit)
+        count = await _compute_embedding(session, model_id, scope, items=items) if items else 0
+    else:
+        return 0, True, None
+    return count, len(items) < limit, items[-1] if items else None
 
 
 async def _ranked_by_index(session: AsyncSession, model_id: int, project_id: int) -> bool:
-    """Whether the project holds more than ``SIMILAR_LINKS_INDEX_ABOVE`` vectors of a kind."""
     return await vectors.largest_entity_kind(session, model_id, project_id) > SIMILAR_LINKS_INDEX_ABOVE
 
 
-async def _next_items(session: AsyncSession, model_id: int, project_id: int, after: Item | None) -> list[Item]:
-    """The next ``SIMILAR_LINKS_INDEX_CHUNK`` items of the project with a vector, in (type, id) order."""
-    return await vectors.entity_items_after(session, model_id, project_id, after, SIMILAR_LINKS_INDEX_CHUNK)
-
-
-async def _compute_whole(session: AsyncSession, model_id: int, project_id: int) -> int:
-    neighbours = await _neighbours(session, model_id, project_id=project_id)
+async def _rank_and_store(
+    session: AsyncSession,
+    method: policy.SuggestionMethod,
+    project_id: int,
+    neighbours: list[_Neighbour],
+    items: list[Item] | None,
+) -> int:
     if not neighbours:
         return 0
-    skip = await linked_pairs(session, project_id=project_id) | await _decided_pairs(
-        session, model_id, project_id=project_id
-    )
-    chosen = _pick(neighbours, await _thresholds(session, [project_id]), skip)
-    return await _store(session, model_id, chosen)
+    scope = {"project_id": project_id} if items is None else {"items": items}
+    skip = await linked_pairs(session, note_ok=Journal.is_private.is_not(True), **scope)
+    skip |= await _decided_pairs(session, method.model_id, **scope)
+    threshold = policy.keyword_threshold if method.name == METHOD_KEYWORD else similarity_threshold
+    chosen = _pick(neighbours, await _thresholds(session, neighbours, threshold), skip)
+    return await _store(session, method.model_id, chosen)
 
 
-async def _compute_items(session: AsyncSession, model_id: int, item_list: list[Item]) -> int:
-    """Rank *item_list* and store their suggestions; their old open ones are already gone."""
-    neighbours = await _neighbours(session, model_id, items=item_list)
-    if not neighbours:
-        return 0
-    others = {nb.other for nb in neighbours}
-    skip = await linked_pairs(session, items=item_list) | await _decided_pairs(
-        session, model_id, items=set(item_list) | others
-    )
-    chosen = _pick(neighbours, await _thresholds(session, {nb.project_id for nb in neighbours}), skip)
-    return await _store(session, model_id, chosen)
+async def _compute_embedding(
+    session: AsyncSession, model_id: int, scope: _ComputeScope, *, items: list[Item] | None = None
+) -> int:
+    neighbours = await _neighbours(session, model_id, scope, items=items)
+    return await _rank_and_store(session, scope.method, scope.project_id, neighbours, items)
 
 
-async def compute_for_items(session: AsyncSession, items: Iterable[Item], model_id: int | None = None) -> int:
-    """Recompute the open suggestions of *items* (issues and pages embedded again); return how many are stored.
-
-    Their open suggestions are replaced by their nearest neighbours now. An
-    item that has no vector any more (deleted, in the trash, emptied) just
-    loses its open suggestions.
-    """
-    item_list = sorted({(t, int(i)) for t, i in items if t in ITEM_TYPES})
-    model_id = model_id if model_id is not None else await default_model_id(session)
-    if model_id is None or not item_list:
-        return 0
-    projects = await session.execute(select(SearchSource.project_id).where(_source_scope(None, item_list)).distinct())
-    for project_id in sorted(projects.scalars()):
-        await _lock_project(session, project_id)
+async def _delete_pending(session: AsyncSession, scope: ColumnElement[bool]) -> None:
     await session.execute(
         delete(EntitySuggestion)
-        .where(_involving(item_list), EntitySuggestion.status == STATUS_SUGGESTED)
+        .where(scope, EntitySuggestion.status == STATUS_SUGGESTED)
         .execution_options(synchronize_session=False)
     )
-    return await _compute_items(session, model_id, item_list)
+
+
+async def _compute_keyword(
+    session: AsyncSession, scope: _ComputeScope, *, sources: list[int], items: list[Item]
+) -> int:
+    rows = await keyword_similarity.neighbours(session, scope.project_id, sources, scope.peers)
+    neighbours = [
+        _Neighbour(
+            (r.item_type, r.item_id), scope.project_id, (r.other_type, r.other_id), r.score, r.score, r.other_project_id
+        )
+        for r in rows
+    ]
+    return await _rank_and_store(session, scope.method, scope.project_id, neighbours, items)
+
+
+async def compute_for_items(
+    session: AsyncSession, items: Iterable[Item], model_id: int | None = None, *, keyword_only: bool = False
+) -> int:
+    """Replace open suggestions of changed issues and pages using each project's method."""
+    item_list = sorted({(t, int(i)) for t, i in items if t in ITEM_TYPES})
+    if not item_list:
+        return 0
+    model_id = await policy.active_model_id(session, model_id)
+    rows = await session.scalars(select(SearchSource).where(_source_scope(None, item_list)))
+    by_project: dict[int, list[SearchSource]] = defaultdict(list)
+    for source in rows:
+        by_project[source.project_id].append(source)
+    methods = await policy.methods_for_projects(session, set(by_project), model_id)
+    scopes = [
+        await _compute_scope(session, project_id, method)
+        for project_id, method in methods.items()
+        if not keyword_only or method.name == METHOD_KEYWORD
+    ]
+    found = {(s.source_type, s.entity_id) for sources in by_project.values() for s in sources}
+    missing = _involving(set(item_list) - found)
+    if keyword_only:
+        missing &= EntitySuggestion.method == METHOD_KEYWORD
+    replaced_items = [(s.source_type, s.entity_id) for scope in scopes for s in by_project[scope.project_id]]
+    replacing = missing | _involving(replaced_items)
+    await _lock_compute(session, {project for scope in scopes for project in scope.projects}, replacing)
+    await _delete_pending(session, replacing)
+    stored = 0
+    for scope in sorted(scopes, key=lambda scope: scope.project_id):
+        stored += await _replace_item_suggestions(session, scope, by_project[scope.project_id])
+    return stored
+
+
+async def _replace_item_suggestions(session: AsyncSession, scope: _ComputeScope, sources: list[SearchSource]) -> int:
+    items = [(source.source_type, source.entity_id) for source in sources]
+    if scope.method.name == METHOD_KEYWORD:
+        ids = [source.id for source in sources]
+        await keyword_similarity.refresh_profiles(session, scope.project_id, ids)
+        return await _compute_keyword(session, scope, sources=ids, items=items)
+    if scope.method.model_id is not None:
+        return await _compute_embedding(session, scope.method.model_id, scope, items=items)
+    return 0
 
 
 async def projects_with_vectors_or_embeddings(session: AsyncSession, model_id: int) -> list[int]:
-    """Projects holding an issue or page with chunks embedded by *model_id*: the ones the sweep visits."""
+    """Projects with chunks of this model, for the model lifecycle's refresh."""
     stmt = (
         select(SearchSource.project_id)
-        .where(
-            SearchSource.source_type.in_(ITEM_TYPES),
-            vectors.source_has_embedding(model_id),
-        )
+        .where(policy.enabled_source(), vectors.source_has_embedding(model_id))
         .distinct()
         .order_by(SearchSource.project_id)
     )
-    return list((await session.execute(stmt)).scalars())
+    return list(await session.scalars(stmt))
 
 
 # ---------------------------------------------------------------------------
@@ -566,9 +670,10 @@ class PendingSuggestion:
     id: int
     other: Item
     score: float
+    method: str
 
 
-async def pending_suggestions(session: AsyncSession, item: Item, model_id: int) -> list[PendingSuggestion]:
+async def pending_suggestions(session: AsyncSession, item: Item, model_id: int | None) -> list[PendingSuggestion]:
     """Open suggestions of *item* for *model_id*, best first, without pairs that were linked since.
 
     Not filtered for any reader: the link graph reader drops the pairs whose
@@ -578,29 +683,37 @@ async def pending_suggestions(session: AsyncSession, item: Item, model_id: int) 
 
 
 async def pending_suggestions_of(
-    session: AsyncSession, items: Iterable[Item], model_id: int, ends_ok: tuple[Any, Any] | None = None
+    session: AsyncSession,
+    items: Iterable[Item],
+    model_id: int | None,
+    ends_ok: tuple[Any, Any] | None = None,
+    *,
+    note_ok: ColumnElement[bool] | None = None,
 ) -> dict[Item, list[PendingSuggestion]]:
-    """:func:`pending_suggestions` of many items in two queries: each item's list as it would be alone.
+    """:func:`pending_suggestions` of many items in a batch: each item's list as it would be alone.
 
     A suggestion between two of *items* is listed for both (a suggestion of an
     item to itself, once). The pairs linked since are read once for all the
     items: a pair that touches an item is in that set exactly when it is
     linked. *ends_ok*, the SQL conditions that the source and the target are
     items a reader may see, keeps only the suggestions whose other end is one
-    (a graph read: its reader drops the others anyway).
+    (a graph read: its reader drops the others anyway). *note_ok* limits
+    suppression to links in notes that reader may see.
     """
     wanted = list(dict.fromkeys(items))
     source_ok, target_ok = ends_ok if ends_ok is not None else (true(), true())
     involving = or_(_end_in(wanted, "source") & target_ok, _end_in(wanted, "target") & source_ok)
     result = await session.execute(
         select(EntitySuggestion, source_ok.label("source_ok"), target_ok.label("target_ok"))
-        .where(EntitySuggestion.model_id == model_id, EntitySuggestion.status == STATUS_SUGGESTED, involving)
+        .where(cross.visible_scope(), EntitySuggestion.status == STATUS_SUGGESTED, involving)
         .order_by(EntitySuggestion.score.desc(), EntitySuggestion.id)
     )
-    rows = result.all()
+    candidates = result.all()
+    readable = await cross.readable_ids(session, [row for row, *_ in candidates], model_id)
+    rows = [entry for entry in candidates if entry[0].id in readable]
     if not rows:
         return {}
-    linked = await linked_pairs(session, items=wanted)
+    linked = await linked_pairs(session, items=wanted, note_ok=note_ok)
     members = set(wanted)
     out: dict[Item, list[PendingSuggestion]] = {}
     for row, source_seen, target_seen in rows:
@@ -609,61 +722,7 @@ async def pending_suggestions_of(
         ends = ((row.source, row.target, target_seen), (row.target, row.source, source_seen))
         for end, other, other_seen in ends[:1] if row.source == row.target else ends:
             if end in members and other_seen:
-                out.setdefault(end, []).append(PendingSuggestion(row.id, other, row.score))
-    return out
-
-
-# Markdown that a one-paragraph preview drops or flattens, applied in this order.
-_FENCE_RE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.MULTILINE | re.DOTALL)
-_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
-_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
-_HTML_TAG_RE = re.compile(r"<[^>\n]+>")
-_LINE_MARK_RE = re.compile(r"^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+|\|)", re.MULTILINE)
-_RULE_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$|^\s*\|?\s*:?-{3,}.*$", re.MULTILINE)
-_EMPHASIS_RE = re.compile(r"(\*{1,3}|_{2,3}|~~|`+)")
-
-
-def plain_preview(text: str | None, limit: int) -> str:
-    """The start of a Markdown text as one line of plain text, at most *limit* characters.
-
-    Code blocks and images are dropped; links, wiki links, headings, list and
-    quote marks and emphasis are reduced to their words. A cut ends at a word
-    boundary with an ellipsis.
-    """
-    if not text:
-        return ""
-    clean = _FENCE_RE.sub(" ", text)
-    clean = _IMAGE_RE.sub(" ", clean)
-    clean = WIKI_LINK_RE.sub(lambda m: m.group(2) or m.group(1), clean)
-    clean = _MD_LINK_RE.sub(r"\1", clean)
-    clean = _HTML_TAG_RE.sub(" ", clean)
-    clean = _RULE_RE.sub(" ", clean)
-    clean = _LINE_MARK_RE.sub("", clean)
-    clean = clean.replace("|", " ")
-    clean = _EMPHASIS_RE.sub("", clean)
-    clean = " ".join(clean.split())
-    if len(clean) <= limit:
-        return clean
-    cut = clean[:limit].rsplit(" ", 1)[0] if " " in clean[:limit] else clean[:limit]
-    return cut.rstrip(" ,.;:-") + "…"
-
-
-async def item_previews(session: AsyncSession, items: Iterable[Item], limit: int) -> dict[Item, str]:
-    """A plain-text preview of each issue (its description) and page (its current text)."""
-    wanted = set(items)
-    issue_ids, page_ids = _ids(wanted, ITEM_ISSUE), _ids(wanted, ITEM_WIKI_PAGE)
-    out: dict[Item, str] = {}
-    if issue_ids:
-        rows = await session.execute(select(Issue.id, Issue.description).where(Issue.id.in_(issue_ids)))
-        out.update({(ITEM_ISSUE, rid): plain_preview(body, limit) for rid, body in rows})
-    if page_ids:
-        rows = await session.execute(
-            select(WikiContent.page_id, WikiContent.text)
-            .where(WikiContent.page_id.in_(page_ids))
-            .ext(distinct_on(WikiContent.page_id))
-            .order_by(WikiContent.page_id, WikiContent.version.desc())
-        )
-        out.update({(ITEM_WIKI_PAGE, pid): plain_preview(body, limit) for pid, body in rows})
+                out.setdefault(end, []).append(PendingSuggestion(row.id, other, row.score, row.method))
     return out
 
 
@@ -672,10 +731,10 @@ async def item_previews(session: AsyncSession, items: Iterable[Item], limit: int
 # ---------------------------------------------------------------------------
 
 
-async def _item_info(session: AsyncSession, item: Item) -> tuple[int, str]:
+async def item_info(session: AsyncSession, item: Item) -> tuple[int, str]:
     """``(project id, ref)`` of an issue or page: ``ACME-12`` or ``wiki:ACME/slug``.
 
-    Checks no visibility: callers check it first (see :func:`_require_visible`).
+    Callers check item visibility before requesting the project and ref.
     A missing item is refused like a hidden one.
     """
     from specivo.core.exceptions import NotFoundError
@@ -705,7 +764,9 @@ async def _item_info(session: AsyncSession, item: Item) -> tuple[int, str]:
 # ---------------------------------------------------------------------------
 
 
-def dispatch_compute(*, project_id: int | None = None, items: Iterable[Item] | None = None) -> bool:
+def dispatch_compute(
+    *, project_id: int | None = None, items: Iterable[Item] | None = None, keyword_only: bool = False
+) -> bool:
     """Queue ``compute_similar_links`` for a project or for *items*; never raises.
 
     Suggestions are hints: a dead broker only delays them until the nightly sweep.
@@ -716,7 +777,10 @@ def dispatch_compute(*, project_id: int | None = None, items: Iterable[Item] | N
     try:
         from specivo.tasks.link_suggestions import compute_similar_links
 
-        compute_similar_links.apply_async(kwargs={"project_id": project_id, "items": payload}, retry=False)
+        kwargs: dict[str, Any] = {"project_id": project_id, "items": payload}
+        if keyword_only:
+            kwargs["keyword_only"] = True
+        compute_similar_links.apply_async(kwargs=kwargs, retry=False)
     except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the caller
         logger.warning("Could not queue the suggested links computation: %s", describe_error(exc))
         return False

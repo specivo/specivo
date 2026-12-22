@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
-from specivo.mcp import server
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.docs import generate_setup_guide
 from specivo.mcp.register.links import specivo_get_links, specivo_link_suggestion
@@ -67,26 +66,34 @@ async def test_show_issue_and_read_wiki_list_possibly_related(db_session, world,
     hidden_twin = await issue(db_session, world, world.home, "Hidden twin", private=True)
     await _suggest(db_session, world, (root, A), (near, NEAR_A), (hidden_twin, A))
 
-    shown = await _show_issue(db_session, world.reader, root.display_key, metadata_only=True)
+    shown = await _show_issue(db_session, world.reader, root.display_key)
     line = next(li for li in shown.splitlines() if li.startswith("Possibly related"))
-    assert (
-        line
-        == f"Possibly related (suggested, not linked): {wiki_ref(world.home, 'near-page')} Near page (score {SCORE})"
-    )
+    # The summary names the method. The graph detail carries the score.
+    assert line == f"Possibly related (suggested, not linked): {wiki_ref(world.home, 'near-page')} Near page (semantic)"
     assert "Hidden twin" not in shown
 
-    read = await _read_wiki(db_session, world.reader, world.home.key, "near-page", metadata_only=True)
+    read = await _read_wiki(db_session, world.reader, world.home.key, "near-page")
     assert f"Possibly related (suggested, not linked): {root.display_key} Root" in read
 
     monkeypatch.setattr("specivo.core.constants.SIMILAR_LINKS_INLINE_LIMIT", 1)
-    admin_view = await _show_issue(db_session, world.admin, root.display_key, metadata_only=True)
+    admin_view = await _show_issue(db_session, world.admin, root.display_key)
     line = next(li for li in admin_view.splitlines() if li.startswith("Possibly related"))
-    assert line.count("(score ") == 1
+    assert line.count(";") == 0
+
+
+async def test_metadata_only_reads_leave_the_suggestions_out(db_session, world):
+    root = await issue(db_session, world, world.home, "Root")
+    near = await page(db_session, world, world.home, "Near page")
+    await _suggest(db_session, world, (root, A), (near, NEAR_A))
+
+    shown = await _show_issue(db_session, world.reader, root.display_key, metadata_only=True)
+    read = await _read_wiki(db_session, world.reader, world.home.key, "near-page", metadata_only=True)
+    assert "Possibly related" not in shown and "Possibly related" not in read
 
 
 async def test_show_issue_has_no_line_without_suggestions(db_session, world):
     root = await issue(db_session, world, world.home, "Lonely")
-    shown = await _show_issue(db_session, world.reader, root.display_key, metadata_only=True)
+    shown = await _show_issue(db_session, world.reader, root.display_key)
     assert "Possibly related" not in shown
 
 
@@ -99,7 +106,9 @@ async def test_get_links_returns_suggestions_only_when_asked(db_session, world):
     assert plain["edges"] == []
     for kwargs in ({"include_suggestions": True}, {"types": ["similar"]}):
         data = json.loads(await _get_links(db_session, world.reader, root.display_key, **kwargs))
-        assert [(e["kind"], e["suggested"], e["label"]) for e in data["edges"]] == [("similar", True, SCORE)]
+        assert [(e["kind"], e["suggested"], e["label"], e["method"]) for e in data["edges"]] == [
+            ("similar", True, SCORE, "embedding")
+        ]
     compact = await _get_links(db_session, world.reader, root.display_key, include_suggestions=True, format="compact")
     assert f"{root.display_key} -similar:{SCORE}-> {wiki_ref(world.home, 'near-page')}" in compact
     assert "(suggested)" in compact
@@ -209,7 +218,28 @@ async def test_the_tool_is_registered_hinted_and_documented():
     assert specivo_link_suggestion.__doc__
     hints = TOOL_ANNOTATIONS["specivo_link_suggestion"]
     assert hints.read_only_hint is False and hints.destructive_hint is False
-    guide = generate_setup_guide(fmt="generic", mcp_server=server.mcp)
+    guide = generate_setup_guide(fmt="generic")
     assert "specivo_link_suggestion" in guide
     assert "Possibly related" in guide
     assert "include_suggestions" in (specivo_get_links.__doc__ or "")
+
+
+async def test_keyword_summaries_and_graph(db_session, world):
+    world.home.settings = {"similar_links_method": "keyword"}
+    root = await issue(db_session, world, world.home, "Invoice export CSV")
+    document = await page(db_session, world, world.home, "Invoice export CSV")
+    private = await issue(db_session, world, world.home, "Invoice export CSV", private=True)
+    await compute_for_project(db_session, world.home.id)
+
+    shown = await _show_issue(db_session, world.reader, root.display_key)
+    expected = (
+        f"Possibly related (suggested, not linked): {wiki_ref(world.home, document.slug)} {document.title} (keyword)"
+    )
+    assert expected in shown
+    assert private.display_key not in shown
+    wiki = await _read_wiki(db_session, world.reader, world.home.key, document.slug)
+    summary = next(line for line in wiki.splitlines() if line.startswith("Possibly related"))
+    assert f"{root.display_key} {root.subject}" in summary and summary.endswith("(keyword)")
+    data = json.loads(await _get_links(db_session, world.reader, root.display_key, include_suggestions=True))
+    assert [(e["target"], e["method"]) for e in data["edges"]] == [(wiki_ref(world.home, document.slug), "keyword")]
+    assert 0.25 <= float(data["edges"][0]["label"]) <= 1

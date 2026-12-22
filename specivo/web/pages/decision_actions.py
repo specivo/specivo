@@ -4,7 +4,10 @@ Plain forms: a write that succeeds answers 303 to the decision's page with a
 notice; a refused one shows its page or form again (422) with the sentence
 next to the field it is about, and the text that was typed kept. A stale
 edit (someone saved the decision since the form was opened) is said at the
-top of the form, with the typed text kept.
+top of the form, with the typed text kept and the form brought up to the
+saved version, so saving again replaces that version with the typed one. A
+403 for what a field names (a source in a project the writer may not
+manage) is said next to that field too.
 
 Every write goes through ``decision_forms`` and so through
 ``DecisionService`` and ``decision_relations`` with the ``web`` channel:
@@ -15,6 +18,7 @@ audit. Each runs in a savepoint, so a refused write leaves nothing behind
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Path, Request
@@ -24,13 +28,13 @@ from sqlalchemy import inspect as sa_inspect
 from specivo.core.database import DB_SESSION
 from specivo.services import decision_access, decision_forms
 from specivo.services.decision_forms import FormErrors
-from specivo.services.decision_pages import row_of
 from specivo.services.decision_views import decisions_out
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
-from specivo.web.pages.decisions import (
+from specivo.web.pages.decision_page_parts import (
     Number,
     decision_for,
     decision_path,
+    editing,
     form_context,
     page_context,
     readable,
@@ -59,7 +63,14 @@ async def _form(request: Request) -> dict[str, str]:
 async def _attempt[T](db: AsyncSession, write: Callable[[], Awaitable[T | FormErrors]]) -> T | FormErrors:
     """Run *write* in a savepoint that is rolled back when it answers with errors."""
     savepoint = await db.begin_nested()
-    result = await write()
+    try:
+        result = await write()
+    except Exception:
+        # A refusal the form has no sentence for: nothing of it stays, and the error page says it. A rollback
+        # that fails too (a broken connection) must not hide the original error; the request rolls back anyway.
+        with contextlib.suppress(Exception):
+            await savepoint.rollback()
+        raise
     if isinstance(result, FormErrors):
         await savepoint.rollback()
         # The rollback expires what the savepoint touched (the project's decision counter, the
@@ -104,7 +115,11 @@ async def decision_update(
         return redirect_to(decision_path(project.key, number) + "?notice=saved", 303)
     await db.refresh(decision)
     out = (await decisions_out(db, user, [decision]))[0]
-    context = await form_context(db, user, project, form, done, editing=row_of(out))
+    if done.conflict:
+        # Saving again replaces the other person's version with the typed one, instead of conflicting again.
+        form = decision_forms.rebased(form, out)
+    extra = await editing(db, user, decision, out)
+    context = await form_context(db, user, project, form, done, conflict=done.conflict, **extra)
     return render(request, "pages/decisions/form.html", context, status_code=422)
 
 

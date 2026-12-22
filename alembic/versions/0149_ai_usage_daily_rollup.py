@@ -111,11 +111,12 @@ _SUM_LIST = ", ".join(s for s, _t, _n, _e in _SUMS)
 
 #: ``long_context`` values the casts above accept: SQL or JSON null, or an object of whole numbers (up to 13
 #: digits) and nulls. The ORM stores ``None`` as JSON ``null``.
+# Match the JSON representation of the immediate values, so decimals and
+# numeric strings stay invalid without the PostgreSQL 17 jsonpath string() method.
 _LONG_CONTEXT_CHECK = (
     "long_context IS NULL OR jsonb_typeof(long_context) = 'null' OR (jsonb_typeof(long_context) = 'object' "
-    "AND NOT jsonb_path_exists(long_context, "
-    """'strict $.* ? (@.type() != "null" && (@.type() != "number" """
-    """|| !(@.string() like_regex "^[0-9]{1,13}$")))'))"""
+    "AND jsonb_path_query_array(long_context, '$.*')::text "
+    "~ '^[[]((null|[0-9]{1,13})(, (null|[0-9]{1,13}))*)?[]]$')"
 )
 
 

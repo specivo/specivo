@@ -11,7 +11,8 @@ materialised issue:
   on top of the template at generation time.
 
 A skip the generator records itself carries why in ``reason``: the pattern's
-author is not active (``author_inactive``) or may no longer add issues in the
+author is not active (``author_inactive``), the project's issue tracking is off
+(``issue_tracking_off``), or the author may no longer add issues in the
 project (``author_not_permitted``), or the person an agent author works for
 was refused (``on_behalf_of_not_permitted`` or ``on_behalf_of_inactive``), or
 that agent now works for another person than when it saved the pattern
@@ -20,7 +21,9 @@ pattern last, when it is not the author, are ``last_writer_not_permitted``,
 ``last_writer_inactive`` and ``last_writer_reassigned``. With
 a ``*_not_permitted`` reason, ``missing_permission`` names the permission that
 was lacking (``add_issues`` or ``set_issues_private``); a skip or override a
-person or agent saves has neither.
+person or agent saves has neither. A template status refused by the author's
+workflow or their person's workflow records ``template_status_not_allowed``
+without a missing permission.
 
 Once an (overridden) instance is materialised, ``materialized_issue_id`` records it, so
 the table doubles as the dedupe ledger for overrides.
@@ -57,12 +60,17 @@ LAST_WRITER_PREFIX = "last_writer_"
 REASON_LAST_WRITER_NOT_PERMITTED = "last_writer_not_permitted"
 REASON_LAST_WRITER_INACTIVE = "last_writer_inactive"
 REASON_LAST_WRITER_REASSIGNED = "last_writer_reassigned"
+#: The generator's skip reason when the project's issue tracking module is off: nobody could see the issue.
+REASON_ISSUE_TRACKING_OFF = "issue_tracking_off"
 
-#: A reason is a refusal code, and only on a skip (migration 0140 holds a copy).
+#: The generator's skip reason when the author or their person cannot create in the template status.
+REASON_TEMPLATE_STATUS_NOT_ALLOWED = "template_status_not_allowed"
+
+#: A reason is a refusal code, and only on a skip (migration 0164 holds a copy).
 REASON_CHECK_SQL = (
     "reason IS NULL OR (kind = 'skip' AND reason IN ('on_behalf_of_not_permitted', 'on_behalf_of_inactive',"
     " 'on_behalf_of_reassigned', 'author_not_permitted', 'author_inactive', 'last_writer_not_permitted',"
-    " 'last_writer_inactive', 'last_writer_reassigned'))"
+    " 'last_writer_inactive', 'last_writer_reassigned', 'issue_tracking_off', 'template_status_not_allowed'))"
 )
 
 

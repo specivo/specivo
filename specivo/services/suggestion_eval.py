@@ -224,12 +224,13 @@ async def evaluate(
     from specivo.models.link_suggestion import pair_key
     from specivo.models.project import Project
     from specivo.models.search import EmbeddingModel
-    from specivo.services.entity_link_service import _Reader, resolve_root
+    from specivo.services.entity_link_reader import GraphReader
+    from specivo.services.entity_link_service import resolve_root
     from specivo.services.link_suggestion_service import default_model_id, linked_pairs, similarity_threshold
 
     model_id = model_id if model_id is not None else await default_model_id(session)
     model = await session.get(EmbeddingModel, model_id) if model_id is not None else None
-    reader = _Reader(session, user)
+    reader = GraphReader(session, user)
     results: list[CaseResult] = []
     n = k + _CANDIDATE_MARGIN
     for case in cases:
@@ -265,7 +266,7 @@ async def evaluate(
         if model_id is None:
             result.error = "no embedding model"
             continue
-        linked = await linked_pairs(session, items=[("issue", issue.id)])
+        linked = await linked_pairs(session, items=[("issue", issue.id)], note_ok=None)
         result.already_linked = sorted(
             ref for item, ref in refs.items() if pair_key(("issue", issue.id), item) in linked
         )

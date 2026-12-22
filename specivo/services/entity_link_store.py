@@ -2,8 +2,7 @@
 
 :func:`store_text_links` makes the text-link rows of one source (an issue
 description, a comment, a wiki page) equal the rows parsed from its text now.
-A link still in the text keeps its row: its id and ``created_at`` (when it
-first appeared in the source) stay, and only a target that was resolved or
+A link still in the text keeps its row: its id and ``created_at`` stay, and only a target that was resolved or
 moved, a changed label or the source's project after a move, is updated. Links gone from the text are deleted,
 new ones inserted with origin ``text``. Typed links of the source are never
 touched. The caller (``EntityLinkService.rebuild_source``) holds the source's
@@ -25,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import Select, delete, select, tuple_
+from sqlalchemy import Select, delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.entity_link import (
@@ -44,6 +43,7 @@ from specivo.models.entity_link import (
 from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.project import ProjectKeyAlias
 from specivo.models.provenance import ORIGIN_TEXT
+from specivo.services.entity_link_source import TextLinkSource
 from specivo.services.markdown_service import FoundLink
 
 # The column of ``entity_links`` holding each source type's id.
@@ -154,14 +154,20 @@ def _source_column(source_type: str) -> str:
 
 
 async def store_text_links(
-    session: AsyncSession, source_type: str, source_id: int, project_id: int, rows: Iterable[TextLinkRow]
+    session: AsyncSession, source: TextLinkSource, rows: Iterable[TextLinkRow], *, source_dated: bool = False
 ) -> None:
-    """Make the text links of one source equal *rows*, keeping the row of each link still there."""
-    column = _source_column(source_type)
+    """Make the stored text links of *source* equal *rows*; new rows dated now, or by the source if *source_dated*.
+
+    Only a full rebuild (also the backfill after a restored database dump) and
+    an import pass *source_dated*: their rows stand for links that may have
+    been in the text for years. A live edit, a page restored from the trash
+    included, adds the link now, so its row is dated now.
+    """
+    column = _source_column(source.source_type)
     existing = (
         await session.scalars(
             select(EntityLink)
-            .where(getattr(EntityLink, column) == source_id, EntityLink.kind.in_(TEXT_KINDS))
+            .where(getattr(EntityLink, column) == source.source_id, EntityLink.kind.in_(TEXT_KINDS))
             .execution_options(populate_existing=True)
         )
     ).all()
@@ -175,16 +181,18 @@ async def store_text_links(
         for name in _MUTABLE_FIELDS:
             if getattr(link, name) != getattr(row, name):
                 setattr(link, name, getattr(row, name))
-        if link.source_project_id != project_id:  # the source moved to another project
-            link.source_project_id = project_id
+        if link.source_project_id != source.project_id:  # the source moved to another project
+            link.source_project_id = source.project_id
     if gone:
         await session.execute(
             delete(EntityLink).where(EntityLink.id.in_(gone)).execution_options(synchronize_session=False)
         )
     session.add_all(
         EntityLink(
-            source_type=source_type,
-            source_project_id=project_id,
+            source_type=source.source_type,
+            source_project_id=source.project_id,
+            created_at=source.created_at if source_dated else func.now(),
+            indexed_at=func.now(),
             kind=r.kind,
             target_type=r.target_type,
             target_issue_id=r.target_issue_id,
@@ -195,7 +203,7 @@ async def store_text_links(
             display_text=r.display_text,
             prefix_project_id=r.prefix_project_id,
             origin=ORIGIN_TEXT,
-            **{column: source_id},
+            **{column: source.source_id},
         )
         for r in wanted.values()
     )

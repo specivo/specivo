@@ -45,7 +45,7 @@ in batches:
   their refs so an issue key never claims them.
 - :meth:`ItemType.load_visible`: the subset of some ids the reader may see,
   with the same permission checks as the rest of the product. The reader
-  (``entity_link_service._Reader``) caches the answers per type.
+  (``entity_link_reader.GraphReader``) caches the answers per type.
 - :meth:`ItemType.describe`: the display data (``LinkNode``) of some ids.
 
 ``entity_link_service`` (the reader's ``load`` / ``visible``, the node
@@ -122,7 +122,7 @@ class UnknownItemTypeError(NotFoundError):
 
 
 class VisibilityReader(Protocol):
-    """What a handler needs of ``entity_link_service._Reader``: the reader, and its cached answers."""
+    """What a handler needs of ``entity_link_reader.GraphReader``: the reader, and its cached answers."""
 
     session: AsyncSession
     user: User
@@ -307,8 +307,12 @@ class WikiPageType(ItemType):
 
         project_key, slug = parsed
         project_service = ProjectService()
-        project = await project_service.get_by_key(session, project_key.upper())
-        await project_service.require_project_access(session, project, user)
+        try:
+            project = await project_service.get_by_key(session, project_key.upper())
+            await project_service.require_project_access(session, project, user)
+        except NotFoundError:
+            # The key as written: the stored one would name a hidden project (or a retired key's new name).
+            raise NotFoundError(f"Project '{project_key}' not found") from None
         answer = await module_access(session, user, project.id, Permission.VIEW_WIKI)
         if answer is ModuleAccess.MODULE_DISABLED:
             raise NotFoundError(f"Wiki page '{slug}' not found")
@@ -368,16 +372,9 @@ class AttachmentType(ItemType):
 
     @override
     async def load_visible(self, reader: VisibilityReader, ids: set[Any]) -> set[Any]:
-        """As for downloads (``AttachmentService.can_view_container``): a file follows its container.
-
-        An issue's file follows the issue; an issue comment's too, a private
-        note's for admins only (an admin's project-limited key reaches only
-        its projects). A wiki page's or wiki comment's file follows
-        ``wiki_read_rule`` (live page, readable wiki, binding admins too; a
-        wiki comment's file for admins only).
-        """
+        """Apply the download rules: issue files follow their issues and wiki files follow live pages."""
         from specivo.services.attachment_view_rules import issue_comment_parents
-        from specivo.services.wiki_read_rule import readable_wiki_containers
+        from specivo.services.wiki_read_rule import COMMENT_CONTAINER, PAGE_CONTAINER, readable_wiki_containers
 
         if reader.user.is_anonymous:
             # The API leaves attachments out of every anonymous response.
@@ -395,7 +392,9 @@ class AttachmentType(ItemType):
             [(ISSUE, cid) for _, ctype, cid in rows if ctype == "Issue"]
             + [(ISSUE, issue_id) for issue_id, _, _ in comments.values()]
         )
-        wiki = await readable_wiki_containers(session, reader.user, [(ctype, cid) for _, ctype, cid in rows])
+        wiki_keys = [(ctype, cid) for _, ctype, cid in rows if ctype == PAGE_CONTAINER]
+        wiki_keys.extend((ctype, cid) for _, ctype, cid in rows if ctype == COMMENT_CONTAINER and cid not in comments)
+        wiki = await readable_wiki_containers(session, reader.user, wiki_keys)
 
         def issue_comment(cid: int) -> bool:
             issue_id, project_id, is_private = comments[cid]

@@ -18,7 +18,7 @@ from mcp.server.auth.provider import AccessToken
 
 from specivo.core.constants import MCP_PENDING_CLIENT_ID
 from specivo.mcp import mount
-from specivo.mcp.auth import SpvTokenVerifier, key_principal
+from specivo.mcp.auth import SpvTokenVerifier, key_principal, mcp_raw_key_var
 from specivo.mcp.toolsets import CORE, PLANNING, TOOLSETS
 from tests.integration.mcp_asgi_harness import Capture, OpenStream, wait_for
 from tests.integration.test_mcp_sse_reconnect import _KEY, _handshake, _scope, _SseClient
@@ -36,9 +36,15 @@ def sse_app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     async def verify_token(self: SpvTokenVerifier, token: str) -> AccessToken | None:
         if token != _KEY:
             return None
+        mcp_raw_key_var.set(token)  # as the real check does, for the stream's own key check
         return AccessToken(token=token, client_id=MCP_PENDING_CLIENT_ID, scopes=["mcp"], subject=key_principal(token))
 
+    async def resolve_key_owner(raw_key: str, *, touch: bool = True) -> tuple[int, int] | None:
+        """The stream's fresh key check, stubbed like the transport's."""
+        return (1, 1) if raw_key == _KEY else None
+
     monkeypatch.setattr(SpvTokenVerifier, "verify_token", verify_token)
+    monkeypatch.setattr(mount, "resolve_key_owner", resolve_key_owner)
     monkeypatch.setattr(mount, "_session_manager", None)
     application = FastAPI()
     mount.mount_mcp(application)
