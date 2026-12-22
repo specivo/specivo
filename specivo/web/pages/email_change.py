@@ -24,12 +24,12 @@ from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.access_tokens import request_session, request_session_id
 from specivo.core.app_url import base_path
 from specivo.core.database import DbSession
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.rate_limit import rate_limit
-from specivo.core.security import request_session, request_session_id
 from specivo.models.user import User
 from specivo.services.email_change_service import EmailChangeService, email_change_error_message
 from specivo.web.deps import get_templates, redirect_to, require_user

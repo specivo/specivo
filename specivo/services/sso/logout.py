@@ -210,7 +210,7 @@ def _id_token_hint(target: SsoLogoutSession) -> str | None:
 
 
 def _valid_access_session(access_token_raw: str) -> uuid.UUID | None:
-    from specivo.core.security import access_token_session
+    from specivo.core.access_tokens import access_token_session
 
     access = access_token_session(access_token_raw)
     if access is None or access.expired:

@@ -32,7 +32,10 @@ Both need ``manage_meetings`` (403) on a meeting the caller may open (404),
 like every meetings write; an agent's person must hold it too (403
 ``on_behalf_of_not_permitted``) and may open the meeting (404 otherwise,
 audited). The upload checks all that before it reads the body, and again
-under the meeting's lock once the file is in. See
+under the meeting's lock once the file is in, credentials included: a
+session revoked or an API key refused meanwhile gets the status and code
+the request start gives (401; 403 for a key's IP allowlist and the SSO key
+policy) (``specivo.services.request_credentials``). See
 ``specivo.services.meeting_media_service``.
 """
 

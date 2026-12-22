@@ -302,7 +302,7 @@ async def _finish_reauth(
     request: Request, db: AsyncSession, result: SsoReauthResult, settings: Settings
 ) -> RedirectResponse:
     """Record the fresh sign-in for this browser session and return to the profile."""
-    from specivo.core.security import request_session_id
+    from specivo.core.access_tokens import request_session_id
     from specivo.services.email_change_service import mark_recent_reauth
 
     session_id = await request_session_id(request, db, result.user_id)
