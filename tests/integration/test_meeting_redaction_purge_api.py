@@ -20,11 +20,10 @@ from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.config import get_settings
 from specivo.main import app
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services.auth_service import _make_access_token
+from specivo.testing.browser_client import browser_cookies
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.browser_session import browser_headers, replayed_headers, token_headers
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
@@ -73,7 +72,8 @@ async def _replayed(client: AsyncClient, world: World, who: str) -> dict[str, st
 
 
 def _cookies(user: User) -> dict[str, str]:
-    return {"access_token": _make_access_token(user, get_settings())}
+    """*user*'s browser session cookies: the purge and undo are offered only in a browser session."""
+    return browser_cookies(user)
 
 
 def _code(resp: Response) -> str:

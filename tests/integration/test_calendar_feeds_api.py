@@ -21,7 +21,7 @@ from specivo.services.auth_service import _make_access_token
 from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY, MAX_ACTIVE_FEEDS, hash_token
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.settings_service import SettingsService
-from specivo.testing.browser_client import browser_auth_headers, replayed_token_headers
+from specivo.testing.browser_client import cookie_headers, open_browser_session, replayed_token_headers
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.calendar_world import CalendarWorld, build_calendar_world, frozen_now  # noqa: F401
 from tests.integration.feed_helpers import make_feed
@@ -36,9 +36,20 @@ async def cw(db_session: AsyncSession, frozen_now) -> CalendarWorld:  # noqa: F8
     return await build_calendar_world(db_session, "ICA")
 
 
+#: A live browser session of each person of the world, by user id (filled per test).
+_SESSIONS: dict[int, dict[str, str]] = {}
+
+
+@pytest.fixture(autouse=True)
+async def _browser_sessions(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    _SESSIONS.clear()
+    for user in (cw.alex, cw.priya, cw.omar):
+        _SESSIONS[user.id] = await open_browser_session(db_session, user)
+
+
 def auth(user: User) -> dict[str, str]:
-    """*user* in a browser session: creating and rotating a feed needs one."""
-    return browser_auth_headers(user)
+    """*user* in a live browser session: creating and rotating a feed needs one."""
+    return cookie_headers(_SESSIONS[user.id])
 
 
 def token_auth(user: User) -> dict[str, str]:

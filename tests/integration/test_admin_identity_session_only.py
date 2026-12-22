@@ -39,7 +39,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import api_audit
-from specivo.core.config import get_settings
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import Project
 from specivo.models.role import Role
@@ -47,9 +46,9 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.services.api_key_service import ApiKeyService
-from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
+from specivo.testing.browser_client import browser_auth_headers
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
@@ -113,9 +112,9 @@ async def world(db_session: AsyncSession) -> World:
 
 
 async def _as(client: AsyncClient, w: World, who: str, method: str, url: str, **kwargs: Any) -> Response:
-    """*method* on ``/api/v1{url}`` with *who*'s key, or ``boss`` signed in when *who* is ``session``."""
-    token = _make_access_token(w.users["boss"], get_settings()) if who == "session" else w.keys[who]
-    return await client.request(method, f"/api/v1{url}", headers={"Authorization": f"Bearer {token}"}, **kwargs)
+    """*method* on ``/api/v1{url}`` with *who*'s key, or ``boss`` in a browser session when *who* is ``session``."""
+    headers = browser_auth_headers(w.users["boss"]) if who == "session" else {"Authorization": f"Bearer {w.keys[who]}"}
+    return await client.request(method, f"/api/v1{url}", headers=headers, **kwargs)
 
 
 async def _refused(db: AsyncSession, w: World, resp: Response, who: str, route: str) -> None:

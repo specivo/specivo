@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.services.calendar_feed_delivery import drop_cache
 from specivo.services.ics_service import feed_host
-from specivo.testing.browser_client import browser_auth_headers
+from specivo.testing.browser_client import cookie_headers, open_browser_session
 from tests.ics_helpers import by_uid
 from tests.integration import scenario_surfaces as surf
 from tests.integration.feed_helpers import fetch, make_feed
@@ -89,12 +89,23 @@ async def test_each_reader_has_their_own_feed_with_the_same_dates_and_not_the_pr
     assert SECRET not in surf.ics_text_of(await surf.feed_calendar(db_session, client, sc.priya, sc, "span"))
 
 
+#: A live browser session of each person of the scenario, by user id (filled per test).
+_SESSIONS: dict[int, dict[str, str]] = {}
+
+
+@pytest.fixture
+async def sessions(db_session: AsyncSession, sc: Scenario) -> None:
+    _SESSIONS.clear()
+    for user in (sc.alex, sc.priya):
+        _SESSIONS[user.id] = await open_browser_session(db_session, user)
+
+
 def auth(user) -> dict[str, str]:
-    """*user* in a browser session: creating and rotating a feed needs one."""
-    return browser_auth_headers(user)
+    """*user* in a live browser session: creating and rotating a feed needs one."""
+    return cookie_headers(_SESSIONS[user.id])
 
 
-async def test_create_read_rotate_and_revoke_over_rest(client: AsyncClient, sc: Scenario) -> None:
+async def test_create_read_rotate_and_revoke_over_rest(client: AsyncClient, sc: Scenario, sessions: None) -> None:
     made = await client.post(
         "/api/v1/calendar-feeds/",
         json={"name": "Phone", "scope": "project", "project": sc.home.key, "issue_span": "span"},
@@ -122,7 +133,7 @@ async def test_create_read_rotate_and_revoke_over_rest(client: AsyncClient, sc: 
     assert [f["id"] for f in listed.json()] == []
 
 
-async def test_another_persons_feed_is_not_theirs_to_revoke(client: AsyncClient, sc: Scenario) -> None:
+async def test_another_persons_feed_is_not_theirs_to_revoke(client: AsyncClient, sc: Scenario, sessions: None) -> None:
     made = await client.post("/api/v1/calendar-feeds/", json={"name": "Mine"}, headers=auth(sc.alex))
     token = made.json()["url"].rsplit("/", 1)[1].removesuffix(".ics")
 

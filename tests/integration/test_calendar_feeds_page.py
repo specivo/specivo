@@ -25,7 +25,7 @@ from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.user import User
 from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY, MAX_ACTIVE_FEEDS
 from specivo.services.settings_service import SettingsService
-from specivo.testing.browser_client import browser_cookies
+from specivo.testing.browser_client import open_browser_session
 from specivo.web.deps import get_templates
 from tests.integration.calendar_world import CalendarWorld, build_calendar_world, frozen_now  # noqa: F401
 from tests.integration.feed_helpers import make_feed
@@ -41,8 +41,19 @@ async def cw(db_session: AsyncSession, frozen_now) -> CalendarWorld:  # noqa: F8
     return await build_calendar_world(db_session, "ICP")
 
 
+#: A live browser session of each person of the world, by user id (filled per test).
+_SESSIONS: dict[int, dict[str, str]] = {}
+
+
+@pytest.fixture(autouse=True)
+async def _browser_sessions(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    _SESSIONS.clear()
+    for user in (cw.alex, cw.priya, cw.omar):
+        _SESSIONS[user.id] = await open_browser_session(db_session, user)
+
+
 def cookies(user: User, csrf: str = "") -> dict[str, str]:
-    jar = browser_cookies(user)  # creating and rotating a feed needs a browser session
+    jar = dict(_SESSIONS[user.id])  # creating and rotating a feed needs a live browser session
     if csrf:
         jar["csrf_token"] = csrf
     return jar

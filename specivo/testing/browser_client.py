@@ -14,6 +14,7 @@ reserved to a person at the browser refuse it.
 
 from __future__ import annotations
 
+import secrets
 import uuid
 from typing import TYPE_CHECKING
 
@@ -24,6 +25,8 @@ from specivo.core.config import get_settings
 from specivo.testing.factories.user import TEST_PASSWORD
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from specivo.models.user import User
 
 BROWSER_BASE_URL = "https://test"
@@ -75,26 +78,43 @@ async def replayed_token_headers(client: AsyncClient, token: str) -> dict[str, s
     return {"Cookie": f"{cookie}; csrf_token={csrf}", "x-csrf-token": csrf}
 
 
-def browser_cookies(user: User) -> dict[str, str]:
+def browser_cookies(user: User, session_id: uuid.UUID | None = None) -> dict[str, str]:
     """Cookies of a browser session of *user*, minted directly: a session token and its binding.
 
-    For tests that sign a person in without the login call. The session id is
-    new and has no refresh row, so the session cannot be refreshed.
+    For tests that sign a person in without the login call. Without
+    *session_id* the session is new and has no refresh row: it cannot be
+    refreshed, and services that recheck the session refuse it (use
+    :func:`open_browser_session` for those).
     """
     from specivo.services.auth_service import _make_access_token
 
-    session_id = uuid.uuid4()
-    token = _make_access_token(user, get_settings(), session_id=session_id)
-    return {"access_token": token, BINDING_COOKIE: binding_for(session_id)}
+    sid = session_id or uuid.uuid4()
+    token = _make_access_token(user, get_settings(), session_id=sid)
+    return {"access_token": token, BINDING_COOKIE: binding_for(sid)}
 
 
-def browser_auth_headers(user: User) -> dict[str, str]:
-    """Headers of a browser request of *user* (:func:`browser_cookies` and a CSRF token), for any method.
+async def open_browser_session(db: AsyncSession, user: User) -> dict[str, str]:
+    """:func:`browser_cookies` of a live session of *user*: its refresh row is stored (and flushed)."""
+    from specivo.services.auth_service import AuthService
+
+    raw = secrets.token_urlsafe(32)
+    record = await AuthService()._store_refresh_token(db, user.id, raw, None, None, get_settings())
+    await db.flush()
+    return browser_cookies(user, record.session_id)
+
+
+def cookie_headers(jar: dict[str, str]) -> dict[str, str]:
+    """Headers of a browser request carrying the cookies *jar* and a CSRF token, for any method.
 
     The CSRF token is signed the way ``CSRFMiddleware`` signs the one a page gets.
     """
     from specivo.core.middleware import CSRFMiddleware
 
     csrf = CSRFMiddleware(app=None)._generate_token()  # type: ignore[arg-type]
-    jar = {**browser_cookies(user), "csrf_token": csrf}
-    return {"Cookie": "; ".join(f"{k}={v}" for k, v in jar.items()), "x-csrf-token": csrf}
+    full = {**jar, "csrf_token": csrf}
+    return {"Cookie": "; ".join(f"{k}={v}" for k, v in full.items()), "x-csrf-token": csrf}
+
+
+def browser_auth_headers(user: User) -> dict[str, str]:
+    """Headers of a browser request of *user* (:func:`browser_cookies` and a CSRF token), for any method."""
+    return cookie_headers(browser_cookies(user))
