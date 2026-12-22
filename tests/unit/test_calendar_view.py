@@ -107,3 +107,22 @@ def test_switching_views_keeps_the_date_and_filters() -> None:
     state = parse_state(view="month", start="2026-12-17", kinds=["sprint"], assignee="me", project=True)
     assert state.url("/p/", view="agenda") == "/p/?date=2026-12-17&kinds=sprint&assignee=me"
     assert state.url("/p/", view="week") == "/p/?view=week&date=2026-12-17&kinds=sprint&assignee=me"
+
+
+def test_kinds_none_alone_is_an_empty_selection() -> None:
+    from specivo.services.calendar_service import known_kinds
+    from specivo.web.calendar_view import FILTER_KINDS, NO_KINDS
+
+    assert NO_KINDS not in known_kinds()
+    empty = parse_state(kinds=[NO_KINDS])
+    assert empty.kinds == (NO_KINDS,) and empty.no_kinds
+    assert not any(empty.shows(kind) for kind in FILTER_KINDS)
+    assert empty.url("/p/") == "/p/?kinds=none"
+    # Unknown kinds and the span count as none ticked; the case is ignored.
+    assert parse_state(kinds=["NONE", "bogus", "issue_span"]).no_kinds
+    # Next to a real kind (the form sends the sentinel with every submit) it is ignored.
+    assert parse_state(kinds=[NO_KINDS, "version"]).kinds == ("version",)
+    every = parse_state(kinds=[NO_KINDS, *FILTER_KINDS])
+    assert every.kinds == () and not every.no_kinds
+    # No kinds parameter at all is still no filter.
+    assert parse_state().kinds == () and not parse_state().no_kinds

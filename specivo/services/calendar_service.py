@@ -284,3 +284,17 @@ class CalendarService:
             project_id=getattr(resolved.project, "id", None),
             project_key=getattr(resolved.project, "key", None),
         )
+
+    @staticmethod
+    def nothing(reader: User, scope: ResolvedScope, window: TimeWindow) -> CalendarResult:
+        """The answer of a read that asks for no kinds (a page whose filter unticks them all): no items, no overdue.
+
+        *scope* is resolved already, so the reader's access to it was checked; *window* is checked as for
+        :meth:`items`.
+        """
+        return CalendarResult(
+            scope=scope.scope,
+            window=calendar_window(window, reader.timezone),
+            project_id=getattr(scope.project, "id", None),
+            project_key=getattr(scope.project, "key", None),
+        )

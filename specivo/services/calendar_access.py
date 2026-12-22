@@ -142,8 +142,15 @@ class AssigneeFilter:
     unknown: str = ""
 
 
-async def assignee_filter(session: AsyncSession, reader: User, text: str) -> AssigneeFilter:
-    """Resolve a page's assignee filter: ``me`` is the reader, a login one of the people *reader* may list."""
+async def assignee_filter(
+    session: AsyncSession, reader: User, text: str, *, project: Project | None = None
+) -> AssigneeFilter:
+    """Resolve a page's assignee filter: ``me`` is the reader, a login one of the people *reader* may list.
+
+    With *project*, a deactivated person counts only while they hold an issue there that *reader* can see
+    (:func:`holds_readable_issue`), so the chip offers what the assignee autocomplete would, plus the people
+    whose issues are still on the calendar. Anyone else reads as an unknown login.
+    """
     wanted = text.strip()
     if not wanted:
         return AssigneeFilter()
@@ -153,7 +160,20 @@ async def assignee_filter(session: AsyncSession, reader: User, text: str) -> Ass
         person = await listed_assignee(session, reader, wanted)
     except NotFoundError:
         return AssigneeFilter(unknown=wanted)
+    inactive = person.status != "active"
+    if project is not None and inactive and not await holds_readable_issue(session, reader, person, project.id):
+        return AssigneeFilter(unknown=wanted)
     return AssigneeFilter(person.login, person)
+
+
+async def holds_readable_issue(session: AsyncSession, reader: User, person: User, project_id: int) -> bool:
+    """Whether *person* is the assignee of an issue in the project that *reader* may see on a calendar.
+
+    Only issues *reader* sees count, so the answer tells nothing about private issues of others.
+    """
+    readable = await readable_issues_clause(session, reader)
+    held = select(Issue.id).where(Issue.project_id == project_id, Issue.assigned_to_id == person.id, readable)
+    return bool(await session.scalar(select(exists(held))))
 
 
 async def has_issue_module(session: AsyncSession, project_id: int) -> bool:

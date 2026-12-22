@@ -50,6 +50,8 @@
   {% if state.view != 'agenda' %}<input type="hidden" name="view" value="{{ state.view }}">{% endif %}
   {% if state.start %}<input type="hidden" name="date" value="{{ state.start.isoformat() }}">{% endif %}
   {% if state.days != step_days %}<input type="hidden" name="days" value="{{ state.days }}">{% endif %}
+  {#- Sent with every submit, so unticking every kind reads as an empty selection, not as no filter. -#}
+  <input type="hidden" name="kinds" value="none">
   <div class="sp-form-field sp-cal-kinds" role="group" aria-labelledby="sp-cal-kinds-label">
     <span class="filter-label" id="sp-cal-kinds-label">{% trans %}Show{% endtrans %}</span>
     <div class="sp-cal-kinds-list">
@@ -76,6 +78,9 @@
   <button type="submit" class="sp-btn sp-btn-ghost" data-testid="cal-apply">{% trans %}Apply{% endtrans %}</button>
   {% if filtered %}<a class="sp-cal-clear" href="{{ state.url(page_path, kinds=(), assignee='') | prefixed }}" data-testid="cal-clear">{% trans %}Clear filters{% endtrans %}</a>{% endif %}
 </form>
+{% if state.no_kinds and state.view != 'agenda' %}
+<p class="sp-cal-notice" role="status" data-testid="cal-no-kinds">{% trans %}Every kind is unticked, so nothing is shown. Tick at least one kind under Show.{% endtrans %}</p>
+{% endif %}
 {% if unknown_assignee %}
 <p class="sp-cal-notice" id="sp-cal-assignee-unknown" role="status" data-testid="cal-assignee-unknown">{% trans login=unknown_assignee %}No one called “%(login)s” among the people you can see. Showing everyone.{% endtrans %}</p>
 {% endif %}
