@@ -51,7 +51,8 @@ What a redaction does (:func:`apply`)
 
 Storage rule: **the placeholder is what is stored** in ``passages`` and
 ``passage_revisions``; the hidden text lives only in ``passage_redactions``
-and ``passage_revision_originals``, and only this module reads those two
+and ``passage_revision_originals``, and only this module and its undo
+(:mod:`~specivo.conversations.services.redaction_undo`) read those two
 tables (a test enforces it). So any reader of passages or history, also one
 added later (passage search, quotes, MCP, the context pack), is safe by
 construction, and the only way back to the text is through
@@ -105,6 +106,12 @@ vacuums them, the WAL and backups (the operator guide says how to age them
 out), the meeting's recording (the audio still holds the words), and an
 issue made with "Copy the quote".
 
+Undo (:mod:`specivo.conversations.services.redaction_undo`): an instance
+administrator in a browser session may undo a redaction that was not purged:
+the rows it hid, and that no other redaction still covers, and the span in
+the passage get their text back. That module is the only other reader of the
+two tables.
+
 Deleting the meeting deletes its conversation, and this text with it
 (``CASCADE`` inside schema ``conv``).
 
@@ -155,8 +162,8 @@ from specivo.core.i18n import gettext as _
 if TYPE_CHECKING:
     from specivo.models.user import User
 
-#: Revision actions whose rows hold transcript text.
-TEXT_ACTIONS: tuple[str, ...] = ("edit_text", "split", "merge", "delete")
+#: Revision actions whose rows hold transcript text (an ``unredact`` row only when its words could not be placed).
+TEXT_ACTIONS: tuple[str, ...] = ("edit_text", "split", "merge", "delete", "unredact")
 #: Keys of a hidden row's ``details`` that are offsets into the hidden text (they would give its length away).
 OFFSET_DETAIL_KEYS: tuple[str, ...] = ("at", "requested_at")
 #: Revision actions that join passage numbers into one lineage.
@@ -239,14 +246,23 @@ def _history(conversation: Conversation) -> tuple[Any, Any]:
     return PassageRevision.kind == conversation.kind, PassageRevision.conversation_id == conversation.id
 
 
-async def _lineage(session: AsyncSession, conversation: Conversation, number: int) -> set[int]:
-    """*number* and every passage number a split or a merge joined to it, transitively."""
+async def lineage_groups(session: AsyncSession, conversation: Conversation) -> list[set[int]]:
+    """The passage numbers each split and merge of the conversation joined."""
     rows = await session.scalars(
         select(PassageRevision.details["numbers"]).where(
             *_history(conversation), PassageRevision.action.in_(LINEAGE_ACTIONS)
         )
     )
-    groups = [set(numbers or []) for numbers in rows]
+    return [set(numbers or []) for numbers in rows]
+
+
+async def _lineage(session: AsyncSession, conversation: Conversation, number: int) -> set[int]:
+    """*number* and every passage number a split or a merge joined to it, transitively."""
+    return grow_lineage(await lineage_groups(session, conversation), number)
+
+
+def grow_lineage(groups: list[set[int]], number: int) -> set[int]:
+    """*number* and every number *groups* join to it, transitively."""
     lineage = {number}
     grown = True
     while grown:
@@ -258,7 +274,7 @@ async def _lineage(session: AsyncSession, conversation: Conversation, number: in
     return lineage
 
 
-def _involves(row: PassageRevision, lineage: set[int]) -> bool:
+def involves(row: PassageRevision, lineage: set[int]) -> bool:
     numbers = set((row.details or {}).get("numbers") or [])
     return row.passage_number in lineage or bool(numbers & lineage)
 
@@ -290,11 +306,12 @@ async def _to_hide(session: AsyncSession, conversation: Conversation, number: in
         .where(
             *_history(conversation),
             PassageRevision.action.in_(TEXT_ACTIONS),
+            (PassageRevision.action != "unredact") | PassageRevision.new_text.is_not(None),
             PassageRevisionOriginal.revision_id.is_(None),
         )
         .order_by(PassageRevision.seq)
     )
-    return [row for row in rows if _involves(row, lineage)]
+    return [row for row in rows if involves(row, lineage)]
 
 
 def _history_time(passage: Passage | None, rows: list[PassageRevision], base: datetime) -> datetime:
@@ -538,7 +555,7 @@ async def _empty_originals(session: AsyncSession, conversation: Conversation, re
     )
     emptied = 0
     for original, row in found.all():
-        if original.redaction_id != redaction.id and not _involves(row, lineage):
+        if original.redaction_id != redaction.id and not involves(row, lineage):
             continue
         original.old_text, original.new_text = row.old_text, row.new_text
         original.details = dict(row.details) if row.details is not None else None

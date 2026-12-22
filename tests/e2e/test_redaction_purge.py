@@ -64,7 +64,7 @@ def test_an_administrator_purges_the_hidden_text_from_the_history(
     admin_page.goto(f"/projects/{project}/meetings/{number}/?tab=history")
     button = admin_page.get_by_test_id("history-purge")
     expect(button).to_have_count(1)
-    expect(button).to_have_attribute("data-sp-purge", redaction_id)
+    expect(button).to_have_attribute("data-sp-redaction", redaction_id)
 
     dialog = admin_page.get_by_role("alertdialog", name="Purge the hidden text permanently?")
     button.click()

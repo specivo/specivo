@@ -103,8 +103,7 @@ To follow one passage, type its number in **Passage number** and select **Show i
 
 ## Redacted text
 
-Sometimes a secret is said out loud. **Redacting** hides part of a passage, or a whole passage, for
-good:
+Sometimes a secret is said out loud. **Redacting** hides part of a passage, or a whole passage:
 
 - The redacted words show as `[redacted]` in the transcript, in quotes, in search, in the history of
   that passage (old versions included) and for AI agents.
@@ -115,11 +114,42 @@ good:
 - The transcript keeps its verified mark. The history marks the change as **Text hidden**, and the
   security audit log records who redacted which passage, never the text.
 
-A redaction cannot be undone. It is made through the REST API from a signed-in session
+Only an instance administrator can undo a redaction (see
+[Undoing a redaction](#undoing-a-redaction)). A redaction is made through the REST API from a signed-in session
 (`POST /api/v1/projects/ACME/meetings/12/passages/34/redact/`), by someone who may review the
 transcript; API keys cannot redact. Importing the transcript again into a meeting with redactions
 brings the file's text back, so the import dialog asks first (see
 [A meeting that already has a transcript](meetings.md#a-meeting-that-already-has-a-transcript)).
+
+### Undoing a redaction
+
+A redaction made by mistake, or one that hid more than it should, can be undone by a global (instance)
+administrator. Project administrators, API keys and AI agents cannot undo.
+
+1. Open the meeting's **History** tab, signed in as a global administrator.
+2. On the redaction's row (**Hid part of a passage**), select **Undo redaction**.
+3. Read what will happen and select **Undo redaction** again. **Cancel** or <kbd>Esc</kbd> closes the
+   dialog without changing anything.
+
+What an undo does:
+
+- The hidden words go back into the passage, in place of its `[redacted]`, and every reader of the
+  meeting sees them again.
+- The earlier versions in the history show their text again. A version that another redaction of the
+  same passage (or of a passage it was split from or merged with) also hides stays **Text hidden**.
+- If the passage changed since the redaction (it was edited around the `[redacted]`, split, merged or
+  deleted), the words cannot be put back. Specivo leaves the passage as it is, says so in a message,
+  and shows the words on the new **Undid a redaction** row of the history, so you can edit the passage
+  and add them yourself.
+- The redaction's row stays in the history, marked **Undone**, followed by an **Undid a redaction** row.
+  The security audit log records who undid which redaction (`meeting_transcript_redaction_undone`),
+  never the text.
+- Once the meeting has no redaction left, its recording plays for every reader again.
+
+A purged redaction cannot be undone: its words are gone. Through the REST API, from a signed-in session:
+`POST /api/v1/projects/ACME/meetings/12/redactions/<redaction id>/undo/` with the body
+`{"confirm": true}`. The answer's `span_placed` is `false` when the words could not be put back into the
+passage.
 
 ### Purging redacted text permanently
 

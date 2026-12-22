@@ -38,7 +38,7 @@ import { initTranscriptImport } from './modules/transcript-import';
 import { initTranscriptReview } from './modules/transcript-review';
 import { initTranscriptSelect } from './modules/transcript-select';
 import { initMeetingQuotes } from './modules/meeting-quotes';
-import { initRedactionPurge } from './modules/redaction-purge';
+import { initRedactionActions } from './modules/redaction-actions';
 
 document.addEventListener('DOMContentLoaded', function () {
     initCsrf();
@@ -72,5 +72,5 @@ document.addEventListener('DOMContentLoaded', function () {
     initTranscriptReview();
     initTranscriptSelect();
     initMeetingQuotes();
-    initRedactionPurge();
+    initRedactionActions();
 });

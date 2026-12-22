@@ -1,18 +1,22 @@
-/* Meeting page, History tab: "Purge text permanently" on a redaction's row (signed-in administrators only).
+/* Meeting page, History tab: "Undo redaction" and "Purge text permanently" on a redaction's row.
 
-   The row's button ([data-sp-purge="<redaction id>"]) opens the confirm dialog ([data-sp-purge-dialog],
-   pages/meetings/_history.html) through modal.js, which keeps the focus in it, closes it on Escape and
-   gives the focus back to the button. The dialog names the redaction it will purge (the button's
-   data-sp-purge-target). Confirming sends POST {api}redactions/{id}/purge/ with {"confirm": true}.
-   While it runs the dialog cannot be closed, the buttons are aria-disabled (they keep the focus) and
-   a status line says so. On success the page opens the History tab again with the "Hidden text
-   purged." notice and the focus on the purged row (#history-redaction-<id>); a refusal stays in the
-   dialog, in its alert line, and the focus goes back to the confirm button. The REST route checks
-   who may purge itself; texts are set with textContent. */
+   Undo is offered to signed-in instance administrators, purge to signed-in global and project
+   administrators. The row's buttons ([data-sp-redaction="<redaction id>"]) open their confirm dialog
+   ([data-sp-redaction-dialog="undo" | "purge"], pages/meetings/_history.html) through modal.js, which
+   keeps the focus in it, closes it on Escape and gives the focus back to the button. The dialog names
+   the redaction it acts on (the button's data-sp-redaction-target). Confirming sends
+   POST {api}redactions/{id}/{undo|purge}/ with {"confirm": true}. While it runs the dialog cannot be
+   closed, the buttons are aria-disabled (they keep the focus) and a status line says so. On success
+   the page opens the History tab again with the dialog's notice (data-notice; "undone_unplaced" when
+   an undo could not put the words back into the passage) and the focus on the redaction's row
+   (#history-redaction-<id>); a refusal stays in the dialog, in its alert line, and the focus goes
+   back to the confirm button. The REST routes check who may act themselves; texts are set with
+   textContent. */
 
 import { apiErrorMessage } from '../lib/api-error';
 
 const ROW_PREFIX = 'history-redaction-';
+const ACTIONS = new Set(['undo', 'purge']);
 
 function messages(dialog) {
     try {
@@ -33,10 +37,10 @@ function show(box, message) {
     });
 }
 
-async function purge(api, id) {
+async function send(api, action, id) {
     let response;
     try {
-        response = await window.spFetch(api + 'redactions/' + encodeURIComponent(id) + '/purge/', {
+        response = await window.spFetch(api + 'redactions/' + encodeURIComponent(id) + '/' + action + '/', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -52,35 +56,39 @@ async function purge(api, id) {
     return { ok: response.ok, status: response.status, data };
 }
 
-/** The History tab again, with the purge notice and the purged row as the fragment. */
-function afterPurge(id) {
+/** The notice to show after *action* succeeded with *data*. */
+function noticeFor(dialog, action, data) {
+    if (action === 'undo' && data && data.span_placed === false) return 'undone_unplaced';
+    return dialog.getAttribute('data-notice') || '';
+}
+
+/** The History tab again, with *notice* and the redaction's row as the fragment. */
+function reopenHistory(id, notice) {
     const url = new URL(window.location.href);
     url.searchParams.set('tab', 'history');
-    url.searchParams.set('notice', 'purged');
+    if (notice) url.searchParams.set('notice', notice);
     url.hash = ROW_PREFIX + id;
     const sameDocument = url.pathname === window.location.pathname && url.search === window.location.search;
     window.location.assign(url.toString());
-    // Only the fragment changed (a second purge): that does not load the page again by itself.
+    // Only the fragment changed (a second action with the same notice): that does not load the page again by itself.
     if (sameDocument) window.location.reload();
 }
 
-/** After a purge, put the focus on the purged row named by the fragment. */
-function focusPurgedRow() {
+/** After an action, put the focus on the redaction's row named by the fragment. */
+function focusRedactionRow() {
     const hash = window.location.hash.slice(1);
     if (!hash.startsWith(ROW_PREFIX)) return;
     const row = document.getElementById(hash);
     if (row) row.focus();
 }
 
-export function initRedactionPurge() {
-    focusPurgedRow();
-    const dialog = document.querySelector('[data-sp-purge-dialog]');
-    if (!dialog) return;
-    const form = dialog.querySelector('[data-sp-purge-form]');
-    if (!form) return;
-    const error = dialog.querySelector('[data-sp-purge-error]');
-    const status = dialog.querySelector('[data-sp-purge-busy]');
-    const target = dialog.querySelector('[data-sp-purge-target-text]');
+function initDialog(dialog) {
+    const action = dialog.getAttribute('data-sp-redaction-dialog') || '';
+    const form = dialog.querySelector('[data-sp-redaction-form]');
+    if (!ACTIONS.has(action) || !form) return;
+    const error = dialog.querySelector('[data-sp-redaction-error]');
+    const status = dialog.querySelector('[data-sp-redaction-busy]');
+    const target = dialog.querySelector('[data-sp-redaction-target-text]');
     const submit = form.querySelector('[type="submit"]');
     const buttons = Array.from(dialog.querySelectorAll('button'));
     const i18n = messages(dialog);
@@ -99,11 +107,11 @@ export function initRedactionPurge() {
 
     dialog.addEventListener('sp:modal-open', function (e) {
         const opener = e.detail && e.detail.opener;
-        redaction = opener ? opener.getAttribute('data-sp-purge') || '' : '';
-        if (target) target.textContent = opener ? opener.getAttribute('data-sp-purge-target') || '' : '';
+        redaction = opener ? opener.getAttribute('data-sp-redaction') || '' : '';
+        if (target) target.textContent = opener ? opener.getAttribute('data-sp-redaction-target') || '' : '';
         show(error, '');
     });
-    // While the purge runs, neither Escape nor Cancel nor the close button closes the dialog.
+    // While the request runs, neither Escape nor Cancel nor the close button closes the dialog.
     dialog.addEventListener('cancel', function (e) {
         if (busy) e.preventDefault();
     });
@@ -118,9 +126,9 @@ export function initRedactionPurge() {
         e.preventDefault();
         if (busy || !redaction) return;
         setBusy(true);
-        const result = await purge(api, redaction);
+        const result = await send(api, action, redaction);
         if (result.ok) {
-            afterPurge(redaction);
+            reopenHistory(redaction, noticeFor(dialog, action, result.data));
             return;
         }
         setBusy(false);
@@ -131,4 +139,9 @@ export function initRedactionPurge() {
         }
         if (submit) submit.focus();
     });
+}
+
+export function initRedactionActions() {
+    focusRedactionRow();
+    document.querySelectorAll('[data-sp-redaction-dialog]').forEach(initDialog);
 }

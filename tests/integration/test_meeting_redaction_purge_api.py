@@ -249,7 +249,7 @@ async def test_the_history_tab_offers_the_purge_to_administrators_only(
         assert 'data-testid="history-purge"' not in html and 'data-testid="purge-dialog"' not in html, who
     for who in ("manager", "admin"):
         html = (await client.get(url, params={"tab": "history"}, cookies=_cookies(world.user(who)))).text
-        assert f'data-sp-purge="{redaction_id}"' in html, who
+        assert f'data-sp-redaction="{redaction_id}"' in html, who
         assert 'role="alertdialog"' in html and "This cannot be undone." in html, who
     resp = await client.post(
         _purge_path(world, number, redaction_id), json={"confirm": True}, headers=await _session(client, world, "admin")

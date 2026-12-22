@@ -34,6 +34,11 @@ hidden only to a signed-in administrator (``specivo.conversations.services.trans
 hidden text for good: a signed-in global or project administrator only (403
 ``api_key_not_allowed`` for any API key, 403 ``permission_denied`` for
 anyone else, 422 ``confirmation_required`` without ``confirm``).
+``POST /{n}/redactions/{id}/undo/`` (body ``{"confirm": true}``) shows what a
+redaction hid to every reader again: a signed-in instance administrator only
+(403 ``api_key_not_allowed`` for any API key and a login token, 403
+``permission_denied`` for anyone else, project administrators included), 409
+``redaction_purged`` after a purge (``specivo.conversations.services.redaction_undo``).
 """
 
 from __future__ import annotations
@@ -59,6 +64,8 @@ from specivo.conversations.schemas.transcript_review import (
     PassageRedactIn,
     PassageRedactionOut,
     PassageRedactionPurgeIn,
+    PassageRedactionUndoIn,
+    PassageRedactionUndoOut,
     PassageRevisionOut,
     PassageSplitIn,
     TranscriptChangeOut,
@@ -610,4 +617,28 @@ async def purge_redaction(
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
     return await _review.purge_redaction(
         db, await _conversation(db, meeting), redaction_id, data or PassageRedactionPurgeIn(), current_user
+    )
+
+
+@router.post(f"{_BASE}/{{number}}/redactions/{{redaction_id}}/undo/", response_model=PassageRedactionUndoOut)
+async def undo_redaction(
+    project_key: str,
+    number: int,
+    redaction_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    data: PassageRedactionUndoIn | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> PassageRedactionUndoOut:
+    """Undo a redaction: every reader of the meeting sees what it hid again (``span_placed``: back in the passage).
+
+    A signed-in instance administrator's act: any API key or login token gets 403 ``api_key_not_allowed``.
+    Needs ``{"confirm": true}``; 409 ``redaction_purged`` once its text was purged.
+    """
+    # As for purge, the service refuses keys and non-administrators after this check, so a probe is audited.
+    response.headers["Cache-Control"] = _NO_STORE
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    return await _review.undo_redaction(
+        db, await _conversation(db, meeting), redaction_id, data or PassageRedactionUndoIn(), current_user
     )

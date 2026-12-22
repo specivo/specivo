@@ -336,6 +336,13 @@ async def _purge(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
     return await call(client, cw.world, who, "POST", f"{_base(cw)}/redactions/{redactions[0]['id']}/purge/")
 
 
+async def _undo(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
+    redactions = (await _json(client, cw, "author", f"{_base(cw)}/redactions/"))["items"]
+    return await call(
+        client, cw.world, who, "POST", f"{_base(cw)}/redactions/{redactions[0]['id']}/undo/", json={"confirm": True}
+    )
+
+
 async def _split(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
     return await call(client, cw.world, who, "POST", f"{_base(cw)}/passages/2/split/", json={"at": 5})
 
@@ -449,6 +456,15 @@ WRITES: tuple[WriteCase, ...] = (
         ok=(401, 403, 404),
         writes=False,
         note="administrators only",
+    ),
+    WriteCase(
+        "redaction.undo",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/redactions/{}/undo/",
+        _undo,
+        ok=(401, 403, 404),
+        writes=False,
+        note="instance administrators in a browser only: every key is refused",
     ),
     WriteCase(
         "verify.set",
@@ -619,7 +635,7 @@ _ORDER = (
     "decision.from_ref", "decision.update", "excerpt.create", "excerpt.update", "excerpt.delete", "excerpt.issue",
     "passage_link.create", "passage_link.confirm", "passage_link.reject", "passage_link.delete", "guest.update",
     "guest.delete", "series.occurrence", "meeting.create.outside", "meeting.create.inside", "passage.redact",
-    "redaction.purge", "passage.split", "passage.merge", "passage.delete", "meeting.delete",
+    "redaction.purge", "redaction.undo", "passage.split", "passage.merge", "passage.delete", "meeting.delete",
 )  # fmt: skip
 WRITES = tuple(sorted(WRITES, key=lambda case: _ORDER.index(case.id)))
 

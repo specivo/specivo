@@ -13,7 +13,7 @@ from specivo.conversations.schemas.transcript import PassageOut
 from specivo.core.constants import TRANSCRIPT_MAX_PASSAGE_CHARS, TRANSCRIPT_MAX_SPEAKER_CHARS, TRANSCRIPT_MAX_TIME_MS
 
 RevisionAction = Literal[
-    "edit_text", "change_speaker", "split", "merge", "delete", "import", "verify", "unverify", "redact"
+    "edit_text", "change_speaker", "split", "merge", "delete", "import", "verify", "unverify", "redact", "unredact"
 ]
 
 
@@ -111,6 +111,34 @@ class PassageRedactionPurgeIn(BaseModel):
     confirm: StrictBool = Field(
         default=False, description="Must be true: the hidden text is deleted for everyone and cannot be restored"
     )
+
+
+class PassageRedactionUndoIn(BaseModel):
+    """``POST /{n}/redactions/{id}/undo/``: show what a redaction hid to all readers again; ``confirm`` must be true."""
+
+    confirm: StrictBool = Field(
+        default=False, description="Must be true: every reader of the meeting sees the hidden text again"
+    )
+
+
+class PassageRedactionUndoOut(BaseModel):
+    """The result of undoing a redaction. Holds no transcript text: the restored text is read as usual.
+
+    ``span_placed`` says whether the hidden words went back into the passage:
+    true when they did, false when the passage no longer holds the
+    redaction's ``[redacted]`` mark where it was (it was edited, split,
+    merged or deleted since; the words then stay in the history, on the
+    ``unredact`` row), null for a redaction of a passage's history only.
+    """
+
+    redaction_id: uuid.UUID
+    passage_number: int
+    revision_id: uuid.UUID = Field(description="The ``unredact`` row of the history")
+    restored_revisions: int = Field(description="How many history rows show their text again")
+    kept_revisions: int = Field(description="How many history rows another redaction still hides")
+    span_placed: bool | None = Field(description="The hidden words went back into the passage; null: none to place")
+    transcript_status: TranscriptStatus
+    meeting_lock_version: int
 
 
 class PassageRedactionOut(BaseModel):
