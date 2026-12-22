@@ -5,7 +5,11 @@ with the file in ``file`` and answers the meeting (201). The file must be
 MP3, M4A/MP4, Ogg, WAV or WebM, told from its content (415
 ``media_type_not_allowed`` otherwise, whatever its name), and at most
 ``MEETING_MEDIA_MAX_SIZE_MB`` (413 ``media_too_large``). A second upload
-replaces the first.
+replaces the first. Beyond one file (``specivo.services.meeting_media_limits``):
+413 ``media_quota_exceeded`` past the project's recordings quota, 429
+``media_uploads_busy`` (with ``Retry-After``) past the caller's concurrent
+uploads, 507 ``insufficient_storage`` when the attachments volume would keep
+less than its free-space reserve.
 
 ``GET /projects/{key}/meetings/{n}/media/stream/`` (``media.url``) plays the
 recording inline, with HTTP range requests (206, 416); ``GET
@@ -46,7 +50,7 @@ from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.meeting import MeetingOut
-from specivo.services import meeting_media_files, transcript_access
+from specivo.services import meeting_media_files, meeting_media_limits, transcript_access
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import meeting_not_found
 from specivo.services.meeting_link_service import MeetingLinkService
@@ -91,7 +95,12 @@ async def _out(db: AsyncSession, project: Project, meeting: Meeting, user: User)
     response_model=MeetingOut,
     status_code=status.HTTP_201_CREATED,
     openapi_extra=_UPLOAD_BODY,
-    responses={413: {"description": "media_too_large"}, 415: {"description": "media_type_not_allowed"}},
+    responses={
+        413: {"description": "media_too_large, or media_quota_exceeded (the project's recordings quota)"},
+        415: {"description": "media_type_not_allowed"},
+        429: {"description": "media_uploads_busy: the caller runs as many media uploads as allowed"},
+        507: {"description": "insufficient_storage: the attachments volume is short of free space"},
+    },
 )
 async def upload_media(
     project_key: str,
@@ -102,16 +111,19 @@ async def upload_media(
 ) -> MeetingOut:
     """Upload the meeting's recording, replacing the one it has; see the module docstring."""
     project, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
-    await release_connection(db)  # no pooled connection is held while the body arrives
-    received = await receive(request, AttachmentService.upload_dir())
-    try:
-        meeting = await _media.store(db, meeting, current_user, received, request)
-        # Committed here, not after the response: until then the file is only ours to remove.
-        await db.commit()
-    except BaseException:
-        # Nothing was committed, so the file is nobody's, whether a row took it over or not.
-        received.discard()
-        raise
+    upload_dir = AttachmentService.upload_dir()
+    # Free space, the caller's upload slot (held until the commit) and the quota, before the body.
+    async with meeting_media_limits.admit(db, meeting, current_user, request, upload_dir) as admission:
+        await release_connection(db)  # no pooled connection is held while the body arrives
+        received = await receive(request, upload_dir, room=admission.room)
+        try:
+            meeting = await _media.store(db, meeting, current_user, received, request)
+            # Committed here, not after the response: until then the file is only ours to remove.
+            await db.commit()
+        except BaseException:
+            # Nothing was committed, so the file is nobody's, whether a row took it over or not.
+            received.discard()
+            raise
     return await _out(db, project, meeting, current_user)
 
 

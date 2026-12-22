@@ -9,8 +9,9 @@ person) may not open is 404, as everywhere in the module
 - **Upload** (:meth:`MeetingMediaService.store`): the route receives the body
   first, with no database connection held (``meeting_media_upload``); then
   the whole access check runs again under the meeting's row lock
-  (``transcript_access.recheck``), the file is renamed into place as the
-  meeting's attachment, and a previous file is deleted (after the commit).
+  (``transcript_access.recheck``), free space and the project's quota are
+  checked again with the file on disk (``meeting_media_limits.check_stored``),
+  the file is renamed into place as the meeting's attachment, and a previous file is deleted (after the commit).
   ``media_deleted_*`` are cleared. Then :func:`media_stored` runs: the
   file's technical metadata becomes ``pending`` and its probe is queued
   after the commit (``meeting_media_probe``).
@@ -45,7 +46,8 @@ from specivo.core.i18n import gettext as _
 from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services import domain_events, meeting_media_probe, transcript_access
+from specivo.services import domain_events, meeting_media_limits, meeting_media_probe, transcript_access
+from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import guard, lock_meeting, person_sees, recheck_under_lock
 from specivo.services.meeting_media_store import adopt_file, mark_deleted, remove_media_file, retention_days
 from specivo.services.meeting_media_upload import ReceivedMedia
@@ -88,6 +90,7 @@ class MeetingMediaService:
         """
         await lock_meeting(session, meeting)  # 404 when the meeting was deleted meanwhile
         meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor, request)
+        await meeting_media_limits.check_stored(session, meeting, received.filesize, AttachmentService.upload_dir())
         replaced = await remove_media_file(session, meeting, actor)
         attachment = await adopt_file(session, meeting, received, actor)
         meeting.media_attachment_id = attachment.id

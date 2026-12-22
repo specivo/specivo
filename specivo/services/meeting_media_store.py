@@ -199,12 +199,28 @@ def mark_deleted(meeting: Meeting, actor: User | None) -> None:
     meeting.media_deleted_by_id = actor.id if actor is not None else None
 
 
-async def project_media_bytes(session: AsyncSession, project_id: int, visible: ColumnElement[bool]) -> int:
-    """The total size of the media files of the project's meetings that *visible* (a meetings predicate) selects."""
-    total = await session.scalar(
+async def project_media_bytes(
+    session: AsyncSession,
+    project_id: int,
+    visible: ColumnElement[bool] | None = None,
+    *,
+    excluding_meeting_id: int | None = None,
+) -> int:
+    """The total size of the media files of the project's meetings, in one query.
+
+    Only the meetings *visible* (a meetings predicate) selects, when given:
+    the meeting list's total for a reader. Without it, every meeting: the
+    project quota (``meeting_media_limits``), which also leaves out the
+    meeting whose recording an upload replaces (*excluding_meeting_id*).
+    """
+    stmt = (
         select(func.coalesce(func.sum(Attachment.filesize), 0))
         .select_from(Meeting)
         .join(Attachment, Attachment.id == Meeting.media_attachment_id)
-        .where(Meeting.project_id == project_id, visible)
+        .where(Meeting.project_id == project_id)
     )
-    return int(total or 0)
+    if visible is not None:
+        stmt = stmt.where(visible)
+    if excluding_meeting_id is not None:
+        stmt = stmt.where(Meeting.id != excluding_meeting_id)
+    return int(await session.scalar(stmt) or 0)
