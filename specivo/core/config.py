@@ -414,9 +414,9 @@ class Settings(BaseSettings):
     # the recordings of all meetings of one project together (413 ``media_quota_exceeded``),
     # media uploads one user runs at the same time (429 ``media_uploads_busy``), media uploads
     # the whole instance runs at the same time (the same 429; the bundled nginx's cap of 200
-    # is a backstop above it), stream and
-    # download responses one user has open (429 ``media_streams_busy``), and the free
-    # space the attachments volume keeps after an upload (507 ``insufficient_storage``).
+    # is a backstop above it), stream and download responses one user has open (429
+    # ``media_streams_busy``), and the free space the attachments volume keeps after an
+    # upload (507 ``insufficient_storage``).
     meeting_media_project_quota_gb: int = Field(default=20, ge=0)
     meeting_media_max_concurrent_uploads: int = Field(default=2, ge=0)
     meeting_media_max_concurrent_uploads_total: int = Field(default=20, ge=0)

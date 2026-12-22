@@ -9,7 +9,9 @@ Five instance settings, each ``0`` to turn it off:
   freed.
 - ``MEETING_MEDIA_MAX_CONCURRENT_UPLOADS`` (default 2): media uploads one
   user runs at the same time. One more is 429 ``media_uploads_busy`` with
-  ``Retry-After``.
+  ``Retry-After``. An agent acting for a person counts against that person
+  (:func:`lease_subject`), so a person's keys and agents cannot each take two
+  and together fill the instance's slots.
 - ``MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL`` (default 20): media uploads
   the whole instance runs at the same time, taken after the user's own slot,
   so only an authenticated caller allowed to upload can hold one. One more is
@@ -23,7 +25,7 @@ Five instance settings, each ``0`` to turn it off:
   takes none). One more is
   429 ``media_streams_busy`` with ``Retry-After: 5``, never audited (a
   client that retries would fill the log). An agent acting for a person counts against that person
-  (:func:`stream_subject`), so one person's browser and agents share the
+  (:func:`lease_subject`), so one person's browser and agents share the
   allowance and cannot fill the bundled nginx's instance-wide cap alone.
 - ``MEETING_MEDIA_MIN_FREE_GB`` (default 2): the free space the attachments
   volume keeps after an upload. 507 ``insufficient_storage`` when the upload
@@ -54,9 +56,11 @@ Every refusal leaves nothing on disk: before the body nothing was written,
 and after it the receiver or the caller discards the file.
 
 Upload and stream leases (:class:`LeasePool`, one sorted set per pool and
-user; the instance's uploads are one sorted set) are scored by when they expire (Valkey's own clock). A lease lasts
-:data:`LEASE_SECONDS` and is renewed while the upload or the response runs,
-so a crashed process holds its slot for that long at most. If Valkey cannot
+user; the instance's uploads are one sorted set) are scored by when they
+expire (Valkey's own clock). A lease lasts :data:`LEASE_SECONDS` and is
+renewed while the upload or the response runs, so a crashed process holds
+its slot for that long at most. A request cancelled while its lease is being
+taken gives it back as soon as Valkey has answered (:func:`take`). If Valkey cannot
 be reached the upload or the stream is allowed (logged as a warning): for
 uploads the free-space check still protects the disk, for streams the nginx
 caps still hold. A full connection pool is load, not an outage: 503, as for
@@ -109,7 +113,7 @@ BUSY_RETRY_AFTER_SECONDS = 30
 #: What a 429 ``media_streams_busy`` asks the client to wait, in seconds.
 STREAMS_BUSY_RETRY_AFTER_SECONDS = 5
 
-# Drop expired leases, then take one unless the user holds ARGV[1] (the cap) already: 1 taken, 0 refused.
+# Drop expired leases, then take one unless the set holds ARGV[1] (the cap) already: 1 taken, 0 refused.
 # The lease lasts ARGV[3] seconds; the set itself ARGV[4] (never shorter than any lease in it).
 _ACQUIRE_SCRIPT = """
 local now = tonumber(redis.call('TIME')[1])
@@ -388,14 +392,41 @@ class Lease:
                 await self.release()
 
 
+#: Give-backs of leases whose taker was cancelled, kept referenced until they finish.
+_give_backs: set[asyncio.Task[None]] = set()
+
+
+async def _give_back_once_taken(acquiring: asyncio.Future[bool | None], pool: LeasePool, key: str, lease: str) -> None:
+    """Release *lease* if the acquire its cancelled taker left running takes it."""
+    try:
+        taken = await acquiring
+    except Exception:  # noqa: BLE001 - nothing was taken (pool exhausted): nothing to give back
+        return
+    if taken:
+        await _release(pool, key, lease)
+
+
 async def take(pool: LeasePool, user_id: int, *, ttl: int = LEASE_SECONDS) -> Lease:
-    """Take one of *user_id*'s leases of *pool* for *ttl* seconds; the pool's refusal when they hold its cap."""
+    """Take one of *user_id*'s leases of *pool* for *ttl* seconds; the pool's refusal when they hold its cap.
+
+    A caller cancelled while Valkey is asked does not leave the lease behind
+    for :data:`LEASE_SECONDS`: the ask runs on and a lease it takes is
+    released at once (for the instance-wide pool one leaked lease would hold
+    a slot of everyone's).
+    """
     cap = pool.cap()
     if cap == 0:
         return Lease(pool)
     key = pool.key.format(user_id=user_id)
     lease = uuid.uuid4().hex
-    taken = await _acquire(pool, key, lease, cap, ttl)
+    acquiring = asyncio.ensure_future(_acquire(pool, key, lease, cap, ttl))
+    try:
+        taken = await asyncio.shield(acquiring)
+    except asyncio.CancelledError:
+        give_back = asyncio.create_task(_give_back_once_taken(acquiring, pool, key, lease))
+        _give_backs.add(give_back)
+        give_back.add_done_callback(_give_backs.discard)
+        raise
     if taken is False:
         raise pool.busy()
     if taken is None:
@@ -432,8 +463,8 @@ def stream_slot(user_id: int) -> AbstractAsyncContextManager[None]:
     return lease_slot(STREAMS, user_id)
 
 
-def stream_subject(user: User) -> int:
-    """Whose stream allowance a request uses: the person an agent acts for, else the caller itself.
+def lease_subject(user: User) -> int:
+    """Whose upload and stream allowances a request uses: the person an agent acts for, else the caller itself.
 
     A person's own key or browser session is the person; a service account's
     key working for a person is that person; an autonomous service account is
@@ -444,12 +475,12 @@ def stream_subject(user: User) -> int:
 
 
 async def take_stream_slot(user: User) -> Lease:
-    """Take a stream slot of :func:`stream_subject` for a recording response; 429 ``media_streams_busy`` if full.
+    """Take a stream slot of :func:`lease_subject` for a recording response; 429 ``media_streams_busy`` if full.
 
     It lasts :data:`UNHELD_SECONDS` until the response holds it, so a request
     that fails before its response runs gives the slot back soon.
     """
-    return await take(STREAMS, stream_subject(user), ttl=UNHELD_SECONDS)
+    return await take(STREAMS, lease_subject(user), ttl=UNHELD_SECONDS)
 
 
 # ---------------------------------------------------------------------------
@@ -481,7 +512,9 @@ def declared_size(request: Request) -> int | None:
 async def admit(
     session: AsyncSession, meeting: Meeting, user: User, request: Request, directory: Path
 ) -> AsyncIterator[Admission]:
-    """Let an upload in before its body is read, holding the user's upload slot for the block.
+    """Let an upload in before its body is read, holding the caller's and the instance's upload slots for the block.
+
+    The caller's slot is :func:`lease_subject`'s: an agent uses its person's.
 
     Free space for the declared body (the largest allowed body when none is
     declared), then the concurrent caps (the user's, then the instance's),
@@ -496,7 +529,7 @@ async def admit(
         yield Admission(room=None)
         return
     await asyncio.to_thread(check_free_space, directory, body_bound() if declared is None else declared)
-    async with upload_slot(user.id):
+    async with upload_slot(lease_subject(user)):
         room = await quota_room(session, meeting)
         check_room(room, max((declared or 0) - MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES, 1))
         yield Admission(room=room)

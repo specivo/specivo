@@ -73,7 +73,7 @@ docker compose up -d
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
 | `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`, at most `2000`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
 | `MEETING_MEDIA_PROJECT_QUOTA_GB` | Total size of the recordings of all meetings of one project, in GB. Default `20`; `0` means no quota. An upload that would pass it is refused with `413` (`media_quota_exceeded`). See [Meeting recordings](#meeting-recordings). |
-| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` | Recording uploads one user may run at the same time. Default `2`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`). |
+| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` | Recording uploads one user may run at the same time. Default `2`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`). An agent acting for a person counts against that person. |
 | `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` | Recording uploads the whole instance may run at the same time, counted only once the uploader is signed in and allowed to upload. Default `20`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`) and `Retry-After: 30`. See [Meeting recordings](#meeting-recordings). |
 | `MEETING_MEDIA_MAX_STREAMS_PER_USER` | Recording playback and download responses one user may have open at the same time. Default `10`; `0` means no cap. One more is refused with `429` (`media_streams_busy`) and `Retry-After: 5`. An agent acting for a person counts against that person. See [Meeting recordings](#meeting-recordings). |
 | `MEETING_MEDIA_MIN_FREE_GB` | Free space, in GB, the attachments volume keeps after a recording upload. Default `2`; `0` turns the check off. An upload that would leave less is refused with `507` (`insufficient_storage`). |
@@ -1379,6 +1379,8 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
     the old file as freed. Lowering the quota deletes nothing; it only refuses new uploads.
   - `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` (default 2) bounds the recording uploads one user
     runs at the same time: one more gets `429` `media_uploads_busy` with a `Retry-After` header.
+    An agent acting for a person counts against that person, so a person's own keys, browser and
+    agents share the two uploads.
     The count lives in Valkey; if Valkey cannot be reached, uploads are allowed and a warning is
     logged.
   - `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` (default 20) bounds the recording uploads the

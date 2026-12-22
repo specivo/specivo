@@ -9,21 +9,27 @@ xdist worker has its own database, flushed after every test).
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import AsyncExitStack
 from pathlib import Path
 
 import pytest
 from httpx import AsyncClient, Response
 from redis.exceptions import ConnectionError as RedisConnectionError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError
 from specivo.core.redis import get_redis
-from specivo.services import attachment_service, meeting_media_limits
+from specivo.models.role import Role
+from specivo.services import attachment_service, meeting_media_limits, meeting_media_service
+from specivo.services.api_key_service import ApiKeyService
 from specivo.services.meeting_media_limits import INSTANCE_UPLOADS, LeasePool, upload_slot
+from specivo.services.permission_service import clear_role_cache
+from tests.factories.user import ServiceAccountFactory
 from tests.fixtures import meeting_media as samples
-from tests.integration.meeting_world import World, build_world, call, create_meeting
+from tests.integration.meeting_world import World, build_world, call, create_meeting, join
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -156,8 +162,6 @@ async def test_the_instance_slot_is_freed_after_success_refusal_and_error(
     assert (await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)).status_code == 415
     assert await _instance_leases() == 0
 
-    from specivo.services import meeting_media_service
-
     async def broken(*_args: object) -> None:
         raise RuntimeError("hook failed")
 
@@ -184,6 +188,102 @@ async def test_an_instance_refusal_in_the_service_gives_the_users_slot_back(
             raise ValueError("boom")
     assert await _instance_leases() == 0
     assert await _user_leases(7001) == 0
+
+
+async def test_a_cancelled_upload_gives_both_slots_back(caps: None) -> None:
+    started = asyncio.Event()
+
+    async def upload() -> None:
+        async with upload_slot(7101):
+            started.set()
+            await asyncio.sleep(60)
+
+    task = asyncio.create_task(upload())
+    await started.wait()
+    assert await _instance_leases() == 1
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await _instance_leases() == 0
+    assert await _user_leases(7101) == 0
+
+
+async def test_a_lease_taken_while_its_taker_is_cancelled_is_given_back(
+    caps: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelled while Valkey is asked: the ask runs on, and the lease it takes is released at once."""
+    asking = asyncio.Event()
+    answer = asyncio.Event()
+    acquire = meeting_media_limits._acquire
+
+    async def slow(*args: object) -> bool | None:
+        asking.set()
+        await answer.wait()
+        return await acquire(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(meeting_media_limits, "_acquire", slow)
+    task = asyncio.create_task(meeting_media_limits.take(INSTANCE_UPLOADS, meeting_media_limits.INSTANCE))
+    await asking.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    answer.set()
+    await asyncio.gather(*meeting_media_limits._give_backs)
+    assert await _instance_leases() == 0
+
+
+async def _second_agent_for_author(db: AsyncSession, world: World) -> str:
+    """Another service account working for ``author``, with Editor and a key; its name in ``world``."""
+    agent = ServiceAccountFactory.build(
+        login="miu_agent_author_two",
+        display_name="MIU second agent for author",
+        status="active",
+        works_for_id=world.user("author").id,
+    )
+    db.add(agent)
+    await db.flush()
+    editor = await db.scalar(select(Role).where(Role.name == "MIU Editor"))
+    assert editor is not None
+    await join(db, agent, world.project, editor)
+    _key, raw = await ApiKeyService().create_key(db, agent.id, "miu-agent-two", check_scope_access=False)
+    await db.commit()
+    clear_role_cache(db)
+    world.users["agent_two"] = agent
+    world.keys["agent_two"] = raw
+    return "agent_two"
+
+
+async def test_two_agents_of_one_person_share_that_persons_upload_slots(
+    client: AsyncClient,
+    world: World,
+    db_session: AsyncSession,
+    upload_dir: Path,
+    caps: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An agent's upload counts against its person, so a person's agents cannot each take two slots."""
+    second = await _second_agent_for_author(db_session, world)
+    number = await _meeting(client, world)
+    author = world.user("author").id
+    acquire = meeting_media_limits._acquire
+    keys: list[str] = []
+
+    async def spy(pool: LeasePool, key: str, *args: object) -> bool | None:
+        keys.append(key)
+        return await acquire(pool, key, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(meeting_media_limits, "_acquire", spy)
+    assert (await _upload(client, world, number, who="agent_for_author")).status_code == 201
+    assert keys == [f"meeting-media:uploads:{author}", INSTANCE_UPLOADS.key]
+    async with upload_slot(author), upload_slot(author):  # the person's two slots, held elsewhere
+        _busy(await _upload(client, world, number, who="agent_for_author"))
+        _busy(await _upload(client, world, number, who=second))
+        assert await _user_leases(world.user("agent_for_author").id) == 0
+        assert await _user_leases(world.users[second].id) == 0
+        assert await _instance_leases() == 2
+        # Another person is unaffected.
+        assert (await _upload(client, world, number, who="manager")).status_code == 201
+    assert await _user_leases(author) == 0
 
 
 async def test_valkey_down_allows_the_upload(
