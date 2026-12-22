@@ -16,6 +16,7 @@ or disconnects (``http.disconnect``).
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,12 @@ from specivo.core.config import get_settings
 from specivo.core.redis import get_redis
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import attachment_service, meeting_media_limits, meeting_media_probe
-from specivo.services.meeting_media_limits import STREAMS_BUSY_RETRY_AFTER_SECONDS, stream_slot
+from specivo.services.meeting_media_limits import (
+    STREAMS_BUSY_RETRY_AFTER_SECONDS,
+    UNHELD_SECONDS,
+    stream_slot,
+    take_stream_slot,
+)
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.fixtures import meeting_media as samples
 from tests.integration.meeting_world import World, build_world, call, create_meeting, forget_audit_throttle
@@ -87,6 +93,12 @@ async def _get(client: AsyncClient, world: World, who: str, path: str, *, rng: s
     return await client.get(path, headers=headers)
 
 
+def _remove_files(root: Path) -> None:
+    for stored in root.rglob("*"):
+        if stored.is_file():
+            stored.unlink()
+
+
 async def _leases(user_id: int) -> int:
     return int(await (await get_redis()).zcard(f"meeting-media:streams:{user_id}"))
 
@@ -121,7 +133,8 @@ class OpenResponse:
         self._app = transport.app
         self._scope: dict[str, Any] = {
             "type": "http",
-            "asgi": {"version": "3.0"},
+            # As uvicorn reports it: Starlette then watches ``receive`` for ``http.disconnect`` while it sends.
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
             "http_version": "1.1",
             "method": method,
             "scheme": "http",
@@ -215,7 +228,7 @@ async def test_the_eleventh_open_stream_is_429_unaudited_and_another_user_is_una
         assert await _media_rows(db_session) == rows
         assert await _leases(author) == cap
 
-        # A HEAD sends no body and takes no slot.
+        # A HEAD sends no body and takes no slot: it passes although the author is at the cap.
         head = await call(client, world, "author", "HEAD", _stream(world, number))
         assert head.status_code == 200
 
@@ -282,6 +295,46 @@ async def test_the_slot_is_freed_when_the_audit_write_fails(
     with pytest.raises(RuntimeError, match="audit failed"):
         await call(client, world, "author", "GET", _stream(world, number))
     assert await _leases(world.user("author").id) == 0
+
+
+async def test_answers_without_a_body_give_the_slot_back(
+    client: AsyncClient, world: World, upload_dir: Path, cap: int
+) -> None:
+    number = await _meeting(client, world)
+    author = world.user("author").id
+    outside = await _get(client, world, "author", _stream(world, number), rng=f"bytes={len(CONTENT) + 10}-")
+    assert outside.status_code == 416
+    assert await _leases(author) == 0
+    _remove_files(upload_dir)
+    # A file gone from disk is the same 404 as no recording, and holds no slot.
+    assert (await _get(client, world, "author", _download(world, number))).status_code == 404
+    assert await _leases(author) == 0
+
+
+async def test_a_slot_taken_but_never_held_lapses_soon(world: World, cap: int) -> None:
+    author = world.user("author")
+    redis = await get_redis()
+    key = f"meeting-media:streams:{author.id}"
+    lease = await take_stream_slot(author)
+    now = int((await redis.time())[0])
+    expires = float(await redis.zscore(key, lease.lease) or 0)
+    assert now < expires <= now + UNHELD_SECONDS
+    async with lease.held():
+        # Held: renewed to the full lease at once.
+        assert float(await redis.zscore(key, lease.lease) or 0) > now + UNHELD_SECONDS
+    assert await _leases(author.id) == 0
+
+
+async def test_a_lost_lease_is_reported_once(
+    cap: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(meeting_media_limits, "RENEW_SECONDS", 0.05)
+    redis = await get_redis()
+    with caplog.at_level(logging.WARNING, logger=meeting_media_limits.__name__):
+        async with stream_slot(22):
+            await redis.delete("meeting-media:streams:22")  # as after a Valkey restart
+            await asyncio.sleep(0.4)
+    assert len([r for r in caplog.records if "lost its lease" in r.getMessage()]) == 1
 
 
 async def test_a_running_response_renews_its_slot(

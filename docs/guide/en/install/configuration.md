@@ -1318,15 +1318,19 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   connection cap in nginx; the per-user upload cap below applies.
 - **Playback and download per user:** `MEETING_MEDIA_MAX_STREAMS_PER_USER` (default 10, `0` turns
   it off) bounds the playback and download responses one user has open at the same time, whatever
-  their addresses, so one account cannot take the instance's 200 connections alone. A response
-  counts from its first byte until its last, or until it fails or the client goes away; each
-  range request of a player counts only while it is being sent, and a `HEAD` request does not
-  count. One more gets `429` with the code `media_streams_busy` and a `Retry-After: 5` header;
-  players retry on their own, and these refusals are not written to the audit log. Requests
+  their addresses, so one account cannot take the instance's 200 connections alone. A request
+  counts from when it is accepted until its last byte is sent, it fails, or the client goes away;
+  each range request of a player counts only while it is open, and a `HEAD` request does not
+  count. One more gets `429` with the code `media_streams_busy` and a `Retry-After: 5` header,
+  and is not written to the audit log. API clients should wait that long and retry; a browser
+  player shows an error, and plays again once the page is reloaded after another recording has
+  finished. Requests
   through an API key count against the person the key acts for: a person's own key, or an
   agent working for that person, shares the person's allowance; an agent that works for nobody
   has its own. The count lives in Valkey; if Valkey cannot be reached, playback is allowed and a
-  warning is logged.
+  warning is logged. The bundled nginx closes a connection whose reader has paused for 60
+  seconds, which frees its place; behind a proxy of your own, set a send (write) timeout on
+  these routes too, or a paused player keeps its place while its connection stays open.
 - **Limits beyond one file**, each turned off with `0`, and each refused before the recording
   is stored, leaving nothing on disk:
   - `MEETING_MEDIA_PROJECT_QUOTA_GB` (default 20) bounds the recordings of all meetings of a

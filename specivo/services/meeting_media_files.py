@@ -66,8 +66,8 @@ Every ``GET`` the reader may have also takes one of their stream slots
 (``meeting_media_limits.take_stream_slot``, ``MEETING_MEDIA_MAX_STREAMS_PER_USER``;
 an agent counts for its person) after the meeting and the file are found and
 before its audit row is written: one past the cap is 429
-``media_streams_busy`` and writes no row (a player retries every few
-seconds). The response holds the slot (:attr:`ServedFile.hold`) until its
+``media_streams_busy`` and writes no row (a client that retries would fill
+the log). The response holds the slot (:attr:`ServedFile.hold`) until its
 body ends, fails or the client goes away; a failed audit write gives it back
 at once. A ``HEAD`` takes none.
 
@@ -220,8 +220,9 @@ async def _with_slot(served: ServedFile, user: User, audit: Callable[[], Awaitab
     """Take the caller's stream slot (429 when full, nothing audited), then write the audit row; the slot to hold.
 
     If the row cannot be written the slot is given back at once. Once
-    returned, the response holds it; should the response never run, the
-    slot lapses on its own (``meeting_media_limits.LEASE_SECONDS``).
+    returned, the response holds it; should the response never run (the
+    request's commit fails), the slot lapses on its own
+    (``meeting_media_limits.UNHELD_SECONDS``).
     """
     lease = await meeting_media_limits.take_stream_slot(user)
     try:

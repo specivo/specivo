@@ -15,8 +15,8 @@ Four instance settings, each ``0`` to turn it off:
   (:func:`take_stream_slot`: taken once the reader may have the file, before
   its audit row, and held by the response until its body ends; a ``HEAD``
   takes none). One more is
-  429 ``media_streams_busy`` with ``Retry-After: 5``, never audited (players
-  retry). An agent acting for a person counts against that person
+  429 ``media_streams_busy`` with ``Retry-After: 5``, never audited (a
+  client that retries would fill the log). An agent acting for a person counts against that person
   (:func:`stream_subject`), so one person's browser and agents share the
   allowance and cannot fill the bundled nginx's instance-wide cap alone.
 - ``MEETING_MEDIA_MIN_FREE_GB`` (default 2): the free space the attachments
@@ -94,12 +94,16 @@ GB = 1024**3
 #: How long an upload lease lasts without being renewed, and how often a running upload renews it.
 LEASE_SECONDS = 120
 RENEW_SECONDS = 30
+#: How long a stream lease lasts between being taken and the response holding it (which renews it at once):
+#: a response that never runs (its request failed after the slot was taken) gives its slot back this soon.
+UNHELD_SECONDS = 30
 #: What a 429 ``media_uploads_busy`` asks the client to wait, in seconds.
 BUSY_RETRY_AFTER_SECONDS = 30
-#: What a 429 ``media_streams_busy`` asks the client to wait, in seconds: a player retries soon.
+#: What a 429 ``media_streams_busy`` asks the client to wait, in seconds.
 STREAMS_BUSY_RETRY_AFTER_SECONDS = 5
 
 # Drop expired leases, then take one unless the user holds ARGV[1] (the cap) already: 1 taken, 0 refused.
+# The lease lasts ARGV[3] seconds; the set itself ARGV[4] (never shorter than any lease in it).
 _ACQUIRE_SCRIPT = """
 local now = tonumber(redis.call('TIME')[1])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
@@ -107,7 +111,7 @@ if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then
     return 0
 end
 redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[2])
-redis.call('EXPIRE', KEYS[1], ARGV[3])
+redis.call('EXPIRE', KEYS[1], ARGV[4])
 return 1
 """
 # Push a lease's expiry out while it is still held: 1 renewed, 0 gone (expired and dropped meanwhile).
@@ -267,11 +271,11 @@ STREAMS = LeasePool(
 )
 
 
-async def _acquire(pool: LeasePool, key: str, lease: str, cap: int) -> bool | None:
-    """Take a lease: True taken, False the user is at the cap, None Valkey unreachable (fail open)."""
+async def _acquire(pool: LeasePool, key: str, lease: str, cap: int, ttl: int) -> bool | None:
+    """Take a lease for *ttl* seconds: True taken, False the user is at the cap, None Valkey unreachable (fail open)."""
     try:
         redis = await get_redis()
-        taken = await redis.eval(_ACQUIRE_SCRIPT, 1, key, cap, lease, LEASE_SECONDS)
+        taken = await redis.eval(_ACQUIRE_SCRIPT, 1, key, cap, lease, ttl, LEASE_SECONDS)
     except MaxConnectionsError:
         raise pool_exhausted() from None
     except REDIS_ERRORS as exc:
@@ -282,19 +286,28 @@ async def _acquire(pool: LeasePool, key: str, lease: str, cap: int) -> bool | No
     return bool(taken)
 
 
+async def _renew(pool: LeasePool, key: str, lease: str) -> bool:
+    """Push the lease out to :data:`LEASE_SECONDS`; False once it is gone for good (stop renewing it)."""
+    try:
+        redis = await get_redis()
+        renewed = await redis.eval(_RENEW_SCRIPT, 1, key, lease, LEASE_SECONDS)
+    except REDIS_ERRORS as exc:
+        logger.warning("Meeting media %s cap: could not renew a lease (%s)", pool.name, describe_error(exc))
+        return True
+    if not renewed:
+        # Expired or dropped (Valkey restarted): the work goes on, uncounted; the other bounds still hold.
+        # Said once: renewing would only find it gone again.
+        logger.warning("Meeting media %s cap: a %s lost its lease and is no longer counted", pool.name, pool.name)
+        return False
+    return True
+
+
 async def _renew_until_cancelled(pool: LeasePool, key: str, lease: str) -> None:
-    """Renew the lease every :data:`RENEW_SECONDS` while it is held; errors are logged, never raised."""
+    """Renew the lease every :data:`RENEW_SECONDS` while it is held; never raises."""
     while True:
         await asyncio.sleep(RENEW_SECONDS)
-        try:
-            redis = await get_redis()
-            renewed = await redis.eval(_RENEW_SCRIPT, 1, key, lease, LEASE_SECONDS)
-        except REDIS_ERRORS as exc:
-            logger.warning("Meeting media %s cap: could not renew a lease (%s)", pool.name, describe_error(exc))
-            continue
-        if not renewed:
-            # Expired or dropped (Valkey restarted): the work goes on, uncounted; the other bounds still hold.
-            logger.warning("Meeting media %s cap: a %s lost its lease and is no longer counted", pool.name, pool.name)
+        if not await _renew(pool, key, lease):
+            return
 
 
 async def _release(pool: LeasePool, key: str, lease: str) -> None:
@@ -313,12 +326,14 @@ class Lease:
     Taking and holding are apart so a lease can be taken before work that may
     still fail (and must then :meth:`release` it) and held by what runs later
     (a response, while it sends its body). One taken and never held nor
-    released lapses after :data:`LEASE_SECONDS`: nothing renews it.
+    released lapses after its *ttl*: nothing renews it. Holding renews it to
+    :data:`LEASE_SECONDS` at once when its *ttl* is shorter.
     """
 
     pool: LeasePool
     key: str | None = None
     lease: str = ""
+    ttl: int = LEASE_SECONDS
 
     async def release(self) -> None:
         """Give the lease back now, even if the caller is being cancelled."""
@@ -331,29 +346,36 @@ class Lease:
         if self.key is None:
             yield
             return
+        if self.ttl < LEASE_SECONDS and not await _renew(self.pool, self.key, self.lease):
+            # Lapsed before it was held: the block runs uncounted, as when Valkey is unreachable.
+            yield
+            return
         renewer = asyncio.create_task(_renew_until_cancelled(self.pool, self.key, self.lease))
         try:
             yield
         finally:
             renewer.cancel()
-            # Wait for the renewer without swallowing a cancellation of this task, and release even if it is cancelled.
-            await asyncio.wait([renewer])
-            await self.release()
+            try:
+                # Wait for the renewer without swallowing a cancellation of this task...
+                await asyncio.wait([renewer])
+            finally:
+                # ...and release even if this task is cancelled meanwhile (a released lease is never renewed back).
+                await self.release()
 
 
-async def take(pool: LeasePool, user_id: int) -> Lease:
-    """Take one of *user_id*'s leases of *pool*; the pool's refusal when they hold its cap already."""
+async def take(pool: LeasePool, user_id: int, *, ttl: int = LEASE_SECONDS) -> Lease:
+    """Take one of *user_id*'s leases of *pool* for *ttl* seconds; the pool's refusal when they hold its cap."""
     cap = pool.cap()
     if cap == 0:
         return Lease(pool)
     key = pool.key.format(user_id=user_id)
     lease = uuid.uuid4().hex
-    taken = await _acquire(pool, key, lease, cap)
+    taken = await _acquire(pool, key, lease, cap, ttl)
     if taken is False:
         raise pool.busy()
     if taken is None:
         return Lease(pool)
-    return Lease(pool, key, lease)
+    return Lease(pool, key, lease, ttl)
 
 
 @asynccontextmanager
@@ -370,7 +392,10 @@ def upload_slot(user_id: int) -> AbstractAsyncContextManager[None]:
 
 
 def stream_slot(user_id: int) -> AbstractAsyncContextManager[None]:
-    """Hold one of the user's stream slots (``MEETING_MEDIA_MAX_STREAMS_PER_USER``) for the block; else 429."""
+    """Hold one of the user's stream slots (``MEETING_MEDIA_MAX_STREAMS_PER_USER``) for the block; else 429.
+
+    For a holder that is one block; a recording response takes its slot with :func:`take_stream_slot`.
+    """
     return lease_slot(STREAMS, user_id)
 
 
@@ -386,8 +411,12 @@ def stream_subject(user: User) -> int:
 
 
 async def take_stream_slot(user: User) -> Lease:
-    """Take a stream slot of :func:`stream_subject` for a recording response; 429 ``media_streams_busy`` if full."""
-    return await take(STREAMS, stream_subject(user))
+    """Take a stream slot of :func:`stream_subject` for a recording response; 429 ``media_streams_busy`` if full.
+
+    It lasts :data:`UNHELD_SECONDS` until the response holds it, so a request
+    that fails before its response runs gives the slot back soon.
+    """
+    return await take(STREAMS, stream_subject(user), ttl=UNHELD_SECONDS)
 
 
 # ---------------------------------------------------------------------------
