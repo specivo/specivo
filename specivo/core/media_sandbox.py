@@ -32,8 +32,13 @@ What the sandbox allows (Linux only):
   (``memfd_create``, keyrings, ``bpf``, ``userfaultfd``, ``perf_event_open``,
   namespaces, mounts, ``personality``, file handles, ``inotify``/``fanotify``);
   signals only to the tool itself (Landlock scopes them only from its ABI 6),
-  and no namespace through ``clone`` (``clone3`` gets ``ENOSYS``, so libc
-  falls back to ``clone``);
+  including through ``fcntl(F_SETOWN/F_SETSIG/F_SETOWN_EX)``; limits,
+  scheduling and memory policy only of the tool itself (``prlimit64``,
+  ``sched_set*``, ``setpriority``, ``ioprio_set``, ``*_pages``), no ``kcmp``
+  and no ``pidfd_*``; no namespace through ``clone`` (``clone3`` gets
+  ``ENOSYS``, so libc falls back to ``clone``). Calls added since Linux 5.1
+  are refused by their fixed number (so an older libseccomp cannot leave one
+  open), and every call newer than the ones reviewed gets ``ENOSYS``;
   ``ENOSYS`` for ``openat2`` (its flags are out of the filter's reach; libc
   falls back to ``openat``). Every other call is allowed. Calls of another
   architecture (the x32 ABI on x86_64) are killed.
@@ -124,9 +129,6 @@ DENIED_CALLS: tuple[str, ...] = (
     "ptrace",
     "process_vm_readv",
     "process_vm_writev",
-    "io_uring_setup",
-    "io_uring_enter",
-    "io_uring_register",
     "unlinkat",
     "renameat2",
     "mkdirat",
@@ -163,13 +165,14 @@ DENIED_CALLS: tuple[str, ...] = (
     "personality",
     "name_to_handle_at",
     "open_by_handle_at",
+    "kcmp",
     # Watching directories would show the names of new recordings (Landlock does not cover it).
     "inotify_init1",
     "inotify_add_watch",
     "fanotify_init",
     "fanotify_mark",
 )
-#: Calls only some architectures (or newer kernels and libseccomp versions) have.
+#: Calls only some architectures have (the old forms of the ``*at`` calls, 32-bit variants).
 DENIED_CALLS_IF_PRESENT: tuple[str, ...] = (
     "creat",
     "unlink",
@@ -183,24 +186,12 @@ DENIED_CALLS_IF_PRESENT: tuple[str, ...] = (
     "truncate64",
     "ftruncate64",
     "chmod",
-    "fchmodat2",
     "chown",
     "lchown",
     "utime",
     "utimes",
     "futimesat",
-    "setxattrat",
-    "removexattrat",
-    "open_tree",
-    "move_mount",
-    "fsopen",
-    "fsconfig",
-    "fsmount",
-    "fspick",
-    "mount_setattr",
     "inotify_init",
-    "pidfd_send_signal",
-    "pidfd_getfd",
 )
 #: Signal calls and the argument holding the target process: allowed only for the tool itself.
 #: Landlock scopes signals only from its ABI 6 (Linux 6.12); this covers older kernels too, so
@@ -217,6 +208,64 @@ CLONE_NAMESPACE_FLAGS: tuple[int, ...] = (
     0x20000000,  # CLONE_NEWPID
     0x40000000,  # CLONE_NEWNET
 )
+#: Calls that act on another process when the argument at that index names one (0 is the caller).
+#: Allowed only for the tool itself: it may not change the worker's limits, scheduling or memory.
+PROCESS_CALLS: tuple[tuple[str, int], ...] = (
+    ("prlimit64", 0),
+    ("sched_setaffinity", 0),
+    ("sched_setscheduler", 0),
+    ("sched_setparam", 0),
+    ("sched_setattr", 0),
+    ("setpriority", 1),
+    ("ioprio_set", 1),
+    ("migrate_pages", 0),
+    ("move_pages", 0),
+)
+#: ``fcntl`` commands that would have the kernel signal another process (``F_SETOWN``,
+#: ``F_SETSIG``, ``F_SETOWN_EX``); the kernel reads the command as 32 bits.
+FCNTL_SIGNAL_COMMANDS: tuple[int, ...] = (8, 10, 15)
+
+#: Calls added since Linux 5.1, when every architecture took the same numbers: refused by number,
+#: so a libseccomp too old to know a name cannot leave it open. ``clone3`` and ``openat2`` get
+#: ENOSYS, so libc falls back to ``clone`` and ``openat``, which the filter can read.
+GENERIC_DENIED: dict[int, tuple[str, int]] = {
+    424: ("pidfd_send_signal", errno.EPERM),
+    425: ("io_uring_setup", errno.EPERM),
+    426: ("io_uring_enter", errno.EPERM),
+    427: ("io_uring_register", errno.EPERM),
+    428: ("open_tree", errno.EPERM),
+    429: ("move_mount", errno.EPERM),
+    430: ("fsopen", errno.EPERM),
+    431: ("fsconfig", errno.EPERM),
+    432: ("fsmount", errno.EPERM),
+    433: ("fspick", errno.EPERM),
+    434: ("pidfd_open", errno.EPERM),
+    435: ("clone3", errno.ENOSYS),
+    437: ("openat2", errno.ENOSYS),
+    438: ("pidfd_getfd", errno.EPERM),
+    440: ("process_madvise", errno.EPERM),
+    442: ("mount_setattr", errno.EPERM),
+    443: ("quotactl_fd", errno.EPERM),
+    447: ("memfd_secret", errno.EPERM),
+    448: ("process_mrelease", errno.EPERM),
+    452: ("fchmodat2", errno.EPERM),
+    457: ("statmount", errno.EPERM),
+    458: ("listmount", errno.EPERM),
+    460: ("lsm_set_self_attr", errno.EPERM),
+    463: ("setxattrat", errno.EPERM),
+    466: ("removexattrat", errno.EPERM),
+}
+#: Reviewed and allowed among those numbers: close_range (436), faccessat2 (439), epoll_pwait2 (441),
+#: the Landlock calls (444-446, which only restrict further), futex_waitv (449),
+#: set_mempolicy_home_node (450), cachestat (451), map_shadow_stack (453), the futex2 calls
+#: (454-456), lsm_get_self_attr (459), lsm_list_modules (461), mseal (462), getxattrat (464) and
+#: listxattrat (465).
+HIGHEST_REVIEWED_CALL = 466
+#: Every number after the highest reviewed one, up to this, gets ENOSYS: calls added to later
+#: kernels are refused until reviewed. libseccomp has no range rule, so each number gets its own
+#: rule (cheap: the filter is a search tree). Native calls only: x32 numbers carry bit 30 and are
+#: killed as another architecture.
+FUTURE_CALLS_UNTIL = 600
 #: ``SCMP_CMP_NE``.
 _SCMP_CMP_NE = 1
 #: ``open``-like calls and the index of their flags argument.
@@ -413,6 +462,10 @@ def _add_rules(lib: ctypes.CDLL, ctx: int) -> None:
         number = _resolve(lib, name, required=False)
         if number is not None:
             _deny(lib, ctx, number, errno.EPERM)
+    for number, (_name, code) in GENERIC_DENIED.items():
+        _deny(lib, ctx, number, code)
+    for number in range(HIGHEST_REVIEWED_CALL + 1, FUTURE_CALLS_UNTIL):
+        _deny(lib, ctx, number, errno.ENOSYS)
     _add_open_rules(lib, ctx)
     _add_process_rules(lib, ctx)
 
@@ -424,21 +477,22 @@ def _add_open_rules(lib: ctypes.CDLL, ctx: int) -> None:
             continue
         for flag in WRITE_OPEN_FLAGS:
             _deny(lib, ctx, number, errno.EPERM, _ArgCmp(flags_arg, _SCMP_CMP_MASKED_EQ, flag, flag))
-    _deny(lib, ctx, _resolve(lib, "openat2", required=True), errno.ENOSYS)  # type: ignore[arg-type]
 
 
 def _add_process_rules(lib: ctypes.CDLL, ctx: int) -> None:
-    """Signals only to the tool itself; no new namespaces through ``clone``; ``clone3`` falls back to ``clone``."""
+    """Signals and process calls only for the tool itself; no new namespaces through ``clone``."""
     own = os.getpid()  # the tool's pid too: ``exec`` keeps it
     for name in SIGNAL_CALLS:
         _deny(lib, ctx, _resolve(lib, name, required=True), errno.EPERM, _ArgCmp(0, _SCMP_CMP_NE, own, 0))  # type: ignore[arg-type]
+    for name, index in PROCESS_CALLS:
+        _deny(lib, ctx, _resolve(lib, name, required=True), errno.EPERM, _ArgCmp(index, _SCMP_CMP_NE, 0, 0))  # type: ignore[arg-type]
+    for name, required in (("fcntl", True), ("fcntl64", False)):
+        number = _resolve(lib, name, required)
+        for command in FCNTL_SIGNAL_COMMANDS if number is not None else ():
+            _deny(lib, ctx, number, errno.EPERM, _ArgCmp(1, _SCMP_CMP_MASKED_EQ, 0xFFFFFFFF, command))  # type: ignore[arg-type]
     clone = _resolve(lib, "clone", required=True)
     for flag in CLONE_NAMESPACE_FLAGS:
         _deny(lib, ctx, clone, errno.EPERM, _ArgCmp(0, _SCMP_CMP_MASKED_EQ, flag, flag))  # type: ignore[arg-type]
-    # clone3 takes its flags in a struct the filter cannot read: glibc falls back to clone on ENOSYS.
-    clone3 = _resolve(lib, "clone3", required=False)
-    if clone3 is not None:
-        _deny(lib, ctx, clone3, errno.ENOSYS)
 
 
 def apply_seccomp() -> None:

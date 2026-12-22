@@ -301,6 +301,56 @@ def test_signals_reach_only_the_tool_itself(tmp_path: Path) -> None:
 
 
 @needs_sandbox
+def test_no_signal_owner_and_no_change_to_another_process(tmp_path: Path) -> None:
+    """fcntl's signal owner, limits, scheduling and priority: only of the tool itself."""
+    code = "import fcntl, os, resource\n" + "".join(
+        (
+            attempt("setown", "fcntl.fcntl(1, fcntl.F_SETOWN, os.getppid())"),
+            attempt("setsig", "fcntl.fcntl(1, 10, 9)"),  # F_SETSIG
+            attempt("prlimit_parent", "resource.prlimit(os.getppid(), resource.RLIMIT_NOFILE)"),
+            attempt("prlimit_self", "resource.prlimit(0, resource.RLIMIT_NOFILE)"),
+            attempt("affinity", "os.sched_setaffinity(os.getppid(), {0})"),
+            attempt("priority", "os.setpriority(os.PRIO_PROCESS, os.getppid(), 19)"),
+            attempt("pidfd", "os.pidfd_open(os.getppid())"),
+        )
+    )
+    assert run_python(code, tmp_path).splitlines() == [
+        "setown errno 1",
+        "setsig errno 1",
+        "prlimit_parent errno 1",
+        "prlimit_self ok",
+        "affinity errno 1",
+        "priority errno 1",
+        "pidfd errno 1",
+    ]
+
+
+@needs_sandbox
+def test_newer_calls_are_refused_by_number_and_unreviewed_ones_do_not_exist(tmp_path: Path) -> None:
+    """Raw numbers, as a libseccomp that does not know the names would leave them."""
+    code = (
+        "import ctypes\n"
+        "libc = ctypes.CDLL(None, use_errno=True)\n"
+        "for number in (434, 435, 437, 440, 452, 463, 466, 467, 500, 599):\n"
+        "    ctypes.set_errno(0)\n"
+        "    result = libc.syscall(number, -1, 0, 0, 0, 0)\n"
+        "    print(number, result, ctypes.get_errno())\n"
+    )
+    assert run_python(code, tmp_path).splitlines() == [
+        "434 -1 1",  # pidfd_open
+        "435 -1 38",  # clone3: ENOSYS, libc falls back to clone
+        "437 -1 38",  # openat2: ENOSYS, libc falls back to openat
+        "440 -1 1",  # process_madvise
+        "452 -1 1",  # fchmodat2
+        "463 -1 1",  # setxattrat
+        "466 -1 1",  # removexattrat
+        "467 -1 38",  # newer than the reviewed calls
+        "500 -1 38",
+        "599 -1 38",
+    ]
+
+
+@needs_sandbox
 def test_only_system_files_can_be_read_by_path(tmp_path: Path) -> None:
     other = tmp_path / "other-meeting.mp3"
     other.write_bytes(b"secret recording")
