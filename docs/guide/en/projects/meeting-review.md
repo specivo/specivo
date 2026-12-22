@@ -141,6 +141,9 @@ What an undo does:
   deleted), the words cannot be put back. Specivo leaves the passage as it is, says so in a message,
   and shows the words on the new **Undid a redaction** row of the history, so you can edit the passage
   and add them yourself.
+- If another redaction of the same passage (or of one it was split from or merged with) still covers
+  the words, they stay hidden with it: the **Undid a redaction** row reads `[redacted]` until that
+  redaction is undone too. If that redaction was purged, the words are gone.
 - The redaction's row stays in the history, marked **Undone**, followed by an **Undid a redaction** row.
   The security audit log records who undid which redaction (`meeting_transcript_redaction_undone`),
   never the text.

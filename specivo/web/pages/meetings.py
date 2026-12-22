@@ -93,7 +93,7 @@ TABS = ("transcript", "summary", "links", "history")
 _NOTICES = frozenset(
     {
         *("created", "saved", "linked", "unlinked", "imported", "reprobed", "reprobe_none"),
-        *("purged", "undone", "undone_unplaced"),
+        *("purged", "undone", "undone_unplaced", "undone_hidden", "undone_purged"),
     }
 )
 

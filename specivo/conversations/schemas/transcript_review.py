@@ -127,8 +127,12 @@ class PassageRedactionUndoOut(BaseModel):
     ``span_placed`` says whether the hidden words went back into the passage:
     true when they did, false when the passage no longer holds the
     redaction's ``[redacted]`` mark where it was (it was edited, split,
-    merged or deleted since; the words then stay in the history, on the
-    ``unredact`` row), null for a redaction of a passage's history only.
+    merged or deleted since, or a later redaction covers the mark), null for
+    a redaction of a passage's history only. ``unplaced`` then says where the
+    words went, on the ``unredact`` row of the history: ``shown`` to every
+    reader, ``hidden`` while another redaction of the passage still hides it
+    (administrators read them; undoing that redaction shows them), or
+    ``purged`` (that redaction was purged, so they are not kept).
     """
 
     redaction_id: uuid.UUID
@@ -137,6 +141,9 @@ class PassageRedactionUndoOut(BaseModel):
     restored_revisions: int = Field(description="How many history rows show their text again")
     kept_revisions: int = Field(description="How many history rows another redaction still hides")
     span_placed: bool | None = Field(description="The hidden words went back into the passage; null: none to place")
+    unplaced: Literal["shown", "hidden", "purged"] | None = Field(
+        default=None, description="Where words that were not placed went (on the unredact row of the history)"
+    )
     transcript_status: TranscriptStatus
     meeting_lock_version: int
 

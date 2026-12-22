@@ -7,8 +7,8 @@
    the redaction it acts on (the button's data-sp-redaction-target). Confirming sends
    POST {api}redactions/{id}/{undo|purge}/ with {"confirm": true}. While it runs the dialog cannot be
    closed, the buttons are aria-disabled (they keep the focus) and a status line says so. On success
-   the page opens the History tab again with the dialog's notice (data-notice; "undone_unplaced" when
-   an undo could not put the words back into the passage) and the focus on the redaction's row
+   the page opens the History tab again with the dialog's notice (data-notice; "undone_unplaced",
+   "undone_hidden" or "undone_purged" when an undo could not put the words back into the passage) and the focus on the redaction's row
    (#history-redaction-<id>); a refusal stays in the dialog, in its alert line, and the focus goes
    back to the confirm button. The REST routes check who may act themselves; texts are set with
    textContent. */
@@ -58,7 +58,11 @@ async function send(api, action, id) {
 
 /** The notice to show after *action* succeeded with *data*. */
 function noticeFor(dialog, action, data) {
-    if (action === 'undo' && data && data.span_placed === false) return 'undone_unplaced';
+    if (action === 'undo' && data && data.span_placed === false) {
+        if (data.unplaced === 'hidden') return 'undone_hidden';
+        if (data.unplaced === 'purged') return 'undone_purged';
+        return 'undone_unplaced';
+    }
     return dialog.getAttribute('data-notice') || '';
 }
 

@@ -21,18 +21,32 @@ What an undo does (:func:`undo`)
       or purging that one later still reaches it.
     - **The passage.** For a span redaction, the hidden words replace the
       placeholder where the redaction left it in ``passages.text``; when
-      they do not find it there and no other redaction of the passage left
-      a placeholder, they replace the only placeholder in the text (an edit
-      before the span moved it). Otherwise (the passage was edited, split,
-      merged or deleted since, or the words would make it longer than a
-      passage may be) the text stays as it is, and the words are kept
-      readable on the ``unredact`` row (``new_text``) instead, so nothing is
-      lost: ``span_placed`` is false then. A later redaction of the lineage
-      hides that row like any edit.
+      they do not find it there and no other redaction of the lineage
+      exists, they replace the only placeholder in the text (an edit before
+      the span moved it). A **later redaction of the lineage may cover the
+      placeholder** (its own hidden span holds a placeholder, or starts
+      where this one did; a purged span redaction, whose extent is gone,
+      counts too): the placeholder is then not taken for this redaction's.
+    - **Words with no place** (the passage was edited, split, merged or
+      deleted since, a later redaction covers the placeholder, or the words
+      would make the passage longer than it may be): the text stays as it
+      is, ``span_placed`` is false, and the words go on the ``unredact`` row
+      (``details.unplaced`` says how). ``shown``: no other redaction of the
+      lineage exists, they are its ``new_text`` for every reader (a later
+      redaction of the lineage hides that row like any edit). ``hidden``:
+      the row holds the placeholder and the words are its kept original,
+      owned by the covering redaction, else the oldest unpurged one of the
+      lineage, in that redaction's month; only a reader allowed to see
+      redacted text reads them, undoing that redaction shows them, purging
+      it deletes them. ``purged``: the covering redaction, or every other
+      one of the lineage, was purged; the words are not kept at all.
     - **The record.** The redaction row goes; the ``redact`` row stays, marked
       ``details.undone``, and one ``unredact`` row follows (``details``:
       ``redaction_id``, ``restored_revisions``, ``kept_revisions``,
-      ``span_placed``), in the ``redact`` row's month. One audit event
+      ``span_placed``, ``unplaced``), in the ``redact`` row's month (or the
+      month of the redaction that keeps its words). A history row kept
+      hidden for another redaction moves into that redaction's month, with
+      its original, so no row points across months. One audit event
       ``meeting_transcript_redaction_undone`` with ids, the counts and
       ``span_placed``; never text, an offset or a length.
     - A **purged** redaction cannot be undone: its words are gone (the
@@ -46,15 +60,15 @@ left, its recording is served to every reader again (``meeting_media_access``).
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
-from specivo.conversations.ids import timestamp_of
+from specivo.conversations.ids import month_of, timestamp_of, uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import (
     REDACTED_PLACEHOLDER,
@@ -78,47 +92,93 @@ def can_undo(actor: User) -> bool:
     return not actor.is_anonymous and access.in_browser(actor) and access.is_instance_admin(actor)
 
 
+#: Where the words of a span that found no place in the passage went (module docstring).
+Unplaced = Literal["shown", "hidden", "purged"]
+
+
 @dataclass(frozen=True, slots=True)
 class Undone:
     """What undoing a redaction changed (no text): its ``unredact`` row, the counts, and the passage it changed.
 
-    *placed* is None for a redaction without a span; *old_text* is the
-    passage's text before the words went back (None when they did not).
+    *placed* is None for a redaction without a span; *unplaced* says where
+    words that were not placed went; *old_text* is the passage's text before
+    the words went back (None when they did not).
     """
 
     revision: PassageRevision
     restored: int
     kept: int
     placed: bool | None
+    unplaced: Unplaced | None
     passage: Passage | None
     old_text: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class _Other:
+    """Another redaction of the conversation: its place in the history, its kind and its lineage as it is now."""
+
+    redaction: PassageRedaction
+    seq: int
+    history_only: bool
+    lineage: set[int]
+
+    @property
+    def at(self) -> datetime:
+        """The time of its ``redact`` row, so of its month."""
+        return timestamp_of(self.redaction.revision_id)
+
+
 async def _others(
     session: AsyncSession, conversation: Conversation, redaction: PassageRedaction
-) -> list[tuple[uuid.UUID, int]]:
-    """The conversation's other redactions, oldest first: their ids and passage numbers."""
-    rows = await session.execute(
-        select(PassageRedaction.id, PassageRedaction.passage_number)
-        .join(
-            PassageRevision,
-            (PassageRevision.kind == PassageRedaction.kind) & (PassageRevision.id == PassageRedaction.revision_id),
+) -> tuple[int, list[_Other]]:
+    """The seq of *redaction*'s ``redact`` row, and the conversation's other redactions, oldest first."""
+    rows = (
+        await session.execute(
+            select(PassageRedaction, PassageRevision.seq, PassageRevision.details)
+            .join(
+                PassageRevision,
+                (PassageRevision.kind == PassageRedaction.kind) & (PassageRevision.id == PassageRedaction.revision_id),
+            )
+            .where(PassageRedaction.kind == conversation.kind, PassageRedaction.conversation_id == conversation.id)
+            .order_by(PassageRevision.seq)
         )
-        .where(
-            PassageRedaction.kind == conversation.kind,
-            PassageRedaction.conversation_id == conversation.id,
-            PassageRedaction.id != redaction.id,
+    ).all()
+    groups = await lineage_groups(session, conversation)
+    own = next(int(seq) for red, seq, _details in rows if red.id == redaction.id)
+    others = [
+        _Other(red, int(seq), bool((details or {}).get("history_only")), grow_lineage(groups, red.passage_number))
+        for red, seq, details in rows
+        if red.id != redaction.id
+    ]
+    return own, others
+
+
+async def _hand_over(
+    session: AsyncSession, original: PassageRevisionOriginal, row: PassageRevision, keeper: _Other
+) -> None:
+    """Make *keeper* the owner of *row*'s kept original, moving both into its month when they are not there."""
+    if month_of(row.id) == month_of(keeper.redaction.revision_id):
+        original.redaction_id = keeper.redaction.id
+        return
+    values = {"old_text": original.old_text, "new_text": original.new_text, "details": original.details}
+    await session.delete(original)
+    await session.flush()
+    row.id = uuid7_at(keeper.at)
+    await session.flush()
+    session.add(
+        PassageRevisionOriginal(
+            kind=row.kind,
+            revision_id=row.id,
+            conversation_id=row.conversation_id,
+            redaction_id=keeper.redaction.id,
+            **values,
         )
-        .order_by(PassageRevision.seq)
     )
-    return [(rid, int(number)) for rid, number in rows.all()]
 
 
 async def _restore_history(
-    session: AsyncSession,
-    conversation: Conversation,
-    redaction: PassageRedaction,
-    others: list[tuple[uuid.UUID, int]],
+    session: AsyncSession, conversation: Conversation, redaction: PassageRedaction, others: list[_Other]
 ) -> tuple[int, int]:
     """Give the rows *redaction* hid their text back; how many were restored and how many stay hidden.
 
@@ -126,8 +186,6 @@ async def _restore_history(
     now) stays hidden: its kept original passes to that redaction, the
     oldest one, so undoing or purging that one later still reaches it.
     """
-    groups = await lineage_groups(session, conversation)
-    keepers = [(rid, grow_lineage(groups, number)) for rid, number in others]
     found = await session.execute(
         select(PassageRevisionOriginal, PassageRevision)
         .join(
@@ -143,9 +201,9 @@ async def _restore_history(
     )
     restored = kept = 0
     for original, row in found.all():
-        keeper = next((rid for rid, lineage in keepers if involves(row, lineage)), None)
+        keeper = next((other for other in others if involves(row, other.lineage)), None)
         if keeper is not None:
-            original.redaction_id = keeper
+            await _hand_over(session, original, row, keeper)
             kept += 1
             continue
         row.old_text, row.new_text = original.old_text, original.new_text
@@ -157,13 +215,26 @@ async def _restore_history(
     return restored, kept
 
 
+def _covering(redaction: PassageRedaction, seq: int, lineage: list[_Other]) -> _Other | None:
+    """A later redaction of the lineage that may hide *redaction*'s placeholder (module docstring), oldest first."""
+    for other in lineage:
+        red = other.redaction
+        if other.seq < seq or other.history_only:
+            continue
+        if red.purged_at is not None:  # its extent is gone: it may have covered the placeholder
+            return other
+        if red.text is not None and (REDACTED_PLACEHOLDER in red.text or red.start == redaction.start):
+            return other
+    return None
+
+
 def _put_back(text: str, redaction: PassageRedaction, *, alone: bool) -> str | None:
     """*text* with the redaction's words in place of its placeholder; None when that cannot be found.
 
     The placeholder is looked for where the redaction left it; else, when no
-    other redaction of the passage left one (*alone*), as the only one in the
+    other redaction of the lineage exists (*alone*), as the only one in the
     text (an edit before it moved it). The text may not grow past the passage
-    text limit.
+    text limit. The caller has made sure no later redaction covers it.
     """
     if redaction.text is None or redaction.start is None:
         return None
@@ -179,10 +250,8 @@ def _put_back(text: str, redaction: PassageRedaction, *, alone: bool) -> str | N
 
 async def _restore_span(
     session: AsyncSession, conversation: Conversation, redaction: PassageRedaction, *, alone: bool
-) -> tuple[bool | None, Passage | None, str | None]:
-    """Put the hidden words back into the passage: (placed, the passage, its text before); None: no span."""
-    if redaction.text is None:
-        return None, None, None
+) -> tuple[bool, Passage | None, str | None]:
+    """Put the hidden words back into the passage: (placed, the passage, its text before)."""
     passage = await session.scalar(
         select(Passage)
         .where(
@@ -201,6 +270,52 @@ async def _restore_span(
     return True, passage, old_text
 
 
+@dataclass(frozen=True, slots=True)
+class _Span:
+    """What became of the span: placed, and if not, where its words go and which redaction keeps them."""
+
+    placed: bool | None
+    unplaced: Unplaced | None = None
+    keeper: _Other | None = None
+    passage: Passage | None = None
+    old_text: str | None = None
+
+
+async def _settle_span(
+    session: AsyncSession, conversation: Conversation, redaction: PassageRedaction, seq: int, others: list[_Other]
+) -> _Span:
+    """Place the span's words, or decide where they go (module docstring)."""
+    if redaction.text is None:
+        return _Span(None)
+    lineage = [other for other in others if redaction.passage_number in other.lineage]
+    covering = _covering(redaction, seq, lineage)
+    if covering is None:
+        placed, passage, old_text = await _restore_span(session, conversation, redaction, alone=not lineage)
+        if placed:
+            return _Span(True, passage=passage, old_text=old_text)
+        if not lineage:
+            return _Span(False, "shown")
+    keeper = covering or next((other for other in lineage if other.redaction.purged_at is None), None)
+    if keeper is None or keeper.redaction.purged_at is not None:
+        return _Span(False, "purged")
+    return _Span(False, "hidden", keeper)
+
+
+def _keep_hidden(session: AsyncSession, row: PassageRevision, words: str, keeper: _Other) -> None:
+    """Keep *words* as the original of the ``unredact`` *row*, owned by *keeper*; the row holds the placeholder."""
+    session.add(
+        PassageRevisionOriginal(
+            kind=row.kind,
+            revision_id=row.id,
+            conversation_id=row.conversation_id,
+            redaction_id=keeper.redaction.id,
+            old_text=None,
+            new_text=words,
+            details=dict(row.details) if row.details is not None else None,
+        )
+    )
+
+
 async def undo(
     session: AsyncSession,
     conversation: Conversation,
@@ -208,33 +323,40 @@ async def undo(
     actor: User,
     redaction: PassageRedaction,
 ) -> Undone:
-    """Undo *redaction*: every reader sees what it hid again; see the module docstring.
+    """Undo *redaction*: every reader sees what it hid again, but what another redaction covers; module docstring.
 
     The caller holds the meeting's row lock, has checked :func:`can_undo` and
     that the redaction was not purged.
     """
     policy = policy_for(conversation.kind)
-    others = await _others(session, conversation, redaction)
+    seq, others = await _others(session, conversation, redaction)
     restored, kept = await _restore_history(session, conversation, redaction, others)
-    alone = all(number != redaction.passage_number for _rid, number in others)
-    placed, passage, old_text = await _restore_span(session, conversation, redaction, alone=alone)
+    span = await _settle_span(session, conversation, redaction, seq, others)
     marker = await session.get(PassageRevision, (redaction.kind, redaction.revision_id))
-    at = timestamp_of(marker.id) if marker is not None else policy.base_time(owner)
+    at = timestamp_of(redaction.revision_id)
     if marker is not None:
         marker.details = {**(marker.details or {}), "undone": True}
-    counts = {"restored_revisions": restored, "kept_revisions": kept, "span_placed": placed}
+    counts: dict[str, Any] = {
+        "restored_revisions": restored,
+        "kept_revisions": kept,
+        "span_placed": span.placed,
+        "unplaced": span.unplaced,
+    }
     row = passage_revisions.record(
         session,
         conversation,
         actor,
         "unredact",
-        at=at,
+        at=span.keeper.at if span.keeper is not None else at,
         passage_number=redaction.passage_number,
-        # Words that found no place in the passage stay readable here; a later redaction hides them again.
-        new_text=redaction.text if placed is False else None,
+        new_text={"shown": redaction.text, "hidden": REDACTED_PLACEHOLDER, "purged": REDACTED_PLACEHOLDER}.get(
+            span.unplaced or ""
+        ),
         details={"redaction_id": str(redaction.id), **counts},
     )
     await session.flush()
+    if span.keeper is not None and redaction.text is not None:
+        _keep_hidden(session, row, redaction.text, span.keeper)
     await policy.audit(
         session,
         owner,
@@ -248,6 +370,7 @@ async def undo(
             **counts,
         },
     )
+    await session.flush()
     await session.delete(redaction)
     await session.flush()
-    return Undone(row, restored, kept, placed, passage, old_text)
+    return Undone(row, restored, kept, span.placed, span.unplaced, span.passage, span.old_text)

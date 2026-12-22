@@ -676,6 +676,7 @@ class TranscriptReviewService:
             restored_revisions=undone.restored,
             kept_revisions=undone.kept,
             span_placed=undone.placed,
+            unplaced=undone.unplaced,
             transcript_status=cast("TranscriptStatus", write.owner.transcript_status),
             meeting_lock_version=write.owner.lock_version,
         )
