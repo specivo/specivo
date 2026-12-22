@@ -390,6 +390,35 @@ async def test_a_reader_that_stops_reading_is_cut_off_and_frees_its_slot(
     assert opened.messages[-1].get("more_body") is True  # cut, never completed
 
 
+async def test_a_paused_player_is_cut_off_only_after_its_send_waited_two_minutes(
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    cap: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stream counts only the time a send waits (``meeting_media_pace.StreamPace``), unlike the download."""
+    from specivo.api import file_responses
+    from specivo.services import meeting_media_files
+    from specivo.services.meeting_media_pace import StreamPace
+
+    now = [1000.0]
+    monkeypatch.setattr(meeting_media_files, "StreamPace", lambda: StreamPace(lambda: now[0]))
+    monkeypatch.setattr(file_responses, "BOUND_CHECK_SECONDS", 0.01)
+    number = await _meeting(client, world)
+    author = world.user("author").id
+    opened = await OpenResponse(client, _stream(world, number), world.keys["author"]).start()
+    assert opened.status == 200
+    now[0] += 119.0  # past the download's window, but one send has waited less than two minutes
+    await asyncio.sleep(0.1)
+    assert opened.task is not None and not opened.task.done()
+    assert await _leases(author) == 1
+    now[0] += 2.0
+    await opened.wait_ended()
+    assert await _leases(author) == 0
+    assert opened.messages[-1].get("more_body") is True  # cut, never completed
+
+
 # ---------------------------------------------------------------------------
 # Whose allowance
 # ---------------------------------------------------------------------------

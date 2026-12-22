@@ -17,13 +17,14 @@ thumbnail, a meeting's recording) answers with :class:`HardenedFileResponse`:
   response watches for ``http.disconnect`` while it sends and stops there,
   so a client that leaves mid-body ends the hold too;
 - the hold may yield a :class:`SendBound`: the pace the answer must keep
-  while it holds what it holds (a recording's ``SendPace``). It is asked
-  after every chunk and every :data:`BOUND_CHECK_SECONDS` while a send
+  while it holds what it holds (a recording's ``SendPace`` or
+  ``StreamPace``). It is told when each chunk's send starts and ends, and
+  asked after every chunk and every :data:`BOUND_CHECK_SECONDS` while a send
   waits (a reader that stops reading makes the send wait, not fail). Once
   it says the answer must end, the body is cut there: the server resets
   the connection, throwing away what it still had queued
-  (``core.http_protocol``; uvicorn logs that the answer was not completed),
-  the hold is let go, and one log line says why.
+  (``core.http_protocol``, which logs the reset at INFO), the hold is let
+  go, and one INFO line says why.
 """
 
 from __future__ import annotations
@@ -57,13 +58,16 @@ BOUND_CHECK_SECONDS = 2.0
 
 
 class SendBound(Protocol):
-    """The pace an answer must keep while it holds its hold (``meeting_media_pace.SendPace``)."""
+    """The pace an answer must keep while it holds its hold (``meeting_media_pace.SendPace``, ``StreamPace``)."""
 
     @property
     def sent_bytes(self) -> int: ...
 
+    def sending(self) -> None:
+        """A body chunk is being handed to the server from now (the send may wait for the reader)."""
+
     def sent(self, size: int) -> None:
-        """Count *size* body bytes handed to the server now."""
+        """Count *size* body bytes the server took now."""
 
     def ended(self) -> str | None:
         """Why the answer must end now, or None to go on."""
@@ -154,10 +158,14 @@ class HardenedFileResponse(FileResponse):
 
             async def counted(message: Message) -> None:
                 nonlocal complete
-                await send(message)
                 if message["type"] != "http.response.body":
+                    await send(message)
                     return
-                if not message.get("more_body", False):
+                more = message.get("more_body", False)
+                if more:
+                    bound.sending()
+                await send(message)
+                if not more:
                     complete = True
                     return
                 bound.sent(len(message.get("body", b"")))

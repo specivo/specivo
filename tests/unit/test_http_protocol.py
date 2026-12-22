@@ -10,6 +10,7 @@ with this one it is reset, and the queued bytes never arrive.
 from __future__ import annotations
 
 import asyncio
+import logging
 import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,6 +20,7 @@ import pytest
 import uvicorn
 import uvloop
 
+from specivo.core import http_protocol
 from specivo.core.http_protocol import HTTP_PROTOCOL, AbortingHttpToolsProtocol
 
 pytestmark = pytest.mark.unit
@@ -48,7 +50,8 @@ async def _serving(protocol: type | str) -> AsyncIterator[int]:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
     port = listener.getsockname()[1]
-    config = uvicorn.Config(_cut_short, http=protocol, lifespan="off", log_level="critical")
+    # No logging config of uvicorn's own: its records reach the root logger, where ``caplog`` sees them.
+    config = uvicorn.Config(_cut_short, http=protocol, lifespan="off", log_config=None)
     server = uvicorn.Server(config)
     task = asyncio.create_task(server.serve(sockets=[listener]))
     for _ in range(500):
@@ -113,6 +116,31 @@ def test_uvicorns_own_protocol_would_drain_it_all(loop: str) -> None:
     with asyncio.Runner(loop_factory=LOOPS[loop]) as runner:
         received = runner.run(_received("httptools"))
     assert received >= CHUNK
+
+
+UNFINISHED = "ASGI callable returned without completing response."
+
+
+def _uvicorn_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name.startswith("uvicorn") and r.levelno >= logging.ERROR]
+
+
+def test_a_reset_is_logged_at_info_and_uvicorn_logs_no_error(caplog: pytest.LogCaptureFixture) -> None:
+    """A cut answer is the app's decision: one INFO line of ours, no ERROR line of uvicorn's."""
+    with caplog.at_level(logging.INFO, logger=http_protocol.__name__), asyncio.Runner() as runner:
+        runner.run(_received(AbortingHttpToolsProtocol))
+    assert _uvicorn_errors(caplog) == []
+    ours = [r for r in caplog.records if r.name == http_protocol.__name__]
+    assert len(ours) == 1
+    assert ours[0].levelno == logging.INFO
+    assert "unfinished answer" in ours[0].getMessage()
+
+
+def test_uvicorns_own_protocol_logs_the_unfinished_answer_at_error(caplog: pytest.LogCaptureFixture) -> None:
+    """The control: without the override uvicorn logs it at ERROR, so the test above would see a regression."""
+    with asyncio.Runner() as runner:
+        runner.run(_received("httptools"))
+    assert UNFINISHED in _uvicorn_errors(caplog)
 
 
 def test_the_option_names_the_class() -> None:

@@ -12,13 +12,24 @@ average counted.
   :func:`deadline_seconds`, derived from the file limit (or a smaller
   declared ``Content-Length``). The idle timeout between two chunks stays in
   ``meeting_media_upload``.
-- **stream and download responses** (:class:`SendPace`): the window rule on
-  the bytes handed to the server (which stops taking them while the reader
-  does not read), and a **maximum lifetime** of
-  ``MEETING_MEDIA_SEND_MAX_SECONDS``. A response that breaks either is ended
-  by ``api.file_responses``: the connection is closed and the reader's stream
-  slot is given back. A small range request ends long before the first
-  window has passed, so it is never affected.
+- **download responses** (:class:`SendPace`): the window rule on the bytes
+  handed to the server (which stops taking them while the reader does not
+  read), and a **maximum lifetime** of ``MEETING_MEDIA_SEND_MAX_SECONDS``.
+  A download is read at network speed, so wall time is the right clock.
+- **stream responses** (:class:`StreamPace`): a player reads ahead, then
+  stops reading until it has played what it holds, and a paused player
+  reads nothing. So only the time a send spends **blocked** (the reader not
+  reading) counts: the response is ended when one send stays blocked longer
+  than ``MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS`` (the reader stopped; a
+  paused player asks again when it resumes), or when the bytes delivered
+  over ``MEETING_MEDIA_RATE_WINDOW_SECONDS`` of blocked time are below
+  ``MEETING_MEDIA_STREAM_MIN_BYTES_PER_SECOND``, and at the same maximum
+  lifetime.
+
+A response that breaks its pace is ended by ``api.file_responses``: the
+connection is reset and the reader's stream slot is given back. A small
+range request ends long before the first window has passed, so it is never
+affected.
 
 Times are seconds on a monotonic clock: passed in by the upload's caller,
 read from the pace's own *clock* for a response.
@@ -40,6 +51,9 @@ from specivo.core.constants import (
     MEETING_MEDIA_RATE_WINDOW_SECONDS,
     MEETING_MEDIA_SEND_MAX_SECONDS,
     MEETING_MEDIA_STALE_PART_MARGIN_SECONDS,
+    MEETING_MEDIA_STREAM_IDLE_SECONDS,
+    MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS,
+    MEETING_MEDIA_STREAM_MIN_BYTES_PER_SECOND,
     MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES,
 )
 from specivo.core.exceptions import AppError
@@ -149,16 +163,17 @@ class UploadPace:
             raise timed_out(_("The upload is too slow; try again on a faster connection."))
 
 
-#: Why a recording response was ended (:meth:`SendPace.ended`).
-SendEnd = Literal["too_slow", "too_long"]
+#: Why a recording response was ended (:meth:`SendPace.ended`, :meth:`StreamPace.ended`).
+SendEnd = Literal["too_slow", "too_long", "stalled"]
 
 
 class SendPace:
-    """One recording response's pace: the window rule on the bytes sent, and its maximum lifetime.
+    """A recording download's pace: the window rule on the bytes sent, and its maximum lifetime.
 
-    The response calls :meth:`sent` for every chunk it hands over and asks
-    :meth:`ended` then and every few seconds while a send waits (a reader
-    that stops reading makes the send wait, not fail).
+    The response calls :meth:`sending` before every chunk it hands over and
+    :meth:`sent` once the server took it, and asks :meth:`ended` then and
+    every few seconds while a send waits (a reader that stops reading makes
+    the send wait, not fail).
     """
 
     def __init__(
@@ -173,6 +188,9 @@ class SendPace:
     def sent_bytes(self) -> int:
         return self._window.moved
 
+    def sending(self) -> None:
+        """A chunk is being handed over (wall time counts here whatever the send does)."""
+
     def sent(self, size: int) -> None:
         """Count *size* bytes handed over now."""
         self._window.add(self._clock(), size)
@@ -183,5 +201,74 @@ class SendPace:
         if now - self.started >= self.max_seconds:
             return "too_long"
         if self._window.too_slow(now):
+            return "too_slow"
+        return None
+
+
+class StreamPace:
+    """A recording stream's pace, on the time its sends spend blocked (module docstring).
+
+    The window rule runs on a clock that moves only while a send waits for
+    the reader, and counts a send's time once it completes: time the app
+    spends between sends (reading the file, a busy loop) is the app being
+    fast, not the reader being slow.
+
+    A send still waiting is judged only by how long it has waited, so a
+    player that stops reading (paused, or its read-ahead full) is ended only
+    after ``max_blocked`` seconds of it. A send that waited ``idle`` seconds
+    or more and then completed was such a pause, not slow reading: it starts
+    the window afresh instead of counting in it, so a player that resumes
+    reading is not cut for the pause it just ended.
+    """
+
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        max_seconds: float = MEETING_MEDIA_SEND_MAX_SECONDS,
+        max_blocked: float = MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS,
+        idle: float = MEETING_MEDIA_STREAM_IDLE_SECONDS,
+        min_rate: float = MEETING_MEDIA_STREAM_MIN_BYTES_PER_SECOND,
+    ) -> None:
+        self._clock = clock
+        self.started = clock()
+        self.max_seconds = max_seconds
+        self.max_blocked = max_blocked
+        self.idle = idle
+        self.min_rate = min_rate
+        #: Seconds the completed sends spent waiting (pauses left out): the window rule's clock.
+        self.blocked = 0.0
+        self._sent_bytes = 0
+        self._sending_since: float | None = None
+        self._window = RateWindow(0.0, min_rate=min_rate)
+
+    @property
+    def sent_bytes(self) -> int:
+        return self._sent_bytes
+
+    def sending(self) -> None:
+        """A chunk is being handed over from now."""
+        self._sending_since = self._clock()
+
+    def sent(self, size: int) -> None:
+        """The chunk of *size* bytes was taken: its wait joins the blocked clock, or a pause restarts the window."""
+        now = self._clock()
+        self._sent_bytes += size
+        waited = 0.0 if self._sending_since is None else now - self._sending_since
+        self._sending_since = None
+        if waited >= self.idle:
+            self._window = RateWindow(self.blocked, min_rate=self.min_rate)
+        else:
+            self.blocked += waited
+        self._window.add(self.blocked, size)
+
+    def ended(self) -> SendEnd | None:
+        """Why the stream must end now: past its lifetime, one send waiting too long, or too slow; else None."""
+        now = self._clock()
+        if now - self.started >= self.max_seconds:
+            return "too_long"
+        if self._sending_since is not None and now - self._sending_since >= self.max_blocked:
+            return "stalled"
+        if self._window.too_slow(self.blocked):
             return "too_slow"
         return None

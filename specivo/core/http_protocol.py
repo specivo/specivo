@@ -15,12 +15,19 @@ answer started and not finished, with ``SO_LINGER`` zero so the kernel
 drops what it still had queued too. Such a connection cannot carry another
 request anyway. A proxy in front (the bundled nginx, which relays these
 answers unbuffered) still passes on what it had already received before it
-sees the reset, then closes the client's connection. uvicorn still logs its
-own line for the unfinished answer.
+sees the reset, then closes the client's connection.
 
-It overrides a private method of uvicorn (``_start_asgi_task``);
+The reset is logged here, at INFO, and the cycle is marked disconnected (as
+it is once the reset lands), so uvicorn does not add its ERROR line
+"ASGI callable returned without completing response": ending such an answer
+is a decision of the app (a player that stopped reading), not a failure.
+An app that raises is still logged by uvicorn at ERROR.
+
+It overrides a private method of uvicorn (``_start_asgi_task``) and sets an
+attribute of its private request cycle (``disconnected``); uvicorn is pinned
+below its next minor version in ``pyproject.toml``, and
 ``tests/unit/test_http_protocol.py`` runs a real server and fails if the
-override stops taking effect.
+override stops taking effect or uvicorn logs the ERROR again.
 
 Run uvicorn with ``--http specivo.core.http_protocol:AbortingHttpToolsProtocol``
 (the image, the dev stack and the E2E server do).
@@ -29,6 +36,7 @@ Run uvicorn with ``--http specivo.core.http_protocol:AbortingHttpToolsProtocol``
 from __future__ import annotations
 
 import contextlib
+import logging
 import socket
 import struct
 from typing import TYPE_CHECKING
@@ -38,6 +46,8 @@ from uvicorn.protocols.http.httptools_impl import HttpToolsProtocol
 if TYPE_CHECKING:
     from uvicorn._types import ASGI3Application, ASGIReceiveCallable, ASGISendCallable, Scope
     from uvicorn.protocols.http.httptools_impl import RequestResponseCycle
+
+logger = logging.getLogger(__name__)
 
 #: The value of uvicorn's ``--http`` option that selects this protocol.
 HTTP_PROTOCOL = "specivo.core.http_protocol:AbortingHttpToolsProtocol"
@@ -63,6 +73,9 @@ def abort_if_unfinished(cycle: RequestResponseCycle) -> None:
         with contextlib.suppress(OSError):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, _RESET_ON_CLOSE)
     cycle.transport.abort()
+    # The connection is gone now; uvicorn would otherwise log the unfinished answer at ERROR.
+    cycle.disconnected = True
+    logger.info("Reset the connection of an unfinished answer: %s", cycle.scope.get("path", ""))
 
 
 class AbortingHttpToolsProtocol(HttpToolsProtocol):
