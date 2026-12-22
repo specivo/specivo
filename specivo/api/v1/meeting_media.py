@@ -41,9 +41,16 @@ session revoked or an API key refused meanwhile gets the status and code
 the request start gives (401; 403 for a key's IP allowlist and the SSO key
 policy) (``specivo.services.request_credentials``). See
 ``specivo.services.meeting_media_service``.
+
+Every answer to an upload but a stored one (any status outside 2xx: refusals,
+and the redirect of the path without its slash) carries ``Connection:
+close``, so the server does not read the rest of a body it will not take
+(``specivo.core.close_on_refusal``, matched by :func:`upload_path`).
 """
 
 from __future__ import annotations
+
+import re
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import FileResponse
@@ -75,6 +82,18 @@ _media = MeetingMediaService()
 # ``:int``: only digits reach these routes, as the nginx locations for them match (a ``+1`` or ``1.0`` that
 # Pydantic would read as 1 is a 404 here, never served around those locations).
 _PATH = "/projects/{project_key}/meetings/{number:int}/media/"
+
+
+def upload_path(prefix: str) -> re.Pattern[str]:
+    """The upload route's paths under ``prefix`` (the base path and the API router's prefix).
+
+    The same shape as the route and as its nginx location: digits only for the number, and the
+    slash before the end optional (a request without it is redirected, not served). Match it
+    with ``fullmatch``.
+    """
+    return re.compile(re.escape(prefix) + r"/projects/[^/]+/meetings/[0-9]+/media/?")
+
+
 _UPLOAD_BODY = {
     "requestBody": {
         "required": True,

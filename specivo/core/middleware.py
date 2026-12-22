@@ -167,8 +167,15 @@ class CSRFMiddleware:
     under ``/api/v1/auth/``.
     """
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, header_only: re.Pattern[str] | None = None) -> None:
+        """*header_only*: paths whose requests must carry the token in the header; their body is never read.
+
+        For routes whose body is large and arrives at the client's pace (a meeting recording): a
+        cookie of any value would otherwise make this middleware read up to the form bound, with
+        no deadline, before anything checks the caller.
+        """
         self.app = app
+        self._header_only = header_only
         from specivo.core.config import get_settings
 
         settings = get_settings()
@@ -246,7 +253,7 @@ class CSRFMiddleware:
             cookie_token = self._get_cookie_token(req_headers)
             # Accept token from header (fetch/HTMX) or form body (HTML forms)
             header_token = req_headers.get(_CSRF_HEADER, b"").decode("latin-1")
-            if not header_token:
+            if not header_token and not (self._header_only and self._header_only.fullmatch(path)):
                 header_token, receive = await self._extract_form_token(receive, req_headers)
 
             if (
