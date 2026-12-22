@@ -269,3 +269,28 @@ async def test_a_session_cookie_without_the_csrf_header_is_refused_before_the_bo
     )
     _closes(resp, 403)
     assert sent == 0
+
+
+async def test_a_trailing_newline_in_the_path_is_400_before_csrf_reads_the_body(
+    client: AsyncClient, world: World
+) -> None:
+    """``.../media/%0A``: the router's ``$`` would accept it; it is refused before any matcher, body unread."""
+    number = await _meeting(client, world)
+    boundary = "sp-newline-boundary"
+    sent = 0
+
+    async def body() -> AsyncIterator[bytes]:
+        nonlocal sent
+        yield f'--{boundary}\r\nContent-Disposition: form-data; name="csrf_token"\r\n\r\nx\r\n'.encode()
+        for _ in range(50):
+            sent += 1
+            yield samples.mp3(64 * 1024)
+        yield f"\r\n--{boundary}--\r\n".encode()
+
+    resp = await client.post(
+        f"{world.base}{number}/media/%0A",
+        content=body(),
+        headers={"Cookie": "access_token=x; csrf_token=x", "Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    _closes(resp, 400, "invalid_path")
+    assert sent == 0

@@ -547,11 +547,20 @@ async def test_redirect_private_issue_looks_like_unknown_for_signed_in_user(
     assert hidden.text == unknown.text
 
 
+@pytest.mark.parametrize("path", ["/imported/rt/%00/", "/imported/%00/1/"])
+async def test_a_control_character_in_the_path_is_refused_before_the_route(
+    client: AsyncClient, world: World, path: str
+) -> None:
+    """Refused by the path guard (specivo.core.path_guard) for everyone, so it tells nothing about any issue."""
+    for cookies in (_as(world.reader), {}):
+        resp = await client.get(path, cookies=cookies)
+        assert resp.status_code == 400
+        assert resp.json()["errors"][0]["code"] == "invalid_path"
+
+
 @pytest.mark.parametrize(
     "path",
     [
-        "/imported/rt/%00/",
-        "/imported/%00/1/",
         f"/imported/rt/{'9' * 300}/",
         f"/imported/{'r' * 40}/1/",
     ],
@@ -575,7 +584,7 @@ async def test_redirect_anonymous_gets_same_refusal_for_private_and_unknown(clie
 
 
 async def test_redirect_anonymous_refuses_a_value_no_column_can_hold(client: AsyncClient, live: World) -> None:
-    resp = await client.get("/imported/rt/%00/")
+    resp = await client.get(f"/imported/rt/{'9' * 300}/")
     assert resp.status_code == 302
     assert resp.headers["location"].startswith("/login/")
 
