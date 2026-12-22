@@ -50,9 +50,12 @@ it or come back to it with the browser's Back button. The calendar works without
 ### Filters
 
 - **Show** picks the kinds of items: **Due dates**, **Start dates**, **Versions**, **Sprints**,
-  **Recurring tasks** and **Meetings**. Tick the ones you want and select **Apply**.
+  **Recurring tasks** and **Meetings**. Tick the ones you want and select **Apply**. With every kind
+  unticked the calendar shows nothing and asks you to tick at least one.
 - **Assignee** (project calendar only) narrows the issues and recurring tasks to one person. Start
   typing a name and pick it, or pick **Me**. Versions and sprints stay: they are the project's dates.
+  A deactivated person's address still works while they are the assignee of issues you can see in
+  the project; otherwise the calendar says it found no one by that name and shows everyone.
 
 **Clear filters** shows everything again. The filters are part of the address, like the period.
 
