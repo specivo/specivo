@@ -35,10 +35,9 @@ from specivo.services.calendar_access import (
     AssigneeFilter,
     assignee_filter,
     has_issue_module,
-    parse_scope,
-    resolve_scope,
+    project_scope,
 )
-from specivo.services.calendar_model import SCOPE_ME, CalendarResult, ResolvedScope
+from specivo.services.calendar_model import SCOPE_ME, CalendarResult, CalendarScope, ResolvedScope
 from specivo.services.calendar_service import CalendarService, default_kinds
 from specivo.services.week_start import first_weekday
 from specivo.web.calendar_grid import build_month, build_week, wanted_kinds, weekday_names
@@ -163,8 +162,10 @@ def _view_context(user: User, state: CalendarState, period: Period, result: Cale
 
 async def _resolved(db: AsyncSession, user: User, where: _Where) -> ResolvedScope:
     """The calendar's scope, if *user* may read it (``view_issues`` in a project); else the page's 404."""
+    if where.project is None:
+        return ResolvedScope(CalendarScope(SCOPE_ME), subject=user)
     try:
-        return await resolve_scope(db, user, parse_scope(where.scope))
+        return await project_scope(db, user, where.project)
     except NotFoundError:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND) from None
 
@@ -175,7 +176,7 @@ async def _read(
     """The items of *state*'s period; none at all when every kind was unticked."""
     window = period.window(user.timezone)
     if state.no_kinds:
-        return _service.nothing(user, scope, window)
+        return CalendarService.nothing(user, scope, window)
     return await _service.items(db, user, scope, window, _kinds(state), assignee=picked.person)
 
 

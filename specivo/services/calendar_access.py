@@ -97,11 +97,24 @@ async def _readable_project(session: AsyncSession, reader: User, key: str) -> Pr
         project = await ProjectService().get_readable_by_key(session, wanted, reader)
     except NotFoundError:
         raise project_not_found(key) from None
+    await _require_view_issues(session, reader, project, key)
+    return project
+
+
+async def _require_view_issues(session: AsyncSession, reader: User, project: Project, key: str) -> None:
     if not await check_permission(reader, project.id, Permission.VIEW_ISSUES, session):
         if reader.is_anonymous:
             raise AnonymousAccessDeniedError()
         raise project_not_found(key)
-    return project
+
+
+async def project_scope(session: AsyncSession, reader: User, project: Project) -> ResolvedScope:
+    """The ``project:KEY`` scope of *project*, which *reader* already reaches: needs ``view_issues`` there.
+
+    For a page that has loaded the project; the answers are those of :func:`resolve_scope`.
+    """
+    await _require_view_issues(session, reader, project, project.key)
+    return ResolvedScope(CalendarScope(SCOPE_PROJECT, project.key), project=project)
 
 
 async def _listed_user(session: AsyncSession, reader: User, login: str, *, active_only: bool = True) -> User:
@@ -147,9 +160,10 @@ async def assignee_filter(
 ) -> AssigneeFilter:
     """Resolve a page's assignee filter: ``me`` is the reader, a login one of the people *reader* may list.
 
-    With *project*, a deactivated person counts only while they hold an issue there that *reader* can see
-    (:func:`holds_readable_issue`), so the chip offers what the assignee autocomplete would, plus the people
-    whose issues are still on the calendar. Anyone else reads as an unknown login.
+    With *project*, a deactivated person counts only while they are the assignee of an issue there that
+    *reader* can see (:func:`holds_readable_issue`; open or closed, dated or not), so the chip offers what the
+    assignee autocomplete would, plus the people whose issues *reader* can still filter. Anyone else reads as
+    an unknown login.
     """
     wanted = text.strip()
     if not wanted:

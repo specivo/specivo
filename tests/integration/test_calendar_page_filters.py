@@ -96,7 +96,7 @@ async def test_the_form_sends_the_empty_selection_with_every_submit(client: Asyn
 @pytest.mark.parametrize("view", ["month", "week"])
 async def test_the_grids_say_why_they_are_empty(client: AsyncClient, cw: CalendarWorld, view: str) -> None:
     html = (await get(client, cw.priya, project_url(cw) + f"?view={view}&kinds=none")).text
-    assert 'data-testid="cal-no-kinds"' in html
+    assert 'data-testid="cal-no-kinds-notice"' in html
     assert 'data-testid="cal-bar"' not in html
     assert not any(checked for _, checked in KIND_BOX.findall(html))
 
@@ -153,6 +153,19 @@ async def test_a_deactivated_person_without_visible_issues_reads_as_unknown(
         assert 'data-testid="cal-assignee-unknown"' in html
         assert 'data-filter-chip="assignee"' not in html
         assert without_csrf(html.replace(person.login, "X")) == without_csrf(unknown.replace("zz_nobody", "X"))
+
+
+async def test_issues_held_in_another_project_do_not_count(
+    client: AsyncClient, db_session: AsyncSession, cw: CalendarWorld
+) -> None:
+    elsewhere = await _person(db_session, cw, "elsewhere")
+    await member(db_session, cw.priya, cw.world.hidden, ["view_issues"])
+    await member(db_session, elsewhere, cw.world.hidden, ["view_issues"])
+    await dated(db_session, cw, "Visible but elsewhere", None, dec(3), assignee=elsewhere, project=cw.world.hidden)
+    await _deactivate(db_session, elsewhere)
+    html = (await get(client, cw.priya, project_url(cw) + f"?assignee={elsewhere.login}")).text
+    assert 'data-testid="cal-assignee-unknown"' in html
+    assert 'data-filter-chip="assignee"' not in html
 
 
 # ---------------------------------------------------------------------------
