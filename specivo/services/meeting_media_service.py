@@ -19,6 +19,16 @@ person) may not open is 404, as everywhere in the module
   ``media_deleted_*`` are cleared. Then :func:`media_stored` runs: the
   file's technical metadata becomes ``pending`` and its probe is queued
   after the commit (``meeting_media_probe``).
+  **Same bytes as a suspect file.** Before the previous file goes, the
+  upload's SHA-256 is looked up across the instance: when any meeting's
+  recording with the same ``content_hash`` crashed ffprobe or is kept
+  download only (``meeting_media_probe.crashed_copy``), the new recording
+  gets the download-only mark in the same transaction, so it is never
+  served inline while its own probe is pending; a probe that succeeds
+  lifts it, audited, as for any marked recording. The uploader sees the
+  usual download-only notice and nothing about the match; the audit row
+  ``meeting_media_download_only_inherited`` (instance administrators only)
+  names the matched meeting and attachment.
 - **Delete** (:meth:`MeetingMediaService.delete`): the file goes, passages
   and their times stay; ``media_deleted_at`` and ``media_deleted_by_id`` are
   set and the technical metadata is cleared. ``media_url`` is a separate field and is not touched.
@@ -29,7 +39,8 @@ person) may not open is 404, as everywhere in the module
   writes ``meeting_media_expired``. A meeting with only a ``media_url`` has
   nothing to delete. Running it again finds nothing more.
 
-Audit rows (``meeting_media_uploaded``, ``meeting_media_deleted``) name the
+Audit rows (``meeting_media_uploaded``, ``meeting_media_deleted``,
+``meeting_media_download_only_inherited``) name the
 actor and, through a key, the person acted for (``on_behalf_of``) or
 ``autonomous``; never the file name.
 """
@@ -64,15 +75,20 @@ logger = logging.getLogger(__name__)
 _audit = SecurityAuditService()
 
 
-async def media_stored(session: AsyncSession, meeting: Meeting) -> None:
+async def media_stored(
+    session: AsyncSession, meeting: Meeting, crashed: meeting_media_probe.CrashedCopy | None = None
+) -> None:
     """Runs after a recording was stored (upload or replace), in its transaction.
 
     The hook for work on the stored file that must not run in the request:
     its technical metadata is marked ``pending`` and its probe (ffprobe, in
     the isolated media worker) queued once the transaction commits
-    (``meeting_media_probe``).
+    (``meeting_media_probe``). With *crashed* (the same bytes crashed
+    ffprobe elsewhere) the pending state carries the download-only mark.
     """
     meeting_media_probe.schedule(session, meeting)
+    if crashed is not None:
+        meeting_media_probe.keep_download_only(meeting)
 
 
 class MeetingMediaService:
@@ -95,12 +111,14 @@ class MeetingMediaService:
         await lock_meeting(session, meeting)  # 404 when the meeting was deleted meanwhile
         meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, actor, request)
         await meeting_media_limits.check_stored(session, meeting, received.filesize, AttachmentService.upload_dir())
+        # Before the previous file goes: the same bytes uploaded again to this meeting count too.
+        crashed = await meeting_media_probe.crashed_copy(session, received.sha256)
         replaced = await remove_media_file(session, meeting, actor)
         attachment = await adopt_file(session, meeting, received, actor)
         meeting.media_attachment_id = attachment.id
         meeting.media_deleted_at = None
         meeting.media_deleted_by_id = None
-        await media_stored(session, meeting)
+        await media_stored(session, meeting, crashed)
         await session.flush()
         await session.refresh(meeting)
         await person_sees(session, actor, Permission.MANAGE_MEETINGS, meeting)
@@ -111,8 +129,39 @@ class MeetingMediaService:
             actor,
             {"replaced": replaced, "content_type": attachment.content_type, "filesize": attachment.filesize},
         )
+        if crashed is not None:
+            await self._log_inherited(session, meeting, actor, attachment.id, crashed)
         await domain_events.meeting_media_changed(session, meeting, actor)
         return meeting
+
+    async def _log_inherited(
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        actor: User,
+        attachment_id: int,
+        crashed: meeting_media_probe.CrashedCopy,
+    ) -> None:
+        """Audit ``meeting_media_download_only_inherited``: the upload has the bytes of a crashed recording.
+
+        The matched meeting may be another project's: its ids go only into
+        this row, which instance administrators alone can read.
+        """
+        await self._log(
+            session,
+            AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_INHERITED,
+            meeting,
+            actor,
+            {
+                "attachment_id": attachment_id,
+                "matched_meeting_id": crashed.meeting_id,
+                "matched_attachment_id": crashed.attachment_id,
+            },
+        )
+        logger.warning(
+            "Meeting media: the recording of meeting %d has the bytes of one that crashed ffprobe; kept download only",
+            meeting.id,
+        )
 
     async def delete(self, session: AsyncSession, meeting: Meeting, actor: User) -> Meeting:
         """Delete the recording, keeping the transcript; 404 when the meeting has none.

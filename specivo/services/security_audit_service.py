@@ -183,6 +183,11 @@ class AuditEvent(StrEnum):
     # A recording kept download only after its probe crashed ffprobe probed fine when it was probed again,
     # so it plays inline again (no user: the media worker's verdict): ``number``, ``attachment_id``.
     MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED = "meeting_media_download_only_lifted"
+    # An uploaded recording has the bytes (``content_hash``) of a recording anywhere on the instance whose
+    # probe crashed ffprobe or that is kept download only, so it is kept download only from the start: the
+    # uploader, ``number``, ``attachment_id``, ``matched_meeting_id`` and ``matched_attachment_id`` (the match
+    # may be another project's: this log is for instance administrators only).
+    MEETING_MEDIA_DOWNLOAD_ONLY_INHERITED = "meeting_media_download_only_inherited"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"
     RECURRING_PATTERN_CREATED = "recurring_pattern_created"
     RECURRING_PATTERN_UPDATED = "recurring_pattern_updated"
@@ -791,6 +796,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_MEDIA_DELETED,
             AuditEvent.MEETING_MEDIA_EXPIRED,
             AuditEvent.MEETING_MEDIA_REJECTED,
+            AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_INHERITED,
             AuditEvent.MEETING_MEDIA_PLAYED,
             AuditEvent.MEETING_MEDIA_DOWNLOADED,
             AuditEvent.TAG_CREATED,

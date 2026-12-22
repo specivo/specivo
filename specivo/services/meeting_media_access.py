@@ -33,8 +33,11 @@ shows no player for it, and the meeting's ``media`` says why
 (:func:`download_only`). An administrator may probe such a recording again
 (``meeting_media_reprobe``); the probe state then keeps :data:`KEPT_DOWNLOAD_ONLY`
 through pending and any later failure, so it stays download only until a
-probe succeeds. Other failed or pending probes keep playing, with the
-administrator's risk text above.
+probe succeeds. A new upload with the same bytes (``content_hash``) as a
+recording anywhere on the instance that crashed ffprobe or carries the mark
+gets the mark when it is stored (``meeting_media_service``), so it is not
+played inline while its own probe is pending. Other failed or pending probes
+keep playing, with the administrator's risk text above.
 """
 
 from __future__ import annotations

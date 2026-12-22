@@ -1507,7 +1507,11 @@ killed by a limit or crashed, could not open the file (permissions), or failed i
 without saying the data is invalid, the file stays and plays. Failures that may pass are retried; a
 crash is not retried, so a file built to crash the parser is not parsed again and again. A file that
 crashed ffprobe stays but is never played, for anyone, administrators included: it can only be
-downloaded (as `application/octet-stream`), and the meeting says why.
+downloaded (as `application/octet-stream`), and the meeting says why. The same bytes uploaded again
+(compared by SHA-256), to any meeting of any project, are download only from the upload on, before
+their own probe runs; the uploader sees the usual notice and nothing about the other file, and the
+audit log records `meeting_media_download_only_inherited`. Like any download-only recording, the
+copy plays inline again only after a probe of it succeeds.
 
 **The risk accepted:** the verdict comes from the media worker, which parses untrusted files. A media
 worker taken over through a decoder bug could get the recordings it is given (new uploads and the
