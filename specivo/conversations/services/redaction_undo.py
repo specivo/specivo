@@ -44,7 +44,9 @@ What an undo does (:func:`undo`)
       one of the lineage, was purged; the words are not kept at all.
     - **The record.** The redaction row goes; the ``redact`` row stays, marked
       ``details.undone``, and one ``unredact`` row follows (``details``:
-      ``redaction_id``, ``restored_revisions``, ``kept_revisions``,
+      ``redaction_id``, ``redact_seq`` (the ``redact`` row's place in the
+      history, so a later undo knows which redactions would have hidden the
+      words the row keeps), ``restored_revisions``, ``kept_revisions``,
       ``span_placed``, ``unplaced``), in the ``redact`` row's month (or the
       month of the redaction that keeps its words). A history row kept
       hidden for another redaction moves into that redaction's month, with
@@ -179,13 +181,24 @@ async def _hand_over(
     )
 
 
+def _words_since(row: PassageRevision) -> int:
+    """Where in the history *row*'s words date from: its seq, or for an ``unredact`` row its ``redact`` row's.
+
+    The words an ``unredact`` row keeps were hidden since that redaction, so
+    every redaction made after it would have hidden them too.
+    """
+    since = (row.details or {}).get("redact_seq") if row.action == "unredact" else None
+    return since if isinstance(since, int) and not isinstance(since, bool) else row.seq
+
+
 def _keeper_of(row: PassageRevision, others: list[_Other]) -> _Other | None:
     """The redaction that would hide *row* without the one undone: made after it, its lineage covering it.
 
     The oldest unpurged one; else the oldest purged one, which keeps only the
     mark that the row was hidden. An earlier redaction never hid the row.
     """
-    later = [other for other in others if other.seq > row.seq and involves(row, other.lineage)]
+    since = _words_since(row)
+    later = [other for other in others if other.seq > since and involves(row, other.lineage)]
     return next((other for other in later if other.redaction.purged_at is None), later[0] if later else None)
 
 
@@ -370,7 +383,7 @@ async def undo(
         new_text={"shown": redaction.text, "hidden": REDACTED_PLACEHOLDER, "purged": REDACTED_PLACEHOLDER}.get(
             span.unplaced or ""
         ),
-        details={"redaction_id": str(redaction.id), **counts},
+        details={"redaction_id": str(redaction.id), "redact_seq": seq, **counts},
     )
     await session.flush()
     if span.keeper is not None and redaction.text is not None:
