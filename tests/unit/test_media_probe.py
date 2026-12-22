@@ -324,6 +324,20 @@ def test_a_file_the_worker_cannot_read_is_not_unreadable(tmp_path: Path, monkeyp
         target.chmod(0o600)
 
 
+@pytest.mark.parametrize("kind", ["symlink", "fifo"])
+def test_only_a_regular_file_is_handed_to_ffprobe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """A symlink is not followed (O_NOFOLLOW) and a FIFO is neither waited on nor probed."""
+    real = tmp_path / "real.mp3"
+    real.write_bytes(b"x")
+    target = tmp_path / "rec.mp3"
+    if kind == "symlink":
+        target.symlink_to(real)
+    else:
+        os.mkfifo(target)
+    fake_ffprobe(tmp_path, monkeypatch, "echo '{}'")
+    assert probe_file(target).error == "file_not_readable"
+
+
 def test_a_binary_that_does_not_answer_version_is_not_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = tmp_path / "rec.mp3"
     target.write_bytes(b"x")

@@ -19,16 +19,24 @@ What the sandbox allows (Linux only):
   (:data:`SYSTEM_READ_FILES`), and read and execute the tool's own binary. Nothing else can be
   opened by path: not the recordings (the probed file comes in as an open file
   descriptor), not ``/proc``, not ``/tmp``. No file may be written, created,
-  removed or renamed anywhere. Where the kernel's Landlock has them, TCP bind
+  removed or renamed anywhere (seccomp also refuses the size, mode, owner,
+  time and attribute changes Landlock does not cover). Where the kernel's Landlock has them, TCP bind
   and connect are refused too, and signals and abstract UNIX sockets are
   scoped to the sandbox (the tool cannot signal the worker).
 * **seccomp** (libseccomp through ``ctypes``): ``EPERM`` for every socket call,
   ``ptrace``, ``process_vm_readv``/``writev``, ``io_uring`` (whose operations
   would go around this filter), ``open``/``openat`` with any write flag,
-  ``creat`` and the calls that create, remove, rename or link a path;
+  ``creat`` and the calls that create, remove, rename or link a path, the
+  calls that change a file's size, mode, owner, times or extended attributes
+  (Landlock does not cover those), and kernel interfaces ffprobe never needs
+  (``memfd_create``, keyrings, ``bpf``, ``userfaultfd``, ``perf_event_open``,
+  namespaces, mounts, ``personality``, file handles, ``inotify``/``fanotify``);
+  signals only to the tool itself (Landlock scopes them only from its ABI 6),
+  and no namespace through ``clone`` (``clone3`` gets ``ENOSYS``, so libc
+  falls back to ``clone``);
   ``ENOSYS`` for ``openat2`` (its flags are out of the filter's reach; libc
   falls back to ``openat``). Every other call is allowed. Calls of another
-  architecture (the x32 ABI on x86_64) kill the process.
+  architecture (the x32 ABI on x86_64) are killed.
 
 The launcher reports on a status pipe whose descriptor the tool does not
 inherit: ``S`` once the sandbox is in place (``U`` in the explicit
@@ -85,6 +93,8 @@ _O_PATH = getattr(os, "O_PATH", 0o10000000)
 
 # --- seccomp (seccomp.h) ---
 _SCMP_ACT_ALLOW = 0x7FFF0000
+_SCMP_ACT_KILL_PROCESS = 0x80000000
+_SCMP_FLTATR_ACT_BADARCH = 1
 _SCMP_CMP_MASKED_EQ = 7
 
 
@@ -123,8 +133,43 @@ DENIED_CALLS: tuple[str, ...] = (
     "linkat",
     "symlinkat",
     "mknodat",
+    # Metadata and size changes, which Landlock does not cover (truncate only from its ABI 3).
+    "truncate",
+    "ftruncate",
+    "fchmod",
+    "fchmodat",
+    "fchown",
+    "fchownat",
+    "utimensat",
+    "setxattr",
+    "lsetxattr",
+    "fsetxattr",
+    "removexattr",
+    "lremovexattr",
+    "fremovexattr",
+    # Kernel attack surface ffprobe never needs.
+    "memfd_create",
+    "keyctl",
+    "add_key",
+    "request_key",
+    "bpf",
+    "userfaultfd",
+    "perf_event_open",
+    "unshare",
+    "setns",
+    "mount",
+    "umount2",
+    "pivot_root",
+    "personality",
+    "name_to_handle_at",
+    "open_by_handle_at",
+    # Watching directories would show the names of new recordings (Landlock does not cover it).
+    "inotify_init1",
+    "inotify_add_watch",
+    "fanotify_init",
+    "fanotify_mark",
 )
-#: Calls only some architectures have (the old x86_64 forms of the ``*at`` calls).
+#: Calls only some architectures (or newer kernels and libseccomp versions) have.
 DENIED_CALLS_IF_PRESENT: tuple[str, ...] = (
     "creat",
     "unlink",
@@ -135,7 +180,45 @@ DENIED_CALLS_IF_PRESENT: tuple[str, ...] = (
     "link",
     "symlink",
     "mknod",
+    "truncate64",
+    "ftruncate64",
+    "chmod",
+    "fchmodat2",
+    "chown",
+    "lchown",
+    "utime",
+    "utimes",
+    "futimesat",
+    "setxattrat",
+    "removexattrat",
+    "open_tree",
+    "move_mount",
+    "fsopen",
+    "fsconfig",
+    "fsmount",
+    "fspick",
+    "mount_setattr",
+    "inotify_init",
+    "pidfd_send_signal",
+    "pidfd_getfd",
 )
+#: Signal calls and the argument holding the target process: allowed only for the tool itself.
+#: Landlock scopes signals only from its ABI 6 (Linux 6.12); this covers older kernels too, so
+#: the tool can never signal the worker (which handles SIGTERM and SIGHUP even as PID 1).
+SIGNAL_CALLS: tuple[str, ...] = ("kill", "tkill", "tgkill", "rt_sigqueueinfo", "rt_tgsigqueueinfo")
+#: ``clone`` flags that make a namespace: refused (``unshare`` and ``setns`` are refused outright).
+CLONE_NAMESPACE_FLAGS: tuple[int, ...] = (
+    0x00000080,  # CLONE_NEWTIME
+    0x00020000,  # CLONE_NEWNS
+    0x02000000,  # CLONE_NEWCGROUP
+    0x04000000,  # CLONE_NEWUTS
+    0x08000000,  # CLONE_NEWIPC
+    0x10000000,  # CLONE_NEWUSER
+    0x20000000,  # CLONE_NEWPID
+    0x40000000,  # CLONE_NEWNET
+)
+#: ``SCMP_CMP_NE``.
+_SCMP_CMP_NE = 1
 #: ``open``-like calls and the index of their flags argument.
 OPEN_CALLS: tuple[tuple[str, int, bool], ...] = (("openat", 2, True), ("open", 1, False))
 
@@ -177,6 +260,8 @@ def _load_seccomp() -> ctypes.CDLL:
         ctypes.c_uint,
         ctypes.POINTER(_ArgCmp),
     ]
+    lib.seccomp_attr_set.restype = ctypes.c_int
+    lib.seccomp_attr_set.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
     lib.seccomp_load.restype = ctypes.c_int
     lib.seccomp_load.argtypes = [ctypes.c_void_p]
     lib.seccomp_release.restype = None
@@ -328,6 +413,11 @@ def _add_rules(lib: ctypes.CDLL, ctx: int) -> None:
         number = _resolve(lib, name, required=False)
         if number is not None:
             _deny(lib, ctx, number, errno.EPERM)
+    _add_open_rules(lib, ctx)
+    _add_process_rules(lib, ctx)
+
+
+def _add_open_rules(lib: ctypes.CDLL, ctx: int) -> None:
     for name, flags_arg, required in OPEN_CALLS:
         number = _resolve(lib, name, required)
         if number is None:
@@ -335,6 +425,20 @@ def _add_rules(lib: ctypes.CDLL, ctx: int) -> None:
         for flag in WRITE_OPEN_FLAGS:
             _deny(lib, ctx, number, errno.EPERM, _ArgCmp(flags_arg, _SCMP_CMP_MASKED_EQ, flag, flag))
     _deny(lib, ctx, _resolve(lib, "openat2", required=True), errno.ENOSYS)  # type: ignore[arg-type]
+
+
+def _add_process_rules(lib: ctypes.CDLL, ctx: int) -> None:
+    """Signals only to the tool itself; no new namespaces through ``clone``; ``clone3`` falls back to ``clone``."""
+    own = os.getpid()  # the tool's pid too: ``exec`` keeps it
+    for name in SIGNAL_CALLS:
+        _deny(lib, ctx, _resolve(lib, name, required=True), errno.EPERM, _ArgCmp(0, _SCMP_CMP_NE, own, 0))  # type: ignore[arg-type]
+    clone = _resolve(lib, "clone", required=True)
+    for flag in CLONE_NAMESPACE_FLAGS:
+        _deny(lib, ctx, clone, errno.EPERM, _ArgCmp(0, _SCMP_CMP_MASKED_EQ, flag, flag))  # type: ignore[arg-type]
+    # clone3 takes its flags in a struct the filter cannot read: glibc falls back to clone on ENOSYS.
+    clone3 = _resolve(lib, "clone3", required=False)
+    if clone3 is not None:
+        _deny(lib, ctx, clone3, errno.ENOSYS)
 
 
 def apply_seccomp() -> None:
@@ -347,6 +451,10 @@ def apply_seccomp() -> None:
     if not ctx:
         raise SandboxError("seccomp_init")
     try:
+        # A call of another architecture (x32, i386) kills the whole process where the kernel and
+        # libseccomp can say so; else libseccomp's default kills the calling thread (the call is
+        # refused either way; a stuck process ends at the wall-clock timeout).
+        lib.seccomp_attr_set(ctx, _SCMP_FLTATR_ACT_BADARCH, _SCMP_ACT_KILL_PROCESS)
         _add_rules(lib, ctx)
         if lib.seccomp_load(ctx) != 0:
             raise SandboxError("seccomp_load")

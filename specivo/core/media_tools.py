@@ -110,7 +110,8 @@ class MediaToolSettings(BaseSettings):
     media_allow_unisolated: bool = False
     #: Run media tools without the sandbox (seccomp, Landlock, prlimit) where this host cannot apply
     #: it: development and test hosts only (macOS). Off: such a host refuses, and the metadata is
-    #: ``unavailable: sandbox_unavailable``. Where the sandbox works, it is always used.
+    #: ``unavailable: sandbox_unavailable``. Where the sandbox works, it is always used; the isolated
+    #: media worker on Linux ignores this setting.
     media_allow_unsandboxed: bool = False
 
 
@@ -201,7 +202,7 @@ def sandbox_plan() -> SandboxPlan:
     problem = sandbox_problem()
     if problem is None:
         return SandboxPlan(sandboxed=True, prlimit=_prlimit_path())
-    if get_media_tool_settings().media_allow_unsandboxed:
+    if get_media_tool_settings().media_allow_unsandboxed and not (in_media_worker() and sys.platform == "linux"):
         _warn_unsandboxed(problem)
         return SandboxPlan(sandboxed=False)
     raise SandboxUnavailableError(problem)
@@ -454,8 +455,8 @@ def _run_in(
     """Start *command* in *scratch*, wait for it within the limits, clean up; its output. Closes *status_write*."""
     out_path = Path(scratch) / "stdout"
     err_path = Path(scratch) / "stderr"
-    with out_path.open("wb") as out, err_path.open("wb") as err:
-        try:
+    try:
+        with out_path.open("wb") as out, err_path.open("wb") as err:
             process = subprocess.Popen(  # noqa: S603 - an argument list built here and by the caller, no shell
                 command,
                 stdin=subprocess.DEVNULL,
@@ -467,22 +468,29 @@ def _run_in(
                 pass_fds=(*pass_fds, status_write),
                 process_group=0,
             )
-        finally:
-            os.close(status_write)  # only the launcher holds it now: its report ends when it execs the tool
-        timed_out = False
-        try:
-            returncode = process.wait(timeout=limits.timeout_seconds)
-        except subprocess.TimeoutExpired:
-            timed_out = True
+    finally:
+        os.close(status_write)  # only the launcher holds it now: its report ends when it execs the tool
+    return _wait(process, out_path, err_path, limits, before)
+
+
+def _wait(
+    process: subprocess.Popen[bytes], out_path: Path, err_path: Path, limits: ToolLimits, before: frozenset[ProcessKey]
+) -> ToolRun:
+    """Wait for *process* within the limits, kill what it leaves, and read its capped output."""
+    timed_out = False
+    try:
+        returncode = process.wait(timeout=limits.timeout_seconds)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_group(process)
+        returncode = process.wait()
+    finally:
+        if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
             _kill_group(process)
-            returncode = process.wait()
-        finally:
-            if process.returncode is None:  # interrupted (a Celery time limit): leave nothing running
-                _kill_group(process)
-                process.wait()
-            # Whatever the tool left in its group, then whatever left the group (setsid).
-            _kill_group(process)
-            kill_leftovers(before)
+            process.wait()
+        # Whatever the tool left in its group, then whatever left the group (setsid).
+        _kill_group(process)
+        kill_leftovers(before)
     stdout = _read_capped(out_path, limits.max_output_bytes)
     stderr = _read_capped(err_path, limits.max_output_bytes)
     limited = returncode == -signal.SIGXFSZ or max(len(stdout), len(stderr)) >= limits.max_output_bytes

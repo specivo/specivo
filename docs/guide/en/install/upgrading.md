@@ -186,8 +186,9 @@ After that there is no way back except your backup.
 
 `celery-media` now runs each ffprobe under `prlimit`, Landlock and seccomp, and hands it only the
 recording it probes (see [Recording metadata](configuration.md#recording-metadata)). No action is
-needed on Linux 5.13 or later with Landlock enabled and Docker 23 or later. After the upgrade,
-`docker compose logs celery-media` should show "ffprobe runs sandboxed". If it says "ffprobe
+needed with the bundled `-media` image on Linux 5.13 or later with Landlock enabled. A
+self-managed media worker needs ffprobe 6.0 or later, `prlimit` (util-linux) and libseccomp. After
+the upgrade, `docker compose logs celery-media` should show "ffprobe runs sandboxed". If it says "ffprobe
 cannot be sandboxed here", probes are refused (`sandbox_unavailable`) until the host is updated;
 recordings still upload and play, and are probed again by the usual retries (up to five,
 six hours apart).

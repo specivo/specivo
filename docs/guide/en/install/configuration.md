@@ -1369,20 +1369,28 @@ has run, the metadata is **pending**.
 
     - the worker opens the recording and hands ffprobe the open file; ffprobe takes no file name;
     - **Landlock** lets ffprobe open by path only its system libraries (`/usr` and the like) and
-      its own binary: not the other recordings, not `/proc`, not `/tmp`. It cannot write,
-      create, rename or remove any file. Where the kernel's Landlock supports it, TCP is refused
-      and ffprobe cannot signal processes outside the sandbox;
+      its own binary: not the other recordings, not `/proc`, not `/tmp`. It can open no file for
+      writing and create, rename or remove none; the only output it writes is to the standard
+      output and error the worker gave it;
     - **seccomp** refuses sockets, `ptrace`, reading or writing another process's memory,
-      `io_uring`, and opening any file for writing.
+      `io_uring`, opening any file for writing, changing a file's size, mode, owner, times or
+      extended attributes, signals to any process but ffprobe itself, watching directories
+      (`inotify`, `fanotify`), and kernel interfaces ffprobe never needs (anonymous memory files,
+      keyrings, BPF, `userfaultfd`, performance counters, namespaces and mounts).
 
     This needs Linux 5.13 or later with Landlock enabled (most distributions since 2022; check
-    `cat /sys/kernel/security/lsm` for `landlock`), and a Docker whose default seccomp profile
-    allows the Landlock calls (Docker 23 or later). The `-media` image has `prlimit` and
-    libseccomp. Where any part is missing, nothing runs: the worker logs "ffprobe cannot be
+    `cat /sys/kernel/security/lsm` for `landlock`), a container runtime whose seccomp profile
+    allows the Landlock calls (current Docker releases do; the worker's start line says so if
+    not), and ffprobe 6.0 or later, which reads an open file (the `-media` image has FFmpeg 7.1,
+    `prlimit` and libseccomp). The start line in `docker compose logs celery-media` also names the
+    kernel's Landlock version: from version 3 (Linux 6.2) Landlock refuses truncation itself, from
+    4 (6.7) TCP, from 6 (6.12) signals outside the sandbox; seccomp covers all three on older
+    kernels. Where any part is missing, nothing runs: the worker logs "ffprobe cannot be
     sandboxed here (…)" at start, and the metadata shows as **unavailable** with
     `sandbox_unavailable`; like other failures that may pass, it is retried (see **Retries** below).
     `MEDIA_ALLOW_UNSANDBOXED=true` lets ffprobe run without the sandbox on a host that cannot
-    apply it; it is meant for development machines (macOS), never for a server.
+    apply it; it is meant for development machines (macOS), never for a server, and the
+    `celery-media` worker on Linux ignores it.
 
     **Remaining risk:** ffprobe sees only the recording it probes, through the open file, but
     the `celery-media` worker process itself still has every recording mounted read-only. A

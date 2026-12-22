@@ -11,6 +11,7 @@ program as the "tool" inside the real sandbox and checks what it may not do.
 
 from __future__ import annotations
 
+import os
 import shutil
 import stat
 import struct
@@ -40,8 +41,9 @@ SANDBOX_PROBLEM = media_tools.sandbox_problem()
 #: A system Python the sandbox lets run (its standard library is under /usr); a Python elsewhere could not.
 SYSTEM_PYTHON = shutil.which("python3", path="/usr/local/bin:/usr/bin")
 
+#: CI sets SPECIVO_REQUIRE_SANDBOX: there these tests fail rather than skip when the runner lacks the sandbox.
 needs_sandbox = pytest.mark.skipif(
-    SANDBOX_PROBLEM is not None or SYSTEM_PYTHON is None,
+    (SANDBOX_PROBLEM is not None or SYSTEM_PYTHON is None) and os.environ.get("SPECIVO_REQUIRE_SANDBOX") != "1",
     reason=f"needs Linux with Landlock, libseccomp and prlimit, and a system python3 (here: {SANDBOX_PROBLEM})",
 )
 
@@ -242,6 +244,60 @@ def test_no_file_can_be_written_created_or_removed(tmp_path: Path) -> None:
     lines = run_python(code, tmp_path).splitlines()
     assert [line.split()[1] for line in lines] == ["errno"] * 6, lines
     assert existing.read_text() == "keep" and not (tmp_path / "new").exists()
+
+
+@needs_sandbox
+def test_no_file_size_mode_times_or_attributes_can_be_changed(tmp_path: Path) -> None:
+    """Landlock does not cover these: seccomp refuses them, even on a file the tool could read."""
+    existing = tmp_path / "existing"
+    existing.write_text("keep")
+    existing.chmod(0o644)
+    before = existing.stat()
+    target = str(existing)
+    code = "import os\n" + "".join(
+        (
+            attempt("truncate", f"os.truncate({target!r}, 0)"),
+            attempt("chmod", f"os.chmod({target!r}, 0o777)"),
+            attempt("utime", f"os.utime({target!r}, (0, 0))"),
+            attempt("setxattr", f"os.setxattr({target!r}, 'user.note', b'x')"),
+            attempt("ftruncate", "os.ftruncate(1, 0)"),
+            attempt("memfd", "os.memfd_create('x')"),
+            attempt("unshare", "os.unshare(os.CLONE_NEWUSER)"),
+        )
+    )
+    assert run_python(code, tmp_path).splitlines() == [
+        "truncate errno 1",
+        "chmod errno 1",
+        "utime errno 1",
+        "setxattr errno 1",
+        "ftruncate errno 1",
+        "memfd errno 1",
+        "unshare errno 1",
+    ]
+    after = existing.stat()
+    assert existing.read_text() == "keep"
+    assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
+
+
+@needs_sandbox
+def test_signals_reach_only_the_tool_itself(tmp_path: Path) -> None:
+    """The worker (PID 1 of its container) handles SIGTERM: the tool must not be able to send it."""
+    code = "import os, signal\n" + "".join(
+        (
+            attempt("self", "os.kill(os.getpid(), 0)"),
+            attempt("parent", "os.kill(os.getppid(), 0)"),
+            attempt("init", "os.kill(1, 0)"),
+            attempt("group", "os.kill(0, 0)"),
+            attempt("everyone", "os.kill(-1, 0)"),
+        )
+    )
+    assert run_python(code, tmp_path).splitlines() == [
+        "self ok",
+        "parent errno 1",
+        "init errno 1",
+        "group errno 1",
+        "everyone errno 1",
+    ]
 
 
 @needs_sandbox
