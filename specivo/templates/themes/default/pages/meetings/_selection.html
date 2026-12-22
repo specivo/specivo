@@ -37,6 +37,7 @@
        "cleared": _("Selection cleared."),
        "linked": _("Linked to %(ref)s."),
        "issueCreated": _("Issue %(ref)s created."),
+       "issueCreatedNoQuote": _("Issue %(ref)s created with a link to the passages. The quote was not copied: parts of this transcript were redacted."),
        "decided": _("Decision recorded."),
        "itemAdded": _("Action item added."),
        "confirmed": _("Link confirmed."),
@@ -112,7 +113,7 @@
       </div>
       <div class="form-group">
         <label class="form-label" for="sp-select-issue-subject">{% trans %}Subject{% endtrans %}</label>
-        <input type="text" id="sp-select-issue-subject" name="subject" class="form-input" maxlength="255" required data-sp-select-prefill="subject" data-testid="issue-subject">
+        <input type="text" id="sp-select-issue-subject" name="subject" class="form-input" maxlength="255" required{% if not meeting_redacted %} data-sp-select-prefill="subject"{% endif %} data-testid="issue-subject">
       </div>
       <div class="form-group" data-sp-select-assignee>
         <label class="form-label" for="sp-select-issue-assignee">{% trans %}Assignee (optional){% endtrans %}</label>
@@ -124,6 +125,12 @@
         {{ pick_combobox("sp-select-issue-assignee", _("Members"), _("Search members"), base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user", "sp-select-assignee-pick", testid="issue-assignee") }}
       </div>
       <div class="form-group">
+        {% if meeting_redacted %}
+        <label class="sp-select-check"><input type="checkbox" name="copy_quote" value="1" disabled aria-describedby="sp-select-issue-copy-note" data-testid="issue-copy-quote"> {% trans %}Copy the quote into the issue{% endtrans %}</label>
+        <p class="form-hint sp-select-warning" id="sp-select-issue-copy-note" data-testid="issue-copy-redacted">
+          {% trans %}Parts of this transcript were redacted, so its words are not copied into issues. The issue gets a link to the passages; only people who may open the meeting see them there.{% endtrans %}
+        </p>
+        {% else %}
         <label class="sp-select-check"><input type="checkbox" name="copy_quote" value="1"{% if copy_quote_default %} checked{% endif %}{% if not copy_quote_default %} aria-describedby="sp-select-issue-copy-note"{% endif %} data-testid="issue-copy-quote"> {% trans %}Copy the quote into the issue{% endtrans %}</label>
         {% if not copy_quote_default %}
         <p class="form-hint sp-select-warning" id="sp-select-issue-copy-note" data-testid="issue-copy-note">
@@ -132,6 +139,7 @@
         </p>
         {% else %}
         <p class="form-hint">{% trans %}The issue links back to the passages either way; only people who may open the meeting see them there.{% endtrans %}</p>
+        {% endif %}
         {% endif %}
       </div>
     </div>

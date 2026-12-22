@@ -51,6 +51,7 @@ from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.notification import Notification, NotificationPreference
 from specivo.models.passage_link import PassageLink
+from specivo.models.passage_quote_copy import PassageQuoteCopy
 from specivo.models.project import EnabledModule, Project, ProjectKeyAlias, ProjectKeyRefreshRequest
 from specivo.models.reaction import Mention, Reaction
 from specivo.models.recurrence_exception import RecurrenceException
@@ -188,6 +189,7 @@ __all__ = [
     "MeetingSeriesSpeaker",
     "MeetingSeriesTopic",
     "PassageLink",
+    "PassageQuoteCopy",
     "Member",
     "MemberRole",
     "Project",

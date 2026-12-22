@@ -607,3 +607,8 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
   .sp-player-follow { margin-left: 0; }
   .sp-player-speed-label { margin-left: 0; }
 }
+
+/* History tab: the issues that still hold words a redaction hid (_history.html). */
+.sp-quote-copies { margin: var(--sp-space-md) 0; }
+.sp-quote-copies-list { margin: 0 0 var(--sp-space-xs); padding-left: var(--sp-space-lg); }
+.sp-quote-copies-list li + li { margin-top: var(--sp-space-xs); }

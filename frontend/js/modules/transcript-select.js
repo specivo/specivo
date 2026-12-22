@@ -580,7 +580,11 @@ const BUILD = {
         };
         const assignee = trimmed(form, 'assigned_to_id');
         if (assignee) body.assigned_to_id = Number(assignee);
-        return ['excerpt-issue/', body, (data) => t('issueCreated', { ref: data.issue_ref })];
+        // A meeting with redactions gets only the link: say so, whatever the box said.
+        return ['excerpt-issue/', body, (data) => t(
+            data.quote_not_copied_reason === 'meeting_has_redactions' ? 'issueCreatedNoQuote' : 'issueCreated',
+            { ref: data.issue_ref },
+        )];
     },
     decision(form, parts) {
         const title = trimmed(form, 'title');

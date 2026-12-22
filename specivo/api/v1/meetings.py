@@ -90,7 +90,8 @@ from specivo.schemas.meeting import (
     ParticipantsReplace,
 )
 from specivo.schemas.meeting_series import AgendaOut
-from specivo.services import passage_link_guards, transcript_access
+from specivo.schemas.passage_link import PassageRedactOut
+from specivo.services import passage_link_guards, quote_copies, transcript_access
 from specivo.services.meeting_access import meeting_not_found, require_access
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
@@ -555,7 +556,7 @@ async def list_revisions(
     return PaginatedResponse[PassageRevisionOut](total_count=total, offset=offset, limit=limit, items=items)
 
 
-@router.post(f"{_BASE}/{{number}}/passages/{{passage_number}}/redact/", response_model=TranscriptChangeOut)
+@router.post(f"{_BASE}/{{number}}/passages/{{passage_number}}/redact/", response_model=PassageRedactOut)
 async def redact_passage(
     project_key: str,
     number: int,
@@ -565,17 +566,17 @@ async def redact_passage(
     data: PassageRedactIn | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> TranscriptChangeOut:
+) -> PassageRedactOut:
     """Hide a span of a passage (``start``, ``end``), or all of it, and its history from all but administrators.
 
-    A signed-in person's act: any API key gets 403 ``api_key_not_allowed``.
+    A signed-in person's act: any API key gets 403 ``api_key_not_allowed``. Never refused because the words
+    were copied into issues: ``quote_copies`` lists the issues that still hold a copy (the ones the caller
+    may see by ref and title, the others as ``hidden_count``), which the redaction does not change.
     """
     # As for verify, the service refuses any API key after this check, so a probe of a hidden meeting is audited.
     response.headers["Cache-Control"] = _NO_STORE
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
-    return await _review.redact(
-        db, await _conversation(db, meeting), passage_number, data or PassageRedactIn(), current_user
-    )
+    return await quote_copies.redact(db, meeting, passage_number, data or PassageRedactIn(), current_user)
 
 
 @router.get(f"{_BASE}/{{number}}/redactions/", response_model=PaginatedResponse[PassageRedactionOut])

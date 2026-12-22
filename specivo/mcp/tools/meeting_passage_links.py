@@ -46,7 +46,13 @@ from specivo.services import meeting_participants, nameable_users, passage_link_
 from specivo.services.entity_link_types import decision_ref
 from specivo.services.meeting_action_item_reads import items_out
 from specivo.services.meeting_action_item_service import MeetingActionItemService
-from specivo.services.passage_link_service import CODE_LINK_EXISTS, PassageLinkService
+from specivo.services.passage_link_service import (
+    CODE_LINK_EXISTS,
+    MEETING_HAS_REDACTIONS,
+    NOT_REQUESTED,
+    CreatedIssue,
+    PassageLinkService,
+)
 from specivo.services.permission_service import Permission
 
 _links = PassageLinkService()
@@ -227,15 +233,25 @@ async def _create_issue(
         **sel.body(),
     }
     body = validated(PassageIssueCreate, fields)
-    issue, link, copied = await _links.create_issue(session, target.meeting, body, user)
-    out = await _link_out(session, link, user)
-    quote = (
-        "the quote was copied into the description"
-        if copied
-        else "the quote was not copied (copy_quote=true copies it)"
-    )
-    head = f"Created {issue.display_key} from {_where(target, parts_text(out.parts))}: {quote}."
+    made = await _links.create_issue(session, target.meeting, body, user)
+    issue = made.issue
+    out = await _link_out(session, made.link, user)
+    head = f"Created {issue.display_key} from {_where(target, parts_text(out.parts))}: {_copy_text(made)}."
     return f"created:{issue.display_key}", f"{head}\n{_link_line(out)}"
+
+
+def _copy_text(made: CreatedIssue) -> str:
+    """What the answer says of the quote: copied, or not and why."""
+    if made.copied:
+        return "the quote was copied into the description"
+    if made.not_copied_reason == MEETING_HAS_REDACTIONS:
+        return (
+            "the quote was not copied, only the link to the passages: the meeting has redactions, "
+            "so its words are never copied into issues"
+        )
+    if made.not_copied_reason == NOT_REQUESTED:
+        return "the quote was not copied (copy_quote=true copies it)"
+    return "the quote was not copied: the selection has no words left to copy"
 
 
 async def _decision(
