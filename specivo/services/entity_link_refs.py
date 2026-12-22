@@ -20,6 +20,9 @@ The grammar::
             | "meeting:" KEY "/" N            a meeting         meeting:ACME/12
             | "decision:" KEY "/" N           a decision        decision:ACME/12
             | "attachment:" N | "commit:" SHA | "pr:" N
+            | "version:" KEY "/" name-or-id   a version         version:ACME/1.4.0
+            | "sprint:" KEY "/" name-or-id    a sprint          sprint:ACME/Sprint 12
+            | "pattern:" KEY "/" N            a recurring pattern  pattern:ACME/3
     anchor  = "p" N                           a passage of a meeting      meeting:ACME/12#p41
             | N                               a comment of an issue/page  ACME-12#3, wiki:ACME/slug#2
     time    = reserved for point-in-time refs (metric weeks): parsed and refused for now
@@ -27,7 +30,9 @@ The grammar::
 Schemes and keys are read in any case; the canonical form has the scheme in
 lower case and the project key in upper case. ``KEY`` is a project key or a
 retired key of a renamed project (an alias): which project it names is
-decided by :mod:`specivo.services.project_keys`, never here.
+decided by :mod:`specivo.services.project_keys`, never here. Versions, sprints
+and patterns are in the grammar but not in the link graph
+(:mod:`specivo.services.plan_refs`).
 """
 
 from __future__ import annotations
@@ -114,6 +119,14 @@ def parse_number(text: str, what: str) -> int:
     if not (text.isascii() and text.isdigit()) or len(text) > 10 or not 0 < int(text) <= MAX_NUMBER:
         raise RefError(MALFORMED, f"{what} must be a positive number")
     return int(text)
+
+
+def as_row_id(text: str) -> int | None:
+    """*text* as a row id when it is one (a positive number of at most :data:`MAX_NUMBER`), else None."""
+    try:
+        return parse_number(text, "An id")
+    except RefError:
+        return None
 
 
 def split_endings(text: str) -> tuple[str, str | None]:

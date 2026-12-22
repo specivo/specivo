@@ -210,9 +210,10 @@ async def test_texts_that_are_no_ref_answer_an_error_code(db_session: AsyncSessi
 
 def test_every_item_type_of_the_grammar_is_checked() -> None:
     from specivo.services.entity_link_types import ITEM_TYPES
+    from specivo.services.plan_refs import REF_ONLY_TYPES
     from specivo.services.ref_resolution import _RESOLVERS
 
-    assert set(_RESOLVERS) == set(ITEM_TYPES)
+    assert set(_RESOLVERS) == set(ITEM_TYPES) | set(REF_ONLY_TYPES)
 
 
 async def test_more_refs_than_the_limit_are_refused(db_session: AsyncSession, cast: Cast) -> None:

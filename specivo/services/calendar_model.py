@@ -55,6 +55,11 @@ MAX_OVERDUE = 200
 DEFAULT_DAYS_AHEAD = 7
 #: The longest scope text read at all.
 MAX_SCOPE_CHARS = 200
+#: The most kinds one read names (REST and MCP alike, comma-separated parts counted one by one).
+MAX_KINDS = 20
+
+#: Kinds whose title already names the item: pages show no ref before it (agents still get it).
+_TITLED_KINDS = frozenset({VERSION, SPRINT, RECURRING})
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +112,8 @@ class CalendarItem:
     ``end`` (the last day, inclusive). Timed items have aware ``start`` and
     ``end`` instants and the ``timezone`` they were planned in. ``ref`` is
     the item's ref in the item-ref grammar (``ACME-12``) when its kind has
-    one, else None; ``url`` is always set. ``source_id`` is the id of the row
+    one (``version:ACME/1.4.0``, ``pattern:ACME/3`` for plans), else None;
+    ``url`` is always set. ``source_id`` is the id of the row
     behind it (issue, version, sprint, pattern), ``updated_at`` and
     ``lock_version`` its last change, for feeds that need stable UIDs and
     sequence numbers.
@@ -138,6 +144,27 @@ class CalendarItem:
         """Whether a marker other than ``overdue`` is set."""
         return any(marker.at_risk for marker in self.markers)
 
+    @property
+    def display_ref(self) -> str | None:
+        """The ref a page shows before the title: none for a version, sprint or pattern, whose title names it."""
+        return None if self.kind in _TITLED_KINDS else self.ref
+
+    def typed_bounds(self) -> dict[str, str | None]:
+        """``start_date``/``end_date`` (all-day) or ``start_at``/``end_at`` (timed), as ISO texts; the rest None."""
+        if self.all_day:
+            return {
+                "start_date": _date_of(self.start).isoformat(),
+                "end_date": _date_of(self.end).isoformat() if self.end is not None else None,
+                "start_at": None,
+                "end_at": None,
+            }
+        return {
+            "start_date": None,
+            "end_date": None,
+            "start_at": self.start.isoformat(),
+            "end_at": self.end.isoformat() if self.end is not None else None,
+        }
+
     def first_day(self, zone: tzinfo) -> date:
         """The day the item starts on, in *zone* for a timed item."""
         return _day_of(self.start, zone)
@@ -158,6 +185,7 @@ class CalendarItem:
             "start": self.start.isoformat(),
             "end": self.end.isoformat() if self.end is not None else None,
             "all_day": self.all_day,
+            **self.typed_bounds(),
             "status": self.status,
             "closed": self.closed,
             "at_risk": self.at_risk,
@@ -168,6 +196,11 @@ class CalendarItem:
         if self.series_id is not None:
             out["series_id"] = self.series_id
         return out
+
+
+def _date_of(value: date | datetime) -> date:
+    """The date of an all-day bound (a date-time one is taken at its own date)."""
+    return value.date() if isinstance(value, datetime) else value
 
 
 def _day_of(value: date | datetime, zone: tzinfo) -> date:

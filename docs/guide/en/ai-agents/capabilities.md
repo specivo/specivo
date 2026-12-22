@@ -54,8 +54,8 @@ get the issues, not just text matches.
 |---|---|
 | `ACME-12` | an issue |
 | `wiki:ACME/<slug>` | a wiki page |
-| `version:ACME/<name>` | a version and the issues planned for it |
-| `sprint:ACME/<name>` | a sprint and its issues |
+| `version:ACME/<name>` | a version and the issues planned for it (a number that is no version's name is read as its id) |
+| `sprint:ACME/<name>` | a sprint and its issues (likewise, by name or id) |
 | `tag:ACME/<name>` | a tag and the issues and pages that carry it |
 | `component:ACME/<value>` | a component (the `component` metadata value) |
 | `metadata:ACME/<key>/<value>` | the value of another metadata key your project lists (see below) |
@@ -264,6 +264,16 @@ Every item an agent can cite has a **ref**, the same text the tools print:
 | `attachment:7` | a file on an issue, a comment or a wiki page |
 | `commit:3f9a2c41b7e0` | a commit, by its SHA or the first 4 or more characters of it |
 | `pr:5` | a pull request (the number the link graph prints, not the forge's) |
+| `version:ACME/1.4.0` | a version, by its name (a number is also read as its id) |
+| `sprint:ACME/Sprint 12` | a sprint, by its name (a number is also read as its id) |
+| `pattern:ACME/3` | a recurring task's pattern, by its id |
+
+The agenda (`specivo_agenda`, `GET /api/v1/agenda/`) gives every version, sprint and recurring task
+it lists one of these refs, so an agent can pass it on: to `specivo_resolve_refs`, and a version or
+sprint to `specivo_get_links` as a starting point. A name names the oldest version (or sprint) of
+the project with that name, and a name wins over an id. So the agenda gives a version or sprint a
+ref by its id when its name holds `#`, `@` or a control character, or when an older one has the
+same name; in the rare case that its id is also another one's name, it lists it without a ref.
 
 Schemes and project keys are read in any case. A project that was renamed keeps answering to its old
 key, so an old citation still works, and so does the key of an issue from before it was moved. A
@@ -278,7 +288,9 @@ once. For each one it answers:
   agent that works for a person sees only the meetings that person may open). A file, commit or pull
   request is visible through what it belongs to: a file through its issue, comment or wiki page (a
   meeting recording never), a commit or pull request through an issue it is linked to, and a commit
-  SHA also through an issue whose `commits` field holds it. An abbreviated SHA in that field
+  SHA also through an issue whose `commits` field holds it. A version, sprint or pattern is visible
+  when you may view the issues of its project (with issue tracking turned on), and a private pattern
+  only when you would see its private issues. An abbreviated SHA in that field
   and a visible full SHA it matches count as one commit. Use a longer prefix or the full SHA
   when several visible commits share a prefix. A check for that shared prefix returns `visible: false`;
 - `url` and `updated_at`, and with `since` (an ISO date or time) `changed`: whether it changed after

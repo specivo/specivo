@@ -280,7 +280,7 @@ class WikiPageType(ItemType):
     @override
     def parse_body(self, rest: str) -> tuple[str | None, Any]:
         """``ACME/release-process`` gives ``("ACME", "release-process")``: the slug as written, slashes trimmed."""
-        project_key, slug = _keyed_body(rest, "A wiki ref is wiki:KEY/<slug>, e.g. wiki:ACME/release-process")
+        project_key, slug = keyed_body(rest, "A wiki ref is wiki:KEY/<slug>, e.g. wiki:ACME/release-process")
         slug = slug.strip().strip("/").strip()
         if not slug:
             raise RefError(MALFORMED, "A wiki ref is wiki:KEY/<slug>, e.g. wiki:ACME/release-process")
@@ -521,7 +521,7 @@ class MeetingType(ItemType):
 
     @override
     def _parse_rest(self, rest: str) -> tuple[str, int]:
-        project_key, number = _keyed_body(rest, "A meeting ref is meeting:KEY/<number>, e.g. meeting:ACME/12")
+        project_key, number = keyed_body(rest, "A meeting ref is meeting:KEY/<number>, e.g. meeting:ACME/12")
         return project_key, parse_number(number.strip(), "A meeting number")
 
     @override
@@ -584,7 +584,7 @@ class DecisionType(ItemType):
 
     @override
     def _parse_rest(self, rest: str) -> tuple[str, int]:
-        project_key, number = _keyed_body(rest, "A decision ref is decision:KEY/<number>, e.g. decision:ACME/12")
+        project_key, number = keyed_body(rest, "A decision ref is decision:KEY/<number>, e.g. decision:ACME/12")
         return project_key, parse_number(number.strip(), "A decision number")
 
     @override
@@ -645,7 +645,7 @@ class DecisionType(ItemType):
         return out
 
 
-def _keyed_body(rest: str, message: str) -> tuple[str, str]:
+def keyed_body(rest: str, message: str) -> tuple[str, str]:
     """``("ACME", "<rest>")`` of ``ACME/<rest>``, the key in upper case; ``RefError`` without a key."""
     project_key, sep, tail = rest.strip().partition("/")
     project_key = project_key.strip()
@@ -710,16 +710,18 @@ def parse_item_ref(text: str) -> ItemRef:
     ``unsupported_time``. Pure: no database, so the answer says nothing about
     what exists.
     """
+    from specivo.services import plan_refs  # the grammar's types that are no graph nodes
+
     body, anchor_text = split_endings(text)
     scheme, sep, rest = body.partition(":")
     scheme = scheme.strip().lower()
     if not sep or scheme == "issue":
         handler: ItemType = ITEM_TYPES[ISSUE]
         rest = rest if sep else body
-    elif scheme in _BY_SCHEME:
-        handler = _BY_SCHEME[scheme]
-    else:
+    elif (found := _BY_SCHEME.get(scheme) or plan_refs.BY_SCHEME.get(scheme)) is None:
         raise RefError(UNKNOWN_TYPE, f"'{scheme}:' is not a kind of item")
+    else:
+        handler = found
     project_key, key = handler.parse_body(rest)
     anchor = parse_anchor(anchor_text) if anchor_text is not None else None
     if anchor is not None and anchor.kind not in handler.anchor_kinds:
@@ -729,7 +731,9 @@ def parse_item_ref(text: str) -> ItemRef:
 
 def format_item_ref(ref: ItemRef) -> str:
     """The canonical text of *ref*: the scheme in lower case, the key as parsed, ``#<anchor>`` when there is one."""
-    handler = item_type(ref.type)
+    from specivo.services.plan_refs import REF_ONLY_TYPES
+
+    handler = REF_ONLY_TYPES.get(ref.type) or item_type(ref.type)
     body = handler.format_body(ref.project_key, ref.key)
     text = f"{handler.scheme}:{body}" if handler.scheme else body
     return text if ref.anchor is None else f"{text}#{ref.anchor.text}"

@@ -5,7 +5,9 @@ Split from ``entity_link_nodes``, which reads the hubs once they are resolved.
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from typing import Any
+
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.member import Member
@@ -31,6 +33,7 @@ from specivo.services.entity_link_nodes import (
     metadata_node,
 )
 from specivo.services.entity_link_people import listable_people
+from specivo.services.entity_link_refs import as_row_id
 
 
 def is_hub_ref(ref: str) -> bool:
@@ -90,9 +93,13 @@ async def _resolve_in_project(session: AsyncSession, project: Project, scheme: s
     }
     model = models[scheme]
     match = func.lower(model.name) == name.lower() if scheme == NODE_TAG else model.name == name
-    hub_id = await session.scalar(
-        select(model.id).where(model.project_id == project.id, match).order_by(model.id).limit(1)
-    )
+    order: tuple[Any, ...] = (model.id,)
+    if scheme != NODE_TAG and (row_id := as_row_id(name)) is not None:
+        # A version or sprint also by its id (the agenda's ref of a name a ref cannot carry); a name wins.
+        order = (case((match, 0), else_=1), model.id)
+        match = or_(match, model.id == row_id)
+    stmt = select(model.id).where(model.project_id == project.id, match).order_by(*order).limit(1)
+    hub_id = await session.scalar(stmt)
     if hub_id is None:
         raise NotFoundError(f"{scheme.capitalize()} {rest!r} not found")
     return (scheme, hub_id)

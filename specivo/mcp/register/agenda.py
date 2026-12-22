@@ -11,7 +11,10 @@ from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
 from specivo.mcp.tools.agenda import _agenda
 from specivo.mcp.untrusted import UserText
-from specivo.services.calendar_model import MAX_SCOPE_CHARS
+from specivo.services.calendar_model import MAX_KINDS, MAX_SCOPE_CHARS
+
+#: The longest comma-separated kinds text: room for MAX_KINDS of the longest kind names.
+MAX_KINDS_CHARS = MAX_KINDS * 16
 
 
 @mcp.tool(
@@ -25,7 +28,7 @@ from specivo.services.calendar_model import MAX_SCOPE_CHARS
         "since": "ISO date; default today.",
         "until": "Date (whole day) or date-time (exclusive); default since + 7 days.",
         "scope": "",
-        "kinds": "Default: all but issue_span.",
+        "kinds": "Default: all but issue_span; a list or one comma-separated text.",
         "format": "",
     },
 )
@@ -46,14 +49,16 @@ async def specivo_agenda(
         ),
     ] = "me",
     kinds: Annotated[
-        list[str] | None,
+        Annotated[list[Annotated[str, Field(max_length=MAX_KINDS_CHARS)]], Field(max_length=MAX_KINDS)]
+        | Annotated[str, Field(max_length=MAX_KINDS_CHARS)]
+        | None,
         Field(
             description=(
                 "Only these kinds (default: all but issue_span): issue_due, issue_start, issue_span (an issue "
                 "from start to due as one item), version, sprint, recurring (occurrences not generated yet), "
-                "meeting (meetings and meeting series occurrences, with times)."
+                "meeting (meetings and meeting series occurrences, with times). A list, or one comma-separated "
+                f"text; at most {MAX_KINDS}."
             ),
-            max_length=10,
         ),
     ] = None,
     format: Annotated[
@@ -68,8 +73,11 @@ async def specivo_agenda(
     ``start``, ``version``, ``sprint`` (with its range) and ``recur`` (a
     recurring task's next occurrence, not yet an issue) likewise. It ends with
     ``Overdue (N): ACME-17 (due 2026-11-28), ...``: open issues due before the
-    window. JSON has every item with ``ref`` (ACME-12; null for versions,
-    sprints and recurring tasks), ``url``, ``date``, ``start``/``end``,
+    window. JSON has every item with ``ref`` (ACME-12, meeting:ACME/12,
+    version:ACME/1.4.0, sprint:ACME/Sprint 12, pattern:ACME/3 for a recurring
+    task; pass it to specivo_resolve_refs or specivo_get_links), ``url``,
+    ``date``, ``start``/``end`` (ISO texts) and the same typed in
+    ``start_date``/``end_date`` (all-day) or ``start_at``/``end_at`` (timed),
     ``status``, ``at_risk`` and ``markers``, plus ``overdue`` and
     ``truncated``.
 

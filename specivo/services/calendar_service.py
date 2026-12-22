@@ -59,6 +59,7 @@ from specivo.services.calendar_model import (
     ISSUE_SPAN,
     ISSUE_START,
     MAX_ITEMS,
+    MAX_KINDS,
     MAX_WINDOW_DAYS,
     MEETING,
     RECURRING,
@@ -109,10 +110,16 @@ def default_kinds() -> frozenset[str]:
 
 
 def parse_kinds(kinds: Iterable[str] | str | None) -> frozenset[str]:
-    """The kinds asked for (comma-separated texts are split); the defaults when none; 422 (``kinds``) for unknown."""
+    """The kinds asked for (comma-separated texts are split); the defaults when none.
+
+    422 (``kinds``) for an unknown kind or more than ``MAX_KINDS`` of them.
+    """
     if isinstance(kinds, str):
         kinds = [kinds]
-    wanted = {part.strip().lower() for text in kinds or () for part in text.split(",") if part.strip()}
+    parts = [part.strip().lower() for text in kinds or () for part in text.split(",") if part.strip()]
+    if len(parts) > MAX_KINDS:
+        raise ValidationError(f"At most {MAX_KINDS} kinds", field="kinds")
+    wanted = set(parts)
     if not wanted:
         return default_kinds()
     unknown = wanted - known_kinds()
@@ -204,7 +211,7 @@ def _sort_key(window: CalendarWindow, item: CalendarItem) -> tuple:
         at.timestamp() if at is not None else 0.0,
         _KIND_ORDER.get(item.kind, len(_KIND_ORDER)),
         item.project_key,
-        item.ref or "",
+        item.display_ref or "",
         item.title,
         item.source_id or 0,
     )

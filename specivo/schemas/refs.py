@@ -22,7 +22,8 @@ class ResolveRefsIn(BaseModel):
         max_length=RESOLVE_REFS_MAX,
         description=(
             f"Up to {RESOLVE_REFS_MAX} refs: ACME-12, ACME-12#3 (a comment), wiki:ACME/slug, meeting:ACME/12, "
-            "meeting:ACME/12#p41 (a passage), decision:ACME/12, attachment:7, commit:<sha>, pr:5. "
+            "meeting:ACME/12#p41 (a passage), decision:ACME/12, attachment:7, commit:<sha>, pr:5, "
+            "version:ACME/1.4.0, sprint:ACME/<name> (by name or id), pattern:ACME/3. "
             "Project keys may be a renamed project's old key."
         ),
     )

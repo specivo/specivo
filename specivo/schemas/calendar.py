@@ -24,16 +24,20 @@ class CalendarItemOut(BaseModel):
 
     kind: str = Field(description="issue_due, issue_start, issue_span, version, sprint, recurring or meeting")
     ref: str | None = Field(
-        description="The item's ref (ACME-12, meeting:ACME/12), or null for kinds without refs and for a meeting "
-        "series' occurrence that has no meeting yet"
+        description="The item's ref: ACME-12, meeting:ACME/12, version:ACME/1.4.0, sprint:ACME/Sprint 12 or "
+        "pattern:ACME/3 (a recurring task's pattern); null for a meeting series' occurrence that has no meeting yet"
     )
     url: str
     title: str
     project: str
     date: dt.date = Field(description="The day the item is listed on, in your time zone")
-    start: str = Field(description="ISO date (all-day) or date-time (timed)")
+    start: str = Field(description="ISO date (all-day) or date-time (timed); typed in start_date or start_at")
     end: str | None = Field(description="Last day (inclusive) of a span, or the end of a timed item")
-    all_day: bool
+    all_day: bool = Field(description="true: start_date/end_date are set; false: start_at/end_at are")
+    start_date: dt.date | None = Field(description="The first day of an all-day item; null for a timed one")
+    end_date: dt.date | None = Field(description="The last day (inclusive) of an all-day span; null otherwise")
+    start_at: dt.datetime | None = Field(description="The start of a timed item (with its offset); null for all-day")
+    end_at: dt.datetime | None = Field(description="The end of a timed item; null for all-day or without an end")
     timezone: str | None = Field(None, description="The time zone a timed or recurring item was planned in")
     series_id: int | None = Field(None, description="The meeting series of an occurrence that has no meeting yet")
     status: str | None
