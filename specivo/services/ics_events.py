@@ -45,7 +45,7 @@ FALLBACK_DAYS = 180
 #: Characters iCalendar text may not hold (RFC 5545 CONTROL, plus the C1 controls), and
 #: line breaks: CR/LF and the Unicode ones some readers split lines on (NEL, U+2028, U+2029).
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-_BREAK_RE = re.compile(r"\s*[\r\n\x85  ]+\s*")
+_BREAK_RE = re.compile(r"\s*[\r\n\x85\u2028\u2029]+\s*")
 
 
 # ---------------------------------------------------------------------------

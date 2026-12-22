@@ -1,6 +1,6 @@
 """A feed with issues, versions, sprints and recurring patterns writes the same bytes as the stored fixture.
 
-The fixture (``tests/fixtures/ics/feed_golden.ics``) was written by this test
+The fixtures (``tests/fixtures/ics/feed_golden_<span>.ics``, one per issue span) were written by this test
 before a refactor of the feed modules, so a change that alters the body shows
 up here. Ids and change times differ between runs, so the test pins every
 ``updated_at`` of the world to one instant and writes each id as the name of

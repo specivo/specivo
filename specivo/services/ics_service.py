@@ -70,9 +70,9 @@ from icalendar import Calendar, Event, vDuration, vText
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# The kinds that write their own events register themselves when imported.
+# Imported for their side effect, each registers its feed kind (one noqa covers both: they bind one name).
 import specivo.services.ics_meetings
-import specivo.services.ics_patterns  # noqa: F401  (registers the recurring kind)
+import specivo.services.ics_patterns  # noqa: F401
 from specivo.core.app_url import absolute_url
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError

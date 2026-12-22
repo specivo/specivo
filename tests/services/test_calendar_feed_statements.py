@@ -35,8 +35,10 @@ async def cw(db_session: AsyncSession, frozen_now) -> CalendarWorld:  # noqa: F8
     return await build_calendar_world(db_session, "ICSN")
 
 
-async def _count(session: AsyncSession, call: Any) -> int:
-    clear_role_cache()
+async def _count(session: AsyncSession, call: Any, *, cold: bool = True) -> int:
+    """The statements *call* runs; *cold* empties the session's role cache first."""
+    if cold:
+        clear_role_cache(session)
     with recorded_statements(session) as statements:
         await call()
     return len(statements)
@@ -64,8 +66,10 @@ async def test_a_project_feed_resolves_its_scope_once(
     now = await _count(db_session, build)
     assert calls == [scope]
 
-    resolve_alone = await _count(db_session, lambda: real_resolve(db_session, cw.alex, scope))
-    assert resolve_alone >= 1
+    # The second resolve of the legacy path finds the roles the first one cached: count one like it.
+    await _count(db_session, lambda: real_resolve(db_session, cw.alex, scope))
+    second_resolve = await _count(db_session, lambda: real_resolve(db_session, cw.alex, scope), cold=False)
+    assert second_resolve >= 1
 
     real_items = calendar_service.CalendarService.items
 
@@ -89,5 +93,5 @@ async def test_a_project_feed_resolves_its_scope_once(
     calls.clear()
     before = await _count(db_session, build)
     assert calls == [scope, scope]
-    assert before - now == resolve_alone
+    assert before - now == second_resolve
     assert await build() == first
