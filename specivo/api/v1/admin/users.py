@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.api.v1.admin import refuse_api_key, require_admin_api, require_admin_session_api
+from specivo.api.v1.admin import require_admin_api, require_admin_session_api
 from specivo.api.v1.hermes_receivers import created_out, patched_out
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError
@@ -33,6 +33,7 @@ from specivo.services.api_key_scope import project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.auth_utils import hash_password
+from specivo.services.browser_session import require_browser_session
 from specivo.services.calendar_feed_revocation import admin_revoke_feeds
 from specivo.services.email_change_service import EmailChangeService
 from specivo.services.hermes_receiver_service import HermesReceiverService
@@ -142,7 +143,7 @@ async def create_user(
     from specivo.core.config import get_settings
 
     if data.password or data.is_admin or not data.is_service_account:
-        refuse_api_key(request)
+        require_browser_session(admin.id)
 
     settings = get_settings()
     if data.password and len(data.password) < settings.password_min_length:
@@ -693,7 +694,7 @@ async def update_user_hermes_receiver(
 ) -> HermesReceiverPatched:
     """Rename or switch off with a key; rotating the secret or switching it on needs a signed-in session."""
     if body.rotate_secret or body.is_active:
-        refuse_api_key(request)
+        require_browser_session(admin.id)
     target = await _get_user_or_404(db, user_id)
     receiver = await _hermes_svc.get_for_user(db, target.id, receiver_id)
     secret = await _hermes_svc.update(

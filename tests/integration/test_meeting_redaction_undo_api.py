@@ -26,6 +26,7 @@ from tests.integration.test_meeting_redaction_purge_api import (
     _cookies,
     _leaks,
     _redacted_meeting,
+    _replayed,
     _session,
     _token,
 )
@@ -108,6 +109,8 @@ async def test_undo_is_refused_to_keys_tokens_agents_non_instance_admins_and_wit
     assert resp.status_code == 403
     for who in ("manager", "admin"):
         resp = await client.post(path, json={"confirm": True}, headers=await _token(client, world, who))
+        assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
+        resp = await client.post(path, json={"confirm": True}, headers=await _replayed(client, world, who))
         assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
     # A project administrator may see and purge the text, but not undo the redaction.
     for who in ("author", "manager"):

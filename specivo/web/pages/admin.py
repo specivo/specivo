@@ -67,22 +67,23 @@ async def require_admin(
 
 
 async def require_admin_session(
-    request: Request,
     user: Annotated[User, Depends(require_admin)],
 ) -> User:
-    """An admin signed in with a session; an admin API key sent as a Bearer header is refused.
+    """An admin signed in with a browser session; an API key or a login token is refused (403).
 
     Web pages no longer accept ``Authorization: Bearer spv_...`` at all
-    (``specivo.core.security.presents_api_key``), so the key check below is
-    defence in depth: a request without a session cookie is not
+    (``specivo.core.security.presents_api_key``), so the key part of the check
+    is defence in depth: a request without a session cookie is not
     CSRF-checked, and a form that hands out a way to sign in (reactivating an
     account, the sign-in settings) must never become a side door around the
     session-only admin API routes (``specivo.api.v1.admin.require_admin_session_api``).
+    The check is that one's (``specivo.services.browser_session``): a
+    Bearer login token, or one replayed as the cookie without its browser
+    binding, is refused too.
     """
-    from fastapi import HTTPException
+    from specivo.services.browser_session import require_browser_session
 
-    if getattr(request.state, "api_key_id", None) is not None:
-        raise HTTPException(status_code=403, detail="A signed-in session is required")
+    require_browser_session(user.id)
     return user
 
 

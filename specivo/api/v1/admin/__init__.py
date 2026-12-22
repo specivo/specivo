@@ -11,6 +11,7 @@ from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.browser_session import require_browser_session
 
 
 async def require_global_admin(db: AsyncSession, user: User, message: str = "Admin access required") -> None:
@@ -52,10 +53,9 @@ def refuse_api_key(request: Request) -> None:
 
 
 def require_admin_session_api(
-    request: Request,
     current_user: User = Depends(require_admin_api),
 ) -> User:
-    """Dependency: an admin signed in with a session (JWT), never with an API key.
+    """Dependency: an admin signed in with a browser session, never with an API key or a login token.
 
     For every admin action that hands out a way to sign in or to act as
     someone: the SSO configuration (providers, group mappings, sign-in
@@ -65,7 +65,9 @@ def require_admin_session_api(
     turn itself into a session (reset another admin's password, then sign
     in) or register a rogue identity provider that maps its users to admins.
     Taking access away (lock, deactivate, revoke) stays key-accessible, so
-    incident automation keeps working.
+    incident automation keeps working. A login token (Bearer, or replayed as
+    the session cookie without its browser binding) is refused like a key:
+    a script that holds the token is not the administrator at the browser.
     """
-    refuse_api_key(request)
+    require_browser_session(current_user.id)
     return current_user

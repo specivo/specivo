@@ -53,8 +53,8 @@ from specivo.models.project import Project
 from specivo.models.setting import Setting
 from specivo.models.user import User
 from specivo.schemas.calendar_feed import CalendarFeedCreate, CalendarFeedOut, CalendarFeedPatch
-from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.browser_session import require_browser_session
 from specivo.services.calendar_access import resolve_scope
 from specivo.services.calendar_model import SCOPE_ME, CalendarScope
 from specivo.services.ics_service import FeedOptions, parse_feed_kinds
@@ -132,12 +132,8 @@ async def set_feeds_enabled(session: AsyncSession, enabled: bool, actor: User, r
     )
     if old == enabled:
         return enabled
-    if enabled and acting_principal.through_key(actor.id):
-        raise AppError(
-            code="api_key_not_allowed",
-            message=_("Turning calendar feeds on needs a signed-in session; API keys cannot do it."),
-            status_code=403,
-        )
+    if enabled:
+        require_browser_session(actor.id, _("Turning calendar feeds on needs a signed-in browser session."))
     await session.execute(
         update(Setting).where(Setting.key == ENABLED_SETTING_KEY).values(value="true" if enabled else "false")
     )

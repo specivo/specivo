@@ -49,6 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import base_path
 from specivo.core.auth_cookies import set_auth_cookies
+from specivo.core.browser_binding import binding_for_token
 from specivo.core.client_ip import get_client_ip, rate_limit_subject
 from specivo.core.config import Settings, get_settings
 from specivo.core.database import DbSession
@@ -396,6 +397,7 @@ async def sso_callback(
         settings,
         remember=True,
         refresh_max_age=remaining,
+        browser_binding=binding_for_token(result.access_token),
     )
     _clear_tx_cookie(response, settings)
     response.headers["Cache-Control"] = "no-store"

@@ -32,13 +32,13 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 
-from specivo.core.exceptions import AppError, PermissionDeniedError
+from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.user import User
-from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.browser_session import require_browser_session
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -105,17 +105,13 @@ async def admin_revoke_feeds(session: AsyncSession, target: User, actor: User, r
     """Revoke every feed of *target* as administrator *actor*; returns the count. Always audited.
 
     403 for anyone who is not an instance administrator in this call, and 403
-    ``api_key_not_allowed`` through an API key (REST or MCP): the routes take a signed-in session
-    only, and this check keeps any other caller to the same rule.
+    ``api_key_not_allowed`` through an API key (REST or MCP) or a login token: the routes take a
+    browser session only (``specivo.services.browser_session``), and this check keeps any
+    other caller to the same rule.
     """
     if not is_global_admin(actor):
         raise PermissionDeniedError("Admin access required")
-    if acting_principal.through_key(actor.id):
-        raise AppError(
-            code="api_key_not_allowed",
-            message=_("Revoking another person's calendar feeds needs a signed-in session; API keys cannot do it."),
-            status_code=403,
-        )
+    require_browser_session(actor.id, _("Revoking another person's calendar feeds needs a signed-in browser session."))
     count = await revoke_all_feeds(session, target.id)
     await SecurityAuditService().log_event(
         session,

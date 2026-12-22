@@ -51,6 +51,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.account_status import require_session_account
+from specivo.core.browser_binding import request_is_bound
 from specivo.core.client_ip import get_client_ip
 from specivo.core.config import get_settings
 from specivo.core.constants import API_KEY_PREFIX, JWT_ALGORITHM
@@ -401,6 +402,16 @@ async def get_account_user(current_user: User = Depends(get_current_user)) -> Us
     return current_user
 
 
+def _sign_in_refreshed(request: Request, user: User, *, enforce: bool) -> User:
+    """Mark the user of a silent refresh signed in: a browser only if the refresh renewed its binding."""
+    from specivo.services import acting_principal
+
+    if enforce:
+        _enforce_password_change(user, request)
+    renewed = request.state.refreshed_tokens.get("browser_binding")
+    return acting_principal.sign_in(user, by_token=renewed is None)
+
+
 async def _refused_jwt(request: Request, db: AsyncSession, exc: AppError, *, from_cookie: bool, enforce: bool) -> User:
     """A refused access JWT: the user of a silent refresh, else the refusal, audited unless routine.
 
@@ -408,13 +419,9 @@ async def _refused_jwt(request: Request, db: AsyncSession, exc: AppError, *, fro
     the ``Authorization: Bearer`` path: those callers manage their own tokens.
     """
     if from_cookie and exc.code == "auth_token_expired":
-        from specivo.services import acting_principal
-
         refreshed = await try_silent_refresh(request, db)
         if refreshed is not None:
-            if enforce:
-                _enforce_password_change(refreshed, request)
-            return acting_principal.sign_in(refreshed)
+            return _sign_in_refreshed(request, refreshed, enforce=enforce)
         raise exc  # not audited: a browser session that ran out is routine
     if exc.code != SERVICE_BUSY:  # a busy server is not a bad token
         await _log_auth_failure(db, "invalid_jwt", request)
@@ -445,7 +452,9 @@ async def authenticate_request(
 
     Returns the authenticated ``User`` model instance; a session or login
     token also marks it signed in for the request (``acting_principal.sign_in``,
-    a token as such: it is not a browser).
+    a token as such: it is not a browser). The cookie counts as a browser
+    session only with the session's ``browser_binding`` cookie
+    (``specivo.core.browser_binding``); without it, it counts as a token.
     Raises ``AppError(401)`` on any auth failure.
     """
     from specivo.services import acting_principal
@@ -470,9 +479,7 @@ async def authenticate_request(
         if from_cookie:
             refreshed = await try_silent_refresh(request, db)
             if refreshed is not None:
-                if enforce_password_change:
-                    _enforce_password_change(refreshed, request)
-                return acting_principal.sign_in(refreshed)
+                return _sign_in_refreshed(request, refreshed, enforce=enforce_password_change)
         # Not audited: a request without credentials is routine (a signed-out
         # tab, a probe), and would be one row per request.
         raise AppError(
@@ -537,7 +544,10 @@ async def authenticate_request(
 
     if enforce_password_change:
         _enforce_password_change(user, request)
-    return acting_principal.sign_in(user, by_token=not from_cookie)
+    # A browser session is the cookie plus the binding its sign-in set (specivo.core.browser_binding):
+    # a login token a script replays as the cookie counts like a Bearer token.
+    in_browser = from_cookie and request_is_bound(request, token)
+    return acting_principal.sign_in(user, by_token=not in_browser)
 
 
 # ---------------------------------------------------------------------------

@@ -66,9 +66,13 @@ async def try_silent_refresh(request: Request, db: AsyncSession) -> User | None:
         logger.debug("Silent token refresh refused: %s", exc.code)
         return None
 
+    from specivo.core.browser_binding import renewed_binding
+
     request.state.refreshed_tokens = {
         "access_token": access_token,
         "refresh_token": new_refresh_token,
         "remember": remember,
+        # Renewed only for a browser that already holds it (specivo.core.browser_binding).
+        "browser_binding": renewed_binding(request, access_token),
     }
     return refreshed_user

@@ -28,6 +28,7 @@ from sqlalchemy import event, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
+from specivo.core.browser_binding import BINDING_COOKIE
 from specivo.core.exceptions import AppError
 from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.security_audit import SecurityAuditLog
@@ -41,6 +42,7 @@ from specivo.services.calendar_feed_revocation import admin_revoke_feeds, revoke
 from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY, CalendarFeedService, feeds_enabled
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.settings_service import SettingsService
+from specivo.testing.browser_client import replayed_token_headers
 from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.oidc_mock import OMIT, MockIdP
 from specivo.testing.sso import link_identity
@@ -123,7 +125,12 @@ class _Browser:
         self.cookies: dict[str, str] = {}
 
     async def sign_in(self, login: str) -> None:
-        self.cookies["access_token"] = await _sign_in(self.client, login)
+        resp = await self.client.post("/api/v1/auth/login/", json={"login": login, "password": TEST_PASSWORD})
+        assert resp.status_code == 200, resp.text
+        self.client.cookies.clear()
+        # The session cookie and the browser binding the sign-in set: a browser session, not a replayed token.
+        self.cookies["access_token"] = resp.json()["access_token"]
+        self.cookies[BINDING_COOKIE] = _set_cookie_value(resp, BINDING_COOKIE)
         self.cookies["csrf_token"] = _set_cookie_value(await self.get("/login/"), "csrf_token")
 
     def _headers(self) -> dict[str, str]:
@@ -151,24 +158,24 @@ async def _browser(client: AsyncClient, db: AsyncSession, login: str) -> tuple[_
 
 class TestSwitch:
     async def test_turning_feeds_off_and_on_is_audited_and_applies_at_once(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         owner = await _person(db_session, "cfa_switch_owner")
         tokens = await _feeds(db_session, owner, 1)
-        assert (await admin_client.get(SWITCH_URL)).json() == {"enabled": True}
+        assert (await admin_browser_client.get(SWITCH_URL)).json() == {"enabled": True}
 
-        off = await admin_client.patch(SWITCH_URL, json={"enabled": False})
+        off = await admin_browser_client.patch(SWITCH_URL, json={"enabled": False})
         assert off.status_code == 200, off.text
         assert off.json() == {"enabled": False}
         assert await _answers(client, tokens) == [404]
-        assert (await admin_client.get(SWITCH_URL)).json() == {"enabled": False}
+        assert (await admin_browser_client.get(SWITCH_URL)).json() == {"enabled": False}
 
-        on = await admin_client.patch(SWITCH_URL, json={"enabled": True})
+        on = await admin_browser_client.patch(SWITCH_URL, json={"enabled": True})
         assert on.json() == {"enabled": True}
         assert await _answers(client, tokens) == [200]
 
         rows = await _rows(db_session, AuditEvent.CALENDAR_FEEDS_SWITCH_CHANGED)
-        admin = admin_client.state.user  # type: ignore[attr-defined]
+        admin = admin_browser_client.state.user  # type: ignore[attr-defined]
         assert [(r.user_id, r.details["old"], r.details["new"]) for r in rows] == [
             (admin.id, True, False),
             (admin.id, False, True),
@@ -212,6 +219,19 @@ class TestSwitch:
         assert _code(on) == "api_key_not_allowed"
         assert not await feeds_enabled(db_session)
 
+    async def test_a_login_token_may_turn_feeds_off_but_not_on(
+        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        """A Bearer login token, or the token a script replays as the session cookie, is no browser session."""
+        assert (await admin_client.patch(SWITCH_URL, json={"enabled": False})).status_code == 200
+        replayed = await replayed_token_headers(client, admin_client.state.token)  # type: ignore[attr-defined]
+        for headers in ({}, replayed):
+            sender = client if headers else admin_client
+            on = await sender.patch(SWITCH_URL, json={"enabled": True}, headers=headers)
+            assert on.status_code == 403, on.text
+            assert _code(on) == "api_key_not_allowed"
+        assert not await feeds_enabled(db_session)
+
     async def test_the_settings_page_has_its_own_audited_card(
         self, client: AsyncClient, db_session: AsyncSession
     ) -> None:
@@ -231,12 +251,12 @@ class TestSwitch:
         assert (row.user_id, row.details["new"]) == (admin.id, False)
 
     async def test_an_existing_false_row_is_read_and_changed_in_place(
-        self, admin_client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
     ) -> None:
         await SettingsService().set_many(db_session, {ENABLED_SETTING_KEY: "off"})
         await db_session.commit()
-        assert (await admin_client.get(SWITCH_URL)).json() == {"enabled": False}
-        assert (await admin_client.patch(SWITCH_URL, json={"enabled": True})).json() == {"enabled": True}
+        assert (await admin_browser_client.get(SWITCH_URL)).json() == {"enabled": False}
+        assert (await admin_browser_client.patch(SWITCH_URL, json={"enabled": True})).json() == {"enabled": True}
         assert await SettingsService().get(db_session, ENABLED_SETTING_KEY) == "true"
 
 
@@ -247,14 +267,14 @@ class TestSwitch:
 
 class TestRevokedWithTheAccount:
     async def test_an_admin_password_reset_revokes_the_feeds(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         target = await _person(db_session, "cfa_reset_target")
         bystander = await _person(db_session, "cfa_reset_bystander")
         tokens = await _feeds(db_session, target)
         kept = await _feeds(db_session, bystander, 1)
 
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             f"/api/v1/admin/users/{target.id}/reset-password/", json={"password": NEW_PASSWORD}
         )
 
@@ -404,21 +424,21 @@ def _revoke_url(user: User) -> str:
 
 class TestAdminRevoke:
     async def test_all_feeds_of_the_person_end_and_the_revoke_is_audited(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         target = await _person(db_session, "cfa_admin_target")
         bystander = await _person(db_session, "cfa_admin_bystander")
         tokens = await _feeds(db_session, target, 3)
         kept = await _feeds(db_session, bystander, 1)
 
-        resp = await admin_client.post(_revoke_url(target))
+        resp = await admin_browser_client.post(_revoke_url(target))
 
         assert resp.status_code == 200, resp.text
         assert resp.json() == {"revoked": 3}
         assert await _answers(client, tokens) == [404, 404, 404]
         assert await _answers(client, kept) == [200]
         [row] = [r for r in await _rows(db_session, AuditEvent.CALENDAR_FEEDS_REVOKED) if r.resource_id == target.id]
-        admin = admin_client.state.user  # type: ignore[attr-defined]
+        admin = admin_browser_client.state.user  # type: ignore[attr-defined]
         assert row.user_id == admin.id and row.resource_type == "user"
         assert row.details == {
             "reason": "admin",
@@ -428,7 +448,7 @@ class TestAdminRevoke:
         }
         assert all(token not in repr(row.details) for token in tokens)
 
-        again = await admin_client.post(_revoke_url(target))
+        again = await admin_browser_client.post(_revoke_url(target))
         assert again.json() == {"revoked": 0}
 
     async def test_a_person_who_is_not_an_administrator_is_refused(
@@ -450,6 +470,23 @@ class TestAdminRevoke:
         assert _code(resp) == "api_key_not_allowed"
         assert await _answers(client, tokens) == [200]
 
+    async def test_a_login_token_is_refused_as_bearer_and_replayed_as_the_cookie(
+        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        target = await _person(db_session, "cfa_admin_token_target")
+        tokens = await _feeds(db_session, target, 1)
+
+        bearer = await admin_client.post(_revoke_url(target))
+        replayed = await client.post(
+            _revoke_url(target),
+            headers=await replayed_token_headers(client, admin_client.state.token),  # type: ignore[attr-defined]
+        )
+
+        for resp in (bearer, replayed):
+            assert resp.status_code == 403, resp.text
+            assert _code(resp) == "api_key_not_allowed"
+        assert await _answers(client, tokens) == [200]
+
     async def test_the_service_refuses_a_call_through_a_key_as_an_mcp_tool_would_make(
         self, db_session: AsyncSession
     ) -> None:
@@ -464,8 +501,27 @@ class TestAdminRevoke:
         assert (refused.value.status_code, refused.value.code) == (403, "api_key_not_allowed")
         assert await _active(db_session, target) == 1
 
-    async def test_an_unknown_person_is_404(self, admin_client: AsyncClient) -> None:
-        assert (await admin_client.post("/api/v1/admin/users/2000000000/calendar-feeds/revoke/")).status_code == 404
+    async def test_an_unknown_person_is_404(self, admin_browser_client: AsyncClient) -> None:
+        url = "/api/v1/admin/users/2000000000/calendar-feeds/revoke/"
+        assert (await admin_browser_client.post(url)).status_code == 404
+
+    async def test_the_admin_user_page_refuses_a_replayed_login_token(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        """The form post with the token as the cookie and a CSRF token from a GET: no browser binding, 403."""
+        await _person(db_session, "cfa_page_replay_admin", AdminUserFactory)
+        target = await _person(db_session, "cfa_page_replay_target")
+        tokens = await _feeds(db_session, target, 1)
+        headers = await replayed_token_headers(client, await _sign_in(client, "cfa_page_replay_admin"))
+
+        resp = await client.post(
+            f"/admin/users/{target.id}/calendar-feeds/revoke/",
+            data={"csrf_token": headers["x-csrf-token"]},
+            headers={"Cookie": headers["Cookie"]},
+        )
+
+        assert resp.status_code == 403, resp.text
+        assert await _answers(client, tokens) == [200]
 
     async def test_the_admin_user_page_revokes_after_a_confirmation(
         self, client: AsyncClient, db_session: AsyncSession
