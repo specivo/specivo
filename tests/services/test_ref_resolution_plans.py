@@ -144,6 +144,19 @@ async def test_a_hidden_plan_answers_like_a_missing_one(
     assert (await _one(db_session, cw.world.admin, hidden_ref)).visible
 
 
+async def test_a_hidden_and_a_missing_pattern_of_a_readable_project_cost_the_same(
+    db_session: AsyncSession, cw: CalendarWorld
+) -> None:
+    key = cw.home.key
+    hidden, missing = f"pattern:{key}/{cw.private_pattern.id}", f"pattern:{key}/2147483000"
+    await resolve_refs(db_session, cw.priya, [hidden])  # warm-up
+    with recorded_statements(db_session) as for_hidden:
+        await resolve_refs(db_session, cw.priya, [hidden])
+    with recorded_statements(db_session) as for_missing:
+        await resolve_refs(db_session, cw.priya, [missing])
+    assert len(for_hidden) == len(for_missing), (for_hidden, for_missing)
+
+
 async def test_hidden_and_missing_plans_cost_the_same_statements(db_session: AsyncSession, cw: CalendarWorld) -> None:
     key = cw.home.key
     hidden = [f"version:{key}/1.4.0", f"sprint:{key}/Sprint 12", f"pattern:{key}/{cw.pattern.id}"]
@@ -176,7 +189,17 @@ async def test_a_project_limited_key_sees_only_its_projects(db_session: AsyncSes
 
 async def test_every_ref_the_agenda_prints_resolves_for_its_reader(db_session: AsyncSession, cw: CalendarWorld) -> None:
     sprint = Sprint(project_id=cw.home.id, name="Sprint #13", status="planned", start_date=date(2026, 12, 7))
-    db_session.add(sprint)
+    # A second "1.4.0", younger: its name names the older one, so its ref is its id.
+    twin = Version(project_id=cw.home.id, name="1.4.0", status="open", effective_date=date(2026, 12, 20))
+    db_session.add_all([sprint, twin])
+    await db_session.flush()
+    # A version named with another version's id digits takes that id form away.
+    clash = Version(project_id=cw.home.id, name="placeholder", status="open", effective_date=date(2026, 12, 22))
+    db_session.add(clash)
+    await db_session.flush()
+    named_like_clash = Version(project_id=cw.home.id, name=str(clash.id), status="open")
+    clash.name = "Release #2"
+    db_session.add(named_like_clash)
     await db_session.commit()
     for reader in (cw.alex, cw.priya):
         window = parse_window("2026-12-01", "2026-12-31", tz=reader.timezone)
@@ -185,6 +208,11 @@ async def test_every_ref_the_agenda_prints_resolves_for_its_reader(db_session: A
         )
         plans = [item for item in result.items if item.kind in (VERSION, SPRINT, RECURRING)]
         assert {item.kind for item in plans} == {VERSION, SPRINT, RECURRING}
+        refs_by_id = {(item.kind, item.source_id): item.ref for item in plans}
+        assert refs_by_id[(VERSION, twin.id)] == f"version:{cw.home.key}/{twin.id}"
+        # Neither its name ("#") nor its id (another version's name) would name it: no ref rather than a wrong one.
+        assert refs_by_id[(VERSION, clash.id)] is None
+        plans = [item for item in plans if item.source_id != clash.id]
         assert all(item.ref for item in plans)
         # "Sprint #13" cannot be written in a ref: it is named by its id.
         assert f"sprint:{cw.home.key}/{sprint.id}" in {item.ref for item in plans}

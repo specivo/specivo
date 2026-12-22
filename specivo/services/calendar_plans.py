@@ -14,6 +14,7 @@ end date (one of them alone is a one-day item). Both carry their ref
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from typing import ClassVar
 
 from sqlalchemy import func, select
@@ -103,12 +104,13 @@ async def _versions(query: CalendarQuery, projects: dict[int, str]) -> list[Cale
     versions = list((await query.session.execute(stmt)).scalars())
     late = [v.id for v in versions if v.effective_date is not None and v.effective_date < window.today]
     with_open = await versions_with_open_issues(query.session, query.reader, late)
+    clashes = await _ref_clashes(query, Version, versions)
     return [
         CalendarItem(
             kind=VERSION,
             title=version.name,
             url=version_url(projects[version.project_id], version.id),
-            ref=version_ref(projects[version.project_id], version.name, version.id),
+            ref=version_ref(projects[version.project_id], version.name, version.id, **clashes(version)),
             project_key=projects[version.project_id],
             start=version.effective_date,  # type: ignore[arg-type]  # filtered: not None
             status=version.status,
@@ -134,7 +136,9 @@ async def _sprints(query: CalendarQuery, projects: dict[int, str]) -> list[Calen
         .limit(MAX_ITEMS + 1)
     )
     out: list[CalendarItem] = []
-    for sprint in (await query.session.execute(stmt)).scalars():
+    sprints = list((await query.session.execute(stmt)).scalars())
+    clashes = await _ref_clashes(query, Sprint, sprints)
+    for sprint in sprints:
         start = sprint.start_date or sprint.end_date
         end = sprint.end_date if sprint.start_date is not None and sprint.end_date != sprint.start_date else None
         out.append(
@@ -142,7 +146,7 @@ async def _sprints(query: CalendarQuery, projects: dict[int, str]) -> list[Calen
                 kind=SPRINT,
                 title=sprint.name,
                 url=sprint_url(projects[sprint.project_id], sprint.id),
-                ref=sprint_ref(projects[sprint.project_id], sprint.name, sprint.id),
+                ref=sprint_ref(projects[sprint.project_id], sprint.name, sprint.id, **clashes(sprint)),
                 project_key=projects[sprint.project_id],
                 start=start,  # type: ignore[arg-type]  # filtered: one date is set
                 end=end,
@@ -153,3 +157,31 @@ async def _sprints(query: CalendarQuery, projects: dict[int, str]) -> list[Calen
             )
         )
     return out
+
+
+async def _ref_clashes(
+    query: CalendarQuery, model: type[Version] | type[Sprint], rows: Sequence[Version | Sprint]
+) -> Callable[[Version | Sprint], dict[str, bool]]:
+    """What keeps each row's ref from naming it (``plan_refs._named_ref``); one statement for all *rows*.
+
+    ``not_oldest``: an older row of its project has its name (the name names
+    that one). ``id_is_a_name``: a row of its project is named with its id's
+    digits (that name wins over the id).
+    """
+    if not rows:
+        return lambda _row: {"not_oldest": False, "id_is_a_name": False}
+    texts = sorted({row.name for row in rows} | {str(row.id) for row in rows})
+    stmt = (
+        select(model.project_id, model.name, func.min(model.id))
+        .where(id_in(model.project_id, sorted({row.project_id for row in rows})), model.name.in_(texts))
+        .group_by(model.project_id, model.name)
+    )
+    oldest = {(project_id, name): first for project_id, name, first in await query.session.execute(stmt)}
+
+    def of(row: Version | Sprint) -> dict[str, bool]:
+        return {
+            "not_oldest": oldest.get((row.project_id, row.name), row.id) != row.id,
+            "id_is_a_name": (row.project_id, str(row.id)) in oldest,
+        }
+
+    return of

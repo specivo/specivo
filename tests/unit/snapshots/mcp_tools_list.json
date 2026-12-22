@@ -208,6 +208,7 @@
       "anyOf": [
        {
         "items": {
+         "maxLength": 320,
          "type": "string"
         },
         "maxItems": 20,
@@ -4777,6 +4778,7 @@
       "anyOf": [
        {
         "items": {
+         "maxLength": 320,
          "type": "string"
         },
         "maxItems": 20,

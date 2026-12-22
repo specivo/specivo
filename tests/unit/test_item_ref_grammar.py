@@ -207,6 +207,14 @@ def test_a_version_ref_falls_back_to_the_id_when_the_name_cannot_be_written(name
     assert parse_item_ref(text).text == text
 
 
+def test_a_shared_name_or_an_id_taken_as_a_name() -> None:
+    # A younger row of a shared name is named by its id; if its id is another row's name, it gets no ref.
+    assert version_ref("ACME", "1.4.0", 41, not_oldest=True) == "version:ACME/41"
+    assert version_ref("ACME", "1.4.0", 41, not_oldest=True, id_is_a_name=True) is None
+    assert version_ref("ACME", "1.4.0", 41, id_is_a_name=True) == "version:ACME/1.4.0"
+    assert sprint_ref("ACME", "Sprint #3", 7, id_is_a_name=True) is None
+
+
 def test_sprint_and_pattern_builders() -> None:
     assert sprint_ref("ACME", "Sprint 12", 7) == "sprint:ACME/Sprint 12"
     assert sprint_ref("ACME", "Sprint #3", 7) == "sprint:ACME/7"

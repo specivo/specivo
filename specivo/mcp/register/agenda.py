@@ -49,7 +49,9 @@ async def specivo_agenda(
         ),
     ] = "me",
     kinds: Annotated[
-        Annotated[list[str], Field(max_length=MAX_KINDS)] | Annotated[str, Field(max_length=MAX_KINDS_CHARS)] | None,
+        Annotated[list[Annotated[str, Field(max_length=MAX_KINDS_CHARS)]], Field(max_length=MAX_KINDS)]
+        | Annotated[str, Field(max_length=MAX_KINDS_CHARS)]
+        | None,
         Field(
             description=(
                 "Only these kinds (default: all but issue_span): issue_due, issue_start, issue_span (an issue "

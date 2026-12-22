@@ -92,30 +92,41 @@ REF_ONLY_TYPES: dict[str, ItemType] = {handler.name: handler for handler in _HAN
 BY_SCHEME: dict[str | None, ItemType] = {handler.scheme: handler for handler in _HANDLERS}
 
 
-def _named_ref(node_type: str, project_key: str, name: str, row_id: int) -> str:
-    """``<scheme>:KEY/<name>``, or ``<scheme>:KEY/<id>`` when the grammar would not read *name* back."""
+def _named_ref(
+    node_type: str, project_key: str, name: str, row_id: int, *, not_oldest: bool, id_is_a_name: bool
+) -> str | None:
+    """``<scheme>:KEY/<name>`` when that names this row, else ``<scheme>:KEY/<id>``, else None.
+
+    The name form is used when the grammar reads *name* back and this row is
+    the oldest of that name in its project (a name names the oldest). The id
+    form, when the id's digits are no row's name in the project (a name wins
+    over an id). A row neither form would name gets no ref.
+    """
     from specivo.services.entity_link_types import item_ref, parse_item_ref
 
-    if any(unicodedata.category(char) in _UNSAFE_CATEGORIES for char in name):
+    if not not_oldest and not any(unicodedata.category(char) in _UNSAFE_CATEGORIES for char in name):
         # A control, format or line-separator character would break an agent's one-line output.
-        return item_ref(node_type, project_key, str(row_id))
-    text = item_ref(node_type, project_key, name)
-    try:
-        if parse_item_ref(text) == ItemRef(node_type, project_key.upper(), name):
-            return text
-    except RefError:
-        pass
-    return item_ref(node_type, project_key, str(row_id))
+        text = item_ref(node_type, project_key, name)
+        try:
+            if parse_item_ref(text) == ItemRef(node_type, project_key.upper(), name):
+                return text
+        except RefError:
+            pass
+    return None if id_is_a_name else item_ref(node_type, project_key, str(row_id))
 
 
-def version_ref(project_key: str, name: str, version_id: int) -> str:
-    """``version:ACME/1.4.0`` (by id when the name cannot be written in a ref)."""
-    return _named_ref(VERSION_REF, project_key, name, version_id)
+def version_ref(
+    project_key: str, name: str, version_id: int, *, not_oldest: bool = False, id_is_a_name: bool = False
+) -> str | None:
+    """``version:ACME/1.4.0``, by id when the name cannot be written or names an older version; see ``_named_ref``."""
+    return _named_ref(VERSION_REF, project_key, name, version_id, not_oldest=not_oldest, id_is_a_name=id_is_a_name)
 
 
-def sprint_ref(project_key: str, name: str, sprint_id: int) -> str:
-    """``sprint:ACME/Sprint 12`` (by id when the name cannot be written in a ref)."""
-    return _named_ref(SPRINT_REF, project_key, name, sprint_id)
+def sprint_ref(
+    project_key: str, name: str, sprint_id: int, *, not_oldest: bool = False, id_is_a_name: bool = False
+) -> str | None:
+    """``sprint:ACME/Sprint 12``, by id when the name cannot be written or names an older sprint."""
+    return _named_ref(SPRINT_REF, project_key, name, sprint_id, not_oldest=not_oldest, id_is_a_name=id_is_a_name)
 
 
 def pattern_ref(project_key: str, pattern_id: int) -> str:

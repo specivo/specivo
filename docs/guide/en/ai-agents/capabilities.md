@@ -270,9 +270,10 @@ Every item an agent can cite has a **ref**, the same text the tools print:
 
 The agenda (`specivo_agenda`, `GET /api/v1/agenda/`) gives every version, sprint and recurring task
 it lists one of these refs, so an agent can pass it on: to `specivo_resolve_refs`, and a version or
-sprint to `specivo_get_links` as a starting point. A version or sprint whose name holds `#` or `@`
-gets a ref by its id instead. When two versions (or sprints) of a project share a name, the name
-names the oldest; use the id for the other.
+sprint to `specivo_get_links` as a starting point. A name names the oldest version (or sprint) of
+the project with that name, and a name wins over an id. So the agenda gives a version or sprint a
+ref by its id when its name holds `#`, `@` or a control character, or when an older one has the
+same name; in the rare case that its id is also another one's name, it lists it without a ref.
 
 Schemes and project keys are read in any case. A project that was renamed keeps answering to its old
 key, so an old citation still works, and so does the key of an issue from before it was moved. A
