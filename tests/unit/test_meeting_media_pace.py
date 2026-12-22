@@ -98,6 +98,14 @@ async def test_the_first_window_is_not_judged(clock: FakeClock) -> None:
     assert await _drain(clock, plan) == 58 * 10 + 60 * RATE
 
 
+async def test_a_slow_start_is_refused_once_the_first_window_has_passed(clock: FakeClock) -> None:
+    plan = [(float(i), 10) for i in range(1, 62)]
+    with pytest.raises(AppError) as exc:
+        await _drain(clock, plan)
+    _refused(exc)
+    assert clock.now - 1000.0 == 60.0
+
+
 async def test_a_slow_window_after_a_good_start_is_refused(clock: FakeClock) -> None:
     plan = [(float(i), 2 * RATE) for i in range(1, 120)] + [(120.0 + 2 * i, RATE) for i in range(1, 60)]
     with pytest.raises(AppError) as exc:
@@ -137,7 +145,7 @@ async def test_a_pause_past_the_deadline_is_refused_as_late(monkeypatch: pytest.
         async for _chunk in meeting_media_upload._chunks(stalled(), 100, 0.05):
             pass
     _refused(exc)
-    assert "too long" in exc.value.message
+    assert exc.value.message == UploadPace(0.0, 1.0).late().message
 
 
 def test_the_ring_stays_short_for_a_body_of_tiny_chunks() -> None:

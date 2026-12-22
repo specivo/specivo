@@ -259,6 +259,8 @@ def _check_declared(request: Request, bound: int) -> int | None:
         size = int(declared)
     except ValueError as exc:
         raise ValidationError(_("Invalid Content-Length")) from exc
+    if size < 0:
+        raise ValidationError(_("Invalid Content-Length"))
     if size > bound:
         raise too_large()
     return size
@@ -294,17 +296,18 @@ async def _chunks(body: AsyncIterator[bytes], bound: int, deadline: float) -> As
 
 
 async def _batches(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
-    """The chunks joined into pieces of about 1 MiB, so the parser runs off the event loop once per MiB."""
-    pending: list[bytes] = []
-    size = 0
+    """The chunks joined into pieces of about 1 MiB, so the parser runs off the event loop once per MiB.
+
+    Joined in one buffer, not kept as a list: a body of tiny chunks costs no more memory than a MiB.
+    """
+    pending = bytearray()
     async for chunk in chunks:
-        pending.append(chunk)
-        size += len(chunk)
-        if size >= _WRITE_BATCH_BYTES:
-            yield b"".join(pending)
-            pending, size = [], 0
+        pending += chunk
+        if len(pending) >= _WRITE_BATCH_BYTES:
+            yield bytes(pending)
+            pending.clear()
     if pending:
-        yield b"".join(pending)
+        yield bytes(pending)
 
 
 async def _parse_into(

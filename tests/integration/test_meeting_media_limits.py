@@ -541,13 +541,20 @@ async def test_a_steady_slow_upload_is_stored(
 
 
 async def test_an_upload_past_its_deadline_is_408_and_frees_the_slot(
-    client: AsyncClient, world: World, upload_dir: Path, cap_of_two: int, clock: _Clock
+    client: AsyncClient,
+    world: World,
+    upload_dir: Path,
+    cap_of_two: int,
+    clock: _Clock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """16 KiB/s keeps every window, but 500 MB at 256 KiB/s must end within about 33 minutes."""
+    """16 KiB/s keeps every window, but with a 100 MB limit the upload gets the 10-minute minimum and no more."""
     from specivo.services.meeting_media_pace import deadline_seconds
     from specivo.services.meeting_media_upload import file_limit
 
+    monkeypatch.setattr(get_settings(), "meeting_media_max_size_mb", 100)
     deadline = deadline_seconds(file_limit() + 64 * 1024)
+    assert deadline == 600
     number = await _meeting(client, world)
     chunk = 64 * 1024
     plan = [(0.0, _HEAD), (1.0, samples.mp3(chunk))]

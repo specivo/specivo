@@ -59,10 +59,11 @@ def timed_out(message: str) -> AppError:
 class UploadPace:
     """Checks one body's arrival against the window rule and its deadline.
 
-    Keeps ``(time, bytes received by then)`` samples, at least
-    :data:`SAMPLE_SPACING_SECONDS` apart, back to the latest one at least a
-    window old: a bounded ring (about window / spacing entries, plus those of
-    one idle gap), and amortised O(1) work per chunk.
+    Keeps ``(time, bytes received by then)`` samples back to the latest one
+    at least a window old. A new sample within :data:`SAMPLE_SPACING_SECONDS`
+    of the one before the newest replaces the newest, so every other sample is
+    at least that far apart: at most about two entries per second of the
+    window, however many chunks arrive, and amortised O(1) work per chunk.
     """
 
     def __init__(self, started: float, deadline: float) -> None:
