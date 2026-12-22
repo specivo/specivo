@@ -352,6 +352,8 @@ CELERY_RETRY_DELAY_RECURRING = 120
 # Activity feed
 ACTIVITY_DEFAULT_PER_PAGE = 25
 ACTIVITY_PER_PAGE_OPTIONS = [25, 50, 100]
+#: The key in ``users.preferences`` that holds the reader's activity page size.
+ACTIVITY_PER_PAGE_KEY = "activity_per_page"
 
 # Emoji reactions
 REACTION_EMOJI = {
