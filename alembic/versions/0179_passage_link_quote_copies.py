@@ -1,28 +1,30 @@
-"""Passage links: record the quote copied into an issue created from passages.
+"""Passage quote copies: record the quote copied into an issue created from passages.
 
 Create Date: 2026-12-22
 Revision ID: 0179
 Revises: 0178
 
-Adds to ``passage_links`` (``specivo.services.quote_copies``):
-``quote_copy`` (``copied`` / ``unknown``, NULL: nothing copied),
-``quote_copied_at``, ``copied_numbers`` (the passage numbers the copied
-words came from) and ``copied_parts`` (the excerpt's parts then), with the
-check ``ck_passage_links_quote_copy``. A redaction lists the issues whose
-copy took words from the redacted passage's lineage.
+Adds ``passage_quote_copies`` (``specivo.models.passage_quote_copy``): one
+row per issue created from passages with "Copy the quote", with the passage
+numbers the words came from (``copied_numbers``) and the excerpt's parts
+then (``copied_parts``). It outlives the ``created_from`` link (``link_id``
+is set to NULL when the link goes) and goes with the issue (``ON DELETE
+CASCADE``) or the meeting's transcript. A redaction lists the issues whose
+copy may hold the redacted words (``specivo.services.quote_copies``).
 
 Backfill: earlier releases did not record whether "Copy the quote" was
 ticked, and an issue's text cannot tell it reliably (the description may
 have been edited since, the passage text too, and the first version stays
 in the issue's history either way). So every existing ``created_from`` link
-is marked ``unknown`` and treated as copied: ``quote_copied_at`` is the
-link's ``created_at``, ``copied_numbers`` every passage its excerpt covers
-now (both ends of each part and the live passages between them in reading
-order), ``copied_parts`` its parts now. A link whose excerpt is gone gets
-no numbers and is never listed. Nothing needs to be run after it.
+to an issue gets a row with ``quote_copy = 'unknown'``: the issue may hold
+words of any passage of the meeting, and every redaction of that meeting
+lists it. ``copied_numbers`` and ``copied_parts`` are what the link's excerpt
+covers now (both ends of each part and the passages between them),
+for information only: the words copied then may have been other ones.
+``created_at`` is the link's. Nothing needs to be run after it.
 
-Downgrade: drops the columns and the check; the record of the copies goes
-(the older release does not keep it). The issues are not touched either way.
+Downgrade: drops the table; the record of the copies goes (the older
+release does not keep it). The issues are not touched either way.
 
 The values are written out here, not imported, so this revision stays as it
 is when the application's lists change.
@@ -37,18 +39,13 @@ down_revision = "0178"
 branch_labels = None
 depends_on = None
 
-_CHECK = (
-    "quote_copy IS NULL OR (link_type = 'created_from' AND quote_copy IN ('copied', 'unknown') "
-    "AND copied_numbers IS NOT NULL AND quote_copied_at IS NOT NULL)"
-)
-
-# The numbers each created_from link's excerpt covers now: both ends of every part, and the live passages
-# of the same conversation between them in reading order. Joined on (id, conversation_id), as every read does.
+# The numbers each created_from link's excerpt covers now: both ends of every part, and the passages of the
+# same conversation between them in reading order. Parts and passages are joined on the link's conversation too.
 _BACKFILL = """
 WITH covered AS (
     SELECT l.id AS link_id, array_agg(DISTINCT n.number ORDER BY n.number) AS numbers
     FROM passage_links l
-    JOIN conv.excerpt_parts ep ON ep.excerpt_id = l.excerpt_id
+    JOIN conv.excerpt_parts ep ON ep.excerpt_id = l.excerpt_id AND ep.conversation_id = l.conversation_id
     LEFT JOIN conv.passages ps ON ps.id = ep.passage_id AND ps.conversation_id = ep.conversation_id
     LEFT JOIN conv.passages pe ON pe.id = ep.end_passage_id AND pe.conversation_id = ep.conversation_id
     CROSS JOIN LATERAL (
@@ -61,7 +58,7 @@ WITH covered AS (
           AND mid.conversation_id = ep.conversation_id
           AND mid.position BETWEEN ps.position AND pe.position
     ) n
-    WHERE l.link_type = 'created_from'
+    WHERE l.link_type = 'created_from' AND l.target_issue_id IS NOT NULL
     GROUP BY l.id
 ),
 parts AS (
@@ -75,40 +72,45 @@ parts AS (
                ) ORDER BY ep.position
            ) AS parts
     FROM passage_links l
-    JOIN conv.excerpt_parts ep ON ep.excerpt_id = l.excerpt_id
-    WHERE l.link_type = 'created_from'
+    JOIN conv.excerpt_parts ep ON ep.excerpt_id = l.excerpt_id AND ep.conversation_id = l.conversation_id
+    WHERE l.link_type = 'created_from' AND l.target_issue_id IS NOT NULL
     GROUP BY l.id
 )
-UPDATE passage_links l
-SET quote_copy = 'unknown',
-    quote_copied_at = l.created_at,
-    copied_numbers = COALESCE(covered.numbers, ARRAY[]::integer[]),
-    copied_parts = parts.parts
-FROM passage_links src
-LEFT JOIN covered ON covered.link_id = src.id
-LEFT JOIN parts ON parts.link_id = src.id
-WHERE l.id = src.id AND l.link_type = 'created_from'
+INSERT INTO passage_quote_copies
+    (conversation_id, issue_id, link_id, quote_copy, copied_numbers, copied_parts, created_at)
+SELECT l.conversation_id, l.target_issue_id, l.id, 'unknown',
+       COALESCE(covered.numbers, ARRAY[]::integer[]), parts.parts, l.created_at
+FROM passage_links l
+LEFT JOIN covered ON covered.link_id = l.id
+LEFT JOIN parts ON parts.link_id = l.id
+WHERE l.link_type = 'created_from' AND l.target_issue_id IS NOT NULL
+ORDER BY l.id
 """
 
 
 def upgrade() -> None:
     op.execute(
-        "ALTER TABLE passage_links "
-        "ADD COLUMN quote_copy VARCHAR(8), "
-        "ADD COLUMN quote_copied_at TIMESTAMPTZ, "
-        "ADD COLUMN copied_numbers INTEGER[], "
-        "ADD COLUMN copied_parts JSONB"
+        """
+        CREATE TABLE passage_quote_copies (
+            id SERIAL PRIMARY KEY,
+            conversation_id BIGINT NOT NULL,
+            issue_id INTEGER NOT NULL REFERENCES issues (id) ON DELETE CASCADE,
+            link_id INTEGER REFERENCES passage_links (id) ON DELETE SET NULL,
+            quote_copy VARCHAR(8) NOT NULL,
+            copied_numbers INTEGER[] NOT NULL,
+            copied_parts JSONB,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            CONSTRAINT ck_passage_quote_copies_quote_copy CHECK (quote_copy IN ('copied', 'unknown'))
+        )
+        """
+    )
+    op.execute("CREATE INDEX ix_passage_quote_copies_conversation_id ON passage_quote_copies (conversation_id)")
+    op.execute("CREATE INDEX ix_passage_quote_copies_issue_id ON passage_quote_copies (issue_id)")
+    op.execute(
+        "CREATE INDEX ix_passage_quote_copies_link_id ON passage_quote_copies (link_id) WHERE link_id IS NOT NULL"
     )
     op.execute(_BACKFILL)
-    op.execute(f"ALTER TABLE passage_links ADD CONSTRAINT ck_passage_links_quote_copy CHECK ({_CHECK})")
 
 
 def downgrade() -> None:
-    op.execute("ALTER TABLE passage_links DROP CONSTRAINT ck_passage_links_quote_copy")
-    op.execute(
-        "ALTER TABLE passage_links "
-        "DROP COLUMN copied_parts, "
-        "DROP COLUMN copied_numbers, "
-        "DROP COLUMN quote_copied_at, "
-        "DROP COLUMN quote_copy"
-    )
+    op.execute("DROP TABLE passage_quote_copies")

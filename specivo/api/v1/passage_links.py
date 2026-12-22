@@ -33,8 +33,6 @@ See ``specivo.services.passage_link_service`` and ``passage_link_rules``.
 
 from __future__ import annotations
 
-from typing import cast
-
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,7 +51,6 @@ from specivo.schemas.passage_link import (
     PassageIssueOut,
     PassageLinkCreate,
     PassageLinkOut,
-    QuoteNotCopiedReason,
 )
 from specivo.services import passage_link_reads
 from specivo.services.entity_link_types import wiki_ref
@@ -183,7 +180,7 @@ async def create_issue_from_passages(
         issue_ref=made.issue.display_key,
         url=out.url,
         quote_copied=made.copied,
-        quote_not_copied_reason=cast("QuoteNotCopiedReason | None", made.not_copied_reason),
+        quote_not_copied_reason=made.not_copied_reason,
         link=out,
     )
 

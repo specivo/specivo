@@ -53,8 +53,9 @@ Create an issue from passages
     someone with ``manage_meetings`` and ``edit_issues`` on the issue).
     ``copy_quote`` defaults to true only for an open meeting and an issue of
     the meeting's own project; the meeting's anchor is added only there. A
-    later redaction does not reach a copy, so the copy is recorded on the
-    link and a redaction lists the issues holding it (``quote_copies``). In a
+    later redaction does not reach a copy, so the copy is recorded (in
+    ``passage_quote_copies``, which outlives the link) and a redaction lists
+    the issues holding it (``quote_copies``). In a
     meeting with any redaction the words are never copied, whatever
     ``copy_quote`` says: the description gets only the anchor (in the
     meeting's project), and the answer says why (``meeting_has_redactions``).
@@ -96,7 +97,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.decision import PassageDecisionCreate
 from specivo.schemas.issue import IssueCreate
-from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
+from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate, QuoteNotCopiedReason
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, meeting_ref
 from specivo.services.excerpt_service import drop_unreferenced_rule_excerpts, lock_transcript, resolve_selection
 from specivo.services.meeting_access import guard, recheck_under_lock
@@ -104,12 +105,14 @@ from specivo.services.meeting_link_service import authorize_target, resolve_targ
 from specivo.services.passage_link_hooks import PENDING_ORIGINS
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.provenance import confirmation_stamp, stamp
+from specivo.services.quote_copies import copy_forbidden, holds_words
 from specivo.services.quote_copies import record as record_copy
 
 CODE_LINK_EXISTS = "link_exists"
 #: Why the quote was not copied into an issue created from passages (``PassageIssueOut.quote_not_copied_reason``).
-NOT_REQUESTED = "not_requested"
-MEETING_HAS_REDACTIONS = "meeting_has_redactions"
+NOT_REQUESTED: QuoteNotCopiedReason = "not_requested"
+MEETING_HAS_REDACTIONS: QuoteNotCopiedReason = "meeting_has_redactions"
+NO_WORDS: QuoteNotCopiedReason = "no_words"
 CODE_NOT_PENDING = "link_not_pending"
 #: A quote copied into an issue is cut to this many code points (a long excerpt would not fit a description).
 COPIED_QUOTE_MAX_CHARS = 20_000
@@ -131,7 +134,7 @@ class CreatedIssue:
     issue: Issue
     link: PassageLink
     copied: bool
-    not_copied_reason: str | None
+    not_copied_reason: QuoteNotCopiedReason | None
 
 
 def conversations_passage_not_found() -> NotFoundError:
@@ -393,13 +396,11 @@ class PassageLinkService:
         await lock_transcript(session, meeting)
         excerpt = await resolve_selection(session, meeting, data, actor)
         # Read under the transcript's lock, which a redaction takes too: none can slip in before the copy.
-        redacted = await conversations.has_redactions(session, meeting.conversation_id)
+        redacted = await copy_forbidden(session, meeting)
         wanted = data.copy_quote if data.copy_quote is not None else _copies_by_default(meeting, project)
-        quote = await self._quote(session, excerpt.id) if wanted and not redacted else None
-        if quote is not None:
-            added = _quote_markdown(meeting, project, quote)
-        else:
-            added = _anchor(meeting, project, excerpt) if redacted else ""
+        quote = await self._quote(session, excerpt.id)
+        copy_words = quote is not None and wanted and not redacted
+        added = _issue_text(meeting, project, excerpt, quote if copy_words else None, redacted=redacted)
         description = "\n\n".join(text for text in (data.description or "", added) if text)
         issue = await IssueService().create(
             session,
@@ -415,12 +416,13 @@ class PassageLinkService:
             actor,
         )
         link = await self._insert(session, meeting, excerpt.id, LINK_CREATED_FROM, (ISSUE, issue.id), actor)
-        if quote is not None:
-            record_copy(link, excerpt, quote)
+        # The subject may repeat the words (the dialog fills it from them): a copy too, whatever was ticked.
+        if quote is not None and (copy_words or holds_words(data.subject, quote)):
+            record_copy(session, link, excerpt, quote)
             await session.flush()
+        if copy_words:
             return CreatedIssue(issue, link, copied=True, not_copied_reason=None)
-        # Asked for and allowed, but the excerpt had no words left to copy: no reason to give.
-        reason = MEETING_HAS_REDACTIONS if redacted else (NOT_REQUESTED if not wanted else None)
+        reason = MEETING_HAS_REDACTIONS if redacted else (NOT_REQUESTED if not wanted else NO_WORDS)
         return CreatedIssue(issue, link, copied=False, not_copied_reason=reason)
 
     async def _issue_project(
@@ -460,6 +462,20 @@ def _quote_markdown(meeting: Meeting, project: Project, quote: conversations.Exc
         return "\n".join(lines)
     first = quote.parts[0].number
     return "\n".join([*lines, ">", f"> {meeting_ref(project.key, meeting.number, first)}"])
+
+
+def _issue_text(
+    meeting: Meeting,
+    project: Project,
+    excerpt: conversations.ExcerptRef,
+    quote: conversations.ExcerptQuote | None,
+    *,
+    redacted: bool,
+) -> str:
+    """What the description gets: the *quote* to copy, else the anchor alone in a redacted meeting, else nothing."""
+    if quote is not None:
+        return _quote_markdown(meeting, project, quote)
+    return _anchor(meeting, project, excerpt) if redacted else ""
 
 
 def _anchor(meeting: Meeting, project: Project, excerpt: conversations.ExcerptRef) -> str:

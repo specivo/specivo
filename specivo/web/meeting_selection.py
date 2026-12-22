@@ -9,10 +9,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from specivo.conversations import api as conversations
 from specivo.core.lookup_cache import get_lookups
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS
-from specivo.services import decision_access
+from specivo.services import decision_access, quote_copies
 from specivo.services.meeting_citations import meeting_citations
 from specivo.services.permission_service import Permission, check_permission
 from specivo.web.meeting_citation_view import (
@@ -66,7 +65,7 @@ async def selection_context(
     lookups = await get_lookups(db) if actions.issue or manage else None
     restricted = meeting.visibility == VISIBILITY_PARTICIPANTS
     # A meeting with a redaction never has its words copied into an issue (the service ignores copy_quote).
-    redacted = actions.issue and await conversations.has_redactions(db, meeting.conversation_id)
+    redacted = actions.issue and await quote_copies.copy_forbidden(db, meeting)
     return {
         "actions": actions,
         "trackers": list(lookups.trackers) if lookups is not None else [],

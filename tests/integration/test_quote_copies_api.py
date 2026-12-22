@@ -15,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.models.issue import Issue
-from specivo.models.passage_link import PassageLink
+from specivo.models.meeting import Meeting
+from specivo.models.passage_quote_copy import PassageQuoteCopy
 from specivo.models.role import Role
 from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
@@ -61,12 +62,22 @@ async def _redact(client: AsyncClient, w: World, number: int, passage: int) -> d
     return resp.json()
 
 
-async def _link_row(db: AsyncSession, link_id: int) -> PassageLink:
-    row = await db.scalar(
-        select(PassageLink).where(PassageLink.id == link_id).execution_options(populate_existing=True)
+async def _copies(db: AsyncSession, issue_id: int) -> list[PassageQuoteCopy]:
+    rows = await db.execute(
+        select(PassageQuoteCopy)
+        .where(PassageQuoteCopy.issue_id == issue_id)
+        .order_by(PassageQuoteCopy.id)
+        .execution_options(populate_existing=True)
     )
-    assert row is not None
-    return row
+    return list(rows.scalars())
+
+
+def _shape(row: PassageQuoteCopy) -> tuple:
+    return (row.quote_copy, list(row.copied_numbers), row.copied_parts, row.link_id, row.created_at)
+
+
+def _refs(out: dict) -> list[str]:
+    return [c["ref"] for c in out["quote_copies"]["issues"]]
 
 
 async def _join_other(db: AsyncSession, w: World) -> None:
@@ -83,16 +94,29 @@ async def test_a_copy_is_recorded_with_its_passages_and_range(
     copied = await _issue(client, world, number, [{"from": 2, "to": 3}], copy_quote=True)
     assert copied["quote_copied"] is True and copied["quote_not_copied_reason"] is None
     assert copied["link"]["quote_copy"] == "copied"
-    row = await _link_row(db_session, copied["link"]["id"])
-    assert row.quote_copy == "copied" and row.quote_copied_at is not None
+    [row] = await _copies(db_session, copied["issue_id"])
+    assert row.quote_copy == "copied" and row.link_id == copied["link"]["id"]
     assert row.copied_numbers == [2, 3]
     assert row.copied_parts == [{"from": 2, "to": 3, "span_start": None, "span_end": None}]
 
     plain = await _issue(client, world, number, [{"from": 4}], copy_quote=False)
     assert plain["quote_copied"] is False and plain["quote_not_copied_reason"] == "not_requested"
     assert plain["link"]["quote_copy"] is None
-    row = await _link_row(db_session, plain["link"]["id"])
-    assert (row.quote_copy, row.copied_numbers, row.copied_parts, row.quote_copied_at) == (None, None, None, None)
+    assert await _copies(db_session, plain["issue_id"]) == []
+
+
+async def test_a_subject_that_repeats_the_words_is_a_copy_too(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    # What the dialog fills in from the selection, with the box left unticked.
+    made = await _issue(
+        client, world, number, [{"from": 3}], copy_quote=False, subject="Write it down and we rotate it…"
+    )
+    assert made["quote_copied"] is False
+    [row] = await _copies(db_session, made["issue_id"])
+    assert row.quote_copy == "copied" and row.copied_numbers == [3]
+    assert _refs(await _redact(client, world, number, 3)) == [made["issue_ref"]]
 
 
 async def test_redacting_a_copied_passage_lists_visible_issues_and_counts_hidden_ones(
@@ -139,14 +163,26 @@ async def test_a_copied_passage_split_later_is_still_found(client: AsyncClient, 
     assert [c["ref"] for c in out["quote_copies"]["issues"]] == [made["issue_ref"]]
 
 
+async def test_a_copied_passage_merged_into_another_is_still_found(client: AsyncClient, world: World) -> None:
+    number = await _meeting(client, world)
+    made = await _issue(client, world, number, [{"from": 3}], copy_quote=True)
+    merged = await call(
+        client, world, "author", "POST", f"{world.base}{number}/passages/2/merge/", json={"force": True}
+    )
+    assert merged.status_code == 200, merged.text
+    # Passage 3's words now live in passage 2.
+    assert _refs(await _redact(client, world, number, 2)) == [made["issue_ref"]]
+
+
 async def test_a_meeting_with_a_redaction_copies_only_the_anchor(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     number = await _meeting(client, world)
     await _redact(client, world, number, 4)
 
-    for asked in (True, None):
-        made = await _issue(client, world, number, [{"from": 2}], **({"copy_quote": asked} if asked else {}))
+    for asked in (True, False, None):  # whatever the box says
+        extra = {"copy_quote": asked} if asked is not None else {}
+        made = await _issue(client, world, number, [{"from": 2}], **extra)
         assert made["quote_copied"] is False and made["quote_not_copied_reason"] == "meeting_has_redactions"
         assert made["link"]["link_type"] == "created_from" and made["link"]["quote_copy"] is None
         issue = await db_session.get(Issue, made["issue_id"])
@@ -169,8 +205,7 @@ async def test_an_undo_leaves_the_record_and_the_next_redaction_lists_the_same_i
 ) -> None:
     number = await _meeting(client, world)
     made = await _issue(client, world, number, [{"from": 2, "to": 3}], copy_quote=True)
-    before = await _link_row(db_session, made["link"]["id"])
-    record = (before.quote_copy, list(before.copied_numbers or []), before.copied_parts, before.quote_copied_at)
+    record = [_shape(row) for row in await _copies(db_session, made["issue_id"])]
     first = await _redact(client, world, number, 2)
     assert [c["ref"] for c in first["quote_copies"]["issues"]] == [made["issue_ref"]]
 
@@ -181,8 +216,7 @@ async def test_an_undo_leaves_the_record_and_the_next_redaction_lists_the_same_i
         headers=await session_headers(client, world, "admin"),
     )
     assert undo.status_code == 200, undo.text
-    after = await _link_row(db_session, made["link"]["id"])
-    assert (after.quote_copy, list(after.copied_numbers or []), after.copied_parts, after.quote_copied_at) == record
+    assert [_shape(row) for row in await _copies(db_session, made["issue_id"])] == record
 
     again = await _redact(client, world, number, 2)
     assert again["quote_copies"] == first["quote_copies"]
@@ -215,3 +249,75 @@ async def test_the_history_tab_lists_the_copies_to_reviewers_only(
     # The issue dialog of a redacted meeting offers no copy.
     transcript = await client.get(f"/projects/{world.project.key}/meetings/{number}/", cookies=cookies("manager"))
     assert 'data-testid="issue-copy-redacted"' in transcript.text
+
+
+async def test_the_record_outlives_an_unlink_and_goes_with_its_issue(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    kept = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
+    gone = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
+    resp = await call(client, world, "manager", "DELETE", f"{world.base}{number}/passage-links/{kept['link']['id']}/")
+    assert resp.status_code == 204, resp.text
+    [row] = await _copies(db_session, kept["issue_id"])
+    assert row.link_id is None and row.quote_copy == "copied"
+    issue = await db_session.get(Issue, gone["issue_id"])
+    assert issue is not None
+    await db_session.delete(issue)
+    await db_session.commit()
+
+    # The unlinked issue still holds the words and is listed; the deleted one holds nothing any more.
+    assert _refs(await _redact(client, world, number, 2)) == [kept["issue_ref"]]
+
+
+async def test_a_replaced_transcript_makes_its_copies_unknown_and_any_redaction_lists_them(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    made = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
+    forced = await import_transcript(client, world, number, ("Alex Kim", "A new first line."), force="true")
+    assert forced.status_code == 201, forced.text
+    [row] = await _copies(db_session, made["issue_id"])
+    assert row.quote_copy == "unknown" and row.link_id is None  # the link went with the passages
+
+    first = min(await passages(client, world, number))
+    out = await _redact(client, world, number, first)
+    assert out["quote_copies"]["issues"] == [
+        {"ref": made["issue_ref"], "title": "Rotate the vault code", "url": out["quote_copies"]["issues"][0]["url"],
+         "quote_copy": "unknown"}
+    ]  # fmt: skip
+
+
+async def test_an_unknown_copy_matches_any_passage_whatever_its_numbers(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    made = await _issue(client, world, number, [{"from": 4}], copy_quote=False)
+    meeting = await db_session.scalar(
+        select(Meeting).where(Meeting.project_id == world.project.id, Meeting.number == number)
+    )
+    assert meeting is not None
+    # As migration 0179 writes them: the numbers are what the excerpt covers now, not what was copied.
+    db_session.add(
+        PassageQuoteCopy(
+            conversation_id=meeting.conversation_id,
+            issue_id=made["issue_id"],
+            link_id=made["link"]["id"],
+            quote_copy="unknown",
+            copied_numbers=[4],
+        )
+    )
+    await db_session.commit()
+    out = await _redact(client, world, number, 1)
+    assert [(c["ref"], c["quote_copy"]) for c in out["quote_copies"]["issues"]] == [(made["issue_ref"], "unknown")]
+
+
+async def test_deleting_the_meeting_deletes_its_copies_records(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    made = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
+    resp = await call(client, world, "deleter", "DELETE", f"{world.base}{number}/")
+    assert resp.status_code == 204, resp.text
+    assert await _copies(db_session, made["issue_id"]) == []
+    assert await db_session.get(Issue, made["issue_id"], populate_existing=True) is not None

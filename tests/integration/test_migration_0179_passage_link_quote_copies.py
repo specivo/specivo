@@ -1,12 +1,14 @@
-"""Migration 0179 records quote copies on passage links: existing ``created_from`` links become ``unknown`` copies.
+"""Migration 0179 adds ``passage_quote_copies``: each ``created_from`` link to an issue becomes an unknown copy.
 
-Seeded at 0178: a meeting with five passages and links of every shape the
-backfill reads: a ``created_from`` link to a range (its middle passage must be
-named too), one of two parts (a span and a whole passage), one whose excerpt
-is gone, and a ``discussed`` link. After the upgrade every ``created_from``
-link is ``unknown`` with the numbers and parts its excerpt covers, dated by
-the link; the ``discussed`` link records nothing. The downgrade drops the
-columns again.
+Seeded at 0178: a meeting with five passages, two issues and links of every
+shape the backfill reads: a ``created_from`` link to a range (its middle
+passage must be named too), one of two parts (a span and a whole passage),
+one whose excerpt is gone, a ``created_from`` link to a page and a
+``discussed`` link. After the upgrade each ``created_from`` link to an issue
+has an ``unknown`` copy row with the numbers and parts its excerpt covers
+(for information: an unknown copy matches any passage), dated by the link;
+the others get none. The record outlives its link (``link_id`` is cleared),
+and goes with its issue. The downgrade drops the table.
 
 Runs Alembic in a subprocess against the test database (``serial``). The
 upgrade always ends at head, even when an assertion fails half-way. Rows it
@@ -31,6 +33,8 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _MIGRATION = _REPO_ROOT / "alembic" / "versions" / "0179_passage_link_quote_copies.py"
 _KEY = "MQCP"
+_NAME = "mig0179"
+_LOGIN = "mig0179_author"
 _GONE_EXCERPT = 9_179_999_999
 TEXTS = (
     "Good morning, everyone.",
@@ -80,6 +84,25 @@ async def _cleanup() -> None:
             await _execute("DELETE FROM passage_links WHERE conversation_id = :c", c=conversation_id)
         await _execute("DELETE FROM conv.conversations WHERE project_id = :p", p=project[0][0])
     await _execute("DELETE FROM projects WHERE key = :key", key=_KEY)
+    for table in ("trackers", "issue_statuses", "issue_priorities"):
+        await _execute(f"DELETE FROM {table} WHERE name = :name", name=_NAME)
+    await _execute("DELETE FROM users WHERE login = :login", login=_LOGIN)
+
+
+async def _issue(number: int) -> int:
+    rows = await _execute(
+        "INSERT INTO issues (project_id, project_key, sequence_number, tracker_id, status_id, priority_id, "
+        "author_id, subject, lock_version) "
+        "SELECT p.id, p.key, :n, t.id, s.id, pr.id, u.id, 'Delivery follow-up', 0 "
+        "FROM projects p, trackers t, issue_statuses s, issue_priorities pr, users u "
+        "WHERE p.key = :key AND t.name = :name AND s.name = :name AND pr.name = :name AND u.login = :login "
+        "RETURNING id",
+        n=number,
+        key=_KEY,
+        name=_NAME,
+        login=_LOGIN,
+    )
+    return int(rows[0][0])
 
 
 async def _seed() -> dict[str, int]:
@@ -89,6 +112,11 @@ async def _seed() -> dict[str, int]:
         key=_KEY,
     )
     [(project_id,)] = await _execute("SELECT id FROM projects WHERE key = :key", key=_KEY)
+    await _execute(
+        "INSERT INTO users (login, email, display_name) VALUES (:login, 'mig0179@example.com', 'M')", login=_LOGIN
+    )
+    for table in ("trackers", "issue_statuses", "issue_priorities"):
+        await _execute(f"INSERT INTO {table} (name) VALUES (:name)", name=_NAME)
     await _execute("INSERT INTO wikis (project_id) VALUES (:p)", p=project_id)
     [(page_id,)] = await _execute(
         "INSERT INTO wiki_pages (wiki_id, title, slug) SELECT id, 'Launch', 'launch' FROM wikis"
@@ -112,7 +140,7 @@ async def _seed() -> dict[str, int]:
             ms=(index - 1) * 4000,
             t=words,
         )
-    return {"page": page_id, "conversation": conversation_id}
+    return {"page": page_id, "conversation": conversation_id, "issue": await _issue(1), "other": await _issue(2)}
 
 
 async def _excerpt(conversation: int, *parts: tuple[int, int | None, int | None, int | None]) -> int:
@@ -137,34 +165,33 @@ async def _excerpt(conversation: int, *parts: tuple[int, int | None, int | None,
     return int(excerpt_id)
 
 
-async def _link(ids: dict[str, int], excerpt_id: int, link_type: str) -> int:
+async def _link(ids: dict[str, int], excerpt_id: int, link_type: str, target: str = "issue") -> int:
+    issue = ids[target] if target in ("issue", "other") else None
     [(link_id,)] = await _execute(
-        "INSERT INTO passage_links (conversation_id, excerpt_id, link_type, target_wiki_page_id, origin, created_at)"
-        " VALUES (:c, :e, :t, :p, 'person', '2026-11-30 09:00:00+00') RETURNING id",
+        "INSERT INTO passage_links (conversation_id, excerpt_id, link_type, target_issue_id, target_wiki_page_id,"
+        " origin, created_at) VALUES (:c, :e, :t, :i, :p, 'person', '2026-11-30 09:00:00+00') RETURNING id",
         c=ids["conversation"],
         e=excerpt_id,
         t=link_type,
-        p=ids["page"],
+        i=issue,
+        p=None if issue else ids["page"],
     )
     return int(link_id)
 
 
-async def _copies() -> dict[int, tuple]:
+async def _copies(conversation: int) -> dict[int | None, tuple]:
     rows = await _execute(
-        "SELECT l.id, l.quote_copy, l.copied_numbers, l.copied_parts, l.quote_copied_at = l.created_at"
-        " FROM passage_links l JOIN conv.conversations c ON c.id = l.conversation_id"
-        " JOIN projects p ON p.id = c.project_id WHERE p.key = :key",
-        key=_KEY,
+        "SELECT link_id, issue_id, quote_copy, copied_numbers, copied_parts,"
+        " created_at = '2026-11-30 09:00:00+00'::timestamptz"
+        " FROM passage_quote_copies WHERE conversation_id = :c ORDER BY id",
+        c=conversation,
     )
-    return {int(row[0]): tuple(row[1:]) for row in rows}
+    return {row[0]: tuple(row[1:]) for row in rows}
 
 
-async def _columns() -> set[str]:
-    rows = await _execute(
-        "SELECT column_name FROM information_schema.columns WHERE table_name = 'passage_links'"
-        " AND column_name IN ('quote_copy', 'quote_copied_at', 'copied_numbers', 'copied_parts')"
-    )
-    return {row[0] for row in rows}
+async def _table() -> bool:
+    rows = await _execute("SELECT to_regclass('public.passage_quote_copies') IS NOT NULL")
+    return bool(rows[0][0])
 
 
 async def test_existing_created_from_links_become_unknown_copies_and_downgrade_drops_them() -> None:
@@ -175,32 +202,40 @@ async def test_existing_created_from_links_become_unknown_copies_and_downgrade_d
         ids = await _seed()
         conv = ids["conversation"]
         ranged = await _link(ids, await _excerpt(conv, (2, 4, None, None)), "created_from")
-        parted = await _link(ids, await _excerpt(conv, (1, None, 0, 4), (5, None, None, None)), "created_from")
+        parted = await _link(ids, await _excerpt(conv, (1, None, 0, 4), (5, None, None, None)), "created_from", "other")
         gone = await _link(ids, _GONE_EXCERPT, "created_from")
-        discussed = await _link(ids, await _excerpt(conv, (3, None, None, None)), "discussed")
+        await _link(ids, await _excerpt(conv, (3, None, None, None)), "created_from", "page")
+        await _link(ids, await _excerpt(conv, (3, None, None, None)), "discussed")
 
         _alembic("upgrade", head)
-        copies = await _copies()
-        assert copies[ranged] == (
-            "unknown",
-            [2, 3, 4],
-            [{"from": 2, "to": 4, "span_start": None, "span_end": None}],
-            True,
-        )
-        assert copies[parted] == (
-            "unknown",
-            [1, 5],
-            [
-                {"from": 1, "to": None, "span_start": 0, "span_end": 4},
-                {"from": 5, "to": None, "span_start": None, "span_end": None},
-            ],
-            True,
-        )
-        assert copies[gone] == ("unknown", [], None, True)
-        assert copies[discussed] == (None, None, None, None)
+        assert await _copies(conv) == {
+            ranged: (
+                ids["issue"],
+                "unknown",
+                [2, 3, 4],
+                [{"from": 2, "to": 4, "span_start": None, "span_end": None}],
+                True,
+            ),
+            parted: (
+                ids["other"],
+                "unknown",
+                [1, 5],
+                [
+                    {"from": 1, "to": None, "span_start": 0, "span_end": 4},
+                    {"from": 5, "to": None, "span_start": None, "span_end": None},
+                ],
+                True,
+            ),
+            gone: (ids["issue"], "unknown", [], None, True),
+        }
+        # The record outlives its link, and goes with its issue.
+        await _execute("DELETE FROM passage_links WHERE id = :id", id=ranged)
+        await _execute("DELETE FROM issues WHERE id = :id", id=ids["other"])
+        after = await _copies(conv)
+        assert set(after) == {None, gone} and after[None][0] == ids["issue"]
 
         _alembic("downgrade", previous)
-        assert await _columns() == set()
+        assert not await _table()
     finally:
         _alembic("upgrade", "head")
         await _cleanup()

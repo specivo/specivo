@@ -237,8 +237,9 @@ An issue created from meeting passages with **Copy the quote** now records the c
 redacting such a passage lists the issues that still hold the words (see
 [Issues that hold a copy of the words](../projects/meeting-review.md#issues-that-hold-a-copy-of-the-words)).
 In a meeting with a redaction, new issues get the link to the passages, never the words. Earlier
-versions did not record whether the quote was copied, so migration `0179` marks every issue
-created from passages before the upgrade as "may hold the words": a redaction lists them too. No
+versions did not record whether the quote was copied, so migration `0179` (new table
+`passage_quote_copies`) marks every issue created from passages before the upgrade as "may hold the
+words": every redaction of that meeting lists them. No
 action is needed.
 
 ## Upgrading to 0.20.0

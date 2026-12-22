@@ -13,10 +13,11 @@ from specivo.schemas.meeting import ParticipantUserOut
 
 LinkType = Literal["discussed", "created_from", "action_for"]
 TargetType = Literal["issue", "wiki_page"]
-#: ``copied``: the quote was copied into the issue; ``unknown``: made before copies were recorded, may hold one.
+#: ``copied``: the quote's passages are known; ``unknown``: the issue may hold words of any passage of the meeting.
 QuoteCopyState = Literal["copied", "unknown"]
-#: Why an issue created from passages did not get the quote: not asked for, or the meeting has redactions.
-QuoteNotCopiedReason = Literal["not_requested", "meeting_has_redactions"]
+#: Why an issue created from passages did not get the quote: not asked for, the meeting has redactions, or the
+#: selection has no words left to copy.
+QuoteNotCopiedReason = Literal["not_requested", "meeting_has_redactions", "no_words"]
 
 
 class PassageLinkCreate(SelectionIn):
@@ -83,7 +84,7 @@ class PassageLinkOut(BaseModel):
     target_title: str
     url: str
     provenance: LinkProvenanceOut
-    #: Whether the issue holds a copy of the quoted words (``created_from`` links only; null: none).
+    #: Whether the link's issue was created with a copy of the quoted words (``created_from`` links only; null: none).
     quote_copy: QuoteCopyState | None = None
 
 
@@ -110,7 +111,7 @@ class QuoteCopyIssueOut(BaseModel):
     ref: str
     title: str
     url: str
-    #: ``unknown``: created before copies were recorded; it may hold the words.
+    #: ``unknown``: created before copies were recorded, or the transcript was replaced since: it may hold the words.
     quote_copy: QuoteCopyState
 
 

@@ -321,8 +321,9 @@ async def test_redacted_words_never_come_back_through_the_tools(world: World, db
     issue = await db_session.scalar(
         select(Issue).where(Issue.project_id == world.project.id, Issue.subject == "Vault follow-up")
     )
-    # The quote is copied escaped as Markdown: the placeholder reads "\\[redacted\\]".
-    assert issue is not None and SECRET not in (issue.description or "") and "redacted" in (issue.description or "")
+    # A meeting with a redaction never has its words copied: only the anchor, and the answer says why.
+    assert issue is not None and issue.description == f"meeting:{world.project.key}/1#p5"
+    assert "the meeting has redactions" in answers[2] and "the quote was not copied" in answers[2]
 
 
 # ---------------------------------------------------------------------------

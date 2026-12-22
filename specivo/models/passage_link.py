@@ -18,32 +18,18 @@
     the link and for whom; ``rejected_at`` keeps a rejected rule link, so the
     rule does not make it again.
 
-A link stores no copy of the quoted words: a quote is read from
+A link stores no copy of the quoted words (an issue that holds a copy is
+recorded in ``passage_quote_copies``, which outlives the link): a quote is read from
 ``passages.text`` through the excerpt, which holds the placeholder where
 text was redacted. Who may read a link is the meeting's rule
 (``specivo.services.meeting_visibility``) and the target's.
-
-Quote copies
-    An issue created from an excerpt with "Copy the quote" holds the words
-    as they were then, in its description and its history; a later
-    redaction does not reach them. The ``created_from`` link records the
-    copy so a redaction can list the issues that still hold it
-    (``specivo.services.quote_copies``): ``quote_copy`` is ``copied`` (this
-    release recorded it) or ``unknown`` (a link made before copies were
-    recorded, which may hold one; treated as copied), NULL when nothing was
-    copied. ``copied_numbers`` are the passage numbers the copied words came
-    from, ``copied_parts`` the excerpt's parts at that moment (``from``,
-    ``to``, ``span_start``, ``span_end``), ``quote_copied_at`` when. They are
-    a snapshot: the excerpt follows later edits, the copy does not.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, func, text
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base
@@ -61,18 +47,6 @@ RULE_ISSUE_KEY = "issue_key"
 LINK_TYPE_CHECK_SQL = "link_type IN (" + ", ".join(f"'{t}'" for t in LINK_TYPES) + ")"
 ONE_TARGET_CHECK_SQL = "num_nonnulls(target_issue_id, target_wiki_page_id) = 1"
 
-#: ``quote_copy``: the words were copied into the issue (recorded when it was created).
-QUOTE_COPIED = "copied"
-#: ``quote_copy``: a link made before copies were recorded; it may hold one, so it counts as copied.
-QUOTE_COPY_UNKNOWN = "unknown"
-QUOTE_COPY_STATES: tuple[str, ...] = (QUOTE_COPIED, QUOTE_COPY_UNKNOWN)
-#: Only a ``created_from`` link records a copy, and a recorded copy names its passages.
-QUOTE_COPY_CHECK_SQL = (
-    "quote_copy IS NULL OR (link_type = 'created_from' AND quote_copy IN ("
-    + ", ".join(f"'{s}'" for s in QUOTE_COPY_STATES)
-    + ") AND copied_numbers IS NOT NULL AND quote_copied_at IS NOT NULL)"
-)
-
 
 class PassageLink(Base, ProvenanceMixin):
     """One passage link; see the module docstring."""
@@ -82,7 +56,6 @@ class PassageLink(Base, ProvenanceMixin):
     __table_args__ = (
         CheckConstraint(LINK_TYPE_CHECK_SQL, name="ck_passage_links_link_type"),
         CheckConstraint(ONE_TARGET_CHECK_SQL, name="ck_passage_links_one_target"),
-        CheckConstraint(QUOTE_COPY_CHECK_SQL, name="ck_passage_links_quote_copy"),
         Index("ix_passage_links_conversation_id", "conversation_id"),
         # For the excerpt's own lookups and the removal with an excerpt (the unique indexes are partial).
         Index("ix_passage_links_excerpt_id", "excerpt_id"),
@@ -125,7 +98,3 @@ class PassageLink(Base, ProvenanceMixin):
     rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     rejected_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    quote_copy: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    quote_copied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    copied_numbers: Mapped[list[int] | None] = mapped_column(ARRAY(Integer), nullable=True)
-    copied_parts: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)

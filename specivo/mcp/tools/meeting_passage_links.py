@@ -251,7 +251,7 @@ def _copy_text(made: CreatedIssue) -> str:
         )
     if made.not_copied_reason == NOT_REQUESTED:
         return "the quote was not copied (copy_quote=true copies it)"
-    return "the quote was not copied: the passages have no words left"
+    return "the quote was not copied: the selection has no words left to copy"
 
 
 async def _decision(

@@ -117,7 +117,8 @@ Sometimes a secret is said out loud. **Redacting** hides part of a passage, or a
 ### Issues that hold a copy of the words
 
 An issue created from passages with **Copy the quote into the issue** holds the words as they were
-said, in its description and its history. A redaction changes only the transcript, so it does not
+said, in its description and its history; so does one whose subject repeats the words (the dialog
+fills the subject from them). A redaction changes only the transcript, so it does not
 reach that copy. It still goes through at once, and it tells you which issues hold a copy:
 
 - The redaction's answer (`quote_copies` in the REST response) lists the issues whose copied words
@@ -128,10 +129,12 @@ reach that copy. It still goes through at once, and it tells you which issues ho
   as long as the redaction stands: "Words a redaction hid were copied into issues before it".
 - Specivo does not change those issues. Edit each description to remove the words; the issue's own
   history keeps the earlier version.
-- Issues created before Specivo 0.21.0 are listed as "created before copies were recorded: may
-  hold the words", since earlier versions did not record whether the box was ticked.
+- Issues created before Specivo 0.21.0, and issues created before the transcript was imported again
+  over the old one, are listed as "may hold the words" after any redaction of the meeting: Specivo
+  cannot tell which passages they took words from.
+- The list keeps an issue after its link to the passages is removed: the words are still in it.
 - Once a meeting has a redaction, new issues created from its passages get only the link, never the
-  words (see [Selecting passages](meeting-passages.md#selecting-passages)).
+  words, and the dialog no longer fills the subject from them (see [Selecting passages](meeting-passages.md#selecting-passages)).
 
 Only an instance administrator can undo a redaction (see
 [Undoing a redaction](#undoing-a-redaction)). A redaction is made through the REST API from a signed-in session
