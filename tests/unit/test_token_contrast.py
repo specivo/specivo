@@ -276,3 +276,26 @@ def test_inline_styles_use_the_contrast_safe_tokens(path: Path) -> None:
         if _WEAK_CONTROL_EDGE.search(tag)
     ]
     assert not bad, f"{path.name}:\n" + "\n".join(bad)
+
+
+# The issue page tab row sits on the page background. The open tab is told
+# apart from the others by its accent text and its underline, so both have to
+# hold up on that ground; the closed tabs and their counts are text too.
+_ISSUE_TABS_CSS = CSS_DIR / "pages" / "issue-detail.css"
+_ISSUE_TAB_COLOURS = [
+    (".activity-tab", "color", TEXT),
+    (".activity-tab.active", "color", TEXT),
+    (".activity-tab.active", "border-bottom-color", NON_TEXT),
+    (".activity-tab .tab-count", "color", TEXT),
+]
+
+
+@pytest.mark.parametrize("theme", sorted(THEMES))
+@pytest.mark.parametrize(("selector", "prop", "minimum"), _ISSUE_TAB_COLOURS, ids=lambda v: str(v))
+def test_issue_tab_state_is_legible_on_the_page(theme: str, selector: str, prop: str, minimum: float) -> None:
+    bodies = [body for sel, body in _rules(_ISSUE_TABS_CSS) if sel == selector]
+    assert bodies, f"{selector} is not in {_ISSUE_TABS_CSS.name}"
+    match = re.search(rf"(?<![-\w]){re.escape(prop)}:\s*var\(--([\w-]+)\)", bodies[0])
+    assert match, f"{selector} {{ {prop} }} must be a design token"
+    ratio = contrast_ratio(THEMES[theme], match.group(1), "sp-bg-page")
+    assert ratio >= minimum, f"{theme}: {selector} {prop} --{match.group(1)} is {ratio:.2f}:1 on the page"

@@ -48,8 +48,16 @@
 @media (max-width: 480px) { .activity-tab { padding: var(--sp-space-sm) var(--sp-space-md); } }
 .activity-tab:hover { color: var(--sp-text-primary); }
 .activity-tab:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }
+/* The open tab (aria-selected="true", also .active): accent text (AA on the page) and a 2px
+   underline (3:1). tests/unit/test_token_contrast.py checks both colours against the page. */
 .activity-tab.active { color: var(--sp-text-accent); border-bottom-color: var(--sp-accent-strong); }
 .activity-tab .tab-count { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-left: 4px; }
+/* Panels take focus (tabindex="0") so a keyboard user can reach a panel without links. */
+.activity-tabs [role="tabpanel"]:focus-visible { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); border-radius: var(--sp-border-radius); }
+/* Forced colours drop the accent: keep the open tab's underline in the system highlight. */
+@media (forced-colors: active) {
+  .activity-tab.active { border-bottom-color: Highlight; }
+}
 
 /* Journal entries */
 .journal-list { display: flex; flex-direction: column; gap: var(--sp-space-lg); }
