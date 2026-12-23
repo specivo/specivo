@@ -1,0 +1,264 @@
+"""The issue-key rule and keys of other projects: linked on the rights of whoever changed the transcript.
+
+A key of an issue in the meeting's own project links for nobody in
+particular. A key of another project links only when the person or agent
+whose import or edit queued the run (and an agent's person) may see that
+issue and hold ``edit_issues`` on it, within their key's project limit. A
+refused key leaves no trace; a made link records its maker and is audited.
+Driven over REST with API keys (``meeting_world``); the rule runs in-process
+(``RuleRuns``), as the task does.
+"""
+
+from __future__ import annotations
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.issue import Issue
+from specivo.models.passage_link import PassageLink
+from specivo.models.role import Role
+from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.api_key_service import ApiKeyService
+from specivo.services.permission_service import clear_role_cache
+from tests.factories.issue import IssueFactory
+from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting, join
+from tests.integration.passage_link_helpers import RuleRuns, import_transcript, passages
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+ADDED = "meeting_passage_rule_links_added"
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession) -> World:
+    return await build_world(db_session, "PLR")
+
+
+@pytest.fixture
+def rules(monkeypatch: pytest.MonkeyPatch) -> RuleRuns:
+    return RuleRuns(monkeypatch)
+
+
+async def _foreign(db: AsyncSession, w: World, number: int, subject: str = "Foreign") -> Issue:
+    """An issue of the world's other project, ``<P>B-<number>``."""
+    issue = IssueFactory.build(
+        project_id=w.other.id,
+        project_key=w.other.key,
+        sequence_number=number,
+        tracker_id=w.tracker_id,
+        status_id=w.status_id,
+        priority_id=w.priority_id,
+        author_id=w.user("manager").id,
+        subject=subject,
+    )
+    db.add(issue)
+    await db.flush()
+    issue.root_id = issue.id
+    w.other.issue_sequence = number
+    await db.commit()
+    return issue
+
+
+async def _grant(db: AsyncSession, w: World, who: str, role: str = "Editor") -> None:
+    """Make *who* a member of the other project with the world's role *role*."""
+    found = (await db.execute(select(Role).where(Role.name == f"{w.prefix} {role}"))).scalar_one()
+    await join(db, w.user(who), w.other, found)
+    await db.commit()
+    clear_role_cache(db)
+
+
+async def _meeting(client: AsyncClient, w: World, text: str, who: str = "author") -> int:
+    number = int((await create_meeting(client, w))["number"])
+    resp = await import_transcript(client, w, number, ("Alex Kim", text), ("Nok Sriwan", "Agreed."), who=who)
+    assert resp.status_code == 201, resp.text
+    return number
+
+
+async def _rule_links(db: AsyncSession) -> dict[int, PassageLink]:
+    """The rule's links by target issue."""
+    db.expire_all()
+    rows = (await db.execute(select(PassageLink).where(PassageLink.origin == "rule"))).scalars()
+    return {int(row.target_issue_id or 0): row for row in rows}
+
+
+async def _audit_rows(db: AsyncSession, event: str = ADDED) -> list[SecurityAuditLog]:
+    stmt = select(SecurityAuditLog).where(SecurityAuditLog.event_type == event).order_by(SecurityAuditLog.id)
+    return list((await db.execute(stmt)).scalars())
+
+
+async def _audit_count(db: AsyncSession) -> int:
+    return int(await db.scalar(select(func.count()).select_from(SecurityAuditLog)) or 0)
+
+
+async def _edit(client: AsyncClient, w: World, who: str, number: int, text: str) -> None:
+    lock = (await passages(client, w, number))[1]["lock_version"]
+    body = {"lock_version": lock, "text": text}
+    resp = await call(client, w, who, "PATCH", f"{w.base}{number}/passages/1/", json=body)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_an_editor_without_access_to_the_other_project_links_only_the_own_key(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    foreign = await _foreign(db_session, world, 1)
+    home = await add_issue(db_session, world, "Home")
+    before = await _audit_count(db_session)
+    await _meeting(client, world, f"{world.other.key}-1 and {world.project.key}-{home.sequence_number} are done.")
+    assert await rules.run(db_session) == [(1, 0)]
+    found = await _rule_links(db_session)
+    assert set(found) == {home.id}
+    # Own-project links stay the rule's own; a refused key leaves no audit row of any kind.
+    assert found[home.id].created_autonomous is True and found[home.id].created_by_id is None
+    assert await _audit_count(db_session) == before
+    assert str(foreign.id) not in str([row.details for row in await _audit_rows(db_session)])
+
+
+async def test_an_editor_who_may_edit_the_issue_links_it_and_the_link_records_them(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    foreign = await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    await _meeting(client, world, f"Please review {world.other.key}-1 today.")
+    assert await rules.run(db_session) == [(1, 0)]
+    link = (await _rule_links(db_session))[foreign.id]
+    author = world.user("author")
+    assert (link.origin, link.origin_detail, link.confirmed_at) == ("rule", "issue_key", None)
+    assert link.created_by_id == author.id and link.created_via_api_key_id is not None
+    assert link.created_autonomous is False
+    [row] = await _audit_rows(db_session)
+    assert row.user_id == author.id and row.resource_type == "meeting" and row.project_id == world.project.id
+    assert row.details["links"] == [{"id": link.id, "issue_id": foreign.id, "project_id": world.other.id}]
+    assert "on_behalf_of" not in row.details  # a person's own key
+    # Idempotent: a second run (with no actor) keeps it and adds nothing.
+    rules.queue_all(link.conversation_id)
+    assert await rules.run(db_session) == [(0, 0)]
+    assert len(await _audit_rows(db_session)) == 1
+
+
+async def test_a_viewer_of_the_other_project_cannot_link_its_issues(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author", "Viewer")  # sees the issue, may not edit it
+    await _meeting(client, world, f"{world.other.key}-1 is blocked.")
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_a_private_issue_hidden_from_the_editor_makes_no_link(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    foreign = await _foreign(db_session, world, 1)
+    foreign.is_private = True
+    await db_session.commit()
+    await _grant(db_session, world, "author")
+    await _meeting(client, world, f"{world.other.key}-1 is ready.")
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+    assert await _audit_rows(db_session) == []
+
+
+async def test_an_agent_links_only_when_its_person_may_edit_the_issue_too(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    foreign = await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "agent_for_author")  # the agent may; its person, the author, may not
+    before = await _audit_count(db_session)
+    await _meeting(client, world, f"{world.other.key}-1 needs a test.", who="agent_for_author")
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+    assert await _audit_count(db_session) == before  # no refusal row either: it names nothing
+
+    await _grant(db_session, world, "author")
+    await _meeting(client, world, f"{world.other.key}-1 needs a test.", who="agent_for_author")
+    assert await rules.run(db_session) == [(1, 0)]
+    link = (await _rule_links(db_session))[foreign.id]
+    assert link.created_by_id == world.user("agent_for_author").id
+    assert link.created_on_behalf_of_id == world.user("author").id
+    [row] = await _audit_rows(db_session)
+    assert row.user_id == world.user("agent_for_author").id
+    assert row.details["on_behalf_of"] == world.user("author").id
+
+
+async def test_an_agent_whose_person_may_but_which_may_not_makes_no_link(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")  # the person may; the agent has no role there
+    await _meeting(client, world, f"{world.other.key}-1 needs a test.", who="agent_for_author")
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_a_run_with_no_actor_links_the_own_project_only(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await _foreign(db_session, world, 1)
+    home = await add_issue(db_session, world, "Home")
+    await _grant(db_session, world, "author")
+    await _meeting(client, world, f"{world.other.key}-1 and {world.project.key}-{home.sequence_number}.")
+    [queued] = rules.runs
+    rules.runs.clear()
+    rules.queue_all(queued.conversation_id)  # a system import, or a job queued before the actor was carried
+    assert await rules.run(db_session) == [(1, 0)]
+    assert set(await _rule_links(db_session)) == {home.id}
+
+
+async def test_a_project_limited_key_links_nothing_outside_its_limit(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    _key, raw = await ApiKeyService().create_key(
+        db_session, world.user("author").id, "plr-limited", scopes={"projects": [world.project.id]}
+    )
+    await db_session.commit()
+    world.keys["author"] = raw
+    await _meeting(client, world, f"{world.other.key}-1 is next.")
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_an_actor_who_lost_their_account_before_the_run_links_the_own_project_only(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    await _meeting(client, world, f"{world.other.key}-1 is next.")
+    world.user("author").status = "locked"
+    await db_session.commit()
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_a_second_editor_keeps_the_first_editors_link_and_is_judged_alone_for_new_keys(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    first = await _foreign(db_session, world, 1)
+    second = await _foreign(db_session, world, 2, "Second")
+    await _grant(db_session, world, "author")
+    number = await _meeting(client, world, f"{world.other.key}-1 first.")
+    assert await rules.run(db_session) == [(1, 0)]
+    kept = (await _rule_links(db_session))[first.id]
+
+    # The deleter edits passages in the meeting's project only: the author's link stays, the new key does not link.
+    await _edit(client, world, "deleter", number, f"{world.other.key}-1 first, then {world.other.key}-2.")
+    [run] = rules.runs
+    assert run.actor is not None and run.actor.user_id == world.user("deleter").id
+    assert await rules.run(db_session) == [(0, 0)]
+    found = await _rule_links(db_session)
+    assert set(found) == {first.id} and found[first.id].id == kept.id
+    assert found[first.id].created_by_id == world.user("author").id
+    assert second.id not in found
+
+    # The author's edit is judged on the author's rights: the second key links now.
+    await _edit(client, world, "author", number, f"{world.other.key}-1 first, then {world.other.key}-2!")
+    assert await rules.run(db_session) == [(1, 0)]
+    assert set(await _rule_links(db_session)) == {first.id, second.id}
+
+    # A key removed from the text removes its link, whoever edits.
+    await _edit(client, world, "deleter", number, f"Only {world.other.key}-2 now.")
+    assert await rules.run(db_session) == [(0, 1)]
+    assert set(await _rule_links(db_session)) == {second.id}

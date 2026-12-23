@@ -260,7 +260,7 @@ class TranscriptReviewService:
         """After a change: unverify a verified transcript, re-index (*removed*: passage ids gone), announce."""
         await passage_revisions.unverify_after_change(session, write.conversation, write.owner, actor, action)
         await self._flush(session)
-        await passage_hooks.reindex(session, write.conversation.id, list(changed), list(removed))
+        await passage_hooks.reindex(session, write.conversation.id, list(changed), list(removed), actor)
         await write.policy.announce(session, write.owner, actor, ["transcript"])
 
     async def _out(
@@ -595,7 +595,7 @@ class TranscriptReviewService:
         if passage is not None:
             hidden = (int(redaction.start or 0), int(redaction.end or 0))
             await passage_hooks.on_redact(session, passage.id, *hidden, len(REDACTED_PLACEHOLDER))
-            await passage_hooks.reindex(session, conversation.id, [passage.id], [])
+            await passage_hooks.reindex(session, conversation.id, [passage.id], [], actor)
         await write.policy.announce(session, write.owner, actor, ["transcript"])
         return await self._out(session, write, actor, [number] if passage is not None else [])
 
@@ -666,7 +666,7 @@ class TranscriptReviewService:
         await self._flush(session)
         if undone.passage is not None and undone.old_text is not None:
             await passage_hooks.on_edit(session, undone.passage.id, undone.old_text, undone.passage.text)
-            await passage_hooks.reindex(session, conversation.id, [undone.passage.id], [])
+            await passage_hooks.reindex(session, conversation.id, [undone.passage.id], [], actor)
         await write.policy.announce(session, write.owner, actor, ["transcript"])
         await session.refresh(write.owner)
         return PassageRedactionUndoOut(

@@ -93,10 +93,19 @@ next passages down, so it never hides them. Select the marker again, or press <k
 ### Issue keys in a transcript
 
 When someone says or types an issue key, such as `ACME-14`, Specivo links that passage to the issue
-by itself after the import, and again after each edit of the passage. The key must be an issue of the
-meeting's own project; keys of other projects are linked by hand. Such a link is marked as made by a
+by itself after the import, and again after each edit of the passage. Such a link is marked as made by a
 rule, and you can confirm or reject it. When the key leaves the passage's text, its link goes too,
 unless someone confirmed or rejected it.
+
+A key of the meeting's own project always links. A key of an issue in another project links only on
+the rights of whoever imported the transcript or edited the passage: they must see that issue and be
+allowed to edit it, just as when they link it by hand. For an agent, the person it works for must be
+allowed too, and an API key limited to some projects links nothing outside them. A key that does not
+qualify makes no link, and nothing tells anyone it was there. A link made this way names its maker,
+and the audit log records it.
+
+A link stays as long as its key stays in the text, even when someone with fewer rights edits the
+passage later. A new key that person adds is judged on their own rights.
 
 ### When the transcript changes
 

@@ -15,7 +15,8 @@
 - link_passages: after a transcript import or a review change (queued once
   the transaction commits, ``passage_link_hooks``), make the meeting's
   issue-key rule links match its passage texts
-  (``passage_link_rules.link_conversation``), autonomously.
+  (``passage_link_rules.link_conversation``), autonomously; keys of other
+  projects on the rights of whoever made the change.
 - sweep_media_probes: hourly, give up probes past their attempts and queue
   again those lost or failed for a reason that may pass (and recordings
   stored before the metadata existed).
@@ -240,28 +241,38 @@ def sweep_media_probes() -> int:
 @celery_app.task(
     bind=True, ignore_result=True, max_retries=2, default_retry_delay=30, soft_time_limit=120, time_limit=150
 )
-def link_passages(self, conversation_id: int, passage_ids: list[str] | None = None) -> None:
-    """Link the issue keys said in a conversation's passages (all, or *passage_ids*); retried on database errors."""
+def link_passages(
+    self, conversation_id: int, passage_ids: list[str] | None = None, actor: dict[str, int | None] | None = None
+) -> None:
+    """Link the issue keys said in a conversation's passages (all, or *passage_ids*); retried on database errors.
+
+    *actor* is who made the change (``passage_link_actor.RuleActor``); keys of
+    other projects link only on their rights. Without it (a job queued before
+    it was carried) the run links keys of the own project only.
+    """
     from sqlalchemy.exc import DBAPIError
 
     try:
-        run_async(_link_passages_async(conversation_id, passage_ids))
+        run_async(_link_passages_async(conversation_id, passage_ids, actor))
     except DBAPIError as exc:
         logger.warning("Passage links of conversation %d failed: %s", conversation_id, type(exc).__name__)
         raise self.retry(exc=exc)  # noqa: B904
 
 
-async def _link_passages_async(conversation_id: int, passage_ids: list[str] | None = None) -> tuple[int, int] | None:
+async def _link_passages_async(
+    conversation_id: int, passage_ids: list[str] | None = None, actor: dict[str, int | None] | None = None
+) -> tuple[int, int] | None:
     import uuid
 
     from specivo.services import acting_principal
+    from specivo.services.passage_link_actor import RuleActor
     from specivo.services.passage_link_rules import link_conversation
     from specivo.tasks._async import task_session
 
     ids = [uuid.UUID(pid) for pid in passage_ids] if passage_ids is not None else None
     with acting_principal.autonomous():
         async with task_session() as session:
-            result = await link_conversation(session, conversation_id, ids)
+            result = await link_conversation(session, conversation_id, ids, RuleActor.from_json(actor))
             await session.commit()
     if result is not None and any(result):
         logger.info("Passage links of conversation %d: %d added, %d removed", conversation_id, *result)

@@ -553,6 +553,7 @@ count is lost if its worker stops first; that is logged as a warning.
 | Event | Who acted | Details |
 |---|---|---|
 | `meeting_passage_links_dropped` | the person or agent who deleted the passage or replaced the transcript | `number` (the meeting's) and `conversation_id` (its transcript's), `trigger` (`delete` or `replace`), and `links`: each removed link's `id`, its target's `kind` (`issue` or `wiki_page`), `target_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
+| `meeting_passage_rule_links_added` | the person or agent whose transcript import or passage edit made the issue-key rule run | `number` (the meeting's) and `conversation_id` (its transcript's), and `links`: each link the rule made to an issue of another project, with its `id`, `issue_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous`. Keys the rule could not link are never named |
 
 While a passage is linked to an issue or a wiki page, it cannot be deleted, and its transcript
 cannot be replaced without `force`. A link whose target is out of reach, a wiki

@@ -46,7 +46,10 @@ left here:
   once the transaction commits (task ``link_passages``, one per conversation
   and commit): over the whole transcript after an import, over the changed
   passages after a review change. Nothing sweeps a run lost to a broker
-  that was down: the next change runs the rule again.
+  that was down: the next change runs the rule again. Each run carries who
+  made the change (``passage_link_actor.RuleActor``): keys of other projects
+  link only on their rights (``passage_link_rules``). Runs of one commit are
+  merged per conversation and actor.
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ import logging
 import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from typing import NamedTuple
 
 from sqlalchemy import and_, not_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,6 +72,7 @@ from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.passage_link import RULE_ISSUE_KEY, PassageLink
 from specivo.models.provenance import ORIGIN_LLM, ORIGIN_RULE, ORIGIN_SIMILARITY
 from specivo.models.user import User
+from specivo.services.passage_link_actor import RuleActor, capture
 
 logger = logging.getLogger(__name__)
 
@@ -264,28 +269,57 @@ _PENDING_KEY = "specivo:passage_link_rules"
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="passage-links")
 
 
-#: A queued rule run: the conversation, and its changed passages (None: all of them, after an import).
-RuleRun = tuple[int, tuple[uuid.UUID, ...] | None]
+class RuleRun(NamedTuple):
+    """A queued rule run: the conversation, its changed passages (None: all, after an import), who changed them.
+
+    ``actor`` None: nobody in particular (the run links keys of the own project only).
+    """
+
+    conversation_id: int
+    passage_ids: tuple[uuid.UUID, ...] | None
+    actor: RuleActor | None = None
 
 
-def _merged(runs: list[RuleRun]) -> dict[int, tuple[uuid.UUID, ...] | None]:
-    """One run per conversation: all its passages when any run asks for all, else the union of the passages."""
-    merged: dict[int, set[uuid.UUID] | None] = {}
-    for conversation_id, passage_ids in runs:
-        if passage_ids is None or (conversation_id in merged and merged[conversation_id] is None):
-            merged[conversation_id] = None
+def _merged(runs: list[RuleRun]) -> list[RuleRun]:
+    """One run per conversation and actor: all its passages when any run asks for all, else their union."""
+    merged: dict[tuple[int, RuleActor | None], set[uuid.UUID] | None] = {}
+    for run in runs:
+        key = (run.conversation_id, run.actor)
+        if run.passage_ids is None or (key in merged and merged[key] is None):
+            merged[key] = None
         else:
-            merged.setdefault(conversation_id, set()).update(passage_ids)  # type: ignore[union-attr]
-    return {cid: (tuple(sorted(ids)) if ids is not None else None) for cid, ids in merged.items()}
+            merged.setdefault(key, set()).update(run.passage_ids)  # type: ignore[union-attr]
+    return [
+        RuleRun(cid, tuple(sorted(ids)) if ids is not None else None, actor)
+        for (cid, actor), ids in sorted(merged.items(), key=lambda item: (item[0][0], _actor_order(item[0][1])))
+    ]
+
+
+def _actor_order(actor: RuleActor | None) -> tuple[int, int, int, int]:
+    if actor is None:
+        return (0, 0, 0, 0)
+    return (1, actor.user_id, actor.person_id or 0, actor.api_key_id or 0)
+
+
+def _task_args(run: RuleRun) -> list[object]:
+    """The arguments of ``link_passages`` for *run* (a run without an actor keeps the older, shorter form)."""
+    passage_ids = None if run.passage_ids is None else [str(pid) for pid in run.passage_ids]
+    if run.actor is not None:
+        return [run.conversation_id, passage_ids, run.actor.to_json()]
+    return [run.conversation_id] if passage_ids is None else [run.conversation_id, passage_ids]
 
 
 def queue_rule_runs(runs: list[RuleRun]) -> int:
-    """Queue ``link_passages`` once per conversation; how many went. Never raises (a later change queues it again)."""
+    """Queue ``link_passages`` once per conversation and actor; how many went.
+
+    Never raises (a later change queues it again).
+    """
     from specivo.tasks.meetings import link_passages
 
     queued = 0
-    for conversation_id, passage_ids in sorted(_merged(runs).items()):
-        args = [conversation_id] if passage_ids is None else [conversation_id, [str(pid) for pid in passage_ids]]
+    for run in _merged(runs):
+        conversation_id = run.conversation_id
+        args = _task_args(run)
         try:
             link_passages.apply_async(args=args, retry=False)
         except Exception as exc:  # noqa: BLE001 - a dead broker must not fail anything
@@ -311,18 +345,22 @@ def pending_rule_runs(session: AsyncSession) -> list[RuleRun]:
 
 
 async def _after_change(
-    session: AsyncSession, conversation_id: int, changed: Sequence[uuid.UUID], _removed: Sequence[uuid.UUID] = ()
+    session: AsyncSession,
+    conversation_id: int,
+    changed: Sequence[uuid.UUID],
+    _removed: Sequence[uuid.UUID],
+    actor: User,
 ) -> None:
     if changed:
-        _pending.append(session, (conversation_id, tuple(changed)))
+        _pending.append(session, RuleRun(conversation_id, tuple(changed), capture(actor)))
 
 
-async def _after_import(session: AsyncSession, conversation_id: int) -> None:
+async def _after_import(session: AsyncSession, conversation_id: int, actor: User) -> None:
     from specivo.services import quote_copies
 
     # Any import (replace or append) may bring words under numbers a copy named, or other numbers.
     await quote_copies.forget_numbers(session, conversation_id)
-    _pending.append(session, (conversation_id, None))
+    _pending.append(session, RuleRun(conversation_id, None, capture(actor)))
 
 
 async def _refuse_forced_clear(session: AsyncSession, conversation_id: int, actor: User) -> None:

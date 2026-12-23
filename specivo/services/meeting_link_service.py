@@ -10,6 +10,10 @@ checked for both projects, and the person must see the meeting and the
 target (``meeting_access.guard``). A second link to the same target is 422
 ``link_exists``.
 
+:func:`linkable_issues` is the target side of that check without raising or
+auditing, for a run that links on someone's rights and must leave no trace of
+what it may not link (the issue-key rule, ``passage_link_rules``).
+
 Each link records its provenance (who attached it, through which key, on
 whose behalf). Reading lists only the targets the reader may see now; a link
 to anything else is left out, uncounted.
@@ -25,14 +29,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
 from specivo.models.issue import Issue
 from specivo.models.meeting import Meeting, MeetingLink
+from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.schemas.meeting import MeetingLinkOut
+from specivo.services import acting_principal
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, item_type, resolve_item_ref
 from specivo.services.meeting_access import guard, recheck_under_lock
-from specivo.services.permission_service import Permission, check_module_permission
+from specivo.services.permission_service import Permission, check_module_permission, projects_granting
 from specivo.services.provenance import stamp
 
 LinkTargetType = Literal["issue", "wiki_page"]
@@ -156,13 +163,51 @@ async def authorize_target(session: AsyncSession, meeting: Meeting, item: tuple[
     """
     kind, target_id = item
     project_id = await target_project(session, kind, target_id)
-    permission = Permission.EDIT_ISSUES if kind == ISSUE else Permission.MANAGE_WIKI
+    permission = target_permission(kind)
     if not await check_module_permission(session, actor, project_id, permission):
         raise PermissionDeniedError(_("You may not change the item the meeting is attached to"))
     await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
     await guard(session, actor, permission, project_id, items=[item])
     # Again under the meeting's lock: the actor or the person may have lost the meeting since.
     await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
+
+
+def target_permission(kind: str) -> Permission:
+    """The permission that changing a link target of *kind* needs in its project."""
+    return Permission.EDIT_ISSUES if kind == ISSUE else Permission.MANAGE_WIKI
+
+
+async def linkable_issues(session: AsyncSession, actor: User, issues: dict[int, int]) -> set[int]:
+    """Of *issues* (issue id -> its project id), those *actor* may link a passage or a meeting to by hand.
+
+    The target side of :func:`authorize_target`, judged in batches and
+    without raising or auditing: *actor* sees the issue (for an agent acting
+    for a person, under the read rules of both, ``acting_principal.read_binding``),
+    holds ``edit_issues`` in its project with issue tracking on
+    (``projects_granting(module=True)``, the set form of
+    ``check_module_permission``), and the person an agent acts for is active,
+    holds it too and sees the issue (``acting_principal.person_refusal``, the
+    check of the "on behalf of" guard). Run it under the actor's principal
+    and key limit; a refusal is simply left out.
+    """
+    if not issues:
+        return set()
+    seen = {item_id for _kind, item_id in await visible_items(session, actor, [(ISSUE, i) for i in sorted(issues)])}
+    by_project: dict[int, list[int]] = {}
+    for issue_id in sorted(seen):
+        by_project.setdefault(issues[issue_id], []).append(issue_id)
+    if not by_project:
+        return set()
+    allowed: set[int] = set()
+    for project_id, ids in sorted(by_project.items()):
+        items = [(ISSUE, issue_id) for issue_id in ids]
+        if await acting_principal.person_refusal(session, actor, Permission.EDIT_ISSUES, project_id, items) is None:
+            allowed.add(project_id)
+    if not allowed:
+        return set()
+    projects = list((await session.execute(select(Project).where(id_in(Project.id, sorted(allowed))))).scalars())
+    granted = await projects_granting(session, actor, projects, Permission.EDIT_ISSUES, module=True)
+    return {issue_id for project_id in granted for issue_id in by_project.get(project_id, [])}
 
 
 def target_of(link: _Targeted) -> tuple[str, int]:

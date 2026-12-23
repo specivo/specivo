@@ -365,7 +365,9 @@ async def test_issue_keys_in_passages_link_by_rule(
         json={"lock_version": two["lock_version"], "text": "Agreed."},
     )  # fmt: skip
     assert resp.status_code == 200
-    assert rules.runs == [(meeting_id, (two_id,))]  # queued by the edit's commit: that passage only
+    # Queued by the edit's commit: that passage only, with who edited it.
+    assert [(run.conversation_id, run.passage_ids) for run in rules.runs] == [(meeting_id, (two_id,))]
+    assert rules.runs[0].actor is not None and rules.runs[0].actor.user_id == world.user("author").id
     assert await rules.run(db_session) == [(0, 0)]
     assert [item["passage_number"] for item in await links(client, world, "author", number)] == [1, 2]
 
@@ -657,6 +659,7 @@ async def test_the_rule_task_and_its_queueing_never_fail_on_a_gone_meeting_or_br
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from specivo.services import passage_link_hooks
+    from specivo.services.passage_link_actor import RuleActor
     from specivo.services.passage_link_rules import link_conversation as link_meeting
     from specivo.tasks import meetings
 
@@ -666,8 +669,11 @@ async def test_the_rule_task_and_its_queueing_never_fail_on_a_gone_meeting_or_br
         raise ConnectionError("broker down")
 
     monkeypatch.setattr(meetings.link_passages, "apply_async", refuse)
-    assert passage_link_hooks.queue_rule_runs([(1, None), (1, (3,)), (2, (5,)), (2, (6,))]) == 0
-    assert passage_link_hooks._merged([(1, (3,)), (1, None), (2, (5,)), (2, (6,))]) == {1: None, 2: (5, 6)}
+    run = passage_link_hooks.RuleRun
+    actor = RuleActor(7, None, None)
+    assert passage_link_hooks.queue_rule_runs([run(1, None), run(1, (3,)), run(2, (5,)), run(2, (6,), actor)]) == 0
+    merged = passage_link_hooks._merged([run(1, (3,)), run(1, None), run(2, (5,)), run(2, (6,)), run(2, (8,), actor)])
+    assert merged == [run(1, None), run(2, (5, 6)), run(2, (8,), actor)]  # one run per conversation and actor
 
 
 async def test_an_issue_in_another_project_gets_the_quote_only_on_request_and_without_the_anchor(

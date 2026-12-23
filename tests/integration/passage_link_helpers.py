@@ -2,8 +2,9 @@
 
 The rule runs as a Celery task after the commit (``passage_link_hooks``);
 :class:`RuleRuns` replaces the thread that queues it, records the meetings it
-would have queued, and runs the rule for them on the test's session, as the
-task does (under the meeting's lock, autonomously).
+would have queued (with who made the change), and runs the rule for them on
+the test's session, as the task does (under the meeting's lock, autonomously,
+keys of other projects on the actor's rights).
 """
 
 from __future__ import annotations
@@ -192,18 +193,18 @@ class RuleRuns:
     @property
     def queued(self) -> list[int]:
         """The conversations queued so far, in order."""
-        return [meeting_id for meeting_id, _ids in self.runs]
+        return [run.conversation_id for run in self.runs]
 
     def queue_all(self, meeting_id: int) -> None:
-        """Queue a run over the whole meeting, as after an import."""
-        self.runs.append((meeting_id, None))
+        """Queue a run over the whole meeting with no actor, as a system import or an older queued job."""
+        self.runs.append(passage_link_hooks.RuleRun(meeting_id, None))
 
     async def run(self, db: AsyncSession) -> list[tuple[int, int] | None]:
         """Run the queued rule runs (one per meeting, merged as when queued); their ``(added, removed)``."""
         merged, self.runs = passage_link_hooks._merged(self.runs), []
         results = []
         with acting_principal.autonomous():
-            for meeting_id, passage_ids in sorted(merged.items()):
-                results.append(await link_conversation(db, meeting_id, passage_ids))
+            for run in merged:
+                results.append(await link_conversation(db, run.conversation_id, run.passage_ids, run.actor))
         await db.commit()
         return results

@@ -167,6 +167,11 @@ class AuditEvent(StrEnum):
     # more rows for more) and ``on_behalf_of`` / ``autonomous``. Never in the passage revision: meeting
     # readers see that, and it would tell them hidden targets exist.
     MEETING_PASSAGE_LINKS_DROPPED = "meeting_passage_links_dropped"
+    # The issue-key rule linked passages to issues of other projects than the meeting's, on the rights of
+    # the person or agent whose import or edit queued the run (the row's user): the meeting's ``number``
+    # and ``conversation_id``, ``links`` (each link's ``id``, ``issue_id`` and ``project_id``; at most 200
+    # a row) and ``on_behalf_of`` / ``autonomous``. Keys it could not link are never named.
+    MEETING_PASSAGE_RULE_LINKS_ADDED = "meeting_passage_rule_links_added"
     # A meeting's recording was uploaded (``replaced``), deleted by hand, or deleted by the
     # project's retention (``retention_days``, no user). ``number``, ``content_type``,
     # ``filesize`` and ``on_behalf_of`` / ``autonomous``; never the file name.
@@ -809,6 +814,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_PURGED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_UNDONE,
             AuditEvent.MEETING_PASSAGE_LINKS_DROPPED,
+            AuditEvent.MEETING_PASSAGE_RULE_LINKS_ADDED,
             AuditEvent.MEETING_MEDIA_UPLOADED,
             AuditEvent.MEETING_MEDIA_DELETED,
             AuditEvent.MEETING_MEDIA_EXPIRED,

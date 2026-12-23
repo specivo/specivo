@@ -352,7 +352,7 @@ class TranscriptService:
                 await passage_revisions.set_unverified(
                     session, conversation, owner, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
                 )
-            await passage_hooks.imported(session, conversation.id)
+            await passage_hooks.imported(session, conversation.id, actor)
         await policy.confirm_after_write(session, owner, actor)
         details = {**_import_details(result, upload, replaced), "auto_mapped": auto_mapped}
         await policy.audit(session, owner, actor, EVENT_TRANSCRIPT_IMPORTED, details)

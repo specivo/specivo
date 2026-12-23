@@ -118,11 +118,12 @@ class PassageLinkHooks(Protocol):
         ...
 
 
-#: The search index follows a change: ``(session, conversation_id, changed passage ids, removed passage ids)``.
-Reindex = Callable[[AsyncSession, int, Sequence[uuid.UUID], Sequence[uuid.UUID]], Awaitable[None]]
+#: Derived data follows a change: ``(session, conversation_id, changed passage ids, removed passage ids, actor)``.
+#: *actor* made the change (derived data that acts on someone's rights acts on theirs).
+Reindex = Callable[[AsyncSession, int, Sequence[uuid.UUID], Sequence[uuid.UUID], "User"], Awaitable[None]]
 
-#: Derived data follows an import: ``(session, conversation_id)``.
-Imported = Callable[[AsyncSession, int], Awaitable[None]]
+#: Derived data follows an import: ``(session, conversation_id, actor)``; *actor* imported.
+Imported = Callable[[AsyncSession, int, "User"], Awaitable[None]]
 
 _link_hooks: list[PassageLinkHooks] = []
 _reindex: list[Reindex] = []
@@ -224,13 +225,17 @@ async def on_clear(session: AsyncSession, conversation_id: int, actor: User) -> 
 
 
 async def reindex(
-    session: AsyncSession, conversation_id: int, changed: Sequence[uuid.UUID], removed: Sequence[uuid.UUID]
+    session: AsyncSession,
+    conversation_id: int,
+    changed: Sequence[uuid.UUID],
+    removed: Sequence[uuid.UUID],
+    actor: User,
 ) -> None:
     await excerpt_hooks.settle(session, conversation_id)
     for hook in _registered(_reindex):
-        await hook(session, conversation_id, changed, removed)
+        await hook(session, conversation_id, changed, removed, actor)
 
 
-async def imported(session: AsyncSession, conversation_id: int) -> None:
+async def imported(session: AsyncSession, conversation_id: int, actor: User) -> None:
     for hook in _registered(_imported):
-        await hook(session, conversation_id)
+        await hook(session, conversation_id, actor)
