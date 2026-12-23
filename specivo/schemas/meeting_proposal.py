@@ -98,6 +98,8 @@ class ProposalOut(BaseModel):
     quote: str | None = None
     #: A cited passage was redacted: the quote is withheld and the text fields read as the placeholder.
     redacted: bool = False
+    #: An import or a deleted passage made the cited numbers name other words: it can only be rejected.
+    numbers_unknown: bool = False
     provenance: ProposalProvenanceOut
     result: ProposalResultOut | None = None
     created_at: datetime

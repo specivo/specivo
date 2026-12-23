@@ -63,7 +63,7 @@ from specivo.models.project import Project
 from specivo.schemas.decision import PassageDecisionCreate
 from specivo.schemas.meeting_action_item import ActionItemCreate, ActionItemIssueCreate
 from specivo.schemas.passage_link import PassageLinkCreate
-from specivo.services import acting_principal, domain_events, meeting_participants
+from specivo.services import acting_principal, domain_events, meeting_participants, meeting_proposal_redaction
 from specivo.services import meeting_proposal_payloads as payloads
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.meeting_action_item_service import MeetingActionItemService
@@ -83,6 +83,10 @@ if TYPE_CHECKING:
 
 CODE_AGENT_ACCEPT_NOT_ALLOWED = "agent_accept_not_allowed"
 CODE_ALREADY_DECIDED = "already_decided"
+#: The cited numbers no longer name the words proposed (an import, a deleted passage): propose again.
+CODE_STALE = "proposal_stale"
+#: A cited passage was redacted since: what was proposed may hold the hidden words.
+CODE_REDACTED = "proposal_redacted"
 
 _links = PassageLinkService()
 _items = MeetingActionItemService()
@@ -122,8 +126,26 @@ async def _require_may_decide(
         raise _refused(_("This project does not let agents accept or reject proposals; a person does it"))
     principal = acting_principal.principal_for(actor.id)
     key_id = principal.api_key_id if principal is not None else None
-    if accepting and key_id is not None and key_id == proposal.proposed_via_api_key_id:
+    same_key = key_id is not None and key_id == proposal.proposed_via_api_key_id
+    if accepting and (same_key or actor.id == proposal.proposed_by_id):
+        # Another key or a login token of the proposing account is the same agent.
         raise _refused(_("A proposal cannot be accepted through the API key that proposed it"))
+
+
+async def _require_current(session: AsyncSession, meeting: Meeting, proposal: MeetingProposal) -> None:
+    """An accept needs the cited passages as proposed: 409 when they were renumbered or redacted since."""
+    if proposal.numbers_unknown:
+        raise AppError(
+            code=CODE_STALE,
+            message=_("The transcript changed since this was proposed; propose it again"),
+            status_code=409,
+        )
+    if await meeting_proposal_redaction.masked_ids(session, meeting.conversation_id, [proposal]):
+        raise AppError(
+            code=CODE_REDACTED,
+            message=_("A cited passage was redacted since this was proposed; reject it"),
+            status_code=409,
+        )
 
 
 def _require_open(proposal: MeetingProposal) -> None:
@@ -329,6 +351,7 @@ async def accept(
     """Accept proposal *proposal_id* of *meeting*: create its object; see the module docstring."""
     options = options or AcceptOptions()
     proposal = await _begin(session, meeting, proposal_id, actor, accepting=True)
+    await _require_current(session, meeting, proposal)
     if options.issue_tracker_id is not None and proposal.kind != KIND_ACTION_ITEM:
         raise ValidationError(_("Only an action item can be accepted with an issue"), field="create_issue")
     try:

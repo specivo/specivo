@@ -24,6 +24,7 @@ from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.notification import Notification
 from specivo.models.passage_link import PassageLink
 from specivo.services import acting_principal, quote_copies
+from specivo.services.api_key_service import ApiKeyService
 from specivo.testing.browser_client import cookie_headers, open_browser_session
 from tests.integration.meeting_outcomes_world import CUES, SECRET, build_outcomes_world, meeting
 from tests.integration.meeting_world import World, add_issue, call
@@ -303,3 +304,46 @@ async def test_after_an_import_a_proposal_counts_for_any_redaction_of_the_meetin
     listed = (await call(client, world, "author", "GET", _path(world, number))).json()
     assert listed[0]["redacted"] and listed[0]["quote"] is None
     assert "SSO rollout" not in str(listed)
+
+
+async def test_an_agent_may_not_accept_its_own_proposal_through_a_second_key_of_its_account(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    number = await meeting(client, world, restricted=False)
+    (proposal_id,) = await _ids(client, world, number, DECISION)
+    world.project.settings = {**(world.project.settings or {}), "ai_agent_confirm": True}
+    agent = world.user("agent_for_author")
+    _key, raw = await ApiKeyService().create_key(db_session, agent.id, "mpr-second", check_scope_access=False)
+    await db_session.commit()
+    resp = await client.post(_path(world, number, f"{proposal_id}/accept/"), headers={"Authorization": f"Bearer {raw}"})
+    assert resp.status_code == 403 and resp.json()["errors"][0]["code"] == "agent_accept_not_allowed"
+
+
+async def test_an_accept_is_refused_once_the_transcript_moved_or_a_cited_passage_was_redacted(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    number = await meeting(client, world, restricted=False)
+    stale_id, redacted_id = await _ids(client, world, number, {**ACTION, "passage_numbers": [4]}, DECISION)
+    await _redact(db_session, world, number, 2)
+    resp = await _browser(client, db_session, world, "author", "POST", _path(world, number, f"{redacted_id}/accept/"))
+    assert resp.status_code == 409 and resp.json()["errors"][0]["code"] == "proposal_redacted"
+    # Citing a redacted passage now is dropped; its words do not travel in a proposal.
+    dropped = await _propose(client, world, "agent_for_author", number, {**SUMMARY, "passage_numbers": [2]})
+    assert dropped.json()["items"][0]["reason"] == "passage_redacted"
+    imported = await import_transcript(client, world, number, ("Alex Kim", "One more thing."), mode="append")
+    assert imported.status_code == 201, imported.text
+    resp = await _browser(client, db_session, world, "author", "POST", _path(world, number, f"{stale_id}/accept/"))
+    assert resp.status_code == 409 and resp.json()["errors"][0]["code"] in ("proposal_stale", "proposal_redacted")
+    rejected = await _browser(client, db_session, world, "author", "POST", _path(world, number, f"{stale_id}/reject/"))
+    assert rejected.status_code == 200 and rejected.json()["numbers_unknown"]
+
+
+async def test_a_quote_runs_across_passages_only_where_they_follow_each_other(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    number = await meeting(client, world, restricted=False)
+    across = {**SUMMARY, "quote": "first release. Send the export"}
+    gap = {**SUMMARY, "passage_numbers": [2, 4], "quote": "first release. The SSO rollout"}
+    resp = await _propose(client, world, "agent_for_author", number, across, gap)
+    assert [i["status"] for i in resp.json()["items"]] == ["proposed", "dropped"], resp.text
+    assert resp.json()["items"][1]["reason"] == "quote_not_in_passages"

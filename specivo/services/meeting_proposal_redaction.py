@@ -127,15 +127,25 @@ async def scrub(session: AsyncSession, meeting: Meeting, redacted: Iterable[int]
     return out
 
 
-async def masked_ids(session: AsyncSession, conversation_id: int, proposals: Sequence[MeetingProposal]) -> set[int]:
-    """The ids of *proposals* (of one meeting) citing a passage in the lineage of a current redaction."""
-    if not proposals:
-        return set()
+async def redacted_lineage(session: AsyncSession, conversation_id: int) -> set[int]:
+    """The numbers of the conversation's current redactions and every number a split or a merge joined to them."""
     conversation = await conversations.get(session, conversation_id)
     redacted = await conversations.redacted_numbers(session, conversation)
     if not redacted:
         return set()
-    lineage = await conversations.passage_lineage(session, conversation, redacted)
+    return await conversations.passage_lineage(session, conversation, redacted)
+
+
+async def masked_ids(session: AsyncSession, conversation_id: int, proposals: Sequence[MeetingProposal]) -> set[int]:
+    """The ids of *proposals* (of one meeting) citing a passage in the lineage of a current redaction.
+
+    With any redaction in the meeting, a proposal whose numbers are unknown counts too.
+    """
+    if not proposals:
+        return set()
+    lineage = await redacted_lineage(session, conversation_id)
+    if not lineage:
+        return set()
     return {p.id for p in proposals if _cites(p, lineage)}
 
 

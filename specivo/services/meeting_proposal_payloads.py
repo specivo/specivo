@@ -66,6 +66,8 @@ LINK_TYPES: tuple[str, ...] = ("discussed", "action_for")
 # Drop reasons (stable codes, shown with a message).
 DROP_INVALID = "invalid"
 DROP_PASSAGE_NOT_FOUND = "passage_not_found"
+#: A cited passage (or one split from or merged with it) is redacted: its words may not travel in a proposal.
+DROP_PASSAGE_REDACTED = "passage_redacted"
 DROP_QUOTE_NOT_IN_PASSAGES = "quote_not_in_passages"
 DROP_TARGET_NOT_FOUND = "target_not_found"
 DROP_ASSIGNEE_NOT_FOUND = "assignee_not_found"

@@ -169,6 +169,7 @@ async def proposals_out(session: AsyncSession, reader: User, proposals: Sequence
             passage_numbers=list(p.passage_numbers),
             quote=None if p.id in masked else p.quote,
             redacted=p.id in masked,
+            numbers_unknown=p.numbers_unknown,
             provenance=_provenance_out(p, shape),
             result=_result_out(p),
             created_at=p.created_at,

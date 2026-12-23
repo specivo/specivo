@@ -50,7 +50,13 @@ from specivo.core.i18n import gettext as _
 from specivo.models.meeting import ROLE_ORGANIZER, Meeting, MeetingParticipant
 from specivo.models.meeting_proposal import KIND_ACTION_ITEM, KIND_LINK, STATUS_PROPOSED, MeetingProposal
 from specivo.models.provenance import ORIGIN_AGENT
-from specivo.services import acting_principal, meeting_notifications, meeting_participants, nameable_users
+from specivo.services import (
+    acting_principal,
+    meeting_notifications,
+    meeting_participants,
+    meeting_proposal_redaction,
+    nameable_users,
+)
 from specivo.services import meeting_proposal_payloads as payloads
 from specivo.services.meeting_access import guard, recheck_under_lock
 from specivo.services.meeting_link_service import resolve_target
@@ -147,14 +153,17 @@ def _agent_stamp(actor: User) -> Stamp:
 class _Checker:
     """The checks of a batch's items against the meeting, with what they share read once."""
 
-    def __init__(self, session: AsyncSession, meeting: Meeting, actor: User, passages: dict[int, PassageRef]) -> None:
+    def __init__(self, session: AsyncSession, actor: User, passages: dict[int, PassageRef], redacted: set[int]) -> None:
         self.session = session
-        self.meeting = meeting
         self.actor = actor
         self.passages = passages
+        #: The lineage of the meeting's current redactions.
+        self.redacted = redacted
 
     async def check(self, item: payloads.CleanItem) -> None:
         self._passages(item)
+        if self.redacted.intersection(item.passage_numbers):
+            raise _DroppedError(payloads.DROP_PASSAGE_REDACTED, "A cited passage is redacted")
         if item.quote is not None:
             self._quote(item)
         if item.kind == KIND_LINK:
@@ -170,7 +179,8 @@ class _Checker:
 
     def _quote(self, item: payloads.CleanItem) -> None:
         cited = sorted((self.passages[n] for n in item.passage_numbers), key=_reading_order)
-        if not payloads.quote_in_passages(item.quote or "", (p.text for p in cited)):
+        # A quote may run across passages only where they follow each other in the transcript.
+        if not any(payloads.quote_in_passages(item.quote or "", (p.text for p in run)) for run in _runs(cited)):
             raise _DroppedError(
                 payloads.DROP_QUOTE_NOT_IN_PASSAGES, "The quote is not an excerpt of the cited passages"
             )
@@ -200,6 +210,17 @@ def _reading_order(passage: PassageRef) -> tuple[int, int]:
     return (passage.position if passage.position is not None else passage.number, passage.number)
 
 
+def _runs(cited: list[PassageRef]) -> list[list[PassageRef]]:
+    """*cited* (in reading order) split into runs of passages next to each other."""
+    runs: list[list[PassageRef]] = []
+    for passage in cited:
+        if runs and _reading_order(passage)[0] == _reading_order(runs[-1][-1])[0] + 1:
+            runs[-1].append(passage)
+        else:
+            runs.append([passage])
+    return runs
+
+
 def _cited_numbers(items: Sequence[Any]) -> set[int]:
     """Every passage number the raw *items* cite, for one read of the passages (bad values are skipped)."""
     numbers: set[int] = set()
@@ -226,7 +247,8 @@ class MeetingProposalService:
         passages = await conversations.passages_by_numbers(
             session, meeting.conversation_id, conversations.KIND_MEETING, _cited_numbers(items)
         )
-        checker = _Checker(session, meeting, actor, passages)
+        redacted = await meeting_proposal_redaction.redacted_lineage(session, meeting.conversation_id)
+        checker = _Checker(session, actor, passages, redacted)
         outcomes: list[ItemOutcome] = []
         for index, raw in enumerate(items):
             outcome = await self._one(session, meeting, checker, index, raw, made, room)
