@@ -172,6 +172,11 @@ class AuditEvent(StrEnum):
     # and ``conversation_id``, ``links`` (each link's ``id``, ``issue_id`` and ``project_id``; at most 200
     # a row) and ``on_behalf_of`` / ``autonomous``. Keys it could not link are never named.
     MEETING_PASSAGE_RULE_LINKS_ADDED = "meeting_passage_rule_links_added"
+    # A meeting proposal was accepted or rejected: the meeting's ``number``, ``proposal_id``, ``kind``,
+    # ``decision`` (``accepted`` or ``rejected``), the proposal's ``origin``, for an accept ``edited`` and
+    # the id of what it made (``decision_id``, ``issue_id``, ``action_item_id``, ``passage_link_id``), the
+    # deciding ``api_key_id`` and ``on_behalf_of`` / ``autonomous``; never the proposed text.
+    MEETING_PROPOSAL_DECIDED = "meeting_proposal_decided"
     # A meeting's recording was uploaded (``replaced``), deleted by hand, or deleted by the
     # project's retention (``retention_days``, no user). ``number``, ``content_type``,
     # ``filesize`` and ``on_behalf_of`` / ``autonomous``; never the file name.
@@ -815,6 +820,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_UNDONE,
             AuditEvent.MEETING_PASSAGE_LINKS_DROPPED,
             AuditEvent.MEETING_PASSAGE_RULE_LINKS_ADDED,
+            AuditEvent.MEETING_PROPOSAL_DECIDED,
             AuditEvent.MEETING_MEDIA_UPLOADED,
             AuditEvent.MEETING_MEDIA_DELETED,
             AuditEvent.MEETING_MEDIA_EXPIRED,

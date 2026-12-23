@@ -9,7 +9,9 @@ agent accepting a link.
 
 Derived states (pure, see the unit tests):
 
-- :func:`confirmation`: ``explicit`` (person, agent, text, import, unknown),
+- :func:`confirmation`: ``explicit`` (person, agent, text, import, unknown;
+  an agent's row that a person or agent accepted, an accepted meeting
+  proposal, reads as that acceptance),
   ``confirmed`` (accepted by a person in a browser session), ``agent_confirmed``
   (accepted through an API key or MCP, on behalf of a person or not),
   ``unconfirmed`` or ``rejected``; ``confirmed_channel_unknown`` for a link
@@ -217,7 +219,9 @@ def confirmation(
     """
     if rejected_at is not None:
         return CONFIRMATION_REJECTED
-    if origin in EXPLICIT_ORIGINS:
+    if origin in EXPLICIT_ORIGINS and not (origin == ORIGIN_AGENT and confirmed_at is not None):
+        # An agent's row with a confirmation is an accepted agent proposal (meeting proposals): it
+        # reads as who accepted it, like a model's.
         return CONFIRMATION_EXPLICIT
     if confirmed_at is None:
         return CONFIRMATION_UNCONFIRMED

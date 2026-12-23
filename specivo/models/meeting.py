@@ -60,7 +60,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.core.constants import EXTERNAL_NAME_MAX, MEDIA_PLAYABLE_VALUES, MEDIA_PROBE_STATUSES
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
-from specivo.models.provenance import ProvenanceMixin, provenance_table_args
+from specivo.models.provenance import ORIGINS, ProvenanceMixin, provenance_table_args
 
 MODULE_MEETINGS = "meetings"
 
@@ -103,6 +103,7 @@ TIMES_CHECK_SQL = "ends_at IS NULL OR ends_at >= starts_at"
 MEDIA_PROBE_STATUS_CHECK_SQL = "media_probe_status IS NULL OR " + _in("media_probe_status", MEDIA_PROBE_STATUSES)
 MEDIA_PLAYABLE_CHECK_SQL = "media_playable IS NULL OR " + _in("media_playable", MEDIA_PLAYABLE_VALUES)
 MEDIA_DURATION_CHECK_SQL = "media_duration_ms IS NULL OR media_duration_ms >= 0"
+SUMMARY_ORIGIN_CHECK_SQL = "summary_origin IS NULL OR " + _in("summary_origin", ORIGINS)
 ONE_PERSON_CHECK_SQL = "num_nonnulls(user_id, external_participant_id) = 1"
 ONE_TARGET_CHECK_SQL = "num_nonnulls(target_issue_id, target_wiki_page_id) = 1"
 
@@ -114,6 +115,9 @@ MEETING_OPTIONAL_FKS: tuple[str, ...] = (
     "media_deleted_by_id",
     "verified_by_id",
     "author_id",
+    "summary_by_id",
+    "summary_on_behalf_of_id",
+    "summary_confirmed_by_id",
 )
 
 
@@ -139,6 +143,7 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
         CheckConstraint(MEDIA_PLAYABLE_CHECK_SQL, name="ck_meetings_media_playable"),
         CheckConstraint(MEDIA_DURATION_CHECK_SQL, name="ck_meetings_media_duration"),
         CheckConstraint("number > 0", name="ck_meetings_number"),
+        CheckConstraint(SUMMARY_ORIGIN_CHECK_SQL, name="ck_meetings_summary_origin"),
         UniqueConstraint("conversation_id", name="uq_meetings_conversation_id"),
         # The list of a project, by date.
         Index("ix_meetings_project_starts_at", "project_id", "starts_at"),
@@ -172,6 +177,16 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
     agenda: Mapped[str | None] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Who wrote the summary: an accepted proposal's origin (``agent``, ``llm``), its proposer and the person
+    # acted for, and who accepted it (``meeting_proposals`` holds the whole record). All null for none.
+    summary_origin: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    summary_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    summary_on_behalf_of_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    summary_confirmed_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     fixed_version_id: Mapped[int | None] = mapped_column(ForeignKey("versions.id", ondelete="SET NULL"), nullable=True)
     sprint_id: Mapped[int | None] = mapped_column(ForeignKey("sprints.id", ondelete="SET NULL"), nullable=True)
     media_attachment_id: Mapped[int | None] = mapped_column(

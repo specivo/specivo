@@ -68,6 +68,24 @@ async def passage_by_number(session: AsyncSession, conversation_id: int, kind: s
     return _ref(row) if row is not None else None
 
 
+async def passages_by_numbers(
+    session: AsyncSession, conversation_id: int, kind: str, numbers: Iterable[int]
+) -> dict[int, PassageRef]:
+    """The live passages of the conversation among *numbers*, by number; one query, missing numbers left out."""
+    wanted = sorted({int(n) for n in numbers})
+    if not wanted:
+        return {}
+    rows = await session.execute(
+        select(*_COLUMNS).where(
+            Passage.kind == kind,
+            Passage.conversation_id == conversation_id,
+            Passage.state == STATE_LIVE,
+            Passage.number.in_(wanted),
+        )
+    )
+    return {ref.number: ref for ref in map(_ref, rows.all())}
+
+
 async def passage_times_by_number(
     session: AsyncSession, kind: str, wanted: Iterable[tuple[int, int]]
 ) -> dict[tuple[int, int], datetime]:

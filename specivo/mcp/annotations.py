@@ -149,6 +149,9 @@ _ADDITIVE = (
     # Ops link, unlink, create_issue, decision, action_item: a repeated link answers "already
     # linked", but create_issue adds an issue every time. An unlinked link can be made again.
     "specivo_link_passage",
+    # Ops list, propose, accept, reject: propose adds proposals every time; accept creates an object
+    # once (a repeat is already_decided); nothing is deleted.
+    "specivo_meeting_proposals",
     "specivo_add_comment",
     "specivo_append_wiki",
     # dry_run=false moves issues by a plan; a repeat finds the dates changed and is refused (plan_changed).
