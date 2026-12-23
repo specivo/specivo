@@ -152,7 +152,7 @@ async def test_history_rows_handed_to_a_redaction_of_another_month_move_with_the
     assert [(r.action, r.passage_number) for r in await _history(db_session, meeting, admin)][: len(order)] == order
     # Nobody but an administrator reads them.
     assert SECRET not in await _dumped(db_session, meeting, reviewer)
-    assert (await _edit_row(db_session, meeting, admin)).old_text is not None
+    assert (await _edit_row(db_session, meeting, admin)).old_text == LONG_ROWS[1][3]
     assert (await _edit_row(db_session, meeting, reviewer)).redacted is True
     assert await _text(db_session, meeting, 2) == "The vault code is Juniper 7741 and"
 
@@ -217,7 +217,7 @@ async def test_a_purge_after_a_hand_over_deletes_the_words_in_every_month(
 
 
 # ----------------------------------------------------------------------
-# The two known inaccuracies
+# Restored counts and the audit id
 # ----------------------------------------------------------------------
 
 
