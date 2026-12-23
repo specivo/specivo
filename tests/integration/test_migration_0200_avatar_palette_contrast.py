@@ -41,6 +41,8 @@ _USERS = {
     "mig0200_slate": {"avatar_color": "#6B7B8D"},
     "mig0200_other": {"avatar_color": "#7B68AE"},
     "mig0200_none": {"calendar_week_start": "sunday"},
+    "mig0200_number": {"avatar_color": 7},
+    "mig0200_null": {"avatar_color": None},
 }
 
 
@@ -121,6 +123,8 @@ async def test_upgrade_swaps_the_old_colours_and_downgrade_restores_them() -> No
             "mig0200_slate": {"avatar_color": "#5F6F80"},
             "mig0200_other": {"avatar_color": "#7B68AE"},
             "mig0200_none": {"calendar_week_start": "sunday"},
+            "mig0200_number": {"avatar_color": 7},
+            "mig0200_null": {"avatar_color": None},
         }
 
         _alembic("downgrade", down)
@@ -130,6 +134,8 @@ async def test_upgrade_swaps_the_old_colours_and_downgrade_restores_them() -> No
             "mig0200_slate": {"avatar_color": "#6B7B8D"},
             "mig0200_other": {"avatar_color": "#7B68AE"},
             "mig0200_none": {"calendar_week_start": "sunday"},
+            "mig0200_number": {"avatar_color": 7},
+            "mig0200_null": {"avatar_color": None},
         }
     finally:
         _alembic("upgrade", "head")
@@ -137,7 +143,7 @@ async def test_upgrade_swaps_the_old_colours_and_downgrade_restores_them() -> No
         await _set_palette(saved)
 
 
-@pytest.mark.parametrize("value", ["not json", '{"a": "#5B8C5A"}', '"#5B8C5A"', "[]"])
+@pytest.mark.parametrize("value", ["not json", '{"a": "#5B8C5A"}', '"#5B8C5A"', "[]", '["#c49a3c","#7B68AE"]'])
 async def test_a_palette_that_is_not_a_list_of_old_colours_is_left_alone(value: str) -> None:
     revision, down = _revisions()
     saved = await _palette()

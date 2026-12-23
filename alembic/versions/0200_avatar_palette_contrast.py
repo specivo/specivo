@@ -4,6 +4,9 @@ Create Date: 2026-12-23
 Revision ID: 0200
 Revises: 0180
 
+The palette row is rewritten in Python (it is one row): ``IS JSON`` would need
+PostgreSQL 16, and PostgreSQL 15 is still supported.
+
 The default avatar palette had three colours on which neither the dark nor the
 white initials reached 4.5:1 (``readable_text_on``): ``#5B8C5A``, ``#B85C4A``
 and ``#6B7B8D``. The application now ships ``#4F7D4E``, ``#B65947`` and
@@ -14,8 +17,8 @@ Two places can hold the old values, and both are rewritten:
 - the ``avatar_color_palette`` setting (a JSON list written by the seed or the
   admin settings API): each string entry that equals an old value, case
   ignored, becomes the new value; order and the other entries stay. A value
-  that is not a JSON array is left alone (the application falls back to the
-  default palette for it);
+  that is not a JSON array, or holds no old value, is left alone (for one that
+  is not a list the application falls back to the default palette);
 - ``users.preferences ->> 'avatar_color'``: a user whose colour equals an old
   value, case ignored, gets the new value. Other preference keys stay.
 
@@ -31,6 +34,8 @@ is when the application's palette changes.
 """
 
 from __future__ import annotations
+
+import json
 
 import sqlalchemy as sa
 
@@ -48,23 +53,8 @@ _REPLACEMENTS = (
     ("#6B7B8D", "#5F6F80"),
 )
 
-# The CASE in WHERE keeps the jsonb cast away from a value that is not a JSON array.
-_PALETTE = sa.text(
-    """
-    UPDATE settings SET value = (
-        SELECT jsonb_agg(
-                   CASE WHEN jsonb_typeof(t.e) = 'string' AND upper(t.e #>> '{}') = :old
-                        THEN to_jsonb(CAST(:new AS text)) ELSE t.e END
-                   ORDER BY t.n)::text
-        FROM jsonb_array_elements(settings.value::jsonb) WITH ORDINALITY AS t(e, n))
-    WHERE key = 'avatar_color_palette'
-      AND CASE WHEN value IS JSON ARRAY
-               THEN EXISTS (
-                   SELECT 1 FROM jsonb_array_elements(value::jsonb) AS x(e)
-                   WHERE jsonb_typeof(x.e) = 'string' AND upper(x.e #>> '{}') = :old)
-               ELSE false END
-    """
-)
+_SELECT_PALETTE = sa.text("SELECT value FROM settings WHERE key = 'avatar_color_palette'")
+_UPDATE_PALETTE = sa.text("UPDATE settings SET value = :value WHERE key = 'avatar_color_palette'")
 
 _USERS = sa.text(
     """
@@ -76,10 +66,24 @@ _USERS = sa.text(
 )
 
 
+def _rewrite_palette(bind: sa.Connection, mapping: dict[str, str]) -> None:
+    """Swap the mapped entries of the stored palette (one row, rewritten in Python to run on PostgreSQL 15)."""
+    raw = bind.execute(_SELECT_PALETTE).scalar_one_or_none()
+    try:
+        palette = json.loads(raw) if raw is not None else None
+    except TypeError, ValueError:
+        return
+    if not isinstance(palette, list):
+        return
+    swapped = [mapping.get(e.upper(), e) if isinstance(e, str) else e for e in palette]
+    if swapped != palette:
+        bind.execute(_UPDATE_PALETTE, {"value": json.dumps(swapped)})
+
+
 def _rewrite(pairs: tuple[tuple[str, str], ...]) -> None:
     bind = op.get_bind()
+    _rewrite_palette(bind, dict(pairs))
     for old, new in pairs:
-        bind.execute(_PALETTE, {"old": old, "new": new})
         bind.execute(_USERS, {"old": old, "new": new})
 
 
