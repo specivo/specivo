@@ -85,8 +85,9 @@ and **End** go to the start and end of the week, **Page Up** and **Page Down** m
 
 ## Week
 
-**Week** shows the seven days of a week side by side, each with every item of that day; sprints and
-issue spans run across the days as bars. **Previous** and **Next** move by a week.
+**Week** shows the seven days of a week side by side; sprints and issue spans run across the days as
+bars. A day shows up to twelve items, then **+N more**, which opens the whole day in a small window,
+as in the month. **Previous** and **Next** move by a week.
 
 On a phone or a tablet the week shows one day at a time: **Previous day** and **Next day** move
 through it.
@@ -105,6 +106,9 @@ choose another, open **Preferences** and set **Week starts on** to **Monday**, *
 
 Above the month and the week, **Overdue** is folded into one line with the number of open issues
 that were due before today; open it to see them.
+
+The month and the week show up to 500 items. A period with more says that not every item is shown:
+untick some kinds or pick a shorter period. The agenda lists up to 2,000.
 
 ## Markers
 
