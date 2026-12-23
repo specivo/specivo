@@ -352,8 +352,9 @@ opted in, people who manage meetings can send a meeting's recording to the servi
   **Review and import** opens the usual [preview](#the-preview), to replace the transcript or add the
   new passages after it. A waiting transcript is dropped after seven days.
 - **convert** makes a playback copy (WAV) that every browser plays. The copy becomes the meeting's
-  recording; the original is kept, or deleted, as the project's setting says. Deleting the recording
-  deletes both.
+  recording and the original is kept; with the project's setting `replace_original` the original is
+  deleted once the copy has been checked. Deleting the recording deletes both. A recording that
+  already is a copy is not converted again (`already_converted`).
 
 For now both start through the REST API
 (`POST /api/v1/projects/ACME/meetings/12/speech/transcribe/` or `.../speech/convert/`) or the MCP
@@ -362,7 +363,8 @@ the meeting's jobs. Whoever asked is notified when a job ends. Only one job of e
 meeting.
 
 Only the recording is sent, under a generic file name. The meeting's title, its participants,
-speaker names and the project are never sent. After each job, Specivo deletes the job and the file
+speaker names and the project are never sent. The file itself is sent as uploaded, so tags a
+recorder wrote into it (a title, names) go with it. After each job, Specivo deletes the job and the file
 at the service and keeps the service's deletion receipts with the job.
 
 A job is refused (and nothing is sent) when:
@@ -370,13 +372,17 @@ A job is refused (and nothing is sent) when:
 - the project has not opted in, or the connection is off (`speech_not_enabled`, `speech_not_available`);
 - the service may send recordings to remote vendors and the project does not allow that
   (`remote_not_allowed`);
-- the meeting has no recording, its recording is download only (`media_download_only`), or its
-  transcript has [redacted text](meeting-review.md#redacted-text) (`redacted_meeting`);
+- the meeting has no recording, its recording is download only (`media_download_only`) or was not
+  checked (`media_not_checked`), or its transcript has
+  [redacted text](meeting-review.md#redacted-text) (`redacted_meeting`);
 - the meeting is [restricted](#restricted-meetings) and you are not one of its participants, or you
-  did not confirm sending it (`confirm_restricted`). Restricted meetings are never sent on their own.
+  did not confirm sending it (`confirm_restricted`). Restricted meetings are never sent on their own,
+  and an agent cannot give the confirmation for its person (`person_confirmation_required`).
 
-These checks run again when the file is sent and when the result comes back: a person who lost access
-to the meeting in the meantime gets nothing stored, and the service is cleaned up all the same.
+A recording still being checked is sent once its check has passed. These checks run again when the
+file is sent, after it is uploaded and when the result comes back: a person who lost access to the
+meeting in the meantime gets nothing sent or stored, and the service is cleaned up all the same. A job
+of a meeting deleted meanwhile is ended, and the service is cleaned up too.
 
 #### The project's speech setting
 
@@ -392,7 +398,8 @@ The setting is `speech` in the project REST API (`PATCH /api/v1/projects/ACME/`)
 | `playback_copy` | `keep_original` or `replace_original`. |
 
 Only a person signed in to the browser can switch `enabled`, `allow_remote_vendors` or
-`auto_transcribe` on; an API key is refused with `api_key_not_allowed` (it may switch them off).
+`auto_transcribe` on, or set `playback_copy` to `replace_original`; an API key or login token is
+refused with `api_key_not_allowed` (it may switch them off).
 Every change is recorded in the [audit log](../install/audit-log.md).
 
 ## Meetings on the calendar and in feeds

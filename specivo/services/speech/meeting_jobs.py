@@ -98,6 +98,11 @@ CODE_RESTRICTED = "restricted_meeting"
 CODE_CONFIRM = "confirmation_required"
 CODE_OPEN = "speech_job_open"
 CODE_DOWNLOAD_ONLY = "media_download_only"
+CODE_NOT_CHECKED = "media_not_checked"
+CODE_CONVERTED = "already_converted"
+CODE_PERSON_CONFIRMATION = "person_confirmation_required"
+#: Probe states a recording may be sent in: checked, or still being checked (the send waits for it).
+SENDABLE_PROBE_STATES = frozenset({"ok", "pending"})
 
 PROCESSING_LOCAL = "local"
 PROCESSING_REMOTE = "remote_allowed"
@@ -154,7 +159,7 @@ def _person_id(actor: User) -> int:
     return actor.id
 
 
-async def _is_participant(session: AsyncSession, meeting_id: int, user_id: int) -> bool:
+async def is_participant(session: AsyncSession, meeting_id: int, user_id: int) -> bool:
     query = select(exists().where(MeetingParticipant.meeting_id == meeting_id, MeetingParticipant.user_id == user_id))
     return bool(await session.scalar(query))
 
@@ -182,7 +187,9 @@ async def _switches(
     return connection, settings, None
 
 
-async def _media_refusal(session: AsyncSession, meeting: Meeting) -> tuple[Attachment | None, AppError | None]:
+async def _media_refusal(
+    session: AsyncSession, meeting: Meeting, kind: str
+) -> tuple[Attachment | None, AppError | None]:
     attachment = await session.get(Attachment, meeting.media_attachment_id) if meeting.media_attachment_id else None
     if attachment is None:
         return None, _refused(CODE_NO_RECORDING, _("This meeting has no uploaded recording."))
@@ -192,6 +199,12 @@ async def _media_refusal(session: AsyncSession, meeting: Meeting) -> tuple[Attac
     if download_only(meeting):
         message = _("The recording could not be checked safely, so it is not sent anywhere.")
         return attachment, _refused(CODE_DOWNLOAD_ONLY, message)
+    if meeting.media_probe_status not in SENDABLE_PROBE_STATES:
+        message = _("The recording has not been checked, so it is not sent anywhere.")
+        return attachment, _refused(CODE_NOT_CHECKED, message)
+    if kind == KIND_CONVERT and meeting.media_original_attachment_id is not None:
+        message = _("The recording already is a playback copy; its original is kept.")
+        return attachment, _refused(CODE_CONVERTED, message)
     return attachment, None
 
 
@@ -208,9 +221,13 @@ async def _restricted_refusal(
         return None
     if automatic:
         return _refused(CODE_RESTRICTED, _("A restricted meeting is never sent automatically."))
-    if not is_global_admin(actor) and not await _is_participant(session, meeting.id, _person_id(actor)):
+    if not is_global_admin(actor) and not await is_participant(session, meeting.id, _person_id(actor)):
         message = _("Only a participant may send the recording of a restricted meeting.")
         return _refused(CODE_RESTRICTED, message, 403)
+    if confirm and actor.is_service_account:
+        # An agent may start the job for its person, but the confirmation is the person's own.
+        message = _("Only a person can confirm sending a restricted meeting's recording, not an agent.")
+        return _refused(CODE_PERSON_CONFIRMATION, message, 403)
     if confirm:
         return None
     details = {"service_host": service_host(connection.base_url), "processing": processing_of(connection)}
@@ -241,7 +258,7 @@ async def refusal(
     connection, settings, error = await _switches(session, project)
     if error is not None or connection is None:
         return None, error
-    attachment, error = await _media_refusal(session, meeting)
+    attachment, error = await _media_refusal(session, meeting, kind)
     if error is not None or attachment is None:
         return None, error
     error = await _restricted_refusal(session, meeting, actor, connection, confirm=confirm, automatic=automatic)

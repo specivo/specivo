@@ -10,7 +10,7 @@ and the confirmations the import asks for (links, redactions).
 The import and the job's "imported" mark go in one transaction: the mark is a
 conditional update, so of two imports at once only the first stays (the
 second finds the job taken and is rolled back, 409 ``speech_import_done``).
-:func:`expire` (beat task ``expire_speech_imports``) drops what nobody took in
+:func:`expire` (from the ``sweep-speech-jobs`` beat) drops what nobody took in
 time: the content goes, the job's result becomes ``expired``.
 
 **Redactions.** The service's transcript holds the words a redaction hides.

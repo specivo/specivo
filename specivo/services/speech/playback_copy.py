@@ -10,11 +10,13 @@ the transfer.
 :func:`store` then makes it the meeting's recording under the meeting's row
 lock, when the meeting still holds the recording that was sent (a recording
 replaced or deleted meanwhile drops the copy: ``discarded``). The free space
-and the project's quota are checked as for an upload. The original stays with
-``speech.playback_copy`` = ``keep_original`` (``meetings.media_original_attachment_id``;
-deleted with the recording) and is deleted with ``replace_original``. The copy
-then goes through the upload's checks: its probe (ffprobe, in the media
-worker) is queued, so a copy that cannot be played is handled as an upload is.
+and the project's quota are checked as for an upload, counting the original
+too. The original is kept (``meetings.media_original_attachment_id``; deleted
+with the recording). The copy then goes through the upload's checks: its probe
+(ffprobe, in the media worker) is queued, so a copy that cannot be played is
+handled as an upload is and the original comes back. With
+``speech.playback_copy`` = ``replace_original`` the original is deleted only
+once the copy probed fine (:func:`drop_replaced_original`, from the probe).
 """
 
 from __future__ import annotations
@@ -25,11 +27,13 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
+
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.models.attachment import Attachment
-from specivo.models.speech_job import SpeechJob
+from specivo.models.speech_job import KIND_CONVERT, RESULT_STORED, SpeechJob
 from specivo.services import domain_events
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import lock_meeting
@@ -48,6 +52,7 @@ if TYPE_CHECKING:
     from specivo.services.speech.client import SpeechClient
 
 KEEP_ORIGINAL = "keep_original"
+REPLACE_ORIGINAL = "replace_original"
 
 
 def _refused(code: str, message: str) -> AppError:
@@ -119,18 +124,37 @@ async def store(session: AsyncSession, job: SpeechJob, meeting: Meeting, receive
         return False
     if download_only(meeting):
         return False  # the original became download only meanwhile: it is never set aside for a copy
-    await check_stored(session, meeting, received.filesize, AttachmentService.upload_dir())
+    if meeting.media_original_attachment_id is not None:
+        return False  # the recording already is a copy: its original is never replaced by it
     original_id = meeting.media_attachment_id
+    original = await session.get(Attachment, original_id)
+    # The original stays next to the copy (in both modes until the copy is probed): the quota counts both.
+    kept_bytes = original.filesize or 0 if original is not None else 0
+    await check_stored(session, meeting, received.filesize + kept_bytes, AttachmentService.upload_dir())
     copy = await adopt_file(session, meeting, received, author)
     meeting.media_attachment_id = copy.id
-    if (job.options or {}).get("playback_copy", KEEP_ORIGINAL) == KEEP_ORIGINAL:
-        await remove_kept_original(session, meeting, author)
-        meeting.media_original_attachment_id = original_id
-    else:
-        original = await session.get(Attachment, original_id)
-        if original is not None:
-            await AttachmentService().delete(session, original, user=author)
+    meeting.media_original_attachment_id = original_id
     await media_stored(session, meeting)
     await session.flush()
     await domain_events.meeting_media_changed(session, meeting, author)
     return True
+
+
+async def drop_replaced_original(session: AsyncSession, meeting: Meeting) -> bool:
+    """After a playback copy probed fine: delete the kept original when its conversion asked to replace it."""
+    if meeting.media_original_attachment_id is None:
+        return False
+    job = await session.scalar(
+        select(SpeechJob)
+        .where(
+            SpeechJob.meeting_id == meeting.id,
+            SpeechJob.kind == KIND_CONVERT,
+            SpeechJob.result == RESULT_STORED,
+            SpeechJob.attachment_id == meeting.media_original_attachment_id,
+        )
+        .order_by(SpeechJob.id.desc())
+        .limit(1)
+    )
+    if job is None or (job.options or {}).get("playback_copy") != REPLACE_ORIGINAL:
+        return False
+    return await remove_kept_original(session, meeting, None)

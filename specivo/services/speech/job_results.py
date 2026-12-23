@@ -150,21 +150,45 @@ async def _fetch_transcript(args: tuple[str, str], transcript_id: str) -> bytes:
     return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-async def _take_transcription(
-    session: AsyncSession, job_id: int, resource: dict[str, Any], args: tuple[str, str]
-) -> str:
+async def _keep_pending(session: AsyncSession, job_id: int, meeting: Meeting, content: bytes) -> str:
+    """Keep the transcript for an import by hand (seven days)."""
+    job = await _relock(session, job_id)
+    if job is None:
+        await session.commit()
+        return "already_final"
+    meeting = await job_runner.meeting_of(session, job) or meeting
+    job.result = RESULT_PENDING
+    job.pending_content = content
+    job.pending_expires_at = utcnow() + timedelta(days=PENDING_DAYS)
+    await _finish(session, job, meeting, RESULT_PENDING, "speech_transcript")
+    await session.commit()
+    return RESULT_PENDING
+
+
+async def _fetched(args: tuple[str, str], resource: dict[str, Any]) -> tuple[str, bytes, Any] | tuple[str, str]:
+    """The transcript's id, bytes and parse; or the code and message of why it cannot be taken."""
     transcript_id = _result(resource).get("transcript_id")
     if not isinstance(transcript_id, str):
-        return await _fail(session, job_id, "no_transcript", "The service named no transcript.")
+        return "no_transcript", "The service named no transcript."
     try:
         content = await _fetch_transcript(args, transcript_id)
     except (SpeechError, ValueError) as exc:
-        return await _fail(session, job_id, f"result_{getattr(exc, 'code', 'invalid')}", str(exc))
+        return f"result_{getattr(exc, 'code', 'invalid')}", "The transcript could not be fetched."
     if len(content) > TRANSCRIPT_MAX_BYTES:
-        return await _fail(session, job_id, "transcript_too_large", "The transcript is larger than Specivo imports.")
+        return "transcript_too_large", "The transcript is larger than Specivo imports."
     parsed = conversations.parse_speech_transcript(json.loads(content))
     if not parsed.ok:
-        return await _fail(session, job_id, "transcript_invalid", "The service's transcript cannot be imported.")
+        return "transcript_invalid", "The service's transcript cannot be imported."
+    return transcript_id, content, parsed
+
+
+async def _take_transcription(
+    session: AsyncSession, job_id: int, resource: dict[str, Any], args: tuple[str, str]
+) -> str:
+    fetched = await _fetched(args, resource)
+    if len(fetched) == 2:
+        return await _fail(session, job_id, *fetched)
+    transcript_id, content, parsed = fetched
     job = await _relock(session, job_id)
     if job is None:
         await session.commit()
@@ -172,8 +196,9 @@ async def _take_transcription(
     job.transcript_id = transcript_id[:100]
     job.warnings = _lines(parsed, _SPEECH_WARNING)
     job.models = _lines(parsed, _SPEECH_MODEL)
-    meeting = await session.get(Meeting, job.meeting_id)
+    meeting = await job_runner.meeting_of(session, job)
     if meeting is None:
+        await job_runner.fail(session, job, "meeting_deleted", "The meeting was deleted.")
         await session.commit()
         return "meeting_gone"
     if await conversations.has_redactions(session, meeting.conversation_id):
@@ -183,19 +208,13 @@ async def _take_transcription(
         return RESULT_DISCARDED
     imported = await _import_directly(session, job, meeting, content)
     if imported is None:
-        job = await _relock(session, job_id) or job
-        meeting = await session.get(Meeting, job.meeting_id) or meeting
-        job.result = RESULT_PENDING
-        job.pending_content = content
-        job.pending_expires_at = utcnow() + timedelta(days=PENDING_DAYS)
-        await _finish(session, job, meeting, RESULT_PENDING, "speech_transcript")
-    else:
-        await _finish(session, job, meeting, RESULT_IMPORTED, "speech_transcript")
-        await job_runner.audit(
-            session, AuditEvent.SPEECH_RESULT_IMPORTED, job, meeting, mode="append", imported=imported, automatic=True
-        )
+        return await _keep_pending(session, job_id, meeting, content)
+    await _finish(session, job, meeting, RESULT_IMPORTED, "speech_transcript")
+    await job_runner.audit(
+        session, AuditEvent.SPEECH_RESULT_IMPORTED, job, meeting, mode="append", imported=imported, automatic=True
+    )
     await session.commit()
-    return job.result or RESULT_PENDING
+    return RESULT_IMPORTED
 
 
 async def _import_directly(session: AsyncSession, job: SpeechJob, meeting: Meeting, content: bytes) -> int | None:
@@ -217,7 +236,7 @@ async def _import_directly(session: AsyncSession, job: SpeechJob, meeting: Meeti
         await session.rollback()
         logger.info("Speech job %d: transcript kept for an import (%s)", job_id, exc.code)
         return None
-    job = await _relock(session, job_id) or job
+    job = await _relock(session, job_id) or await session.get(SpeechJob, job_id, populate_existing=True) or job
     job.imported_at = utcnow()
     return done.imported
 
@@ -252,7 +271,7 @@ async def _store_copy(session: AsyncSession, job_id: int, output: str, received:
     A requester who can no longer act, or may no longer manage the meeting, drops the copy (``discarded``).
     """
     job = await _relock(session, job_id)
-    meeting = await session.get(Meeting, job.meeting_id) if job is not None else None
+    meeting = await job_runner.meeting_of(session, job) if job is not None else None
     if job is None or meeting is None:
         received.discard()
         await session.commit()
@@ -266,8 +285,12 @@ async def _store_copy(session: AsyncSession, job_id: int, output: str, received:
         return await _fail(session, job_id, exc.code, exc.message)
     if not stored:
         received.discard()
-        job = await _relock(session, job_id) or job
-        meeting = await session.get(Meeting, job.meeting_id) or meeting
+        relocked = await _relock(session, job_id)
+        if relocked is None:
+            await session.commit()
+            return "already_final"
+        job = relocked
+        meeting = await job_runner.meeting_of(session, job) or meeting
         job.output_file_id = output[:100]
     await _finish(session, job, meeting, RESULT_STORED if stored else RESULT_DISCARDED, "speech_playback")
     await session.commit()

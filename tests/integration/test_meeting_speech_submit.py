@@ -68,7 +68,7 @@ async def test_without_a_connection_nothing_starts(
     client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path, fake_speech: FakeSpeechService
 ) -> None:
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     resp = await submit(client, world, "author", number)
     assert resp.status_code == 409 and resp.json()["errors"][0]["code"] == "speech_not_available"
     assert await jobs_of(db_session, world, number) == [] and fake_speech.calls == []
@@ -78,7 +78,7 @@ async def test_a_project_that_did_not_opt_in_sends_nothing(
     client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path, fake_speech: FakeSpeechService
 ) -> None:
     await connect(db_session)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     for kind in ("transcribe", "convert"):
         resp = await submit(client, world, "author", number, kind)
         assert resp.status_code == 409 and resp.json()["errors"][0]["code"] == "speech_not_enabled"
@@ -95,7 +95,7 @@ async def test_remote_vendors_need_the_projects_consent(
 ) -> None:
     await connect(db_session, capabilities=_remote_capabilities())
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     refused = await submit(client, world, "author", number)
     assert refused.status_code == 409 and refused.json()["errors"][0]["code"] == "remote_not_allowed"
     assert fake_speech.calls == [] and sends == []
@@ -111,7 +111,7 @@ async def test_a_local_only_service_ignores_the_remote_setting(
 ) -> None:
     await connect(db_session)
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     started = await submit(client, world, "author", number)
     assert started.status_code == 202, started.text
     body = started.json()
@@ -133,7 +133,7 @@ async def test_a_redacted_meeting_is_refused(
 ) -> None:
     await connect(db_session)
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
 
     async def redacted(_session: AsyncSession, _conversation_id: int) -> bool:
         return True
@@ -150,7 +150,7 @@ async def test_a_download_only_recording_is_never_sent(
 ) -> None:
     await connect(db_session)
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     meeting = await meeting_of(db_session, world, number)
     meeting.media_probe_status = "failed"
     meeting.media_probe = {"attempts": 1, "download_only": True}
@@ -165,7 +165,7 @@ async def test_one_open_job_per_kind(
 ) -> None:
     await connect(db_session)
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     assert (await submit(client, world, "author", number)).status_code == 202
     again = await submit(client, world, "author", number)
     assert again.status_code == 409 and again.json()["errors"][0]["code"] == "speech_job_open"
@@ -189,7 +189,7 @@ async def test_a_reader_without_manage_meetings_cannot_start(
 ) -> None:
     await connect(db_session)
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     assert (await submit(client, world, "member", number)).status_code == 403
     assert (await submit(client, world, "outsider", number)).status_code == 404
     assert sends == []
@@ -205,7 +205,8 @@ async def test_a_restricted_meeting_needs_a_participant_and_a_confirmation(
 ) -> None:
     await connect(db_session)
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world, participants=("author", "participant"))
+    participants = ("author", "participant", "agent_for_author")
+    number = await meeting_with_recording(client, db_session, world, participants=participants)
 
     unconfirmed = await submit(client, world, "author", number)
     assert unconfirmed.status_code == 409, unconfirmed.text
@@ -219,6 +220,12 @@ async def test_a_restricted_meeting_needs_a_participant_and_a_confirmation(
         assert non_participant.json()["errors"][0]["code"] in ("restricted_meeting", "forbidden")
     assert sends == []
 
+    # An agent for a participant (both on the meeting) may not give the confirmation in its person's place.
+    by_agent = await submit(client, world, "agent_for_author", number, confirm_restricted=True)
+    assert by_agent.status_code == 403, by_agent.text
+    assert by_agent.json()["errors"][0]["code"] == "person_confirmation_required"
+    assert sends == []
+
     confirmed = await submit(client, world, "author", number, confirm_restricted=True)
     assert confirmed.status_code == 202, confirmed.text
     [job] = await jobs_of(db_session, world, number)
@@ -230,10 +237,10 @@ async def test_auto_transcribe_never_sends_a_restricted_meeting(
 ) -> None:
     await connect(db_session)
     await opt_in(db_session, world.project, auto_transcribe=True)
-    restricted = await meeting_with_recording(client, world, participants=("author", "participant"))
+    restricted = await meeting_with_recording(client, db_session, world, participants=("author", "participant"))
     assert await jobs_of(db_session, world, restricted) == []
 
-    open_meeting = await meeting_with_recording(client, world)
+    open_meeting = await meeting_with_recording(client, db_session, world)
     [job] = await jobs_of(db_session, world, open_meeting)
     assert job.automatic is True and job.kind == "transcribe"
     assert sends == [job.id]
@@ -249,7 +256,7 @@ async def test_an_agent_for_a_person_who_may_not_manage_is_refused(
 ) -> None:
     await connect(db_session)
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     resp = await submit(client, world, "agent", number)  # works for member, a Viewer
     assert resp.status_code == 403, resp.text
     assert resp.json()["errors"][0]["code"] == "on_behalf_of_not_permitted"
@@ -261,7 +268,7 @@ async def test_an_agent_for_a_manager_records_both_principals(
 ) -> None:
     await connect(db_session)
     await opt_in(db_session, world.project)
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     resp = await submit(client, world, "agent_for_author", number)
     assert resp.status_code == 202, resp.text
     body = resp.json()
@@ -289,7 +296,7 @@ async def test_the_upload_carries_no_title_names_or_project_key(
 
     await connect(db_session)
     await opt_in(db_session, world.project, language=["en", "th"])
-    number = await meeting_with_recording(client, world)
+    number = await meeting_with_recording(client, db_session, world)
     job_id = (await submit(client, world, "author", number)).json()["id"]
     assert await job_runner.send(db_session, job_id)
     [job] = await jobs_of(db_session, world, number)
@@ -329,9 +336,9 @@ async def test_the_upload_checks_the_switches_again(
 
     await connect(db_session, capabilities=_remote_capabilities())
     await opt_in(db_session, world.project, allow_remote_vendors=True)
-    first = await meeting_with_recording(client, world)
+    first = await meeting_with_recording(client, db_session, world)
     remote_job = (await submit(client, world, "author", first)).json()["id"]
-    restricted_later = await meeting_with_recording(client, world)
+    restricted_later = await meeting_with_recording(client, db_session, world)
     restricted_job = (await submit(client, world, "author", restricted_later)).json()["id"]
 
     await opt_in(db_session, world.project, allow_remote_vendors=False)
@@ -358,6 +365,8 @@ async def test_the_upload_checks_the_switches_again(
 
 async def test_an_api_key_cannot_switch_speech_on(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
     url = f"/api/v1/projects/{world.project.key}/"
+    replace = await call(client, world, "manager", "PATCH", url, json={"speech": {"playback_copy": "replace_original"}})
+    assert replace.status_code == 403 and replace.json()["errors"][0]["code"] == "api_key_not_allowed"
     refused = await call(client, world, "manager", "PATCH", url, json={"speech": {"enabled": True}})
     assert refused.status_code == 403 and refused.json()["errors"][0]["code"] == "api_key_not_allowed"
 

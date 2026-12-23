@@ -31,12 +31,12 @@ from specivo.models.member import Member
 from specivo.models.speech_connection import SPEECH_WEBHOOK_SECRET_PURPOSE, SpeechConnection
 from specivo.models.speech_job import SpeechJob
 from specivo.services.permission_service import clear_role_cache
-from specivo.services.speech import handoff, job_runner, job_sweep, pending_imports
+from specivo.services.speech import handoff, job_runner, job_sweep, pending_imports, playback_copy
 from specivo.services.speech.polling import SpeechPollService
 from specivo.testing.factories.meeting import conversation_id_of
 from tests.fixtures.speech_service import FakeSpeechService
 from tests.fixtures.speech_service import fake_speech as fake_speech  # the fixture, re-exported for pytest
-from tests.integration.meeting_world import World, build_world, call
+from tests.integration.meeting_world import World, build_world, call, create_meeting
 from tests.integration.speech_jobs_world import (
     connect,
     ended,
@@ -74,7 +74,7 @@ async def _started(
 ) -> tuple[int, SpeechJob]:
     await connect(db)
     await opt_in(db, world.project, **settings)
-    number = await meeting_with_recording(client, world, transcript=transcript, participants=participants)
+    number = await meeting_with_recording(client, db, world, transcript=transcript, participants=participants)
     body: dict[str, Any] = {"confirm_restricted": True} if participants else {}
     resp = await submit(client, world, who, number, kind, **body)
     assert resp.status_code == 202, resp.text
@@ -397,9 +397,29 @@ async def test_a_playback_copy_can_replace_the_original(
     original = job.attachment_id
     assert job.service_job_id is not None
     assert await take(db_session, world, ended(fake_speech, job.service_job_id)) == "stored"
+    # Until the copy is probed, the original is kept (a copy that fails its probe gives it back).
     meeting = await meeting_of(db_session, world, number)
-    assert meeting.media_original_attachment_id is None and meeting.media_attachment_id != original
+    assert meeting.media_original_attachment_id == original and meeting.media_attachment_id != original
+    assert await playback_copy.drop_replaced_original(db_session, meeting)
+    await db_session.commit()
+    meeting = await meeting_of(db_session, world, number)
+    assert meeting.media_original_attachment_id is None
     assert await db_session.get(Attachment, original, populate_existing=True) is None
+
+
+async def test_a_recording_that_already_is_a_copy_is_not_converted_again(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+) -> None:
+    number, job = await _started(client, db_session, world, kind="convert")
+    assert job.service_job_id is not None
+    assert await take(db_session, world, ended(fake_speech, job.service_job_id)) == "stored"
+    again = await submit(client, world, "author", number, "convert")
+    assert again.status_code == 409 and again.json()["errors"][0]["code"] == "already_converted"
 
 
 async def test_a_requester_who_lost_the_meeting_gets_no_copy_and_the_service_is_cleaned(
@@ -426,3 +446,168 @@ async def test_a_requester_who_lost_the_meeting_gets_no_copy_and_the_service_is_
     meeting = await meeting_of(db_session, world, number)
     assert meeting.media_attachment_id == original and meeting.media_original_attachment_id is None
     assert _parts(upload_dir) == []
+
+
+# ---------------------------------------------------------------------------
+# Races and leftovers
+# ---------------------------------------------------------------------------
+
+
+async def test_an_end_that_beats_the_sends_commit_is_matched_by_its_client_ref(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+) -> None:
+    number, job = await _started(client, db_session, world)
+    service_job = job.service_job_id
+    assert service_job is not None
+    # The row as it was before the send recorded the service's id.
+    job.service_job_id = None
+    await db_session.commit()
+    message = ended(fake_speech, service_job)
+    message["data"]["job"]["client_ref"] = job.client_ref
+    assert await take(db_session, world, message) == "imported"
+    job = await _job(db_session, job.id)
+    assert job.service_job_id == service_job and job.result == "imported"
+    assert len(await passages_of(db_session, world, number)) == 1
+
+
+async def test_a_send_that_finishes_after_its_job_failed_never_reopens_it(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+) -> None:
+    await connect(db_session)
+    await opt_in(db_session, world.project)
+    number = await meeting_with_recording(client, db_session, world)
+    resp = await submit(client, world, "author", number)
+    job = await _job(db_session, resp.json()["id"])
+    await job_runner.fail(db_session, job, "upload_failed", "")
+    await db_session.commit()
+    assert not await job_runner._keep_sent(db_session, job.id, "0193b2f0-aaaa-7e3f-8a4b-5c6d7e8f9a0b", "running")
+    job = await _job(db_session, job.id)
+    assert job.status == "failed" and job.service_job_id == "0193b2f0-aaaa-7e3f-8a4b-5c6d7e8f9a0b"
+    assert job.cleanup_status == "pending"  # what the service holds is deleted by the clean-up
+
+
+async def test_a_recording_still_being_checked_waits_before_it_is_sent(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    later: list[tuple[list[int], int | None]] = []
+    monkeypatch.setattr(job_runner, "queue_send", lambda ids, countdown=None: later.append((list(ids), countdown)))
+    await connect(db_session)
+    await opt_in(db_session, world.project)
+    number = await meeting_with_recording(client, db_session, world, probed=False)
+    resp = await submit(client, world, "author", number)
+    assert resp.status_code == 202, resp.text
+    job_id = resp.json()["id"]
+    later.clear()
+    assert not await job_runner.send(db_session, job_id)
+    assert later == [([job_id], job_runner.PROBE_WAIT_SECONDS)] and fake_speech.uploads == []
+    meeting = await meeting_of(db_session, world, number)
+    meeting.media_probe_status = "unavailable"
+    await db_session.commit()
+    assert not await job_runner.send(db_session, job_id)
+    job = await _job(db_session, job_id)
+    assert (job.status, job.error_code) == ("failed", "media_not_checked") and fake_speech.uploads == []
+
+
+async def test_a_requester_who_lost_the_project_before_the_send_sends_nothing(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+) -> None:
+    await connect(db_session)
+    await opt_in(db_session, world.project)
+    number = await meeting_with_recording(client, db_session, world)
+    resp = await submit(client, world, "author", number)
+    await db_session.execute(
+        delete(Member).where(Member.user_id == world.user("author").id, Member.project_id == world.project.id)
+    )
+    await db_session.commit()
+    clear_role_cache(db_session)
+    await settle(db_session, world)
+    assert not await job_runner.send(db_session, resp.json()["id"])
+    job = await _job(db_session, resp.json()["id"])
+    assert (job.status, job.error_code) == ("failed", "requester_not_allowed") and fake_speech.uploads == []
+
+
+async def test_a_deleted_meeting_leaves_nothing_at_the_service(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+) -> None:
+    number, job = await _started(client, db_session, world)
+    service_job = job.service_job_id
+    assert (await call(client, world, "manager", "DELETE", f"{world.base}{number}/")).status_code in (200, 204)
+    report = await job_sweep.sweep(db_session, job.submitted_at + timedelta(minutes=5))
+    await settle(db_session, world)
+    assert report.orphaned == 1
+    job = await _job(db_session, job.id)
+    assert (job.meeting_id, job.status, job.error_code) == (None, "failed", "meeting_deleted")
+    # The service still runs it (409 job_active): the next sweeps delete it once it has ended.
+    assert job.cleanup_status == "failed"
+    assert service_job is not None
+    fake_speech.finish_job(service_job)
+    await job_sweep.sweep(db_session, job.submitted_at + timedelta(minutes=15))
+    await settle(db_session, world)
+    job = await _job(db_session, job.id)
+    assert job.cleanup_status == "done" and service_job not in fake_speech.jobs
+    assert {entry["what"] for entry in job.deletion_receipts or []} == {"job", "file"}
+
+
+async def test_job_ids_are_scoped_to_their_meeting(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+) -> None:
+    _number, job = await _started(client, db_session, world, transcript=True)
+    assert job.service_job_id is not None
+    await take(db_session, world, ended(fake_speech, job.service_job_id))
+    other = int((await create_meeting(client, world))["number"])
+    base = f"{world.base}{other}/speech/jobs/{job.id}/"
+    assert (await call(client, world, "author", "GET", base)).status_code == 404
+    assert (await call(client, world, "author", "GET", base + "preview/")).status_code == 404
+    done = await call(client, world, "author", "POST", base + "import/", json={"mode": "append"})
+    assert done.status_code == 404
+    elsewhere = f"/api/v1/projects/{world.other.key}/meetings/1/speech/jobs/{job.id}/"
+    assert (await call(client, world, "author", "GET", elsewhere)).status_code == 404
+
+
+async def test_two_clean_ups_at_once_record_each_receipt_once(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+) -> None:
+    from specivo.services.speech import job_cleanup
+
+    _number, job = await _started(client, db_session, world)
+    assert job.service_job_id is not None
+    await take(db_session, world, ended(fake_speech, job.service_job_id))
+    for what in ("job", "file"):
+        await job_cleanup._record(db_session, job.id, what, "")
+    job = await _job(db_session, job.id)
+    assert sorted(entry["what"] for entry in job.deletion_receipts or []) == ["file", "job"]

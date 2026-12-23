@@ -87,8 +87,8 @@ def _jobs_up() -> None:
     op.create_table(
         _TABLE,
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("project_id", sa.Integer(), sa.ForeignKey("projects.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("meeting_id", sa.Integer(), sa.ForeignKey("meetings.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("project_id", sa.Integer(), sa.ForeignKey("projects.id", ondelete="SET NULL"), nullable=True),
+        sa.Column("meeting_id", sa.Integer(), sa.ForeignKey("meetings.id", ondelete="SET NULL"), nullable=True),
         sa.Column("kind", sa.String(10), nullable=False),
         sa.Column("status", sa.String(10), nullable=False, server_default=sa.text("'queued'")),
         sa.Column("client_ref", sa.String(64), nullable=False),
@@ -131,7 +131,7 @@ def _jobs_up() -> None:
         ),
         sa.CheckConstraint(_in("delivery", _DELIVERIES), name="ck_speech_jobs_delivery"),
         sa.CheckConstraint(
-            "(result = 'pending') = (pending_content IS NOT NULL AND pending_expires_at IS NOT NULL)",
+            "(result IS NOT DISTINCT FROM 'pending') = (pending_content IS NOT NULL AND pending_expires_at IS NOT NULL)",
             name="ck_speech_jobs_pending",
         ),
         sa.CheckConstraint(_in("origin", _ORIGINS), name="ck_speech_jobs_origin"),

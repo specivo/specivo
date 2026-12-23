@@ -378,6 +378,10 @@ async def apply_result(
             restore_original(session, meeting)
         elif kept and result.status == "ok":
             await _audit_download_only_lifted(session, meeting, attachment_id)
+        if not discard and result.status == "ok":
+            from specivo.services.speech import playback_copy
+
+            await playback_copy.drop_replaced_original(session, meeting)
         await domain_events.meeting_media_changed(session, meeting, None)
     return result
 

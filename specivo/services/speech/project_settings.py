@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from specivo.core.exceptions import AppError
+from specivo.core.i18n import gettext as _
 from specivo.schemas.speech_jobs import SpeechProjectSettings
 from specivo.services import acting_principal
 
@@ -39,13 +40,18 @@ def refuse_key_widening(actor: User | None, project: Project, new: SpeechProject
     if new is None or actor is None:
         return
     old = settings_of(project)
-    if not any(getattr(new, name) and not getattr(old, name) for name in _WIDENING):
+    widened = any(getattr(new, name) and not getattr(old, name) for name in _WIDENING)
+    # Deleting the original after a conversion is a person's choice too.
+    destructive = new.playback_copy == "replace_original" and old.playback_copy != "replace_original"
+    if not (widened or destructive):
         return
-    principal = acting_principal.principal_for(actor.id)
-    if principal is not None and principal.api_key_id is not None:
+    if acting_principal.through_key_or_token(actor.id):
         raise AppError(
             code="api_key_not_allowed",
-            message="An API key cannot let a project send recordings to the speech service; sign in to change this",
+            message=_(
+                "An API key cannot let a project send recordings to the speech service or delete originals; "
+                "sign in to change this"
+            ),
             status_code=403,
         )
 

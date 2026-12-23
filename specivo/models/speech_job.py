@@ -104,7 +104,9 @@ RESULT_CHECK_SQL = "result IS NULL OR " + _in("result", RESULTS)
 CLEANUP_CHECK_SQL = "cleanup_status IS NULL OR " + _in("cleanup_status", CLEANUP_STATUSES)
 DELIVERY_CHECK_SQL = _in("delivery", DELIVERIES)
 #: A pending import has its transcript and its expiry; nothing else keeps a transcript.
-PENDING_CHECK_SQL = "(result = 'pending') = (pending_content IS NOT NULL AND pending_expires_at IS NOT NULL)"
+PENDING_CHECK_SQL = (
+    "(result IS NOT DISTINCT FROM 'pending') = (pending_content IS NOT NULL AND pending_expires_at IS NOT NULL)"
+)
 #: The SQL of the open-job predicate (the partial unique index and the poll's index).
 OPEN_SQL = "status IN ('queued', 'running')"
 
@@ -144,8 +146,10 @@ class SpeechJob(Base, TimestampMixin, ProvenanceMixin):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
-    meeting_id: Mapped[int] = mapped_column(ForeignKey("meetings.id", ondelete="CASCADE"), nullable=False)
+    # SET NULL, not CASCADE: a job outlives its meeting and project until the service holds nothing of it
+    # (the sweep fails it, drops a waiting transcript and cleans up; ``job_sweep``).
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
+    meeting_id: Mapped[int | None] = mapped_column(ForeignKey("meetings.id", ondelete="SET NULL"), nullable=True)
     kind: Mapped[str] = mapped_column(String(10), nullable=False)
     status: Mapped[str] = mapped_column(
         String(10), nullable=False, default=STATUS_QUEUED, server_default=text(f"'{STATUS_QUEUED}'")

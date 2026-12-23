@@ -46,7 +46,7 @@ def sends(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """The job ids the committed submits would upload (no broker)."""
     queued: list[int] = []
 
-    def take(job_ids: Any) -> int:
+    def take(job_ids: Any, countdown: int | None = None) -> int:
         queued.extend(job_ids)
         return len(queued)
 
@@ -79,8 +79,15 @@ async def opt_in(db: AsyncSession, project: Project, **values: Any) -> None:
 
 
 async def meeting_with_recording(
-    client: AsyncClient, world: World, *, participants: tuple[str, ...] | None = None, transcript: bool = False
+    client: AsyncClient,
+    db: AsyncSession,
+    world: World,
+    *,
+    participants: tuple[str, ...] | None = None,
+    transcript: bool = False,
+    probed: bool = True,
 ) -> int:
+    """A meeting with an uploaded recording, its probe passed unless *probed* is False (no media worker here)."""
     fields: dict[str, Any] = {"title": "Quarterly planning"}
     if participants is not None:
         fields.update(
@@ -94,6 +101,10 @@ async def meeting_with_recording(
     files = {"file": ("call.mp3", samples.mp3(64 * 1024), "audio/mpeg")}
     resp = await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)
     assert resp.status_code == 201, resp.text
+    if probed:
+        meeting = await meeting_of(db, world, number)
+        meeting.media_probe_status = "ok"
+        await db.commit()
     return number
 
 

@@ -29,6 +29,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -43,11 +44,13 @@ from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.notification import NotificationReason, change_entry
 from specivo.models.project import Project
 from specivo.models.speech_job import (
+    CLEANUP_DONE,
     CLEANUP_PENDING,
     ERROR_CODE_MAX,
     ERROR_MESSAGE_MAX,
     KIND_CONVERT,
     OPEN_STATUSES,
+    SERVICE_ID_MAX,
     STATUS_CANCELLED,
     STATUS_FAILED,
     STATUS_QUEUED,
@@ -74,17 +77,20 @@ logger = logging.getLogger(__name__)
 SEND_TASK = "specivo.tasks.speech.send_speech_job"
 EVENT_TASK = "specivo.tasks.speech.take_speech_job_event"
 _CHUNK = 1024 * 1024
+#: A recording still being checked delays its send by this much, at most ``PROBE_WAIT_LIMIT`` after the submit.
+PROBE_WAIT_SECONDS = 60
+PROBE_WAIT_LIMIT = timedelta(hours=24)
 _audit = SecurityAuditService()
 
 
-def queue_send(job_ids: Iterable[int]) -> int:
+def queue_send(job_ids: Iterable[int], countdown: int | None = None) -> int:
     """Queue ``send_speech_job`` for each job; how many went. Never raises (the sweep sends what was lost)."""
     from specivo.tasks import celery_app
 
     queued = 0
     for job_id in sorted(set(job_ids)):
         try:
-            celery_app.send_task(SEND_TASK, args=[job_id], retry=False)
+            celery_app.send_task(SEND_TASK, args=[job_id], retry=False, countdown=countdown)
         except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the request; the sweep retries
             logger.warning("Could not queue the upload of speech job %d (%s)", job_id, type(exc).__name__)
             continue
@@ -116,7 +122,15 @@ async def audit(session: AsyncSession, event: AuditEvent, job: SpeechJob, meetin
         resource_type="meeting",
         resource_id=meeting.id,
         project_id=meeting.project_id,
-        details={"kind": job.kind, "job_id": job.id, "number": meeting.number, **details},
+        details={
+            "kind": job.kind,
+            "job_id": job.id,
+            "number": meeting.number,
+            "origin": job.origin,
+            "api_key_id": job.created_via_api_key_id,
+            "on_behalf_of": job.created_on_behalf_of_id,
+            **details,
+        },
     )
 
 
@@ -141,12 +155,17 @@ def _clip(value: object, limit: int) -> str:
     return " ".join(str(value).split())[:limit]
 
 
+async def meeting_of(session: AsyncSession, job: SpeechJob) -> Meeting | None:
+    """The job's meeting, None once the meeting was deleted (the row outlives it, see the model)."""
+    return await session.get(Meeting, job.meeting_id) if job.meeting_id is not None else None
+
+
 async def fail(session: AsyncSession, job: SpeechJob, code: str, message: str) -> None:
     """Mark *job* failed with *code*, audit it, tell whoever asked; the caller commits.
 
     When the service holds anything of the job, its clean-up becomes due.
     """
-    meeting = await session.get(Meeting, job.meeting_id)
+    meeting = await meeting_of(session, job)
     job.status = STATUS_CANCELLED if code == "cancelled" else STATUS_FAILED
     job.error_code = _clip(code, ERROR_CODE_MAX) or "failed"
     job.error_message = _clip(message, ERROR_MESSAGE_MAX) or None
@@ -184,8 +203,40 @@ async def _meeting_refusal(session: AsyncSession, job: SpeechJob, meeting: Meeti
         return "redacted_meeting", _("Parts of this meeting's transcript were redacted before it was sent.")
     if download_only(meeting):
         return "media_download_only", _("The recording could not be checked safely, so it is not sent anywhere.")
+    if meeting.media_probe_status != "ok":
+        return "media_not_checked", _("The recording has not been checked, so it is not sent anywhere.")
+    if job.kind == KIND_CONVERT and meeting.media_original_attachment_id is not None:
+        return "already_converted", _("The recording already is a playback copy.")
     if meeting.visibility == VISIBILITY_PARTICIPANTS and (job.automatic or not job.confirmed_restricted):
         return "restricted_meeting", _("The meeting was restricted before its recording was sent.")
+    return None
+
+
+async def _requester_refusal(session: AsyncSession, job: SpeechJob, meeting: Meeting) -> Refusal | None:
+    """Why the person who asked may no longer send the recording (key, membership, rights, participation), or None."""
+    from specivo.core.exceptions import AppError
+    from specivo.services import transcript_access
+    from specivo.services.speech.meeting_jobs import is_participant
+    from specivo.services.speech.requester import as_requester
+
+    gone = "requester_not_allowed", _("The person who asked may no longer send this meeting's recording.")
+    async with as_requester(session, job) as requester:
+        if requester is None:
+            return gone
+        try:
+            await transcript_access.recheck(session, meeting.project_id, meeting.number, requester)
+        except AppError as exc:
+            if exc.status_code in (401, 403, 404):
+                return gone
+            raise
+        person = job.created_on_behalf_of_id or job.created_by_id
+        restricted = meeting.visibility == VISIBILITY_PARTICIPANTS
+        if (
+            restricted
+            and not requester.is_admin
+            and (person is None or not await is_participant(session, meeting.id, person))
+        ):
+            return "restricted_meeting", _("The person who asked is no longer a participant of this meeting.")
     return None
 
 
@@ -195,10 +246,13 @@ async def _send_refusal(session: AsyncSession, job: SpeechJob) -> Refusal | None
     When it may, the processing policy sent becomes the one the settings give now.
     """
     connection = await get_connection(session)
-    project = await session.get(Project, job.project_id)
+    project = await session.get(Project, job.project_id) if job.project_id is not None else None
     refused = _switch_refusal(connection, project)
+    meeting = await meeting_of(session, job)
     if refused is None:
-        refused = await _meeting_refusal(session, job, await session.get(Meeting, job.meeting_id))
+        refused = await _meeting_refusal(session, job, meeting)
+    if refused is None and meeting is not None:
+        refused = await _requester_refusal(session, job, meeting)
     if refused is None and connection is not None and project is not None and job.kind != KIND_CONVERT:
         remote = remote_allowed(connection.capabilities) and settings_of(project).allow_remote_vendors
         job.options = {**(job.options or {}), "processing": "any" if remote else "local"}
@@ -249,11 +303,24 @@ async def _upload(client: SpeechClient, job: SpeechJob, attachment: Attachment) 
     return file_id
 
 
-async def _create_job(client: SpeechClient, job: SpeechJob, file_id: str) -> dict[str, Any]:
-    key = f"{job.client_ref}-job"
-    if job.kind == KIND_CONVERT:
-        return await client.create_conversion(_conversion_body(job, file_id), idempotency_key=key)
-    return await client.create_transcription(_transcription_body(job, file_id), idempotency_key=key)
+@dataclass(slots=True, frozen=True)
+class _JobRequest:
+    convert: bool
+    body: dict[str, Any]
+    key: str
+
+
+def _job_request(job: SpeechJob, file_id: str) -> _JobRequest:
+    """What creates the job at the service, read from the row before its transaction ends."""
+    convert = job.kind == KIND_CONVERT
+    body = _conversion_body(job, file_id) if convert else _transcription_body(job, file_id)
+    return _JobRequest(convert, body, f"{job.client_ref}-job")
+
+
+async def _create_job(client: SpeechClient, request: _JobRequest) -> dict[str, Any]:
+    if request.convert:
+        return await client.create_conversion(request.body, idempotency_key=request.key)
+    return await client.create_transcription(request.body, idempotency_key=request.key)
 
 
 async def _locked(session: AsyncSession, job_id: int) -> SpeechJob | None:
@@ -296,12 +363,39 @@ async def _transfer(session: AsyncSession, job: SpeechJob, ready: _Ready) -> dic
         try:
             file_id = job.service_file_id or await _upload(client, job, ready.attachment)
         except (SpeechError, OSError, ValueError) as exc:
-            return _error_code(exc), str(exc)
-        await _keep(session, job.id, service_file_id=file_id)
+            return _transfer_failure(job.id, exc)
+        kept = await _keep_file(session, job.id, file_id)
+        if kept is None:
+            return "no_recording", _("The job was removed while its recording was sent.")
+        # The upload may have taken minutes: every gate again before the service starts work.
+        job_id = kept.id
+        refused = await _send_refusal(session, kept)
+        request = _job_request(kept, file_id)
+        await session.commit()
+        if refused is not None:
+            return refused
         try:
-            return await _create_job(client, job, file_id)
+            return await _create_job(client, request)
         except (SpeechError, ValueError) as exc:
-            return _error_code(exc), str(exc)
+            return _transfer_failure(job_id, exc)
+
+
+def _transfer_failure(job_id: int, exc: Exception) -> Refusal:
+    """The code and a fixed message for a failed call; the raw error (paths, addresses) goes to the log only."""
+    code = _error_code(exc)
+    logger.info("Speech job %d: sending failed (%s: %s)", job_id, code, exc)
+    return code, _("The recording could not be sent to the speech service (%(code)s).") % {"code": code}
+
+
+async def _keep_file(session: AsyncSession, job_id: int, file_id: str) -> SpeechJob | None:
+    """Name the uploaded file on the row (also on a row that ended meanwhile, so its clean-up deletes it)."""
+    job = await _locked(session, job_id)
+    if job is not None:
+        job.service_file_id = file_id
+        if not job.is_open and job.cleanup_status in (None, CLEANUP_DONE):
+            job.cleanup_status = CLEANUP_PENDING
+    await session.commit()
+    return await session.get(SpeechJob, job_id, populate_existing=True)
 
 
 async def send(session: AsyncSession, job_id: int) -> bool:
@@ -309,6 +403,10 @@ async def send(session: AsyncSession, job_id: int) -> bool:
     job = await session.get(SpeechJob, job_id, populate_existing=True)
     if job is None or job.status != STATUS_QUEUED or job.service_job_id is not None:
         await session.commit()
+        return False
+    if await _waits_for_probe(session, job):
+        await session.commit()
+        queue_send([job_id], countdown=PROBE_WAIT_SECONDS)
         return False
     ready = await _ready(session, job)
     if isinstance(ready, tuple):
@@ -324,7 +422,44 @@ async def send(session: AsyncSession, job_id: int) -> bool:
         await _fail_by_id(session, job_id, "bad_response", "The service did not name the job")
         return False
     status = STATUS_RUNNING if created.get("status") == STATUS_RUNNING else STATUS_QUEUED
-    await _keep(session, job_id, service_job_id=service_job_id[:100], status=status)
+    return await _keep_sent(session, job_id, service_job_id[:SERVICE_ID_MAX], status)
+
+
+async def _waits_for_probe(session: AsyncSession, job: SpeechJob) -> bool:
+    """Whether the recording is still being checked (and not for too long): the send then comes back later."""
+    meeting = await meeting_of(session, job)
+    if meeting is None or meeting.media_probe_status != "pending" or job.attachment_id != meeting.media_attachment_id:
+        return False
+    return job.submitted_at > utcnow() - PROBE_WAIT_LIMIT
+
+
+async def _keep_sent(session: AsyncSession, job_id: int, service_job_id: str, status: str) -> bool:
+    """Record the service's job on the row, unless the row moved on meanwhile (see below); whether it was kept.
+
+    The end event may have come first and found the row by its ``client_ref``
+    (same id: nothing to do), or the job was failed or ended meanwhile: then the
+    service's job is not adopted, so a failed job is never reopened, and the
+    row's clean-up (or the sweep's) deletes what the row names.
+    """
+    job = await _locked(session, job_id)
+    if job is not None and job.status != STATUS_QUEUED and job.service_job_id is None:
+        # Failed or ended meanwhile: name the service's job for the clean-up only, never reopen the row.
+        job.service_job_id = service_job_id
+        if job.cleanup_status in (None, CLEANUP_DONE):
+            job.cleanup_status = CLEANUP_PENDING
+        await session.commit()
+        logger.info(
+            "Speech job %s ended while it was sent; service job %s left to the clean-up", job_id, service_job_id
+        )
+        return False
+    if job is None or job.service_job_id not in (None, service_job_id):
+        await session.commit()
+        logger.info("Speech job %s moved on while it was sent; service job %s not adopted", job_id, service_job_id)
+        return False
+    if job.service_job_id is None:
+        job.service_job_id = service_job_id
+        job.status = status
+    await session.commit()
     return True
 
 
@@ -368,6 +503,8 @@ async def take_event(session: AsyncSession, message: dict[str, Any]) -> str:
         return "no_job"
     job = await session.scalar(select(SpeechJob).where(SpeechJob.service_job_id == service_job_id).with_for_update())
     if job is None:
+        job = await _adopt_by_ref(session, resource, service_job_id)
+    if job is None:
         await session.commit()
         logger.info("Speech event %s names no meeting job; dropped", message.get("event_id"))
         return "unknown_job"
@@ -384,6 +521,22 @@ async def take_event(session: AsyncSession, message: dict[str, Any]) -> str:
         outcome = job.status
     await job_cleanup.clean(session, job.id)
     return outcome
+
+
+async def _adopt_by_ref(session: AsyncSession, resource: dict[str, Any], service_job_id: str) -> SpeechJob | None:
+    """The queued row the event's ``client_ref`` names, given the service's id: an end that beat the send's commit."""
+    client_ref = resource.get("client_ref")
+    if not isinstance(client_ref, str) or not client_ref:
+        return None
+    job = await session.scalar(
+        select(SpeechJob)
+        .where(SpeechJob.client_ref == client_ref, SpeechJob.service_job_id.is_(None))
+        .with_for_update()
+    )
+    if job is not None:
+        job.service_job_id = service_job_id[:SERVICE_ID_MAX]
+        await session.flush()
+    return job
 
 
 async def mark_api_failure(session: AsyncSession, job: SpeechJob, exc: SpeechError) -> None:

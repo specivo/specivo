@@ -8,7 +8,10 @@ row (``deletion_receipts``: what, receipt id, when) and audited as
 ``speech_service_deleted``. A 404 counts as deleted (nothing is held). A job
 the service still runs (``409 job_active``) or a service that cannot be
 reached leaves the clean-up ``failed``; the sweep (beat task
-``sweep_speech_job_cleanup``) tries again, at most ``MAX_ATTEMPTS`` times.
+``sweep-speech-jobs``) tries again, at most ``MAX_ATTEMPTS`` times; after the
+last one the job keeps ``cleanup_status`` ``failed`` (shown in its status) and
+a warning is logged. Two clean-ups at once (the event's and the sweep's)
+record each receipt once.
 The database transaction ends before each call.
 """
 
@@ -21,7 +24,6 @@ from sqlalchemy import select
 
 from specivo.core import secret_box
 from specivo.core.utils import utcnow
-from specivo.models.meeting import Meeting
 from specivo.models.speech_job import CLEANUP_DONE, CLEANUP_FAILED, CLEANUP_PENDING, OPEN_STATUSES, SpeechJob
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.speech.client import SpeechApiError, SpeechError
@@ -73,16 +75,17 @@ async def _locked(session: AsyncSession, job_id: int) -> SpeechJob | None:
 
 async def _record(session: AsyncSession, job_id: int, what: str, receipt: str) -> None:
     job = await _locked(session, job_id)
-    if job is None:
+    if job is None or what in _deleted(job):
         await session.commit()
         return
     entry: dict[str, Any] = {"what": what, "receipt_id": receipt or None, "deleted_at": utcnow().isoformat()}
     job.deletion_receipts = [*(job.deletion_receipts or []), entry]
-    meeting = await session.get(Meeting, job.meeting_id)
-    if meeting is not None:
-        from specivo.services.speech.job_runner import audit
+    from specivo.services.speech import job_runner
 
-        await audit(session, AuditEvent.SPEECH_SERVICE_DELETED, job, meeting, what=what, receipt_id=receipt or None)
+    meeting = await job_runner.meeting_of(session, job)
+    if meeting is not None:
+        details = {"what": what, "receipt_id": receipt or None}
+        await job_runner.audit(session, AuditEvent.SPEECH_SERVICE_DELETED, job, meeting, **details)
     await session.commit()
 
 
@@ -93,6 +96,10 @@ async def _finish(session: AsyncSession, job_id: int, ok: bool) -> str:
         return "gone"
     job.cleanup_attempts = (job.cleanup_attempts or 0) + 1
     job.cleanup_status = CLEANUP_DONE if ok and not _due(job) else CLEANUP_FAILED
+    if job.cleanup_status == CLEANUP_FAILED and job.cleanup_attempts >= MAX_ATTEMPTS:
+        logger.warning(
+            "Speech job %d: gave up deleting its job and file at the service after %d attempts", job_id, MAX_ATTEMPTS
+        )
     await session.commit()
     return job.cleanup_status
 
