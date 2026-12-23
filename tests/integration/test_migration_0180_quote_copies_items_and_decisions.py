@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -44,8 +45,8 @@ TEXTS = (
     "Agreed, thanks all.",
 )
 PASSAGES = [uuid.uuid4() for _ in TEXTS]
-_DECIDED = "2026-11-30 09:00:00+00"
-_FILED = "2026-12-01 10:00:00+00"
+_DECIDED = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
+_FILED = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 
 
 def _revisions() -> tuple[str, str]:
@@ -218,7 +219,7 @@ async def _copies(*, decisions: bool = True) -> dict[tuple[str, int], tuple]:
     decision = "decision_id" if decisions else "NULL"
     rows = await _execute(
         f"SELECT issue_id, {decision}, conversation_id, link_id, quote_copy, copied_numbers, copied_parts,"
-        " created_at IN (CAST(:d AS timestamptz), CAST(:f AS timestamptz))"
+        " created_at IN (:d, :f)"
         " FROM passage_quote_copies WHERE conversation_id IN"
         " (SELECT id FROM conv.conversations WHERE project_id = (SELECT id FROM projects WHERE key = :key))"
         " ORDER BY id",
