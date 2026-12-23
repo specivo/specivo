@@ -60,8 +60,6 @@ from specivo.services.agent_session_service import (
 )
 from specivo.services.agent_session_steps import (
     FILTER_ALL,
-    FILTER_MAIN,
-    FILTER_UNASSIGNED,
     StepSource,
     StepsPage,
     project_step_conditions,
@@ -92,6 +90,7 @@ from specivo.web.pages.agent_session_sections import (
     section_paging,
     suggestions,
 )
+from specivo.web.pages.agent_session_threads import FIRST_ROW, ChipsQuery, chip_row, thread_label
 from specivo.web.pages.ai_issue_usage import AGENT_TIME_GUIDE_URL
 from specivo.web.pages.ai_spend_reports.view import _short_int
 from specivo.web.pagination import Paging, clamp_to_last, paging_from_text
@@ -500,6 +499,7 @@ async def timeline_context(
     source: StepSource,
     paging: Paging | None = None,
     thread: str = "",
+    chips: ChipsQuery = FIRST_ROW,
 ) -> dict[str, Any]:
     """The context ``pages/agent_sessions/_timeline.html`` renders: one page of a session's steps.
 
@@ -509,7 +509,8 @@ async def timeline_context(
     ``SECTION_PAGE_SIZES``, default ``TIMELINE_PAGE_SIZE``) per page. Each
     step is labelled with the thread it is assigned to; *thread* filters by
     it (``all``, ``main``, ``unassigned`` or a subagent's row id).
-    *page_id* is the session whose page the pager links to.
+    *page_id* is the session whose page the pager links to. *chips* is how
+    many subagent chips the thread filter shows (``agent_session_threads``).
     """
     paging = paging or section_paging()
     conditions = await project_step_conditions(db, project.id, user)
@@ -539,9 +540,9 @@ async def timeline_context(
     _logins, keys = await _audit.names_for(db, [step.row for step in page.steps])
     page_url = f"{_base_url(project)}{page_id}/"
     filter_value = "" if chosen == FILTER_ALL or source.fixed is not None else thread
-    query = urlencode({"thread": filter_value}) if filter_value else ""
     # Threads are named only when the reader sees a subagent: otherwise every step is the parent's, unlabelled.
     show_threads = page.timeline and source.fixed is None and len(source.threads) > 1
+    filters, query = chip_row(names, chosen, filter_value, f"{page_url}timeline/", chips if show_threads else None)
     return {
         "rows": [
             {
@@ -550,14 +551,15 @@ async def timeline_context(
                 "tool": str(step.row.details.get("tool") or ""),
                 "details": _detail_items(step.row.details),
                 "project_key": keys.get(step.row.project_id, "") if step.row.project_id is not None else "",
-                "thread": _thread_label(names, step.thread, step.assigned, _base_url(project)),
+                "thread": thread_label(names, step.thread, step.assigned, _base_url(project)),
             }
             for step in page.steps
         ],
         "total": page.total,
         "pager": pager(page.total, paging, page_url, f"{page_url}timeline/", "", query),
         "show_threads": show_threads,
-        "filters": _thread_filters(names, chosen, f"{page_url}timeline/") if show_threads else [],
+        "filters": filters.options if filters else [],
+        "filters_more": filters if filters and filters.hidden else None,
         "subagent": source.fixed is not None,
         "contested": page.contested if show_threads else 0,
         "no_timeline": not page.timeline and source.fixed is None and page.all_total > 0,
@@ -566,30 +568,6 @@ async def timeline_context(
         "truncated": page.truncated,
         "read_limit": STEP_READ_LIMIT,
     }
-
-
-def _thread_label(
-    names: dict[str | None, dict[str, Any]], thread: str | None, assigned: bool, base: str
-) -> dict[str, Any]:
-    """How a step's thread is named: ``main``, a subagent (its name and page) or ``unassigned``."""
-    if not assigned:
-        return {"kind": "unassigned"}
-    item = names.get(thread)
-    if thread is None or item is None:
-        return {"kind": "main"}
-    return {**item, "url": f"{base}{item['id']}/"}
-
-
-def _thread_filters(names: dict[str | None, dict[str, Any]], chosen: str, partial_url: str) -> list[dict[str, Any]]:
-    """The thread filter's choices: All, Main, each visible subagent, Unassigned."""
-    options: list[dict[str, Any]] = [
-        {"value": "", "kind": "all", "selected": chosen == FILTER_ALL},
-        {"value": FILTER_MAIN, "kind": "main", "selected": chosen == FILTER_MAIN},
-    ]
-    for thread, item in names.items():
-        options.append({"value": str(item["id"]), **item, "selected": chosen == thread})
-    options.append({"value": FILTER_UNASSIGNED, "kind": "unassigned", "selected": chosen == FILTER_UNASSIGNED})
-    return [{**option, "partial_url": partial_url} for option in options]
 
 
 async def usage_context(
@@ -1068,12 +1046,14 @@ async def agent_session_detail(
     page: str = "",
     per_page: str = "",
     thread: str = "",
+    threads: str = "",
+    more: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """One session (a parent, a subagent or a "connection only" one): its issues, subagents, time, steps and usage.
 
     Needs manage_project. Each section keeps its state in the query and loads its pages in place:
-    ``page``/``per_page``/``thread`` the steps (``.../timeline/``); ``issues_page``/``issues_per_page``/
+    ``page``/``per_page``/``thread``/``threads`` the steps (``.../timeline/``); ``issues_page``/``issues_per_page``/
     ``issues_issue`` the Issues (``.../issues/``); ``subagents_*`` the Subagents (``.../subagents/``);
     ``usage_*`` the AI usage (``.../usage/``); ``act_*`` "On the agent's machine" (``.../activity/``,
     see ``ActivityState``). Every ``*_issue`` filter takes an issue key of the session.
@@ -1116,7 +1096,14 @@ async def agent_session_detail(
     if scope.shows_own_work:
         child_stubs = [(c, not links.get(c.id)) for c in base.children]
         timeline = await timeline_context(
-            db, user, project, row.id, step_source(scope, child_stubs), section_paging(page, per_page), thread
+            db,
+            user,
+            project,
+            row.id,
+            step_source(scope, child_stubs),
+            section_paging(page, per_page),
+            thread,
+            ChipsQuery(threads, focus=more == "1"),
         )
     usage = None
     if not (is_subagent or connection_only or not scope.shows_own_work):
@@ -1187,21 +1174,25 @@ async def agent_session_timeline(
     page: str = "",
     per_page: str = "",
     thread: str = "",
+    threads: str = "",
+    more: str = "",
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """The session's steps alone, for pages that embed them (htmx). Needs manage_project.
 
-    ``thread`` filters them: ``main``, ``unassigned`` or a subagent's session id.
+    ``thread`` filters them: ``main``, ``unassigned`` or a subagent's session id. ``threads`` is how many
+    subagent chips the filter shows; ``more=1`` (its "Show more" link) moves the focus to the first new chip.
     """
     row = await _managed_row(request, db, user, project, session_id)
     source = await session_step_source(db, project, user, row)
-    timeline = await timeline_context(db, user, project, row.id, source, section_paging(page, per_page), thread)
+    chips = ChipsQuery(threads, focus=more == "1")
+    timeline = await timeline_context(db, user, project, row.id, source, section_paging(page, per_page), thread, chips)
     response = get_templates().TemplateResponse(
         request, "pages/agent_sessions/_timeline.html", context={"user": user, "timeline": timeline}
     )
     shown = timeline["pager"]
     pairs = parse_qsl(shown["query"]) + shown["paging"].params()
-    push_url(request, response, _page_url(project, row.id), ("page", "per_page", "thread"), pairs)
+    push_url(request, response, _page_url(project, row.id), ("page", "per_page", "thread", "threads"), pairs)
     return response
 
 

@@ -40,6 +40,9 @@
 .sp-as-thread-option:hover { border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
 .sp-as-thread-option:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; }
 .sp-as-thread-option--on { border-color: var(--sp-accent-strong); color: var(--sp-text-primary); font-weight: 600; }
+/* "Show more" at the end of the thread chips: an action, not a filter value. */
+.sp-as-thread-more { border-style: dashed; color: var(--sp-text-link); }
+.sp-as-thread-more-left { color: var(--sp-text-secondary); }
 .sp-as-steps-note { margin: 0; padding: var(--sp-space-sm) var(--sp-space-lg) 0; }
 
 /* ADR-0005: secondary columns go at the 768px breakpoint, the header stacks. */

@@ -1,7 +1,8 @@
 {# The tool calls of one agent session, from the security audit log: metadata only (tool, event type,
    the ids and keys the row holds). Context: `timeline` from specivo.web.pages.agent_sessions.timeline_context.
    Embeddable: the pager (shown above 20 calls) and the thread filter swap only this block through htmx;
-   without JS their links reload the whole page.
+   without JS their links reload the whole page. The thread filter shows 20 chips at first and loads more
+   subagents' chips in batches ("Show more", `threads` in the URL); the chosen thread always has its chip.
    Each step is labelled with the thread it was assigned to (Main, a subagent, Unassigned) when the
    reporter sent the threads' timelines; a subagent's page lists its own steps only.
    With `timeline.more_url` (the issue's Agents tab) it shows the newest rows only and links to all of them. #}
@@ -14,10 +15,10 @@
     <span class="sp-as-thread-filter-label">{% trans %}Thread{% endtrans %}</span>
     {% for o in t.filters %}
     <a class="sp-as-thread-option{% if o.selected %} sp-as-thread-option--on{% endif %}"
-       href="{{ base }}{{ t.pager.page_url }}{% if o.value %}?thread={{ o.value | urlencode }}{% endif %}#as-steps"
-       hx-get="{{ base }}{{ o.partial_url }}{% if o.value %}?thread={{ o.value | urlencode }}{% endif %}"
+       href="{{ base }}{{ t.pager.page_url }}{% if o.query %}?{{ o.query }}{% endif %}#as-steps"
+       hx-get="{{ base }}{{ o.partial_url }}{% if o.query %}?{{ o.query }}{% endif %}"
        hx-target="closest .sp-as-timeline" hx-swap="outerHTML"
-       {% if o.selected %}aria-current="true"{% endif %}
+       {% if o.selected %}aria-current="true"{% endif %}{% if o.autofocus %} autofocus{% endif %}
        data-testid="as-thread-option" data-thread="{{ o.value or 'all' }}">
       {%- if o.kind == "all" %}{% trans %}All{% endtrans %}
       {%- elif o.kind == "main" %}{% trans %}Main{% endtrans %}
@@ -25,6 +26,17 @@
       {%- else %}{{ member_name(o) }}{% if o.agent_type and o.thread %} <span class="sp-as-id">{{ o.thread }}</span>{% endif %}{% endif -%}
     </a>
     {% endfor %}
+    {% if t.filters_more %}{% set m = t.filters_more %}
+    {# Loads the next subagents' chips: the whole block again, the focus on the first new chip. #}
+    <a class="sp-as-thread-option sp-as-thread-more"
+       href="{{ base }}{{ t.pager.page_url }}?{{ m.more_query }}#as-steps"
+       hx-get="{{ base }}{{ t.pager.page_url }}timeline/?{{ m.more_query }}"
+       hx-target="closest .sp-as-timeline" hx-swap="outerHTML"
+       data-testid="as-thread-more">
+      {%- trans count=m.next_batch %}Show {{ count }} more subagent{% pluralize %}Show {{ count }} more subagents{% endtrans -%}
+      <span class="sp-as-thread-more-left">{% trans count=m.hidden %}({{ count }} not shown){% pluralize %}({{ count }} not shown){% endtrans %}</span>
+    </a>
+    {% endif %}
   </nav>
   {% endif %}
   {% if t.subagent %}
