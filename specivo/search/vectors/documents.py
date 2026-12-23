@@ -421,7 +421,14 @@ async def centred_to_root(
     page_ids: Sequence[int],
     min_items: int,
 ) -> dict[tuple[str, int], float]:
-    """``{(type, id): centred cosine to root}`` for the issues and pages given that have a vector."""
+    """``{(type, id): centred cosine to root}`` for the issues and pages given that have a vector.
+
+    The centre is the mean of every vector of the root's project, whatever the
+    reader may see, as for the link suggestions (``_NEIGHBOURS_SQL``). Accepted:
+    the mean is an aggregate, so hidden items move the score of a visible one
+    only slightly and never show up in it; the items scored are the caller's,
+    already filtered for the reader.
+    """
     if not issue_ids and not page_ids:
         return {}
     centred = CENTRED_COSINE_SQL.format(a="ev.vector::vector", b="root.v", m="centre.m")

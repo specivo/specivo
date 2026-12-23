@@ -238,6 +238,27 @@ by then.
 Private notes count only for readers who may see them, time entries only with permission to view
 them, and signed-out readers get no people.
 
+### Context pack
+
+`specivo_context_pack(ref="ACME-12")` lists what to read before working on an issue, a wiki page
+or a decision: specs, decisions, related issues, meeting passages, glossary concepts and people,
+best first, each with an excerpt, cut to `budget_tokens` (characters / 4). `omitted` counts per
+section the items the budget left out. Over REST: `GET /api/v1/context-pack/?ref=ACME-12`.
+
+- The items are the item's links, plus a second hop over typed links, decisions and parent/child.
+  When an item has more than 50 such neighbours, the second hop starts from the strongest ones:
+  typed links and decisions first, then parent/child. (`specivo_get_links` with `depth=2` picks the
+  same way: typed links and decisions, then relations and parent/child, then the rest.)
+- With `as_of`, the pack shows what existed then. A wiki page is quoted as its last version saved
+  by then. An issue changed since is quoted with the description its history had by then; when its
+  history holds no description by then, the excerpt is empty. A decision changed
+  since has an empty excerpt, as decisions keep no history of their statement. People count only
+  what they did by then: an assignee set later is left out, and so are later comments, edits and
+  time entries. What you may see is decided as of now.
+- With an embedding model, similar items rank a little higher. The similarity is measured against
+  the average of all the project's items, including ones you cannot open. That average shifts the
+  bonus very slightly, but it never adds, names or counts a hidden item.
+
 ### Concepts
 
 When a project has [concept extraction](../projects/index.md#concept-extraction-ai) switched on, its

@@ -83,7 +83,6 @@ from specivo.services.entity_link_model import (
 from specivo.services.entity_link_neighbour_cap import NeighbourCap
 from specivo.services.entity_link_nodes import (
     HUB_KINDS,
-    HUB_KINDS_OF,
     HUB_TYPES,
     member_kinds,
 )
@@ -93,11 +92,11 @@ from specivo.services.entity_link_source import TextLinkSource, load_source
 from specivo.services.entity_link_store import TextLinkRow as _Row
 from specivo.services.entity_link_store import delete_text_links, link_rows, resolve_issue_keys, store_text_links
 from specivo.services.entity_link_types import (
-    EXPANDING_TYPES,
     ISSUE,
     WIKI_PAGE,
     resolve_item_ref,
 )
+from specivo.services.entity_link_walk import Walk
 from specivo.services.markdown_service import FoundLink, extract_links
 from specivo.services.project_keys import resolve_project_keys
 
@@ -545,7 +544,8 @@ class EntityLinkService:
           a hub, its members) or ``both``. ``in`` and ``out`` together give
           the neighbours of ``both``.
         - ``depth``: 1, or 2 to expand the issue and wiki-page neighbours once
-          more (at most ``ENTITY_LINKS_MAX_EXPANDED`` of them); 3 only from a
+          more (at most ``ENTITY_LINKS_MAX_EXPANDED`` of them, the strongest:
+          ``entity_link_walk``); 3 only from a
           hub root, so version -> issues -> tags -> pages is one read. A link met from
           both of its ends is listed once, as first met. A hub neighbour is
           expanded only when its edge kind is in *kinds*; otherwise it is a
@@ -578,7 +578,7 @@ class EntityLinkService:
         wanted = _kinds_in(wanted, window)
         reader.hubs.kinds = wanted
         model_id = await _similar_model(session, wanted)
-        walk = _Walk(root, limit)
+        walk = Walk(root, limit)
         cap = NeighbourCap(limit + 1, reader.decisions)
         frontier: list[NodeKey] = [root]
         for hop in range(depth):
@@ -589,7 +589,7 @@ class EntityLinkService:
             next_frontier = walk.take(await _in_window(clock, await reader.filter(raw)), hop, explicit)
             # The last frontier is never expanded, so capping it would leave nothing out.
             if hop < depth - 1 and len(next_frontier) > ENTITY_LINKS_MAX_EXPANDED:
-                next_frontier = next_frontier[:ENTITY_LINKS_MAX_EXPANDED]
+                next_frontier = walk.strongest(next_frontier, ENTITY_LINKS_MAX_EXPANDED)
                 walk.graph.truncated = True
             frontier = next_frontier
         await reader.describe(walk.graph, root, walk.order, count_attachments=count_attachments)
@@ -640,7 +640,7 @@ class EntityLinkService:
 
         # A root that is never a node: every seed and neighbour is listed in ``nodes``.
         no_root: NodeKey = ("project", project_id)
-        walk = _Walk(no_root, limit)
+        walk = Walk(no_root, limit)
         walk.seen_nodes.update(seeds)
         walk.order.extend(seeds)
         model_id = await _similar_model(session, wanted)
@@ -799,47 +799,6 @@ def _check_read(
     return wanted, explicit
 
 
-class _Walk:
-    """The nodes and edges a breadth-first read has taken so far, within its node limit."""
-
-    def __init__(self, root: NodeKey, limit: int) -> None:
-        self.root = root
-        self.limit = limit
-        self.graph = LinkGraph()
-        self.seen_nodes: set[NodeKey] = {root}
-        self.seen_edges: set[tuple[Any, ...]] = set()
-        self.order: list[NodeKey] = [root]
-
-    def take(self, edges: list[_RawEdge], hop: int, explicit: frozenset[str]) -> list[NodeKey]:
-        """Add the new nodes and edges of one hop; return the nodes to expand on the next."""
-        next_frontier: list[NodeKey] = []
-        for edge in edges:
-            for endpoint in (edge.source, edge.target):
-                if endpoint is None or endpoint in self.seen_nodes:
-                    continue
-                if len(self.seen_nodes) - 1 >= self.limit:
-                    self.graph.truncated = True
-                    break
-                self.seen_nodes.add(endpoint)
-                self.order.append(endpoint)
-                if _expands(endpoint, explicit):
-                    next_frontier.append(endpoint)
-            if (
-                (edge.source is None or edge.source in self.seen_nodes)
-                and (edge.target is None or edge.target in self.seen_nodes)
-                and _first_sighting(self.seen_edges, edge)
-            ):
-                self.graph.raw_edges.append((edge, hop == 0 and self.root in (edge.source, edge.target)))
-        return next_frontier
-
-
-def _expands(node: NodeKey, explicit: frozenset[str]) -> bool:
-    """Whether a neighbour is read again on the next hop: issues and pages, and hubs whose kind was asked for."""
-    if node[0] in EXPANDING_TYPES:
-        return True
-    return node[0] in HUB_TYPES and bool(HUB_KINDS_OF[node[0]] & explicit)
-
-
 async def _similar_model(session: AsyncSession, wanted: frozenset[str]) -> int | None:
     """The embedding model whose ``similar`` suggestions a read with *wanted* kinds shows; None when it shows none."""
     if KIND_SIMILAR not in wanted:
@@ -872,16 +831,6 @@ class _CapReachedError(Exception):
 # ---------------------------------------------------------------------------
 # Read model
 # ---------------------------------------------------------------------------
-
-
-def _first_sighting(seen: set[tuple[Any, ...]], edge: _RawEdge) -> bool:
-    """Whether *edge* is met for the first time; the far end of an edge reads it again on the next hop."""
-    if edge.identity is None:
-        return True
-    if edge.identity in seen:
-        return False
-    seen.add(edge.identity)
-    return True
 
 
 async def resolve_root(session: AsyncSession, user: User, ref: str, *, hubs: bool = False) -> NodeKey:
