@@ -63,7 +63,7 @@
   cursor: pointer;
 }
 .sp-rsp-close svg { width: 20px; height: 20px; }
-.sp-rsp-close:hover { color: var(--sp-text-primary); background: var(--sp-bg-hover, rgba(0, 0, 0, 0.04)); }
+.sp-rsp-close:hover { color: var(--sp-text-primary); background: var(--sp-bg-input); }
 .sp-rsp-close:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 
 .sp-rsp-body {

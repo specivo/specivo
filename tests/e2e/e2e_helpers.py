@@ -181,3 +181,24 @@ def open_relations_tab(page: Page, ref: str) -> Locator:
     page.goto(f"/issue/{ref}/")
     settle_after(page, "issue-mentions", page.locator(".activity-tab", has_text="Relations").click)
     return page.locator("#issue-mentions")
+
+
+def db_value(sql: str, *args: object) -> object:
+    """Run one SQL statement against the E2E database and return the first column of its first row."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    import asyncpg
+
+    url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+
+    async def _run() -> object:
+        conn = await asyncpg.connect(url)
+        try:
+            return await conn.fetchval(sql, *args)
+        finally:
+            await conn.close()
+
+    # pytest-playwright runs an event loop of its own; use a fresh one elsewhere.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, _run()).result()

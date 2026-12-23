@@ -150,7 +150,7 @@
 .user-dropdown-divider { height: 1px; background: var(--sp-border); margin: 0; }
 .user-dropdown-item { display: flex; align-items: center; gap: var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-lg); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); text-decoration: none; transition: background 0.15s, color 0.15s; }
 .user-dropdown-item svg { width: 16px; height: 16px; flex-shrink: 0; opacity: 0.6; }
-.user-dropdown-item:hover { background: var(--sp-bg-hover); color: var(--sp-text-primary); }
+.user-dropdown-item:hover { background: var(--sp-bg-input); color: var(--sp-text-primary); }
 .user-dropdown-item:hover svg { opacity: 1; }
 .user-dropdown-logout:hover { color: var(--sp-danger-text); }
 .user-dropdown-logout:hover svg { color: var(--sp-danger-text); }
@@ -231,7 +231,7 @@ button.user-dropdown-item { width: 100%; border: none; background: none; font-fa
   --sp-notif-color: var(--sp-notif-system);
 }
 .sp-notif-item:last-child { border-bottom: none; }
-.sp-notif-item:hover { background: var(--sp-bg-hover, var(--sp-bg-input)); }
+.sp-notif-item:hover { background: var(--sp-bg-input); }
 .sp-notif-item.sp-notif-unread { background: var(--sp-accent-subtle); }
 .sp-notif-item.sp-notif-unread::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--sp-accent); }
 

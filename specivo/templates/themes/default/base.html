@@ -63,7 +63,7 @@
         {% set _sql_n = _sq.total %}
         <div x-data="{ open: false }" style="display:inline-block;margin-left:var(--sp-space-sm);">
           <button @click="open = true"
-                  style="background:none;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);padding:2px 8px;cursor:pointer;font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);color:{% if _sql_n > 10 %}var(--sp-color-danger){% elif _sql_n > 5 %}var(--sp-color-warning){% else %}var(--sp-text-muted){% endif %};">
+                  style="background:none;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);padding:2px 8px;cursor:pointer;font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);color:{% if _sql_n > 10 %}var(--sp-danger-text){% elif _sql_n > 5 %}var(--sp-warning-text){% else %}var(--sp-text-muted){% endif %};">
             SQL: {{ _sql_n }} queries · {{ "%.1f"|format(_sql_ms) }}ms
           </button>
           <div x-show="open" x-cloak @keydown.escape.window="open = false" style="position:fixed;inset:0;z-index:1050;">

@@ -49,6 +49,15 @@ PAIRS: list[tuple[str, str, float, str]] = [
     ("sp-text-muted", "sp-warning-subtle", TEXT, "muted text inside warning panels"),
     ("sp-text-muted", "sp-danger-subtle", TEXT, "muted text inside error panels"),
     ("sp-text-muted", "sp-success-subtle", TEXT, "muted text inside success panels"),
+    # Faded items (archived project card, disabled webhook, excluded AI usage entry, stale
+    # notification): their text turns to --sp-text-faded on every ground they can have.
+    ("sp-text-faded", "sp-bg-surface", TEXT, "faded rows: webhooks, AI usage entries, read notifications"),
+    ("sp-text-faded", "sp-bg-page", TEXT, "archived project card"),
+    ("sp-text-faded", "sp-bg-input", TEXT, "faded rows on hover, chips inside them"),
+    ("sp-text-faded", "sp-accent-subtle", TEXT, "stale unread notification"),
+    ("#FFFFFF", "sp-text-faded", TEXT, "kind pill of a stale mention or assignment (filled)"),
+    ("sp-text-faded", "sp-bg-surface", NON_TEXT, "kind pill edge and stripe of a stale notification"),
+    ("sp-text-secondary", "sp-border", TEXT, "neutral pills (.sp-sub-badge, claim and price status)"),
     ("sp-text-link", "sp-bg-surface", TEXT, "links, issue keys"),
     ("sp-text-link", "sp-bg-page", TEXT, "links on the page"),
     ("sp-text-link", "sp-bg-input", TEXT, "links on input-coloured panels"),
@@ -309,3 +318,24 @@ def test_issue_tab_state_is_legible_on_the_page(theme: str, selector: str, prop:
     assert match, f"{selector} {{ {prop} }} must be a design token"
     ratio = contrast_ratio(THEMES[theme], match.group(1), "sp-bg-page")
     assert ratio >= minimum, f"{theme}: {selector} {prop} --{match.group(1)} is {ratio:.2f}:1 on the page"
+
+
+# Faded items change colour, never opacity: opacity takes their muted text to about 2-3:1.
+# Each state names itself in words as well (the archived pill, "disabled", the "Excluded"
+# badge, "No longer in this view"), so it is not told by colour alone.
+_FADED_STATES = [
+    (CSS_DIR / "pages" / "notifications.css", "sp-notif-stale"),
+    (CSS_DIR / "pages" / "notifications.css", "sp-notif-inaccessible"),
+    (CSS_DIR / "pages" / "ai-usage.css", "sp-aiu-excluded"),
+    (CSS_DIR / "pages" / "projects.css", "sp-webhook-off"),
+    (CSS_DIR / "pages" / "projects.css", "project-card-archived"),
+]
+_OPACITY = re.compile(r"(?<![-\w])opacity\s*:")
+
+
+@pytest.mark.parametrize(("path", "state"), _FADED_STATES, ids=[s for _, s in _FADED_STATES])
+def test_faded_states_use_the_faded_text_token_not_opacity(path: Path, state: str) -> None:
+    rules = [(sel, body) for sel, body in _rules(path) if re.search(rf"\.{state}(?![-\w])", sel)]
+    assert rules, f".{state} has no rule in {path.name}"
+    assert not [sel for sel, body in rules if _OPACITY.search(body)], f".{state} must not fade with opacity"
+    assert any("var(--sp-text-faded)" in body for _, body in rules), f".{state} must use --sp-text-faded"

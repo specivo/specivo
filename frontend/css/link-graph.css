@@ -137,7 +137,7 @@
   cursor: pointer;
 }
 .sp-graph-zoom-btn + .sp-graph-zoom-btn { border-top: 1px solid var(--sp-border); }
-.sp-graph-zoom-btn:hover { background: var(--sp-bg-hover, var(--sp-bg-input)); color: var(--sp-text); }
+.sp-graph-zoom-btn:hover { background: var(--sp-bg-input); color: var(--sp-text-primary); }
 .sp-graph-zoom-btn:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }
 .sp-graph-zoom-btn svg { width: 16px; height: 16px; }
 

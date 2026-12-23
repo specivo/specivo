@@ -50,8 +50,10 @@
 .sp-aiu-check { width: 1%; }
 .sp-aiu-model { display: block; font-family: var(--sp-font-mono, monospace); font-size: var(--sp-font-size-xs); overflow-wrap: anywhere; }
 .sp-aiu-comment { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); white-space: pre-line; }
-.sp-aiu-excluded td { opacity: 0.6; }
-.sp-aiu-excluded td.sp-aiu-actions { opacity: 1; }
+/* An excluded entry: faded text (never opacity: --sp-text-faded in tokens.css) and the
+   "Excluded" badge in its tool cell. Links keep their colour. */
+.sp-aiu-excluded td:not(.sp-aiu-actions),
+.sp-aiu-excluded .sp-aiu-comment { color: var(--sp-text-faded); }
 .sp-aiu-badge {
   display: inline-flex;
   padding: 1px 6px;

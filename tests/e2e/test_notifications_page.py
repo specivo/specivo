@@ -363,6 +363,10 @@ def test_a_new_notification_shows_the_pill_and_another_window_updates_rows_in_pl
         _item(other, "Live older comment").locator("[data-notif-action='done']").click()
         expect(_item(other, "Live older comment")).to_have_count(0)
         expect(_item(page, "Live older comment")).to_have_class(re.compile(r"\bsp-notif-stale\b"), timeout=5000)
+        # Faded and named in words, not by opacity.
+        expect(_item(page, "Live older comment").get_by_test_id("notif-stale-label")).to_be_visible()
+        expect(_item(page, "Live older comment")).to_have_css("opacity", "1")
+        expect(_item(page, "Live new mention").get_by_test_id("notif-stale-label")).to_be_hidden()
         expect(_items(page)).to_have_count(2)
     finally:
         other_context.close()

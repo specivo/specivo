@@ -1197,7 +1197,7 @@
               <div class="sp-webhook-meta">
                 <span x-text="eventsText(w)"></span>
                 <template x-if="w.include_private"><span> · {% trans %}includes private content{% endtrans %}</span></template>
-                <template x-if="!w.is_active"><span> · {% trans %}disabled{% endtrans %}</span></template>
+                <template x-if="!w.is_active"><span> · <span class="sp-webhook-off-label">{% trans %}disabled{% endtrans %}</span></span></template>
               </div>
             </div>
             <div class="sp-webhook-actions">
@@ -1492,7 +1492,7 @@
               <div class="sp-webhook-meta">
                 <span>{% trans %}Last delivery:{% endtrans %} <span x-text="lastDelivery(r)" data-testid="repository-last-delivery"></span></span>
                 <template x-if="r.scope === 'project_and_subprojects'"><span> · {% trans %}includes subprojects{% endtrans %}</span></template>
-                <template x-if="!r.is_active"><span> · {% trans %}disabled{% endtrans %}</span></template>
+                <template x-if="!r.is_active"><span> · <span class="sp-webhook-off-label">{% trans %}disabled{% endtrans %}</span></span></template>
                 <template x-if="r.settings && r.settings.commands_enabled"><span> · {% trans %}commit commands on{% endtrans %}</span></template>
                 <template x-if="r.settings && r.settings.merge_automation_enabled"><span> · {% trans %}merge automation on{% endtrans %}</span></template>
               </div>

@@ -6,7 +6,7 @@
   font-size: var(--sp-font-size-xs);
   font-weight: 500;
   white-space: nowrap;
-  background: var(--sp-bg-subtle, var(--sp-border));
+  background: var(--sp-border);
   color: var(--sp-text-secondary);
 }
 .sp-claim-status-submitted { background: var(--sp-info-subtle); color: var(--sp-info); }

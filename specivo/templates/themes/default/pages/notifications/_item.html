@@ -85,6 +85,7 @@
       {% if n.accessible %}<span>{{ n.reason_label }}</span>{% endif %}
       {% if n.project and not compact %}<span class="sp-notif-project">{{ n.project.key }}</span>{% endif %}
       <time datetime="{{ n.last_event_at.isoformat() }}" title="{{ n.last_event_at | localdt(tz) }}">{{ n.last_event_at | timeago(tz) }}</time>
+      {% if not compact %}<span class="sp-notif-stale-label" data-testid="notif-stale-label">{% trans %}No longer in this view{% endtrans %}</span>{% endif %}
     </div>
   </div>
   <div class="sp-notif-actions">
