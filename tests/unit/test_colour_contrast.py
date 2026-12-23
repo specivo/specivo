@@ -30,7 +30,7 @@ def test_non_hex_values_keep_white(value: str) -> None:
 
 
 @pytest.mark.parametrize("colour", DEFAULT_AVATAR_PALETTE)
-def test_default_palette_initials_are_large_text_legible(colour: str) -> None:
-    # Initials are bold and short; every default colour must reach at least the
-    # 3:1 large-text minimum with the chosen text colour.
-    assert contrast_ratio(readable_text_on(colour), colour) >= 3.0, colour
+def test_default_palette_initials_reach_normal_text_contrast(colour: str) -> None:
+    # Initials are small (8 to 14px), so every default colour must reach the
+    # 4.5:1 normal-text minimum with the text colour it gets.
+    assert contrast_ratio(readable_text_on(colour), colour) >= 4.5, colour

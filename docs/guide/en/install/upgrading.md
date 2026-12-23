@@ -268,6 +268,13 @@ action item. A decision whose passages were deleted before the upgrade
 lost its excerpt and is not listed. In the REST response, `quote_copies` gets a `decisions` list and
 every entry a `kind` (`issue` or `decision`); `hidden_count` counts both. No action is needed.
 
+### Three avatar colours are a little darker (migration `0200`)
+
+Initials on `#5B8C5A`, `#B85C4A` and `#6B7B8D` stayed below 4.5:1 contrast, so the default avatar
+palette now has `#4F7D4E`, `#B65947` and `#5F6F80` instead. Migration `0200` replaces the old
+values in the `avatar_color_palette` setting and in each person's chosen avatar colour; other
+colours stay. No action is needed.
+
 ## Upgrading to 0.20.0
 
 After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.

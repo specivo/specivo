@@ -102,18 +102,19 @@ SEMANTIC_MAX_SCAN_TUPLES = 640_000
 MAX_HIERARCHY_DEPTH = 10  # Issue nesting (parent/child issues)
 MAX_PROJECT_DEPTH = 5  # Project nesting (subprojects)
 
-# Avatar
+# Avatar. Initials are small text, so each entry reaches 4.5:1 with the text
+# colour ``readable_text_on`` picks (tests/unit/test_colour_contrast.py).
 DEFAULT_AVATAR_PALETTE = [
     "#c49a3c",
-    "#5B8C5A",
+    "#4F7D4E",
     "#7B68AE",
     "#E07B6C",
     "#4A90B8",
     "#D4915A",
     "#8B7FC7",
     "#3D9B8F",
-    "#B85C4A",
-    "#6B7B8D",
+    "#B65947",
+    "#5F6F80",
 ]
 
 # Project colors — default palette for project card borders
