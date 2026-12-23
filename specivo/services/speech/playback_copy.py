@@ -1,0 +1,133 @@
+"""The playback copy a conversion made: fetched from the service and stored as the meeting's recording.
+
+:func:`fetch` streams the job's output (``GET /v1/files/{id}/content``) into
+a ``.media-*.part`` file of the attachments directory, as an upload is
+received (``meeting_media_upload``): at most the meeting media file limit,
+hashed on the way, its type told from its first bytes (an accepted audio or
+video container, else it is refused). No database connection is held during
+the transfer.
+
+:func:`store` then makes it the meeting's recording under the meeting's row
+lock, when the meeting still holds the recording that was sent (a recording
+replaced or deleted meanwhile drops the copy: ``discarded``). The free space
+and the project's quota are checked as for an upload. The original stays with
+``speech.playback_copy`` = ``keep_original`` (``meetings.media_original_attachment_id``;
+deleted with the recording) and is deleted with ``replace_original``. The copy
+then goes through the upload's checks: its probe (ffprobe, in the media
+worker) is queued, so a copy that cannot be played is handled as an upload is.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import uuid
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from specivo.core.constants import MEETING_MEDIA_SUBDIR
+from specivo.core.exceptions import AppError
+from specivo.core.i18n import gettext as _
+from specivo.models.attachment import Attachment
+from specivo.models.speech_job import SpeechJob
+from specivo.services import domain_events
+from specivo.services.attachment_service import AttachmentService
+from specivo.services.meeting_access import lock_meeting
+from specivo.services.meeting_media_limits import check_stored
+from specivo.services.meeting_media_service import media_stored
+from specivo.services.meeting_media_store import adopt_file, remove_kept_original
+from specivo.services.meeting_media_types import SNIFF_BYTES, sniff
+from specivo.services.meeting_media_upload import PART_PREFIX, ReceivedMedia, file_limit
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.models.meeting import Meeting
+    from specivo.models.user import User
+    from specivo.services.speech.client import SpeechClient
+
+KEEP_ORIGINAL = "keep_original"
+
+
+def _refused(code: str, message: str) -> AppError:
+    return AppError(code=code, message=message, status_code=422)
+
+
+@dataclass
+class _Writer:
+    """Bytes of the copy as they arrive: written, counted, hashed, the head kept for the type check."""
+
+    received: ReceivedMedia
+    limit: int
+    head: bytes = b""
+
+    def __post_init__(self) -> None:
+        self._hash = hashlib.sha256()
+        self._handle = self.received.path.open("wb")
+
+    def write(self, chunk: bytes) -> None:
+        self.received.filesize += len(chunk)
+        if self.received.filesize > self.limit:
+            raise _refused("copy_too_large", _("The playback copy is larger than a meeting recording may be."))
+        if len(self.head) < SNIFF_BYTES:
+            self.head += chunk[: SNIFF_BYTES - len(self.head)]
+        self._hash.update(chunk)
+        self._handle.write(chunk)
+
+    def close(self) -> None:
+        self._handle.close()
+        self.received.sha256 = self._hash.hexdigest()
+
+
+async def fetch(client: SpeechClient, file_id: str) -> ReceivedMedia:
+    """Stream the output file *file_id* into a part file; refused (and removed) when too large or not media."""
+    directory = AttachmentService.upload_dir() / MEETING_MEDIA_SUBDIR
+    await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
+    received = ReceivedMedia(path=directory / f"{PART_PREFIX}{uuid.uuid4().hex}.part")
+    writer = _Writer(received, file_limit())
+    try:
+        async with client.file_content(file_id) as chunks:
+            async for chunk in chunks:
+                await asyncio.to_thread(writer.write, chunk)
+        writer.close()
+        kind = sniff(writer.head)
+        if kind is None or received.filesize == 0:
+            raise _refused("copy_not_media", _("The playback copy is not an audio or video file Specivo accepts."))
+    except BaseException:
+        writer.close()
+        received.discard()
+        raise
+    received.content_type = kind
+    received.filename = f"playback{_extension(kind)}"
+    return received
+
+
+def _extension(content_type: str) -> str:
+    from specivo.services.meeting_media_types import EXTENSIONS
+
+    return EXTENSIONS.get(content_type, "")
+
+
+async def store(session: AsyncSession, job: SpeechJob, meeting: Meeting, received: ReceivedMedia, author: User) -> bool:
+    """Make *received* the meeting's recording (see the module docstring); False when the copy was dropped.
+
+    The caller removes *received* when this raises or returns False, and commits.
+    """
+    await lock_meeting(session, meeting)
+    if meeting.media_attachment_id is None or meeting.media_attachment_id != job.attachment_id:
+        return False
+    await check_stored(session, meeting, received.filesize, AttachmentService.upload_dir())
+    original_id = meeting.media_attachment_id
+    copy = await adopt_file(session, meeting, received, author)
+    meeting.media_attachment_id = copy.id
+    if (job.options or {}).get("playback_copy", KEEP_ORIGINAL) == KEEP_ORIGINAL:
+        await remove_kept_original(session, meeting, author)
+        meeting.media_original_attachment_id = original_id
+    else:
+        original = await session.get(Attachment, original_id)
+        if original is not None:
+            await AttachmentService().delete(session, original, user=author)
+    await media_stored(session, meeting)
+    await session.flush()
+    await domain_events.meeting_media_changed(session, meeting, author)
+    return True

@@ -182,8 +182,11 @@ _ADDITIVE = (
 # A transcript import (dry_run=false) adds passages; mode='replace' deletes the transcript it replaces.
 # Ops edit, split, merge, delete: a split adds a passage each time, and delete and merge
 # remove one (its text stays only in the transcript's history).
+# Ops status, transcribe, convert: each start sends the recording again; a conversion with
+# replace_original deletes the original recording once its copy is stored.
 _ADDITIVE_AND_DESTRUCTIVE = (
     "specivo_import_transcript",
+    "specivo_meeting_speech",
     "specivo_edit_passage",
     "specivo_ai_subscriptions",
     "specivo_ai_reimbursement_claims",

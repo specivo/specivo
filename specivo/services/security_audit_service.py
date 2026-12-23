@@ -524,6 +524,22 @@ class AuditEvent(StrEnum):
     # ``missing_headers``, ``invalid_signature``, ``stale``, ``invalid_payload``). Anyone can send these, so
     # written at most once a minute per client address and reason, the rest counted.
     SPEECH_WEBHOOK_REJECTED = "speech_webhook_rejected"
+    # A meeting's recording was sent to the speech service (``kind`` transcribe or convert, ``job_id``,
+    # ``number``, ``media_sent_external``: true, ``size_bytes``, ``duration_ms``, ``service_host``,
+    # ``automatic`` for an upload's auto transcription, and who asked for whom).
+    SPEECH_JOB_SUBMITTED = "speech_job_submitted"
+    # A speech job ended well (``kind``, ``job_id``, ``number``, ``result``: imported, pending or stored).
+    SPEECH_JOB_SUCCEEDED = "speech_job_succeeded"
+    # A speech job failed or was cancelled (``kind``, ``job_id``, ``number``, ``error_code``).
+    SPEECH_JOB_FAILED = "speech_job_failed"
+    # A speech transcript was imported as passages (``job_id``, ``number``, ``mode``, ``imported``,
+    # ``automatic``: true when it went in without anyone's preview, the meeting having no passages).
+    SPEECH_RESULT_IMPORTED = "speech_result_imported"
+    # Specivo deleted a job or a file at the speech service after taking its result (``job_id``, ``what``:
+    # job or file, ``receipt_id``: the service's deletion receipt).
+    SPEECH_SERVICE_DELETED = "speech_service_deleted"
+    # The project's speech settings changed (``project_key``, ``old``, ``new``).
+    PROJECT_SPEECH_SETTINGS_CHANGED = "project_speech_settings_changed"
     # A write by a service account refused because the person it works for may
     # not make it, or is not active (``reason``: ``on_behalf_of_not_permitted``,
     # ``on_behalf_of_inactive``; ``on_behalf_of``: that person's id;
@@ -727,6 +743,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
             AuditEvent.CROSS_PROJECT_SUGGESTIONS_CHANGED,
             AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
+            AuditEvent.PROJECT_SPEECH_SETTINGS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,
             AuditEvent.CALENDAR_FEED_ROTATED,
@@ -837,6 +854,11 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_INHERITED,
             AuditEvent.MEETING_MEDIA_PLAYED,
             AuditEvent.MEETING_MEDIA_DOWNLOADED,
+            AuditEvent.SPEECH_JOB_SUBMITTED,
+            AuditEvent.SPEECH_JOB_SUCCEEDED,
+            AuditEvent.SPEECH_JOB_FAILED,
+            AuditEvent.SPEECH_RESULT_IMPORTED,
+            AuditEvent.SPEECH_SERVICE_DELETED,
             AuditEvent.TAG_CREATED,
             AuditEvent.TAG_UPDATED,
             AuditEvent.TAG_DELETED,

@@ -63,6 +63,7 @@ from specivo.api.v1.meeting_media import router as meeting_media_router
 from specivo.api.v1.meeting_outcomes import router as meeting_outcomes_router
 from specivo.api.v1.meeting_proposals import router as meeting_proposals_router
 from specivo.api.v1.meeting_series import router as meeting_series_router
+from specivo.api.v1.meeting_speech import router as meeting_speech_router
 from specivo.api.v1.meetings import router as meetings_router
 from specivo.api.v1.metadata import router as metadata_router
 from specivo.api.v1.notifications import router as notifications_router
@@ -119,6 +120,7 @@ api_router.include_router(excerpts_router)
 api_router.include_router(meeting_outcomes_router)
 api_router.include_router(meeting_proposals_router)
 api_router.include_router(meeting_media_router)
+api_router.include_router(meeting_speech_router)
 api_router.include_router(meeting_series_router)
 api_router.include_router(external_participants_router)
 api_router.include_router(tags_router)

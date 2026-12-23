@@ -45,6 +45,13 @@ Audit rows (``meeting_media_uploaded``, ``meeting_media_deleted``,
 ``meeting_media_download_only_inherited``) name the
 actor and, through a key, the person acted for (``on_behalf_of``) or
 ``autonomous``; never the file name.
+
+With the project's ``speech.auto_transcribe`` on, an upload also starts a
+speech transcription as the uploader (``speech.meeting_jobs.auto_transcribe``;
+never for a restricted meeting, never failing the upload). A playback copy
+from the speech service keeps the original next to it
+(``media_original_attachment_id``); deleting or replacing the recording, and
+the retention, delete that original too.
 """
 
 from __future__ import annotations
@@ -93,6 +100,16 @@ async def media_stored(
         meeting_media_probe.keep_download_only(meeting)
 
 
+async def _auto_transcribe(session: AsyncSession, meeting: Meeting, actor: User, request: Request | None) -> None:
+    """Start the speech transcription a project asks for on every upload (never for a restricted meeting)."""
+    from specivo.models.project import Project
+    from specivo.services.speech import meeting_jobs
+
+    project = await session.get(Project, meeting.project_id)
+    if project is not None:
+        await meeting_jobs.auto_transcribe(session, project, meeting, actor, request)
+
+
 class MeetingMediaService:
     """See the module docstring."""
 
@@ -134,6 +151,7 @@ class MeetingMediaService:
         if crashed is not None:
             await self._log_inherited(session, meeting, actor, attachment.id, crashed)
         await domain_events.meeting_media_changed(session, meeting, actor)
+        await _auto_transcribe(session, meeting, actor, request)
         return meeting
 
     async def _log_inherited(

@@ -183,6 +183,7 @@ from specivo.conversations.services.transcript_text import (
     remap_spans,
     safe_split_point,
 )
+from specivo.conversations.transcripts import parse_speech_transcript
 
 __all__ = [
     "ACCESS_MEMBERS",
@@ -257,6 +258,7 @@ __all__ = [
     "members",
     "missing_partitions_next_month",
     "names_of_speakers",
+    "parse_speech_transcript",
     "partition_groups",
     "partition_kinds_in_use",
     "partition_overview",
