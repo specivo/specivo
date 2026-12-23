@@ -32,7 +32,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import and_, select
+from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.issue import Issue
@@ -133,15 +133,23 @@ def version_rules(status: str, on: date | None, today: date, *, has_open_issues:
 
 
 async def issue_markers(
-    session: AsyncSession, reader: User, issues: Sequence[IssueFacts], today: date
+    session: AsyncSession,
+    reader: User,
+    issues: Sequence[IssueFacts],
+    today: date,
+    *,
+    readable: ColumnElement[bool] | None = None,
 ) -> dict[int, tuple[Marker, ...]]:
-    """The markers of each of *issues* (by id), as *reader* may see them; four queries whatever their number."""
+    """The markers of each of *issues* (by id), as *reader* may see them; four queries whatever their number.
+
+    *readable* is the reader's ``readable_issues_clause`` when the caller has built it already.
+    """
     open_issues = [issue for issue in issues if not issue.closed]
     if not open_issues:
         return {}
     versions = await _deadlines(session, reader, Version, {i.fixed_version_id for i in open_issues})
     sprints = await _deadlines(session, reader, Sprint, {i.sprint_id for i in open_issues})
-    predecessors = await _broken_predecessors(session, reader, open_issues)
+    predecessors = await _broken_predecessors(session, reader, open_issues, readable)
     out: dict[int, tuple[Marker, ...]] = {}
     for issue in open_issues:
         markers = issue_rules(
@@ -176,14 +184,14 @@ async def _deadlines(
 
 
 async def _broken_predecessors(
-    session: AsyncSession, reader: User, issues: Sequence[IssueFacts]
+    session: AsyncSession, reader: User, issues: Sequence[IssueFacts], readable: ColumnElement[bool] | None
 ) -> dict[int, list[Predecessor]]:
     """For each of *issues*, the visible predecessors whose ``precedes`` constraint its dates break."""
     links = await _precedes_links(session, [issue.id for issue in issues if issue.start or issue.due])
     if not links:
         return {}
     # Only predecessors the reader may see: a hidden one is not a node, so it breaks nothing here.
-    shown = await _visible_predecessors(session, reader, {link.predecessor_id for link in links})
+    shown = await _visible_predecessors(session, reader, {link.predecessor_id for link in links}, readable)
     nodes = [node for node, _pred in shown.values()]
     nodes += [Node(i.id, i.start, i.due, closed=i.closed) for i in issues if i.id not in shown]
     out: dict[int, list[Predecessor]] = defaultdict(list)
@@ -204,12 +212,14 @@ async def _precedes_links(session: AsyncSession, successor_ids: Sequence[int]) -
 
 
 async def _visible_predecessors(
-    session: AsyncSession, reader: User, ids: set[int]
+    session: AsyncSession, reader: User, ids: set[int], readable: ColumnElement[bool] | None
 ) -> dict[int, tuple[Node, Predecessor]]:
     """The predecessors among *ids* that have a due date and that *reader* may see, as planner nodes with refs."""
     rows = await session.execute(
         select(Issue.id, Issue.project_key, Issue.sequence_number, Issue.start_date, Issue.due_date).where(
-            Issue.id.in_(sorted(ids)), Issue.due_date.is_not(None), await readable_issues_clause(session, reader)
+            Issue.id.in_(sorted(ids)),
+            Issue.due_date.is_not(None),
+            readable if readable is not None else await readable_issues_clause(session, reader),
         )
     )
     return {
@@ -221,8 +231,13 @@ async def _visible_predecessors(
     }
 
 
-async def versions_with_open_issues(session: AsyncSession, reader: User, version_ids: Iterable[int]) -> set[int]:
-    """The ids among *version_ids* that target at least one open issue *reader* may see."""
+async def versions_with_open_issues(
+    session: AsyncSession, reader: User, version_ids: Iterable[int], *, readable: ColumnElement[bool] | None = None
+) -> set[int]:
+    """The ids among *version_ids* that target at least one open issue *reader* may see.
+
+    *readable* is the reader's ``readable_issues_clause`` when the caller has built it already.
+    """
     wanted = sorted(set(version_ids))
     if not wanted:
         return set()
@@ -231,7 +246,7 @@ async def versions_with_open_issues(session: AsyncSession, reader: User, version
         .join(IssueStatus, IssueStatus.id == Issue.status_id)
         .where(
             and_(Issue.fixed_version_id.in_(wanted), IssueStatus.category.not_in(CLOSED_CATEGORIES)),
-            await readable_issues_clause(session, reader),
+            readable if readable is not None else await readable_issues_clause(session, reader),
         )
         .distinct()
     )

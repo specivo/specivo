@@ -16,6 +16,12 @@ class TimelineWindowOut(BaseModel):
     last_day: dt.date = Field(description="The last day, inclusive")
     today: dt.date
     timezone: str
+    default: bool = Field(
+        description=(
+            "At least one end was not given (since/until) and follows the open issues' dates: "
+            "issues outside it, such as old closed ones, are not listed; give since/until to widen it"
+        )
+    )
 
 
 class TimelineGroupOut(BaseModel):
@@ -23,6 +29,20 @@ class TimelineGroupOut(BaseModel):
 
     key: str
     label: str | None = Field(description="A version name, person's name or parent title; null for other/none/all")
+
+
+class TimelinePersonOut(BaseModel):
+    """A row's assignee, when you may list them."""
+
+    login: str
+    name: str
+
+
+class TimelineVersionOut(BaseModel):
+    """A row's version, when you may read its project."""
+
+    id: int
+    name: str
 
 
 class TimelineRowOut(BaseModel):
@@ -45,6 +65,12 @@ class TimelineRowOut(BaseModel):
     editable: bool = Field(description="You may change its dates: edit_issues, open, not a parent")
     derived: bool = Field(description="A parent: its dates follow its children")
     lock_version: int
+    assignee: TimelinePersonOut | None = Field(
+        description="The issue's own assignee; null when unassigned or someone you may not list"
+    )
+    version: TimelineVersionOut | None = Field(
+        description="The issue's own version; null without one or when you may not read its project"
+    )
 
 
 class TimelineDependencyOut(BaseModel):

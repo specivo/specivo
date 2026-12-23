@@ -19,6 +19,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 if TYPE_CHECKING:
+    from sqlalchemy import ColumnElement
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.project import Project
@@ -284,6 +285,9 @@ class ResolvedScope:
     scope: CalendarScope
     subject: User | None = None
     project: Project | None = None
+    #: The reader's ``calendar_access.readable_issues_clause``, when the caller has built it already (the
+    #: timeline builds it once per read); None: each read builds it (``calendar_access.query_readable``).
+    readable: ColumnElement[bool] | None = field(default=None, compare=False, repr=False)
 
     @property
     def subject_id(self) -> int:

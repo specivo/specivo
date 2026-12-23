@@ -33,7 +33,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
-from specivo.services.calendar_access import readable_issues_clause
+from specivo.services.calendar_access import query_readable
 from specivo.services.calendar_markers import CLOSED_CATEGORIES, IssueFacts, issue_markers
 from specivo.services.calendar_model import (
     ISSUE_DUE,
@@ -101,7 +101,7 @@ async def _base(query: CalendarQuery) -> Select[Issue, str, bool]:
     stmt = (
         select(Issue, IssueStatus.name, closed)
         .join(IssueStatus, IssueStatus.id == Issue.status_id)
-        .where(_scope_clause(query.scope), await readable_issues_clause(query.session, query.reader))
+        .where(_scope_clause(query.scope), await query_readable(query))
     )
     if query.assignee_id is not None:
         stmt = stmt.where(Issue.assigned_to_id == query.assignee_id)
@@ -131,7 +131,11 @@ class IssueItems:
         )
         rows = (await query.session.execute(stmt)).all()
         markers = await issue_markers(
-            query.session, query.reader, [_facts(issue, closed) for issue, _name, closed in rows], query.window.today
+            query.session,
+            query.reader,
+            [_facts(issue, closed) for issue, _name, closed in rows],
+            query.window.today,
+            readable=query.scope.readable,
         )
         out: list[CalendarItem] = []
         for issue, status_name, closed in rows:
@@ -229,7 +233,11 @@ async def overdue_items(query: CalendarQuery) -> tuple[list[CalendarItem], bool]
     more = len(rows) > MAX_OVERDUE
     rows = rows[:MAX_OVERDUE]
     markers = await issue_markers(
-        query.session, query.reader, [_facts(issue, False) for issue, _name, _closed in rows], query.window.today
+        query.session,
+        query.reader,
+        [_facts(issue, False) for issue, _name, _closed in rows],
+        query.window.today,
+        readable=query.scope.readable,
     )
     items = [
         _Row(issue, status_name, False, markers.get(issue.id, ())).item(ISSUE_DUE, issue.due_date)
