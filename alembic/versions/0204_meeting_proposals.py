@@ -1,8 +1,8 @@
 """Meeting proposals: a summary, decisions, action items and links proposed by an agent or a model.
 
 Create Date: 2026-12-23
-Revision ID: 0202
-Revises: 0201
+Revision ID: 0204
+Revises: 0203
 
 Adds:
 
@@ -34,8 +34,8 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 
 from alembic import op
 
-revision = "0202"
-down_revision = "0201"
+revision = "0204"
+down_revision = "0203"
 branch_labels = None
 depends_on = None
 

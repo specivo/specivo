@@ -1,4 +1,4 @@
-"""Migration 0202 adds ``meeting_proposals`` and the summary provenance columns of ``meetings``.
+"""Migration 0204 adds ``meeting_proposals`` and the summary provenance columns of ``meetings``.
 
 Upgrade creates the table (with its checks and indexes) and adds four
 nullable columns to ``meetings``, so existing meetings keep their summary
@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_MIGRATION = _REPO_ROOT / "alembic" / "versions" / "0202_meeting_proposals.py"
+_MIGRATION = _REPO_ROOT / "alembic" / "versions" / "0204_meeting_proposals.py"
 _SUMMARY_COLUMNS = {"summary_origin", "summary_by_id", "summary_on_behalf_of_id", "summary_confirmed_by_id"}
 
 
@@ -80,7 +80,7 @@ async def _state() -> tuple[bool, set[str], set[str]]:
 
 async def test_the_migration_adds_the_proposals_and_the_summary_provenance_and_downgrades_cleanly() -> None:
     revision, down = _revisions()
-    assert (revision, down) == ("0202", "0201")
+    assert (revision, down) == ("0204", "0203")
     try:
         table, columns, checks = await _state()
         assert table and columns == _SUMMARY_COLUMNS
