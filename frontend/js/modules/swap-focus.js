@@ -8,12 +8,16 @@
  * data-sp-swap-focus with tabindex="-1", which a screen reader then reads (the Context panel marks
  * the heading of the section "Show more" grew); without one, to the block itself. The glossary's
  * concept page does the same for its aliases (focus back on the alias field), its mentions
- * (Reject), its merge panel and the concept itself (Promote, Merge). When the request fails, focus
- * goes back to the pressed button.
+ * (Reject), its merge panel and the concept itself (Promote, Merge). The meeting's Summary and
+ * outcomes panel does it for its proposals (Accept, Edit and accept, Reject, Accept all); its Cancel
+ * is a button, not a form, and says so with data-sp-swap-focus-from. When the request fails, focus
+ * goes back to the pressed button. A target that is focusable already (a field, a button) keeps
+ * its own tabindex; the template gives it tabindex="0" so none is added.
  */
 
 const BLOCKS = '.sp-backlinks-block, .sp-suggestions, .sp-context-panel, '
-    + '.sp-glossary-aliases, .sp-glossary-mentions, .sp-glossary-merge, .sp-glossary-concept';
+    + '.sp-glossary-aliases, .sp-glossary-mentions, .sp-glossary-merge, .sp-glossary-concept, '
+    + '.sp-summary-panel';
 
 export function initSwapFocus() {
     let scope = null;
@@ -21,7 +25,8 @@ export function initSwapFocus() {
     document.addEventListener('htmx:beforeRequest', (event) => {
         const elt = event.detail && event.detail.elt;
         const block = elt && elt.closest ? elt.closest(BLOCKS) : null;
-        scope = block && elt.tagName === 'FORM' ? block.parentElement : null;
+        const swaps = elt && (elt.tagName === 'FORM' || elt.hasAttribute('data-sp-swap-focus-from'));
+        scope = block && swaps ? block.parentElement : null;
         // Still the pressed button here: hx-disabled-elt disables it after this event.
         pressed = scope ? document.activeElement : null;
     });

@@ -114,7 +114,7 @@
       {% set labels = {"transcript": _("Transcript"), "summary": _("Summary and outcomes"), "links": _("Links"), "history": _("History")} %}
       {% for name in tabs %}
       <a class="sp-meeting-tab{% if tab == name %} sp-meeting-tab-current{% endif %}" href="{{ meeting_url | prefixed }}{% if name != 'transcript' %}?tab={{ name }}{% endif %}"{% if tab == name %} aria-current="page"{% endif %} data-testid="meeting-tab-{{ name }}">
-        {{ labels[name] }}{% if name == "links" and links %} <span class="sp-meeting-count">{{ links | length }}</span>{% endif %}
+        {{ labels[name] }}{% if name == "links" and links %} <span class="sp-meeting-count">{{ links | length }}</span>{% endif %}{% if name == "summary" and can_manage %} {% include "pages/meetings/_proposals_count.html" %}{% endif %}
       </a>
       {% endfor %}
     </nav>
@@ -124,19 +124,7 @@
       {% include "pages/meetings/_transcript.html" %}
 
     {% elif tab == "summary" %}
-      <h2 class="sp-meeting-panel-title">{% trans %}Summary{% endtrans %}</h2>
-      {% if out.summary %}
-      <div class="sp-meeting-summary" data-testid="meeting-summary">{{ out.summary }}</div>
-      {% else %}
-      <p class="sp-meeting-none">{% trans %}No summary yet.{% endtrans %}</p>
-      {% endif %}
-      <h2 class="sp-meeting-panel-title">{% trans %}Agenda{% endtrans %}</h2>
-      {% if out.agenda %}
-      <div class="wiki-content" data-testid="meeting-agenda">{{ out.agenda | markdown }}</div>
-      {% else %}
-      <p class="sp-meeting-none">{% trans %}No agenda.{% endtrans %}</p>
-      {% endif %}
-      {% include "pages/meetings/_outcomes.html" %}
+      {% include "pages/meetings/_summary_panel.html" %}
 
     {% elif tab == "links" %}
       <h2 class="sp-meeting-panel-title">{% trans %}Issues and pages{% endtrans %}</h2>
@@ -206,5 +194,6 @@
     </dl>
   </aside>
 </div>
+{% if tab == "summary" %}{% include "pages/meetings/_outcomes_dialog.html" %}{% endif %}
 {% if can_manage %}{% include "pages/meetings/_import.html" %}{% endif %}
 {% endblock %}

@@ -1,0 +1,87 @@
+/* ==========================================================================
+   Meeting proposals: the Proposals section of the Summary and outcomes tab
+   (pages/meetings/_proposals.html). A proposal is a draft until someone accepts it, so it sits in a
+   dashed outline; what it became joins the solid outcome rows below.
+   ========================================================================== */
+
+.sp-proposals { margin: 0 0 var(--sp-space-xl); }
+.sp-summary-panel > .sp-proposals:first-child { padding-bottom: var(--sp-space-lg); border-bottom: 1px solid var(--sp-border); }
+.sp-summary-panel > .sp-proposals:last-child { margin: var(--sp-space-xl) 0 0; }
+.sp-proposals-title { display: flex; align-items: center; gap: var(--sp-space-xs); }
+.sp-proposals-intro { margin: 0 0 var(--sp-space-md); max-width: 70ch; color: var(--sp-text-secondary); font-size: var(--sp-font-size-sm); }
+.sp-proposals-message {
+  margin: 0 0 var(--sp-space-md); padding: var(--sp-space-xs) var(--sp-space-sm); max-width: 70ch;
+  border-left: 3px solid var(--sp-success); background: var(--sp-success-subtle); color: var(--sp-success-text);
+  font-size: var(--sp-font-size-sm);
+}
+.sp-proposals-message-empty { display: none; }
+.sp-proposals-how { max-width: 70ch; margin-top: var(--sp-space-md); }
+
+.sp-proposal-group + .sp-proposal-group { margin-top: var(--sp-space-lg); }
+.sp-proposal-group-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-space-xs) var(--sp-space-md);
+  margin: 0 0 var(--sp-space-sm);
+}
+.sp-proposal-group-title { display: flex; align-items: center; gap: var(--sp-space-xs); margin: 0; font-size: var(--sp-font-size-sm); font-weight: 600; }
+
+.sp-proposal-list { display: grid; gap: var(--sp-space-sm); margin: 0; padding: 0; list-style: none; }
+.sp-proposal {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-space-sm) var(--sp-space-lg);
+  padding: var(--sp-space-md) var(--sp-space-lg);
+  border: 1px dashed var(--sp-border-strong); border-radius: var(--sp-border-radius); background: var(--sp-bg-surface);
+}
+.sp-proposal-blocked { background: var(--sp-bg-page); }
+.sp-proposal-editing { grid-template-columns: minmax(0, 1fr); border-style: solid; border-color: var(--sp-border-focus); }
+.sp-proposal-body { display: grid; gap: var(--sp-space-xs); min-width: 0; }
+.sp-proposal-body > * { margin: 0; }
+.sp-proposal-title { font-weight: 600; overflow-wrap: anywhere; }
+.sp-proposal-text { max-width: 70ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.sp-proposal-why { color: var(--sp-text-secondary); }
+.sp-proposal-kind { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-proposal-ref { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sp-proposal-facts { display: flex; flex-wrap: wrap; gap: 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-proposal-quote {
+  max-width: 70ch; padding: 0 0 0 var(--sp-space-sm); border-left: 3px solid var(--sp-accent);
+  color: var(--sp-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.sp-proposal-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-md); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+.sp-proposal-sources { display: inline-flex; flex-wrap: wrap; gap: var(--sp-space-xs); }
+/* A source passage: a chip that jumps to the passage and plays from it. 24px tall at least (WCAG 2.5.8). */
+.sp-proposal-source {
+  display: inline-flex; align-items: center; gap: 3px; min-height: 24px; padding: 0 8px;
+  border: 1px solid var(--sp-border); border-radius: 999px; background: var(--sp-bg-page);
+  color: var(--sp-text-primary); font-variant-numeric: tabular-nums; text-decoration: none;
+}
+.sp-proposal-source:hover { border-color: var(--sp-border-strong); text-decoration: underline; }
+.sp-proposal-source svg { width: 10px; height: 10px; flex: none; }
+.sp-proposal-note { max-width: 70ch; padding: var(--sp-space-xs) var(--sp-space-sm); border-left: 3px solid var(--sp-warning); background: var(--sp-warning-subtle); color: var(--sp-warning-text); font-size: var(--sp-font-size-sm); }
+.sp-proposal-error { max-width: 70ch; }
+
+.sp-proposal-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: var(--sp-space-xs); }
+.sp-proposal-actions form { display: inline-flex; margin: 0; }
+
+.sp-proposal-form { padding-top: var(--sp-space-md); border-top: 1px solid var(--sp-border); max-width: 48rem; }
+.sp-proposal-form-title { margin: 0 0 var(--sp-space-md); font-weight: 600; }
+.sp-proposal-form .form-group { margin-bottom: var(--sp-space-lg); }
+.sp-proposal-form .sp-filter-combo { width: 100%; }
+.sp-proposal-issue .sp-select-check { margin-bottom: var(--sp-space-sm); }
+.sp-proposal-form-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); }
+
+.sp-proposals-rejected { margin-top: var(--sp-space-lg); }
+.sp-proposals-rejected > summary {
+  display: inline-flex; align-items: center; min-height: 24px; cursor: pointer;
+  color: var(--sp-text-secondary); font-size: var(--sp-font-size-sm); font-weight: 500;
+}
+.sp-proposals-rejected[open] > summary { margin-bottom: var(--sp-space-sm); }
+.sp-proposal-rejected { grid-template-columns: minmax(0, 1fr); border-style: solid; border-color: var(--sp-border); background: var(--sp-bg-page); }
+.sp-proposal-rejected .sp-proposal-title, .sp-proposal-rejected .sp-proposal-text { color: var(--sp-text-secondary); }
+
+/* What an accepted proposal became: who proposed it and who accepted it, under the outcome row. */
+.sp-outcome-provenance { grid-column: 1; }
+.sp-meeting-summary + .sp-outcome-provenance { margin: var(--sp-space-xs) 0 0; }
+
+@media (max-width: 640px) {
+  .sp-proposal { grid-template-columns: minmax(0, 1fr); padding: var(--sp-space-sm) var(--sp-space-md); }
+  .sp-proposal-actions { justify-content: flex-start; }
+  .sp-proposal-form-actions .sp-btn { flex: 1 1 auto; }
+}

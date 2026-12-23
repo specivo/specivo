@@ -88,6 +88,7 @@
 @import "./pages/calendar.css";
 @import "./pages/calendar-grid.css";
 @import "./pages/meetings.css";
+@import "./pages/meeting-proposals.css";
 @import "./pages/meeting-import.css";
 @import "./pages/glossary.css";
 @import "./pages/decisions.css";
