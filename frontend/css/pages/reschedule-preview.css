@@ -246,6 +246,8 @@
   font-variant-numeric: tabular-nums;
   color: var(--sp-text-primary);
   white-space: nowrap;
+  /* Room for "12 issues selected", so the fields do not shift as the count grows. */
+  min-width: 9.5rem;
 }
 .sp-bulk-dates-fields { display: flex; align-items: flex-end; gap: var(--sp-space-sm) var(--sp-space-md); min-width: 0; }
 .sp-bulk-dates-error { flex-basis: 100%; margin: 0; }
@@ -257,7 +259,7 @@
 /* Phones (.sp-form-row stacks below 640px): the count on its own line, the two
    dates side by side, Change dates under them. */
 @media (max-width: 640px) {
-  .sp-bulk-dates-count { min-height: 0; }
+  .sp-bulk-dates-count { min-height: 0; min-width: 0; }
   .sp-bulk-dates-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sp-bulk-dates-fields .filter-input { width: 100%; min-width: 0; }
 }

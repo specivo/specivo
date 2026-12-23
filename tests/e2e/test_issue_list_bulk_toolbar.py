@@ -22,13 +22,18 @@ from tests.e2e.pages.reschedule_preview import ReschedulePreview
 
 pytestmark = [pytest.mark.e2e]
 
-SUBJECTS = ("Homepage hero refresh", "Pricing page copy review", "Footer links audit")
+SUBJECTS = ("Homepage hero refresh", "Pricing page copy review", "Contact form spam filter review")
+WHERE = "The date fields are above the table."
 
 
 @pytest.fixture
 def project(api_client: httpx.Client) -> tuple[str, list[str]]:
-    """A project with three dated issues; returns its key and the issue keys."""
-    key = create_project(api_client, prefix="BLK")["key"]
+    """A project with three dated issues; returns its key and the issue keys.
+
+    Keys like ACME1A2B3-1 and subjects of a few words squeeze the key column at
+    375px enough that a key could break before nowrap.
+    """
+    key = create_project(api_client, prefix="ACME")["key"]
     issues = [
         create_issue(api_client, key, subject, start_date="2026-12-01", due_date="2026-12-05")["key"]
         for subject in SUBJECTS
@@ -74,7 +79,8 @@ def test_the_toolbar_is_hidden_until_a_row_is_ticked(
     desktop.select(issues[0])
     expect(desktop.bulk_form).to_be_visible()
     expect(desktop.bulk_count).to_have_text("1 issue selected")
-    expect(desktop.bulk_live).to_have_text("1 issue selected")
+    # The first tick says where the toolbar is.
+    expect(desktop.bulk_live).to_have_text(f"1 issue selected {WHERE}")
 
     desktop.select(issues[1])
     expect(desktop.bulk_count).to_have_text("2 issues selected")
@@ -89,8 +95,33 @@ def test_the_toolbar_is_hidden_until_a_row_is_ticked(
     select_all = page.locator('input[data-select-all="issue"]')
     select_all.check()
     expect(desktop.bulk_count).to_have_text("3 issues selected")
+    expect(desktop.bulk_live).to_have_text(f"3 issues selected {WHERE}")
     select_all.uncheck()
     expect(desktop.bulk_form).to_be_hidden()
+    expect(desktop.bulk_live).to_have_text("No issues selected")
+
+
+def test_new_rows_hide_the_toolbar_and_keep_focus_on_the_list(
+    desktop: ReschedulePreview, project: tuple[str, list[str]]
+) -> None:
+    """A swap of the rows drops their ticks: the toolbar goes, its error is cleared, focus stays near."""
+    key, issues = project
+    page = desktop.page
+    desktop.open_list(key)
+    desktop.select(issues[0])
+    page.locator("#sp-bulk-start").focus()
+    desktop.bulk_submit.click()  # no date: the error shows
+    expect(page.get_by_test_id("bulk-dates-error")).to_have_text("Enter a start date, a due date or both.")
+    page.locator("#sp-bulk-start").focus()
+    page.evaluate(
+        """(key) => htmx.ajax('GET', '/partials/issues/table/?project_key=' + key,
+                              {target: '#issue-table-body', swap: 'innerHTML'})""",
+        key,
+    )
+    expect(desktop.bulk_form).to_be_hidden()
+    expect(desktop.bulk_live).to_have_text("No issues selected")
+    expect(page.get_by_test_id("bulk-dates-error")).to_have_text("")
+    expect(page.locator('input[data-select-all="issue"]')).to_be_focused()
 
 
 def test_the_toolbar_is_one_bottom_aligned_line_on_desktop(
@@ -118,7 +149,7 @@ def test_the_toolbar_is_one_bottom_aligned_line_on_desktop(
     assert count["y"] >= start["y"] - 1
 
 
-def test_the_toolbar_and_the_keys_fit_a_phone(mobile: ReschedulePreview, project: tuple[str, list[str]]) -> None:
+def test_the_toolbar_fits_a_phone(mobile: ReschedulePreview, project: tuple[str, list[str]]) -> None:
     key, issues = project
     page = mobile.page
     width = VIEWPORTS["mobile"]["width"]
@@ -137,16 +168,23 @@ def test_the_toolbar_and_the_keys_fit_a_phone(mobile: ReschedulePreview, project
     assert button["x"] + button["width"] <= width
     assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth")
 
-    # No issue key breaks over two lines.
-    lines = page.evaluate(
-        """() => Array.from(document.querySelectorAll('.sp-issue-list-key')).map(a => {
-            const line = parseFloat(getComputedStyle(a).lineHeight) || a.getBoundingClientRect().height;
-            return {key: a.textContent.trim(), lines: Math.round(a.getBoundingClientRect().height / line)};
-        })"""
+
+def test_issue_keys_never_wrap_on_a_phone(mobile: ReschedulePreview, project: tuple[str, list[str]]) -> None:
+    key, issues = project
+    mobile.open_list(key)
+    lines = mobile.page.evaluate(
+        """() => Array.from(document.querySelectorAll('table.issue-table tbody a[href*="/issue/"]:first-of-type'))
+            .filter(a => /^[A-Z0-9]+-[0-9]+$/.test(a.textContent.trim()))
+            .map(a => ({key: a.textContent.trim(), lines: a.getClientRects().length}))"""
     )
-    assert len(lines) == len(issues)
+    assert len(lines) == len(issues), lines
     assert all(row["lines"] == 1 for row in lines), lines
 
+
+def test_the_view_switch_fills_its_row_on_a_phone(mobile: ReschedulePreview, project: tuple[str, list[str]]) -> None:
+    key, _issues = project
+    page = mobile.page
+    mobile.open_list(key)
     # The List/Board switch fills its row: no empty strip beside the buttons.
     gap = page.evaluate(
         """() => {

@@ -37,11 +37,17 @@ function showCount(form, i18n, state, announce) {
     var out = form.querySelector('[data-sp-bulk-count]');
     if (out) out.textContent = text;
     var wasHidden = form.hidden;
-    form.hidden = n === 0;
-    if (form.hidden && !wasHidden) showError(form, '');
-    var live = document.querySelector('[data-sp-bulk-live]');
-    if (live && announce && changed) live.textContent = text;
+    var hadFocus = form.contains(document.activeElement);
     var all = document.querySelector('input[data-select-all="issue"][form="' + form.id + '"]');
+    form.hidden = n === 0;
+    if (form.hidden && !wasHidden) {
+        showError(form, '');
+        /* Hiding the field that has focus would drop it to the page top. */
+        if (hadFocus && all) all.focus();
+    }
+    var live = document.querySelector('[data-sp-bulk-live]');
+    /* The first tick also says where the toolbar is: it sits above the rows. */
+    if (live && announce && changed) live.textContent = wasHidden && n ? text + ' ' + i18n.where : text;
     if (all) {
         all.checked = n > 0 && n === boxes.length;
         all.indeterminate = n > 0 && n < boxes.length;
@@ -98,13 +104,15 @@ async function submit(form, i18n) {
 export function initIssueBulkDates() {
     var form = document.querySelector('[data-sp-bulk-dates]');
     if (!form) return;
-    var i18n = readI18n(form, {selected: {}, none: '', pickIssue: '', pickDate: '', failed: ''});
+    var i18n = readI18n(form, {selected: {}, none: '', where: '', pickIssue: '', pickDate: '', failed: ''});
     var state = {count: 0};
     form.addEventListener('submit', function (e) {
         e.preventDefault();
         submit(form, i18n);
     });
-    /* The row checkboxes sit outside the form (form=""), so listen on the document. */
+    /* The row checkboxes sit outside the form (form=""), so listen on the document.
+       initSelectAll (app.js) registers its listener first, so "select all" has
+       ticked the rows by the time this one counts them. */
     document.addEventListener('change', function (e) {
         var box = e.target;
         if (box && box.form === form && box.type === 'checkbox') showCount(form, i18n, state, true);
