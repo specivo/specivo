@@ -334,34 +334,46 @@
       <button type="button" class="sp-live-pill" data-testid="live-issue-pill" @click="liveShowPending" x-text="livePillText"></button>
     </div>
     {% endif %}
+    {# One tab of the row below: a WAI-ARIA tab (issueTabs keeps aria-selected and the roving
+       tabindex in step). Its panel is #issue-<name>-tab, named by the label alone
+       (#issue-tab-<name>-label), so a count does not become part of the panel's name; a
+       caller block adds the count after it. Rendered with Activity open, so the state is
+       right before Alpine starts. The server writes no tabindex: without scripts every tab
+       stays a reachable link (all panels are shown then); Alpine adds the roving tabindex. #}
+    {% macro issue_tab(name, label, testid=none) -%}
+    <a class="activity-tab{{ ' active' if name == 'activity' else '' }}" role="tab" id="issue-tab-{{ name }}" data-tab="{{ name }}"{% if testid %} data-testid="{{ testid }}"{% endif %}
+       aria-controls="issue-{{ name }}-tab" aria-selected="{{ 'true' if name == 'activity' else 'false' }}"
+       :class="{ active: tab === '{{ name }}' }" :aria-selected="selected('{{ name }}')" :tabindex="tabIndex('{{ name }}')"
+       @click.prevent="show('{{ name }}')" href="#{{ name }}"><span id="issue-tab-{{ name }}-label">{{ label }}</span>{{ caller() if caller is defined else '' }}</a>
+    {%- endmacro %}
     <div class="activity-tabs" x-data="issueTabs()">
-      <div class="activity-tabs-header">
-        <a class="activity-tab" data-tab="activity" :class="{ active: tab === 'activity' }" @click.prevent="show('activity')" href="#activity">{% trans %}Activity{% endtrans %} <span class="tab-count">{{ activity_total if activity_total is defined else (journals | length if journals is defined else 0) }}</span></a>
+      <div class="activity-tabs-header" role="tablist" aria-label="{% trans %}Issue sections{% endtrans %}" @keydown="onKey" @focusout="onFocusOut">
+        {% call issue_tab('activity', _("Activity")) %} <span class="tab-count">{{ activity_total if activity_total is defined else (journals | length if journals is defined else 0) }}</span>{% endcall %}
         {% if dev_count %}
-        <a class="activity-tab" data-tab="development" data-testid="development-tab" :class="{ active: tab === 'development' }" @click.prevent="show('development')" href="#development">{% trans %}Development{% endtrans %} <span class="tab-count" id="development-tab-count">{{ dev_count }}</span></a>
+        {% call issue_tab('development', _("Development"), 'development-tab') %} <span class="tab-count" id="development-tab-count">{{ dev_count }}</span>{% endcall %}
         {% endif %}
         {# Time entries name people and hours, and attachments are outside the
            anonymous scope, so neither tab exists for a visitor without an
            account. Relations stay: the list is visibility-filtered already. #}
         {% if can_view_time_entries or can_log_time or show_ai_usage_tab %}
-        <a class="activity-tab" data-tab="time" :class="{ active: tab === 'time' }" @click.prevent="show('time')" href="#time">{% trans %}Time{% endtrans %}{% if time_entry_count %} <span class="tab-count">{{ time_entry_count }}</span>{% endif %}</a>
+        {% call issue_tab('time', _("Time")) %}{% if time_entry_count %} <span class="tab-count">{{ time_entry_count }}</span>{% endif %}{% endcall %}
         {% endif %}
         {% if show_ai_usage_tab %}
-        <a class="activity-tab" data-tab="ai-usage" data-testid="ai-usage-tab" :class="{ active: tab === 'ai-usage' }" @click.prevent="show('ai-usage')" href="#ai-usage">{% trans %}AI usage{% endtrans %}{% if ai_usage_count %} <span class="tab-count" data-testid="ai-usage-tab-count">{{ ai_usage_count }}</span>{% endif %}</a>
+        {% call issue_tab('ai-usage', _("AI usage"), 'ai-usage-tab') %}{% if ai_usage_count %} <span class="tab-count" data-testid="ai-usage-tab-count">{{ ai_usage_count }}</span>{% endif %}{% endcall %}
         {% endif %}
         {% if show_agents_tab %}
-        <a class="activity-tab" data-tab="agents" data-testid="agents-tab-link" :class="{ active: tab === 'agents' }" @click.prevent="show('agents')" href="#agents">{% trans %}Agents{% endtrans %}{% if agent_session_count %} <span class="tab-count" data-testid="agents-tab-count">{{ agent_session_count }}</span>{% endif %}</a>
+        {% call issue_tab('agents', _("Agents"), 'agents-tab-link') %}{% if agent_session_count %} <span class="tab-count" data-testid="agents-tab-count">{{ agent_session_count }}</span>{% endif %}{% endcall %}
         {% endif %}
-        <a class="activity-tab" data-tab="relations" :class="{ active: tab === 'relations' }" @click.prevent="show('relations')" href="#relations">{% trans %}Relations{% endtrans %}{% if relation_count %} <span class="tab-count">{{ relation_count }}</span>{% endif %}</a>
+        {% call issue_tab('relations', _("Relations")) %}{% if relation_count %} <span class="tab-count">{{ relation_count }}</span>{% endif %}{% endcall %}
         {% if not anonymous %}
-        <a class="activity-tab" data-tab="graph" data-testid="graph-tab" :class="{ active: tab === 'graph' }" @click.prevent="show('graph')" href="#graph">{% trans %}Graph{% endtrans %}</a>
-        <a class="activity-tab" data-tab="context" data-testid="context-tab" :class="{ active: tab === 'context' }" @click.prevent="show('context')" href="#context">{% trans %}Context{% endtrans %}</a>
-        <a class="activity-tab" data-tab="attachments" :class="{ active: tab === 'attachments' }" @click.prevent="show('attachments')" href="#attachments">{% trans %}Attachments{% endtrans %}</a>
+        {{ issue_tab('graph', _("Graph"), 'graph-tab') }}
+        {{ issue_tab('context', _("Context"), 'context-tab') }}
+        {{ issue_tab('attachments', _("Attachments")) }}
         {% endif %}
       </div>
 
       {# Activity content #}
-      <div x-show="tab === 'activity'">
+      <div x-show="tab === 'activity'" id="issue-activity-tab" role="tabpanel" aria-labelledby="issue-tab-activity-label" tabindex="0">
         {% if activity_per_page_options is defined and activity_total is defined and activity_total > activity_per_page_options[0] %}
         <div style="display:flex;justify-content:flex-end;margin-top:var(--sp-space-sm);">
           <select style="padding:var(--sp-space-xs);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-size:var(--sp-font-size-xs);background:var(--sp-bg-surface);color:var(--sp-text-muted);"
@@ -404,6 +416,7 @@
          (sp-dev-refresh) after a detach or move. #}
       {% if dev_count %}
       <div x-show="tab === 'development'" x-cloak data-testid="development-tab-panel"
+           id="issue-development-tab" role="tabpanel" aria-labelledby="issue-tab-development-label" tabindex="0"
            x-data='issueDevelopment({ issueKey: {{ issue.display_key | tojson }}, i18n: {{ {
              "confirmDetach": _("Detach {item} from this issue? It will not be linked to it again, even when the forge sends it again."),
              "detachFailed": _("Could not detach it."),
@@ -463,7 +476,7 @@
 
       {# Time entries tab #}
       {% if can_view_time_entries or can_log_time or show_ai_usage_tab %}
-      <div x-show="tab === 'time'">
+      <div x-show="tab === 'time'" id="issue-time-tab" role="tabpanel" aria-labelledby="issue-tab-time-label" tabindex="0">
         {% if can_log_time %}
         <div x-data='timeLogForm({ projectKey: "{{ project.key }}", issueId: {{ issue.id }}, i18n: {{ {
           "minimum": _("Enter at least 1 minute"),
@@ -550,7 +563,7 @@
       {# AI usage tab: loaded via htmx when first opened #}
       {% if show_ai_usage_tab %}
       <div x-show="tab === 'ai-usage'" x-cloak
-           id="issue-ai-usage-tab"
+           id="issue-ai-usage-tab" role="tabpanel" aria-labelledby="issue-tab-ai-usage-label" tabindex="0"
            data-testid="ai-usage-tab-panel"
            hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/ai-usage/"
            hx-trigger="sp-show-tab-ai-usage from:body once"
@@ -562,7 +575,7 @@
       {# Agents tab: what agent sessions did for the issue, loaded via htmx when first opened #}
       {% if show_agents_tab %}
       <div x-show="tab === 'agents'" x-cloak
-           id="issue-agents-tab"
+           id="issue-agents-tab" role="tabpanel" aria-labelledby="issue-tab-agents-label" tabindex="0"
            data-testid="agents-tab-panel"
            hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/agents/"
            hx-trigger="sp-show-tab-agents from:body once"
@@ -572,7 +585,7 @@
       {% endif %}
 
       {# Relations tab #}
-      <div x-show="tab === 'relations'">
+      <div x-show="tab === 'relations'" id="issue-relations-tab" role="tabpanel" aria-labelledby="issue-tab-relations-label" tabindex="0">
         {% if relations %}
         <div class="sp-relations-list" style="margin-top: var(--sp-space-md);">
           {% for rel in relations %}
@@ -696,7 +709,7 @@
          when the tab is first opened (modules/link-graph-loader.js loads the
          bundle). A signed-in reader only, like the links API it reads. #}
       {% if not anonymous %}
-      <div x-show="tab === 'graph'" x-cloak data-testid="graph-tab-panel">
+      <div x-show="tab === 'graph'" x-cloak data-testid="graph-tab-panel" id="issue-graph-tab" role="tabpanel" aria-labelledby="issue-tab-graph-label" tabindex="0">
         {{ link_graph(base ~ "/api/v1/issues/" ~ issue.display_key ~ "/links/", "item", "issue-graph") }}
       </div>
       {% endif %}
@@ -705,7 +718,7 @@
          when the tab is first opened, never with the page. A signed-in reader only, like the Graph tab. #}
       {% if not anonymous %}
       <div x-show="tab === 'context'" x-cloak
-           id="issue-context-tab"
+           id="issue-context-tab" role="tabpanel" aria-labelledby="issue-tab-context-label" tabindex="0"
            data-testid="context-tab-panel"
            hx-get="{{ base }}/partials/projects/{{ project.key }}/context/?ref={{ issue.display_key | urlencode }}"
            hx-trigger="sp-show-tab-context from:body once"
@@ -717,7 +730,7 @@
       {# Attachments tab — lazy-loaded via htmx on first click #}
       {% if not anonymous %}
       <div x-show="tab === 'attachments'"
-           id="issue-attachments-tab"
+           id="issue-attachments-tab" role="tabpanel" aria-labelledby="issue-tab-attachments-label" tabindex="0"
            hx-get="{{ base }}/partials/issues/{{ issue.display_key }}/attachments/"
            hx-trigger="sp-show-tab-attachments from:body once"
            hx-swap="innerHTML">

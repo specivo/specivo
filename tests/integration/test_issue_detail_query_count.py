@@ -554,7 +554,8 @@ async def test_time_partial_lists_the_entries(client: AsyncClient, db_session: A
     cookies = await _cookies(client, MEMBER_LOGIN)
     page = await client.get(f"/issue/{issue.display_key}/", cookies=cookies)
     # The page shows the count and the hours, not the entries.
-    assert re.search(r'data-tab="time"[^>]*>[^<]*<span class="tab-count">3</span>', page.text)
+    time_tab = r'data-tab="time"[^>]*><span id="issue-tab-time-label">[^<]*</span> <span class="tab-count">3</span>'
+    assert re.search(time_tab, page.text)
     assert "4.5h" in page.text or "4.5" in page.text
     assert 'data-testid="time-tab-table"' not in page.text
     resp = await client.get(f"/partials/issues/{issue.display_key}/time/", cookies=cookies)
