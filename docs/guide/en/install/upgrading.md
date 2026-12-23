@@ -289,6 +289,14 @@ palette now has `#4F7D4E`, `#B65947` and `#5F6F80` instead. Migration `0200` rep
 values in the `avatar_color_palette` setting and in each person's chosen avatar colour; other
 colours stay. No action is needed.
 
+### Remembered speakers keep the label as first heard (migration `0201`)
+
+A meeting series now stores each remembered speaker label as it was first written ("Team Lead"), next to
+the lower-case form matching uses. Migration `0201` adds the column and fills it with the lower-case
+label for the speakers remembered before the upgrade: their original case cannot be recovered. To show
+one as written, forget it on the series page and map it again. Series answers (REST) gain
+`hidden_topics`, the number of standing topics the caller cannot see. No action is needed.
+
 ## Upgrading to 0.20.0
 
 After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.

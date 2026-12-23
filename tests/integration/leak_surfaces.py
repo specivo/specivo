@@ -10,7 +10,7 @@ Meetings REST: ``meetings.list``, ``meetings.list.participant``, ``meetings.deta
 ``meetings.passage_links``, ``meetings.excerpts``, ``meetings.excerpt``, ``meetings.action_items``,
 ``meetings.agenda``, ``meetings.redactions``, ``meetings.preview``, ``meetings.media.stream``,
 ``meetings.media.download``, ``attachments.detail``, ``attachments.download``, ``attachments.thumbnail``.
-Series: ``series.list``, ``series.detail``, ``series.agenda``, ``series.occurrences``.
+Series: ``series.list``, ``series.detail``, ``series.agenda``, ``series.occurrences``, ``series.speakers``.
 Meeting pages: ``web.meetings.list``, ``web.meetings.detail``, ``web.meetings.transcript``,
 ``web.meetings.speakers``, ``web.meetings.speaker_people``, ``web.meetings.edit``, ``web.series.list``,
 ``web.series.detail``, ``web.series.edit``, ``web.series.topics``.
@@ -147,6 +147,14 @@ SURFACES: tuple[Surface, ...] = (
         like_without=True,
         flip=True,
         note="a restricted occurrence is listed to a non-reader as one no meeting holds",
+    ),
+    Surface(
+        "series.speakers",
+        "api",
+        S + "/{series}/speakers/",
+        shows=('lit:"items"',),
+        like_without=True,
+        note="a restricted meeting's speaker mappings leave no memory on its series",
     ),
     # --- meeting pages ---
     Surface("web.meetings.list", "web", "/projects/{key}/meetings/", shows=("title",)),

@@ -696,6 +696,10 @@ EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ("PATCH", "/api/v1/projects/{}/meeting-series/{}/"): "a project-visible series",
     ("DELETE", "/api/v1/projects/{}/meeting-series/{}/"): "a project-visible series",
     (
+        "DELETE",
+        "/api/v1/projects/{}/meeting-series/{}/speakers/{}/",
+    ): "forgets a label of a project-visible series; a restricted meeting leaves no memory (series.speakers)",
+    (
         "POST",
         "/api/v1/projects/{}/decisions/{}/links/",
     ): "a visible decision's links; its source is bound as decision.update",

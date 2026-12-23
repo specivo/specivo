@@ -214,6 +214,11 @@ class MeetingSeriesOut(BaseModel):
     author: ParticipantUserOut | None
     participants: list[ParticipantOut]
     topics: list[TopicOut] = Field(description="The standing topics the reader may see")
+    hidden_topics: int = Field(
+        default=0,
+        ge=0,
+        description="How many more standing topics the series has that the reader may not see (an edit keeps them)",
+    )
     next_occurrence_at: datetime | None = Field(
         default=None, description="The next occurrence from now that is not cancelled, within a year"
     )
@@ -278,3 +283,20 @@ class AgendaOut(BaseModel):
         description="The latest earlier meeting of the series that is not cancelled and that you may open"
     )
     previous_meeting_issues: list[AgendaIssueOut] = Field(description="Open issues attached to that meeting")
+
+
+class SeriesSpeakerOut(BaseModel):
+    """One speaker label the series remembers and who it maps to, as the reader sees them."""
+
+    id: int = Field(description="The memory's id: DELETE .../speakers/{id}/ forgets it")
+    label: str = Field(description="The label as first heard; matching ignores case and spacing")
+    guest: bool = Field(description="Whether it maps to a guest (an external participant)")
+    person: str = Field(description="Who the label is: a user's or a guest's name, or \"Someone\" you may not list")
+    user: ParticipantUserOut | None = Field(default=None, description="The user, when it maps to one")
+
+
+class SeriesSpeakersOut(BaseModel):
+    """The series' speaker memory: a label mapped by hand in one meeting is mapped at the next import."""
+
+    series_id: int
+    items: list[SeriesSpeakerOut]

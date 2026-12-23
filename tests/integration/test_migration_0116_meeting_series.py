@@ -129,9 +129,15 @@ async def _write_series() -> None:
         key=_KEY,
         login=_LOGIN,
     )
+    # From 0201 on, the memory also keeps the label as first heard.
+    labelled = await _execute(
+        "SELECT 1 FROM information_schema.columns"
+        " WHERE table_name = 'meeting_series_speakers' AND column_name = 'display_label'"
+    )
+    extra, value = (", display_label", ", 'Alex Kim'") if labelled else ("", "")
     await _execute(
-        f"INSERT INTO meeting_series_speakers (series_id, label_normalized, user_id) SELECT {series}, 'alex kim', u.id"
-        " FROM users u WHERE u.login = :login",
+        f"INSERT INTO meeting_series_speakers (series_id, label_normalized, user_id{extra})"
+        f" SELECT {series}, 'alex kim', u.id{value} FROM users u WHERE u.login = :login",
         key=_KEY,
         login=_LOGIN,
     )

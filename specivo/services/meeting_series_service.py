@@ -189,7 +189,7 @@ class MeetingSeriesService:
         """The response of *series* as *reader* sees them."""
         ids = [s.id for s in series]
         participants, people = await self._participants_out(session, reader, ids, {s.author_id for s in series})
-        topics = await self._topics_out(session, reader, ids)
+        topics, hidden_topics = await self._topics_out(session, reader, ids)
         cancelled = await self._cancelled(session, ids, reader)
         return [
             MeetingSeriesOut(
@@ -207,6 +207,7 @@ class MeetingSeriesService:
                 author=people.get(s.author_id) if s.author_id is not None else None,
                 participants=participants.get(s.id, []),
                 topics=topics.get(s.id, []),
+                hidden_topics=hidden_topics.get(s.id, 0),
                 next_occurrence_at=self._next(s, now, cancelled.get(s.id, set())),
                 lock_version=s.lock_version,
                 created_at=s.created_at,
@@ -311,7 +312,13 @@ class MeetingSeriesService:
             )
         return out, people
 
-    async def _topics_out(self, session: AsyncSession, reader: User, ids: Sequence[int]) -> dict[int, list[TopicOut]]:
+    async def _topics_out(
+        self, session: AsyncSession, reader: User, ids: Sequence[int]
+    ) -> tuple[dict[int, list[TopicOut]], dict[int, int]]:
+        """The standing topics of each series *reader* may see, and how many more each keeps hidden from them.
+
+        Hidden is what an edit by *reader* keeps (``_replace_topics``): the same ``issue_cards`` rule.
+        """
         pairs = list(
             (
                 await session.execute(
@@ -323,10 +330,13 @@ class MeetingSeriesService:
         )
         cards = {card.issue_id: card for card in await issue_cards(session, reader, [issue for _s, issue in pairs])}
         out: dict[int, list[TopicOut]] = {}
+        hidden: dict[int, int] = {}
         for series_id, issue_id in pairs:
             if (card := cards.get(issue_id)) is not None:
                 out.setdefault(series_id, []).append(TopicOut(**card.out.model_dump(), closed=card.closed))
-        return out
+            else:
+                hidden[series_id] = hidden.get(series_id, 0) + 1
+        return out, hidden
 
     async def occurrences(
         self, session: AsyncSession, series: MeetingSeries, start: datetime, end: datetime, reader: User

@@ -144,6 +144,9 @@
         </li>
       </template>
     </ul>
+    {% if form.hidden_topics %}
+    <p class="form-hint" data-testid="series-hidden-topics">{% trans count=form.hidden_topics %}%(count)s topic you cannot see stays on the series.{% pluralize %}%(count)s topics you cannot see stay on the series.{% endtrans %}</p>
+    {% endif %}
     <p class="sp-visually-hidden" role="status" aria-live="polite" x-text="announcement"></p>
     <div class="sp-meeting-people-field">
       <label class="form-hint" for="sp-sf-topic">{% trans %}Add an issue{% endtrans %}</label>
