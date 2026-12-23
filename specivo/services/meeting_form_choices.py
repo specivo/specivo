@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import func, or_, select
 
-from specivo.core.constants import MAX_DB_INT
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import format_date
 from specivo.core.i18n import gettext as _
@@ -105,7 +104,7 @@ class MeetingFormChoices:
         if not owner_ids:
             return {}
         rows = await session.execute(select(Project.id, Project.key).where(Project.id.in_(owner_ids)))
-        return {pid: key for pid, key in rows.tuples()}
+        return {pid: key for pid, key in rows.all()}
 
     async def versions(
         self,
@@ -159,12 +158,12 @@ class MeetingFormChoices:
         project: Project,
         reader: User,
         meeting: Meeting | None,
-        version_id: str,
-        sprint_id: str,
+        version_id: int | None,
+        sprint_id: int | None,
     ) -> FormChoices:
         """The version and sprint the form shows as chosen; an id the form may not offer shows as none."""
-        version = await self._version_by_id(session, project, reader, meeting, _as_id(version_id))
-        sprint = await self._sprint_by_id(session, project, meeting, _as_id(sprint_id))
+        version = await self._version_by_id(session, project, reader, meeting, version_id)
+        sprint = await self._sprint_by_id(session, project, meeting, sprint_id)
         return FormChoices(version=version, sprint=sprint)
 
     async def _version_by_id(
@@ -204,10 +203,3 @@ class MeetingFormChoices:
             )
         if sprint_id is not None and await self._sprint_by_id(session, project, meeting, sprint_id) is None:
             raise ValidationError(_("Choose a sprint of this project that is not completed."), field="sprint_id")
-
-
-def _as_id(value: str) -> int | None:
-    """A posted id as a number; anything else (empty, text, out of range) is no id."""
-    if not value.isdecimal() or len(value) > 10 or int(value) > MAX_DB_INT:
-        return None
-    return int(value)

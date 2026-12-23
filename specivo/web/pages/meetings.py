@@ -70,6 +70,7 @@ from specivo.web.meeting_form import (
     blank_form,
     form_from_meeting,
     participants,
+    posted_id,
     read_form,
     service_errors,
     to_create,
@@ -205,7 +206,9 @@ async def _render_form(
     meeting: Meeting | None = None,
     errors: dict[str, str] | None = None,
 ) -> Response:
-    chosen = await _choices.chosen(db, project, user, meeting, form.fixed_version_id, form.sprint_id)
+    chosen = await _choices.chosen(
+        db, project, user, meeting, posted_id(form.fixed_version_id), posted_id(form.sprint_id)
+    )
     action = (
         meeting_path(project.key, meeting.number) + "edit/" if meeting is not None else list_path(project.key) + "new/"
     )

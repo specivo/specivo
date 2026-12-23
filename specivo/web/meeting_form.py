@@ -174,12 +174,18 @@ def read_form(data: FormData, hidden_people: int = 0) -> MeetingForm:
     )
 
 
+def posted_id(value: str) -> int | None:
+    """A posted id as a number; anything else (empty, text, out of the database's range) is None."""
+    if not value.isdecimal() or len(value) > 10 or int(value) > MAX_DB_INT:
+        return None
+    return int(value)
+
+
 def _entry(person: Person) -> ParticipantIn:
     _kind, _role, value = person.token.split(":", 2)
     if person.kind == "n":
         return ParticipantIn(external_name=value, role=person.role)
-    number = int(value) if value.isdecimal() and len(value) <= 10 else 0
-    number = number if number <= MAX_DB_INT else 0
+    number = posted_id(value) or 0
     if person.kind == "u":
         return ParticipantIn(user_id=number, role=person.role)
     return ParticipantIn(external_participant_id=number, role=person.role)
@@ -193,11 +199,23 @@ def participants(form: MeetingForm) -> list[ParticipantIn]:
         raise FormError({"participants": _("A participant could not be read; remove it and add it again.")}) from exc
 
 
-def _parse_date(form: MeetingForm) -> date:
+#: Years a date of the form may have: far ones would overflow when turned into UTC.
+_YEARS = range(1900, 3000)
+
+
+def _read_date(value: str) -> date | None:
     try:
-        return date.fromisoformat(form.date)
+        day = date.fromisoformat(value)
     except ValueError:
-        raise FormError({"date": _("Enter the date of the meeting.")}) from None
+        return None
+    return day if day.year in _YEARS else None
+
+
+def _parse_date(form: MeetingForm) -> date:
+    day = _read_date(form.date)
+    if day is None:
+        raise FormError({"date": _("Enter the date of the meeting.")})
+    return day
 
 
 def _read_time(value: str, name: str) -> time:
@@ -220,19 +238,19 @@ def _end_time(form: MeetingForm) -> time | None:
 def _optional_id(value: str, name: str) -> int | None:
     if not value:
         return None
-    if not value.isdecimal() or len(value) > 10 or int(value) > MAX_DB_INT:
+    number = posted_id(value)
+    if number is None:
         raise FormError({name: _("Choose one of the listed options.")})
-    return int(value)
+    return number
 
 
 def _end_day(form: MeetingForm, day: date) -> date | None:
     """The end date the form names, if any; one that cannot be read or is before the start's is an error."""
     if not form.end_date:
         return None
-    try:
-        end_day = date.fromisoformat(form.end_date)
-    except ValueError:
-        raise FormError({"end_date": _("Enter the date the meeting ends, or leave it empty.")}) from None
+    end_day = _read_date(form.end_date)
+    if end_day is None:
+        raise FormError({"end_date": _("Enter the date the meeting ends, or leave it empty.")})
     if end_day < day:
         raise FormError({"end_date": _("The end date must not be before the date of the meeting.")})
     if not form.end_time:

@@ -44,7 +44,8 @@ export function meetingFormChoice() {
             this.value = String(detail.value);
             this.label = String(detail.label || '');
             this.note = String(detail.secondary || '');
-            this._say(`${this.$root.dataset.labelChosen || ''} ${this.label}`.trim());
+            const said = `${this.$root.dataset.labelChosen || ''} ${this.label}`.trim();
+            this._say(this.note ? `${said}, ${this.note}` : said);
         },
 
         clear() {
@@ -52,9 +53,12 @@ export function meetingFormChoice() {
             this.label = '';
             this.note = '';
             this._say(this.$root.dataset.labelCleared || '');
-            // The clear button goes with the chip: keep the focus in the field.
-            const field = this.$root.querySelector('input[role="combobox"]');
-            if (field) field.focus();
+            // The clear button goes with the chip: move the focus to the field once its description
+            // says nothing is chosen, without opening the suggestions (Enter would pick the first).
+            this.$nextTick(() => {
+                const combo = this.$root.querySelector('[data-pick-combo]');
+                if (combo) combo.dispatchEvent(new CustomEvent('sp-combo-quiet-focus'));
+            });
         }
     };
 }

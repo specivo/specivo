@@ -22,6 +22,7 @@ from specivo.models.meeting import Meeting
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.models.version import Version
+from tests.factories.project import ProjectFactory
 from tests.integration.meeting_world import World, build_world, create_meeting
 from tests.integration.test_meeting_pages import form_data, get, list_url, page_url, post_form
 
@@ -82,6 +83,11 @@ async def test_version_candidates_are_open_visible_and_shared(
     await add_version(db_session, world.project.id, "1.0", status="closed")
     await add_version(db_session, world.other.id, "Shared 3.0", sharing="system")
     await add_version(db_session, world.other.id, "Private 4.0")
+    # Shared with every project, but from a project the writer cannot open.
+    hidden = ProjectFactory.build(key="MFPH", identifier="mfph", name="MFPH hidden")
+    db_session.add(hidden)
+    await db_session.flush()
+    await add_version(db_session, hidden.id, "Shared 5.0", sharing="system")
 
     # The scoped writer belongs to both projects: the shared version is offered, with its project.
     resp = await get(client, world, "scoped", choices_url(world, "versions"))
@@ -92,7 +98,9 @@ async def test_version_candidates_are_open_visible_and_shared(
     assert rows["1.9"]["note"] != ""
 
     assert await names(client, world, "scoped", "versions", "?q=shared") == ["Shared 3.0"]
-    assert await names(client, world, "scoped", "versions", "?q=2&limit=1&offset=0") == ["2.0"]
+    # Picker order: open and locked versions by number.
+    assert await names(client, world, "scoped", "versions", "?limit=1") == ["1.9"]
+    assert await names(client, world, "scoped", "versions", "?limit=1&offset=1") == ["2.0"]
     assert await names(client, world, "scoped", "versions", "?limit=1&offset=5") == []
 
 
@@ -129,6 +137,8 @@ async def test_a_meetings_own_closed_version_and_completed_sprint_are_offered_on
     assert f'name="fixed_version_id" value="{version.id}"' in form.text
     assert f'name="sprint_id" value="{sprint.id}"' in form.text
     assert f"meeting-form/versions/{own}" in form.text
+    assert 'aria-label="Clear the version"' in form.text and 'aria-label="Clear the sprint"' in form.text
+    assert "Chosen:" in form.text
 
     # Saving the form as it is keeps both.
     body = [

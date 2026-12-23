@@ -196,10 +196,13 @@
    described_by ids (space separated) of elements describing the field, e.g. the value
                 an enclosing single-value field keeps
    invalid      whether the field has an error (one of described_by names it)
+   An `sp-combo-quiet-focus` event on the field's root focuses it without opening the list.
 #}
 {% macro pick_combobox(input_id, label, placeholder, endpoint, kind, event, input_class='form-input', testid='', described_by='', invalid=false) %}
 {% set list_id = "sp-pick-" ~ input_id ~ "-list" %}
 <div class="sp-filter-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
+     data-pick-combo
+     @sp-combo-quiet-focus="quietFocus()"
      x-data='filterCombobox({
        endpoint: {{ endpoint | tojson }},
        kind: {{ kind | tojson }},

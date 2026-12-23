@@ -79,6 +79,7 @@ export function filterCombobox(config) {
         requestSeq: 0,
         _lastQuery: null,
         _picked: false,
+        _quiet: false,
 
         init() {
             var self = this;
@@ -310,8 +311,19 @@ export function filterCombobox(config) {
         /* ---- Interaction ---- */
 
         onFocus() {
+            // A focus moved here by the page (quietFocus) leaves the list closed.
+            if (this._quiet) { this._quiet = false; return; }
             this.open = true;
             this.search();
+        },
+
+        /* Focus the field without opening the suggestions (after the page cleared a value). */
+        quietFocus() {
+            var field = this.$root.querySelector('input[role="combobox"]');
+            if (!field || document.activeElement === field) return;
+            this._quiet = true;
+            field.focus();
+            if (document.activeElement !== field) this._quiet = false;
         },
 
         onBlur() {

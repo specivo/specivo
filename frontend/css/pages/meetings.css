@@ -467,10 +467,11 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 .sp-quote-next { list-style: none; padding: var(--sp-space-xs) 0; }
 
 /* ---- The form ---- */
-.sp-meeting-form { max-width: 52rem; padding: var(--sp-space-xl); }
-.sp-meeting-form-when {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 var(--sp-space-lg);
-}
+.sp-meeting-form { max-width: 52rem; padding: var(--sp-space-xl); container-type: inline-size; }
+/* Date, start, end, end date: four across when the form is wide, two by two, one below 22rem. */
+.sp-meeting-form-when { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--sp-space-lg); }
+@container (min-width: 22rem) { .sp-meeting-form-when { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (min-width: 44rem) { .sp-meeting-form-when { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .sp-meeting-form-zone { grid-column: 1 / -1; max-width: 26rem; }
 .sp-meeting-form-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0 var(--sp-space-lg); }
 /* Version and Sprint: the chosen value as a chip above the search field (meetingFormChoice). */
@@ -598,7 +599,7 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
   .sp-meeting-tile { width: 3rem; height: 3rem; }
   .sp-meeting-row-badges { grid-column: 2; justify-content: flex-start; }
   .sp-meeting-form { padding: var(--sp-space-md); }
-  .sp-meeting-form-when { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-space-md); }
+  .sp-meeting-form-when { gap: 0 var(--sp-space-md); }
   .sp-meeting-form-zone { max-width: none; }
   .sp-transcript-passage { grid-template-columns: minmax(0, 1fr); padding-left: var(--sp-space-sm); }
   .sp-transcript-meta { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-space-sm); }

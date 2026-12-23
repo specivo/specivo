@@ -68,7 +68,13 @@ def test_pick_a_version_and_a_sprint_from_the_keyboard(
     form.sprint_clear.press("Enter")
     expect(form.sprint_chosen).to_be_hidden()
     expect(form.sprint_search).to_be_focused()
+    # The focus came back quietly: the list stays closed, so Enter does not pick on its own.
+    sprints = admin_page.locator("#sp-pick-sp-mf-sprint-list")
+    expect(sprints).to_be_hidden()
+    expect(form.sprint_search).to_have_attribute("aria-describedby", "sp-mf-sprint-current")
+    expect(admin_page.locator("#sp-mf-sprint-current")).to_have_text("Nothing chosen")
     form.sprint_search.press("ArrowDown")
+    expect(sprints.get_by_role("option").first).to_be_visible()
     form.sprint_search.press("Enter")
     expect(form.sprint_chosen).to_contain_text("Lotus sprint")
 
