@@ -433,7 +433,8 @@ def test_the_pill_fits_a_phone(auth_page: Page, api_client: httpx.Client, live_p
 
     _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
     pill = page.locator(PILL)
-    expect(pill).to_have_text(CHANGED_TEXT, timeout=5000)
+    expect(pill).to_be_visible(timeout=5000)
+    expect(pill).to_have_text(CHANGED_TEXT)
     box = pill.bounding_box()
     assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390, box
     assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0
