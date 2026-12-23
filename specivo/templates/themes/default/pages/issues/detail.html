@@ -20,8 +20,11 @@
 ]) }}
 
 {# Live indicator (liveIssue, signed-in readers only): someone else's change
-   to this issue shows a banner here or a pill above the activity list; the
-   page itself never changes under the reader. data-journal-id and
+   to this issue shows one notice, the pill above the activity tabs; the page
+   itself never changes under the reader. New activity only: the pill loads
+   the activity. A field, the title or the description: the pill reloads the
+   whole page, so nothing shows a history entry the rest of the page does not
+   show. This block holds the notice for an issue that is gone. data-journal-id and
    data-lock-version are what the page's fields were rendered with: after a
    reconnect the component asks whether they changed since. Without JavaScript or live
    updates nothing below is shown and the page is exactly as before. #}
@@ -35,11 +38,6 @@
 {% if live %}
 {% include "components/_live_status.html" %}
 <div class="sp-visually-hidden" aria-live="polite" x-text="liveAnnouncement"></div>
-<div class="sp-live-banner" data-testid="live-issue-changed" x-cloak x-show="liveChanged && !liveGone">
-  <svg class="sp-live-banner-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
-  <span class="sp-live-banner-text">{% trans %}This issue was changed by someone else. Reload to see the latest version.{% endtrans %}</span>
-  <button type="button" class="sp-btn sp-btn-sm sp-btn-primary" @click="liveReload">{% trans %}Reload{% endtrans %}</button>
-</div>
 <div class="sp-live-banner sp-live-banner-gone" data-testid="live-issue-gone" tabindex="-1" x-cloak x-show="liveGone">
   <svg class="sp-live-banner-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg>
   <span class="sp-live-banner-text">{% trans %}This issue is no longer available here.{% endtrans %}</span>
@@ -329,8 +327,10 @@
        ``?tab=<tab>``) in the address opens a tab, and loads it, straight
        away (issueTabs). #}
     {% if live %}
-    {# Above the tabs, so it shows whichever tab is open; a click opens Activity. #}
-    <div class="sp-live-pill-inline" x-cloak x-show="livePillShown">
+    {# Above the tabs, so it shows whichever tab is open. A click opens Activity and loads it,
+       or, when a field changed (liveChanged), reloads the page; then it floats under the
+       header, as the board's pill does, because what changed is at the top of the page. #}
+    <div class="sp-live-pill-inline" x-cloak x-show="livePillShown" :class="{ 'sp-live-pill-fixed': liveChanged }">
       <button type="button" class="sp-live-pill" data-testid="live-issue-pill" @click="liveShowPending" x-text="livePillText"></button>
     </div>
     {% endif %}

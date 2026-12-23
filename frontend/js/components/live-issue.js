@@ -4,17 +4,24 @@
 // the reader that someone else changed the issue. It subscribes to the
 // issue's topic and
 //
-// - counts new comments and history entries (issue.commented, issue.updated)
-//   and shows a pill above the activity tabs, "2 new updates. Show"; a click
-//   opens the Activity tab and reloads the activity block (its hx-trigger
-//   listens for refresh-activity on body). The activity is never reloaded
-//   without that click, so the scroll position and anything typed stay put;
-//   if a reply or a comment edit inside the activity holds unsaved text, the
-//   click asks first. The comment composer is outside the activity block and
-//   is never touched.
-// - shows a banner offering a reload when a field or the description changed
-//   (issue.updated with anything in `changed` but attachments and relations);
-//   the Reload button asks first when a form on the page holds unsaved input.
+// - shows one notice, a pill above the activity tabs, with one action:
+//   - only new activity (issue.commented, issue.updated with nothing but
+//     files or relations in `changed`): "2 new updates. Show", counted; a
+//     click opens the Activity tab and reloads the activity block (its
+//     hx-trigger listens for refresh-activity on body). The activity is
+//     never reloaded without that click, so the scroll position and anything
+//     typed stay put; if a reply or a comment edit inside the activity holds
+//     unsaved text, the click asks first. The comment composer is outside the
+//     activity block and is never touched.
+//   - a field, the title or the description changed (issue.updated with
+//     anything else in `changed`): "This issue was changed. Show the latest
+//     version"; a click reloads the whole page, asking first when the page
+//     holds unsaved input, so the title, the description, the fields and the
+//     activity all match the server. After that reload the focus is on the
+//     issue's title and the page says it shows the latest version.
+//   The page never shows a second notice for the same change: reloading only
+//   the activity would show a history entry for a change the rest of the
+//   page does not show.
 // - says the issue is no longer available here when it is deleted, moved, or
 //   the server drops the subscription (the reader lost access). A move seen
 //   from the project it went to (the event names the new key) also offers a
@@ -27,16 +34,19 @@
 //   waits for the topic's subscription and for a reload of the activity
 //   that is under way, and drops an answer that a reload overtook. Nothing
 //   changed: nothing shows. New entries by someone else: the pill, counted.
-//   A field changed: the banner. Resyncs close together make one request;
-//   if it fails, the pill shows without a count ("There may be new
-//   updates. Show"), as it did before the check existed.
+//   A field changed: the pill offers the full reload. Resyncs close together
+//   make one request; if it fails, the pill shows without a count ("There
+//   may be new updates. Show"), as it did before the check existed. Its
+//   click reloads the activity and then checks again, so a field change it
+//   could not see then turns the pill into the full reload.
 //
 // The reader's own changes (actor_id), in this tab or another, show nothing.
 // Events are thin (ids and field names) and reach only readers who may see
 // them (the hub checks the audience, private notes included), so nothing
-// here names a field or a person. The pill and the banners are announced
-// once each through a polite live region unless the reader switched
-// announcements off (data-announce).
+// here names a field or a person. The pill (once per appearance, and again
+// when it turns into the full reload) and the gone notice are announced
+// through a polite live region unless the reader switched announcements off
+// (data-announce).
 //
 // "Unsaved input" is what the reader typed or picked: a control that got a
 // trusted input or change event and still holds something, an edited
@@ -59,6 +69,12 @@ import { askConfirm } from '../modules/confirm-dialog';
 var HISTORY_ONLY = ['attachment', 'relation'];
 /** Resyncs this close together (a reconnect, then the server's resync) make one request. */
 export var CHECK_DEBOUNCE_MS = 500;
+/** sessionStorage key: the topic of the page the pill's full reload was asked on, and when. */
+export var RELOADED_KEY = 'sp-live-issue-reloaded';
+/** A reload mark older than this is left over from a reload that never showed the page: ignored. */
+export var RELOADED_MAX_AGE_MS = 30000;
+/** After the reload, the confirmation waits this long past `load`, so screen readers finish the page first. */
+var RELOADED_SAY_DELAY_MS = 1000;
 /** Input types that never hold anything the reader typed. */
 var SKIPPED_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
 /** Server refusals of the subscription that mean the reader may no longer see the issue. */
@@ -184,6 +200,50 @@ export function readLiveState(reply, floor, known) {
     return {ids: ids, extra: extra, changed: reply.fields_changed === true};
 }
 
+/** The tab's sessionStorage, or null where the browser refuses it. */
+function sessionStore() {
+    try {
+        return window.sessionStorage || null;
+    } catch (_e) {
+        return null;
+    }
+}
+
+/**
+ * Remember, for the page that loads next in this tab, that the reader asked
+ * for the latest version of *topic*. False when it could not be stored: the
+ * reload then works without the follow-up.
+ */
+export function rememberReload(storage, topic, now) {
+    if (!storage || !topic) return false;
+    try {
+        storage.setItem(RELOADED_KEY, JSON.stringify({topic: topic, at: now}));
+        return true;
+    } catch (_e) {
+        return false;
+    }
+}
+
+/**
+ * What this page load makes of a reload mark: 'mine' when it is the reload
+ * asked for on *topic* less than RELOADED_MAX_AGE_MS before *now*, 'other'
+ * for any other mark (another issue, too old, unreadable), null for none.
+ * The mark is used up either way.
+ */
+export function takeReload(storage, topic, now) {
+    if (!storage) return null;
+    try {
+        var raw = storage.getItem(RELOADED_KEY);
+        if (raw === null) return null;
+        storage.removeItem(RELOADED_KEY);
+        var mark = JSON.parse(raw);
+        var fresh = mark && typeof mark.at === 'number' && now - mark.at >= 0 && now - mark.at < RELOADED_MAX_AGE_MS;
+        return fresh && topic && mark.topic === topic ? 'mine' : 'other';
+    } catch (_e) {
+        return 'other';
+    }
+}
+
 export function liveIssue() {
     return {
         liveI18n: {},
@@ -210,6 +270,7 @@ export function liveIssue() {
         _liveLoading: false,    // the activity block is reloading: check after it
         _liveWaitAfterLoad: false,
         _liveWaits: 0,          // short waits for the subscription before a check
+        _liveFollowUp: false,   // the check after an uncertain Show: a failure shows nothing
         _liveDestroyed: false,
 
         init() {
@@ -264,6 +325,8 @@ export function liveIssue() {
                 el.removeEventListener('htmx:afterRequest', loaded);
             });
 
+            this.liveAfterReload();
+
             var rt = window.spRealtime;
             if (!rt || !this._topic) return;
             try {
@@ -288,6 +351,7 @@ export function liveIssue() {
         },
 
         get livePillText() {
+            if (this.liveChanged) return this.liveI18n.pillChanged || '';
             if (this.liveUncertain || this.liveCount < 1) return this.liveI18n.pillUnknown || '';
             return plural(this.liveCount, this.liveI18n.pill, document.documentElement.lang);
         },
@@ -302,10 +366,7 @@ export function liveIssue() {
                 this.markGone(what.gone === 'moved-here');
                 return;
             }
-            if (what.changed && !this.liveChanged) {
-                this.liveChanged = true;
-                this.say(this.bannerText('[data-testid="live-issue-changed"]'));
-            }
+            if (what.changed) this.liveMarkChanged();
             if (what.activity) {
                 var journalId = event.payload && event.payload.journal_id;
                 if (journalId === null || journalId === undefined) {
@@ -366,8 +427,10 @@ export function liveIssue() {
             if (this.liveGone || this._liveDestroyed || !this.liveReadyToCheck()) return;
             var sent = readBaseline(this._root);
             var key = this._topic.slice(this._topic.indexOf(':') + 1);
+            var followUp = this._liveFollowUp;
+            this._liveFollowUp = false;
             if (!sent || !key || typeof window.spFetch !== 'function') {
-                this.liveCheckFailed();
+                this.liveCheckMissed(followUp);
                 return;
             }
             var gen = this._liveGen;
@@ -385,7 +448,7 @@ export function liveIssue() {
                     this.liveApplyState(reply, sent);
                 }
             } catch (_e) {
-                if (!this._liveDestroyed) this.liveCheckFailed();
+                this.liveCheckMissed(followUp);
             } finally {
                 this._liveChecking = false;
                 if (this._liveCheckAgain && !this._liveDestroyed) {
@@ -402,10 +465,7 @@ export function liveIssue() {
                 this.liveCheckFailed();
                 return;
             }
-            if (what.changed && !this.liveChanged) {
-                this.liveChanged = true;
-                this.say(this.bannerText('[data-testid="live-issue-changed"]'));
-            }
+            if (what.changed) this.liveMarkChanged();
             var self = this;
             what.ids.forEach(function (id) { self._journals.add(id); });
             var added = what.ids.length + what.extra;
@@ -413,6 +473,15 @@ export function liveIssue() {
                 this.liveCount += added;
                 this.showPill();
             }
+        },
+
+        /**
+         * A check that could not be made. After an uncertain pill the reader has
+         * already loaded the activity (*followUp*): a second failure has nothing
+         * new to say, so the pill stays away.
+         */
+        liveCheckMissed(followUp) {
+            if (!this._liveDestroyed && !followUp) this.liveCheckFailed();
         },
 
         /** The check could not tell: say there may be news, as before it existed. */
@@ -424,7 +493,7 @@ export function liveIssue() {
 
         markGone(canReload) {
             if (this.liveGone) return;
-            var focusInside = this.focusIn('[data-testid="live-issue-changed"]') || this.focusIn('.sp-live-pill-inline');
+            var focusInside = this.focusIn('.sp-live-pill-inline');
             this.liveGone = true;
             this.liveMoved = !!canReload;
             this.livePillShown = false;
@@ -443,6 +512,14 @@ export function liveIssue() {
             this.say(this.liveI18n.pillAnnounce || '');
         },
 
+        /** A field changed: the one notice becomes (or appears as) the full reload, announced once. */
+        liveMarkChanged() {
+            if (this.liveChanged) return;
+            this.liveChanged = true;
+            this.livePillShown = true;
+            this.say(this.liveI18n.changedAnnounce || '');
+        },
+
         focusIn(selector) {
             var box = this._root.querySelector(selector);
             return !!(box && box.contains(document.activeElement));
@@ -451,8 +528,14 @@ export function liveIssue() {
         // -- actions ---------------------------------------------------------
 
         liveShowPending() {
+            // A field changed: only the whole page shows it with the activity.
+            if (this.liveChanged) {
+                this.liveReload();
+                return;
+            }
             var activity = document.getElementById('issue-activity');
             if (!activity) return;
+            var unsure = this.liveUncertain;
             // A reply or a comment edit inside the activity would be replaced.
             if (hasUnsavedInput(activity, this._edited) && !askConfirm(this.liveI18n.confirmActivity || '')) return;
             var focusInside = this.focusIn('.sp-live-pill-inline');
@@ -466,11 +549,48 @@ export function liveIssue() {
             // The pill hides: keep the keyboard focus nearby without scrolling.
             if (focusInside) activity.focus({preventScroll: true});
             document.body.dispatchEvent(new CustomEvent('refresh-activity'));
+            // The pill could not tell what changed: ask again once the activity is reloaded,
+            // so a field change turns it into the full reload.
+            if (unsure) {
+                this._liveFollowUp = true;
+                this.liveScheduleCheck();
+            }
         },
 
         liveReload() {
             if (hasUnsavedInput(this._root, this._edited) && !askConfirm(this.liveI18n.confirmReload || '')) return;
+            // The reader asked for the latest version: the reloaded page starts at its title.
+            // (Not for the gone notice's Reload, which follows a moved issue elsewhere.)
+            if (this.liveChanged && !this.liveGone && rememberReload(sessionStore(), this._topic, Date.now())
+                && 'scrollRestoration' in window.history) {
+                window.history.scrollRestoration = 'manual';
+            }
             window.location.reload();
+        },
+
+        /** After the pill's full reload: the focus on the issue's title, and a short confirmation. */
+        liveAfterReload() {
+            var mark = takeReload(sessionStore(), this._topic, Date.now());
+            if (mark === null) return;
+            // Any mark turned scroll restoration off for its reload: back to normal for this page.
+            if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'auto';
+            if (mark !== 'mine') return;
+            var title = this._root.querySelector('h1.issue-title');
+            if (title) {
+                if (!title.hasAttribute('tabindex')) {
+                    title.setAttribute('tabindex', '-1');
+                    // Only this focus needs it: a later click on the title does not focus it.
+                    title.addEventListener('blur', function () { title.removeAttribute('tabindex'); }, {once: true});
+                }
+                title.focus();
+            }
+            // Said once the page has loaded and a moment more, so the heading is read first.
+            var self = this;
+            var later = function () {
+                setTimeout(function () { if (!self._liveDestroyed) self.say(self.liveI18n.reloaded || ''); }, RELOADED_SAY_DELAY_MS);
+            };
+            if (document.readyState === 'complete') later();
+            else window.addEventListener('load', later, {once: true});
         },
 
         // -- announcements ---------------------------------------------------
