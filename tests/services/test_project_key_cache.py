@@ -139,3 +139,21 @@ async def test_clearing_the_role_cache_forgets_the_keys(db_session: AsyncSession
     with recorded_statements(db_session) as statements:
         assert await _svc.get_by_key(db_session, "PKCROLE") is project
     assert len(statements) == 1, statements
+
+
+async def test_the_key_lookup_brings_the_projects_modules_along(db_session: AsyncSession) -> None:
+    from specivo.models.project import EnabledModule
+    from specivo.services.permission_service import is_module_enabled
+
+    project = await _project(db_session, "PKCMODS")
+    db_session.add(EnabledModule(project_id=project.id, name="meetings"))
+    await db_session.commit()
+    bare = await _project(db_session, "PKCBARE")
+    clear_role_cache(db_session)  # forget any module answer the setup left
+    with recorded_statements(db_session) as statements:
+        assert await _svc.get_by_key(db_session, "PKCMODS") is project
+        assert await _svc.get_by_key(db_session, "PKCBARE") is bare
+        assert await is_module_enabled(db_session, project.id, "meetings")
+        assert not await is_module_enabled(db_session, project.id, "wiki")
+        assert not await is_module_enabled(db_session, bare.id, "meetings")
+    assert len(statements) == 2, statements

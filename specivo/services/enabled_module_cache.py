@@ -34,9 +34,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import event, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from specivo.core.sql_ids import id_in
 from specivo.models.project import EnabledModule, Project
@@ -58,7 +59,7 @@ async def _read(session: AsyncSession, ids: set[int]) -> dict[int, frozenset[str
         select(EnabledModule.project_id, EnabledModule.name).where(id_in(EnabledModule.project_id, ids))
     )
     names: dict[int, set[str]] = {project_id: set() for project_id in ids}
-    for project_id, name in rows.tuples():
+    for project_id, name in rows:
         names[project_id].add(name)
     return {project_id: frozenset(enabled) for project_id, enabled in names.items()}
 
@@ -90,6 +91,28 @@ async def enabled_modules(session: AsyncSession, project_id: int) -> frozenset[s
     if project_id not in known:
         known.update(await _read(session, {project_id}))
     return known[project_id]
+
+
+def enabled_modules_column() -> ScalarSelect[Any]:
+    """A column of a project query: the names of the project's enabled modules, as an array (NULL with none).
+
+    A query that loads a project anyway adds it and hands the answer to
+    :func:`remember_modules`, so the session's first module question about
+    that project costs no query of its own.
+    """
+    return (
+        select(func.array_agg(EnabledModule.name))
+        .where(EnabledModule.project_id == Project.id)
+        .correlate(Project)
+        .scalar_subquery()
+    )
+
+
+def remember_modules(session: AsyncSession, project_id: int, names: Iterable[str] | None) -> None:
+    """Keep *names* as the project's enabled modules for the rest of the session (unless a change is pending)."""
+    if _pending_module_change(session):
+        return
+    session.info.setdefault(_CACHE_KEY, {})[project_id] = frozenset(names or ())
 
 
 def clear_module_cache(session: AsyncSession | Session) -> None:
