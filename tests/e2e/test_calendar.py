@@ -464,3 +464,54 @@ def test_week_more_without_javascript_shows_the_days_list(
         expect(grid.daylist.get_by_test_id("cal-item")).to_have_count(14)
     finally:
         context.close()
+
+
+@pytest.fixture
+def meetings(api_client: httpx.Client, world: dict) -> dict:
+    """Twelve days from today (UTC): five meetings from 10:00 to 11:00, and a half-hour stand-up at 13:00."""
+    day = world["today"] + timedelta(days=12)
+    base = f"/api/v1/projects/{world['key']}/meetings/"
+    titles = [f"Parallel workshop {n}" for n in range(5)]
+    for title, start, end in [*((t, "10:00", "11:00") for t in titles), ("Short stand-up", "13:00", "13:30")]:
+        body = {"title": title, "starts_at": f"{day}T{start}:00", "ends_at": f"{day}T{end}:00", "timezone": "UTC"}
+        resp = api_client.post(base, json=body)
+        assert resp.status_code == 201, resp.text
+    return {**world, "meeting_day": day, "meeting_titles": titles}
+
+
+def test_week_hour_grid_caps_lanes_and_plus_n_opens_the_day(admin_page: Page, meetings: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.set_viewport_size({"width": 1280, "height": 900})
+    cal, grid = CalendarPage(admin_page), CalendarGrid(admin_page)
+    day = meetings["meeting_day"].isoformat()
+    query = f"?view=week&date={day}&kinds=meeting"
+    cal.open_project(meetings["key"], query)
+    column = admin_page.locator(f'.sp-cal-hours-day[data-date="{day}"]')
+    blocks = column.get_by_test_id("cal-block")
+    expect(blocks).to_have_count(4)  # three of the five parallel workshops, and the stand-up
+    # Every block is a 24px target at least, and the 30-minute one keeps its title on one line.
+    for index in range(4):
+        box = blocks.nth(index).bounding_box()
+        assert box and box["height"] >= 24 and box["width"] >= 24, box
+    short = blocks.filter(has_text="Short stand-up")
+    expect(short).to_have_class(re.compile(r"\bsp-cal-block-short\b"))
+    title = short.locator(".sp-cal-block-title").bounding_box()
+    time = short.locator(".sp-cal-block-time").bounding_box()
+    assert title and time and abs(title["y"] - time["y"]) < 4, (title, time)
+    # "+2" opens the day's list in the popover, next to it, and Escape gives the focus back.
+    more = column.get_by_test_id("cal-hours-more").get_by_role("link")
+    expect(more).to_have_text("+2")
+    with admin_page.expect_request(lambda r: popover_request(r.url, r.headers, day)):
+        more.click()
+    expect(grid.popover).to_be_visible()
+    expect(more).to_have_attribute("aria-expanded", "true")
+    expect(grid.popover.get_by_test_id("cal-item")).to_have_count(6)
+    for name in meetings["meeting_titles"]:
+        expect(grid.popover.get_by_test_id("cal-item").filter(has_text=name)).to_be_visible()
+    pop_box, more_box = grid.popover.bounding_box(), more.bounding_box()
+    assert pop_box and more_box and abs(pop_box["y"] - more_box["y"]) < 40, (pop_box, more_box)
+    admin_page.keyboard.press("Escape")
+    expect(grid.popover).to_be_hidden()
+    expect(more).to_be_focused()
+    expect(more).to_have_attribute("aria-expanded", "false")
+    tracker.assert_no_errors()

@@ -8,9 +8,11 @@
      day, Page Up and Page Down by four weeks (the edge of the grid stops them);
    - Enter or Space opens the day's list: in a popover at desktop widths, as the selected day under
      the grid (a boosted link, the page's own navigation) at 768px and below or when the day is empty.
-   "+N more" opens the same popover. The popover is a non-modal dialog: Escape, its Close button,
-   a click outside it or the focus leaving it close it, and the focus goes back to the day's cell
-   (the "+N more" link in the week; not after a click elsewhere).
+   "+N more" opens the same popover, and so does the hour grid's "+N" (overlapping meetings past three
+   lanes); a day column marked data-sp-cal-pop-at="trigger" places it at the link pressed. The
+   popover is a non-modal dialog: Escape, its Close button, a click outside it or the focus leaving
+   it close it, and the focus goes back to the day's cell (the "+N more" or "+N" link in the week;
+   not after a click elsewhere).
    The page does not carry each day's list: on opening, the popover asks the day's own URL (the
    href of its "+N more" or day link) with HX-Target sp-cal-pop-body, which answers that day's
    list alone (_daylist.html), and imports its <ul> (DOMParser, no innerHTML). "Loading…" stands
@@ -74,6 +76,7 @@ export function calendarGrid() {
     return {
         opener: null,
         cell: null,
+        trigger: null,
         loading: null,
 
         init() {
@@ -205,8 +208,9 @@ export function calendarGrid() {
             popBody.setAttribute('aria-busy', 'true');
             popBody.replaceChildren(note(pop.getAttribute('data-loading')));
             pop.hidden = false;
+            this.trigger = trigger;
             this.expanded(cell, true);
-            this.place(pop, cell);
+            this.place(pop, trigger && cell.getAttribute('data-sp-cal-pop-at') === 'trigger' ? trigger : cell);
             this.cell = cell;
             // In the month the cell keeps the keyboard; in the week the focus goes back to "+N more".
             const inGrid = cell.getAttribute('role') === 'gridcell';
@@ -249,9 +253,11 @@ export function calendarGrid() {
             }
         },
 
+        /* aria-expanded on the "+N" pressed (a day of the hour grid may have several), else the day's "+N more". */
         expanded(cell, open) {
             const value = open ? 'true' : 'false';
-            const more = cell.querySelector('[data-sp-cal-more]');
+            const pressed = this.trigger && this.trigger.hasAttribute('data-sp-cal-more');
+            const more = pressed ? this.trigger : cell.querySelector('[data-sp-cal-more]');
             if (more) more.setAttribute('aria-expanded', value);
             if (cell.hasAttribute('aria-expanded')) cell.setAttribute('aria-expanded', value);
         },
@@ -274,6 +280,7 @@ export function calendarGrid() {
             popBody.removeAttribute('aria-busy');
             if (this.cell) this.expanded(this.cell, false);
             this.cell = null;
+            this.trigger = null;
             const opener = this.opener;
             this.opener = null;
             if (refocus && opener && opener.isConnected) opener.focus();

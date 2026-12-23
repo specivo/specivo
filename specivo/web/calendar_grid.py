@@ -16,9 +16,14 @@ lays them out for ``pages/calendar/_month.html`` and ``_week.html``.
   :data:`MONTH_LANES` lanes and a week :data:`WEEK_LANES`; the rest of each
   day is counted as "+N more", whose list the page loads on demand. So a
   page draws at most that many bars per day however many items overlap.
-- **Timed items** (meetings, later) sit in the all-day lanes of the month on
-  their start day, and in the week's hour grid (:class:`TimedBlock`), which
-  is only drawn when the week has one.
+- **Timed items** (meetings) sit in the all-day lanes of the month on their
+  start day, and in the week's hour grid (:class:`TimedBlock`), which is only
+  drawn when the week has one. One that started before the grid's first day
+  and runs into it shows on that first day. In the hour grid a day shows at
+  most :data:`TIMED_LANES` overlapping lanes; the blocks past them are
+  counted in a "+N" (:class:`TimedMore`) that opens the day's list. The
+  hour labels follow the reader's language: 12-hour where it uses a 12-hour
+  clock (:func:`hour_labels`).
 - **Spans in place of start and due.** When the issue kinds include both
   start and due dates, the grids also read ``issue_span`` and draw an issue
   that starts and is due on different days as one bar, instead of a start
@@ -35,12 +40,15 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, tzinfo
 
+from specivo.core.i18n import LOCALE_ERRORS, format_date
 from specivo.services.calendar_model import ISSUE_DUE, ISSUE_SPAN, ISSUE_START, CalendarItem
 
 #: The lanes a month cell shows before "+N more".
 MONTH_LANES = 3
 #: The lanes a week column shows before "+N more".
 WEEK_LANES = 12
+#: The overlapping lanes a day of the hour grid shows before "+N".
+TIMED_LANES = 3
 #: Minutes in one row of the hour grid.
 SLOT_MINUTES = 30
 _DAY_MINUTES = 24 * 60
@@ -135,6 +143,20 @@ class TimedBlock:
     lane: int = 0
     lanes: int = 1
 
+    @property
+    def short(self) -> bool:
+        """One row tall: the time and the title go on one line."""
+        return self.rows == 1
+
+
+@dataclass(frozen=True, slots=True)
+class TimedMore:
+    """A day's "+N" in the hour grid: ``count`` blocks past :data:`TIMED_LANES`, rows from ``row``, ``rows`` tall."""
+
+    row: int
+    rows: int
+    count: int
+
 
 @dataclass(slots=True)
 class GridDay:
@@ -146,6 +168,7 @@ class GridDay:
     more: int = 0
     in_month: bool = True
     timed: list[TimedBlock] = field(default_factory=list)
+    timed_more: list[TimedMore] = field(default_factory=list)
 
     @property
     def count(self) -> int:
@@ -233,20 +256,35 @@ def _slot_at(lane: list[_Run], col: int) -> Slot | None:
     return None
 
 
-def _entries(items: Iterable[CalendarItem], zone: tzinfo, *, timed: bool) -> list[tuple[CalendarItem, date, date]]:
-    """The items that go in the lanes, with their days; timed ones only when *timed*."""
-    return [(item, *item_days(item, zone)) for item in items if timed or item.all_day]
+def _entries(
+    items: Iterable[CalendarItem], zone: tzinfo, *, timed: bool, first: date | None = None
+) -> list[tuple[CalendarItem, date, date]]:
+    """The items that go in the lanes, with their days; timed ones only when *timed* (on :func:`_timed_day`)."""
+    out: list[tuple[CalendarItem, date, date]] = []
+    for item in items:
+        if item.all_day:
+            out.append((item, *item_days(item, zone)))
+        elif timed:
+            day = _timed_day(item, zone, first)
+            out.append((item, day, day))
+    return out
+
+
+def _timed_day(item: CalendarItem, zone: tzinfo, first: date | None) -> date:
+    """The day a timed item is shown on: its start day, or *first* when it started before and runs into it."""
+    day = item.first_day(zone)
+    if first is not None and day < first and _ends_after(item, first, zone):
+        return first
+    return day
 
 
 def build_month(
     items: Iterable[CalendarItem], zone: tzinfo, anchor: date, first_weekday: int, max_lanes: int = MONTH_LANES
 ) -> list[GridRow]:
     """The rows of *anchor*'s month with *items* laid out (timed items on their start day)."""
-    entries = _entries(grid_items(items), zone, timed=True)
-    return [
-        layout_row(week, entries, max_lanes, month=anchor.month)
-        for week in month_matrix(anchor.year, anchor.month, first_weekday)
-    ]
+    weeks = month_matrix(anchor.year, anchor.month, first_weekday)
+    entries = _entries(grid_items(items), zone, timed=True, first=weeks[0][0])
+    return [layout_row(week, entries, max_lanes, month=anchor.month) for week in weeks]
 
 
 @dataclass(slots=True)
@@ -287,9 +325,7 @@ def _timed_by_day(days: Iterable[date], timed: list[CalendarItem], zone: tzinfo)
     out: dict[date, list[_Minutes]] = {day: [] for day in days}
     first = min(out)
     for item in timed:
-        day = item.first_day(zone)
-        if day < first and _ends_after(item, first, zone):
-            day = first
+        day = _timed_day(item, zone, first)
         if day in out:
             out[day].append(_minutes(item, day, zone))
     return out
@@ -304,7 +340,7 @@ def _hour_grid(row: GridRow, timed: list[CalendarItem], zone: tzinfo) -> list[in
     first_hour = min(lo for lo, _hi, _item in found) // 60
     last_hour = -(-max(hi for _lo, hi, _item in found) // 60)
     for cell in row.days:
-        cell.timed = _blocks(spans[cell.day], first_hour)
+        cell.timed, cell.timed_more = _blocks(spans[cell.day], first_hour)
         cell.items = sorted(cell.items + [item for _lo, _hi, item in spans[cell.day]], key=_day_order)
     return list(range(first_hour, max(last_hour, first_hour + 1)))
 
@@ -331,29 +367,77 @@ def _minutes(item: CalendarItem, day: date, zone: tzinfo) -> _Minutes:
     return lo, max(hi, lo + shortest), item
 
 
-def _blocks(found: list[_Minutes], first_hour: int) -> list[TimedBlock]:
-    """The blocks of one day; items that overlap share the width (first fit, the day's widest overlap)."""
-    ordered = sorted(found, key=lambda entry: (entry[0], -entry[1]))
+_Placed = tuple[int, int, int, CalendarItem]
+
+
+def _place(found: list[_Minutes]) -> tuple[list[_Placed], int]:
+    """First fit: each item (earliest, longest first) in the first lane free at its start; and the lanes used."""
     lane_ends: list[int] = []
-    placed: list[tuple[int, int, int, CalendarItem]] = []
-    for lo, hi, item in ordered:
+    placed: list[_Placed] = []
+    for lo, hi, item in sorted(found, key=lambda entry: (entry[0], -entry[1])):
         lane = next((index for index, end in enumerate(lane_ends) if end <= lo), len(lane_ends))
         if lane == len(lane_ends):
             lane_ends.append(hi)
         else:
             lane_ends[lane] = hi
         placed.append((lo, hi, lane, item))
+    return placed, len(lane_ends)
+
+
+def _rows(lo: int, hi: int, offset: int) -> tuple[int, int]:
+    """The first row (1-based) and the row count of the minutes *lo* to *hi*, rows from minute *offset*."""
+    return (lo - offset) // SLOT_MINUTES + 1, max(1, -(-(hi - lo) // SLOT_MINUTES))
+
+
+def _more(hidden: list[_Placed], offset: int) -> list[TimedMore]:
+    """The "+N" of the *hidden* blocks: one per run of them that overlap, over the rows the run covers."""
+    groups: list[list[int]] = []  # [first minute, last minute, count]
+    for lo, hi, _lane, _item in sorted(hidden, key=lambda entry: entry[0]):
+        if groups and lo < groups[-1][1]:
+            groups[-1][1] = max(groups[-1][1], hi)
+            groups[-1][2] += 1
+        else:
+            groups.append([lo, hi, 1])
+    return [TimedMore(*_rows(lo, hi, offset), count=count) for lo, hi, count in groups]
+
+
+def _blocks(found: list[_Minutes], first_hour: int) -> tuple[list[TimedBlock], list[TimedMore]]:
+    """The blocks of one day, and its "+N".
+
+    Items that overlap share the width (first fit, the day's widest overlap); at most
+    :data:`TIMED_LANES` lanes are shown, the blocks past them are counted in a "+N".
+    """
+    placed, lanes = _place(found)
     offset = first_hour * 60
-    return [
-        TimedBlock(
-            item,
-            row=(lo - offset) // SLOT_MINUTES + 1,
-            rows=max(1, -(-(hi - lo) // SLOT_MINUTES)),
-            lane=lane,
-            lanes=len(lane_ends),
-        )
-        for lo, hi, lane, item in placed
+    shown = [entry for entry in placed if entry[2] < TIMED_LANES]
+    blocks = [
+        TimedBlock(item, *_rows(lo, hi, offset), lane=lane, lanes=min(lanes, TIMED_LANES))
+        for lo, hi, lane, item in shown
     ]
+    return blocks, _more([entry for entry in placed if entry[2] >= TIMED_LANES], offset)
+
+
+def hour_labels(hours: Iterable[int], locale: str) -> list[str]:
+    """The hour grid's labels in *locale*: ``9 AM`` where the language uses a 12-hour clock, else ``09``.
+
+    The clock is the language's own (CLDR's short time format); the 24-hour labels are the hour
+    of the ``Hm`` times the blocks and lists show. English when Babel does not know *locale*.
+    """
+    skeleton = "h" if _twelve_hour(locale) else "H"
+    day = date(2000, 1, 3)
+    return [format_date(datetime.combine(day, time(hour)), skeleton, locale) for hour in hours]
+
+
+def _twelve_hour(locale: str) -> bool:
+    """Whether *locale*'s short time format uses a 12-hour clock (``h`` or ``K``; quoted text left out)."""
+    from babel.dates import get_time_format
+
+    try:
+        pattern = get_time_format("short", locale=locale).pattern
+    except LOCALE_ERRORS:
+        pattern = get_time_format("short", locale="en").pattern
+    fields = "".join(pattern.split("'")[::2])
+    return "h" in fields or "K" in fields
 
 
 @dataclass(frozen=True, slots=True)

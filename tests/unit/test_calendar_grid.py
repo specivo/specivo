@@ -23,10 +23,13 @@ from specivo.services.week_start import (
 )
 from specivo.web.calendar_grid import (
     MONTH_LANES,
+    TIMED_LANES,
     WEEK_LANES,
+    TimedMore,
     build_month,
     build_week,
     grid_items,
+    hour_labels,
     layout_row,
     month_matrix,
     wanted_kinds,
@@ -347,3 +350,78 @@ def test_a_timed_item_from_before_the_week_shows_on_its_first_day() -> None:
     monday = week.row.days[0]
     assert monday.day == date(2026, 12, 7) and monday.items == [overnight]
     assert week.hours == [0, 1] and (monday.timed[0].row, monday.timed[0].rows) == (1, 4)
+
+
+def meeting_at(title: str, start: datetime, minutes: int) -> CalendarItem:
+    return item(title, start, start + timedelta(minutes=minutes), kind="meeting", all_day=False)
+
+
+def test_a_half_hour_block_is_short_and_a_longer_one_is_not() -> None:
+    at = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
+    week = build_week(
+        [
+            meeting_at("Stand-up", at, 30),
+            meeting_at("Check-in", at + timedelta(hours=1), 15),
+            meeting_at("Workshop", at + timedelta(hours=2), 60),
+        ],
+        UTC,
+        date(2026, 12, 3),
+        MONDAY,
+    )
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert [(b.item.title, b.rows, b.short) for b in thursday.timed] == [
+        ("Stand-up", 1, True),
+        ("Check-in", 1, True),
+        ("Workshop", 2, False),
+    ]
+
+
+def test_a_day_shows_three_overlapping_lanes_and_counts_the_rest() -> None:
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    # Five meetings at 10:00 (the fourth and fifth past the lanes), and a later run of four at 14:00.
+    morning = [meeting_at(f"Morning {n}", at, 60) for n in range(5)]
+    afternoon = [meeting_at(f"Afternoon {n}", at + timedelta(hours=4), 30) for n in range(4)]
+    alone = meeting_at("Alone", at + timedelta(hours=6), 30)
+    week = build_week([*morning, *afternoon, alone], UTC, date(2026, 12, 3), MONDAY)
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert TIMED_LANES == 3
+    assert len(thursday.timed) == 7 and {b.lanes for b in thursday.timed} == {3}
+    assert max(b.lane for b in thursday.timed) == 2
+    # Rows from 10:00: the morning run is rows 1-2, the afternoon one row 9.
+    assert thursday.timed_more == [TimedMore(row=1, rows=2, count=2), TimedMore(row=9, rows=1, count=1)]
+    # The day's list still holds every item: "+N" opens it.
+    assert len(thursday.items) == 10
+
+
+def test_a_day_with_three_lanes_or_fewer_has_no_plus_n() -> None:
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    week = build_week([meeting_at(f"Call {n}", at, 30) for n in range(3)], UTC, date(2026, 12, 3), MONDAY)
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert len(thursday.timed) == 3 and thursday.timed_more == []
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en", ["12 AM", "9 AM", "12 PM", "2 PM"]),
+        ("th", ["00", "09", "12", "14"]),
+        ("fr", ["00", "09", "12", "14"]),
+        ("zh", ["0时", "9时", "12时", "14时"]),
+        ("not-a-locale", ["12 AM", "9 AM", "12 PM", "2 PM"]),
+    ],
+)
+def test_hour_labels_follow_the_languages_clock(locale: str, expected: list[str]) -> None:
+    assert hour_labels([0, 9, 12, 14], locale) == expected
+
+
+def test_month_shows_a_timed_item_begun_before_the_grid_on_its_first_day() -> None:
+    # December 2026 from Monday: the grid starts on 30 Nov. A meeting from 29 Nov 22:00 to 30 Nov 01:00 runs into it.
+    overnight = meeting_at("Overnight release", datetime(2026, 11, 29, 22, 0, tzinfo=UTC), 180)
+    rows = build_month([overnight], UTC, date(2026, 12, 1), MONDAY)
+    assert rows[0].days[0].day == date(2026, 11, 30) and rows[0].days[0].items == [overnight]
+    # One that ended before the grid's first day is not shown.
+    ended = meeting_at("Earlier call", datetime(2026, 11, 29, 20, 0, tzinfo=UTC), 60)
+    assert all(not c.items for row in build_month([ended], UTC, date(2026, 12, 1), MONDAY) for c in row.days)
+    # In Bangkok the same meeting starts on 30 Nov (05:00) and stays on that day.
+    rows = build_month([overnight], BANGKOK, date(2026, 12, 1), MONDAY)
+    assert rows[0].days[0].items == [overnight]
