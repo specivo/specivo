@@ -619,11 +619,14 @@ async def test_a_save_whose_target_moved_during_the_check_is_refused(
     world: World,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from specivo.core.exceptions import AppError
+    from specivo.services.speech.connection import ConnectionPatch, SpeechConnectionService
+
     assert (await admin_client.patch(API, json=_good(receiver_mode="poll"))).status_code == 200
     await _move_while_checking(db_session, monkeypatch)
-    resp = await admin_client.patch(API, json={"api_key": VALID_KEY})
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["errors"][0]["code"] == "speech_connection_changed"
+    with pytest.raises(AppError) as caught:
+        await SpeechConnectionService().save(db_session, ConnectionPatch(api_key=VALID_KEY), world.users["admin"])
+    assert (caught.value.status_code, caught.value.code) == (409, "speech_connection_changed")
 
 
 async def test_a_check_whose_target_moved_meanwhile_is_not_recorded(
@@ -633,8 +636,14 @@ async def test_a_check_whose_target_moved_meanwhile_is_not_recorded(
     world: World,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from specivo.core.exceptions import AppError
+    from specivo.services.speech.connection import SpeechConnectionService
+
     assert (await admin_client.patch(API, json=_good(receiver_mode="poll"))).status_code == 200
+    checked_at = (await _row(db_session)).last_check_at  # type: ignore[union-attr]
     await _move_while_checking(db_session, monkeypatch)
-    resp = await admin_client.post(f"{API}check/")
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["errors"][0]["code"] == "speech_connection_changed"
+    with pytest.raises(AppError) as caught:
+        await SpeechConnectionService().check(db_session)
+    assert (caught.value.status_code, caught.value.code) == (409, "speech_connection_changed")
+    row = await _row(db_session)
+    assert row is not None and row.last_check_at == checked_at

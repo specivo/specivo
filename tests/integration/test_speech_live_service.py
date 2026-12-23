@@ -3,8 +3,9 @@
 Skipped unless ``SPEECH_URL`` and ``SPEECH_API_KEY`` are set (wiki "Local Dev
 Environment"). It reads the capabilities, uploads one second of a generated
 tone (no speech, no recording of anybody), asks for a transcription, waits up
-to two minutes for the job to end, reads the transcript when there is one,
-then deletes the job and the file. The key is never printed.
+to five minutes for the job to end, reads the transcript when there is one,
+then deletes the job and the file, also when a step failed (an open job
+is left to the service's retention). The key is never printed.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ pytestmark = [
 ]
 
 FINAL = {"succeeded", "failed", "cancelled"}
+WAIT_SECONDS = 300
 
 
 def _tone(seconds: float = 1.0, rate: int = 16000) -> bytes:
@@ -63,22 +65,39 @@ async def test_the_client_speaks_to_the_real_service() -> None:
         stored = await client.upload_file(
             stream, filename="recording.wav", content_type="audio/wav", client_ref=f"specivo-test-{uuid.uuid4().hex}"
         )
-        job = await client.create_transcription(
-            {"file_id": stored["id"], "language": "en", "diarization": "off", "client_ref": stored["client_ref"]}
-        )
-        for _ in range(60):
-            job = await client.get_job(job["id"])
-            if job["status"] in FINAL:
-                break
-            await asyncio.sleep(2)
-        assert job["status"] in FINAL, job["status"]
-        if job["status"] == "succeeded":
-            transcript = await client.get_transcript(job["result"]["transcript_id"])
-            assert isinstance(transcript, dict) and transcript.get("version") == 1
+        job: dict = {}
+        try:
+            job = await client.create_transcription(
+                {"file_id": stored["id"], "language": "en", "diarization": "off", "client_ref": stored["client_ref"]}
+            )
+            job = await _wait(client, job["id"])
+            assert job["status"] in FINAL, f"job still {job['status']} after {WAIT_SECONDS} s"
+            if job["status"] == "succeeded":
+                transcript = await client.get_transcript(job["result"]["transcript_id"])
+                assert isinstance(transcript, dict) and transcript.get("version") == 1
+        finally:
+            await _clean_up(client, job, stored["id"])
+
+
+async def _wait(client: SpeechClient, job_id: str) -> dict:
+    """The job once it ended, or as it is after :data:`WAIT_SECONDS` (an on-demand pool may start slowly)."""
+    job = await client.get_job(job_id)
+    for _ in range(WAIT_SECONDS // 5):
+        if job["status"] in FINAL:
+            break
+        await asyncio.sleep(5)
+        job = await client.get_job(job_id)
+    return job
+
+
+async def _clean_up(client: SpeechClient, job: dict, file_id: str) -> None:
+    """Delete the job (an open one cannot be: 409, left to the service's retention) and the file."""
+    if job.get("id"):
         try:
             await client.delete_job(job["id"])
-        finally:
-            try:
-                await client.delete_file(stored["id"])
-            except SpeechApiError as exc:
-                assert exc.code in {"not_found", "file_in_use"}, exc.code
+        except SpeechApiError as exc:
+            assert exc.code in {"job_active", "not_found"}, exc.code
+    try:
+        await client.delete_file(file_id)
+    except SpeechApiError as exc:
+        assert exc.code in {"not_found", "file_in_use"}, exc.code

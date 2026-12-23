@@ -252,7 +252,7 @@ def test_the_client_repr_never_shows_the_key() -> None:
 
 
 async def test_a_retry_after_that_is_not_ascii_digits_is_ignored_not_raised(sleeps: Sleeps) -> None:
-    answers = iter([httpx.Response(503, headers={"Retry-After": "\u00b2"}), httpx.Response(200, json=CAPABILITIES)])
+    answers = iter([httpx.Response(503, headers=[(b"retry-after", b"\xb2")]), httpx.Response(200, json=CAPABILITIES)])
     async with SpeechClient(
         BASE_URL, VALID_KEY, transport=httpx.MockTransport(lambda r: next(answers)), sleep=sleeps
     ) as c:
