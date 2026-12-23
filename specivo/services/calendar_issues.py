@@ -135,7 +135,7 @@ class IssueItems:
             query.reader,
             [_facts(issue, closed) for issue, _name, closed in rows],
             query.window.today,
-            readable=query.scope.readable,
+            readable=query.scope.readable_for(query.reader),
         )
         out: list[CalendarItem] = []
         for issue, status_name, closed in rows:
@@ -237,7 +237,7 @@ async def overdue_items(query: CalendarQuery) -> tuple[list[CalendarItem], bool]
         query.reader,
         [_facts(issue, False) for issue, _name, _closed in rows],
         query.window.today,
-        readable=query.scope.readable,
+        readable=query.scope.readable_for(query.reader),
     )
     items = [
         _Row(issue, status_name, False, markers.get(issue.id, ())).item(ISSUE_DUE, issue.due_date)

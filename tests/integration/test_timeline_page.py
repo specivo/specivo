@@ -22,6 +22,7 @@ from specivo.core.config import get_settings
 from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule
 from specivo.models.user import User
+from specivo.models.version import Version
 from specivo.services import calendar_service
 from specivo.services.auth_service import _make_access_token
 from tests.integration.calendar_world import member
@@ -308,6 +309,31 @@ async def test_unusable_filters_are_dropped_with_a_notice(client: AsyncClient, t
     both = await get(client, tw.alex, page_url(tw, "version=99999999999&assignee=me"))
     assert 'data-testid="tl-dropped-filters"' in both.text
     assert 'data-filter-chip="assignee"' not in both.text
+
+
+async def test_an_unreadable_version_is_dropped_like_an_unknown_one(
+    client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld, issues
+) -> None:
+    elsewhere = Version(project_id=tw.world.hidden.id, name="Hidden 3.1", status="open", sharing="system")
+    db_session.add(elsewhere)
+    await db_session.commit()
+
+    for version_id in (elsewhere.id, 2_147_483_000):
+        resp = await get(client, tw.alex, page_url(tw, f"version={version_id}&assignee=me&{DECEMBER}"))
+        assert resp.status_code == 200
+        html = resp.text
+        assert 'data-testid="tl-dropped-filters"' in html
+        assert 'data-filter-chip="version"' not in html and "version=" not in endpoint(html)
+        assert "Hidden 3.1" not in html
+        # Only the version is dropped: the assignee filter stays.
+        assert 'data-filter-chip="assignee"' in html
+        assert table_refs(html) == [issues["walls"].display_key]
+
+
+async def test_a_non_ascii_digit_id_is_no_id(client: AsyncClient, tw: TimelineWorld, issues) -> None:
+    for query in ("version=\u00b2", "sprint=\u00b2", "version=\u0663"):
+        resp = await get(client, tw.alex, page_url(tw, query))
+        assert resp.status_code == 200, query
 
 
 async def test_the_unknown_assignee_notice_repeats_only_a_login(client: AsyncClient, tw: TimelineWorld, issues) -> None:

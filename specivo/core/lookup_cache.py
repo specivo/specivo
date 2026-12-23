@@ -14,11 +14,14 @@ the database (``specivo.services.activity_lookups``).
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import make_transient_to_detached
+from sqlalchemy.orm.attributes import set_committed_value
 
 
 @dataclass
@@ -56,13 +59,32 @@ async def get_lookups(session: AsyncSession) -> Lookups:
     )
 
     _cache = Lookups(
-        trackers=list(trackers_r.scalars().all()),
-        statuses=list(statuses_r.scalars().all()),
-        priorities=list(priorities_r.scalars().all()),
-        activities=list(activities_r.scalars().all()),
+        trackers=_detached(trackers_r.scalars().all()),
+        statuses=_detached(statuses_r.scalars().all()),
+        priorities=_detached(priorities_r.scalars().all()),
+        activities=_detached(activities_r.scalars().all()),
     )
     _loaded_at = time.monotonic()
     return _cache
+
+
+def _detached(rows: Sequence[Any]) -> list[Any]:
+    """Copies of *rows* with their columns loaded, in no session.
+
+    The cache outlives the session that loaded it. Had it kept that session's
+    own instances, a rollback there (a request that fails after reading the
+    lookups) would expire them, and every later reader in the worker would get
+    a ``DetachedInstanceError`` on the first attribute until the copy ran out.
+    """
+    copies = []
+    for row in rows:
+        mapper = inspect(row).mapper
+        copy = mapper.class_manager.new_instance()
+        for attr in mapper.column_attrs:
+            set_committed_value(copy, attr.key, getattr(row, attr.key))
+        make_transient_to_detached(copy)
+        copies.append(copy)
+    return copies
 
 
 def invalidate_lookups() -> None:

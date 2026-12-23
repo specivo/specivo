@@ -7,7 +7,7 @@ import logging
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
@@ -51,6 +51,7 @@ from specivo.core.middleware import (
     TokenRefreshMiddleware,
 )
 from specivo.core.path_guard import ControlCharacterPathMiddleware
+from specivo.core.path_ids import bounded_path_ids
 from specivo.core.plugin_manager import PluginManager, bootstrap
 from specivo.core.redis import close_redis, get_redis
 from specivo.core.statement_timeout import RequestClass, StatementTimeoutMiddleware, set_local_sql, timeout_ms
@@ -414,8 +415,10 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
             ],
         }
 
-    # API router — behind stealth prefix when configured
-    application.include_router(api_router, prefix=sp)
+    # API router — behind stealth prefix when configured. An int path id no row can have is a 404
+    # (specivo.core.path_ids), on the API and the web pages alike.
+    bounded_ids = [Depends(bounded_path_ids)]
+    application.include_router(api_router, prefix=sp, dependencies=bounded_ids)
 
     # Plugin routers — mounted after core API router so plugin endpoints
     # are available under the same /api/v1 prefix.
@@ -456,7 +459,7 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     mount_mcp(application, prefix=f"{sp}/mcp")
 
     # Web pages — behind stealth prefix, AFTER API router (catch-all paths)
-    application.include_router(web_router, prefix=sp)
+    application.include_router(web_router, prefix=sp, dependencies=bounded_ids)
 
     # Health check — behind stealth prefix.
     # Returns minimal info publicly; detailed diagnostics require admin auth.

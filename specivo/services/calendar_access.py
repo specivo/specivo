@@ -213,9 +213,13 @@ async def readable_issues_clause(session: AsyncSession, reader: User) -> ColumnE
 
 
 async def query_readable(query: CalendarQuery) -> ColumnElement[bool]:
-    """The issues *query*'s reader may see: the clause its scope carries, else :func:`readable_issues_clause`."""
-    if query.scope.readable is not None:
-        return query.scope.readable
+    """The issues *query*'s reader may see: the clause its scope carries for them, else a new one.
+
+    (:func:`readable_issues_clause`; a scope built for another reader lends nothing, ``ResolvedScope.readable_for``.)
+    """
+    carried = query.scope.readable_for(query.reader)
+    if carried is not None:
+        return carried
     return await readable_issues_clause(query.session, query.reader)
 
 

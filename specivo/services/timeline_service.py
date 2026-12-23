@@ -44,7 +44,8 @@ key's project limit) is no row, no end of a dependency, not unscheduled and
 not counted. A parent the reader may not see is not named. A project that
 does not exist, one the reader may not read and one with issue tracking off
 answer the same 404; so does an assignee filter naming a person the reader
-may not list.
+may not list, and a version filter naming a version of a project where the
+reader may not view issues (the same 404 as a version that does not exist).
 
 **Derived.** An issue with any child is a parent, whether or not the reader
 may see the child: the scheduling cascade derives its dates from all of them
@@ -302,14 +303,33 @@ def _id_or_none(value: str | None, name: str) -> int | str | None:
         return None
     if text == NONE:
         return NONE
-    if _is_id(text):
+    if is_id(text):
         return int(text)
     raise ValidationError(f"{name} is an id or 'none'", field=name)
 
 
-def _is_id(text: str) -> bool:
-    """*text* is an int4 id: ASCII digits only, at most :data:`MAX_ID`."""
+def is_id(text: str) -> bool:
+    """*text* is an int4 id: ASCII digits only, at most :data:`MAX_ID` (``"²".isdigit()`` is true; ``int`` fails)."""
     return text.isascii() and text.isdigit() and len(text) <= 10 and int(text) <= MAX_ID
+
+
+def version_not_found(version_id: int) -> NotFoundError:
+    """The one answer for a version filter naming a version that does not exist and one the reader may not read."""
+    return NotFoundError(f"Version '{version_id}' not found", field="version")
+
+
+async def version_filter(session: AsyncSession, reader: User, value: str | None) -> int | str | None:
+    """A version filter: a version id, ``none``, or None (no filter).
+
+    422 (``version``) for a value that is neither an id nor ``none``. An id must name a version of a
+    project where *reader* holds ``view_issues`` (the versions a row names, ``row_versions``): one that
+    does not exist and one the reader may not read answer the same 404, so the filter tells nothing of
+    the versions the reader cannot see.
+    """
+    wanted = _id_or_none(value, "version")
+    if isinstance(wanted, int) and wanted not in await row_versions(session, reader, [wanted]):
+        raise version_not_found(wanted)
+    return wanted
 
 
 def _on(column: InstrumentedAttribute[int | None], wanted: int | str | None) -> ColumnElement[bool] | None:
@@ -334,7 +354,7 @@ def _window_days(window: TimeWindow, reader: User) -> Days:
 def _key_of(ref: str) -> tuple[str, int] | None:
     """The project key and number of an issue key (``ACME-12``: ``("ACME", 12)``); None for anything else."""
     prefix, _sep, number = ref.strip().rpartition("-")
-    if not prefix or len(prefix) > 128 or not _is_id(number):
+    if not prefix or len(prefix) > 128 or not is_id(number):
         return None
     return prefix.upper(), int(number)
 
@@ -449,7 +469,7 @@ class TimelineService:
         parts: list[ColumnElement[bool] | None] = [
             Issue.project_id == reading.project.id,
             reading.readable,
-            _on(Issue.fixed_version_id, _id_or_none(filters.version, "version")),
+            _on(Issue.fixed_version_id, await version_filter(reading.session, reading.reader, filters.version)),
             _on(Issue.sprint_id, _id_or_none(filters.sprint, "sprint")),
             await _assignee_clause(reading.session, reading.reader, filters.assignee),
             await _status_clause(reading.session, filters.status),
@@ -608,7 +628,7 @@ async def _reading(session: AsyncSession, reader: User, key: str) -> _Reading:
     if scope.project is None or not await has_issue_module(session, scope.project.id):
         raise project_not_found(key)
     readable = await readable_issues_clause(session, reader)
-    return _Reading(session, reader, scope.project, readable, replace(scope, readable=readable))
+    return _Reading(session, reader, scope.project, readable, scope.with_readable(reader, readable))
 
 
 async def _shown(

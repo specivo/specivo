@@ -8,9 +8,14 @@ issue of the project. Now each alternative bounds one date column.
   for every combination of start, due, open or closed, and window position
   (today inside, before and after the window, open ends).
 - Plans: with 3,000 undated issues and a few dozen dated ones, analyzed, the
-  timeline's row read and its span read use ``ix_issues_project_start_date``
-  and ``ix_issues_project_due_date``. ``ANALYZE`` writes the statistics in
-  place, so the plan test is ``serial``.
+  timeline's row read and its span read go through a date index
+  (``ix_issues_project_start_date``, ``ix_issues_project_due_date`` or
+  ``ix_issues_project_dated_status``), and no scan of ``issues`` reads every
+  issue of the project (no sequential scan, no index scan without a
+  condition, no index on the project alone). ``ANALYZE`` writes the
+  statistics in place, so the plan test is ``serial``. The tables the reads
+  touch are analyzed right before the probe, so statistics other tests left
+  behind do not pick the plan, and the probe runs under a statement timeout.
 """
 
 from __future__ import annotations
@@ -29,7 +34,7 @@ from specivo.services.calendar_markers import CLOSED_CATEGORIES
 from specivo.services.timeline_dates import Days, open_status_ids, overlaps, scheduled
 from specivo.services.timeline_service import TimelineService
 from tests.integration.timeline_world import NOW, TimelineWorld, build_timeline_world, close, dated, dec
-from tests.sql_plans import index_names, recorded
+from tests.sql_plans import plan_of, recorded
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -130,15 +135,40 @@ async def _seed_undated(db: AsyncSession, tw: TimelineWorld, like: int, rows: in
     )
 
 
+#: The date indexes a bounded date read goes through (migration 0151).
+_DATE_INDEXES = frozenset(
+    {"ix_issues_project_start_date", "ix_issues_project_due_date", "ix_issues_project_dated_status"}
+)
+#: Indexes that bound issues by project alone: read through them, the timeline reads every issue of the project.
+_PROJECT_ONLY_INDEXES = frozenset({"ix_issues_project_created", "ix_issues_project_id_id"})
+#: The tables the timeline's reads join; analyzed before the probe.
+_READ_TABLES = "issues, issue_statuses, projects, enabled_modules, issue_relations"
+
+
+def _whole_reads(nodes: list[dict]) -> list[str]:
+    """The plan nodes of *nodes* that read issues without a condition that bounds them (a description each)."""
+    found: list[str] = []
+    for node in nodes:
+        kind = node.get("Node Type", "")
+        if node.get("Relation Name") == "issues" and kind == "Seq Scan":
+            found.append(kind)
+        index = node.get("Index Name")
+        on_issues = index is not None and index.startswith(("ix_issues_", "issues_"))
+        if on_issues and (index in _PROJECT_ONLY_INDEXES or "Index Cond" not in node):
+            found.append(f"{kind} on {index}")
+    return found
+
+
 @pytest.mark.serial
 async def test_the_timeline_reads_through_the_date_indexes(db_session: AsyncSession) -> None:
+    await db_session.execute(text("SET LOCAL statement_timeout = '60s'"))
     tw = await build_timeline_world(db_session, "TDX")
     template = await dated(db_session, tw, "Template", None, None)
     for day in range(30):
         await dated(db_session, tw, f"Dated {day}", dec(1) + timedelta(days=day), None if day % 3 else dec(28))
         await dated(db_session, tw, f"Due {day}", None, date(2026, 6, 1) + timedelta(days=day * 7))
     await _seed_undated(db_session, tw, template.id, 3000)
-    await db_session.execute(text("ANALYZE issues"))
+    await db_session.execute(text(f"ANALYZE {_READ_TABLES}"))
 
     timeline = TimelineService()
     with recorded(db_session, "start_date") as statements:
@@ -148,16 +178,7 @@ async def test_the_timeline_reads_through_the_date_indexes(db_session: AsyncSess
     reads = [(sql, params) for sql, params in dated_reads if "IS NOT NULL" in sql]
     assert len(reads) >= 2
     for sql, params in reads:
-        used = await index_names(db_session, sql, params)
-        assert used & {
-            "ix_issues_project_start_date",
-            "ix_issues_project_due_date",
-            "ix_issues_project_dated_status",
-        }, (
-            used,
-            sql,
-        )
-        assert "ix_issues_project_created" not in used, (used, sql)
-        # The default window may use the primary key to fetch the bounded set of candidate IDs.
-        if "UNION ALL" not in sql:
-            assert "issues_pkey" not in used, (used, sql)
+        nodes = await plan_of(db_session, sql, params)
+        used = {node["Index Name"] for node in nodes if "Index Name" in node}
+        assert used & _DATE_INDEXES, (used, sql)
+        assert not _whole_reads(nodes), (_whole_reads(nodes), sql)

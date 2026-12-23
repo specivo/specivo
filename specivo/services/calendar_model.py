@@ -287,7 +287,24 @@ class ResolvedScope:
     project: Project | None = None
     #: The reader's ``calendar_access.readable_issues_clause``, when the caller has built it already (the
     #: timeline builds it once per read); None: each read builds it (``calendar_access.query_readable``).
+    #: Set it with :meth:`with_readable`, which ties it to its reader; read it with :meth:`readable_for`.
     readable: ColumnElement[bool] | None = field(default=None, compare=False, repr=False)
+    #: The id of the reader :attr:`readable` was built for.
+    readable_reader_id: int | None = field(default=None, compare=False, repr=False)
+
+    def with_readable(self, reader: User, clause: ColumnElement[bool]) -> ResolvedScope:
+        """This scope carrying *clause*, *reader*'s ``readable_issues_clause``."""
+        return replace(self, readable=clause, readable_reader_id=reader.id)
+
+    def readable_for(self, reader: User) -> ColumnElement[bool] | None:
+        """The clause this scope carries if it was built for *reader*; None (build it afresh) for anyone else.
+
+        A scope resolved for one reader and passed to a read of another must never lend the first one's
+        visibility: the other reader's read then builds its own clause.
+        """
+        if self.readable is None or self.readable_reader_id != reader.id:
+            return None
+        return self.readable
 
     @property
     def subject_id(self) -> int:
