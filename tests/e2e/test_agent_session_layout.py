@@ -90,6 +90,8 @@ def test_suggestions_open_under_the_field_and_show_at_most_five(sized_page: Page
     page = sized_page
     tracker = ConsoleErrorTracker().attach(page)
     page.goto(f"/projects/{long_session['key']}/agent-sessions/{long_session['main']}/")
+    # The sidebar's partials load after the page and can move the content: open the lists after them.
+    page.wait_for_load_state("networkidle")
     for testid in ("as-issues", "as-subagents-section"):
         section = page.get_by_test_id(testid)
         field = section.get_by_role("combobox", name="Issue")
