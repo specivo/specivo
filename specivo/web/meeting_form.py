@@ -106,6 +106,26 @@ def person_chip(participant: ParticipantOut) -> Person | None:
     return Person(f"u:{participant.role}:{user.id}", user.name, participant.role, "u")
 
 
+_A_DAY = timedelta(hours=24)
+
+
+def _minute(value: datetime) -> datetime:
+    """A local time as the form writes it: naive, to the minute."""
+    return value.replace(tzinfo=None, second=0, microsecond=0)
+
+
+def _needed_end_date(starts: datetime, ends: datetime | None) -> str:
+    """The end date the form shows: only for a meeting of 24 hours or more, which the times alone cannot rebuild.
+
+    Shorter ones end on the start's day or the next (23:30 to 00:30) and keep it empty, so moving the
+    date of an overnight meeting moves its end too.
+    """
+    if ends is None:
+        return ""
+    start, end = _minute(starts), _minute(ends)
+    return end.date().isoformat() if end - start >= _A_DAY else ""
+
+
 def form_from_meeting(meeting: Meeting, participants: list[ParticipantOut]) -> MeetingForm:
     """The form of an existing meeting: its date and times in its own zone."""
     zone = recipient_timezone(meeting.timezone)
@@ -117,7 +137,7 @@ def form_from_meeting(meeting: Meeting, participants: list[ParticipantOut]) -> M
         date=starts.date().isoformat(),
         start_time=starts.strftime("%H:%M"),
         end_time=ends.strftime("%H:%M") if ends is not None else "",
-        end_date=ends.date().isoformat() if ends is not None and ends.date() > starts.date() else "",
+        end_date=_needed_end_date(starts, ends),
         timezone=meeting.timezone,
         location=meeting.location or "",
         visibility=meeting.visibility,

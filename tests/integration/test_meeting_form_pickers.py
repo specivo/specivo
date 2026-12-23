@@ -302,3 +302,35 @@ async def test_an_end_date_that_cannot_be_used_is_a_form_error(
     assert resp.status_code == 422, resp.text
     assert f'data-testid="meeting-error-{error}"' in resp.text
     assert await db_session.scalar(select(Meeting.id).where(Meeting.project_id == world.project.id)) is None
+
+
+@pytest.mark.parametrize(
+    ("ends_at", "end_date"),
+    [
+        ("2026-12-11T00:30:00", ""),  # overnight: the times alone rebuild the end
+        ("2026-12-11T23:30:00", "2026-12-11"),  # exactly 24 hours
+        ("2026-12-12T05:30:00", "2026-12-12"),  # 30 hours
+    ],
+)
+async def test_the_end_date_is_filled_only_when_the_times_cannot_rebuild_the_end(
+    client: AsyncClient, world: World, ends_at: str, end_date: str
+) -> None:
+    created = await create_meeting(client, world, starts_at="2026-12-10T23:30:00", ends_at=ends_at)
+    form = (await get(client, world, "author", page_url(world, created["number"]) + "edit/")).text
+    assert f'name="end_date" type="date" class="form-input" value="{end_date}"' in form
+
+
+async def test_an_overnight_meeting_moves_to_another_day_from_the_form(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    created = await create_meeting(client, world, starts_at="2026-12-10T23:30:00", ends_at="2026-12-11T00:30:00")
+    body = [
+        *form_data(date="2026-12-12", start_time="23:30", end_time="00:30", end_date=""),
+        ("lock_version", str(created["lock_version"])),
+    ]
+    resp = await post_form(client, world, "author", page_url(world, created["number"]) + "edit/", body)
+    assert resp.status_code == 303, resp.text
+    stored = await db_session.scalar(select(Meeting).where(Meeting.id == created["id"]))
+    await db_session.refresh(stored)
+    assert stored is not None and stored.ends_at is not None
+    assert (stored.ends_at - stored.starts_at).total_seconds() == 3600
