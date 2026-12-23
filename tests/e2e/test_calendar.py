@@ -500,7 +500,9 @@ def test_week_hour_grid_caps_lanes_and_plus_n_opens_the_day(admin_page: Page, me
     assert title and time and abs(title["y"] - time["y"]) < 4, (title, time)
     # "+2" opens the day's list in the popover, next to it, and Escape gives the focus back.
     more = column.get_by_test_id("cal-hours-more").get_by_role("link")
-    expect(more).to_have_text("+2")
+    # Visible "+2"; its name goes on for screen readers ("+2 more items at this time: <day>").
+    expect(more).to_have_text(re.compile(r"^\+2 more items at this time: "))
+    assert more.evaluate("link => link.firstChild.textContent") == "+2"
     with admin_page.expect_request(lambda r: popover_request(r.url, r.headers, day)):
         more.click()
     expect(grid.popover).to_be_visible()

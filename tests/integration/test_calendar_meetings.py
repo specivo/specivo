@@ -245,7 +245,7 @@ async def test_a_block_gives_its_start_end_and_kind(client: AsyncClient, world: 
     assert "sp-cal-block-short" not in block.attrs["class"]
     link = next(node for node in block.iter() if node.tag == "a")
     assert link.attrs["title"] == "Meeting: Weekly sync"
-    times = [node.attrs["datetime"] for node in block.find_all("time")]
+    times = [node.attrs["datetime"] for node in block.iter() if node.tag == "time"]
     assert times == ["2026-12-03T03:00:00+00:00", "2026-12-03T03:45:00+00:00"]
     text = " ".join(block.all_text().split())
     # Shown "10:00–10:45" (the text nodes joined by spaces here); read "10:00 until 10:45, Meeting: Weekly sync".
@@ -305,7 +305,8 @@ async def test_a_week_days_heading_opens_its_list_when_it_has_items(client: Asyn
     grid = cells(html)
     (link,) = grid["2026-12-03"].find_all(data_testid="cal-wcol-link")
     assert link.attrs["data-sp-cal-more"] == "2026-12-03" and link.attrs["href"].endswith("#sp-cal-dayl")
-    assert link.all_text().startswith("Thu 3 : Thursday, December 3, 2026")  # the visible text first
+    text = link.all_text()
+    assert text.startswith("Thu 3 : ") and "December 3, 2026" in text and "1 item" in text  # the visible text first
     assert grid["2026-12-04"].find_all(data_testid="cal-wcol-link") == []
 
 
