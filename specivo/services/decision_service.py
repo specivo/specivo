@@ -26,6 +26,10 @@ heading "8. Decision log"):
 - **Delete**: the row goes with its deciders and links. A decision it had
   superseded keeps status ``superseded`` with ``superseded_by`` empty: nothing
   is reopened silently.
+- **Quote copies**: a decision whose source is an excerpt of a meeting (at
+  create, or an update that gives it a new one) is recorded as an
+  ``unknown`` quote copy (``quote_copies.record_decision``): a redaction of
+  the meeting lists it. The record goes with the decision.
 - **Audit**: ``DECISION_CREATED`` / ``UPDATED`` / ``SUPERSEDED`` / ``DELETED``
   with the number, the changed field names, the channel (``source``: ``api``,
   ``mcp`` or ``web``) and, through a key, the person acted for; never text.
@@ -56,7 +60,7 @@ from specivo.models.journal import Journal
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.decision import MAX_DECIDERS
-from specivo.services import decision_access, provenance
+from specivo.services import decision_access, provenance, quote_copies
 from specivo.services.decision_items import NO_SOURCE, Source, materialize, resolve_source
 from specivo.services.entity_link_people import shows_people
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE
@@ -298,6 +302,8 @@ class DecisionService:
         )
         session.add(decision)
         await session.flush()
+        # A source excerpt: the title and statement may hold the meeting's words (the transcript's lock is held).
+        await quote_copies.record_decision(session, decision)
         await self._replace_deciders(session, decision, data.deciders, users, actor)
         await log(session, AuditEvent.DECISION_CREATED, decision, actor, channel)
         return decision
@@ -324,7 +330,11 @@ class DecisionService:
         await session.refresh(decision, with_for_update=True)
         if data.lock_version != decision.lock_version:
             raise ConflictError(_("The decision was changed by someone else; reload it and try again"))
+        excerpt_before = decision.source_excerpt_id
         changed = _apply_fields(decision, data, source)
+        if decision.source_excerpt_id is not None and decision.source_excerpt_id != excerpt_before:
+            # A new source excerpt (made by materialize, under the transcript's lock): record it like a create.
+            await quote_copies.record_decision(session, decision)
         if data.deciders is not None:
             users = await self._decider_users(session, actor, data.deciders)
             if await self._replace_deciders(session, decision, data.deciders, users, actor):

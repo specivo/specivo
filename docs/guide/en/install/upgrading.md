@@ -237,13 +237,24 @@ answer 404 as before, and are revoked when such an account is reactivated. No ac
 
 An issue created from meeting passages now records that it holds, or may hold, the passages' words,
 and redacting a passage lists the issues that still hold them (see
-[Issues that hold a copy of the words](../projects/meeting-review.md#issues-that-hold-a-copy-of-the-words)).
+[Issues and decisions that hold a copy of the words](../projects/meeting-review.md#issues-and-decisions-that-hold-a-copy-of-the-words)).
 In a meeting with a redaction, new issues get the link to the passages, never the words. Earlier
 versions did not record whether the quote was copied, so migration `0179` (new table
 `passage_quote_copies`) marks every issue created from passages before the upgrade as "may hold the
 words": every redaction of that meeting lists them. An issue whose link to the passages was removed
 before the upgrade has no record and is not listed; if you redact such a meeting, check those issues
 yourself. No action is needed otherwise.
+
+### Redactions also list decisions and issues made from action items (migration `0180`)
+
+A redaction now also lists the decisions whose source is a selection or a passage of the meeting,
+and the issues made from the meeting's action items (see
+[Issues and decisions that hold a copy of the words](../projects/meeting-review.md#issues-and-decisions-that-hold-a-copy-of-the-words)).
+Migration `0180` adds `decision_id` to `passage_quote_copies` and records, as "may hold the words",
+every existing decision with an excerpt of a meeting as its source and every issue made from an
+action item. A decision whose passages were deleted before the upgrade
+lost its excerpt and is not listed. In the REST response, `quote_copies` gets a `decisions` list and
+every entry a `kind` (`issue` or `decision`); `hidden_count` counts both. No action is needed.
 
 ## Upgrading to 0.20.0
 

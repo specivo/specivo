@@ -226,10 +226,12 @@ async def visible_items(session: AsyncSession, user: User, items: list[tuple[str
     return {item for item in items if reader.visible(item)}
 
 
-async def describe_items(session: AsyncSession, visible: set[tuple[str, int]]) -> dict[Any, Any]:
-    """The display data (``LinkNode``) of the *visible* items only."""
+async def describe_items(
+    session: AsyncSession, visible: set[tuple[str, int]], kinds: tuple[str, ...] = (ISSUE, WIKI_PAGE)
+) -> dict[Any, Any]:
+    """The display data (``LinkNode``) of the *visible* items of *kinds* only."""
     nodes: dict[Any, Any] = {}
-    for kind in (ISSUE, WIKI_PAGE):
+    for kind in kinds:
         ids = {item[1] for item in visible if item[0] == kind}
         if ids:
             nodes.update(await item_type(kind).describe(session, ids))

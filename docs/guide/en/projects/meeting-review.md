@@ -114,22 +114,39 @@ Sometimes a secret is said out loud. **Redacting** hides part of a passage, or a
 - The transcript keeps its verified mark. The history marks the change as **Text hidden**, and the
   security audit log records who redacted which passage, never the text.
 
-### Issues that hold a copy of the words
+### Issues and decisions that hold a copy of the words
 
 An issue created from passages with **Copy the quote into the issue** holds the words as they were
 said, in its description and its history. An issue created from passages without the quote may hold
 them too: the dialog fills its subject from the selection, and you may have typed or pasted them
-into it. A redaction changes only the transcript, so it does not
-reach that copy. It still goes through at once, and it tells you which issues hold a copy:
+into it. Two more kinds of item may hold them:
 
-- The redaction's answer (`quote_copies` in the REST response) lists the issues whose copied words
-  came from the redacted passage, or from a passage it was split from or merged with. You see the key
-  and subject of the issues you may see; the others are only counted (`hidden_count`), so ask someone
-  who can see them to edit them.
+- an issue made from an **action item**: its subject is the action item's text, which may be the
+  transcript's words. Every issue made from an action item counts, with or without passages behind
+  the item, and also when the transcript is imported only later, because Specivo cannot tell
+  whether its text was typed or taken from what was said;
+- a **decision** whose source is a selection of the meeting's passages (marked from the selection
+  toolbar, which fills in its title and statement) or one passage (`meeting:ACME/12#p34` as its
+  source): its title and statement may hold the words.
+
+A redaction changes only the transcript, so it does not reach those copies. It still goes through at
+once, and it tells you which issues and decisions hold a copy:
+
+- The redaction's answer (`quote_copies` in the REST response) lists the issues (`issues`) whose
+  copied words came from the redacted passage, or from a passage it was split from or merged with,
+  and the decisions (`decisions`, refs like `decision:ACME/3`), each with its `kind`. You see the key
+  or ref and the title of the items you may see; the others are only counted (`hidden_count`, issues
+  and decisions together), so ask someone who can see them to edit them.
 - The meeting's **History** tab shows the same list to everyone who may review the transcript, for
-  as long as the redaction stands: "Issues created from this transcript hold or may hold words a redaction hid".
-- Specivo does not change those issues. Edit each description to remove the words; the issue's own
-  history keeps the earlier version.
+  as long as the redaction stands: "Issues and decisions made from this transcript hold or may hold
+  words a redaction hid".
+- Specivo does not change those items. Edit each description, title or statement to remove the
+  words; an issue's own history keeps the earlier version, a decision keeps none.
+- Issues made from action items and decisions are always listed as "may hold the words", after any
+  redaction of the meeting. A deleted decision is no longer listed; an issue stays listed after its
+  action item is deleted.
+- A decision whose source is the whole meeting (`meeting:ACME/12`, no passage) is not listed, nor
+  words typed into a decision or issue later: anyone can type any text.
 - Issues created from passages without the quote, issues created before Specivo 0.21.0 that were
   still linked to their passages at the upgrade, and issues
   created before a later import into the transcript (replace or append) or the delete of a passage
@@ -213,7 +230,7 @@ What a purge does:
     There is no way to get purged text back from Specivo. Copies outside the transcript are not
     changed: the meeting's **recording** still holds the spoken words (delete it on the meeting's
     page if it must go too), an issue created with **Copy the quote** keeps its copy (the **History** tab lists such issues, see
-    [Issues that hold a copy of the words](#issues-that-hold-a-copy-of-the-words)), another redaction that hid the same
+    [Issues and decisions that hold a copy of the words](#issues-and-decisions-that-hold-a-copy-of-the-words)), another redaction that hid the same
     words (said again, or in another passage) keeps them until it is purged too, and
     **database backups** keep the text until they expire. Your administrator can clear the
     database's old row versions and age out backups as described in

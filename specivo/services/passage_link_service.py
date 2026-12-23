@@ -69,7 +69,9 @@ Mark a selection as a decision
     transcript's lock. Nothing of the passages is copied into the decision:
     its title and statement are the writer's, and its readers (everyone who
     reads the decision log) see the source only when they may open the
-    meeting (``decision_items``).
+    meeting (``decision_items``). The dialog prefills them from the
+    selection, so the decision is recorded as an ``unknown`` quote copy
+    (``quote_copies.record_decision``) and a redaction of the meeting lists it.
 
 Every write stamps provenance (``provenance.stamp``): a person signed in,
 an agent through its key (on behalf of its person, or autonomously). An

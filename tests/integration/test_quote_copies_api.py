@@ -314,8 +314,8 @@ async def test_a_replaced_transcript_makes_its_copies_unknown_and_any_redaction_
     first = min(await passages(client, world, number))
     out = await _redact(client, world, number, first)
     assert out["quote_copies"]["issues"] == [
-        {"ref": made["issue_ref"], "title": "Rotate the vault code", "url": out["quote_copies"]["issues"][0]["url"],
-         "quote_copy": "unknown"}
+        {"kind": "issue", "ref": made["issue_ref"], "title": "Rotate the vault code",
+         "url": out["quote_copies"]["issues"][0]["url"], "quote_copy": "unknown"}
     ]  # fmt: skip
 
 
