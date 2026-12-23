@@ -243,7 +243,7 @@ async def test_a_block_gives_its_start_end_and_kind(client: AsyncClient, world: 
     html = (await page(client, world.user("participant"), "/calendar/?view=week&date=2026-12-03")).text
     (block,) = _block_nodes(html, "2026-12-03")
     assert "sp-cal-block-short" not in block.attrs["class"]
-    link = block.find_all("a")[0]
+    link = next(node for node in block.iter() if node.tag == "a")
     assert link.attrs["title"] == "Meeting: Weekly sync"
     times = [node.attrs["datetime"] for node in block.find_all("time")]
     assert times == ["2026-12-03T03:00:00+00:00", "2026-12-03T03:45:00+00:00"]
@@ -269,7 +269,7 @@ async def test_more_than_three_overlapping_meetings_show_three_and_a_plus_n(clie
     assert all("--sp-cal-lanes: 3" in block.attrs["style"] for block in blocks)
     tree = parse(html)
     (more,) = tree.find_all(data_testid="cal-hours-more")
-    link = more.find_all("a")[0]
+    link = next(node for node in more.iter() if node.tag == "a")
     # The name starts with the visible "+2" (label in name); the rest is for screen readers.
     assert link.text == ["+2"] and link.all_text().startswith("+2 more items at this time: ")
     assert "aria-label" not in link.attrs and link.attrs["aria-haspopup"] == "dialog"

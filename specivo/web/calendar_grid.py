@@ -135,7 +135,9 @@ class Slot:
 class TimedBlock:
     """A timed item in the week's hour grid: rows from ``row`` (1-based, in the grid's hours), ``rows`` tall.
 
-    ``lane`` of ``lanes`` splits the day's width between items that overlap.
+    ``lane`` of ``lanes`` splits the width between the items of its cluster (the blocks that overlap it,
+    directly or through others); ``more`` when that cluster has blocks past the lanes, whose "+N" takes
+    a strip at the column's right edge.
     """
 
     item: CalendarItem
@@ -143,6 +145,7 @@ class TimedBlock:
     rows: int
     lane: int = 0
     lanes: int = 1
+    more: bool = False
 
     @property
     def short(self) -> bool:
@@ -368,21 +371,8 @@ def _minutes(item: CalendarItem, day: date, zone: tzinfo) -> _Minutes:
     return lo, max(hi, lo + shortest), item
 
 
-_Placed = tuple[int, int, int, CalendarItem]
-
-
-def _place(found: list[_Minutes]) -> tuple[list[_Placed], int]:
-    """First fit: each item (earliest, longest first) in the first lane free at its start; and the lanes used."""
-    lane_ends: list[int] = []
-    placed: list[_Placed] = []
-    for lo, hi, item in sorted(found, key=lambda entry: (entry[0], -entry[1])):
-        lane = next((index for index, end in enumerate(lane_ends) if end <= lo), len(lane_ends))
-        if lane == len(lane_ends):
-            lane_ends.append(hi)
-        else:
-            lane_ends[lane] = hi
-        placed.append((lo, hi, lane, item))
-    return placed, len(lane_ends)
+_Span = tuple[int, int, CalendarItem]  # first row (0-based), the row after the last, item
+_Placed = tuple[int, int, int, CalendarItem]  # first row, the row after the last, lane, item
 
 
 def _span(lo: int, hi: int, offset: int) -> tuple[int, int]:
@@ -391,20 +381,28 @@ def _span(lo: int, hi: int, offset: int) -> tuple[int, int]:
     return first, max(first + 1, -(-(hi - offset) // SLOT_MINUTES))
 
 
-def _rows(lo: int, hi: int, offset: int) -> tuple[int, int]:
-    """The first row (1-based) and the row count of the minutes *lo* to *hi*: every row they touch."""
-    first, after = _span(lo, hi, offset)
-    return first + 1, after - first
+def _clusters(spans: list[_Span]) -> list[list[_Placed]]:
+    """First fit by rows (as the blocks are drawn): each item, earliest and longest first, in the first lane free
+    at its first row; split into clusters, the runs of items that overlap, directly or through others."""
+    clusters: list[list[_Placed]] = []
+    lane_ends: list[int] = []
+    for first, after, item in sorted(spans, key=lambda entry: (entry[0], -entry[1])):
+        if not lane_ends or max(lane_ends) <= first:
+            clusters.append([])
+            lane_ends = []
+        lane = next((index for index, end in enumerate(lane_ends) if end <= first), len(lane_ends))
+        if lane == len(lane_ends):
+            lane_ends.append(after)
+        else:
+            lane_ends[lane] = after
+        clusters[-1].append((first, after, lane, item))
+    return clusters
 
 
-def _more(hidden: list[_Placed], offset: int) -> list[TimedMore]:
-    """The "+N" of the *hidden* blocks: one per run of them whose rows overlap, over the rows the run covers.
-
-    Merged by rows, not minutes: two runs that only touch in minutes can share a row, and two "+N" on one
-    row would cover each other.
-    """
+def _more(hidden: list[tuple[int, int]]) -> list[TimedMore]:
+    """The "+N" of the *hidden* blocks' rows: one per run of them whose rows overlap, over the rows it covers."""
     groups: list[list[int]] = []  # [first row, row after the last, count]
-    for first, after in sorted(_span(lo, hi, offset) for lo, hi, _lane, _item in hidden):
+    for first, after in sorted(hidden):
         if groups and first < groups[-1][1]:
             groups[-1][1] = max(groups[-1][1], after)
             groups[-1][2] += 1
@@ -416,17 +414,21 @@ def _more(hidden: list[_Placed], offset: int) -> list[TimedMore]:
 def _blocks(found: list[_Minutes], first_hour: int) -> tuple[list[TimedBlock], list[TimedMore]]:
     """The blocks of one day, and its "+N".
 
-    Items that overlap share the width (first fit, the day's widest overlap); at most
-    :data:`TIMED_LANES` lanes are shown, the blocks past them are counted in a "+N".
+    A block covers every half-hour row its minutes touch. Items whose rows overlap share the width of
+    their cluster; at most :data:`TIMED_LANES` lanes are shown, the blocks past them are counted in a "+N".
     """
-    placed, lanes = _place(found)
     offset = first_hour * 60
-    shown = [entry for entry in placed if entry[2] < TIMED_LANES]
-    blocks = [
-        TimedBlock(item, *_rows(lo, hi, offset), lane=lane, lanes=min(lanes, TIMED_LANES))
-        for lo, hi, lane, item in shown
-    ]
-    return blocks, _more([entry for entry in placed if entry[2] >= TIMED_LANES], offset)
+    blocks: list[TimedBlock] = []
+    hidden: list[tuple[int, int]] = []
+    for cluster in _clusters([(*_span(lo, hi, offset), item) for lo, hi, item in found]):
+        lanes = 1 + max(lane for _first, _after, lane, _item in cluster)
+        for first, after, lane, item in cluster:
+            if lane >= TIMED_LANES:
+                hidden.append((first, after))
+                continue
+            block = TimedBlock(item, first + 1, after - first, lane, min(lanes, TIMED_LANES), lanes > TIMED_LANES)
+            blocks.append(block)
+    return blocks, _more(hidden)
 
 
 def hour_labels(hours: Iterable[int], locale: str) -> list[str]:

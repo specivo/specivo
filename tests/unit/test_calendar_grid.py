@@ -385,8 +385,11 @@ def test_a_day_shows_three_overlapping_lanes_and_counts_the_rest() -> None:
     week = build_week([*morning, *afternoon, alone], UTC, date(2026, 12, 3), MONDAY)
     thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
     assert TIMED_LANES == 3
-    assert len(thursday.timed) == 7 and {b.lanes for b in thursday.timed} == {3}
-    assert max(b.lane for b in thursday.timed) == 2
+    assert len(thursday.timed) == 7 and max(b.lane for b in thursday.timed) == 2
+    by_title = {b.item.title: b for b in thursday.timed}
+    # The two busy runs share their width by three and leave room for "+N"; the lone meeting has the whole column.
+    assert {(b.lanes, b.more) for t, b in by_title.items() if t != "Alone"} == {(3, True)}
+    assert (by_title["Alone"].lanes, by_title["Alone"].more) == (1, False)
     # Rows from 10:00: the morning run is rows 1-2, the afternoon one row 9.
     assert thursday.timed_more == [TimedMore(row=1, rows=2, count=2), TimedMore(row=9, rows=1, count=1)]
     # The day's list still holds every item: "+N" opens it.
@@ -451,3 +454,16 @@ def test_a_block_covers_every_row_it_touches() -> None:
     thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
     quarter = next(b for b in thursday.timed if b.item.title == "Quarter past")
     assert (quarter.row, quarter.rows, quarter.short) == (1, 2, False)
+
+
+def test_back_to_back_quarter_hours_on_one_row_do_not_cover_each_other() -> None:
+    # 10:00-10:15 and 10:15-10:30 are both drawn on the 10:00 row: side by side, not one on the other.
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    week = build_week(
+        [meeting_at("First quarter", at, 15), meeting_at("Second quarter", at + timedelta(minutes=15), 15)],
+        UTC,
+        date(2026, 12, 3),
+        MONDAY,
+    )
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert [(b.row, b.rows, b.lane, b.lanes) for b in thursday.timed] == [(1, 1, 0, 2), (1, 1, 1, 2)]

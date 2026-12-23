@@ -5,9 +5,9 @@
     JavaScript "+N more" goes to that day with #sp-cal-dayl, and the day's list (hidden at desktop
     widths otherwise) shows as the link's target. Bars of sprints and issue spans run across the days. The hour grid is drawn only when the week has timed items (meetings):
     each block is placed by its rows (--sp-cal-row, --sp-cal-rows, half hours from the first hour
-    shown) and shares the day's width with the blocks it overlaps (--sp-cal-lane of --sp-cal-lanes).
-    A day shows three overlapping lanes at most; "+N" (cell.timed_more) in a strip at the column's
-    right edge counts the rest and opens the day's list like "+N more". The hour labels (hour_labels)
+    shown) and shares the width with the blocks of its cluster (--sp-cal-lane of --sp-cal-lanes).
+    A cluster shows three lanes at most; "+N" (cell.timed_more) in a strip at the column's right
+    edge (sp-cal-block-more leaves it free) counts the rest and opens the day's list like "+N more". The hour labels (hour_labels)
     follow the reader's language: 12-hour where it uses a 12-hour clock.
 
     A day's heading, when the day has items, is a link that opens the same list: every item of the
@@ -25,7 +25,7 @@
 {% macro timed_block(block) -%}
 {%- set item = block.item -%}
 {%- set kind = kind_label(item.kind) -%}
-<li class="sp-cal-block sp-cal-kind-{{ item.kind | replace('_', '-') }}{% if block.short %} sp-cal-block-short{% endif %}" style="--sp-cal-row: {{ block.row }}; --sp-cal-rows: {{ block.rows }}; --sp-cal-lane: {{ block.lane }}; --sp-cal-lanes: {{ block.lanes }}" data-testid="cal-block" data-kind="{{ item.kind }}"{% if item.ref %} data-ref="{{ item.ref }}"{% endif %}>
+<li class="sp-cal-block sp-cal-kind-{{ item.kind | replace('_', '-') }}{% if block.short %} sp-cal-block-short{% endif %}{% if block.more %} sp-cal-block-more{% endif %}" style="--sp-cal-row: {{ block.row }}; --sp-cal-rows: {{ block.rows }}; --sp-cal-lane: {{ block.lane }}; --sp-cal-lanes: {{ block.lanes }}" data-testid="cal-block" data-kind="{{ item.kind }}"{% if item.ref %} data-ref="{{ item.ref }}"{% endif %}>
   <a class="sp-cal-block-link" href="{{ item.url | prefixed }}" hx-boost="false" title="{{ kind }}: {{ item.title }}">
     <span class="sp-cal-block-time"><time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>
     {%- if item.end -%}
@@ -72,7 +72,7 @@
     </div>
     {% for cell in week.row.days %}
     {% set iso = cell.day.isoformat() %}
-    <ol class="sp-cal-hours-day{% if cell.timed_more %} sp-cal-hours-day-more{% endif %}" aria-label="{{ cell.day | localdate('yEEEEMMMMd') }}" data-date="{{ iso }}" data-sp-cal-day="{{ iso }}" data-sp-cal-pop-at="trigger" data-title="{{ cell.day | localdate('yEEEEMMMMd') }}">
+    <ol class="sp-cal-hours-day" aria-label="{{ cell.day | localdate('yEEEEMMMMd') }}" data-date="{{ iso }}" data-sp-cal-day="{{ iso }}" data-sp-cal-pop-at="trigger" data-title="{{ cell.day | localdate('yEEEEMMMMd') }}">
       {% for block in cell.timed %}{{ timed_block(block) }}{% endfor %}
       {% for more in cell.timed_more %}
       <li class="sp-cal-hours-more" style="--sp-cal-row: {{ more.row }}; --sp-cal-rows: {{ more.rows }}" data-testid="cal-hours-more">

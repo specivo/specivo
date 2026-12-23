@@ -204,14 +204,14 @@
   grid-row: span 2; padding: 2px 6px 0 0; text-align: right; white-space: nowrap; border-top: 1px solid var(--sp-border);
   font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); font-variant-numeric: tabular-nums;
 }
-/* --sp-cal-more-w: the strip at the right edge that holds "+N" when a day has more than three lanes. */
+/* --sp-cal-strip: the strip at the right edge that holds "+N" beside a cluster of more than three lanes. */
 .sp-cal-hours-day {
-  --sp-cal-more-w: 0px;
+  --sp-cal-strip: max(26px, 1.9rem);
   position: relative; border-left: 1px solid var(--sp-border);
   background: repeating-linear-gradient(to bottom, var(--sp-border) 0 1px, transparent 1px calc(2 * var(--sp-cal-slot-h)));
 }
-.sp-cal-hours-day-more { --sp-cal-more-w: max(26px, 1.9rem); }
 .sp-cal-block {
+  --sp-cal-more-w: 0px;
   --sp-cal-lane-w: calc((100% - var(--sp-cal-more-w)) / var(--sp-cal-lanes));
   grid-row: var(--sp-cal-row) / span var(--sp-cal-rows); grid-column: 1; z-index: 1; min-width: 0; min-height: 24px;
   margin: 2px 2px 2px calc(var(--sp-cal-lane) * var(--sp-cal-lane-w) + 2px);
@@ -219,6 +219,7 @@
   background: var(--sp-cal-start-tint); border-left: 3px solid var(--sp-cal-start); border-radius: 4px; overflow: hidden;
   container-type: inline-size;
 }
+.sp-cal-block-more { --sp-cal-more-w: var(--sp-cal-strip); }
 .sp-cal-block.sp-cal-kind-meeting { background: var(--sp-cal-meeting-tint); border-left-color: var(--sp-cal-meeting); }
 .sp-cal-block-link {
   display: flex; flex-direction: column; gap: 1px; height: 100%; min-height: 24px; padding: 3px 5px;
@@ -252,10 +253,10 @@
   }
   .sp-cal-block-link { padding-inline: 3px; }
 }
-/* "+N": the blocks past three lanes, in the strip at the column's right edge; opens the day's list. */
+/* "+N": the blocks of a cluster past three lanes, in the strip at the column's right edge; opens the day's list. */
 .sp-cal-hours-more {
   grid-row: var(--sp-cal-row) / span var(--sp-cal-rows); grid-column: 1; justify-self: end; z-index: 1;
-  display: flex; width: var(--sp-cal-more-w); min-height: 24px; margin: 2px 0;
+  display: flex; width: var(--sp-cal-strip); min-height: 24px; margin: 2px 0;
 }
 .sp-cal-hours-more-link {
   display: flex; justify-content: center; width: 100%; min-height: 24px; padding-top: 4px; white-space: nowrap;
