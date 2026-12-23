@@ -11,8 +11,13 @@
    seek far ahead loads pages until the time is covered, at most FOLLOW_PAGES pages per seek (past that,
    or when a page fails to load, nothing is marked or loaded until the next seek). Pages load with
    "Follow" off too (it only decides the scrolling), and in search results the next page of matches
-   loads. Nothing is announced and the focus stays where it is. Clicking a passage time to seek is
-   transcript.js's. A recording that fails to load is loaded again a few times (media-retry.js). */
+   loads. Nothing is announced and the focus stays where it is. Clicking a passage time or row to seek
+   is transcript.js's. A recording that fails to load is loaded again a few times (media-retry.js).
+
+   The passage follow mode marks also carries .sp-transcript-now, the playback position: it stays there
+   when the reader moves the current passage elsewhere (Up, Down, a link). The CSS tells the passages
+   before it (played), it, and the ones after it (upcoming) apart with that one class, and only while a
+   list item has it; the key under the bar explains the marks. */
 
 import { keepLoading } from './media-retry';
 import { hasNextPage, loadNextPage, markCurrent } from './transcript';
@@ -20,6 +25,9 @@ import { clockText, needsNextPage, passageAt, timedPassages } from './transcript
 
 /** The most pages follow mode loads for one seek before it gives up until the next seek. */
 const FOLLOW_PAGES = 10;
+
+/** The passage at the playback position (played before it, upcoming after it). */
+const NOW = 'sp-transcript-now';
 
 /**
  * @typedef {object} Player
@@ -104,7 +112,7 @@ function bindFollow(media, list, followButton, editing) {
     };
     const unmark = () => {
         if (followed && followed.isConnected) {
-            followed.classList.remove('sp-transcript-current');
+            followed.classList.remove('sp-transcript-current', NOW);
             followed.removeAttribute('aria-current');
         }
         followed = null;
@@ -122,6 +130,8 @@ function bindFollow(media, list, followButton, editing) {
         const follow = !followButton || followButton.getAttribute('aria-pressed') === 'true';
         if (item) {
             markCurrent(item, { focus: false, scroll: follow && !editing() ? 'nearest' : null });
+            if (followed && followed.isConnected) followed.classList.remove(NOW);
+            item.classList.add(NOW);
             followed = item;
         } else {
             unmark();

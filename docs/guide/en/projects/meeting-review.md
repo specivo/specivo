@@ -32,7 +32,8 @@ to leave review mode; if a passage has text you typed and did not save, you are 
 
 The player bar (see [The player](meetings.md#the-player)) works in review mode too. The passage
 being played is highlighted, and with **Follow playback** on it is scrolled into view, except while
-you are editing a passage. Select a passage's time to play from there. Without a recording, the same
+you are editing a passage. Select a passage's play button (its time) to play from there; in review mode a
+click elsewhere on the row does not jump. Without a recording, the same
 review tools are there, without the player bar.
 
 ### Editing a passage

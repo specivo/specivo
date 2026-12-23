@@ -291,7 +291,22 @@ With a recording, a player sits at the top of the **Transcript** tab, with a bar
 - **Follow playback**: the passage being played is highlighted, and with this on it is also scrolled
   into view.
 
-Selecting a passage's time plays the recording from there. When passage times are shifted to match
+Each passage has a play button with its time (**Play from 0:14**): it plays the recording from that
+passage. A click anywhere else on a passage row does the same, as the hint under the player bar says
+(**Click a row to jump**), except in review mode, on a link or button inside the row, with Shift, Ctrl
+or Cmd held (those select passages), and while you are selecting words.
+
+While the recording plays, the passages show where you are, and a key under the player bar explains
+the marks:
+
+- **Played**: the passages before the one playing; their text is faded and their play button has a
+  check mark;
+- **Current passage**: the one playing, highlighted, with a filled play button;
+- **Upcoming**: the passages after it, as they normally look.
+
+The page scrolls as usual; the player stays at the top of the window while you read on.
+
+When passage times are shifted to match
 the recording, the player says so. A recording the browser cannot play gets a **Download it** link
 instead. A recording that made the file checker (ffprobe) crash is never played, for anyone: the page
 says "The recording could not be checked safely, so it can only be downloaded." and offers

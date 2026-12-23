@@ -22,7 +22,7 @@
    ever covers the transcript. Every text from the page or the server is set with textContent. */
 
 import { apiErrorMessage } from '../lib/api-error';
-import { markCurrent } from './transcript';
+import { PASSAGE_CONTROLS, markCurrent } from './transcript';
 import { redraw } from './transcript-review';
 import { fill, targetKind } from './transcript-review-rules';
 import {
@@ -32,8 +32,7 @@ import {
 const PASSAGE = '.sp-transcript-passage[data-passage]';
 const TEXT = '.sp-transcript-text';
 const SELECTED = 'sp-transcript-selected';
-const INTERACTIVE = 'a, button, input, select, textarea, label, summary, [data-sp-passage-tools], .sp-review-editor, '
-    + '.sp-review-tools, [data-sp-cite-panel], [data-sp-select-passage-menu], [contenteditable="true"]';
+const INTERACTIVE = PASSAGE_CONTROLS;
 /** Passages redrawn at once (the transcript partial's limit); more than a few batches reloads the page. */
 const REDRAW_BATCH = 20;
 const REDRAW_MAX = 100;

@@ -1,6 +1,7 @@
 {# The Transcript tab: the player when there is a recording, the search, and the passages in reading order.
    Without a transcript: what to do instead (transcripts are imported, never recorded here).
-   The player bar (play or pause, back 5 s, speed, time, follow) and review mode are driven by
+   The player bar (play or pause, back 5 s, speed, time, follow), its key (what played, current and upcoming
+   passages look like, "Click a row to jump") and review mode are driven by
    frontend/js/modules/transcript-review.js; review mode is offered only with manage_meetings. #}
 {% set out_media = out.media %}
 {% if out_media and has_player %}
@@ -26,6 +27,15 @@
     </select>
     <span class="sp-player-time" data-sp-player-time data-testid="player-time"><span class="sp-visually-hidden">{% trans %}Current time{% endtrans %} </span><span data-sp-player-now>0:00</span></span>
     <button type="button" class="sp-btn sp-btn-ghost sp-player-follow" aria-pressed="true" data-sp-player-follow data-testid="player-follow">{% trans %}Follow playback{% endtrans %}</button>
+  </div>
+  {# What the passages' marks mean while the recording plays (transcript-player.js), and the row hint. #}
+  <div class="sp-player-key" data-testid="player-key">
+    <ul class="sp-player-legend" aria-label="{{ _('Passage marks') }}">
+      <li><span class="sp-player-mark sp-player-mark-played" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>{% trans %}Played{% endtrans %}</li>
+      <li><span class="sp-player-mark sp-player-mark-current" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor" focusable="false"><path d="M8 5v14l11-7z"/></svg></span>{% trans %}Current passage{% endtrans %}</li>
+      <li><span class="sp-player-mark sp-player-mark-upcoming" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor" focusable="false"><path d="M8 5v14l11-7z"/></svg></span>{% trans %}Upcoming{% endtrans %}</li>
+    </ul>
+    <p class="sp-player-hint" data-sp-row-hint data-testid="player-row-hint">{% trans %}Click a row to jump{% endtrans %}</p>
   </div>
   <p class="sp-player-retry" role="status" data-sp-player-retry data-testid="player-retry"
      data-msg-retrying="{{ _('The recording did not load. Trying again in a few seconds…') }}"
@@ -102,7 +112,7 @@
      data-url="{{ transcript_url | prefixed }}"
      data-error="{{ _('The passages could not be loaded. Try again.') }}"
      data-press-play="{{ _('Press Play to listen from the passage.') }}"
-     data-media-offset="{{ meeting.media_offset_ms or 0 }}"{% if can_manage %} data-sp-review{% endif %}>
+     data-media-offset="{{ meeting.media_offset_ms or 0 }}"{% if out_media and has_player %} data-sp-playable{% endif %}{% if can_manage %} data-sp-review{% endif %}>
   <form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-transcript-search" role="search" data-sp-transcript-search>
     <div class="sp-form-field sp-transcript-search-field">
       <label class="filter-label" for="sp-transcript-q">{% trans %}Search the transcript{% endtrans %}</label>
