@@ -15,7 +15,8 @@
 
    The tab's pager swaps the tab in place (htmx, #sp-meeting-history-panel), dialogs included: the
    new page's dialogs are wired after the swap, each once, and the focus moves to the tab's heading,
-   since the pager link that had it is gone. */
+   since the pager link that had it is gone (the heading names the page past the first). An error
+   answer to a pager link loads that URL as a whole page instead. */
 
 import { apiErrorMessage } from '../lib/api-error';
 
@@ -89,7 +90,13 @@ function focusRedactionRow() {
     const hash = window.location.hash.slice(1);
     if (!hash.startsWith(ROW_PREFIX)) return;
     const row = document.getElementById(hash);
-    if (row) row.focus();
+    if (row) {
+        row.focus();
+        return;
+    }
+    // The undo added a row above it and pushed it to the next page: the heading, not the page body.
+    const heading = document.querySelector('#' + PANEL_ID + ' [data-sp-history-heading]');
+    if (heading) heading.focus();
 }
 
 function initDialog(dialog) {
@@ -156,6 +163,19 @@ function initDialogs() {
     document.querySelectorAll('[data-sp-redaction-dialog]').forEach(initDialog);
 }
 
+/** A pager answer that is not a page (rate limit, timeout, no access): load it as a page instead of
+    swapping the panel with whatever the error sent, which holds no panel and would empty the tab. */
+function beforePage(event) {
+    const detail = event.detail || {};
+    const target = detail.target;
+    if (!target || target.id !== PANEL_ID || !detail.xhr) return;
+    const status = detail.xhr.status;
+    if (status >= 200 && status < 300) return;
+    detail.shouldSwap = false;
+    const link = detail.elt && detail.elt.href;
+    if (link) window.location.assign(link);
+}
+
 /** After the pager swapped the History tab: wire its dialogs and put the focus on its heading. */
 function afterPage(event) {
     const target = event.detail && event.detail.target;
@@ -169,5 +189,6 @@ function afterPage(event) {
 export function initRedactionActions() {
     focusRedactionRow();
     initDialogs();
+    document.addEventListener('htmx:beforeSwap', beforePage);
     document.addEventListener('htmx:afterSettle', afterPage);
 }

@@ -13,7 +13,8 @@
 {% set actions = {"edit_text": _("Edited the text"), "change_speaker": _("Changed the speaker"), "split": _("Split a passage"), "merge": _("Merged passages"), "delete": _("Deleted a passage"), "import": _("Imported the transcript"), "verify": _("Marked it verified"), "unverify": _("Took the verified mark back"), "redact": _("Hid part of a passage"), "unredact": _("Undid a redaction")} %}
 <div id="sp-meeting-history-panel" hx-target="this" hx-select="#sp-meeting-history-panel" hx-swap="outerHTML show:top"
      hx-history="false" data-testid="history-panel">
-<h2 class="sp-meeting-panel-title" tabindex="-1" data-sp-history-heading>{% if history_passage %}{% trans number=history_passage %}Changes to passage %(number)s{% endtrans %}{% else %}{% trans %}Transcript history{% endtrans %}{% endif %}</h2>
+<h2 class="sp-meeting-panel-title" tabindex="-1" data-sp-history-heading>{% if history_passage %}{% trans number=history_passage %}Changes to passage %(number)s{% endtrans %}{% else %}{% trans %}Transcript history{% endtrans %}{% endif %}
+  {%- if history_paging.page > 1 and not history_paging.past_end(revisions_total) %}<span class="sp-visually-hidden">, {% trans page=history_paging.page, pages=history_paging.last_page(revisions_total) %}page %(page)s of %(pages)s{% endtrans %}</span>{% endif %}</h2>
 <form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-history-filter" data-testid="history-filter">
   <input type="hidden" name="tab" value="history">
   <div class="sp-form-field">

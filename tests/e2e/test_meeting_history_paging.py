@@ -6,6 +6,7 @@ follows the pager to page 2: only the panel is swapped (htmx), the address
 bar names page 2 and the focus is on the tab's heading. The redaction's purge
 button on that page opens its confirm dialog, wired after the swap; Escape
 closes it. Confirming the purge opens page 2 again, on the redaction's row.
+An error answer to a pager link (a rate limit) loads the page instead of emptying the tab.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import re
 
 import httpx
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from specivo.testing.e2e_base import create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
@@ -64,7 +65,7 @@ def test_the_pager_swaps_the_history_and_page_two_acts_on_its_redaction(
     pager.get_by_role("link", name="Next page").click()
     expect(admin_page).to_have_url(re.compile(r"\?tab=history&page=2$"))
     expect(admin_page.get_by_test_id("history-row")).to_have_count(2)
-    expect(admin_page.get_by_role("heading", name="Transcript history")).to_be_focused()
+    expect(admin_page.get_by_role("heading", name="Transcript history, page 2 of 2")).to_be_focused()
     assert admin_page.evaluate("window.spNotReloaded") is True, "the pager loaded the whole page"
 
     button = admin_page.get_by_test_id("history-purge")
@@ -85,3 +86,24 @@ def test_the_pager_swaps_the_history_and_page_two_acts_on_its_redaction(
     expect(admin_page.locator(f"#history-redaction-{redaction_id}")).to_be_focused()
     expect(admin_page.get_by_test_id("history-purged")).to_have_count(1)
     errors.assert_no_errors()
+
+
+def test_an_error_answer_to_the_pager_loads_the_page_instead_of_emptying_the_tab(
+    admin_page: Page, paged: tuple[str, int, str]
+) -> None:
+    project, number, _redaction_id = paged
+    admin_page.goto(f"/projects/{project}/meetings/{number}/?tab=history")
+    expect(admin_page.get_by_test_id("history-row")).to_have_count(EDITS)
+
+    def rate_limited(route: Route) -> None:
+        if route.request.headers.get("hx-request") == "true":
+            route.fulfill(status=429, body="<p>Too many requests.</p>", content_type="text/html")
+        else:
+            route.continue_()
+
+    admin_page.route(re.compile(r".*[?&]page=2$"), rate_limited)
+    with admin_page.expect_navigation():
+        admin_page.get_by_test_id("history-pager").get_by_role("link", name="Next page").click()
+    expect(admin_page).to_have_url(re.compile(r"\?tab=history&page=2$"))
+    expect(admin_page.get_by_test_id("history-panel")).to_be_visible()
+    expect(admin_page.get_by_test_id("history-row")).to_have_count(2)

@@ -76,8 +76,8 @@ async def test_the_first_page_shows_the_latest_fifty_and_the_second_the_older_on
     assert drafts(first) == list(range(EDITS, EDITS - 50, -1))
     assert f"1–50 of {total}" in first and "Page 1 of 2" in first
     assert "The latest" not in first
+    assert '<div class="sp-history-pager" hx-boost="true" data-testid="history-pager">' in first
     pager = first[first.index('data-testid="history-pager"') :]
-    assert 'hx-boost="true"' in pager[:200]
     assert f'href="{page_url(world, number)}?tab=history&amp;page=2"' in pager
 
     second = (await page(client, world, "member", history(world, number, "page=2"))).text
@@ -105,6 +105,24 @@ async def test_a_short_history_has_no_pager(client: AsyncClient, world: World, d
     assert 'data-testid="history-pager"' not in html
 
 
+async def test_fifty_changes_fit_one_page_and_the_fifty_first_starts_a_second(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await meeting_with_transcript(client, world)
+    await add_edits(db_session, world, number, count=49)  # with the import: exactly 50
+    html = (await page(client, world, "member", history(world, number))).text
+    assert len(re.findall(r'data-testid="history-row"', html)) == 50
+    assert 'data-testid="history-pager"' not in html
+
+    await add_edits(db_session, world, number, count=1)
+    first = (await page(client, world, "member", history(world, number))).text
+    assert "1–50 of 51" in first and "Page 1 of 2" in first
+    assert re.search(r"data-sp-history-heading>Transcript history</h2>", first)
+    second = (await page(client, world, "member", history(world, number, "page=2"))).text
+    assert re.findall(r'data-testid="history-row" data-action="(\w+)"', second) == ["import"]
+    assert '<span class="sp-visually-hidden">, page 2 of 2</span></h2>' in second
+
+
 async def test_the_passage_filter_pages_and_its_links_keep_it(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
@@ -121,6 +139,10 @@ async def test_the_passage_filter_pages_and_its_links_keep_it(
     assert drafts(second) == [9, 7, 5, 3, 1]
     assert "51–55 of 55" in second
     assert f'href="{page_url(world, number)}?tab=history&amp;passage=1" class="sp-page-link" rel="prev"' in second
+
+    past = (await page(client, world, "member", history(world, number, "passage=1&page=5"))).text
+    assert 'data-testid="pagination-past-end"' in past and "No changes to this passage." not in past
+    assert f'href="{page_url(world, number)}?tab=history&amp;passage=1&amp;page=2"' in past
 
 
 async def test_a_reader_who_may_not_open_the_meeting_gets_the_same_404_on_every_page(
@@ -147,6 +169,8 @@ async def test_a_reader_who_may_not_open_the_meeting_gets_the_same_404_on_every_
     filtered = await page(client, world, "member", history(world, number, "passage=1&page=2"))
     assert first.status_code == second.status_code == filtered.status_code == 404
     assert second.text == first.text == filtered.text
+    # A bad page is refused before the meeting is looked up: the same 422 as for a meeting one may open.
+    assert (await page(client, world, "member", history(world, number, "page=x"))).status_code == 422
     assert "Draft" not in second.text
 
 
@@ -160,6 +184,7 @@ async def test_every_page_costs_the_same_queries(client: AsyncClient, world: Wor
         assert resp.status_code == 200
         revision_reads = [s for s in statements if "passage_revisions" in s and s.lstrip().upper().startswith("SELECT")]
         # One count and one page, whichever page (no counting query to find where the latest start).
+        # A viewer: no quote-copies check, the managers' only other read near the history.
         assert len(revision_reads) == 2, revision_reads
         counts.append(len(statements))
     assert counts[0] == counts[1]

@@ -75,7 +75,7 @@ from specivo.web.meeting_form import (
 from specivo.web.meeting_pages_base import TIMEZONES, can_manage, default_zone, nav, render, save
 from specivo.web.meeting_selection import markers_context, selection_context
 from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
-from specivo.web.pagination import LIST_PAGING, Paging, fixed_page_params
+from specivo.web.pagination import LIST_PAGING, Paging, first_page, fixed_page_params
 
 if TYPE_CHECKING:
     from specivo.models.meeting_series import MeetingSeries
@@ -311,7 +311,7 @@ class _TabAsk:
     tab: str = "transcript"
     q: str = ""
     passage: int | None = None
-    paging: Paging = Paging(per_page=HISTORY_PAGE_SIZE, default_per_page=HISTORY_PAGE_SIZE, sizes=(HISTORY_PAGE_SIZE,))
+    paging: Paging = first_page(HISTORY_PAGE_SIZE, (HISTORY_PAGE_SIZE,))
 
 
 async def _tab_context(
@@ -419,7 +419,10 @@ async def meeting_detail(
     passage: int | None = Query(None, gt=0, le=MAX_DB_INT),
     paging: Paging = Depends(HISTORY_PAGING),
 ) -> Response:
-    """One meeting; a meeting the reader may not open is 404, like one that does not exist."""
+    """One meeting; a meeting the reader may not open is 404, like one that does not exist.
+
+    ``page`` (the History tab's) is checked on every tab: a bad one is 422 wherever it is sent.
+    """
     project, meeting = await find_meeting(db, project.key, number, user, request=request)
     ask = _TabAsk(tab=tab if tab in TABS else TABS[0], q=q.strip(), passage=passage, paging=paging)
     return await _render_detail(request, db, user, project, meeting, ask=ask, notice=notice)
