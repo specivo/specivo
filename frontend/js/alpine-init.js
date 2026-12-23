@@ -46,6 +46,7 @@ import { tagFilter } from './components/tag-filter';
 import { filterCombobox } from './components/filter-combobox';
 import { calendarGrid } from './components/calendar-grid';
 import { meetingParticipants } from './components/meeting-participants';
+import { meetingFormChoice } from './components/meeting-form-choice';
 import { meetingSeriesForm, meetingSeriesTopics } from './components/meeting-series-form';
 import { projectTagsSettings } from './components/project-tags-settings';
 import { projectWebhooks } from './components/project-webhooks';
@@ -138,6 +139,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('filterCombobox', filterCombobox);
   Alpine.data('calendarGrid', calendarGrid);
   Alpine.data('meetingParticipants', meetingParticipants);
+  Alpine.data('meetingFormChoice', meetingFormChoice);
   Alpine.data('meetingSeriesForm', meetingSeriesForm);
   Alpine.data('meetingSeriesTopics', meetingSeriesTopics);
   Alpine.data('projectTagsSettings', projectTagsSettings);

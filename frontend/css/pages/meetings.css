@@ -469,10 +469,15 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 /* ---- The form ---- */
 .sp-meeting-form { max-width: 52rem; padding: var(--sp-space-xl); }
 .sp-meeting-form-when {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0 var(--sp-space-lg);
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 var(--sp-space-lg);
 }
-.sp-meeting-form-zone { grid-column: span 2; }
+.sp-meeting-form-zone { grid-column: 1 / -1; max-width: 26rem; }
 .sp-meeting-form-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0 var(--sp-space-lg); }
+/* Version and Sprint: the chosen value as a chip above the search field (meetingFormChoice). */
+.sp-meeting-pick { min-width: 0; }
+.sp-meeting-pick-chosen { display: flex; margin: 0 0 var(--sp-space-xs); }
+.sp-meeting-pick-chosen[hidden], .sp-meeting-pick-note[hidden] { display: none; }
+.sp-meeting-pick-note { margin-left: var(--sp-space-sm); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); }
 .sp-meeting-choice {
   display: flex; gap: var(--sp-space-sm); align-items: flex-start; padding: var(--sp-space-xs) 0; cursor: pointer;
 }
@@ -593,7 +598,8 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
   .sp-meeting-tile { width: 3rem; height: 3rem; }
   .sp-meeting-row-badges { grid-column: 2; justify-content: flex-start; }
   .sp-meeting-form { padding: var(--sp-space-md); }
-  .sp-meeting-form-zone { grid-column: auto; }
+  .sp-meeting-form-when { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sp-space-md); }
+  .sp-meeting-form-zone { max-width: none; }
   .sp-transcript-passage { grid-template-columns: minmax(0, 1fr); padding-left: var(--sp-space-sm); }
   .sp-transcript-meta { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-space-sm); }
   .sp-transcript-context { grid-column: 1; }

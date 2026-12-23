@@ -193,8 +193,11 @@
    kind         row shape, e.g. "project"
    event        name of the event dispatched on a pick
    input_class  "form-input" in a stacked form, "filter-input" in a filter row
+   described_by ids (space separated) of elements describing the field, e.g. the value
+                an enclosing single-value field keeps
+   invalid      whether the field has an error (one of described_by names it)
 #}
-{% macro pick_combobox(input_id, label, placeholder, endpoint, kind, event, input_class='form-input', testid='') %}
+{% macro pick_combobox(input_id, label, placeholder, endpoint, kind, event, input_class='form-input', testid='', described_by='', invalid=false) %}
 {% set list_id = "sp-pick-" ~ input_id ~ "-list" %}
 <div class="sp-filter-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
      x-data='filterCombobox({
@@ -216,7 +219,7 @@
          placeholder="{{ placeholder }}"
          autocomplete="off"
          spellcheck="false"
-         {% if testid %}data-testid="{{ testid }}"{% endif %}
+         {% if described_by %}aria-describedby="{{ described_by }}" {% endif %}{% if invalid %}aria-invalid="true" {% endif %}{% if testid %}data-testid="{{ testid }}"{% endif %}
          x-model="query"
          @focus="onFocus()"
          @blur="onBlur()"

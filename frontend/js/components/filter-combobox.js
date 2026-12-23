@@ -43,6 +43,10 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
    Kind 'issue' rows come from an issue search answering
    [{key, subject, project_key, status}]: the key is the value.
 
+   Kind 'choice' rows come from an endpoint that words its rows itself
+   ([{id, name, note}], the meeting form's versions and sprints): the id is
+   the value, the note is shown beside the name.
+
    Kind 'decision' rows come from a project's decision list ({items: [{number,
    title, status}]}): the number is the value. */
 export function filterCombobox(config) {
@@ -171,6 +175,8 @@ export function filterCombobox(config) {
             case 'person': return this._keyedRow(item.value, item.label, this.groups[item.group] || '');
             // GET /api/v1/projects/{key}/decisions/?q=: the number is the value, "#12 title" the label.
             case 'decision': return this._keyedRow(item.number, '#' + item.number + ' ' + item.title, item.status);
+            // A row the server words itself ({id, name, note}): the meeting form's versions and sprints.
+            case 'choice': return this._keyedRow(item.id, item.name, item.note);
             default: return null;
             }
         },

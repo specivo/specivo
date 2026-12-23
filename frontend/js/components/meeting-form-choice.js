@@ -1,0 +1,60 @@
+/* meetingFormChoice: one single-value field of the meeting form (Version, Sprint).
+
+   The field holds a hidden input with the chosen id (the form value), the chosen value shown
+   as a chip with a clear button, and a search field below it (filterCombobox in pickEvent
+   mode) whose pick replaces the value. The server renders the starting value into all three,
+   so the form posts it as it is without JavaScript. Data attributes on the root:
+
+     data-value, data-label, data-note  the value the server rendered
+     data-label-cleared                 what the live region says when the value is cleared
+     data-label-chosen                  its prefix when a value is picked ("Version:") */
+
+export function meetingFormChoice() {
+    return {
+        value: '',
+        label: '',
+        note: '',
+        announcement: '',
+
+        init() {
+            this.value = this.$root.dataset.value || '';
+            this.label = this.$root.dataset.label || '';
+            this.note = this.$root.dataset.note || '';
+        },
+
+        hasValue() {
+            return this.value !== '';
+        },
+
+        isEmpty() {
+            return this.value === '';
+        },
+
+        noteHidden() {
+            return this.note === '';
+        },
+
+        _say(text) {
+            this.announcement = '';
+            this.$nextTick(() => { this.announcement = text; });
+        },
+
+        choose(detail) {
+            if (!detail || detail.value === undefined || detail.value === '') return;
+            this.value = String(detail.value);
+            this.label = String(detail.label || '');
+            this.note = String(detail.secondary || '');
+            this._say(`${this.$root.dataset.labelChosen || ''} ${this.label}`.trim());
+        },
+
+        clear() {
+            this.value = '';
+            this.label = '';
+            this.note = '';
+            this._say(this.$root.dataset.labelCleared || '');
+            // The clear button goes with the chip: keep the focus in the field.
+            const field = this.$root.querySelector('input[role="combobox"]');
+            if (field) field.focus();
+        }
+    };
+}

@@ -4,7 +4,10 @@
   ones (latest first, paged), filtered by period and by transcript.
 - ``/projects/{key}/meetings/new/`` and ``/{n}/edit/``: the form
   (:mod:`specivo.web.meeting_form`); a form that fails validation comes back
-  with what was typed and the errors (422).
+  with what was typed and the errors (422). Its Version and Sprint fields
+  search ``/projects/{key}/meeting-form/versions/`` and ``.../sprints/``
+  (``?meeting=`` adds that meeting's own), which offer what the form accepts
+  (``services.meeting_form_choices``).
 - ``/projects/{key}/meetings/{n}/``: the meeting, with the tabs Transcript
   (the default), Summary and outcomes, Links and History (``?tab=``). The
   transcript shows its first 200 passages; the rest load through
@@ -36,7 +39,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Path, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -49,6 +52,7 @@ from specivo.models.sprint import Sprint
 from specivo.services import quote_copies
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.meeting_access import require_access
+from specivo.services.meeting_form_choices import MAX_PAGE, Choice, MeetingFormChoices
 from specivo.services.meeting_history import history_rows
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
@@ -71,7 +75,7 @@ from specivo.web.meeting_form import (
     to_create,
     to_update,
 )
-from specivo.web.meeting_pages_base import TIMEZONES, can_manage, default_zone, nav, render, save
+from specivo.web.meeting_pages_base import HEADERS, TIMEZONES, can_manage, default_zone, nav, render, save
 from specivo.web.meeting_selection import markers_context, selection_context
 from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
 from specivo.web.pagination import LIST_PAGING, Paging
@@ -88,6 +92,7 @@ _meetings = MeetingService()
 _pages = MeetingPageService()
 _links = MeetingLinkService()
 _series_pages = MeetingSeriesPageService()
+_choices = MeetingFormChoices()
 
 #: The tabs of a meeting page, in order; the first is the default.
 TABS = ("transcript", "summary", "links", "history")
@@ -200,7 +205,7 @@ async def _render_form(
     meeting: Meeting | None = None,
     errors: dict[str, str] | None = None,
 ) -> Response:
-    versions, sprints = await _pages.form_choices(db, project, user, meeting)
+    chosen = await _choices.chosen(db, project, user, meeting, form.fixed_version_id, form.sprint_id)
     action = (
         meeting_path(project.key, meeting.number) + "edit/" if meeting is not None else list_path(project.key) + "new/"
     )
@@ -213,8 +218,8 @@ async def _render_form(
             "form": form,
             "errors": errors or {},
             "action": action,
-            "versions": versions,
-            "sprints": sprints,
+            "chosen": chosen,
+            "choices_query": f"?meeting={meeting.number}" if meeting is not None else "",
             "statuses": STATUSES,
             "visibilities": VISIBILITIES,
             "timezones": TIMEZONES,
@@ -245,7 +250,12 @@ async def meeting_create(
     form = read_form(await request.form())
     try:
         data = to_create(form)
-        meeting = await _save(db, lambda: _meetings.create(db, project, data, user))
+
+        async def write() -> Meeting:
+            await _choices.check(db, project, user, None, data.fixed_version_id, data.sprint_id)
+            return await _meetings.create(db, project, data, user)
+
+        meeting = await _save(db, write)
     except FormError as exc:
         return await _render_form(request, db, user, project, form, errors=exc.errors)
     return redirect_to(meeting_path(project.key, meeting.number) + "?notice=created", 303)
@@ -276,12 +286,81 @@ async def meeting_update(
     form = read_form(await request.form(), hidden_people=hidden)
     try:
         data, entries = to_update(form), participants(form)
-        await _save(db, lambda: _meetings.update_with_participants(db, meeting, data, entries, user))
+
+        async def write() -> None:
+            await _choices.check(db, project, user, meeting, data.fixed_version_id, data.sprint_id)
+            await _meetings.update_with_participants(db, meeting, data, entries, user)
+
+        await _save(db, write)
     except FormError as exc:
         # A rolled-back savepoint expires what it flushed: load the meeting again before showing it.
         await db.refresh(meeting)
         return await _render_form(request, db, user, project, form, meeting=meeting, errors=exc.errors)
     return redirect_to(meeting_path(project.key, number) + "?notice=saved", 303)
+
+
+@dataclass(frozen=True, slots=True)
+class _ChoiceAsk:
+    """One page of the form's Version or Sprint suggestions: the text typed, the page, and the meeting edited."""
+
+    q: str = ""
+    offset: int = 0
+    limit: int = 20
+    meeting: int | None = None
+
+
+def _choice_ask(
+    q: str = Query("", max_length=100),
+    offset: int = Query(0, ge=0, le=10_000),
+    limit: int = Query(20, ge=1, le=MAX_PAGE),
+    meeting: int | None = Query(None, ge=1, le=MAX_DB_INT),
+) -> _ChoiceAsk:
+    return _ChoiceAsk(q=q, offset=offset, limit=limit, meeting=meeting)
+
+
+async def _form_meeting(
+    request: Request, db: AsyncSession, user: User, project: Project, ask: _ChoiceAsk
+) -> Meeting | None:
+    """The meeting whose form asks (it may then keep its own version and sprint), checked like its form."""
+    if ask.meeting is None:
+        await require_access(db, user, project, Permission.MANAGE_MEETINGS, request=request)
+        return None
+    _project, meeting = await find_meeting(
+        db, project.key, ask.meeting, user, Permission.MANAGE_MEETINGS, request=request
+    )
+    return meeting
+
+
+def _choice_rows(rows: list[Choice]) -> JSONResponse:
+    return JSONResponse([row.as_row() for row in rows], headers=HEADERS)
+
+
+@router.get("/projects/{project_key}/meeting-form/versions/", response_model=None)
+async def version_choices(
+    request: Request,
+    user: WebUser,
+    project: ProjectForReader,
+    ask: Annotated[_ChoiceAsk, Depends(_choice_ask)],
+    db: AsyncSession = DB_SESSION,
+) -> JSONResponse:
+    """The Version field's suggestions: open versions the writer may see, shared ones too (kind ``choice``)."""
+    meeting = await _form_meeting(request, db, user, project, ask)
+    rows = await _choices.versions(db, project, user, meeting, query=ask.q, offset=ask.offset, limit=ask.limit)
+    return _choice_rows(rows)
+
+
+@router.get("/projects/{project_key}/meeting-form/sprints/", response_model=None)
+async def sprint_choices(
+    request: Request,
+    user: WebUser,
+    project: ProjectForReader,
+    ask: Annotated[_ChoiceAsk, Depends(_choice_ask)],
+    db: AsyncSession = DB_SESSION,
+) -> JSONResponse:
+    """The Sprint field's suggestions: the project's sprints that are not completed (kind ``choice``)."""
+    meeting = await _form_meeting(request, db, user, project, ask)
+    rows = await _choices.sprints(db, project, meeting, query=ask.q, offset=ask.offset, limit=ask.limit)
+    return _choice_rows(rows)
 
 
 # ---------------------------------------------------------------------------

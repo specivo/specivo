@@ -11,6 +11,36 @@
 {% endmacro %}
 {% macro invalid(name) %}{% if errors.get(name) %} aria-invalid="true" aria-describedby="sp-mf-{{ name }}-error"{% endif %}{% endmacro %}
 
+{# A single-value field searched as the user types (meetingFormChoice around a pick_combobox): the
+   hidden input `name` holds the chosen id, the chip shows the choice and clears it. `choice` is the
+   chosen Choice (id, name, note) or none; `words` holds the field's strings. #}
+{% macro choice_field(name, field_id, endpoint, event, choice, words, testid) %}
+{% set error_id = "sp-mf-" ~ name ~ "-error" %}
+<div class="form-group sp-meeting-pick"
+     x-data="meetingFormChoice"
+     @{{ event }}="choose($event.detail)"
+     data-value="{{ choice.id if choice else '' }}"
+     data-label="{{ choice.name if choice else '' }}"
+     data-note="{{ choice.note if choice else '' }}"
+     data-label-chosen="{{ words.chosen }}"
+     data-label-cleared="{{ words.cleared }}"
+     data-testid="{{ testid }}">
+  <label class="form-label" for="{{ field_id }}">{{ words.label }}</label>
+  <input type="hidden" name="{{ name }}" value="{{ choice.id if choice else '' }}" :value="value" data-testid="{{ testid }}-value">
+  <p class="sp-meeting-pick-chosen"{% if not choice %} hidden{% endif %} :hidden="isEmpty()">
+    <span class="sp-meeting-person sp-meeting-pick-chip" data-testid="{{ testid }}-chosen">
+      <span class="sp-meeting-person-name"><span x-text="label">{{ choice.name if choice else '' }}</span><span class="sp-meeting-pick-note"{% if not (choice and choice.note) %} hidden{% endif %} :hidden="noteHidden()" x-text="note">{{ choice.note if choice else '' }}</span></span>
+      <button type="button" class="sp-meeting-person-remove" @click="clear()" aria-label="{{ words.clear }}" title="{{ words.clear }}" data-testid="{{ testid }}-clear"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    </span>
+  </p>
+  <span class="sp-visually-hidden" id="{{ field_id }}-current"><span{% if not choice %} hidden{% endif %} :hidden="isEmpty()">{{ words.chosen }} <span x-text="label">{{ choice.name if choice else '' }}</span></span><span{% if choice %} hidden{% endif %} :hidden="hasValue()">{{ words.none }}</span></span>
+  {{ pick_combobox(field_id, words.list, words.placeholder, endpoint, "choice", event, testid=testid ~ "-search",
+                   described_by=field_id ~ "-current" ~ (" " ~ error_id if errors.get(name) else ""), invalid=errors.get(name)) }}
+  <p class="sp-visually-hidden" role="status" aria-live="polite" x-text="announcement"></p>
+  {{ field_error(name) }}
+</div>
+{% endmacro %}
+
 {% block content %}
 {% set list_url = base ~ "/projects/" ~ project.key ~ "/meetings/" %}
 {{ breadcrumbs([
@@ -54,8 +84,14 @@
     <div class="form-group">
       <label class="form-label" for="sp-mf-end">{% trans %}Ends (optional){% endtrans %}</label>
       <input id="sp-mf-end" name="end_time" type="time" class="form-input" value="{{ form.end_time }}" aria-describedby="sp-mf-end-hint{% if errors.get('end_time') %} sp-mf-end_time-error{% endif %}"{% if errors.get('end_time') %} aria-invalid="true"{% endif %}>
-      <span class="form-hint" id="sp-mf-end-hint">{% trans %}A time before the start is on the next day.{% endtrans %}</span>
+      <span class="form-hint" id="sp-mf-end-hint">{% trans %}Without an end date, a time before the start is on the next day.{% endtrans %}</span>
       {{ field_error("end_time") }}
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="sp-mf-end-date">{% trans %}End date (optional){% endtrans %}</label>
+      <input id="sp-mf-end-date" name="end_date" type="date" class="form-input" value="{{ form.end_date }}" aria-describedby="sp-mf-end-date-hint{% if errors.get('end_date') %} sp-mf-end_date-error{% endif %}"{% if errors.get('end_date') %} aria-invalid="true"{% endif %} data-testid="meeting-end-date">
+      <span class="form-hint" id="sp-mf-end-date-hint">{% trans %}For a meeting that ends on a later day.{% endtrans %}</span>
+      {{ field_error("end_date") }}
     </div>
     <div class="form-group sp-meeting-form-zone">
       <label class="form-label" for="sp-mf-timezone">{% trans %}Time zone{% endtrans %}</label>
@@ -102,23 +138,16 @@
   {% set allow_new_guest = true %}
   {% include "pages/meetings/_participants_field.html" %}
 
+  {% set choices_base = base ~ "/projects/" ~ project.key ~ "/meeting-form/" %}
   <div class="sp-meeting-form-plan">
-    <div class="form-group">
-      <label class="form-label" for="sp-mf-version">{% trans %}Version (optional){% endtrans %}</label>
-      <select id="sp-mf-version" name="fixed_version_id" class="form-input"{{ invalid("fixed_version_id") }}>
-        <option value="">{% trans %}None{% endtrans %}</option>
-        {% for v in versions %}<option value="{{ v.id }}" {{ 'selected' if form.fixed_version_id == v.id | string else '' }}>{{ v.name }}</option>{% endfor %}
-      </select>
-      {{ field_error("fixed_version_id") }}
-    </div>
-    <div class="form-group">
-      <label class="form-label" for="sp-mf-sprint">{% trans %}Sprint (optional){% endtrans %}</label>
-      <select id="sp-mf-sprint" name="sprint_id" class="form-input"{{ invalid("sprint_id") }}>
-        <option value="">{% trans %}None{% endtrans %}</option>
-        {% for s in sprints %}<option value="{{ s.id }}" {{ 'selected' if form.sprint_id == s.id | string else '' }}>{{ s.name }}</option>{% endfor %}
-      </select>
-      {{ field_error("sprint_id") }}
-    </div>
+    {{ choice_field("fixed_version_id", "sp-mf-version", choices_base ~ "versions/" ~ choices_query, "sp-meeting-version-pick", chosen.version, {
+         "label": _("Version (optional)"), "list": _("Versions"), "placeholder": _("Search versions"),
+         "chosen": _("Version:"), "none": _("No version"), "cleared": _("Version cleared"), "clear": _("Clear the version")
+       }, "meeting-version") }}
+    {{ choice_field("sprint_id", "sp-mf-sprint", choices_base ~ "sprints/" ~ choices_query, "sp-meeting-sprint-pick", chosen.sprint, {
+         "label": _("Sprint (optional)"), "list": _("Sprints"), "placeholder": _("Search sprints"),
+         "chosen": _("Sprint:"), "none": _("No sprint"), "cleared": _("Sprint cleared"), "clear": _("Clear the sprint")
+       }, "meeting-sprint") }}
   </div>
 
   <div class="form-group">
