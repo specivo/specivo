@@ -302,7 +302,7 @@ class ResolvedScope:
         A scope resolved for one reader and passed to a read of another must never lend the first one's
         visibility: the other reader's read then builds its own clause.
         """
-        if self.readable is None or self.readable_reader_id != reader.id:
+        if self.readable is None or self.readable_reader_id is None or self.readable_reader_id != reader.id:
             return None
         return self.readable
 

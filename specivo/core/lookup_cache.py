@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -81,7 +82,8 @@ def _detached(rows: Sequence[Any]) -> list[Any]:
         mapper = inspect(row).mapper
         copy = mapper.class_manager.new_instance()
         for attr in mapper.column_attrs:
-            set_committed_value(copy, attr.key, getattr(row, attr.key))
+            # A JSON list or dict is copied too: the loading session's object must not be shared.
+            set_committed_value(copy, attr.key, deepcopy(getattr(row, attr.key)))
         make_transient_to_detached(copy)
         copies.append(copy)
     return copies

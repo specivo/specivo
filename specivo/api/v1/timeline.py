@@ -10,8 +10,8 @@ answers :meth:`specivo.services.timeline_service.TimelineService.build`:
   outside it, such as old closed ones, are not listed). 422 for a reversed
   window.
 - ``group``: ``version`` (default), ``parent``, ``assignee`` or ``none``.
-- ``version`` / ``sprint``: an id or ``none`` (a version of a project where
-  you may not view issues answers 404, as an unknown version); ``assignee``:
+- ``version`` / ``sprint``: an id or ``none`` (a version you may not see from
+  the project answers 404, as an unknown version); ``assignee``:
   a login, ``me`` or ``none`` (a person you may not list answers 404, as an
   unknown login);
   ``status``: ``open``, ``closed``, ``all`` (default), a status id or name.

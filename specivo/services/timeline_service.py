@@ -44,8 +44,8 @@ key's project limit) is no row, no end of a dependency, not unscheduled and
 not counted. A parent the reader may not see is not named. A project that
 does not exist, one the reader may not read and one with issue tracking off
 answer the same 404; so does an assignee filter naming a person the reader
-may not list, and a version filter naming a version of a project where the
-reader may not view issues (the same 404 as a version that does not exist).
+may not list, and a version filter naming a version the reader may not see
+from the project (the same 404 as a version that does not exist).
 
 **Derived.** An issue with any child is a parent, whether or not the reader
 may see the child: the scheduling cascade derives its dates from all of them
@@ -129,6 +129,7 @@ from specivo.services.timeline_groups import (
     row_versions,
 )
 from specivo.services.timeline_layout import DEFAULT_GROUPING, GROUPINGS, Group, arrange, shape_of
+from specivo.services.version_service import VersionService
 
 #: The most rows (and unscheduled issues) one answer holds.
 MAX_ROWS = 500
@@ -318,16 +319,17 @@ def version_not_found(version_id: int) -> NotFoundError:
     return NotFoundError(f"Version '{version_id}' not found", field="version")
 
 
-async def version_filter(session: AsyncSession, reader: User, value: str | None) -> int | str | None:
-    """A version filter: a version id, ``none``, or None (no filter).
+async def version_filter(session: AsyncSession, reader: User, project: Project, value: str | None) -> int | str | None:
+    """A version filter of *project*'s timeline: a version id, ``none``, or None (no filter).
 
-    422 (``version``) for a value that is neither an id nor ``none``. An id must name a version of a
-    project where *reader* holds ``view_issues`` (the versions a row names, ``row_versions``): one that
-    does not exist and one the reader may not read answer the same 404, so the filter tells nothing of
-    the versions the reader cannot see.
+    422 (``version``) for a value that is neither an id nor ``none``. An id must name a version
+    *reader* may see from *project* (``VersionService.get_visible``: sharing, and a project the reader
+    may open; the versions the project's version lists and the page's filter chip show): one that does
+    not exist and one the reader may not see answer the same 404, so the filter tells nothing of the
+    versions the reader cannot see.
     """
     wanted = _id_or_none(value, "version")
-    if isinstance(wanted, int) and wanted not in await row_versions(session, reader, [wanted]):
+    if isinstance(wanted, int) and await VersionService().get_visible(session, project, reader, wanted) is None:
         raise version_not_found(wanted)
     return wanted
 
@@ -469,7 +471,10 @@ class TimelineService:
         parts: list[ColumnElement[bool] | None] = [
             Issue.project_id == reading.project.id,
             reading.readable,
-            _on(Issue.fixed_version_id, await version_filter(reading.session, reading.reader, filters.version)),
+            _on(
+                Issue.fixed_version_id,
+                await version_filter(reading.session, reading.reader, reading.project, filters.version),
+            ),
             _on(Issue.sprint_id, _id_or_none(filters.sprint, "sprint")),
             await _assignee_clause(reading.session, reading.reader, filters.assignee),
             await _status_clause(reading.session, filters.status),

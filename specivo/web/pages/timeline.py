@@ -124,15 +124,15 @@ async def _assignee(db: AsyncSession, user: User, read: _Read) -> None:
     read.state = replace(read.state, assignee=read.assignee.text)
 
 
-async def _version(db: AsyncSession, user: User, read: _Read) -> None:
-    """Drop a version filter naming no version the reader may read (the endpoint's 404), with the filters notice.
+async def _version(db: AsyncSession, user: User, project: Project, read: _Read) -> None:
+    """Drop a version filter naming no version the reader may see (the endpoint's 404), with the filters notice.
 
     A value that is no id is left to :func:`_build`, which drops every filter for it.
     """
     if not read.state.version:
         return
     try:
-        await version_filter(db, user, read.state.version)
+        await version_filter(db, user, project, read.state.version)
     except NotFoundError:
         read.dropped.append(DROPPED_FILTERS)
         read.state = replace(read.state, version="")
@@ -170,7 +170,12 @@ async def _build(db: AsyncSession, user: User, project: Project, read: _Read, wi
             read.dropped.append(DROPPED_FILTERS)
             read.state = TimelineState(group=read.state.group, zoom=read.state.zoom)
             return await _service.build(db, user, project.key, None, read.state.group)
-    except NotFoundError:
+    except NotFoundError as exc:
+        if exc.field == "version":
+            # The version went away since _version checked it: drop it like an unknown one.
+            read.dropped.append(DROPPED_FILTERS)
+            read.state = replace(read.state, version="")
+            return await _build(db, user, project, read, window)
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND) from None
 
 
@@ -192,7 +197,7 @@ async def _read(db: AsyncSession, user: User, project: Project, state: TimelineS
             raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
         return read
     await _assignee(db, user, read)
-    await _version(db, user, read)
+    await _version(db, user, project, read)
     read.timeline = await _build(db, user, project, read, _window(user, read))
     return read
 

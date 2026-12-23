@@ -1,18 +1,19 @@
-"""Int path ids beyond ``int4`` never reach the database: every route answers them without a 500.
+"""Int path ids beyond ``int4`` never end as a 500: the route answers them as an unknown id.
 
-``specivo.core.path_ids.bounded_path_ids`` runs on the API and web routers:
-an ``int`` path parameter outside ``1`` .. ``MAX_DB_INT`` without a bound of
-its own is the 404 of an unknown id; one with its own bound keeps its 422.
+``specivo.core.path_ids``: when the driver refuses to encode an int path id
+for its column, the ``DBAPIError`` handler answers the 404 an unknown id gets.
 
 - The sweep: every API and web route with an ``int`` path parameter, every
   method, called as an administrator with ``99999999999`` in each int
   parameter and a real project and issue in the text ones, so the request
   gets as far as the id would. No answer is a 500 (nor an exception out of
-  the app); a GET on a route without a bound of its own is a 404.
+  the app); a GET answers as it does for an unknown id that fits
+  (``MAX_DB_INT``), whatever the column (``bigint`` ids are just unknown).
 - The board lanes, the sprint board and its lanes answer an id beyond
   ``int4`` like an unknown status or sprint (404), and still serve a real one.
-- The edges: ``MAX_DB_INT`` reaches the route (an unknown id there), ``0`` and
-  negatives are the 404, text that is no integer stays FastAPI's 422.
+- The edges: values below and above ``int4``, and ``"99999999999.0"`` (which
+  FastAPI reads as an integer), are the 404; text that is no integer stays
+  FastAPI's 422.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import BaseRoute
 
 from specivo.core.constants import MAX_DB_INT
-from specivo.core.path_ids import path_params, unbounded_int_path_params
+from specivo.core.path_ids import path_params
 from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule, Project
 from specivo.models.sprint import Sprint
@@ -105,11 +106,11 @@ def _swept() -> list[tuple[Any, set[str]]]:
     return found
 
 
-def _url(path: str, ints: set[str], w: World) -> str:
+def _url(path: str, ints: set[str], w: World, number: str) -> str:
     def value(match: re.Match[str]) -> str:
         name = match.group(1)
         if name in ints:
-            return BEYOND
+            return number
         if name == "issue_ref":
             return w.issue.display_key
         if name in ("key", "project_key", "project", "identifier"):
@@ -125,8 +126,7 @@ async def test_no_route_answers_an_id_beyond_int4_with_a_500(admin_client: Async
     cookies = {"access_token": admin_client.state.token}
     failures: list[str] = []
     for route, ints in swept:
-        url = _url(route.path, ints, world)
-        own_bound = not set(unbounded_int_path_params(route)) & ints
+        url = _url(route.path, ints, world, BEYOND)
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
             try:
                 resp = await admin_client.request(method, url, cookies=cookies, follow_redirects=False)
@@ -135,8 +135,12 @@ async def test_no_route_answers_an_id_beyond_int4_with_a_500(admin_client: Async
                 continue
             if resp.status_code >= 500:
                 failures.append(f"{method} {url}: {resp.status_code}")
-            elif method == "GET" and not own_bound and resp.status_code != 404:
-                failures.append(f"{method} {url}: {resp.status_code}, expected the unknown id's 404")
+                continue
+            if method != "GET":
+                continue
+            unknown = await admin_client.get(_url(route.path, ints, world, str(MAX_DB_INT)), cookies=cookies)
+            if resp.status_code != unknown.status_code:
+                failures.append(f"GET {url}: {resp.status_code}, an unknown id answers {unknown.status_code}")
     assert not failures, "\n".join(failures)
 
 
@@ -168,7 +172,16 @@ async def test_a_real_lane_is_still_served(admin_client: AsyncClient, world: Wor
 
 @pytest.mark.parametrize(
     ("value", "status"),
-    [("0", 404), ("-1", 404), ("-99999999999", 404), (str(MAX_DB_INT + 1), 404), ("abc", 422), ("1.5", 422)],
+    [
+        ("0", 404),
+        ("-1", 404),
+        ("-99999999999", 404),
+        (str(MAX_DB_INT + 1), 404),
+        ("99999999999.0", 404),
+        ("+99999999999", 404),
+        ("abc", 422),
+        ("1.5", 422),
+    ],
 )
 async def test_the_edges_of_the_range(admin_client: AsyncClient, world: World, value: str, status: int) -> None:
     resp = await admin_client.get(f"/api/v1/projects/{KEY}/sprints/{value}/")
@@ -182,8 +195,16 @@ async def test_the_largest_id_reaches_the_route(admin_client: AsyncClient, world
     assert real.status_code == 200, real.text
 
 
-async def test_a_route_with_its_own_bound_keeps_its_422(admin_client: AsyncClient, world: World) -> None:
-    resp = await admin_client.get(f"/api/v1/projects/{KEY}/meeting-series/{BEYOND}/")
-    bounded = [r for r, _ in _swept() if r.path.endswith("/meeting-series/{series_id}/") and "GET" in r.methods]
-    assert bounded and not unbounded_int_path_params(bounded[0])
-    assert resp.status_code == 422, resp.text
+async def test_a_page_answers_the_error_page(admin_client: AsyncClient, world: World) -> None:
+    resp = await admin_client.get(
+        f"/projects/{KEY}/sprints/{BEYOND}/",
+        cookies={"access_token": admin_client.state.token},
+        headers={"Accept": "text/html"},
+    )
+    assert resp.status_code == 404
+    assert resp.headers["content-type"].startswith("text/html")
+
+
+async def test_signed_out_callers_still_meet_authentication_first(client: AsyncClient, world: World) -> None:
+    resp = await client.get(f"/api/v1/projects/{KEY}/sprints/{BEYOND}/")
+    assert resp.status_code == 401

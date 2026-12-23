@@ -1,38 +1,41 @@
-"""Int path ids that no row can have answer 404 before a handler reads them.
+"""An int path id the database column cannot hold answers the 404 of an unknown id, never a 500.
 
-Ids in the database are ``int4``: a path id such as ``99999999999`` would
-reach asyncpg, overflow and end as a 500. :func:`bounded_path_ids` is one
-dependency on the API and web routers (``specivo.main``): every ``int`` path
-parameter of the route (its dependencies' included) outside ``1`` ..
-:data:`~specivo.core.constants.MAX_DB_INT` is refused with the 404 an unknown
-id gets, so a route needs no bound of its own and a new route is covered
-without thinking of it.
+Most ids are ``int4``: a path id such as ``99999999999`` reached asyncpg,
+which refused to encode it ("value out of int32 range"), and the request
+ended as a 500. Some ids are ``bigint`` (journals, agent sessions, AI usage
+entries, commits): for those the same number is just an unknown id, and a
+bound of ``int4`` on every route would make real rows unreachable once a
+table passes 2**31 - 1.
 
-A parameter that declares its own upper bound (``Path(le=...)``) keeps its
-own answer (a 422) and is not checked here; one that is not an integer at
-all is left to FastAPI's validation (a 422). The check runs before the
-route's other dependencies (authentication included), like a path convertor
-that does not match: an id that cannot exist is no route.
+So the bound is the column's own, applied where the driver refuses:
+:func:`path_id_overflow` tells the ``DBAPIError`` handler
+(``specivo.core.exceptions.database_error_handler``) that the error is the
+driver refusing an integer out of its column's range while the route's
+``int`` path parameters hold a value no ``int4`` column can hold. The
+handler then answers the 404 an unknown id gets, the API's JSON envelope or
+the page's error page. Every route is covered, a new one and the plugins'
+included, after its authentication and permission checks, like any unknown
+id. A route that declares its own bound (``Path(le=...)``) keeps its 422; a
+value that is no integer stays FastAPI's 422.
 """
 
 from __future__ import annotations
 
-from contextlib import suppress
 from typing import Any
 
 from fastapi import Request
 from fastapi.dependencies.models import Dependant
+from pydantic import TypeAdapter
+from pydantic import ValidationError as PydanticValidationError
 
 from specivo.core.constants import MAX_DB_INT
-from specivo.core.exceptions import NotFoundError
 
-#: Where a route keeps the names of its unbounded ``int`` path parameters (computed once per route).
-_CACHE_ATTR = "_specivo_unbounded_int_path_params"
-
-
-def _bounded(metadata: list[Any]) -> bool:
-    """Whether the parameter declares an upper bound of its own (``le`` / ``lt``)."""
-    return any(getattr(m, "le", None) is not None or getattr(m, "lt", None) is not None for m in metadata)
+#: The smallest ``int4``.
+MIN_DB_INT = -MAX_DB_INT - 1
+#: Parses a path value the way FastAPI does for an ``int`` parameter (lax mode: "12.0" is 12).
+_INT = TypeAdapter(int)
+#: The driver's words for an integer its column type cannot hold (asyncpg: "value out of int32 range").
+_OUT_OF_RANGE = ("out of int16 range", "out of int32 range", "out of int64 range")
 
 
 def path_params(dependant: Dependant) -> list[Any]:
@@ -50,43 +53,44 @@ def path_params(dependant: Dependant) -> list[Any]:
     return found
 
 
-def unbounded_int_path_params(route: Any) -> tuple[str, ...]:
-    """The names of *route*'s ``int`` path parameters without an upper bound of their own (cached on the route)."""
-    cached: tuple[str, ...] | None = getattr(route, _CACHE_ATTR, None)
-    if cached is not None:
-        return cached
+def int_path_params(route: Any) -> tuple[str, ...]:
+    """The names of *route*'s ``int`` path parameters, its dependencies' included."""
     dependant = getattr(route, "dependant", None)
-    names: tuple[str, ...] = ()
-    if dependant is not None:
-        params = path_params(dependant)
-        names = tuple(
-            dict.fromkeys(
-                p.alias for p in params if p.field_info.annotation is int and not _bounded(p.field_info.metadata)
-            )
-        )
-    with suppress(AttributeError, TypeError):  # a frozen route object: computed again next time
-        setattr(route, _CACHE_ATTR, names)
-    return names
+    if dependant is None:
+        return ()
+    return tuple(dict.fromkeys(p.alias for p in path_params(dependant) if p.field_info.annotation is int))
 
 
-def _out_of_range(raw: object) -> bool:
-    """Whether *raw* (a path value: text, or an int from an ``{x:int}`` convertor) is an integer no id can be."""
-    if isinstance(raw, int):
-        number = raw
-    else:
-        try:
-            number = int(str(raw))
-        except ValueError:
-            return False  # not an integer: FastAPI's validation answers it
-    return not 1 <= number <= MAX_DB_INT
+def _beyond_int4(raw: object) -> bool:
+    """Whether *raw* (a path value: text, or an int from an ``{x:int}`` convertor) is an integer outside ``int4``."""
+    try:
+        number = raw if isinstance(raw, int) else _INT.validate_python(raw)
+    except PydanticValidationError:
+        return False
+    return not MIN_DB_INT <= number <= MAX_DB_INT
 
 
-async def bounded_path_ids(request: Request) -> None:
-    """Refuse (404) an ``int`` path id outside ``1`` .. ``MAX_DB_INT``; see the module docstring."""
+def _driver_refused_an_integer(exc: BaseException) -> bool:
+    """Whether *exc* (a SQLAlchemy ``DBAPIError``, its cause chain followed) is the driver refusing an integer."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if any(words in str(current) for words in _OUT_OF_RANGE):
+            return True
+        current = getattr(current, "orig", None) or getattr(current, "__cause__", None)
+    return False
+
+
+def overflowing_path_id(request: Request) -> bool:
+    """Whether one of the ``int`` path parameters of *request*'s route holds a value outside ``int4``."""
     route = request.scope.get("route")
     if route is None:
-        return
+        return False
     params = request.path_params
-    for name in unbounded_int_path_params(route):
-        if name in params and _out_of_range(params[name]):
-            raise NotFoundError()
+    return any(name in params and _beyond_int4(params[name]) for name in int_path_params(route))
+
+
+def path_id_overflow(request: Request, exc: BaseException) -> bool:
+    """Whether *exc* is the driver refusing an int path id of *request* (answer it as an unknown id)."""
+    return overflowing_path_id(request) and _driver_refused_an_integer(exc)
