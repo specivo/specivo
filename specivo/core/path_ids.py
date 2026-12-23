@@ -10,8 +10,8 @@ table passes 2**31 - 1.
 So the bound is the column's own, applied where the driver refuses:
 :func:`path_id_overflow` tells the ``DBAPIError`` handler
 (``specivo.core.exceptions.database_error_handler``) that the error is the
-driver refusing an integer out of its column's range while the route's
-``int`` path parameters hold a value no ``int4`` column can hold. The
+driver refusing to encode, for its column, an integer that is one of the
+route's ``int`` path parameters beyond ``int4``. The
 handler then answers the 404 an unknown id gets, the API's JSON envelope or
 the page's error page. Every route is covered, a new one and the plugins'
 included, after its authentication and permission checks, like any unknown
@@ -21,6 +21,7 @@ value that is no integer stays FastAPI's 422.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import Request
@@ -34,8 +35,9 @@ from specivo.core.constants import MAX_DB_INT
 MIN_DB_INT = -MAX_DB_INT - 1
 #: Parses a path value the way FastAPI does for an ``int`` parameter (lax mode: "12.0" is 12).
 _INT = TypeAdapter(int)
-#: The driver's words for an integer its column type cannot hold (asyncpg: "value out of int32 range").
-_OUT_OF_RANGE = ("out of int16 range", "out of int32 range", "out of int64 range")
+#: The driver refusing an integer argument its column type cannot hold, with the value it refused (asyncpg:
+#: "invalid input for query argument $1: 99999999999 (value out of int32 range)"; an array argument lists several).
+_REFUSED = re.compile(r"query argument \$\d+: (.*?) \(value out of int(?:16|32|64) range\)", re.S)
 
 
 def path_params(dependant: Dependant) -> list[Any]:
@@ -61,36 +63,48 @@ def int_path_params(route: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(p.alias for p in path_params(dependant) if p.field_info.annotation is int))
 
 
-def _beyond_int4(raw: object) -> bool:
-    """Whether *raw* (a path value: text, or an int from an ``{x:int}`` convertor) is an integer outside ``int4``."""
+def _beyond_int4(raw: object) -> int | None:
+    """*raw* (a path value: text, or an int from an ``{x:int}`` convertor) when it is an integer outside ``int4``."""
     try:
         number = raw if isinstance(raw, int) else _INT.validate_python(raw)
     except PydanticValidationError:
-        return False
-    return not MIN_DB_INT <= number <= MAX_DB_INT
+        return None
+    return None if MIN_DB_INT <= number <= MAX_DB_INT else number
 
 
-def _driver_refused_an_integer(exc: BaseException) -> bool:
-    """Whether *exc* (a SQLAlchemy ``DBAPIError``, its cause chain followed) is the driver refusing an integer."""
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if any(words in str(current) for words in _OUT_OF_RANGE):
-            return True
-        current = getattr(current, "orig", None) or getattr(current, "__cause__", None)
-    return False
-
-
-def overflowing_path_id(request: Request) -> bool:
-    """Whether one of the ``int`` path parameters of *request*'s route holds a value outside ``int4``."""
+def overflowing_path_ids(request: Request) -> set[int]:
+    """The values of the ``int`` path parameters of *request*'s route that lie outside ``int4``."""
     route = request.scope.get("route")
     if route is None:
-        return False
+        return set()
     params = request.path_params
-    return any(name in params and _beyond_int4(params[name]) for name in int_path_params(route))
+    found = {_beyond_int4(params[name]) for name in int_path_params(route) if name in params}
+    return {number for number in found if number is not None}
+
+
+def _refused_integers(exc: BaseException) -> set[int]:
+    """The integers the driver refused to encode, read from the driver's own error in *exc*'s cause chain.
+
+    Starts below SQLAlchemy's wrapper, whose text also carries the statement and its parameters (user
+    text that could look like the driver's words).
+    """
+    refused: set[int] = set()
+    seen: set[int] = set()
+    current: BaseException | None = getattr(exc, "orig", None)
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        text = str(current.args[0]) if current.args else ""
+        for match in _REFUSED.finditer(text):
+            refused.update(int(n) for n in re.findall(r"-?\d+", match.group(1)))
+        current = current.__cause__
+    return refused
 
 
 def path_id_overflow(request: Request, exc: BaseException) -> bool:
-    """Whether *exc* is the driver refusing an int path id of *request* (answer it as an unknown id)."""
-    return overflowing_path_id(request) and _driver_refused_an_integer(exc)
+    """Whether *exc* is the driver refusing an int path id of *request* (answer it as an unknown id).
+
+    The value the driver refused must be one of the request's path ids beyond ``int4``: an overflowing
+    body or query value is not answered as an unknown row.
+    """
+    beyond = overflowing_path_ids(request)
+    return bool(beyond) and bool(beyond & _refused_integers(exc))
