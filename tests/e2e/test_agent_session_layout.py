@@ -104,7 +104,10 @@ def test_suggestions_open_under_the_field_and_show_at_most_five(sized_page: Page
         expect(section.get_by_test_id("combo-narrow-hint")).to_be_visible()
         menu = _box(page, section.get_by_role("listbox"))
         input_box = _box(page, field)
-        assert 0 <= menu["y"] - (input_box["y"] + input_box["height"]) <= 8, "the list is detached from its field"
+        below = menu["y"] - (input_box["y"] + input_box["height"])
+        above = input_box["y"] - (menu["y"] + menu["height"])
+        # Right under the field, or right above it when the window has no room below (spAnchorMenu flips it).
+        assert 0 <= below <= 8 or 0 <= above <= 8, f"the list is detached from its field ({below=}, {above=})"
         assert abs(menu["x"] - input_box["x"]) <= 2
         field.fill(long_session["issue"])
         expect(options).to_have_count(1)
