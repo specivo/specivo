@@ -23,12 +23,21 @@ function selected(form) {
     return rowBoxes(form).filter(function (box) { return box.checked; });
 }
 
-/* The count line, and "select all" ticked, cleared or mixed to match the rows. */
-function showCount(form, i18n) {
+/* The toolbar shown while rows are ticked (hidden with none), its count
+   line, and "select all" ticked, cleared or mixed to match the rows. With
+   *announce*, the live region outside the toolbar says the new count; it is
+   not written on load, so a restored selection is not read out. */
+function showCount(form, i18n, announce) {
     var boxes = rowBoxes(form);
     var n = selected(form).length;
+    var text = n ? plural(n, i18n.selected, document.documentElement.lang) : i18n.none;
     var out = form.querySelector('[data-sp-bulk-count]');
-    if (out) out.textContent = n ? plural(n, i18n.selected, document.documentElement.lang) : i18n.none;
+    if (out) out.textContent = text;
+    var wasHidden = form.hidden;
+    form.hidden = n === 0;
+    if (form.hidden && !wasHidden) showError(form, '');
+    var live = document.querySelector('[data-sp-bulk-live]');
+    if (live && announce && live.textContent !== text) live.textContent = text;
     var all = document.querySelector('input[data-select-all="issue"][form="' + form.id + '"]');
     if (all) {
         all.checked = n > 0 && n === boxes.length;
@@ -94,8 +103,11 @@ export function initIssueBulkDates() {
     /* The row checkboxes sit outside the form (form=""), so listen on the document. */
     document.addEventListener('change', function (e) {
         var box = e.target;
-        if (box && box.form === form && box.type === 'checkbox') showCount(form, i18n);
+        if (box && box.form === form && box.type === 'checkbox') showCount(form, i18n, true);
     });
     /* A filter or page change swaps the rows (and their ticks) out: count again. */
-    document.body.addEventListener('htmx:afterSwap', function () { showCount(form, i18n); });
+    document.body.addEventListener('htmx:afterSwap', function () { showCount(form, i18n, true); });
+    /* The browser may restore ticks on Back: match the toolbar to them, quietly. */
+    showCount(form, i18n, false);
+    window.addEventListener('pageshow', function () { showCount(form, i18n, false); });
 }
