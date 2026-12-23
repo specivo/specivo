@@ -37,6 +37,7 @@ from specivo.services.calendar_model import (
     SCOPE_ME,
     SCOPE_PROJECT,
     SCOPE_USER,
+    CalendarQuery,
     CalendarScope,
     ResolvedScope,
 )
@@ -209,6 +210,13 @@ async def readable_issues_clause(session: AsyncSession, reader: User) -> ColumnE
     visible = await IssueService().visible_issues_clause(session, reader)
     module_on = module_on_clause(Issue.project_id)
     return module_on if visible is None else and_(visible, module_on)
+
+
+async def query_readable(query: CalendarQuery) -> ColumnElement[bool]:
+    """The issues *query*'s reader may see: the clause its scope carries, else :func:`readable_issues_clause`."""
+    if query.scope.readable is not None:
+        return query.scope.readable
+    return await readable_issues_clause(query.session, query.reader)
 
 
 async def readable_project_ids(session: AsyncSession, reader: User, project_ids: Iterable[int]) -> set[int]:

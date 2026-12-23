@@ -21,9 +21,15 @@ from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule
 from specivo.models.relation import IssueRelation
 from specivo.models.user import User
-from specivo.services import acting_principal
+from specivo.models.version import Version
+from specivo.services import acting_principal, calendar_service, issue_service, timeline_service
 from specivo.services.api_key_scope import ProjectScope, bound_scope
-from specivo.services.calendar_model import DUE_AFTER_VERSION, OVERDUE, STARTS_BEFORE_PREDECESSOR_ENDS
+from specivo.services.calendar_model import (
+    DUE_AFTER_VERSION,
+    OVERDUE,
+    STARTS_BEFORE_PREDECESSOR_ENDS,
+    VERSION_OVERDUE,
+)
 from specivo.services.timeline_service import MAX_ROWS, Timeline, TimelineFilters, TimelineService
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.user import ServiceAccountFactory
@@ -189,6 +195,60 @@ async def test_an_assignee_the_reader_may_not_list_is_grouped_as_other(
     # Alex lists everyone (his role's default): Omar is named.
     alex = await read(db_session, tw, tw.alex, group="assignee")
     assert [g.key for g in alex.groups] == [f"user:{tw.omar.login}", "none"]
+
+
+# ---------------------------------------------------------------------------
+# A row's own assignee and version
+# ---------------------------------------------------------------------------
+
+
+async def test_a_child_names_its_own_assignee_and_version(db_session: AsyncSession, tw: TimelineWorld) -> None:
+    parent = await dated(db_session, tw, "Launch", None, None, assignee=tw.alex, fixed_version_id=tw.v19.id)
+    child = await dated(
+        db_session, tw, "Press kit", dec(2), dec(5), parent=parent, assignee=tw.priya, fixed_version_id=tw.v20.id
+    )
+    loose = await dated(db_session, tw, "Write the FAQ", None, None, assignee=tw.priya)
+
+    timeline = await read(db_session, tw, tw.alex, group="assignee")
+
+    # The child is listed in its parent's group (Alex), and still names Priya and 2.0 itself.
+    assert row_of(timeline, child).group == f"user:{tw.alex.login}"
+    assert row_of(timeline, child).assignee.as_dict() == {"login": tw.priya.login, "name": "Priya Shah"}
+    assert row_of(timeline, child).version.as_dict() == {"id": tw.v20.id, "name": "2.0"}
+    assert row_of(timeline, parent).assignee.login == tw.alex.login
+    assert row_of(timeline, parent).version.name == "1.9"
+    # Unscheduled rows carry them too; no assignee or version is null.
+    assert row_of(timeline, loose).assignee.login == tw.priya.login
+    assert row_of(timeline, loose).version is None
+    body = timeline.as_dict()
+    (shown,) = [r for r in body["rows"] if r["ref"] == child.display_key]
+    assert shown["assignee"] == {"login": tw.priya.login, "name": "Priya Shah"}
+    assert shown["version"] == {"id": tw.v20.id, "name": "2.0"}
+
+
+async def test_a_hidden_assignee_and_an_unreadable_version_are_not_named(
+    db_session: AsyncSession, tw: TimelineWorld
+) -> None:
+    elsewhere = Version(project_id=tw.world.hidden.id, name="Hidden 3.1", status="open", sharing="system")
+    db_session.add(elsewhere)
+    await db_session.flush()
+    theirs = await dated(db_session, tw, "Assigned elsewhere", dec(3), dec(4))
+    await db_session.execute(
+        update(Issue).where(Issue.id == theirs.id).values(assigned_to_id=tw.omar.id, fixed_version_id=elsewhere.id)
+    )
+    await db_session.commit()
+
+    priya = await read(db_session, tw, tw.priya)
+    row = row_of(priya, theirs)
+    assert row.assignee is None
+    assert row.version is None
+    text = dump(priya)
+    assert tw.omar.login not in text and "Omar Haddad" not in text and "Hidden 3.1" not in text
+
+    # Positive control: an administrator may list Omar and read the other project.
+    admin = row_of(await read(db_session, tw, tw.admin), theirs)
+    assert admin.assignee is not None and admin.assignee.login == tw.omar.login
+    assert admin.version is not None and admin.version.name == "Hidden 3.1"
 
 
 async def test_group_by_parent_lists_parents_before_children(db_session: AsyncSession, tw: TimelineWorld) -> None:
@@ -525,6 +585,21 @@ async def test_one_bound_keeps_the_other_from_the_rows(db_session: AsyncSession,
     assert refs(timeline.rows) == [after.display_key]
 
 
+@pytest.mark.parametrize(
+    ("window", "default"),
+    [((None, None), True), (("2026-12-01", None), True), ((None, "2026-12-31"), True), (DECEMBER, False)],
+)
+async def test_the_window_says_whether_an_end_was_defaulted(
+    db_session: AsyncSession, tw: TimelineWorld, window: tuple[str | None, str | None], default: bool
+) -> None:
+    await dated(db_session, tw, "Plan the launch", dec(3), dec(5))
+
+    timeline = await read(db_session, tw, tw.alex, window=window)
+
+    assert timeline.default_window is default
+    assert timeline.as_dict()["window"]["default"] is default
+
+
 async def test_a_window_selects_rows_whose_dates_touch_it(db_session: AsyncSession, tw: TimelineWorld) -> None:
     spans = await dated(db_session, tw, "Spans the window", date(2026, 11, 20), date(2027, 1, 5))
     starts_in = await dated(db_session, tw, "Starts inside", dec(10), None)
@@ -658,3 +733,46 @@ async def test_query_count_does_not_grow_with_rows(db_session: AsyncSession, tw:
         # 500 rows and 300 relations cost the same statements as six rows.
         assert len(large) == small[group], (group, small[group], len(large))
         assert len(large) <= 45, large
+
+
+async def test_scope_and_visibility_are_resolved_once_per_read(
+    db_session: AsyncSession, tw: TimelineWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every step that reads the visibility runs: a parent, a broken precedes link, a late version with open
+    # issues (its marker reads them), a sprint marker.
+    late = Version(project_id=tw.home.id, name="1.8", status="open", effective_date=dec(1))
+    db_session.add(late)
+    await db_session.flush()
+    first = await dated(db_session, tw, "Design", dec(2), dec(6), fixed_version_id=late.id)
+    second = await dated(db_session, tw, "Build", dec(4), dec(8), fixed_version_id=tw.v19.id)
+    await dated(db_session, tw, "Build part", dec(4), dec(5), parent=second)
+    await precedes(db_session, first, second)
+
+    counts = {"visibility": 0, "scope": 0}
+    clause = issue_service.IssueService.visible_issues_clause
+    real_scopes = {mod: mod.resolve_scope for mod in (timeline_service, calendar_service)}
+
+    async def counted_clause(self, session, user, *args, **kwargs):
+        counts["visibility"] += 1
+        return await clause(self, session, user, *args, **kwargs)
+
+    def counted_scope(real):
+        async def resolve(*args, **kwargs):
+            counts["scope"] += 1
+            return await real(*args, **kwargs)
+
+        return resolve
+
+    monkeypatch.setattr(issue_service.IssueService, "visible_issues_clause", counted_clause)
+    for module, real in real_scopes.items():
+        monkeypatch.setattr(module, "resolve_scope", counted_scope(real))
+
+    timeline = await read(db_session, tw, tw.alex)
+
+    assert counts == {"visibility": 1, "scope": 1}
+    # The steps ran: the version and sprint markers, the dependency and the late version's marker.
+    assert {m.name for m in timeline.markers} >= {"1.8", "Sprint 7"}
+    (late_marker,) = [m for m in timeline.markers if m.name == "1.8"]
+    assert [m.code for m in late_marker.markers] == [VERSION_OVERDUE]
+    assert STARTS_BEFORE_PREDECESSOR_ENDS in [m.code for m in row_of(timeline, second).markers]
+    assert len(timeline.dependencies) == 1

@@ -248,7 +248,8 @@ class CalendarService:
         for *reader*) or the window (a :class:`CalendarWindow`, then *now* and
         *max_days* are not read) passes them as they are, and they are not
         looked up again: the ICS feeds resolve both once for the items and
-        their other events.
+        their other events. A resolved scope may carry the reader's
+        ``readable_issues_clause`` too (the timeline builds it once per read).
         """
         parsed = scope.scope if isinstance(scope, ResolvedScope) else parse_scope(scope)
         wanted = parse_kinds(kinds)

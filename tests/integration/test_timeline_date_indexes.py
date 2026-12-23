@@ -1,6 +1,6 @@
 """The timeline reads issues by date through the partial date indexes, with the rows it read before.
 
-``_overlaps`` was ``coalesce(start, due) <= last`` and a ``CASE`` over both
+``overlaps`` was ``coalesce(start, due) <= last`` and a ``CASE`` over both
 dates ``>= first``: no index could serve either, so the timeline read every
 issue of the project. Now each alternative bounds one date column.
 
@@ -24,9 +24,10 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
-from specivo.services import timeline_service
+from specivo.services import timeline_dates, timeline_service
 from specivo.services.calendar_markers import CLOSED_CATEGORIES
-from specivo.services.timeline_service import TimelineService, _Days, _open_status_ids, _overlaps, _scheduled
+from specivo.services.timeline_dates import Days, open_status_ids, overlaps, scheduled
+from specivo.services.timeline_service import TimelineService
 from tests.integration.timeline_world import NOW, TimelineWorld, build_timeline_world, close, dated, dec
 from tests.sql_plans import index_names, recorded
 
@@ -35,7 +36,7 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 _DATES = (None, dec(1), dec(10), dec(20), date(2027, 1, 5))
 
 
-def _old_overlaps(days: _Days, today: date) -> list[ColumnElement[bool]]:
+def _old_overlaps(days: Days, today: date) -> list[ColumnElement[bool]]:
     """The window conditions before the rewrite."""
     first = func.coalesce(Issue.start_date, Issue.due_date)
     still_open = and_(Issue.due_date.is_(None), IssueStatus.category.not_in(CLOSED_CATEGORIES))
@@ -54,7 +55,7 @@ async def _ids(db: AsyncSession, tw: TimelineWorld, conditions: list[ColumnEleme
     stmt = (
         select(Issue.id)
         .join(IssueStatus, IssueStatus.id == Issue.status_id)
-        .where(Issue.project_id == tw.home.id, _scheduled(), *conditions)
+        .where(Issue.project_id == tw.home.id, scheduled(), *conditions)
     )
     return set((await db.execute(stmt)).scalars())
 
@@ -72,18 +73,18 @@ async def test_the_window_selects_the_same_issues_as_before(db_session: AsyncSes
                 if closed:
                     await close(db_session, tw, issue)
     windows = [
-        _Days(dec(5), dec(15)),
-        _Days(dec(12), None),
-        _Days(None, dec(9)),
-        _Days(None, None),
-        _Days(date(2026, 11, 1), date(2026, 11, 30)),
-        _Days(date(2027, 1, 1), date(2027, 2, 1)),
+        Days(dec(5), dec(15)),
+        Days(dec(12), None),
+        Days(None, dec(9)),
+        Days(None, None),
+        Days(date(2026, 11, 1), date(2026, 11, 30)),
+        Days(date(2027, 1, 1), date(2027, 2, 1)),
     ]
-    open_ids = await _open_status_ids(db_session)
+    open_ids = await open_status_ids(db_session)
     for today in (dec(3), dec(15), date(2026, 11, 1), date(2027, 3, 1)):
         for days in windows:
             old = await _ids(db_session, tw, _old_overlaps(days, today))
-            new = await _ids(db_session, tw, _overlaps(days, today, open_ids))
+            new = await _ids(db_session, tw, overlaps(days, today, open_ids))
             assert new == old, (days, today)
 
 
@@ -97,12 +98,12 @@ async def test_bounded_date_walks_keep_the_same_top_rows(db_session: AsyncSessio
             await close(db_session, tw, await dated(db_session, tw, "Closed work", start, due))
 
     monkeypatch.setattr(timeline_service, "MAX_ROWS", 4)
-    conditions = [Issue.project_id == tw.home.id, _scheduled()]
-    open_ids = await _open_status_ids(db_session)
+    conditions = [Issue.project_id == tw.home.id, scheduled()]
+    open_ids = await open_status_ids(db_session)
     for today in (dec(1), dec(15), date(2027, 3, 1)):
-        order = timeline_service._nearest_today(today)
+        order = timeline_dates.nearest_today(today)
         old = await TimelineService._read(db_session, conditions, order)
-        candidates = timeline_service._nearest_candidates(conditions, today, open_ids)
+        candidates = timeline_dates.nearest_candidates(conditions, today, open_ids, timeline_service.MAX_ROWS)
         new = await TimelineService._read(db_session, [Issue.id.in_(candidates)], order)
 
         assert new == old and new[1]

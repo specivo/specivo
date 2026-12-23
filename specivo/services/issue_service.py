@@ -53,7 +53,7 @@ from specivo.services.issue_list_paging import (
 )
 from specivo.services.issue_metadata_filter import metadata_conditions
 from specivo.services.issue_priorities import require_priority
-from specivo.services.issue_statuses import require_status
+from specivo.services.issue_statuses import require_status, resolve_status_filter
 from specivo.services.journal_service import _JOURNALIZED_ATTRS, JournalService
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.metadata_schema_service import MetadataSchemaService
@@ -1648,35 +1648,8 @@ class IssueService:
                 await self._nested_set.recalculate_parent_attributes(session, parent)
 
     async def resolve_status_filter(self, session: AsyncSession, value: str | int) -> int:
-        """Resolve a status filter value to a concrete status id.
-
-        Accepts a numeric status id or a status name (case-insensitive,
-        surrounding whitespace ignored). The sentinels ``open``, ``closed`` and
-        ``all`` are handled by the caller and never reach this method.
-
-        Raises ``ValidationError`` when the value matches no known status —
-        an unrecognised filter must fail loudly rather than silently widen the
-        result set to every issue.
-        """
-        try:
-            return int(value)
-        except TypeError, ValueError:
-            pass
-
-        name = str(value).strip()
-        result = await session.execute(select(IssueStatus).where(func.lower(IssueStatus.name) == name.lower()))
-        status = result.scalars().first()
-        if status is not None:
-            return status.id
-
-        known_result = await session.execute(select(IssueStatus.name).order_by(IssueStatus.position))
-        known = ", ".join(known_result.scalars().all())
-        raise ValidationError(
-            message=_(
-                "Unknown status filter '{value}'. Use 'open', 'closed', 'all', a status id, or one of: {known}"
-            ).format(value=value, known=known),
-            field="status",
-        )
+        """A status filter value as a status id: :func:`specivo.services.issue_statuses.resolve_status_filter`."""
+        return await resolve_status_filter(session, value)
 
     async def list_issues(
         self,

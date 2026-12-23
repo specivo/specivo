@@ -25,7 +25,7 @@ from specivo.models.lookups import IssueStatus
 from specivo.models.project import Project
 from specivo.models.sprint import Sprint
 from specivo.models.version import Version
-from specivo.services.calendar_access import readable_issues_clause, readable_project_ids
+from specivo.services.calendar_access import query_readable, readable_project_ids
 from specivo.services.calendar_markers import (
     CLOSED_CATEGORIES,
     SPRINT_COMPLETED,
@@ -58,7 +58,7 @@ async def plan_projects(query: CalendarQuery) -> dict[int, str]:
             .where(
                 Issue.assigned_to_id == query.scope.subject_id,
                 IssueStatus.category.not_in(CLOSED_CATEGORIES),
-                await readable_issues_clause(query.session, query.reader),
+                await query_readable(query),
             )
             .distinct()
         )
@@ -103,7 +103,7 @@ async def _versions(query: CalendarQuery, projects: dict[int, str]) -> list[Cale
     )
     versions = list((await query.session.execute(stmt)).scalars())
     late = [v.id for v in versions if v.effective_date is not None and v.effective_date < window.today]
-    with_open = await versions_with_open_issues(query.session, query.reader, late)
+    with_open = await versions_with_open_issues(query.session, query.reader, late, readable=query.scope.readable)
     clashes = await _ref_clashes(query, Version, versions)
     return [
         CalendarItem(
