@@ -22,11 +22,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, and_, cast, exists, false, or_, select, true
+from sqlalchemy import String, and_, cast, exists, false, not_, or_, select, true
 from sqlalchemy.orm import aliased
 
 from specivo.core.constants import ENTITY_LINKS_EDGES_PER_NEIGHBOUR
-from specivo.core.sql_ids import id_in, id_not_in
 from specivo.core.time_window import TimeWindow
 from specivo.models.attachment import Attachment
 from specivo.models.entity_link import TARGET_ISSUE, TARGET_WIKI_PAGE, EntityLink
@@ -113,22 +112,23 @@ class NeighbourCap:
 
     async def page_ok(self, page_id: Any) -> ColumnElement[bool]:
         """*page_id* (a column) names a live page of a wiki the reader may read (module on)."""
-        wikis = await self.items.readable_wiki_ids()
-        if not wikis:
+        wikis = await self.items.readable_wikis()
+        if wikis.empty:
             return false()
         # An alias: *page_id* may be a column of ``wiki_pages`` itself (a child page), which must not correlate.
         page: Any = aliased(WikiPage)
         found = (
             select(page.id)
             .join(Wiki, Wiki.id == page.wiki_id)
-            .where(page.id == page_id, page.deleted_at.is_(None), id_in(Wiki.project_id, wikis))
+            .where(page.id == page_id, page.deleted_at.is_(None), wikis.clause(Wiki.project_id))
         )
         return exists(found)
 
     async def own_reading(self) -> ColumnElement[bool]:
         """Not the own-wiki reading of a ``[[KEY:Page]]`` link whose ``KEY`` wiki the reader may read."""
-        readable = await self.items.readable_wiki_ids()
-        return or_(EntityLink.prefix_project_id.is_(None), id_not_in(EntityLink.prefix_project_id, readable))
+        readable = await self.items.readable_wikis()
+        prefix = EntityLink.prefix_project_id
+        return or_(prefix.is_(None), true() if readable.empty else not_(readable.clause(prefix)))
 
     async def target_ok(self) -> ColumnElement[bool]:
         """The target of an outgoing text link: one the reader may see, or a missing one where they could see it."""
@@ -147,12 +147,12 @@ class NeighbourCap:
     async def _missing_ok(self) -> ColumnElement[bool]:
         """``GraphReader._broken_visible`` as SQL: a missing issue where the reader views issues, and so on."""
         project, target_type = EntityLink.target_project_id, EntityLink.target_type
-        issues = await self.items.readable_issue_ids()
-        wikis = await self.items.readable_wiki_ids()
-        other = true() if is_global_admin(self.items.hubs.user) else id_in(project, issues | wikis)
+        issues = await self.items.readable_issues()
+        wikis = await self.items.readable_wikis()
+        other = true() if is_global_admin(self.items.hubs.user) else or_(issues.clause(project), wikis.clause(project))
         return or_(
-            and_(target_type == TARGET_WIKI_PAGE, id_in(project, wikis)),
-            and_(target_type == TARGET_ISSUE, project.is_not(None), id_in(project, issues)),
+            and_(target_type == TARGET_WIKI_PAGE, wikis.clause(project)),
+            and_(target_type == TARGET_ISSUE, project.is_not(None), issues.clause(project)),
             and_(target_type != TARGET_WIKI_PAGE, or_(target_type != TARGET_ISSUE, project.is_(None)), other),
         )
 

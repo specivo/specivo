@@ -200,8 +200,9 @@ On the project's **Graph** page, **From** and **To** keep only the links made be
 and issues and pages created later are left out, and each issue shows the status it had then. **As
 of** cannot be combined with **From** and **To**: while it is filled, they are turned off. Days are read in your own time zone
 (your profile setting). Links and items removed since are not brought back, so **As of** shows what
-still exists and already existed then. The numbers on the diamonds count all their items, whatever
-the dates.
+still exists and already existed then. A decision shows its status and source as they are today,
+and **Supersedes** links between decisions are left out, because a supersession has no date. The
+numbers on the diamonds count all their items, whatever the dates.
 
 Click an issue, page, commit or pull request to open it. Click a diamond (a tag, version and so on) to
 add its items to the graph. Drag anywhere on the picture to move it, scroll or pinch to zoom, or use the

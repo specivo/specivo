@@ -148,6 +148,7 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
             description=(
                 "The graph as it was at this time: no edge made later, no issue created later, no page whose first "
                 "version is later, issue statuses as they were then (status_as_of), no suggested links. "
+                "Decisions show today's status and source, and no supersedes edges (a supersession has no date). "
                 + WINDOW_DOCS[AS_OF]
             )
         ),
