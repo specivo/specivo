@@ -23,6 +23,13 @@ names no agent session (no agent session timeline lists it), and it is not
 in the passage revision: meeting readers see those, and the entries would
 tell them that hidden or dead targets exist.
 
+:func:`audit_rule_links_added` writes ``meeting_passage_rule_links_added``:
+the links the issue-key rule made to issues of other projects than the
+meeting's, on the rights of the person or agent whose change queued the run
+(``passage_link_rules``), one row per meeting and scan batch of a run
+(500 passages; one more per :data:`LINKS_PER_ROW` links). It names only links that were made: a key the
+actor could not link is never named anywhere.
+
 The links are told apart only once the delete or the replace is allowed:
 the refusal checks stay one statement of a fixed shape (``passage_link_guards``).
 """
@@ -125,14 +132,9 @@ async def _projects(session: AsyncSession, targets: list[tuple[str, int]]) -> di
     return out
 
 
-async def audit_dropped(session: AsyncSession, actor: User, links: Sequence[DroppedLink], trigger: str) -> None:
-    """Write ``meeting_passage_links_dropped`` for *links*, removed by *actor*; nothing when there are none."""
-    if not links:
-        return
-    from specivo.services.meeting_service import principal_details
-
-    conversation_ids = sorted({dropped.conversation_id for dropped in links})
-    meetings = {
+async def _meeting_columns(session: AsyncSession, conversation_ids: list[int]) -> dict[int, Any]:
+    """The meeting row (id, number, project) of each conversation of *conversation_ids* that has one."""
+    return {
         row.conversation_id: row
         for row in (
             await session.execute(
@@ -142,14 +144,58 @@ async def audit_dropped(session: AsyncSession, actor: User, links: Sequence[Drop
             )
         ).all()
     }
+
+
+def _resource(meeting: Any) -> dict[str, Any]:
+    if meeting is None:
+        return {}
+    return {"resource_type": "meeting", "resource_id": meeting.id, "project_id": meeting.project_id}
+
+
+async def audit_rule_links_added(
+    session: AsyncSession, actor: User, conversation_id: int, links: Sequence[tuple[int, int, int]]
+) -> None:
+    """Write ``meeting_passage_rule_links_added`` for *links* (``(link id, issue id, project id)``) made for *actor*.
+
+    Run under the actor's principal (``passage_link_actor.BoundActor.bound``),
+    so the row says on whose behalf. Nothing when there are none.
+    """
+    if not links:
+        return
+    from specivo.services.meeting_service import principal_details
+
+    meeting = (await _meeting_columns(session, [conversation_id])).get(conversation_id)
+    entries = [
+        {"id": link_id, "issue_id": issue_id, "project_id": project_id} for link_id, issue_id, project_id in links
+    ]
+    for part in batched(entries, LINKS_PER_ROW, strict=False):
+        details = {
+            "number": meeting.number if meeting is not None else None,
+            "conversation_id": conversation_id,
+            "links": list(part),
+            **principal_details(actor),
+        }
+        await _audit.log_event(
+            session,
+            AuditEvent.MEETING_PASSAGE_RULE_LINKS_ADDED,
+            user_id=actor.id,
+            details=details,
+            **_resource(meeting),
+        )
+
+
+async def audit_dropped(session: AsyncSession, actor: User, links: Sequence[DroppedLink], trigger: str) -> None:
+    """Write ``meeting_passage_links_dropped`` for *links*, removed by *actor*; nothing when there are none."""
+    if not links:
+        return
+    from specivo.services.meeting_service import principal_details
+
+    conversation_ids = sorted({dropped.conversation_id for dropped in links})
+    meetings = await _meeting_columns(session, conversation_ids)
     principal = principal_details(actor)
     for conversation_id in conversation_ids:
         meeting = meetings.get(conversation_id)
-        columns: dict[str, Any] = (
-            {"resource_type": "meeting", "resource_id": meeting.id, "project_id": meeting.project_id}
-            if meeting is not None
-            else {}
-        )
+        columns = _resource(meeting)
         mine = [dropped.entry() for dropped in links if dropped.conversation_id == conversation_id]
         for part in batched(mine, LINKS_PER_ROW, strict=False):
             details = {

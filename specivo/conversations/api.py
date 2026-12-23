@@ -126,6 +126,7 @@ from specivo.conversations.services.partitions import missing_next_month as miss
 from specivo.conversations.services.partitions import overview as partition_overview
 from specivo.conversations.services.passage_hooks import (
     PassageLinkHooks,
+    Written,
     register_imported,
     register_link_hooks,
     register_reindex,
@@ -276,6 +277,7 @@ __all__ = [
     "register_policy",
     "register_ports",
     "register_reindex",
+    "Written",
     "register_series_memory",
     "remap_spans",
     "release_connection",

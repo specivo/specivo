@@ -595,7 +595,9 @@ async def test_link_hooks_follow_split_merge_and_block_delete(
     links = _RecordingLinks()
     reindexed: list[tuple[int, list[int], list[int]]] = []
 
-    async def reindex(_session: AsyncSession, meeting_id: int, changed: Sequence[int], removed: Sequence[int]) -> None:
+    async def reindex(
+        _session: AsyncSession, meeting_id: int, changed: Sequence[int], removed: Sequence[int], *_rest: object
+    ) -> None:
         reindexed.append((meeting_id, list(changed), list(removed)))
 
     passage_hooks.register_link_hooks(links)
