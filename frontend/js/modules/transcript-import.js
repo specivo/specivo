@@ -54,12 +54,21 @@ function showSource(dialog, source) {
 /** Import is enabled only when every confirmation that applies is ticked; one that does not is not sent. */
 function syncConfirmations(dialog) {
     let missing = false;
+    let removesLinks = false;
     dialog.querySelectorAll('[data-sp-import-confirm]').forEach((box) => {
         const applies = !box.closest('[hidden]');
         box.disabled = !applies;
         if (applies && !box.checked) missing = true;
+        if (applies && box.name === 'force_links') removesLinks = true;
     });
-    dialog.querySelectorAll('[data-sp-import-submit]').forEach((button) => { button.disabled = missing; });
+    dialog.querySelectorAll('[data-sp-import-submit]').forEach((button) => {
+        button.disabled = missing;
+        // A replace that removes links is destructive: danger colour, else the usual primary.
+        if (button.hasAttribute('data-sp-import-destructive')) {
+            button.classList.toggle('sp-btn-danger', removesLinks);
+            button.classList.toggle('sp-btn-primary', !removesLinks);
+        }
+    });
 }
 
 function showMode(dialog) {

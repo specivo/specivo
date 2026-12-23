@@ -148,8 +148,14 @@
   </div>
   {% endif %}
 
+  {% if preview.has_redactions or preview.has_links %}
+  <p class="form-hint" id="sp-import-confirm-hint" {% if not preview.has_redactions %}data-sp-import-when="replace" {{ 'hidden' if not replacing }}{% endif %} data-testid="import-confirm-hint">{% trans %}Tick each confirmation above to import.{% endtrans %}</p>
+  {% endif %}
   <div class="sp-import-actions">
-    <button type="button" class="sp-btn sp-btn-primary" {{ 'disabled' if preview.has_redactions or confirm_links }}
+    {# A replace that removes links is destructive: the button says so in its colour (toggled with the mode). #}
+    <button type="button" class="sp-btn {{ 'sp-btn-danger' if confirm_links else 'sp-btn-primary' }}" {{ 'disabled' if preview.has_redactions or confirm_links }}
+            {% if preview.has_redactions or preview.has_links %}aria-describedby="sp-import-confirm-hint"{% endif %}
+            {% if preview.has_links %}data-sp-import-destructive{% endif %}
             hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
             data-sp-import-submit data-testid="import-submit">{% trans %}Import{% endtrans %}</button>
   </div>

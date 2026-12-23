@@ -78,7 +78,7 @@ Recording: while a meeting has a redaction, its recording is served only to
 a reader who may see redacted text (``meeting_media_access``): the audio
 still holds the words, and the passage times point at them.
 
-Imports: a transcript import into a meeting with redactions needs ``force``
+Imports: a transcript import into a meeting with redactions needs ``force_redactions``
 (409 ``transcript_has_redactions`` otherwise), since a file imported again
 brings the hidden words back under new numbers.
 

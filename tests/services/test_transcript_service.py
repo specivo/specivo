@@ -442,6 +442,38 @@ async def test_each_consequence_needs_its_own_flag(
     assert [n for n, *_rest in await _passages(db_session, meeting)] == [1, 2, 3]
 
 
+async def test_a_missing_redactions_flag_is_said_before_a_link_the_actor_may_not_remove(
+    db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 409 for a missing confirmation comes first; the forced-clear 403 only once all are confirmed."""
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+
+    async def always(_session: AsyncSession, _conversation_id: int) -> bool:
+        return True
+
+    async def not_removable(_session: AsyncSession, _conversation_id: int, _actor: User) -> None:
+        raise AppError(code="transcript_links_not_removable", message="Not yours", status_code=403)
+
+    monkeypatch.setattr(transcript_service, "_link_checks", [always])
+    monkeypatch.setattr(transcript_service, "_forced_clear_checks", [not_removable])
+    monkeypatch.setattr(transcript_service.transcript_redaction, "has_redactions", always)
+
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(SECOND), force_links=True)
+    assert (caught.value.status_code, caught.value.code) == (409, "transcript_has_redactions")
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(SECOND), force_links=True, force_redactions=True)
+    assert (caught.value.status_code, caught.value.code) == (403, "transcript_links_not_removable")
+    assert [n for n, *_rest in await _passages(db_session, meeting)] == [1, 2, 3]
+
+
+async def test_the_flags_change_nothing_for_a_meeting_without_a_transcript(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    out = await _import(db_session, meeting, admin, canonical(FIRST), force_links=True, force_redactions=True)
+    assert (out.replaced, out.imported, out.first_number) == (0, 3, 1)
+
+
 async def test_an_append_needs_no_links_flag_but_still_the_redactions_one(
     db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch
 ) -> None:

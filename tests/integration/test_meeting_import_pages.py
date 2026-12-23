@@ -117,7 +117,7 @@ def _checkbox(html: str, consequence: str) -> str:
 
 def _submit_disabled(html: str) -> bool:
     """Whether the report's Import button starts disabled (until every confirmation shown is ticked)."""
-    found = re.search(r'<button type="button" class="sp-btn sp-btn-primary" (disabled)?', html)
+    found = re.search(r'<button type="button" class="sp-btn sp-btn-(?:primary|danger)" (disabled)?', html)
     assert found is not None, html
     return found.group(1) is not None
 
@@ -316,6 +316,8 @@ async def test_replacing_a_linked_transcript_needs_the_confirmation(
     assert 'data-testid="import-mode"' in preview.text
     assert 'data-testid="import-links-warning"' in preview.text
     assert "disabled" not in _checkbox(preview.text, "links")
+    # Removing links is destructive: the danger button, described by the hint that says what to do.
+    assert re.search(r'class="sp-btn sp-btn-danger" disabled\s+aria-describedby="sp-import-confirm-hint"', preview.text)
     assert 'data-testid="import-confirm-redactions"' not in preview.text
     assert _submit_disabled(preview.text)
     # Added after it, the links stay: that preview asks nothing and sends no links flag.

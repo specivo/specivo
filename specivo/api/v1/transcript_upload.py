@@ -112,6 +112,7 @@ async def _once(body: bytes) -> AsyncGenerator[bytes]:
 async def _from_multipart(request: Request) -> TranscriptUpload:
     limit = file_limit()
     body = await read_body(request, limit + TRANSCRIPT_UPLOAD_OVERHEAD_BYTES)
+    # One field more than the options: room for an old ``force``, refused by name below.
     parser = MultiPartParser(request.headers, _once(body), max_files=1, max_fields=len(_OPTION_FIELDS) + 1)
     try:
         form = await parser.parse()

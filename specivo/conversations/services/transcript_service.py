@@ -204,7 +204,7 @@ class _Consequences:
     redactions: bool = False
 
 
-def needs_confirmation(consequences: _Consequences, upload: TranscriptUpload) -> AppError | None:
+def _needs_confirmation(consequences: _Consequences, upload: TranscriptUpload) -> AppError | None:
     """The 409 for the consequences *upload* has not confirmed, naming the flag of each; None when all are."""
     pending: list[tuple[str, str, str]] = []
     if consequences.redactions and not upload.force_redactions:
@@ -382,7 +382,7 @@ class TranscriptService:
         _check_offset(result.passages, upload.offset_ms)
         owner = await policy.begin_import(session, conversation, actor, request)
         consequences = await self._consequences(session, conversation, upload)
-        refusal = needs_confirmation(consequences, upload)
+        refusal = _needs_confirmation(consequences, upload)
         if refusal is not None:
             raise refusal
         async with session.begin_nested():
