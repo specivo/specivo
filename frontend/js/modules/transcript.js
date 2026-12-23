@@ -80,8 +80,9 @@ async function fetchInto(box, url, apply) {
 // The next page
 // ---------------------------------------------------------------------------
 
-/** The page in flight (a promise of whether the list grew), and the observer of the "load more" item. */
-const paging = { loading: null, observer: null };
+/** The page in flight (a promise of whether passages were added) with its "load more" item, and the
+    observer of that item. */
+const paging = { loading: null, item: null, observer: null };
 
 function moreItem(box) {
     return list(box).querySelector('[data-sp-transcript-more]');
@@ -92,54 +93,84 @@ export function hasNextPage(box) {
     return Boolean(box && moreItem(box));
 }
 
-/* Load the next page when the "load more" item scrolls into view (what htmx's "revealed" did). */
+/* Load the next page when the "load more" item scrolls into view (what htmx's "revealed" did). Not while
+   its button has the focus (tabbing to it scrolls it into view): then the press loads it, or the focus
+   leaving it does, so the focus never jumps on by itself (WCAG 3.2.1). */
+function onReveal(box, entries) {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
+    const more = moreItem(box);
+    const button = more && more.querySelector('button');
+    if (button && document.activeElement === button) {
+        button.addEventListener('focusout', () => { if (button.isConnected) loadNextPage(box); }, { once: true });
+        return;
+    }
+    loadNextPage(box);
+}
+
 function watchMore(box) {
     if (!window.IntersectionObserver) return;
-    if (!paging.observer) {
-        paging.observer = new IntersectionObserver((entries) => {
-            if (entries.some((entry) => entry.isIntersecting)) loadNextPage(box);
-        });
-    }
+    if (!paging.observer) paging.observer = new IntersectionObserver((entries) => onReveal(box, entries));
     paging.observer.disconnect();
     const more = moreItem(box);
     if (more) paging.observer.observe(more);
 }
 
+/* Where the focus goes when the focused "load more" button is replaced: the first passage the page
+   brought, else the next "load more" button, else the passage before it; never <body>. */
+function refocusAfter(box, before, added) {
+    const next = moreItem(box);
+    const target = (added && added.matches('.sp-transcript-passage') && added)
+        || (next && next.querySelector('button'))
+        || (before && before.matches('.sp-transcript-passage') && before);
+    if (target) target.focus();
+}
+
 /**
  * Load the page after the passages in the list, in place of its "load more" item.
- * While a page is loading, every call answers that page's promise: nothing is asked twice.
+ * While a page is loading, every call answers that page's promise: nothing is asked twice. A load whose
+ * item a search or "Show in the transcript" has replaced meanwhile is not waited for: the new list's item
+ * loads. The promise never rejects.
  * @param {HTMLElement} box the transcript ([data-sp-transcript])
  * @param {{through?: number|null}} [options] `through`: load every passage up to the end of the page that
  *   holds this passage number (a link to a late passage), not just one page
  * @returns {Promise<boolean>} whether passages were added (false at the end or when the request failed)
  */
 export function loadNextPage(box, options = {}) {
-    if (paging.loading) return paging.loading;
+    if (paging.loading && paging.item && paging.item.isConnected) return paging.loading;
     const more = box ? moreItem(box) : null;
     if (!more) return Promise.resolve(false);
     const { through = null } = options;
     const base = more.getAttribute('data-url') || '';
     const url = through === null ? base : `${base}&through=${through}`;
-    // The button was pressed: once it is replaced, the focus goes on to the first passage it brought.
+    // The button had the focus: once it is replaced, the focus goes on (refocusAfter).
     const button = more.querySelector('button');
     more.setAttribute('data-sp-loading', '');
     let added = null;
+    let before = null;
     let refocus = false;
-    paging.loading = fetchInto(box, url, (html) => {
+    const loading = fetchInto(box, url, (html) => {
         // A search or "Show in the transcript" replaced the list meanwhile: its own page stands.
         if (!more.isConnected) return;
         refocus = Boolean(button) && document.activeElement === button;
-        const before = more.previousElementSibling;
+        before = more.previousElementSibling;
         more.outerHTML = html;
         added = before ? before.nextElementSibling : list(box).firstElementChild;
     }).then((done) => {
-        if (refocus && added && added.matches('.sp-transcript-passage')) added.focus({ preventScroll: true });
-        return done && added !== null;
+        if (refocus) refocusAfter(box, before, added);
+        return done && Boolean(added && added.matches('.sp-transcript-passage'));
+    }).catch(() => {
+        fail(box);
+        return false;
     }).finally(() => {
-        paging.loading = null;
+        if (paging.loading === loading) {
+            paging.loading = null;
+            paging.item = null;
+        }
         if (more.isConnected) more.removeAttribute('data-sp-loading');
     });
-    return paging.loading;
+    paging.loading = loading;
+    paging.item = more;
+    return loading;
 }
 
 /**

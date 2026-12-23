@@ -9,9 +9,10 @@
    MutationObserver on the list. When the time is past the start of the last loaded passage and more
    remain, the next page is loaded first (transcript.js's loadNextPage), then the passage is marked; a
    seek far ahead loads pages until the time is covered, at most FOLLOW_PAGES pages per seek (past that,
-   or when a page fails to load, nothing is marked or loaded until the next seek). Nothing is announced and the focus stays where it is.
-   Clicking a passage time to seek is transcript.js's. A recording that fails to load is loaded again a
-   few times (media-retry.js). */
+   or when a page fails to load, nothing is marked or loaded until the next seek). Pages load with
+   "Follow" off too (it only decides the scrolling), and in search results the next page of matches
+   loads. Nothing is announced and the focus stays where it is. Clicking a passage time to seek is
+   transcript.js's. A recording that fails to load is loaded again a few times (media-retry.js). */
 
 import { keepLoading } from './media-retry';
 import { hasNextPage, loadNextPage, markCurrent } from './transcript';
@@ -126,15 +127,22 @@ function bindFollow(media, list, followButton, editing) {
             unmark();
         }
     };
-    /* Load pages until the time is covered (FOLLOW_PAGES at most), then mark the passage. */
+    /* Load pages until the time is covered (FOLLOW_PAGES at most per seek), then mark the passage. */
+    let seeks = 0;
     const cover = async () => {
         covering = true;
+        let seen = seeks;
+        let pages = 0;
         try {
-            let pages = 0;
             while (hasNextPage(box) && needsNextPage(loaded(), media.currentTime)) {
+                // A seek while pages load starts the budget again.
+                if (seeks !== seen) {
+                    seen = seeks;
+                    pages = 0;
+                }
                 // Past the budget, or a page that did not load: wait for the next seek, not the next timeupdate.
                 if (pages === FOLLOW_PAGES || !await loadNextPage(box)) {
-                    stalled = true;
+                    stalled = seeks === seen;
                     break;
                 }
                 pages += 1;
@@ -144,7 +152,10 @@ function bindFollow(media, list, followButton, editing) {
         }
         show();
     };
-    media.addEventListener('seeking', () => { stalled = false; });
+    media.addEventListener('seeking', () => {
+        seeks += 1;
+        stalled = false;
+    });
     media.addEventListener('timeupdate', () => {
         if (covering) return;
         if (!stalled && hasNextPage(box) && needsNextPage(loaded(), media.currentTime)) {

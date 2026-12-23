@@ -219,3 +219,39 @@ def test_the_load_more_button_loads_one_page_and_moves_the_focus_on(review: Tran
     expect(review.passages).to_have_count(400)
     assert len(asked) == 1, asked
     tracker.assert_no_errors()
+
+
+def seek_and_tick(review: TranscriptReview, seconds: float) -> None:
+    """Seek to *seconds*, wait until the element has seeked, then dispatch one timeupdate."""
+    review.player.evaluate(
+        """(el, s) => new Promise((done) => {
+            el.addEventListener('seeked', () => { el.dispatchEvent(new Event('timeupdate')); done(); }, {once: true});
+            el.currentTime = s;
+        })""",
+        seconds,
+    )
+
+
+def tick(review: TranscriptReview) -> None:
+    """A timeupdate without a seek, as playback sends them."""
+    review.player.evaluate("el => el.dispatchEvent(new Event('timeupdate'))")
+
+
+def test_a_page_that_fails_is_asked_again_only_after_the_next_seek(review_unrevealed: TranscriptReview) -> None:
+    review = review_unrevealed
+    asked = page_requests(review.page)
+    review.page.route("**/transcript/?page=2*", lambda route: route.abort())
+    seek_and_tick(review, 250.5)
+    expect(review.page.get_by_test_id("transcript-status")).to_contain_text("could not be loaded")
+    expect(review.current()).to_have_count(0)
+    for _ in range(4):
+        tick(review)
+    review.page.wait_for_timeout(300)
+    assert len(asked) == 1, asked
+    expect(review.passages).to_have_count(200)
+
+    review.page.unroute("**/transcript/?page=2*")
+    seek_and_tick(review, 260.5)
+    expect(review.current()).to_have_id("p261")
+    expect(review.passages).to_have_count(400)
+    assert len(asked) == 2, asked
