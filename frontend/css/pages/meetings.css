@@ -35,6 +35,8 @@
 
 /* ---- Time ---- */
 .sp-meeting-when { display: inline-flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; font-variant-numeric: tabular-nums; }
+/* The end's day and time stay together when the line wraps on a phone. */
+.sp-meeting-end-day { white-space: nowrap; }
 .sp-meeting-zone, .sp-meeting-planned { color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); }
 
 /* ---- The list ---- */

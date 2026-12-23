@@ -5,7 +5,7 @@ Provides:
 - ``gettext()`` / ``ngettext()`` / ``pgettext()`` for immediate translation.
 - ``gettext_lazy()`` / ``LazyString`` for deferred translation (module-level constants).
 - Translation catalog loading and caching with multi-package merging.
-- ``format_date()`` / ``format_datetime()`` for dates in the active locale.
+- ``format_date()`` / ``format_datetime()`` / ``join_date_time()`` for dates in the active locale.
 - ``format_duration()`` for measured durations (hours and minutes, decimal hours from ten hours).
 
 Usage::
@@ -211,16 +211,21 @@ def format_datetime(value: datetime, locale: str | None = None) -> str:
 
     ``"Mar 28, 2026, 09:05"`` in English, ``"28 มี.ค. 2026 09:05 น."`` in Thai.
     """
+    loc = locale or get_locale()
+    return join_date_time(format_date(value, "yMMMd", loc), format_date(value, "Hm", loc), loc)
+
+
+def join_date_time(date_part: str, time_part: str, locale: str | None = None) -> str:
+    """A formatted date and time joined the way *locale* joins them (CLDR's medium date-time pattern).
+
+    ``"Fri, Dec 11, 16:00"`` in English, ``"ศุกร์ 11 ธ.ค. 16:00"`` in Thai.
+    """
     from babel.dates import get_datetime_format
 
-    loc = locale or get_locale()
     try:
-        pattern = str(get_datetime_format("medium", locale=loc))
+        pattern = str(get_datetime_format("medium", locale=locale or get_locale()))
     except LOCALE_ERRORS:
-        loc = "en"
-        pattern = str(get_datetime_format("medium", locale=loc))
-    date_part = format_date(value, "yMMMd", loc)
-    time_part = format_date(value, "Hm", loc)
+        pattern = str(get_datetime_format("medium", locale="en"))
     return pattern.replace("'", "").replace("{1}", date_part).replace("{0}", time_part)
 
 

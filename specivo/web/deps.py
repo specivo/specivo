@@ -31,6 +31,7 @@ from specivo.core.middleware import (
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.web.time_span import span_end
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates" / "themes"
 SHARED_DIR = Path(__file__).resolve().parent.parent / "templates" / "_shared"
@@ -479,6 +480,8 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
     templates.env.filters["localtime"] = _localtime
     templates.env.filters["localdt"] = _localdt
     templates.env.filters["localdate"] = _localdate
+    # The end of a timed span, with its day when it is not the start's local day
+    templates.env.globals["span_end"] = span_end
 
     # Metadata diff formatting for activity log
     def _format_metadata_diff(old_json: str | None, new_json: str | None) -> list[dict[str, str]]:
