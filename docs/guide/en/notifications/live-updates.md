@@ -37,21 +37,25 @@ Live updates follow a few rules:
 
 ## On an issue page
 
-![An issue page that shows a new-updates pill and a banner](../../assets/img/issue-live.webp)
+![An issue page that shows a new-updates pill](../../assets/img/issue-live.webp)
 
-When someone else comments on the issue you have open, or adds a history entry:
+When someone else changes the issue you have open, one notice appears on the row of tabs. It has one
+button, and what it does depends on what changed:
 
-- A pill **N new updates. Show** appears on the row of tabs. Click it to open the **Activity** tab and
-  load the new entries. The page does not scroll, and your comment box keeps its text and files.
-- If you are typing a reply, or editing a comment in the activity, Specivo asks before it replaces it.
-- After a reconnect, for example when you come back to a tab you left in the background, the page
-  checks what changed while it was away. If nothing changed, nothing shows. Comments and history
-  entries by others show the pill with their number, and a changed field shows the banner below. If
-  the check cannot be made, the pill reads **There may be new updates. Show**.
+- **N new updates. Show**: someone commented or added a history entry, such as a file or a relation.
+  Click it to open the **Activity** tab and load the new entries. The page does not scroll, and your
+  comment box keeps its text and files. If you are typing a reply, or editing a comment in the
+  activity, Specivo asks before it replaces it.
+- **This issue was changed. Show the latest version**: someone changed a field, the title or the
+  description. Click it to load the whole issue again, so the title, the description, the fields and
+  the activity all show the latest version. If the page holds something you typed, Specivo asks
+  first. After the reload the page starts at the issue's title.
 
-When someone changes a field or the description, a banner at the top says **This issue was changed
-by someone else. Reload to see the latest version.** Click **Reload** to get the current version. If
-the page holds something you typed, Specivo asks first.
+After a reconnect, for example when you come back to a tab you left in the background, the page
+checks what changed while it was away. If nothing changed, nothing shows. Comments and history
+entries by others show the notice with their number, and a changed field shows **This issue was
+changed. Show the latest version**. If the check cannot be made, the notice reads **There may be new
+updates. Show**: it loads the activity and checks again.
 
 If the issue is deleted or moved, or you lose access to it, the page says **This issue is no longer
 available here.** with a **Go to the project** button. When the issue moved to another project, a

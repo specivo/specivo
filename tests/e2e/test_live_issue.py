@@ -5,8 +5,10 @@ in a browser of its own (``admin_page``) or through the API:
 
 - a comment by A shows the "new updates" pill; the page does not scroll, B's
   half-written comment stays, and a click on the pill loads A's comment;
-- a status change by A shows the "changed by someone else" banner; Reload
-  asks first while B has unsaved input, and shows the new status;
+- a field change by A (status, title, description) turns the same pill, the
+  one notice, into "This issue was changed. Show the latest version"; its
+  click reloads the page, asking first while B has unsaved input, and shows
+  the new values with the focus on the title;
 - B's own comment, made in another tab, shows nothing in either tab;
 - a reply B is writing in the activity is not replaced without asking;
 - a private note reaches a reader of private notes and not B;
@@ -32,7 +34,8 @@ pytestmark = [pytest.mark.e2e]
 
 USER_LOGIN = "e2e_user"
 PILL = "[data-testid='live-issue-pill']"
-CHANGED = "[data-testid='live-issue-changed']"
+CHANGED = "[data-testid='live-issue-changed']"  # the banner the pill replaced: never shown
+CHANGED_TEXT = "This issue was changed. Show the latest version"
 GONE = "[data-testid='live-issue-gone']"
 COMPOSER = "[data-testid='comment-composer'] textarea"
 LIVE_REGION = ".sp-live-issue > [aria-live='polite']"
@@ -130,7 +133,7 @@ def test_a_comment_by_someone_else_shows_the_pill_and_keeps_the_draft(
     expect(pill).to_be_visible(timeout=5000)
     expect(pill).to_have_text("1 new update. Show")
     expect(page.locator(LIVE_REGION)).to_have_text("There are new updates on this issue.", timeout=5000)
-    expect(page.locator(CHANGED)).to_be_hidden()
+    assert _visible_notices(page) == 1
     # Nothing moved: the scroll position, the focus and the draft are as they were.
     assert page.evaluate("window.scrollY") == scroll
     assert abs(page.locator(COMPOSER).bounding_box()["y"] - composer_top) < 1  # type: ignore[index]
@@ -144,7 +147,7 @@ def test_a_comment_by_someone_else_shows_the_pill_and_keeps_the_draft(
     expect(page.locator(COMPOSER)).to_have_value("A half-written thought")
 
 
-def test_a_status_change_shows_the_banner_and_reload_shows_it(
+def test_a_status_change_turns_the_pill_into_the_full_reload(
     auth_page: Page, api_client: httpx.Client, live_project: dict
 ) -> None:
     page = auth_page
@@ -152,17 +155,19 @@ def test_a_status_change_shows_the_banner_and_reload_shows_it(
     _open(page, issue["key"])
     page.locator(COMPOSER).fill("Unsaved words")
 
+    # A comment first: the pill counts it and would load only the activity.
+    _comment(api_client, issue["key"], "A comment before the status change")
+    pill = page.locator(PILL)
+    expect(pill).to_have_text("1 new update. Show", timeout=5000)
+
     _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
 
-    banner = page.locator(CHANGED)
-    expect(banner).to_be_visible(timeout=5000)
-    expect(banner).to_contain_text("This issue was changed by someone else. Reload to see the latest version.")
-    # The banner names no field and no person; the history entry also shows the pill.
-    expect(banner).not_to_contain_text("In Progress")
-    expect(page.locator(PILL)).to_have_text("1 new update. Show")
+    # The same pill, still the only notice, now offers the whole issue; it names no field and no person.
+    expect(pill).to_have_text(CHANGED_TEXT, timeout=5000)
+    assert _visible_notices(page) == 1
     expect(page.locator(LIVE_REGION)).to_contain_text("This issue was changed by someone else.", timeout=5000)
 
-    # With unsaved input Reload asks first; declining keeps the page and the draft.
+    # With unsaved input the click asks first; declining keeps the page and the draft.
     messages: list[str] = []
 
     def decline(dialog) -> None:  # type: ignore[no-untyped-def]
@@ -170,16 +175,53 @@ def test_a_status_change_shows_the_banner_and_reload_shows_it(
         dialog.dismiss()
 
     page.once("dialog", decline)
-    banner.get_by_role("button", name="Reload").click()
+    pill.click()
     page.wait_for_timeout(300)
     assert messages == ["You have unsaved changes on this page. Reload anyway and lose them?"]
     expect(page.locator(COMPOSER)).to_have_value("Unsaved words")
+    expect(pill).to_have_text(CHANGED_TEXT)
 
     page.once("dialog", lambda dialog: dialog.accept())
     with page.expect_navigation():
-        banner.get_by_role("button", name="Reload").click()
+        pill.click()
     expect(page.locator(".issue-key-line .badge-status")).to_have_text("In Progress")
-    expect(page.locator(CHANGED)).to_be_hidden()
+    expect(page.locator("#issue-activity")).to_contain_text("A comment before the status change")
+    expect(pill).to_be_hidden()
+
+
+def _visible_notices(page: Page) -> int:
+    """How many of the live notices about a change (the pill, the changed banner) are on screen."""
+    return page.locator(f"{PILL}:visible, {CHANGED}:visible").count()
+
+
+def test_an_edit_of_title_and_description_shows_one_notice_that_refreshes_them(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    """Someone else rewrites the title and the description: one notice, and its one action shows both."""
+    page = auth_page
+    issue = create_issue(api_client, live_project["key"], "Title before the edit", description="Text before the edit")
+    _open(page, issue["key"])
+
+    _patch(api_client, issue["key"], subject="Title after the edit", description="Text after the edit")
+
+    pill = page.locator(PILL)
+    expect(pill).to_be_visible(timeout=5000)
+    expect(pill).to_have_text("This issue was changed. Show the latest version")
+    page.wait_for_timeout(500)  # a second notice, if one came, would show up by now
+    assert _visible_notices(page) == 1
+    expect(page.locator(LIVE_REGION)).to_have_text("This issue was changed by someone else.", timeout=5000)
+    expect(page.locator("h1.issue-title")).to_have_text("Title before the edit")
+
+    with page.expect_navigation():
+        pill.click()
+    expect(page.locator("h1.issue-title")).to_have_text("Title after the edit")
+    expect(page.locator(".description-card").first).to_contain_text("Text after the edit")
+    expect(page.locator(".description-card").first).not_to_contain_text("Text before the edit")
+    expect(page.locator("#issue-activity")).to_contain_text("Title after the edit")
+    assert _visible_notices(page) == 0
+    # The reader asked for the latest version: the focus is on its title, and the page says so.
+    expect(page.locator("h1.issue-title")).to_be_focused()
+    expect(page.locator(LIVE_REGION)).to_have_text("Showing the latest version of this issue.", timeout=5000)
 
 
 def test_own_changes_in_another_tab_show_nothing(auth_page: Page, api_client: httpx.Client, live_project: dict) -> None:
@@ -193,7 +235,6 @@ def test_own_changes_in_another_tab_show_nothing(auth_page: Page, api_client: ht
     _open(other, issue["key"])
     page.wait_for_timeout(1500)
     expect(page.locator(PILL)).to_be_hidden()
-    expect(page.locator(CHANGED)).to_be_hidden()
 
     # The channel works: someone else's comment does show, counted once.
     _comment(api_client, issue["key"], "Someone else's comment")
@@ -338,7 +379,7 @@ def test_a_deleted_issue_says_it_is_no_longer_available(
     expect(gone).to_contain_text("This issue is no longer available here.")
     link = gone.get_by_role("link", name="Go to the project")
     expect(link).to_have_attribute("href", f"/projects/{live_project['key']}/")
-    expect(page.locator(CHANGED)).to_be_hidden()
+    expect(page.locator(PILL)).to_be_hidden()
 
 
 def test_with_the_socket_blocked_the_page_works_as_before(
@@ -369,7 +410,6 @@ def test_with_the_socket_blocked_the_page_works_as_before(
     _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
     page.wait_for_timeout(1500)
     expect(page.locator(PILL)).to_be_hidden()
-    expect(page.locator(CHANGED)).to_be_hidden()
     expect(page.locator(GONE)).to_be_hidden()
     # The page still works: a comment of B's own is saved as before.
     _comment_in_browser(page, "Posted without live updates")
@@ -377,17 +417,17 @@ def test_with_the_socket_blocked_the_page_works_as_before(
     assert not [e for e in errors if "WebSocket" not in e], errors
 
 
-def test_the_pill_and_the_banner_fit_a_phone(auth_page: Page, api_client: httpx.Client, live_project: dict) -> None:
+def test_the_pill_fits_a_phone(auth_page: Page, api_client: httpx.Client, live_project: dict) -> None:
     page = auth_page
     page.set_viewport_size({"width": 390, "height": 844})
     issue = create_issue(api_client, live_project["key"], "An issue with a rather long subject on a narrow screen")
     _open(page, issue["key"])
 
     _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
-    for selector in (CHANGED, PILL):
-        expect(page.locator(selector)).to_be_visible(timeout=5000)
-        box = page.locator(selector).bounding_box()
-        assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390, (selector, box)
+    pill = page.locator(PILL)
+    expect(pill).to_have_text(CHANGED_TEXT, timeout=5000)
+    box = pill.bounding_box()
+    assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 390, box
     assert page.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 0
 
 
@@ -418,12 +458,12 @@ def test_an_editor_opened_but_untouched_is_not_unsaved_input(
     expect(page.locator(".EasyMDEContainer")).to_be_visible()
 
     _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
-    banner = page.locator(CHANGED)
-    expect(banner).to_be_visible(timeout=5000)
+    pill = page.locator(PILL)
+    expect(pill).to_have_text(CHANGED_TEXT, timeout=5000)
     dialogs: list[str] = []
     page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
     with page.expect_navigation():
-        banner.get_by_role("button", name="Reload").click()
+        pill.click()
     assert dialogs == []
 
 
@@ -498,7 +538,6 @@ def test_hidden_then_shown_with_nothing_changed_shows_no_pill(
     _show(page, issue["key"], checks)
 
     expect(page.locator(PILL)).to_be_hidden()
-    expect(page.locator(CHANGED)).to_be_hidden()
     assert "since=" in checks[0] and "lock_version=" in checks[0]
 
 
@@ -517,7 +556,6 @@ def test_a_comment_while_away_shows_the_counted_pill(
 
     pill = page.locator(PILL)
     expect(pill).to_have_text("2 new updates. Show", timeout=5000)
-    expect(page.locator(CHANGED)).to_be_hidden()
     pill.click()
     expect(page.locator("#issue-activity")).to_contain_text("And another one", timeout=5000)
     expect(pill).to_be_hidden()
@@ -529,20 +567,25 @@ def test_a_comment_while_away_shows_the_counted_pill(
     expect(pill).to_be_hidden()
 
 
-def test_a_field_change_while_away_shows_the_banner(
+def test_a_text_edit_while_away_offers_the_full_reload(
     auth_page: Page, api_client: httpx.Client, live_project: dict
 ) -> None:
     page = auth_page
     checks = _hideable(page)
-    issue = create_issue(api_client, live_project["key"], "Issue whose status changes while hidden")
+    issue = create_issue(api_client, live_project["key"], "Title before going away", description="Old text")
     _open(page, issue["key"])
 
     _hide(page)
-    _patch(api_client, issue["key"], status_id=_status_id("In Progress"))
+    _patch(api_client, issue["key"], subject="Title changed while away", description="New text")
     _show(page, issue["key"], checks)
 
-    expect(page.locator(CHANGED)).to_be_visible(timeout=5000)
-    expect(page.locator(PILL)).to_have_text("1 new update. Show")
+    pill = page.locator(PILL)
+    expect(pill).to_have_text(CHANGED_TEXT, timeout=5000)
+    assert _visible_notices(page) == 1
+    with page.expect_navigation():
+        pill.click()
+    expect(page.locator("h1.issue-title")).to_have_text("Title changed while away")
+    expect(page.locator(".description-card").first).to_contain_text("New text")
 
 
 def test_when_the_check_fails_the_pill_says_there_may_be_updates(
@@ -558,7 +601,38 @@ def test_when_the_check_fails_the_pill_says_there_may_be_updates(
     _show(page, issue["key"], checks)
 
     expect(page.locator(PILL)).to_have_text("There may be new updates. Show", timeout=5000)
-    expect(page.locator(CHANGED)).to_be_hidden()
+
+
+def test_an_uncertain_pill_checks_again_and_finds_a_field_change(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    """The check failed, so the pill could only load the activity; the check after that sees the edit."""
+    page = auth_page
+    checks = _hideable(page)
+    failed: list[str] = []
+
+    def fail_once(route) -> None:  # type: ignore[no-untyped-def]
+        if failed:
+            route.continue_()
+            return
+        failed.append(route.request.url)
+        route.fulfill(status=503, body="unavailable")
+
+    page.route("**/live-state/**", fail_once)
+    issue = create_issue(api_client, live_project["key"], "Title before the failed check")
+    _open(page, issue["key"])
+
+    _hide(page)
+    _patch(api_client, issue["key"], subject="Title the failed check missed")
+    _show(page, issue["key"], checks)
+    pill = page.locator(PILL)
+    expect(pill).to_have_text("There may be new updates. Show", timeout=5000)
+
+    with page.expect_response(lambda r: LIVE_STATE in r.url and r.status == 200, timeout=10000):
+        pill.click()
+    expect(page.locator("#issue-activity")).to_contain_text("Title the failed check missed", timeout=5000)
+    expect(pill).to_have_text(CHANGED_TEXT, timeout=5000)
+    assert _visible_notices(page) == 1
 
 
 def test_resyncs_close_together_make_one_check(auth_page: Page, api_client: httpx.Client, live_project: dict) -> None:

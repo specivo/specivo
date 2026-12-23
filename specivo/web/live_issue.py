@@ -1,10 +1,11 @@
 """What the issue page's ``liveIssue`` component needs.
 
 The component (``frontend/js/components/live-issue.js``) subscribes to the
-issue's topic and tells the reader that the issue changed: a pill above the
-activity list for new comments and history entries, a banner offering a
-reload when a field or the description changed, and a notice when the issue
-is gone. It changes nothing on the page by itself.
+issue's topic and tells the reader that the issue changed with one notice, a
+pill above the activity tabs: for new comments and history entries it loads
+the activity; when a field, the title or the description changed it reloads
+the page. A second notice says when the issue is gone. It changes nothing on
+the page by itself.
 
 Everything here comes from what the page already holds (the issue, its
 project, the reader's preferences), so the page runs no extra query for it.
@@ -37,6 +38,9 @@ def live_issue_config(reader: User, project: Project, issue: Issue) -> dict[str,
             "pill": plural_forms("%(num)s new update. Show", "%(num)s new updates. Show"),
             "pillUnknown": _("There may be new updates. Show"),
             "pillAnnounce": _("There are new updates on this issue."),
+            "pillChanged": _("This issue was changed. Show the latest version"),
+            "changedAnnounce": _("This issue was changed by someone else."),
+            "reloaded": _("Showing the latest version of this issue."),
             "confirmActivity": _("You have an unsaved reply or comment edit. Load the new updates anyway and lose it?"),
             "confirmReload": _("You have unsaved changes on this page. Reload anyway and lose them?"),
         },

@@ -69,13 +69,26 @@ async def test_a_signed_in_reader_gets_the_live_component(
     assert f'data-user-id="{admin_client.state.user.id}"' in html
     assert 'data-announce="true"' in html
     assert 'data-testid="live-issue-pill"' in html
-    assert 'data-testid="live-issue-changed"' in html
+    # One notice for every change: the pill; there is no separate "changed" banner.
+    assert 'data-testid="live-issue-changed"' not in html
     assert f'href="/projects/{project.key}/"' in html
     assert 'class="sp-live-status"' in html
     i18n = json.loads(next(m for m in _I18N.findall(html) if "pillUnknown" in m))
     assert i18n["pill"]["one"] == "%(num)s new update. Show"
     assert i18n["pill"]["other"] == "%(num)s new updates. Show"
-    assert set(i18n) == {"pill", "pillUnknown", "pillAnnounce", "confirmActivity", "confirmReload"}
+    assert i18n["pillChanged"] == "This issue was changed. Show the latest version"
+    assert i18n["changedAnnounce"] == "This issue was changed by someone else."
+    assert i18n["reloaded"] == "Showing the latest version of this issue."
+    assert set(i18n) == {
+        "pill",
+        "pillUnknown",
+        "pillAnnounce",
+        "pillChanged",
+        "changedAnnounce",
+        "reloaded",
+        "confirmActivity",
+        "confirmReload",
+    }
 
 
 async def test_announcements_follow_the_readers_setting(
