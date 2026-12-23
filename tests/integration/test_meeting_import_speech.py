@@ -136,7 +136,7 @@ async def test_an_unlisted_speaker_is_a_warning_then_a_label_to_map(
         (
             "$.segments[0].speaker",
             "The speaker id &#34;S9&#34; is not in &#34;speakers&#34;: "
-            "2 segments show as &#34;Speaker S9&#34;; map it after the import.",
+            "2 segments show as &#34;Speaker S9&#34;; map that label after the import.",
         )
     ]
     assert "Speakers missing from the speaker list" in html
@@ -151,4 +151,4 @@ async def test_an_unlisted_speaker_is_a_warning_then_a_label_to_map(
     assert done.headers["hx-redirect"].endswith(target)
     page = await get(client, world, "author", target)
     assert page.text.count('data-testid="speaker-unmapped"') == 2
-    assert "Speaker S9" in page.text
+    assert re.findall(r'<span class="sp-speaker-label-text">([^<]*)</span>', page.text) == ["Speaker S9", "Speaker 2"]

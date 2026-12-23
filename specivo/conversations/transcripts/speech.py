@@ -8,10 +8,12 @@
 * Each segment becomes a passage: ``speaker`` (an id of ``speakers``, or null)
   is shown as that speaker's ``label``; ``start_ms``, ``end_ms`` and ``text``
   are taken as they are. A blank label falls back to the id; a label two
-  speakers share becomes ``Speaker 1 (S2)`` for the second (``speech_warning``),
+  speakers share becomes ``Speaker 1 (2)`` for the second (``speech_warning``),
   so their passages never merge. A segment whose ``speaker`` is not an id of
   ``speakers`` is imported as ``Speaker <id>``, a label left for the person to
-  map, with one ``unlisted_speaker`` warning per id and its segment count.
+  map, with one ``unlisted_speaker`` warning per id and its segment count (the
+  first 20 listed); more than :data:`MAX_UNLISTED_SPEAKERS` such ids is
+  ``invalid_structure``.
   Every other field (words, confidence, language) is
   ignored, as are fields this parser does not know.
 * The transcript's ``warnings`` become ``speech_warning`` entries of the report
@@ -39,7 +41,7 @@ from specivo.conversations.transcripts.text import normalize
 FORMAT_NAME = "speech-transcript"
 VERSION = 1
 
-# Entries taken from each of the service's ``warnings`` and ``stages``: with the
+# Entries taken from each of the service's ``warnings`` and ``stages`` (and unlisted speakers listed): with the
 # partial-transcript warning at most 41 of the report's listed issues, so a
 # hostile file cannot crowd the parser's own warnings out.
 _MAX_SERVICE_ENTRIES = 20
@@ -84,44 +86,71 @@ def _clip(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _unique_label(label: str, speaker_id: str, taken: set[str], path: str, report: Report) -> str:
-    """*label*, or ``label (id)`` when another speaker has it already, so two voices never merge."""
-    if label not in taken:
+@dataclass(slots=True)
+class _Labels:
+    """The labels given out so far; a taken one gets the next free number, ``Speaker 1 (2)``.
+
+    The next number is kept per base, so many labels sharing a base cost linear work in total.
+    """
+
+    taken: set[str] = field(default_factory=set)
+    next_number: dict[str, int] = field(default_factory=dict)
+
+    def free(self, base: str) -> str:
+        number = self.next_number.get(base, 1)
+        label = base if number == 1 else f"{base} ({number})"
+        while label in self.taken:
+            number += 1
+            label = f"{base} ({number})"
+        self.next_number[base] = number + 1
+        self.taken.add(label)
         return label
-    unique = f"{label} ({speaker_id[:40]})"
-    report.warn(
-        IssueCode.SPEECH_WARNING, None, f'Two speakers are labelled "{label[:80]}"; this one is "{unique}".', path
-    )
-    return unique
 
 
-def _speaker_labels(data: dict[str, Any], report: Report) -> dict[str, str]:
+def _speaker_labels(data: dict[str, Any], names: _Labels, report: Report) -> dict[str, str]:
     """Speaker id to label. A missing or null ``speakers`` is none (a transcript without diarization)."""
     if data.get("speakers") is None:
         return {}
     labels: dict[str, str] = {}
-    taken: set[str] = set()
     for index, speaker in enumerate(list_field(data, "speakers", report)):
         path = f"$.speakers[{index}]"
         if not isinstance(speaker, dict):
             report.error(IssueCode.INVALID_STRUCTURE, None, "A speaker must be an object.", path)
             continue
         speaker_id = required_text(speaker, "id", path, report)
-        label = normalize(required_text(speaker, "label", path, report)) or normalize(speaker_id)
+        base = _clip(required_text(speaker, "label", path, report), _MAX_NAME_CHARS) or _clip(
+            speaker_id, _MAX_NAME_CHARS
+        )
         if speaker_id in labels:
-            report.error(IssueCode.INVALID_STRUCTURE, None, f'The speaker id "{speaker_id[:40]}" repeats.', path)
-        labels[speaker_id] = _unique_label(label, speaker_id, taken, path, report)
-        taken.add(labels[speaker_id])
+            report.error(IssueCode.INVALID_STRUCTURE, None, f'The speaker id "{_clip(speaker_id, 40)}" repeats.', path)
+        label = names.free(base)
+        if label != base:
+            report.warn(
+                IssueCode.SPEECH_WARNING, None, f'Two speakers are labelled "{base}"; this one is "{label}".', path
+            )
+        labels[speaker_id] = label
     return labels
 
 
 @dataclass(slots=True)
 class _Unlisted:
-    """A speaker id segments use but ``speakers`` does not list: its stand-in label and its segments."""
+    """A speaker id segments use but ``speakers`` does not list: its stand-in label (None: no speaker)."""
 
-    label: str
+    label: str | None
     path: str
     segments: int = 0
+
+    def message(self, speaker_id: str) -> str:
+        many = self.segments != 1
+        count = f"{self.segments} segment{'s' if many else ''}"
+        shown = (
+            f'{"show" if many else "shows"} as "{self.label}"; map that label after the import'
+            if self.label
+            else f"{'have' if many else 'has'} no speaker"
+        )
+        clean = _clip(speaker_id, 40)
+        named = f'The speaker id "{clean}"' if clean else "A blank speaker id"
+        return f'{named} is not in "speakers": {count} {shown}.'
 
 
 @dataclass(slots=True)
@@ -129,59 +158,37 @@ class _SpeakerMap:
     """Speaker ids to labels; an unlisted id gets ``Speaker <id>``, left for the person to map."""
 
     labels: dict[str, str]
-    taken: set[str] = field(init=False)
+    names: _Labels
     unlisted: dict[str, _Unlisted] = field(default_factory=dict)
-    # Per stand-in base, the next number to try, so collisions cost linear work in total.
-    next_number: dict[str, int] = field(default_factory=dict)
 
-    def __post_init__(self) -> None:
-        self.taken = set(self.labels.values())
-
-    def label(self, speaker_id: str, path: str) -> str | None:
+    def label(self, speaker_id: str, path: str, report: Report) -> str | None:
         label = self.labels.get(speaker_id)
         if label is not None:
             return label
         entry = self.unlisted.get(speaker_id)
         if entry is None:
             if len(self.unlisted) >= MAX_UNLISTED_SPEAKERS:
-                raise fatal(
+                report.error(
                     IssueCode.INVALID_STRUCTURE,
+                    None,
                     f'More than {MAX_UNLISTED_SPEAKERS} speaker ids of the segments are not in "speakers".',
-                    path=f"{path}.speaker",
+                    f"{path}.speaker",
                 )
-            entry = _Unlisted(self._stand_in(speaker_id), path)
+                report.raise_errors()
+            clean = _clip(speaker_id, _MAX_NAME_CHARS)
+            # Never a listed label or another stand-in's: two voices must not merge.
+            entry = _Unlisted(self.names.free(f"Speaker {clean}") if clean else None, path)
             self.unlisted[speaker_id] = entry
         entry.segments += 1
-        return entry.label or None
-
-    def _stand_in(self, speaker_id: str) -> str:
-        clean = normalize(speaker_id[: _MAX_NAME_CHARS * 4])[:_MAX_NAME_CHARS].rstrip()
-        if not clean:
-            return ""
-        # Never the label of a listed speaker (or of another stand-in): two voices must not merge.
-        number = self.next_number.get(clean, 1)
-        label = f"Speaker {clean}" if number == 1 else f"Speaker {clean} ({number})"
-        while label in self.taken:
-            number += 1
-            label = f"Speaker {clean} ({number})"
-        self.next_number[clean] = number + 1
-        self.taken.add(label)
-        return label
+        return entry.label
 
     def report(self, report: Report) -> None:
-        for speaker_id, entry in self.unlisted.items():
-            many = entry.segments != 1
-            segments = f"{entry.segments} segment{'s' if many else ''}"
-            if entry.label:
-                shown = f'{"show" if many else "shows"} as "{entry.label}"; map it after the import'
+        """One warning per unlisted id; the first :data:`_MAX_SERVICE_ENTRIES` listed, all counted."""
+        for shown, (speaker_id, entry) in enumerate(self.unlisted.items()):
+            if shown < _MAX_SERVICE_ENTRIES:
+                report.warn(IssueCode.UNLISTED_SPEAKER, None, entry.message(speaker_id), f"{entry.path}.speaker")
             else:
-                shown = f"{'have' if many else 'has'} no speaker"
-            report.warn(
-                IssueCode.UNLISTED_SPEAKER,
-                None,
-                f'The speaker id "{_clip(speaker_id, 40)}" is not in "speakers": {segments} {shown}.',
-                f"{entry.path}.speaker",
-            )
+                report.counts[IssueCode.UNLISTED_SPEAKER.value] += 1
 
 
 def _required_ms(segment: dict[str, Any], key: str, path: str, report: Report) -> int | None:
@@ -202,7 +209,7 @@ def _segments(data: dict[str, Any], speakers: _SpeakerMap, report: Report) -> li
             continue
         text = required_text(segment, "text", path, report)
         speaker_id = optional_text(segment, "speaker", path, report)
-        speaker = None if speaker_id is None else speakers.label(speaker_id, path)
+        speaker = None if speaker_id is None else speakers.label(speaker_id, path, report)
         start = _required_ms(segment, "start_ms", path, report)
         end = _required_ms(segment, "end_ms", path, report)
         cues.append(RawCue(None, text, speaker, start, end, path))
@@ -286,7 +293,8 @@ def parse_speech(data: Any, report: Report) -> list[RawCue]:
     # The service's entries first: they are bounded, the parser's own warnings are not.
     _report_warnings(data, report)
     _report_models(data, report)
-    speakers = _SpeakerMap(_speaker_labels(data, report))
+    names = _Labels()
+    speakers = _SpeakerMap(_speaker_labels(data, names, report), names)
     cues = _segments(data, speakers, report)
     report.raise_errors()
     speakers.report(report)

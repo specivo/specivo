@@ -192,7 +192,8 @@ def test_an_unlisted_speaker_id_is_imported_as_a_label_to_map() -> None:
     assert [(w.code, w.message, w.path) for w in result.warnings] == [
         (
             "unlisted_speaker",
-            'The speaker id "S9" is not in "speakers": 2 segments show as "Speaker S9"; map it after the import.',
+            'The speaker id "S9" is not in "speakers": '
+            '2 segments show as "Speaker S9"; map that label after the import.',
             "$.segments[0].speaker",
         )
     ]
@@ -220,6 +221,7 @@ def test_a_stand_in_label_never_takes_a_listed_label() -> None:
     result = _parse(document)
 
     assert [p.speaker for p in result.passages][:2] == ["Speaker S9 (2)", "Speaker S9"]
+    assert '1 segment shows as "Speaker S9 (2)"' in result.warnings[0].message
 
 
 def test_an_unlisted_blank_id_has_no_speaker() -> None:
@@ -230,7 +232,7 @@ def test_an_unlisted_blank_id_has_no_speaker() -> None:
 
     assert result.ok
     assert result.passages[0].speaker is None
-    assert "has no speaker" in result.warnings[0].message
+    assert result.warnings[0].message == 'A blank speaker id is not in "speakers": 1 segment has no speaker.'
     assert result.warnings[0].code == "unlisted_speaker"
 
 
@@ -429,7 +431,7 @@ def test_two_speakers_with_one_label_stay_apart() -> None:
     result = _parse(document)
 
     assert result.ok
-    assert result.speakers == (SpeakerCount("Speaker 1", 2), SpeakerCount("Speaker 1 (S2)", 2))
+    assert result.speakers == (SpeakerCount("Speaker 1", 2), SpeakerCount("Speaker 1 (2)", 2))
     assert _issues(result.warnings) == [("speech_warning", "$.speakers[1]")]
 
 
@@ -479,3 +481,60 @@ def test_too_many_unlisted_ids_is_invalid_structure() -> None:
 
     assert _issues(result.errors) == [("invalid_structure", f"$.segments[{MAX_UNLISTED_SPEAKERS}].speaker")]
     assert result.passages == ()
+
+
+def test_listed_labels_that_collide_after_numbering_stay_apart() -> None:
+    speakers = [{"id": "a", "label": "A (2)"}, {"id": "b", "label": "A"}, {"id": "x", "label": "A"}]
+    segments = [{"start_ms": i, "end_ms": i + 1, "speaker": sid, "text": "Hello."} for i, sid in enumerate("abx")]
+
+    result = _parse(_doc(speakers=speakers, segments=segments, warnings=[], stages=[]))
+
+    assert [p.speaker for p in result.passages] == ["A (2)", "A", "A (3)"]
+
+
+def test_a_stand_in_never_takes_a_numbered_listed_label() -> None:
+    document = _doc(warnings=[], stages=[])
+    document["speakers"][1]["label"] = "Speaker 1"
+    document["segments"][0]["speaker"] = "1"
+
+    result = _parse(document)
+
+    # Listed: "Speaker 1" and "Speaker 1 (2)"; the unlisted id "1" takes the next free one.
+    assert [p.speaker for p in result.passages] == ["Speaker 1 (3)", "Speaker 1 (2)", "Speaker 1", "Speaker 1 (2)"]
+
+
+def test_a_long_unlisted_id_is_cut_in_the_label_and_the_message() -> None:
+    document = _doc(warnings=[], stages=[])
+    document["segments"][0]["speaker"] = "L" * 300
+
+    result = _parse(document)
+
+    label = result.passages[0].speaker
+    assert label is not None and len(label) == len("Speaker ") + 80
+    assert label.endswith("…")
+    assert "speaker_truncated" not in result.warning_counts
+    assert '"' + "L" * 39 + '…"' in result.warnings[0].message
+
+
+def test_unlisted_ids_list_twenty_and_count_all() -> None:
+    segments = [{"start_ms": i, "end_ms": i + 1, "speaker": f"X{i}", "text": f"Line {i}."} for i in range(30)]
+
+    result = _parse(_doc(speakers=[], segments=segments, warnings=[], stages=[]))
+
+    assert result.ok
+    assert [w.code for w in result.warnings].count("unlisted_speaker") == 20
+    assert result.warning_counts["unlisted_speaker"] == 30
+
+
+def test_the_unlisted_cap_keeps_the_errors_found_before() -> None:
+    segments = [
+        {"start_ms": i, "end_ms": i + 1, "speaker": f"X{i}", "text": "Hello."} for i in range(MAX_UNLISTED_SPEAKERS + 1)
+    ]
+    segments[0]["start_ms"] = "0"
+
+    result = _parse(_doc(speakers=[], segments=segments, warnings=[], stages=[]))
+
+    assert _issues(result.errors) == [
+        ("invalid_structure", "$.segments[0].start_ms"),
+        ("invalid_structure", f"$.segments[{MAX_UNLISTED_SPEAKERS}].speaker"),
+    ]

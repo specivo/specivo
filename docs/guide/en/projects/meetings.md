@@ -172,13 +172,16 @@ import dialog. You need *Create and edit meetings*.
 | Specivo Speech JSON | A transcript of [Specivo Speech](https://github.com/specivo/specivo-speech) (`"format": "speech-transcript"`, version 1) |
 
 A Specivo Speech transcript keeps its generic speaker labels (**Speaker 1**, **Speaker 2**) for you
-to map, and its exact times. A segment whose speaker is missing from the transcript's speaker list is
-still imported, as **Speaker** and its id (for example **Speaker S9**), and the preview warns about
-it under **Speakers missing from the speaker list**; map that label like any other. The preview also lists what the service reported: its warnings, such as
+to map, and its exact times. The preview also lists what the service reported: its warnings, such as
 segments without word timings or a partial transcript, under **Warnings of the speech service**,
 and the model each stage ran, and where, under **Models the speech service used**. The models are
 there for information and are not counted as warnings. A transcript of another format version is
 refused with **Unsupported format version**; export it as version 1 or as WebVTT.
+
+A segment whose speaker is missing from the transcript's speaker list is still imported, under a
+stand-in label: **Speaker** followed by its id (for example **Speaker S9**). The preview warns about
+it under **Speakers missing from the speaker list**; map that label like any other. A blank id
+gives the segment no speaker, and a transcript with more than 500 such ids is refused.
 
 Files must be UTF-8, or UTF-16 with a byte order mark. A transcript can be up to 5 MB and 20,000
 passages. A passage longer than 10,000 characters is split.

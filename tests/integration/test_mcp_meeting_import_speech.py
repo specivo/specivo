@@ -70,7 +70,7 @@ async def test_dry_run_lists_the_unlisted_id_then_it_is_mapped(world: World, db_
     assert "unlisted_speaker 1" in report
     assert (
         '| $.segments[0].speaker: unlisted_speaker: The speaker id "S9" is not in "speakers": '
-        '2 segments show as "Speaker S9"; map it after the import.'
+        '2 segments show as "Speaker S9"; map that label after the import.'
     ) in content_lines(report)
     assert await passage_count(db_session, world, 1) == 0
 
