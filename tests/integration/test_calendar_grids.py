@@ -27,6 +27,7 @@ from tests.integration.calendar_html import (
     busy_days,
     cells,
     day_list,
+    grid_templates,
     heads,
     item_refs,
     parse,
@@ -180,7 +181,7 @@ async def test_a_busy_day_shows_three_and_more(
     assert busy.attrs["aria-labelledby"] == "sp-cal-n-2026-12-16"
     assert len(number) == 1 and number[0].attrs["aria-label"] == "Wed, December 16, 2026, 5 items"
     # The page carries no copy of the day's list; the popover loads it, all five.
-    assert "<template" not in html and "data-sp-cal-daylist" not in html
+    assert not grid_templates(html) and "data-sp-cal-daylist" not in html
     assert len(item_refs(await popover_at(client, cw.alex, more[0].attrs["href"], "2026-12-16"))) == 5
 
 

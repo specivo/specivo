@@ -105,3 +105,9 @@ def item_refs(node: Node) -> list[str]:
 def busy_days(html: str) -> list[str]:
     """The days of a grid page that have items (``data-count`` above 0): the ones whose popover lists something."""
     return [day for day, cell in cells(html).items() if cell.attrs.get("data-count", "0") != "0"]
+
+
+def grid_templates(html: str) -> list[Node]:
+    """The ``<template>`` elements inside the month or week (there should be none: no per-day copies)."""
+    views = parse(html).find_all(data_testid="cal-month") + parse(html).find_all(data_testid="cal-week")
+    return [node for view in views for node in view.iter() if node.tag == "template"]

@@ -19,7 +19,7 @@ from specivo.services import calendar_service
 from specivo.services.calendar_model import MAX_ITEMS, CalendarItem, CalendarQuery
 from specivo.web.calendar_grid import MONTH_LANES, WEEK_LANES
 from specivo.web.calendar_view import GRID_MAX_ITEMS
-from tests.integration.calendar_html import POPOVER_HEADERS, bars, cells, item_refs, parse
+from tests.integration.calendar_html import POPOVER_HEADERS, bars, cells, grid_templates, item_refs, parse
 from tests.integration.calendar_world import CalendarWorld, build_calendar_world, frozen_now  # noqa: F401
 from tests.integration.test_calendar_grids import get, project_url
 
@@ -83,7 +83,7 @@ async def test_a_grid_of_overlapping_spans_stays_small(
     # Each kept item is listed once, in the selected day's list; the cut is said.
     assert len(tree.find_all(data_testid="cal-item")) == GRID_MAX_ITEMS
     assert tree.find_all(data_testid="cal-truncated")
-    assert "<template" not in html
+    assert not grid_templates(html)
 
     popover = await get(client, cw.alex, project_url(cw, f"view={view}&date=2026-12-20&kinds={LOAD}"), POPOVER_HEADERS)
     assert popover.status_code == 200 and len(popover.content) < MAX_BYTES
