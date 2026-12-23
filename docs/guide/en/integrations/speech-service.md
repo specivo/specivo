@@ -55,6 +55,9 @@ Specivo checks the connection before it saves it: it asks the service for its ca
 - If it fails while the connection stays off, the settings are saved, off, and the error is
   shown as the last check.
 
+If another save changes the URL or the key while Specivo is checking, the answer is `409`
+`speech_connection_changed`: read the connection and send the change again.
+
 Fields you leave out keep their value. `"api_key": ""` removes the key, which you can only do
 while the connection is off.
 

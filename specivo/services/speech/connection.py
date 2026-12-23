@@ -172,7 +172,8 @@ async def check_speech_base_url(value: str, host_resolver: Resolver | None = Non
 async def get_connection(session: AsyncSession, *, for_update: bool = False) -> SpeechConnection | None:
     stmt = select(SpeechConnection).where(SpeechConnection.id == SPEECH_CONNECTION_ID)
     if for_update:
-        stmt = stmt.with_for_update()
+        # The locked read must see the row as it is now, not as an earlier read of this session loaded it.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return await session.scalar(stmt)
 
 
@@ -356,6 +357,16 @@ async def _register_endpoint(row: SpeechConnection, api_key: str) -> _StaleEndpo
     return _StaleEndpoint(row.base_url, api_key, row.webhook_endpoint_id)
 
 
+def _refuse_if_moved(checked: tuple[str, str | None], locked: tuple[str, str | None]) -> None:
+    """409 when another save changed the URL or the key while this one checked: a check is only good for its target."""
+    if checked != locked:
+        raise AppError(
+            code="speech_connection_changed",
+            message=_("The connection was changed while it was being checked; load it and try again"),
+            status_code=409,
+        )
+
+
 @dataclass(slots=True)
 class SavedConnection:
     """A save not yet committed: the row, the endpoint it replaced and the one it registered."""
@@ -400,8 +411,10 @@ class SpeechConnectionService:
             plan.check = await run_check(plan.base_url, plan.api_key)
         if plan.enabled and not plan.check.ok:
             raise _check_refused(plan.check)
+        checked = (plan.base_url, plan.api_key)
         row = await get_connection(session, for_update=True)
         plan = await self._plan(row, patch, plan.check)
+        _refuse_if_moved(checked, (plan.base_url, plan.api_key))
         before = _snapshot(row)
         old_key = _stored_key(row)
         if row is None:
@@ -419,8 +432,10 @@ class SpeechConnectionService:
     async def check(self, session: AsyncSession) -> SavedConnection:
         """Ask the service for its capabilities now and keep the snapshot or the error; 409 without a key."""
         row, api_key = self._key_or_conflict(await get_connection(session))
+        checked = (row.base_url, api_key)
         check = await run_check(row.base_url, api_key)
-        row, _key = self._key_or_conflict(await get_connection(session, for_update=True))
+        row, api_key = self._key_or_conflict(await get_connection(session, for_update=True))
+        _refuse_if_moved(checked, (row.base_url, api_key))
         _record_check(row, check)
         await session.flush()
         return SavedConnection(row)

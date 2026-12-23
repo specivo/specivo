@@ -596,3 +596,45 @@ async def test_the_default_mode_is_poll_when_app_url_is_not_reachable_by_others(
     assert resp.status_code == 200, resp.text
     assert resp.json()["receiver_mode"] == "poll"
     assert fake_speech.endpoints == {}
+
+
+async def _move_while_checking(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another save moves the connection to another server while this one asks the service."""
+    from specivo.services.speech import connection as speech_connection
+
+    real = speech_connection.run_check
+
+    async def check_then_move(base_url: str, api_key: str) -> Any:
+        result = await real(base_url, api_key)
+        await db.execute(text("UPDATE speech_connection SET base_url = 'https://speech-two.example.test'"))
+        return result
+
+    monkeypatch.setattr(speech_connection, "run_check", check_then_move)
+
+
+async def test_a_save_whose_target_moved_during_the_check_is_refused(
+    admin_client: AsyncClient,
+    db_session: AsyncSession,
+    fake_speech: FakeSpeechService,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert (await admin_client.patch(API, json=_good(receiver_mode="poll"))).status_code == 200
+    await _move_while_checking(db_session, monkeypatch)
+    resp = await admin_client.patch(API, json={"api_key": VALID_KEY})
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["errors"][0]["code"] == "speech_connection_changed"
+
+
+async def test_a_check_whose_target_moved_meanwhile_is_not_recorded(
+    admin_client: AsyncClient,
+    db_session: AsyncSession,
+    fake_speech: FakeSpeechService,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert (await admin_client.patch(API, json=_good(receiver_mode="poll"))).status_code == 200
+    await _move_while_checking(db_session, monkeypatch)
+    resp = await admin_client.post(f"{API}check/")
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["errors"][0]["code"] == "speech_connection_changed"
