@@ -14,7 +14,8 @@ REST routes use, so a page never shows what the API would hide:
   down the transcript loads it without leaving a gap. Review mode asks for
   the passages an edit changed by number (``numbers``), to redraw them.
 - **History** goes through ``RevisionReader.list_for_reader``, the latest
-  changes first, optionally those of one passage number.
+  changes first, a page of ``HISTORY_PAGE_SIZE`` at a time (offset paging,
+  as the REST route pages), optionally those of one passage number.
 - **Speakers** for review mode's speaker select go through
   ``SpeakerService.list_for_reader``.
 """
@@ -49,8 +50,8 @@ if TYPE_CHECKING:
 TRANSCRIPT_PAGE_SIZE = 200
 #: Upcoming meetings shown above the past ones.
 UPCOMING_LIMIT = 20
-#: Revisions the History tab lists, the latest ones.
-HISTORY_LIMIT = 50
+#: Revisions on one page of the History tab.
+HISTORY_PAGE_SIZE = 50
 #: Passages review mode may ask for by number at once (an edit changes at most two).
 REDRAW_LIMIT = 20
 #: Speakers review mode's speaker select offers (the speaker screen's limit).
@@ -227,18 +228,23 @@ class MeetingPageService:
         return TranscriptPage(passages=rows, total=len(rows), offset=0, next_offset=None, previous_speaker=None)
 
     async def history(
-        self, session: AsyncSession, meeting: Meeting, reader: User, passage: int | None = None
+        self,
+        session: AsyncSession,
+        meeting: Meeting,
+        reader: User,
+        passage: int | None = None,
+        *,
+        offset: int = 0,
+        limit: int = HISTORY_PAGE_SIZE,
     ) -> tuple[list[PassageRevisionOut], int]:
-        """The latest transcript revisions (of passage number *passage* when given), newest first, and the count."""
+        """A page of the transcript's revisions (of passage number *passage* when given), newest first, and the count.
+
+        One count and one page query, whichever page: *offset* counts from the latest change.
+        """
         conversation = await conversations.get(session, meeting.conversation_id)
-        _rows, total = await _revisions.list_for_reader(
-            session, conversation, reader, passage=passage, offset=0, limit=1
+        return await _revisions.list_for_reader(
+            session, conversation, reader, passage=passage, offset=offset, limit=limit, newest_first=True
         )
-        start = max(total - HISTORY_LIMIT, 0)
-        rows, total = await _revisions.list_for_reader(
-            session, conversation, reader, passage=passage, offset=start, limit=HISTORY_LIMIT
-        )
-        return list(reversed(rows)), total
 
     async def speaker_choices(self, session: AsyncSession, meeting: Meeting, reader: User) -> list[SpeakerOut]:
         """The meeting's speakers for review mode's speaker select, in order of first appearance."""

@@ -164,19 +164,23 @@ class RevisionReader:
         passage: int | None = None,
         offset: int = 0,
         limit: int = 50,
+        newest_first: bool = False,
     ) -> tuple[list[PassageRevisionOut], int]:
-        """A page of the conversation's revisions, oldest first, and how many; *passage* narrows to one number."""
+        """A page of the conversation's revisions and how many; *passage* narrows to one number.
+
+        Oldest first (the REST order), or the latest first with *newest_first* (the History tab's order),
+        so a page of the latest changes is one offset query whichever page is asked for.
+        """
         where = [PassageRevision.conversation_id == conversation.id]
         if passage is not None:
             where.append(
                 or_(PassageRevision.passage_number == passage, PassageRevision.details["numbers"].contains([passage]))
             )
         total = int(await session.scalar(select(func.count()).where(*where)) or 0)
+        order = PassageRevision.seq.desc() if newest_first else PassageRevision.seq
         rows = list(
             (
-                await session.execute(
-                    select(PassageRevision).where(*where).order_by(PassageRevision.seq).offset(offset).limit(limit)
-                )
+                await session.execute(select(PassageRevision).where(*where).order_by(order).offset(offset).limit(limit))
             ).scalars()
         )
         people = await ports.people().people_out(

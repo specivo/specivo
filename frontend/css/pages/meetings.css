@@ -160,6 +160,7 @@
 .sp-history-filter { margin-bottom: var(--sp-space-md); }
 .sp-history-filter .sp-history-passage { width: 8rem; }
 .sp-history-all { align-self: center; font-size: var(--sp-font-size-sm); }
+.sp-history-pager { margin-top: var(--sp-space-md); }
 .sp-history-diff, .sp-history-detail {
   margin: var(--sp-space-xs) 0 0; max-width: 70ch; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
 }

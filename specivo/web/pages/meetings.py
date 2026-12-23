@@ -12,7 +12,8 @@
   passage 34 and highlights it (``frontend/js/modules/transcript.js``).
   People with ``manage_meetings`` get review mode and Mark verified
   (``transcript-review.js``), which write through the meetings REST routes;
-  the History tab lists the latest changes, ``?passage=`` those of one
+  the History tab lists the changes, latest first, 50 a page (``?page=``,
+  the pager swaps the tab in place with htmx), ``?passage=`` those of one
   passage, with a word diff of each edit (``services.meeting_history``).
 - ``POST /{n}/links/`` and ``/{n}/links/{id}/delete/``: attach an issue or a
   page, detach one.
@@ -53,7 +54,7 @@ from specivo.services.meeting_history import history_rows
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_media_reprobe import can_reprobe
-from specivo.services.meeting_pages import PERIOD_DAYS, ListQuery, MeetingPageService
+from specivo.services.meeting_pages import HISTORY_PAGE_SIZE, PERIOD_DAYS, ListQuery, MeetingPageService
 from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission
@@ -74,7 +75,7 @@ from specivo.web.meeting_form import (
 from specivo.web.meeting_pages_base import TIMEZONES, can_manage, default_zone, nav, render, save
 from specivo.web.meeting_selection import markers_context, selection_context
 from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
-from specivo.web.pagination import LIST_PAGING, Paging
+from specivo.web.pagination import LIST_PAGING, Paging, fixed_page_params
 
 if TYPE_CHECKING:
     from specivo.models.meeting_series import MeetingSeries
@@ -89,6 +90,8 @@ _pages = MeetingPageService()
 _links = MeetingLinkService()
 _series_pages = MeetingSeriesPageService()
 
+#: The History tab's ``?page=``: a fixed page size, no size select.
+HISTORY_PAGING = fixed_page_params(HISTORY_PAGE_SIZE)
 #: The tabs of a meeting page, in order; the first is the default.
 TABS = ("transcript", "summary", "links", "history")
 _NOTICES = frozenset(
@@ -303,11 +306,12 @@ async def _sprint_name(db: AsyncSession, project: Project, sprint_id: int | None
 
 @dataclass(frozen=True, slots=True)
 class _TabAsk:
-    """What the reader asked of the open tab: the tab, a transcript search, the History tab's passage filter."""
+    """What the reader asked of the open tab: the tab, a transcript search, the History tab's passage and page."""
 
     tab: str = "transcript"
     q: str = ""
     passage: int | None = None
+    paging: Paging = Paging(per_page=HISTORY_PAGE_SIZE, default_per_page=HISTORY_PAGE_SIZE, sizes=(HISTORY_PAGE_SIZE,))
 
 
 async def _tab_context(
@@ -326,13 +330,18 @@ async def _tab_context(
     if ask.tab == "summary":
         return await markers_context(db, meeting, user)
     if ask.tab == "history":
-        revisions, total = await _pages.history(db, meeting, user, ask.passage)
+        revisions, total = await _pages.history(
+            db, meeting, user, ask.passage, offset=ask.paging.offset, limit=ask.paging.limit
+        )
         rows = history_rows(revisions, _("Someone"))
         purgeable = any(row.redaction_id and not row.purged and not row.undone for row in rows)
         return {
             "revisions": rows,
             "revisions_total": total,
             "history_passage": ask.passage,
+            "history_paging": ask.paging,
+            # What the pager's links keep besides the page: the tab and the passage filter.
+            "history_query": urlencode([("tab", "history"), *([("passage", ask.passage)] if ask.passage else [])]),
             "can_purge": purgeable and manage and await conversations.can_see_redacted(db, user, meeting.project_id),
             "can_undo": purgeable and manage and conversations.can_undo_redaction(user),
             # For whoever may redact: the issues still holding copied words that a redaction hid.
@@ -408,10 +417,11 @@ async def meeting_detail(
     q: str = Query("", max_length=200),
     notice: str = Query("", max_length=20),
     passage: int | None = Query(None, gt=0, le=MAX_DB_INT),
+    paging: Paging = Depends(HISTORY_PAGING),
 ) -> Response:
     """One meeting; a meeting the reader may not open is 404, like one that does not exist."""
     project, meeting = await find_meeting(db, project.key, number, user, request=request)
-    ask = _TabAsk(tab=tab if tab in TABS else TABS[0], q=q.strip(), passage=passage)
+    ask = _TabAsk(tab=tab if tab in TABS else TABS[0], q=q.strip(), passage=passage, paging=paging)
     return await _render_detail(request, db, user, project, meeting, ask=ask, notice=notice)
 
 

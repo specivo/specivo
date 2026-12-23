@@ -11,11 +11,17 @@
    "undone_hidden" or "undone_purged" when an undo could not put the words back into the passage) and the focus on the redaction's row
    (#history-redaction-<id>); a refusal stays in the dialog, in its alert line, and the focus goes
    back to the confirm button. The REST routes check who may act themselves; texts are set with
-   textContent. */
+   textContent.
+
+   The tab's pager swaps the tab in place (htmx, #sp-meeting-history-panel), dialogs included: the
+   new page's dialogs are wired after the swap, each once, and the focus moves to the tab's heading,
+   since the pager link that had it is gone. */
 
 import { apiErrorMessage } from '../lib/api-error';
 
 const ROW_PREFIX = 'history-redaction-';
+const PANEL_ID = 'sp-meeting-history-panel';
+const BOUND = 'data-sp-redaction-bound';
 const ACTIONS = new Set(['undo', 'purge']);
 
 function messages(dialog) {
@@ -89,7 +95,8 @@ function focusRedactionRow() {
 function initDialog(dialog) {
     const action = dialog.getAttribute('data-sp-redaction-dialog') || '';
     const form = dialog.querySelector('[data-sp-redaction-form]');
-    if (!ACTIONS.has(action) || !form) return;
+    if (!ACTIONS.has(action) || !form || dialog.hasAttribute(BOUND)) return;
+    dialog.setAttribute(BOUND, '');
     const error = dialog.querySelector('[data-sp-redaction-error]');
     const status = dialog.querySelector('[data-sp-redaction-busy]');
     const target = dialog.querySelector('[data-sp-redaction-target-text]');
@@ -145,7 +152,22 @@ function initDialog(dialog) {
     });
 }
 
+function initDialogs() {
+    document.querySelectorAll('[data-sp-redaction-dialog]').forEach(initDialog);
+}
+
+/** After the pager swapped the History tab: wire its dialogs and put the focus on its heading. */
+function afterPage(event) {
+    const target = event.detail && event.detail.target;
+    if (!target || target.id !== PANEL_ID) return;
+    initDialogs();
+    const panel = document.getElementById(PANEL_ID);
+    const heading = panel && panel.querySelector('[data-sp-history-heading]');
+    if (heading) heading.focus({ preventScroll: true });
+}
+
 export function initRedactionActions() {
     focusRedactionRow();
-    document.querySelectorAll('[data-sp-redaction-dialog]').forEach(initDialog);
+    initDialogs();
+    document.addEventListener('htmx:afterSettle', afterPage);
 }
