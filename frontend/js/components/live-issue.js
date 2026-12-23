@@ -69,8 +69,12 @@ import { askConfirm } from '../modules/confirm-dialog';
 var HISTORY_ONLY = ['attachment', 'relation'];
 /** Resyncs this close together (a reconnect, then the server's resync) make one request. */
 export var CHECK_DEBOUNCE_MS = 500;
-/** sessionStorage key: the topic of the page the pill's full reload was asked on. */
+/** sessionStorage key: the topic of the page the pill's full reload was asked on, and when. */
 export var RELOADED_KEY = 'sp-live-issue-reloaded';
+/** A reload mark older than this is left over from a reload that never showed the page: ignored. */
+export var RELOADED_MAX_AGE_MS = 30000;
+/** After the reload, the confirmation waits this long past `load`, so screen readers finish the page first. */
+var RELOADED_SAY_DELAY_MS = 1000;
 /** Input types that never hold anything the reader typed. */
 var SKIPPED_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
 /** Server refusals of the subscription that mean the reader may no longer see the issue. */
@@ -210,26 +214,33 @@ function sessionStore() {
  * for the latest version of *topic*. False when it could not be stored: the
  * reload then works without the follow-up.
  */
-export function rememberReload(storage, topic) {
+export function rememberReload(storage, topic, now) {
     if (!storage || !topic) return false;
     try {
-        storage.setItem(RELOADED_KEY, topic);
+        storage.setItem(RELOADED_KEY, JSON.stringify({topic: topic, at: now}));
         return true;
     } catch (_e) {
         return false;
     }
 }
 
-/** Whether this page load is the reload asked for on *topic*; the mark is used up either way. */
-export function takeReload(storage, topic) {
-    if (!storage || !topic) return false;
+/**
+ * What this page load makes of a reload mark: 'mine' when it is the reload
+ * asked for on *topic* less than RELOADED_MAX_AGE_MS before *now*, 'other'
+ * for any other mark (another issue, too old, unreadable), null for none.
+ * The mark is used up either way.
+ */
+export function takeReload(storage, topic, now) {
+    if (!storage) return null;
     try {
-        var asked = storage.getItem(RELOADED_KEY);
-        if (asked === null) return false;
+        var raw = storage.getItem(RELOADED_KEY);
+        if (raw === null) return null;
         storage.removeItem(RELOADED_KEY);
-        return asked === topic;
+        var mark = JSON.parse(raw);
+        var fresh = mark && typeof mark.at === 'number' && now - mark.at >= 0 && now - mark.at < RELOADED_MAX_AGE_MS;
+        return fresh && topic && mark.topic === topic ? 'mine' : 'other';
     } catch (_e) {
-        return false;
+        return 'other';
     }
 }
 
@@ -259,6 +270,7 @@ export function liveIssue() {
         _liveLoading: false,    // the activity block is reloading: check after it
         _liveWaitAfterLoad: false,
         _liveWaits: 0,          // short waits for the subscription before a check
+        _liveFollowUp: false,   // the check after an uncertain Show: a failure shows nothing
         _liveDestroyed: false,
 
         init() {
@@ -415,8 +427,10 @@ export function liveIssue() {
             if (this.liveGone || this._liveDestroyed || !this.liveReadyToCheck()) return;
             var sent = readBaseline(this._root);
             var key = this._topic.slice(this._topic.indexOf(':') + 1);
+            var followUp = this._liveFollowUp;
+            this._liveFollowUp = false;
             if (!sent || !key || typeof window.spFetch !== 'function') {
-                this.liveCheckFailed();
+                this.liveCheckMissed(followUp);
                 return;
             }
             var gen = this._liveGen;
@@ -434,7 +448,7 @@ export function liveIssue() {
                     this.liveApplyState(reply, sent);
                 }
             } catch (_e) {
-                if (!this._liveDestroyed) this.liveCheckFailed();
+                this.liveCheckMissed(followUp);
             } finally {
                 this._liveChecking = false;
                 if (this._liveCheckAgain && !this._liveDestroyed) {
@@ -459,6 +473,15 @@ export function liveIssue() {
                 this.liveCount += added;
                 this.showPill();
             }
+        },
+
+        /**
+         * A check that could not be made. After an uncertain pill the reader has
+         * already loaded the activity (*followUp*): a second failure has nothing
+         * new to say, so the pill stays away.
+         */
+        liveCheckMissed(followUp) {
+            if (!this._liveDestroyed && !followUp) this.liveCheckFailed();
         },
 
         /** The check could not tell: say there may be news, as before it existed. */
@@ -528,13 +551,18 @@ export function liveIssue() {
             document.body.dispatchEvent(new CustomEvent('refresh-activity'));
             // The pill could not tell what changed: ask again once the activity is reloaded,
             // so a field change turns it into the full reload.
-            if (unsure) this.liveScheduleCheck();
+            if (unsure) {
+                this._liveFollowUp = true;
+                this.liveScheduleCheck();
+            }
         },
 
         liveReload() {
             if (hasUnsavedInput(this._root, this._edited) && !askConfirm(this.liveI18n.confirmReload || '')) return;
             // The reader asked for the latest version: the reloaded page starts at its title.
-            if (this.liveChanged && rememberReload(sessionStore(), this._topic) && 'scrollRestoration' in window.history) {
+            // (Not for the gone notice's Reload, which follows a moved issue elsewhere.)
+            if (this.liveChanged && !this.liveGone && rememberReload(sessionStore(), this._topic, Date.now())
+                && 'scrollRestoration' in window.history) {
                 window.history.scrollRestoration = 'manual';
             }
             window.location.reload();
@@ -542,14 +570,27 @@ export function liveIssue() {
 
         /** After the pill's full reload: the focus on the issue's title, and a short confirmation. */
         liveAfterReload() {
-            if (!takeReload(sessionStore(), this._topic)) return;
+            var mark = takeReload(sessionStore(), this._topic, Date.now());
+            if (mark === null) return;
+            // Any mark turned scroll restoration off for its reload: back to normal for this page.
             if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'auto';
+            if (mark !== 'mine') return;
             var title = this._root.querySelector('h1.issue-title');
             if (title) {
-                if (!title.hasAttribute('tabindex')) title.setAttribute('tabindex', '-1');
+                if (!title.hasAttribute('tabindex')) {
+                    title.setAttribute('tabindex', '-1');
+                    // Only this focus needs it: a later click on the title does not focus it.
+                    title.addEventListener('blur', function () { title.removeAttribute('tabindex'); }, {once: true});
+                }
                 title.focus();
             }
-            this.say(this.liveI18n.reloaded || '');
+            // Said once the page has loaded and a moment more, so the heading is read first.
+            var self = this;
+            var later = function () {
+                setTimeout(function () { if (!self._liveDestroyed) self.say(self.liveI18n.reloaded || ''); }, RELOADED_SAY_DELAY_MS);
+            };
+            if (document.readyState === 'complete') later();
+            else window.addEventListener('load', later, {once: true});
         },
 
         // -- announcements ---------------------------------------------------

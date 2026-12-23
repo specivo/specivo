@@ -77,7 +77,9 @@ async def test_a_signed_in_reader_gets_the_live_component(
     assert i18n["pill"]["one"] == "%(num)s new update. Show"
     assert i18n["pill"]["other"] == "%(num)s new updates. Show"
     assert i18n["pillChanged"] == "This issue was changed. Show the latest version"
-    assert i18n["changedAnnounce"] == "This issue was changed by someone else."
+    assert i18n["changedAnnounce"] == (
+        "This issue was changed by someone else. Use Show the latest version to reload the page."
+    )
     assert i18n["reloaded"] == "Showing the latest version of this issue."
     assert set(i18n) == {
         "pill",

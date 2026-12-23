@@ -15,7 +15,7 @@ available.
 | **The bell** | The unread count changes in every open tab, and the open popup refreshes |
 | **The Notifications page** | A **N new notifications** button appears. See [Notifications](index.md#new-notifications-while-you-look). |
 | **The project board and the sprint board** | Cards move to their new lane, with a highlight and a note who changed them. See [The board](../issues/board.md#live-changes). |
-| **An issue page** | A pill tells you about new comments and history entries, and a banner tells you the issue was changed. See [below](#on-an-issue-page). |
+| **An issue page** | One button tells you about new comments and history entries, or that the issue was changed, and shows them. See [below](#on-an-issue-page). |
 
 Other pages do **not** update by themselves: the issue list, the backlog, reports, the dashboard and
 wiki pages. Reload them to see the latest state. This is on purpose, so that a list you are reading
@@ -47,7 +47,7 @@ button, and what it does depends on what changed:
   comment box keeps its text and files. If you are typing a reply, or editing a comment in the
   activity, Specivo asks before it replaces it.
 - **This issue was changed. Show the latest version**: someone changed a field, the title or the
-  description. Click it to load the whole issue again, so the title, the description, the fields and
+  description. The button then stays in view under the header wherever you are on the page. Click it to load the whole issue again, so the title, the description, the fields and
   the activity all show the latest version. If the page holds something you typed, Specivo asks
   first. After the reload the page starts at the issue's title.
 

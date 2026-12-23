@@ -34,7 +34,8 @@ pytestmark = [pytest.mark.e2e]
 
 USER_LOGIN = "e2e_user"
 PILL = "[data-testid='live-issue-pill']"
-CHANGED = "[data-testid='live-issue-changed']"  # the banner the pill replaced: never shown
+# Any banner but the gone notice would be a second notice about a change (the "changed" banner is gone).
+OTHER_BANNERS = ".sp-live-banner:not([data-testid='live-issue-gone'])"
 CHANGED_TEXT = "This issue was changed. Show the latest version"
 GONE = "[data-testid='live-issue-gone']"
 COMPOSER = "[data-testid='comment-composer'] textarea"
@@ -190,8 +191,8 @@ def test_a_status_change_turns_the_pill_into_the_full_reload(
 
 
 def _visible_notices(page: Page) -> int:
-    """How many of the live notices about a change (the pill, the changed banner) are on screen."""
-    return page.locator(f"{PILL}:visible, {CHANGED}:visible").count()
+    """How many live notices about a change (the pill, any banner but the gone one) are on screen."""
+    return page.locator(f"{PILL}:visible, {OTHER_BANNERS}:visible").count()
 
 
 def test_an_edit_of_title_and_description_shows_one_notice_that_refreshes_them(
@@ -199,7 +200,10 @@ def test_an_edit_of_title_and_description_shows_one_notice_that_refreshes_them(
 ) -> None:
     """Someone else rewrites the title and the description: one notice, and its one action shows both."""
     page = auth_page
-    issue = create_issue(api_client, live_project["key"], "Title before the edit", description="Text before the edit")
+    page.set_viewport_size({"width": 1100, "height": 700})
+    # A long description: the pill's place above the tabs is far below the title.
+    long_text = "Text before the edit\n\n" + "Line\n\n" * 40
+    issue = create_issue(api_client, live_project["key"], "Title before the edit", description=long_text)
     _open(page, issue["key"])
 
     _patch(api_client, issue["key"], subject="Title after the edit", description="Text after the edit")
@@ -207,9 +211,13 @@ def test_an_edit_of_title_and_description_shows_one_notice_that_refreshes_them(
     pill = page.locator(PILL)
     expect(pill).to_be_visible(timeout=5000)
     expect(pill).to_have_text("This issue was changed. Show the latest version")
+    # Read at the top of the page, the notice is in view.
+    assert page.evaluate("window.scrollY") == 0
+    box = pill.bounding_box()
+    assert box is not None and 0 <= box["y"] and box["y"] + box["height"] <= 700, box
     page.wait_for_timeout(500)  # a second notice, if one came, would show up by now
     assert _visible_notices(page) == 1
-    expect(page.locator(LIVE_REGION)).to_have_text("This issue was changed by someone else.", timeout=5000)
+    expect(page.locator(LIVE_REGION)).to_contain_text("This issue was changed by someone else.", timeout=5000)
     expect(page.locator("h1.issue-title")).to_have_text("Title before the edit")
 
     with page.expect_navigation():
@@ -601,6 +609,27 @@ def test_when_the_check_fails_the_pill_says_there_may_be_updates(
     _show(page, issue["key"], checks)
 
     expect(page.locator(PILL)).to_have_text("There may be new updates. Show", timeout=5000)
+
+
+def test_an_uncertain_pill_goes_away_when_the_check_keeps_failing(
+    auth_page: Page, api_client: httpx.Client, live_project: dict
+) -> None:
+    """Show loads the activity; a second failed check has nothing new to say, so the pill does not return."""
+    page = auth_page
+    checks = _hideable(page)
+    page.route("**/live-state/**", lambda route: route.fulfill(status=503, body="unavailable"))
+    issue = create_issue(api_client, live_project["key"], "Issue whose check keeps failing")
+    _open(page, issue["key"])
+
+    _hide(page)
+    _show(page, issue["key"], checks)
+    pill = page.locator(PILL)
+    expect(pill).to_have_text("There may be new updates. Show", timeout=5000)
+
+    with page.expect_response(lambda r: LIVE_STATE in r.url, timeout=10000):
+        pill.click()
+    page.wait_for_timeout(1000)
+    expect(pill).to_be_hidden()
 
 
 def test_an_uncertain_pill_checks_again_and_finds_a_field_change(

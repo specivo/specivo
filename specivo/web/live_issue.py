@@ -39,7 +39,9 @@ def live_issue_config(reader: User, project: Project, issue: Issue) -> dict[str,
             "pillUnknown": _("There may be new updates. Show"),
             "pillAnnounce": _("There are new updates on this issue."),
             "pillChanged": _("This issue was changed. Show the latest version"),
-            "changedAnnounce": _("This issue was changed by someone else."),
+            "changedAnnounce": _(
+                "This issue was changed by someone else. Use Show the latest version to reload the page."
+            ),
             "reloaded": _("Showing the latest version of this issue."),
             "confirmActivity": _("You have an unsaved reply or comment edit. Load the new updates anyway and lose it?"),
             "confirmReload": _("You have unsaved changes on this page. Reload anyway and lose them?"),

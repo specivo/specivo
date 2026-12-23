@@ -243,6 +243,13 @@
 }
 .sp-live-pill-inline .sp-live-pill { margin-top: var(--sp-space-sm); max-width: 100%; }
 .sp-live-pill-inline .sp-live-pill { white-space: normal; text-align: left; }
+/* A field, the title or the description changed: those are at the top of the page,
+   above the pill's place, so the pill floats under the header like the board's. */
+.sp-live-pill-inline.sp-live-pill-fixed {
+  position: fixed; top: calc(var(--sp-header-height) + var(--sp-space-sm)); left: 50%;
+  transform: translateX(-50%); z-index: 1020; height: auto; max-width: calc(100vw - 32px);
+}
+.sp-live-pill-inline.sp-live-pill-fixed .sp-live-pill { margin-top: 0; }
 #issue-activity:focus, .sp-live-banner-gone:focus { outline: none; }
 .sp-live-banner {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm);

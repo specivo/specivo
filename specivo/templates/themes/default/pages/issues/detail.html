@@ -328,8 +328,9 @@
        away (issueTabs). #}
     {% if live %}
     {# Above the tabs, so it shows whichever tab is open. A click opens Activity and loads it,
-       or, when a field changed (liveChanged), reloads the page. #}
-    <div class="sp-live-pill-inline" x-cloak x-show="livePillShown">
+       or, when a field changed (liveChanged), reloads the page; then it floats under the
+       header, as the board's pill does, because what changed is at the top of the page. #}
+    <div class="sp-live-pill-inline" x-cloak x-show="livePillShown" :class="{ 'sp-live-pill-fixed': liveChanged }">
       <button type="button" class="sp-live-pill" data-testid="live-issue-pill" @click="liveShowPending" x-text="livePillText"></button>
     </div>
     {% endif %}
