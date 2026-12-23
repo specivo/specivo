@@ -132,8 +132,11 @@ async def test_with_the_meetings_module_off_nobody_gets_the_restricted_meeting(
 async def test_the_canary_world_is_named_after_the_xdist_worker(
     client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Two workers must not build the world under one project key, or their open transactions wait on each other."""
-    monkeypatch.setattr(leak_world, "WORKER_SUFFIX", "w7")
+    """Two workers must not build the world under one project key, or their open transactions wait on each other.
+
+    The fake suffix is one no real worker (gw<n>) produces, so this test never shares a key with another worker.
+    """
+    monkeypatch.setattr(leak_world, "WORKER_SUFFIX", "zz")
     cw = await build_canary_world(client, db_session, prepare(monkeypatch, tmp_path))
-    assert cw.key == "LKSW7"
-    assert cw.world.project.key == "LKSW7"
+    assert cw.key == "LKSZZ"
+    assert cw.world.project.key == "LKSZZ"
