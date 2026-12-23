@@ -236,6 +236,8 @@
 /* One row (30 minutes or less): the start and the title on one line, the title cut with an ellipsis. */
 .sp-cal-block-short .sp-cal-block-link { flex-direction: row; align-items: center; gap: 4px; padding-block: 0; white-space: nowrap; }
 .sp-cal-block-short .sp-cal-block-title { overflow-wrap: normal; text-overflow: ellipsis; }
+/* An end on a later day ("–Fri, Dec 11, 16:00") takes its own line, cut with an ellipsis where the block is narrow. */
+.sp-cal-block-end-day { display: block; overflow: hidden; text-overflow: ellipsis; }
 /* The end where the block has room for "10:00–10:45"; screen readers always get "until 10:45". */
 .sp-cal-block-short .sp-cal-block-end {
   position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;

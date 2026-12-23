@@ -15,7 +15,8 @@ with the ``Overdue`` block (open issues due before the window)::
 Meeting lines start with their start and end time in the reader's zone,
 and end with that zone; a meeting planned in another zone adds its own
 times there: ``03:00-03:45 meeting:ACME/12 Weekly sync (UTC; 10:00-10:45
-Asia/Bangkok)``. An occurrence of a meeting series that has no meeting yet
+Asia/Bangkok)``. An end on a later day than the start (in that zone) has its
+date: ``10:00-2026-12-11T16:00``. An occurrence of a meeting series that has no meeting yet
 has no ref and shows the project key instead.
 
 Titles, statuses, version and sprint names (and the refs built from them)
@@ -32,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import recipient_timezone
+from specivo.core.time_span import ends_on_later_day
 from specivo.core.time_window import parse_window
 from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.untrusted import one_line, one_line_strings
@@ -147,12 +149,19 @@ def _lead(item: CalendarItem, window: CalendarWindow) -> str:
 
 
 def _times(item: CalendarItem, zone: tzinfo) -> str:
-    """``10:00-10:45``: a timed item's start and end as wall-clock times in *zone* (the start alone without an end)."""
+    """``10:00-10:45``: a timed item's start and end as wall-clock times in *zone* (the start alone without an end).
+
+    An end on a later local day than the start carries its date: ``10:00-2026-12-11T16:00`` (an end at
+    the next midnight does not: ``23:30-00:00``).
+    """
     if not isinstance(item.start, datetime):
         return ""
-    start = item.start.astimezone(zone).strftime("%H:%M")
-    end = item.end.astimezone(zone).strftime("%H:%M") if isinstance(item.end, datetime) else ""
-    return f"{start}-{end}" if end else start
+    start = item.start.astimezone(zone)
+    if not isinstance(item.end, datetime):
+        return start.strftime("%H:%M")
+    end = item.end.astimezone(zone)
+    end_text = end.strftime("%Y-%m-%dT%H:%M") if ends_on_later_day(start, end) else end.strftime("%H:%M")
+    return f"{start.strftime('%H:%M')}-{end_text}"
 
 
 def _zone_note(item: CalendarItem, window: CalendarWindow) -> str:

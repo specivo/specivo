@@ -20,7 +20,8 @@
 {% from "pages/calendar/_item.html" import kind_label with context %}
 
 {#- One timed block. The start and end show where the block is wide enough (a container query in
-    calendar-grid.css), else the end is left to screen readers ("until HH:MM", always there for them);
+    calendar-grid.css), else the end is left to screen readers ("until HH:MM", always there for them;
+    an end on a later day names that day, span_end);
     a one-row block (sp-cal-block-short) puts the time and the title on one line. -#}
 {% macro timed_block(block) -%}
 {%- set item = block.item -%}
@@ -29,8 +30,9 @@
   <a class="sp-cal-block-link" href="{{ item.url | prefixed }}" hx-boost="false" title="{{ kind }}: {{ item.title }}">
     <span class="sp-cal-block-time"><time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>
     {%- if item.end -%}
-    {%- set end = item.end | localdt(user.timezone, 'Hm') -%}
-    <span class="sp-cal-block-end" aria-hidden="true">&#8211;<time datetime="{{ item.end.isoformat() }}">{{ end }}</time></span><span class="sp-visually-hidden"> {% trans time=end %}until %(time)s{% endtrans %}</span>
+    {%- set span = span_end(item.start, item.end, user.timezone) -%}
+    {%- set end = span.text -%}
+    <span class="sp-cal-block-end{% if span.other_day %} sp-cal-block-end-day{% endif %}" aria-hidden="true">&#8211;<time datetime="{{ item.end.isoformat() }}">{{ end }}</time></span><span class="sp-visually-hidden"> {% trans time=end %}until %(time)s{% endtrans %}</span>
     {%- endif -%}
     </span>
     <span class="sp-visually-hidden">, {{ kind }}: </span><span class="sp-cal-block-title">{{ item.title }}</span>

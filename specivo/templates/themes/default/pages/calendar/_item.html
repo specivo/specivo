@@ -86,7 +86,7 @@
       <span class="sp-cal-title">{{ item.title }}</span>
     </a>
     <p class="sp-cal-meta">
-      {%- if not item.all_day %}<span class="sp-cal-time"><time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>{% if item.end %}&#8211;<time datetime="{{ item.end.isoformat() }}">{{ item.end | localdt(user.timezone, 'Hm') }}</time>{% endif %}</span>{% endif -%}
+      {%- if not item.all_day %}<span class="sp-cal-time"><time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>{% if item.end %}{% set end = span_end(item.start, item.end, user.timezone) %}{% if end.other_day %} &#8211; {% else %}&#8211;{% endif %}<time datetime="{{ item.end.isoformat() }}">{{ end.text }}</time>{% endif %}</span>{% endif -%}
       {%- if overdue_group %}<span>{% trans date=item.start | localdate('yMMMd') %}Due %(date)s{% endtrans %}</span>{% endif -%}
       {%- if item.end and item.all_day %}<span>{{ item.start | localdate('MMMd') }} – {{ item.end | localdate('MMMd') }}</span>{% endif -%}
       {%- if show_project %}<span class="sp-cal-project"><span class="sp-visually-hidden">{% trans %}Project:{% endtrans %} </span>{{ item.project_key }}</span>{% endif -%}

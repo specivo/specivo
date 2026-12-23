@@ -28,6 +28,7 @@ from specivo.core.middleware import (
     ROBOTS_NOINDEX_FOLLOW,
     ROBOTS_STATE_KEY,
 )
+from specivo.core.time_span import span_end
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
@@ -479,6 +480,8 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
     templates.env.filters["localtime"] = _localtime
     templates.env.filters["localdt"] = _localdt
     templates.env.filters["localdate"] = _localdate
+    # The end of a timed span, with its day when it is not the start's local day
+    templates.env.globals["span_end"] = span_end
 
     # Metadata diff formatting for activity log
     def _format_metadata_diff(old_json: str | None, new_json: str | None) -> list[dict[str, str]]:
