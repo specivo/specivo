@@ -305,7 +305,7 @@ async def test_reset_token_cannot_set_its_password(db_session: AsyncSession, ano
 
 @pytest.mark.parametrize("action", ["unlock", "lock"])
 async def test_admin_cannot_activate_or_lock_it(client: AsyncClient, admin: User, anonymous: User, action: str) -> None:
-    resp = await client.post(f"/api/v1/admin/users/{anonymous.id}/{action}/", headers=_bearer(admin))
+    resp = await client.post(f"/api/v1/admin/users/{anonymous.id}/{action}/", headers=browser_auth_headers(admin))
 
     assert resp.status_code == 403
     assert _error_code(resp) == "anonymous_user_protected"
@@ -315,7 +315,7 @@ async def test_admin_cannot_set_its_password(client: AsyncClient, admin: User, a
     resp = await client.post(
         f"/api/v1/admin/users/{anonymous.id}/reset-password/",
         json={"password": "a-long-enough-password"},
-        headers=_bearer(admin),
+        headers=browser_auth_headers(admin),
     )
 
     assert resp.status_code == 403
@@ -336,7 +336,7 @@ async def test_admin_cannot_create_an_api_key_for_it(client: AsyncClient, admin:
 async def test_no_endpoint_edits_or_deletes_a_user(client: AsyncClient, admin: User, anonymous: User) -> None:
     """Promotion happens only through the CLI, and users are never deleted over the API."""
     for method in ("DELETE", "PATCH", "PUT"):
-        resp = await client.request(method, f"/api/v1/admin/users/{anonymous.id}/", headers=_bearer(admin))
+        resp = await client.request(method, f"/api/v1/admin/users/{anonymous.id}/", headers=browser_auth_headers(admin))
         assert resp.status_code in (404, 405), method
 
 
@@ -361,7 +361,7 @@ async def test_admin_cannot_add_it_to_a_group(
     await db_session.commit()
 
     resp = await client.post(
-        f"/api/v1/admin/groups/{group.id}/users/", json={"user_id": anonymous.id}, headers=_bearer(admin)
+        f"/api/v1/admin/groups/{group.id}/users/", json={"user_id": anonymous.id}, headers=browser_auth_headers(admin)
     )
 
     assert resp.status_code == 403
@@ -386,7 +386,7 @@ async def test_admin_cannot_add_it_to_a_project(
     resp = await client.post(
         f"/api/v1/projects/{project.key}/members/",
         json={"user_id": anonymous.id, "role_ids": [role.id]},
-        headers=_bearer(admin),
+        headers=browser_auth_headers(admin),
     )
 
     assert resp.status_code == 403
@@ -403,7 +403,7 @@ async def test_reserved_logins_are_rejected_at_user_creation(client: AsyncClient
             "display_name": "Reserved",
             "password": "a-long-enough-password",
         },
-        headers=_bearer(admin),
+        headers=browser_auth_headers(admin),
     )
 
     assert resp.status_code == 422
@@ -417,14 +417,14 @@ async def test_reserved_logins_are_rejected_at_user_creation(client: AsyncClient
 
 @pytest.mark.parametrize("params", [{"q": "anonymous"}, {"q": "$anon"}, {"status": "deactivated", "limit": 200}])
 async def test_absent_from_admin_user_list_api(client: AsyncClient, admin: User, anonymous: User, params: dict) -> None:
-    resp = await client.get("/api/v1/admin/users/", params=params, headers=_bearer(admin))
+    resp = await client.get("/api/v1/admin/users/", params=params, headers=browser_auth_headers(admin))
 
     assert resp.status_code == 200
     assert anonymous.id not in {u["id"] for u in resp.json()}
 
 
 async def test_absent_from_admin_users_page(client: AsyncClient, admin: User, anonymous: User) -> None:
-    resp = await client.get("/admin/users/", headers=_bearer(admin))
+    resp = await client.get("/admin/users/", headers=browser_auth_headers(admin))
 
     assert resp.status_code == 200
     assert "$anonymous" not in resp.text
@@ -432,7 +432,7 @@ async def test_absent_from_admin_users_page(client: AsyncClient, admin: User, an
 
 
 async def test_has_no_admin_user_page(client: AsyncClient, admin: User, anonymous: User) -> None:
-    resp = await client.get(f"/admin/users/{anonymous.id}/", headers=_bearer(admin))
+    resp = await client.get(f"/admin/users/{anonymous.id}/", headers=browser_auth_headers(admin))
 
     assert resp.status_code == 404
 

@@ -156,19 +156,15 @@ async def use_login_token(client: AsyncClient, user: User) -> None:
 
 async def use_browser(client: AsyncClient, user: User) -> None:
     """Sign in as a person in a browser: the session cookie and its binding, with the CSRF token a page sends."""
+    _forget_credentials(client)
     for name, value in browser_cookies(user).items():
         client.cookies.set(name, value)
     resp = await client.get("/api/v1/auth/sessions/")
     assert resp.status_code == 200, resp.text
-    # A client that already holds a CSRF cookie gets no new one: keep it.
     csrf = next(
-        (
-            value.split("=", 1)[1].split(";")[0].strip()
-            for key, value in resp.headers.multi_items()
-            if key.lower() == "set-cookie" and value.startswith("csrf_token=")
-        ),
-        client.cookies.get("csrf_token"),
+        value.split("=", 1)[1].split(";")[0].strip()
+        for key, value in resp.headers.multi_items()
+        if key.lower() == "set-cookie" and value.startswith("csrf_token=")
     )
-    assert csrf, "no CSRF token"
     client.cookies.set("csrf_token", csrf)
     client.headers["x-csrf-token"] = csrf
