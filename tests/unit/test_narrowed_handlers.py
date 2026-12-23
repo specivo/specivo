@@ -259,7 +259,7 @@ class TestRedisPersistenceCheck:
 
 
 class TestCalendarFeedCache:
-    feed = SimpleNamespace(id=7, token_hash=TOKEN_HASH)
+    feed = SimpleNamespace(id=7, token_hash=TOKEN_HASH, name="Work", options={})
 
     async def test_redis_down_builds_and_logs(self, caplog: pytest.LogCaptureFixture) -> None:
         from specivo.services import calendar_feed_delivery as delivery
