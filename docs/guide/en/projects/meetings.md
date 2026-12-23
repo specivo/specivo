@@ -356,7 +356,23 @@ opted in, people who manage meetings can send a meeting's recording to the servi
   deleted once the copy has been checked. Deleting the recording deletes both. A recording that
   already is a copy is not converted again (`already_converted`).
 
-For now both start through the REST API
+On the meeting page the details panel has a **Speech service** part. Everyone who may open the
+meeting sees the newest job of each kind with its status (**Waiting to start**, **Running**,
+**Transcript imported**, **Transcript ready**, **Copy stored**, **Failed** and so on); the status
+updates by itself while a job runs, without reloading the page. People who manage meetings also
+get **Transcribe** and **Convert**. When the service would refuse a job, the button is replaced
+by the reason, for example "This meeting has no uploaded recording." For a
+[restricted meeting](#restricted-meetings) the button asks first: the dialog names the service's
+host and its processing policy, and **Send the recording** sends it.
+
+When a transcript comes back for a meeting that already had passages, the status says
+**Transcript ready** and **Review and import** opens the [preview](#the-preview).
+**How was this transcript made**, under the status, shows for a transcript the service made: when
+it was made, who asked (an agent and the person it worked for, or "started on its own" for an
+automatic transcription), the models the service used, the language setting and the service's
+warnings.
+
+Jobs can also start through the REST API
 (`POST /api/v1/projects/ACME/meetings/12/speech/transcribe/` or `.../speech/convert/`) or the MCP
 tool `specivo_meeting_speech`; `GET .../speech/` says whether a job can start, and why not, and lists
 the meeting's jobs. Whoever asked is notified when a job ends. Only one job of each kind runs per
@@ -387,7 +403,15 @@ of a meeting deleted meanwhile is ended, and the service is cleaned up too.
 
 #### The project's speech setting
 
-The setting is `speech` in the project REST API (`PATCH /api/v1/projects/ACME/`), all off by default:
+People who manage the project set it under **Settings → Meetings → Speech service**. The tab is
+there only while the instance's speech connection is on. Next to **Allow remote vendors** the page
+says what the service's processing policy is: when the service processes recordings on its own
+hardware only, the setting has no effect until its operator allows remote vendors; when it may use
+remote vendors, every job of the project is refused without it. Choosing **Delete the original**
+after a conversion asks you to confirm before it is saved.
+
+Through the API the setting is `speech` in the project REST API (`PATCH /api/v1/projects/ACME/`), all
+off by default:
 
 | Field | What it does |
 |---|---|

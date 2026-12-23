@@ -70,6 +70,9 @@ _E2E_SERVER_ENV = {
     # token for the whole run, which takes longer than the default 15 minutes
     # on a slow runner. Tests of expiry start their own server with a short one.
     "ACCESS_TOKEN_EXPIRE_MINUTES": "240",
+    # The speech pages' browser test connects the server to a fake speech service on 127.0.0.1;
+    # with no speech connection saved (every other test) it changes nothing.
+    "SPEECH_ALLOW_LOOPBACK": "true",
 }
 E2E_PASSWORD = "testpassword"  # noqa: S105
 

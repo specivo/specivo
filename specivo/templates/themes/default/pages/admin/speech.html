@@ -103,7 +103,7 @@
       <p class="sp-speech-admin-check-line">
         {% if check.ok %}<span class="sp-speech-state sp-speech-state-on">{% trans %}Passed{% endtrans %}</span>
         {% else %}<span class="sp-speech-state sp-speech-state-bad">{% trans %}Failed{% endtrans %}</span>{% endif %}
-        <span class="sp-text-muted">{{ check.at | localdt(user.timezone, 'yMMMd Hm') }}</span>
+        <span class="sp-text-muted">{{ check.at | localdt(user.timezone) }}</span>
       </p>
       {% if not check.ok and check.error %}
       <p class="form-error" data-testid="speech-admin-check-error">{{ check.error.code }}{% if check.error.message %}: {{ check.error.message }}{% endif %}</p>
@@ -133,7 +133,7 @@
         <dt>{% trans %}Largest recording{% endtrans %}</dt>
         <dd>{{ caps.limits.max_upload_bytes | filesizeformat }}</dd>
       </dl>
-      {% if connection.capabilities_checked_at %}<p class="form-hint">{% trans when=connection.capabilities_checked_at | localdt(user.timezone, 'yMMMd Hm') %}As the service reported it on %(when)s.{% endtrans %}</p>{% endif %}
+      {% if connection.capabilities_checked_at %}<p class="form-hint">{% trans when=connection.capabilities_checked_at | localdt(user.timezone) %}As the service reported it on %(when)s.{% endtrans %}</p>{% endif %}
       {% endif %}
     </section>
 
@@ -144,11 +144,11 @@
         <dt>{% trans %}Receiver{% endtrans %}</dt>
         <dd><code class="sp-speech-admin-url">{{ hook.url }}</code></dd>
         <dt>{% trans %}Registered at the service{% endtrans %}</dt>
-        <dd data-testid="speech-webhook-registered">{% if hook.registered %}{% trans %}Yes{% endtrans %}{% if hook.registered_at %}, {{ hook.registered_at | localdt(user.timezone, 'yMMMd Hm') }}{% endif %}{% elif form.receiver_mode == "poll" %}{% trans %}No: results are polled{% endtrans %}{% else %}{% trans %}No: results are polled until it is (the key may lack the webhooks scope){% endtrans %}{% endif %}</dd>
+        <dd data-testid="speech-webhook-registered">{% if hook.registered %}{% trans %}Yes{% endtrans %}{% if hook.registered_at %}, {{ hook.registered_at | localdt(user.timezone) }}{% endif %}{% elif form.receiver_mode == "poll" %}{% trans %}No: results are polled{% endtrans %}{% else %}{% trans %}No: results are polled until it is (the key may lack the webhooks scope){% endtrans %}{% endif %}</dd>
         <dt>{% trans %}Last event received{% endtrans %}</dt>
-        <dd>{% if hook.last_received_at %}{{ hook.last_received_at | localdt(user.timezone, 'yMMMd Hm') }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd>
+        <dd>{% if hook.last_received_at %}{{ hook.last_received_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd>
         <dt>{% trans %}Last event refused{% endtrans %}</dt>
-        <dd>{% if hook.last_rejected_at %}{{ hook.last_rejected_at | localdt(user.timezone, 'yMMMd Hm') }} <a href="{{ base }}/admin/audit-log/?event_type=speech_webhook_rejected">{% trans %}See the audit log{% endtrans %}</a>{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd>
+        <dd>{% if hook.last_rejected_at %}{{ hook.last_rejected_at | localdt(user.timezone) }} <a href="{{ base }}/admin/audit-log/?event_type=speech_webhook_rejected">{% trans %}See the audit log{% endtrans %}</a>{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd>
       </dl>
       {% if connection.receiver_mode == "webhook" and connection.has_api_key %}
       <form method="post" action="{{ base }}/admin/integrations/speech/webhook/">
@@ -201,7 +201,7 @@
       <tbody>
         {% for job in jobs %}
         <tr data-testid="speech-jobs-row" data-job="{{ job.id }}">
-          <td data-label="{{ _('Sent') }}" class="sp-nowrap">{{ job.submitted_at | localdt(user.timezone, 'yMMMd Hm') }}</td>
+          <td data-label="{{ _('Sent') }}" class="sp-nowrap">{{ job.submitted_at | localdt(user.timezone) }}</td>
           <td data-label="{{ _('Meeting') }}">
             {% if job.meeting_ref %}
             <a href="{{ base }}/projects/{{ job.project_key }}/meetings/{{ job.meeting_number }}/" class="sp-speech-jobs-ref">{{ job.meeting_ref }}</a>
@@ -220,7 +220,7 @@
       </tbody>
     </table>
   </div>
-  {{ pagination(jobs_total, jobs_paging, "/admin/integrations/speech/", jobs_query) }}
+  {{ pagination(jobs_total, jobs_paging, base ~ "/admin/integrations/speech/", jobs_query) }}
   {% else %}
   <p class="sp-speech-admin-empty" data-testid="speech-jobs-empty">{% if jobs_filter.status or jobs_filter.project %}{% trans %}No job matches these filters.{% endtrans %}{% else %}{% trans %}No recording was sent yet. Jobs appear here once a project opts in and someone transcribes or converts a meeting.{% endtrans %}{% endif %}</p>
   {% endif %}
