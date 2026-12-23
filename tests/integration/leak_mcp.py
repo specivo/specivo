@@ -91,6 +91,13 @@ MCP_READS: tuple[McpRead, ...] = (
     McpRead(
         "meeting_speakers.list", "specivo_meeting_speakers", lambda cw: {"ref": _ref(cw)}, ("speaker",), echoes_ref=True
     ),
+    McpRead(
+        "meeting_speech.status",
+        "specivo_meeting_speech",
+        lambda cw: {"ref": _ref(cw), "op": "status"},
+        ("lit:Can start",),
+        echoes_ref=True,
+    ),
     # op='forget' writes only on the project-visible series (its REST twin is exempt in leak_writes).
     McpRead(
         "series_speakers.list",
@@ -200,6 +207,13 @@ MCP_WRITES: tuple[McpWrite, ...] = (
         "meeting_proposals.reject",
         "specivo_meeting_proposals",
         lambda cw: {"ref": _ref(cw), "op": "reject", "proposal_id": cw.proposal_id},
+        allowed_refused=True,
+    ),
+    # No speech connection in the canary world: the allowed agent passes every access check, then the switch refuses.
+    McpWrite(
+        "meeting_speech.transcribe",
+        "specivo_meeting_speech",
+        lambda cw: {"ref": _ref(cw), "op": "transcribe", "confirm_restricted": True},
         allowed_refused=True,
     ),
     McpWrite("update_meeting", "specivo_update_meeting", lambda cw: {"ref": _ref(cw), "notes": "Changed by an agent"}),

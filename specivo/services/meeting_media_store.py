@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -155,6 +155,7 @@ async def remove_media_file(session: AsyncSession, meeting: Meeting, actor: User
     meeting record the deletion with :func:`mark_deleted`.
     """
     attachment_id = meeting.media_attachment_id
+    await remove_kept_original(session, meeting, actor)
     if attachment_id is None:
         return False
     meeting.media_attachment_id = None
@@ -165,10 +166,26 @@ async def remove_media_file(session: AsyncSession, meeting: Meeting, actor: User
     return True
 
 
+async def remove_kept_original(session: AsyncSession, meeting: Meeting, actor: User | None) -> bool:
+    """Delete the original recording kept next to a playback copy, if there is one (it goes with the recording)."""
+    attachment_id = meeting.media_original_attachment_id
+    if attachment_id is None:
+        return False
+    meeting.media_original_attachment_id = None
+    await session.flush()
+    attachment = await session.get(Attachment, attachment_id)
+    if attachment is not None:
+        await _attachments.delete(session, attachment, user=actor)
+    return True
+
+
 async def remove_project_media(session: AsyncSession, project_id: int) -> int:
     """Delete the recordings of every meeting of the project (before the project goes); how many."""
     meetings = await session.execute(
-        select(Meeting).where(Meeting.project_id == project_id, Meeting.media_attachment_id.is_not(None))
+        select(Meeting).where(
+            Meeting.project_id == project_id,
+            or_(Meeting.media_attachment_id.is_not(None), Meeting.media_original_attachment_id.is_not(None)),
+        )
     )
     removed = 0
     for meeting in meetings.scalars().all():
@@ -206,7 +223,7 @@ async def project_media_bytes(
     *,
     excluding_meeting_id: int | None = None,
 ) -> int:
-    """The total size of the media files of the project's meetings, in one query.
+    """The total size of the media files of the project's meetings (a kept original included), in one query.
 
     Only the meetings *visible* (a meetings predicate) selects, when given:
     the meeting list's total for a reader. Without it, every meeting: the
@@ -216,7 +233,10 @@ async def project_media_bytes(
     stmt = (
         select(func.coalesce(func.sum(Attachment.filesize), 0))
         .select_from(Meeting)
-        .join(Attachment, Attachment.id == Meeting.media_attachment_id)
+        .join(
+            Attachment,
+            or_(Attachment.id == Meeting.media_attachment_id, Attachment.id == Meeting.media_original_attachment_id),
+        )
         .where(Meeting.project_id == project_id)
     )
     if visible is not None:

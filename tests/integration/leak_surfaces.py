@@ -8,7 +8,8 @@ Surfaces (the list of the leak test plan, in this order; ``id`` is the key used 
 Meetings REST: ``meetings.list``, ``meetings.list.participant``, ``meetings.detail``, ``meetings.passages``,
 ``meetings.passages.q``, ``meetings.revisions``, ``meetings.speakers``, ``meetings.links``,
 ``meetings.passage_links``, ``meetings.excerpts``, ``meetings.excerpt``, ``meetings.action_items``,
-``meetings.proposals``, ``meetings.agenda``, ``meetings.redactions``, ``meetings.preview``, ``meetings.media.stream``,
+``meetings.proposals``, ``meetings.agenda``, ``meetings.redactions``, ``meetings.preview``, ``meetings.speech``,
+``meetings.media.stream``,
 ``meetings.media.download``, ``attachments.detail``, ``attachments.download``, ``attachments.thumbnail``.
 Series: ``series.list``, ``series.detail``, ``series.agenda``, ``series.occurrences``, ``series.speakers``.
 Meeting pages: ``web.meetings.list``, ``web.meetings.detail``, ``web.meetings.transcript``,
@@ -113,6 +114,7 @@ SURFACES: tuple[Surface, ...] = (
         missing=True,
         soft_readers=("participant",),
     ),
+    Surface("meetings.speech", "api", MN + "/speech/", shows=("lit:availability",)),
     Surface("meetings.media.stream", "api", M + "/{mn}/media/stream/", binary=True, missing=True),
     Surface("meetings.media.download", "api", M + "/{mn}/media/download/", binary=True, missing=True),
     Surface("attachments.detail", "api", "/api/v1/attachments/{attachment}/", refuses_all=True),
@@ -514,6 +516,16 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
         "/partials/projects/{}/wiki/{}/suggestions/",
     ): "link suggestions need an embedding model; no meeting feature uses one in 0.18",
     ("GET", "/projects/{}/timeline/dates/{}/"): "the dates of one issue's schedule; no meeting data",
+    (
+        "GET",
+        "/api/v1/projects/{}/meetings/{}/speech/jobs/{}/",
+    ): "one job of meetings.speech, found by the same check; no transcript text (visibility matrix in "
+    "test_meeting_speech_results)",
+    (
+        "GET",
+        "/api/v1/projects/{}/meetings/{}/speech/jobs/{}/preview/",
+    ): "a waiting speech transcript, behind the transcript import's check (visibility matrix in "
+    "test_meeting_speech_results); no job waits in the canary world",
 }
 
 #: Web POST forms of the area: browser sessions only. Web pages do not accept API keys, so an agent has no way

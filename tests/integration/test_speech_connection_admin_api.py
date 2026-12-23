@@ -507,17 +507,20 @@ async def test_poll_mode_registers_nothing_and_drops_an_endpoint_registered_befo
     assert row is not None and row.webhook_secret_encrypted is None and row.webhook_endpoint_id is None
 
 
-async def test_a_key_without_the_webhooks_scope_is_refused_in_webhook_mode_and_nothing_is_saved(
+async def test_a_key_without_the_webhooks_scope_saves_webhook_mode_unregistered_and_jobs_poll(
     admin_client: AsyncClient, db_session: AsyncSession, fake_speech: FakeSpeechService, world: World
 ) -> None:
+    from specivo.services.speech.meeting_jobs import NOTE_WEBHOOK_UNAVAILABLE, delivery_of
+
     fake_speech.scopes = frozenset({"read", "batch"})
     resp = await admin_client.patch(API, json=_good(receiver_mode="webhook"))
-    assert resp.status_code == 422, resp.text
-    [error] = resp.json()["errors"]
-    assert error["code"] == "speech_webhook_registration_failed"
-    assert error["details"]["service"]["code"] == "insufficient_scope"
-    assert await _row(db_session) is None
-    assert (await admin_client.patch(API, json=_good(receiver_mode="poll"))).status_code == 200
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["webhook"]["registered"] is False
+    row = await _row(db_session)
+    assert row is not None and row.receiver_mode == "webhook" and row.webhook_endpoint_id is None
+    assert fake_speech.endpoints == {}
+    # Meeting jobs then poll, and say why.
+    assert delivery_of(row) == ("poll", NOTE_WEBHOOK_UNAVAILABLE)
 
 
 async def test_registering_again_rotates_the_secret_and_deletes_the_old_endpoint(

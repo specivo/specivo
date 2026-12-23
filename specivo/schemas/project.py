@@ -20,6 +20,7 @@ from specivo.core.constants import (
     SIMILAR_LINKS_MIN_THRESHOLD,
 )
 from specivo.schemas.knowledge_health import KnowledgeHealthConfig
+from specivo.schemas.speech_jobs import SpeechProjectSettings
 from specivo.services.branch_name import (
     DEFAULT_BRANCH_FORMAT,
     DEFAULT_BRANCH_TYPE,
@@ -162,6 +163,16 @@ class ProjectUpdate(BaseModel):
             "Parameters of the knowledge health rules: stale_page.grace_days (1), resolved_without_docs.trackers "
             "(['Feature']) and .closed_within_days (90), decision_without_issue.older_than_days (14). Replaces the "
             "stored object; what it leaves out takes the defaults."
+        ),
+    )
+    # Whether meeting recordings may go to the speech service; replaces the stored object (manage_project).
+    speech: SpeechProjectSettings | None = Field(
+        default=None,
+        description=(
+            "Meeting recordings and the speech service: enabled (false), allow_remote_vendors (false), "
+            "auto_transcribe (false), language ('auto', a code, or two codes), diarization ('preferred' or 'off'), "
+            "playback_copy ('keep_original' or 'replace_original'). Replaces the stored object; what it leaves out "
+            "takes the defaults."
         ),
     )
     # Issue metadata keys whose values become link graph nodes; replaces the stored list.
@@ -383,6 +394,8 @@ class ProjectOut(BaseModel):
     search_impressions_effective: bool | None = None
     # Detail only: the knowledge health rule parameters in effect (defaults filled in).
     knowledge_health: KnowledgeHealthConfig | None = None
+    # Detail only: the speech service settings in effect (defaults filled in).
+    speech: SpeechProjectSettings | None = None
     # The issue metadata keys that become link graph nodes (default ["component"]). ``None`` in list responses.
     graph_metadata_keys: list[str] | None = None
     # Detail only: the centred cosine similarity a suggested link needs in the project.

@@ -375,8 +375,13 @@ async def apply_result(
     if meeting is not None:
         if discard:
             await _discard(session, meeting, attachment_id, str(result.error), now)
+            restore_original(session, meeting)
         elif kept and result.status == "ok":
             await _audit_download_only_lifted(session, meeting, attachment_id)
+        if not discard and result.status == "ok":
+            from specivo.services.speech import playback_copy
+
+            await playback_copy.drop_replaced_original(session, meeting)
         await domain_events.meeting_media_changed(session, meeting, None)
     return result
 
@@ -419,6 +424,23 @@ def _main_side_check(path: Path, declared: str | None) -> str:
     except OSError:
         return "missing"
     return "disagree" if sniff(head, declared) is not None else "agree"
+
+
+def restore_original(session: AsyncSession, meeting: Meeting) -> bool:
+    """A rejected playback copy gives way to the original kept next to it: the original is the recording again.
+
+    It is probed again (its metadata went with the copy's). False when no
+    original was kept.
+    """
+    original = meeting.media_original_attachment_id
+    if original is None or meeting.media_attachment_id is not None:
+        return False
+    meeting.media_attachment_id = original
+    meeting.media_original_attachment_id = None
+    meeting.media_deleted_at = None
+    meeting.media_deleted_by_id = None
+    schedule(session, meeting)
+    return True
 
 
 async def _discard(session: AsyncSession, meeting: Meeting, attachment_id: int, code: str, now: datetime) -> None:

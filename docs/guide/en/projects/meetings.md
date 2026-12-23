@@ -10,10 +10,12 @@ transcript is stored as numbered passages, each with its speaker and time, so yo
 play the recording from any passage, link passages to issues and pages, and record decisions and
 action items from what was said.
 
-**Specivo does not record or transcribe speech.** The transcript comes from the tool that held the
-meeting (Teams, Zoom, Google Meet), from a speech-to-text program such as WhisperX, or from someone
+**Specivo does not record or transcribe speech itself.** The transcript comes from the tool that held
+the meeting (Teams, Zoom, Google Meet), from a speech-to-text program such as WhisperX, or from someone
 who typed it, and you import the file. The recording is an optional file you upload to play next to
-the text.
+the text. With a [speech service](../integrations/speech-service.md) connected, a project can also
+[send a recording to it](#transcribe-or-convert-with-the-speech-service) for a transcript or a
+playback copy.
 
 Each meeting has a number in its project. AI agents and links write it as `meeting:ACME/12`, and a
 single passage as `meeting:ACME/12#p34`.
@@ -295,7 +297,7 @@ meetings:
   recording was deleted.
 
 The type is told from the file's content, not from its name. Specivo plays the file as it was
-uploaded and never transcribes it. An upload that turns out not to be a recording with sound (an
+uploaded and never transcribes it on its own. An upload that turns out not to be a recording with sound (an
 unreadable file, or a video without audio) is deleted at once, and the meeting says the recording was
 deleted. A project setting can delete recordings a set number of days after the meeting
 (`meeting_media_retention_days` in the project REST API; 0, the default, keeps them); the transcript
@@ -337,6 +339,68 @@ the API); the details panel then shows **Open recording**.
 
 Everyone who may open the meeting can play the recording, except while its transcript has
 [redacted text](meeting-review.md#redacted-text): then only administrators can.
+
+### Transcribe or convert with the speech service
+
+When the instance has a [speech service connection](../integrations/speech-service.md) and the project
+opted in, people who manage meetings can send a meeting's recording to the service:
+
+- **transcribe** turns it into a transcript. A meeting without passages gets the passages at once,
+  as an unverified transcript: each passage's history says it came from a transcription, and who asked
+  for it (the agent and the person it acted for, when an agent asked). A meeting that has passages by
+  then keeps them; the page says a transcript from the speech service is ready to import, and
+  **Review and import** opens the usual [preview](#the-preview), to replace the transcript or add the
+  new passages after it. A waiting transcript is dropped after seven days.
+- **convert** makes a playback copy (WAV) that every browser plays. The copy becomes the meeting's
+  recording and the original is kept; with the project's setting `replace_original` the original is
+  deleted once the copy has been checked. Deleting the recording deletes both. A recording that
+  already is a copy is not converted again (`already_converted`).
+
+For now both start through the REST API
+(`POST /api/v1/projects/ACME/meetings/12/speech/transcribe/` or `.../speech/convert/`) or the MCP
+tool `specivo_meeting_speech`; `GET .../speech/` says whether a job can start, and why not, and lists
+the meeting's jobs. Whoever asked is notified when a job ends. Only one job of each kind runs per
+meeting.
+
+Only the recording is sent, under a generic file name. The meeting's title, its participants,
+speaker names and the project are never sent. The file itself is sent as uploaded, so tags a
+recorder wrote into it (a title, names) go with it. After each job, Specivo deletes the job and the file
+at the service and keeps the service's deletion receipts with the job.
+
+A job is refused (and nothing is sent) when:
+
+- the project has not opted in, or the connection is off (`speech_not_enabled`, `speech_not_available`);
+- the service may send recordings to remote vendors and the project does not allow that
+  (`remote_not_allowed`);
+- the meeting has no recording, its recording is download only (`media_download_only`) or was not
+  checked (`media_not_checked`), or its transcript has
+  [redacted text](meeting-review.md#redacted-text) (`redacted_meeting`);
+- the meeting is [restricted](#restricted-meetings) and you are not one of its participants, or you
+  did not confirm sending it (`confirm_restricted`). Restricted meetings are never sent on their own,
+  and an agent cannot give the confirmation for its person (`person_confirmation_required`).
+
+A recording still being checked is sent once its check has passed. These checks run again when the
+file is sent, after it is uploaded and when the result comes back: a person who lost access to the
+meeting in the meantime gets nothing sent or stored, and the service is cleaned up all the same. A job
+of a meeting deleted meanwhile is ended, and the service is cleaned up too.
+
+#### The project's speech setting
+
+The setting is `speech` in the project REST API (`PATCH /api/v1/projects/ACME/`), all off by default:
+
+| Field | What it does |
+|---|---|
+| `enabled` | The project may send recordings to the speech service. |
+| `allow_remote_vendors` | Allows a service whose operator lets it use remote vendors. Without it such a service is refused. |
+| `auto_transcribe` | Every new recording of a meeting that is not restricted is sent for a transcript. |
+| `language` | `auto`, one language code (`en`, `th`) or two. |
+| `diarization` | `preferred` (tell the speakers apart) or `off`. |
+| `playback_copy` | `keep_original` or `replace_original`. |
+
+Only a person signed in to the browser can switch `enabled`, `allow_remote_vendors` or
+`auto_transcribe` on, or set `playback_copy` to `replace_original`; an API key or login token is
+refused with `api_key_not_allowed` (it may switch them off).
+Every change is recorded in the [audit log](../install/audit-log.md).
 
 ## Meetings on the calendar and in feeds
 

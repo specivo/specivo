@@ -173,6 +173,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_edit_passage",
         "specivo_link_passage",
         "specivo_meeting_proposals",
+        "specivo_meeting_speech",
     ),
     KNOWLEDGE: (
         "specivo_who_knows",

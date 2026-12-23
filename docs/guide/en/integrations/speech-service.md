@@ -3,8 +3,8 @@
 Specivo can be connected to a [Specivo Speech](https://github.com/specivo/specivo-speech)
 service, which converts meeting recordings and turns them into transcripts. Specivo itself does
 no media processing: the service does, on your own hardware or with the remote vendors its
-operator allows. This page covers the connection only. Nothing is sent to the service until a
-later feature uses the connection, and then only for projects that opt in.
+operator allows. This page covers the connection. Recordings are sent only for projects that opt
+in, see [Transcribe or convert with the speech service](../projects/meetings.md#transcribe-or-convert-with-the-speech-service).
 
 Without a connection Specivo works as before: you upload text transcripts and keep the original
 recording.
@@ -49,9 +49,11 @@ Specivo checks the connection before it saves it: it asks the service for its ca
   `details.service` (for example `unauthorized` for a wrong key, `insufficient_scope` for a key
   without the needed scopes, `unreachable`, or `blocked_address` for an address Specivo does not
   connect to).
-- In webhook mode a save that switches the connection on also registers the receiver. If the
-  service refuses that (for example a key without the `webhooks` scope), the answer is `422`
-  with the code `speech_webhook_registration_failed`, and nothing is saved.
+- In webhook mode a save that switches the connection on also registers the receiver. A key
+  without the `webhooks` scope is saved with the receiver unregistered (`"registered": false`);
+  meeting jobs then poll, and their status says so (`webhook_unavailable`). If the service refuses
+  the registration otherwise, the answer is `422` with the code `speech_webhook_registration_failed`,
+  and nothing is saved.
 - If it fails while the connection stays off, the settings are saved, off, and the error is
   shown as the last check.
 

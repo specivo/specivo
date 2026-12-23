@@ -13,7 +13,13 @@ an optional ``Retry-After``, for the next N calls whose path starts with a
 prefix) or :meth:`FakeSpeechService.drop_next` (a connection error).
 
 A test moves a job on with :meth:`FakeSpeechService.finish_job` and gets a
-signed webhook delivery for it with :meth:`FakeSpeechService.delivery`.
+signed webhook delivery for it with :meth:`FakeSpeechService.delivery`. A
+succeeded conversion gets an output file holding :attr:`FakeSpeechService.conversion_output`.
+Every upload is recorded in :attr:`FakeSpeechService.uploads` (the file
+part's name and every other form field), every job request body in
+:attr:`FakeSpeechService.job_requests`: what the service would learn. Deleting
+a job also deletes its transcript and output files, as the service does
+since 0.4.0.
 
 The ``fake_speech`` fixture points every client the connection service makes
 at a fresh fake (``specivo.services.speech.connection.transport_override``)
@@ -146,6 +152,16 @@ class Call:
 
 
 @dataclass
+class Upload:
+    """What one ``POST /v1/files`` carried besides the bytes: the file part's name and the other fields."""
+
+    filename: str | None
+    content_type: str | None
+    fields: dict[str, str]
+    size: int
+
+
+@dataclass
 class FakeSpeechService:
     """See the module docstring."""
 
@@ -163,6 +179,10 @@ class FakeSpeechService:
     endpoints: dict[str, dict[str, Any]] = field(default_factory=dict)
     secrets_by_endpoint: dict[str, str] = field(default_factory=dict)
     calls: list[Call] = field(default_factory=list)
+    uploads: list[Upload] = field(default_factory=list)
+    job_requests: list[dict[str, Any]] = field(default_factory=list)
+    #: The bytes of a succeeded conversion's output file (a tiny WAV header: sniffed as audio/wav).
+    conversion_output: bytes = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 64
     _faults: list[_Fault] = field(default_factory=list)
     _replays: dict[tuple[str, str], tuple[int, dict[str, Any]]] = field(default_factory=dict)
     _receipts: Iterator[int] = field(default_factory=lambda: itertools.count(1))
@@ -206,6 +226,11 @@ class FakeSpeechService:
                 "segments": [{"speaker": "S1", "start_ms": 0, "end_ms": 1200, "text": "Good morning, everyone."}],
             }
             job["result"] = {"transcript_id": transcript_id, "transcript_expires_at": None}
+        elif status == "succeeded" and job["type"] == "conversion":
+            output_id = str(uuid.uuid4())
+            self.files[output_id] = {"id": output_id, "status": "ready", "size_bytes": len(self.conversion_output)}
+            self.contents[output_id] = self.conversion_output
+            job["result"] = {"output_file_ids": [output_id]}
         elif status == "failed":
             job["error"] = {"code": "no_speech", "message": "No speech was found", "stage": "vad", "retryable": False}
         return job
@@ -282,7 +307,7 @@ class FakeSpeechService:
         if (method, path) == ("POST", "/v1/files"):
             return self._replayed(request, path, lambda: self._create_file(request, body))
         if method == "POST" and path in _JOB_TYPES:
-            return self._replayed(request, path, lambda: (202, self._new_job(_JOB_TYPES[path], json.loads(body))))
+            return self._replayed(request, path, lambda: (202, self._job_request(_JOB_TYPES[path], body)))
         if path == "/v1/webhook-endpoints" and method == "POST":
             return self._create_endpoint(json.loads(body))
         return self._resource(method, path)
@@ -315,6 +340,11 @@ class FakeSpeechService:
             if job["status"] in ("queued", "running"):
                 return _error(409, "job_active")
             del self.jobs[job_id]
+            result = job.get("result") or {}
+            self.transcripts.pop(result.get("transcript_id") or "", None)
+            for output in result.get("output_file_ids") or []:
+                self.files.pop(output, None)
+                self.contents.pop(output, None)
             return httpx.Response(204, headers={"Deletion-Receipt": f"receipt-{next(self._receipts)}"})
         return _error(405, "method_not_allowed")
 
@@ -344,11 +374,17 @@ class FakeSpeechService:
     def _create_file(self, request: httpx.Request, body: bytes) -> tuple[int, dict[str, Any]]:
         content_type = request.headers.get("content-type", "")
         boundary = content_type.partition("boundary=")[2].encode()
-        content, client_ref = _parse_multipart(body, boundary)
+        content, client_ref, upload = _parse_multipart(body, boundary)
+        self.uploads.append(upload)
         file_id = str(uuid.uuid4())
         self.files[file_id] = {"id": file_id, "status": "ready", "size_bytes": len(content), "client_ref": client_ref}
         self.contents[file_id] = content
         return 201, self.files[file_id]
+
+    def _job_request(self, job_type: str, body: bytes) -> dict[str, Any]:
+        request = json.loads(body)
+        self.job_requests.append({"type": job_type, **request})
+        return self._new_job(job_type, request)
 
     def _new_job(self, job_type: str, request: dict[str, Any]) -> dict[str, Any]:
         job_id = str(uuid.uuid4())
@@ -384,18 +420,38 @@ class FakeSpeechService:
         return httpx.Response(201, json={**endpoint, "secret": secret})
 
 
-def _parse_multipart(body: bytes, boundary: bytes) -> tuple[bytes, str | None]:
-    """The file part's bytes and the ``client_ref`` field of a multipart body (just enough for the fake)."""
+def _parse_multipart(body: bytes, boundary: bytes) -> tuple[bytes, str | None, Upload]:
+    """The file part's bytes, the ``client_ref`` field and what the upload carried (just enough for the fake)."""
     content = b""
-    client_ref = None
+    filename = content_type = None
+    fields: dict[str, str] = {}
     for part in body.split(b"--" + boundary):
         head, _, value = part.partition(b"\r\n\r\n")
         value = value.removesuffix(b"\r\n")
-        if b'name="file"' in head:
+        name = _header_param(head, b"name")
+        if name is None:
+            continue
+        if name == "file":
             content = value
-        elif b'name="client_ref"' in head:
-            client_ref = value.decode()
-    return content, client_ref
+            filename = _header_param(head, b"filename")
+            for line in head.split(b"\r\n"):
+                if line.lower().startswith(b"content-type:"):
+                    content_type = line.split(b":", 1)[1].strip().decode()
+        else:
+            fields[name] = value.decode(errors="replace")
+    return content, fields.get("client_ref"), Upload(filename, content_type, fields, len(content))
+
+
+def _header_param(head: bytes, param: bytes) -> str | None:
+    marker = b" " + param + b'="'
+    start = head.find(marker)
+    if start < 0:
+        marker = b";" + param + b'="'
+        start = head.find(marker)
+    if start < 0:
+        return None
+    start += len(marker)
+    return head[start : head.index(b'"', start)].decode(errors="replace")
 
 
 @pytest.fixture

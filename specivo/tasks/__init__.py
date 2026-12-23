@@ -63,6 +63,8 @@ _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS = 3600
 _MEDIA_REPORT_INTERVAL_SECONDS = 3600
 # Mirrors specivo.tasks.speech.POLL_INTERVAL_SECONDS; a literal for the same reason.
 _SPEECH_POLL_INTERVAL_SECONDS = 120
+# Mirrors specivo.tasks.speech.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
+_SPEECH_SWEEP_INTERVAL_SECONDS = 600
 
 celery_app = Celery("specivo")
 celery_app.config_from_object(
@@ -170,6 +172,13 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.speech.poll_speech_jobs",
                 "schedule": _SPEECH_POLL_INTERVAL_SECONDS,
                 "options": {"expires": _SPEECH_POLL_INTERVAL_SECONDS - 10},
+            },
+            # Meeting speech jobs: send again an upload the broker lost, delete at the service what a
+            # finished job left there, and drop transcripts nobody imported within seven days.
+            "sweep-speech-jobs": {
+                "task": "specivo.tasks.speech.sweep_speech_jobs",
+                "schedule": _SPEECH_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _SPEECH_SWEEP_INTERVAL_SECONDS - 60},
             },
             # Budget thresholds alert once per month; hourly keeps an overnight agent run from
             # going unnoticed until the next day.

@@ -507,6 +507,33 @@ WRITES: tuple[WriteCase, ...] = (
     WriteCase(
         "media.delete", "DELETE", "/api/v1/projects/{}/meetings/{}/media/", _media_delete, depends=("media.upload",)
     ),
+    WriteCase(
+        "speech.transcribe",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/speech/transcribe/",
+        _req("POST", lambda cw: f"{_base(cw)}/speech/transcribe/", json={"confirm_restricted": True}),
+        ok=(409,),
+        writes=False,
+        note="the canary world has no speech connection: speech_not_available after every access check",
+    ),
+    WriteCase(
+        "speech.convert",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/speech/convert/",
+        _req("POST", lambda cw: f"{_base(cw)}/speech/convert/", json={"confirm_restricted": True}),
+        ok=(409,),
+        writes=False,
+        note="the canary world has no speech connection: speech_not_available after every access check",
+    ),
+    WriteCase(
+        "speech.import",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/speech/jobs/{}/import/",
+        _req("POST", lambda cw: f"{_base(cw)}/speech/jobs/1/import/", json={"mode": "append"}),
+        ok=(404,),
+        writes=False,
+        note="no transcript waits in the canary world; test_meeting_speech_results imports one by visibility",
+    ),
     WriteCase("action_item.create", "POST", "/api/v1/projects/{}/meetings/{}/action-items/", _item_create),
     WriteCase("action_item.update", "PATCH", "/api/v1/projects/{}/meetings/{}/action-items/{}/", _item_patch),
     WriteCase("action_item.issue", "POST", "/api/v1/projects/{}/meetings/{}/action-items/{}/issue/", _item_issue),
@@ -668,6 +695,7 @@ MISSING = 999_999
 _ORDER = (
     "meeting.update", "meeting.participants", "meeting.link.create", "meeting.link.delete", "transcript.import",
     "passage.edit", "speaker.map", "verify.set", "verify.clear", "media.upload", "media.delete",
+    "speech.transcribe", "speech.convert", "speech.import",
     "finding.dismiss", "action_item.create", "action_item.update", "action_item.issue", "action_item.delete",
     "proposal.create", "proposal.accept", "proposal.reject", "decision.from_meeting",
     "decision.from_ref", "decision.update", "excerpt.create", "excerpt.update", "excerpt.delete", "excerpt.issue",

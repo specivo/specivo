@@ -191,6 +191,10 @@ def read_webhook_secret(row: SpeechConnection) -> str | None:
     return secret_box.decrypt(row.webhook_secret_encrypted, SPEECH_WEBHOOK_SECRET_PURPOSE)
 
 
+#: The service's code for a key without the scope a call needs.
+INSUFFICIENT_SCOPE = "insufficient_scope"
+
+
 class SpeechServiceRefusedError(AppError):
     """The service refused or could not answer a check or a registration: its error, for the administrator."""
 
@@ -357,6 +361,22 @@ async def _register_endpoint(row: SpeechConnection, api_key: str) -> _StaleEndpo
     return _StaleEndpoint(row.base_url, api_key, row.webhook_endpoint_id)
 
 
+async def _register_or_poll(row: SpeechConnection, api_key: str) -> _StaleEndpoint | None:
+    """:func:`_register_endpoint`, except that a key without the ``webhooks`` scope leaves the receiver unregistered.
+
+    Webhook mode then works as polling: each job says why (``delivery_note``
+    ``webhook_unavailable``); the save does not fail. Any other refusal fails it.
+    """
+    try:
+        return await _register_endpoint(row, api_key)
+    except SpeechServiceRefusedError as exc:
+        service = (exc.details or {}).get("service") or {}
+        if service.get("status") == 403 and service.get("code") == INSUFFICIENT_SCOPE:
+            logger.info("Speech webhook not registered: the key lacks the webhooks scope; results are polled")
+            return None
+        raise
+
+
 def _refuse_if_moved(checked: tuple[str, str | None], locked: tuple[str, str | None]) -> None:
     """409 when another save changed the URL or the key while this one checked: a check is only good for its target."""
     if checked != locked:
@@ -423,7 +443,7 @@ class SpeechConnectionService:
         saved = SavedConnection(row, stale=self._release_endpoint(row, plan, old_key))
         self._apply(row, plan, actor)
         if plan.enabled and plan.receiver_mode == "webhook" and row.webhook_endpoint_id is None and plan.api_key:
-            saved.fresh = await _register_endpoint(row, plan.api_key)
+            saved.fresh = await _register_or_poll(row, plan.api_key)
         async with saved.undone_on_error():
             await session.flush()
             await self._audit_save(session, row, before, plan, actor, request)

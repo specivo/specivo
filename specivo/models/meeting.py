@@ -112,6 +112,7 @@ MEETING_OPTIONAL_FKS: tuple[str, ...] = (
     "fixed_version_id",
     "sprint_id",
     "media_attachment_id",
+    "media_original_attachment_id",
     "media_deleted_by_id",
     "verified_by_id",
     "author_id",
@@ -190,6 +191,11 @@ class Meeting(Base, TimestampMixin, LockVersionMixin):
     fixed_version_id: Mapped[int | None] = mapped_column(ForeignKey("versions.id", ondelete="SET NULL"), nullable=True)
     sprint_id: Mapped[int | None] = mapped_column(ForeignKey("sprints.id", ondelete="SET NULL"), nullable=True)
     media_attachment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("attachments.id", ondelete="SET NULL"), nullable=True
+    )
+    # The uploaded original kept next to a playback copy the speech service made (project setting
+    # ``speech.playback_copy`` = ``keep_original``); deleted with the recording, never served.
+    media_original_attachment_id: Mapped[int | None] = mapped_column(
         ForeignKey("attachments.id", ondelete="SET NULL"), nullable=True
     )
     media_url: Mapped[str | None] = mapped_column(String(MEDIA_URL_MAX), nullable=True)

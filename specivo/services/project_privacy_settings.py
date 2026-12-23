@@ -19,6 +19,10 @@ so a key may not make a project start storing them (the effective value going
 from off to on, counting a change of visibility in the same update), and every
 change of the choice is audited (``project_search_impressions_changed``).
 
+``speech`` decides whether meeting recordings may go to the speech service: a
+key may not switch it (or its remote vendors and automatic transcription) on,
+and every change is audited (``specivo.services.speech.project_settings``).
+
 Changing project settings needs ``manage_project`` in the first place
 (``PATCH /projects/{key}/``); :func:`refuse_key_privilege_settings` runs before
 anything changes, :func:`apply_audited_settings` writes the settings and audits
@@ -36,6 +40,7 @@ from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_access_widening import refuse_key_widening_access
 from specivo.services.provenance import agent_confirm_allowed, refuse_key_enabling_agent_confirm
 from specivo.services.search_impressions import project_allows, project_setting
+from specivo.services.speech import project_settings as speech_settings
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +56,7 @@ def refuse_key_privilege_settings(actor: User | None, project: Project, data: Pr
     refuse_key_widening_people_edges(actor, project.settings, data.graph_people_edges)
     refuse_key_widening_access(actor, widening=data.is_public is True and not project.is_public)
     refuse_key_widening_impressions(actor, project, data)
+    speech_settings.refuse_key_widening(actor, project, data.speech)
 
 
 def refuse_key_widening_impressions(actor: User | None, project: Project, data: ProjectUpdate) -> None:
@@ -85,6 +91,7 @@ async def apply_audited_settings(
     people = people_edge_values(project.settings)
     impressions = project_setting(project.settings)
     cross_suggestions = project_opted_in(project.settings)
+    speech = speech_settings.settings_of(project)
     # Reassign a new dict so SQLAlchemy marks the JSONB column dirty.
     project.settings = {**(project.settings or {}), **changes}
     await audit_agent_confirm_setting(session, project, agents_confirmed, actor, request)
@@ -93,6 +100,7 @@ async def apply_audited_settings(
     await audit_opt_in(
         session, cross_suggestions, project_opted_in(project.settings), actor, project=project, request=request
     )
+    await speech_settings.audit_change(session, project, speech, actor, request)
 
 
 def refuse_key_widening_people_edges(
