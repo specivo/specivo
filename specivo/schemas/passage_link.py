@@ -105,27 +105,34 @@ class PassageIssueOut(BaseModel):
     link: PassageLinkOut
 
 
-class QuoteCopyIssueOut(BaseModel):
-    """An issue that holds a copy of words from the meeting, as the reader may see it."""
+#: What holds a copy: an issue (``ACME-12``) or a decision (``decision:ACME/3``).
+QuoteCopyKind = Literal["issue", "decision"]
 
+
+class QuoteCopyItemOut(BaseModel):
+    """An issue or a decision that holds a copy of words from the meeting, as the reader may see it."""
+
+    kind: QuoteCopyKind
     ref: str
     title: str
     url: str
-    #: ``unknown``: made without the quote, before copies were recorded, or before an import or a
-    #: passage delete: it may hold the words.
+    #: ``unknown``: made without the quote (an issue from passages or from an action item, a decision from
+    #: a selection), before copies were recorded, or before an import or a passage delete: it may hold the words.
     quote_copy: QuoteCopyState
 
 
 class QuoteCopiesOut(BaseModel):
-    """The issues that still hold a copy of words a redaction hid.
+    """The issues and decisions that still hold a copy of words a redaction hid.
 
-    A redaction changes the transcript only: these issues (their description
-    and history) keep the words as they were copied, so whoever redacts may
-    need to edit them. ``issues`` are the ones the reader may see; ``hidden_count``
-    counts the others, which someone who can see them has to edit.
+    A redaction changes the transcript only: these items (their text and
+    history) keep the words as they were copied, so whoever redacts may need
+    to edit them. ``issues`` and ``decisions`` are the ones the reader may
+    see; ``hidden_count`` counts the others of both kinds, which someone who
+    can see them has to edit.
     """
 
-    issues: list[QuoteCopyIssueOut] = Field(default_factory=list)
+    issues: list[QuoteCopyItemOut] = Field(default_factory=list)
+    decisions: list[QuoteCopyItemOut] = Field(default_factory=list)
     hidden_count: int = 0
 
 

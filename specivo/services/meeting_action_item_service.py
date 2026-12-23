@@ -26,7 +26,13 @@ which for an agent acting for a person means both may, rule 5 of
   assigned issues in the project; unassigned otherwise) and due day are the
   item's; the issue is linked as the item's ``issue_id``. An item with an
   issue already answers 422 ``action_item_has_issue``. Nothing of the
-  transcript is copied into the issue.
+  transcript is copied into the issue, but the item's text may be the
+  transcript's words: the issue is recorded as an ``unknown`` quote copy
+  (``quote_copies.record_unknown``, with the item's excerpt when it has
+  one) when the item has an excerpt or the meeting has a transcript, so a
+  redaction of the meeting lists it. The write takes the transcript's lock
+  (after the meeting's, before the item's row), so a redaction lists the
+  issue or comes before it.
 
 Every write stamps provenance (``provenance.stamp``).
 """
@@ -41,10 +47,12 @@ from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedErr
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
-from specivo.models.meeting import Meeting, MeetingParticipant
+from specivo.models.meeting import TRANSCRIPT_NONE, Meeting, MeetingParticipant
 from specivo.models.meeting_action_item import STATUS_DONE, STATUS_DROPPED, STATUS_OPEN, MeetingActionItem
 from specivo.models.project import Project
 from specivo.schemas.issue import IssueCreate
+from specivo.services import quote_copies
+from specivo.services.entity_link_types import ISSUE
 from specivo.services.excerpt_service import lock_transcript, resolve_selection
 from specivo.services.issue_assignees import assignable_or_none
 from specivo.services.meeting_access import guard, recheck_under_lock
@@ -220,6 +228,8 @@ class MeetingActionItemService:
             raise PermissionDeniedError(_("You do not have permission to create issues in this project"))
         await guard(session, actor, Permission.ADD_ISSUES, project.id)
         await self._begin_write(session, meeting, actor)
+        # Before the item's row lock: excerpt hooks take the transcript's lock, then update items.
+        await lock_transcript(session, meeting)
         item = await session.scalar(
             select(MeetingActionItem)
             .where(MeetingActionItem.id == item_id, MeetingActionItem.meeting_id == meeting.id)
@@ -248,6 +258,8 @@ class MeetingActionItemService:
             actor,
         )
         item.issue_id = issue.id
+        if item.excerpt_id is not None or meeting.transcript_status != TRANSCRIPT_NONE:
+            await quote_copies.record_unknown(session, meeting.conversation_id, (ISSUE, issue.id), item.excerpt_id)
         await session.flush()
         await session.refresh(item)
         return issue, item
