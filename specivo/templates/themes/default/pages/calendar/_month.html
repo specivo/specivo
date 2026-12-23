@@ -11,6 +11,10 @@
     "+N more"). Without JavaScript every link is a plain link and a day's number or "+N more"
     selects that day, whose list is shown under the grid.
 
+    The grid's first day also shows the timed items that began before it and run into it; another
+    month's grid would not, so its popover asks that day's week (which starts on the same day) for
+    the list (data-sp-cal-list).
+
     At 768px and below the cells show the day and a count dot only; the selected day's list under
     the grid carries the items (never a grid that scrolls sideways).
 -#}
@@ -24,6 +28,7 @@
       {% endfor %}
     </div>
     {% for row in month_rows %}
+    {% set month_first = loop.first %}
     <div class="sp-cal-week-row" role="row">
       {% for cell in row.days %}
       {% set iso = cell.day.isoformat() %}
@@ -31,7 +36,8 @@
       {% set label = day_label(cell.day, cell.count, period.today) %}
       <div role="gridcell" class="sp-cal-cell{% if not cell.in_month %} sp-cal-cell-out{% endif %}{% if cell.day == period.today %} sp-cal-cell-today{% endif %}{% if is_selected %} sp-cal-cell-selected{% endif %}"
            tabindex="{{ 0 if is_selected else -1 }}" aria-labelledby="sp-cal-n-{{ iso }}" aria-selected="{{ 'true' if is_selected else 'false' }}"
-           data-testid="cal-cell" data-date="{{ iso }}" data-count="{{ cell.count }}" data-sp-cal-day="{{ iso }}" data-title="{{ cell.day | localdate('yEEEEMMMMd') }}">
+           data-testid="cal-cell" data-date="{{ iso }}" data-count="{{ cell.count }}" data-sp-cal-day="{{ iso }}" data-title="{{ cell.day | localdate('yEEEEMMMMd') }}"
+           {%- if loop.first and month_first %} data-sp-cal-list="{{ state.url(page_path, start=cell.day, view='week') | prefixed }}"{% endif %}>
         <div class="sp-cal-cell-head">
           <a class="sp-cal-cell-num" href="{{ state.url(page_path, start=cell.day) | prefixed }}" data-sp-cal-select="{{ iso }}" id="sp-cal-n-{{ iso }}" aria-label="{{ label }}">{{ cell.day | localdate('d') }}</a>
           {%- if cell.count %}<span class="sp-cal-dot" aria-hidden="true" data-testid="cal-dot">{{ cell.count }}</span>{% endif %}

@@ -5,12 +5,38 @@
     JavaScript "+N more" goes to that day with #sp-cal-dayl, and the day's list (hidden at desktop
     widths otherwise) shows as the link's target. Bars of sprints and issue spans run across the days. The hour grid is drawn only when the week has timed items (meetings):
     each block is placed by its rows (--sp-cal-row, --sp-cal-rows, half hours from the first hour
-    shown) and shares the day's width with the blocks it overlaps (--sp-cal-lane of --sp-cal-lanes).
+    shown) and shares the width with the blocks of its cluster (--sp-cal-lane of --sp-cal-lanes).
+    A cluster shows three lanes at most; "+N" (cell.timed_more) in a strip at the column's right
+    edge (sp-cal-block-more leaves it free) counts the rest and opens the day's list like "+N more". The hour labels (hour_labels)
+    follow the reader's language: 12-hour where it uses a 12-hour clock.
+
+    A day's heading, when the day has items, is a link that opens the same list: every item of the
+    week is then reachable through a 24px target even where the hour grid's lanes are narrower.
 
     At 768px and below the week becomes a one-day pager: the selected day's list with Previous day
     and Next day (_daylist.html); the seven columns are hidden.
 -#}
 {% from "pages/calendar/_grid.html" import day_label, grid_slot, more_link, day_popover with context %}
+{% from "pages/calendar/_item.html" import kind_label with context %}
+
+{#- One timed block. The start and end show where the block is wide enough (a container query in
+    calendar-grid.css), else the end is left to screen readers ("until HH:MM", always there for them);
+    a one-row block (sp-cal-block-short) puts the time and the title on one line. -#}
+{% macro timed_block(block) -%}
+{%- set item = block.item -%}
+{%- set kind = kind_label(item.kind) -%}
+<li class="sp-cal-block sp-cal-kind-{{ item.kind | replace('_', '-') }}{% if block.short %} sp-cal-block-short{% endif %}{% if block.more %} sp-cal-block-more{% endif %}" style="--sp-cal-row: {{ block.row }}; --sp-cal-rows: {{ block.rows }}; --sp-cal-lane: {{ block.lane }}; --sp-cal-lanes: {{ block.lanes }}" data-testid="cal-block" data-kind="{{ item.kind }}"{% if item.ref %} data-ref="{{ item.ref }}"{% endif %}>
+  <a class="sp-cal-block-link" href="{{ item.url | prefixed }}" hx-boost="false" title="{{ kind }}: {{ item.title }}">
+    <span class="sp-cal-block-time"><time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>
+    {%- if item.end -%}
+    {%- set end = item.end | localdt(user.timezone, 'Hm') -%}
+    <span class="sp-cal-block-end" aria-hidden="true">&#8211;<time datetime="{{ item.end.isoformat() }}">{{ end }}</time></span><span class="sp-visually-hidden"> {% trans time=end %}until %(time)s{% endtrans %}</span>
+    {%- endif -%}
+    </span>
+    <span class="sp-visually-hidden">, {{ kind }}: </span><span class="sp-cal-block-title">{{ item.title }}</span>
+  </a>
+</li>
+{%- endmacro %}
 
 <div class="sp-cal-week" x-data="calendarGrid" @keydown="onKey($event)" @click.capture="onClick($event)" @focusout="onFocusOut($event)" data-testid="cal-week">
   <div class="sp-cal-wgrid">
@@ -18,9 +44,15 @@
     {% set iso = cell.day.isoformat() %}
     <section class="sp-cal-wcol{% if cell.day == period.today %} sp-cal-cell-today{% endif %}{% if cell.day == period.selected %} sp-cal-cell-selected{% endif %}" aria-labelledby="sp-cal-wcol-{{ iso }}" data-testid="cal-cell" data-date="{{ iso }}" data-count="{{ cell.count }}" data-sp-cal-day="{{ iso }}" data-title="{{ cell.day | localdate('yEEEEMMMMd') }}">
       <h3 class="sp-cal-wcol-h" id="sp-cal-wcol-{{ iso }}">
+        {%- if cell.count %}
+        <a class="sp-cal-wcol-link" href="{{ state.url(page_path, start=cell.day) | prefixed }}#sp-cal-dayl" data-sp-cal-more="{{ iso }}" data-sp-cal-select="{{ iso }}" aria-haspopup="dialog" aria-expanded="false" data-testid="cal-wcol-link">
+          <span>{{ weekdays[loop.index0].short }}</span> <span class="sp-cal-wcol-num">{{ cell.day | localdate('d') }}</span><span class="sp-visually-hidden">: {{ day_label(cell.day, cell.count, period.today) }}</span>
+        </a>
+        {%- else %}
         <span aria-hidden="true">{{ weekdays[loop.index0].short }}</span>
         <span class="sp-cal-wcol-num" aria-hidden="true">{{ cell.day | localdate('d') }}</span>
         <span class="sp-visually-hidden">{{ day_label(cell.day, cell.count, period.today) }}</span>
+        {%- endif %}
       </h3>
       {% if cell.slots %}
       <ul class="sp-cal-slots">
@@ -36,17 +68,15 @@
   {% if week.timed %}
   <div class="sp-cal-hours" style="--sp-cal-slots: {{ week.slots }}" data-testid="cal-hours">
     <div class="sp-cal-hours-gutter" aria-hidden="true">
-      {% for hour in week.hours %}<span class="sp-cal-hour">{{ '%02d:00' | format(hour) }}</span>{% endfor %}
+      {% for label in hour_labels %}<span class="sp-cal-hour">{{ label }}</span>{% endfor %}
     </div>
     {% for cell in week.row.days %}
-    <ol class="sp-cal-hours-day" aria-label="{{ cell.day | localdate('yEEEEMMMMd') }}" data-date="{{ cell.day.isoformat() }}">
-      {% for block in cell.timed %}
-      {% set item = block.item %}
-      <li class="sp-cal-block sp-cal-kind-{{ item.kind | replace('_', '-') }}" style="--sp-cal-row: {{ block.row }}; --sp-cal-rows: {{ block.rows }}; --sp-cal-lane: {{ block.lane }}; --sp-cal-lanes: {{ block.lanes }}" data-testid="cal-block" data-kind="{{ item.kind }}">
-        <a class="sp-cal-block-link" href="{{ item.url | prefixed }}" hx-boost="false">
-          <time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>
-          <span>{{ item.title }}</span>
-        </a>
+    {% set iso = cell.day.isoformat() %}
+    <ol class="sp-cal-hours-day" aria-label="{{ cell.day | localdate('yEEEEMMMMd') }}" data-date="{{ iso }}" data-sp-cal-day="{{ iso }}" data-sp-cal-pop-at="trigger" data-title="{{ cell.day | localdate('yEEEEMMMMd') }}">
+      {% for block in cell.timed %}{{ timed_block(block) }}{% endfor %}
+      {% for more in cell.timed_more %}
+      <li class="sp-cal-hours-more" style="--sp-cal-row: {{ more.row }}; --sp-cal-rows: {{ more.rows }}" data-testid="cal-hours-more">
+        <a class="sp-cal-hours-more-link" href="{{ state.url(page_path, start=cell.day) | prefixed }}#sp-cal-dayl" data-sp-cal-more="{{ iso }}" data-sp-cal-select="{{ iso }}" aria-haspopup="dialog" aria-expanded="false">+{{ more.count }}<span class="sp-visually-hidden"> {% trans count=more.count %}more item at this time{% pluralize %}more items at this time{% endtrans %}: {{ cell.day | localdate('yEEEEMMMMd') }}</span></a>
       </li>
       {% endfor %}
     </ol>

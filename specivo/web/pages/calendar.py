@@ -43,7 +43,7 @@ from specivo.services.calendar_access import (
 from specivo.services.calendar_model import SCOPE_ME, CalendarResult, CalendarScope, ResolvedScope
 from specivo.services.calendar_service import CalendarService, default_kinds
 from specivo.services.week_start import first_weekday
-from specivo.web.calendar_grid import build_month, build_week, wanted_kinds, weekday_names
+from specivo.web.calendar_grid import build_month, build_week, hour_labels, wanted_kinds, weekday_names
 from specivo.web.calendar_view import (
     FILTER_KINDS,
     GRID_MAX_ITEMS,
@@ -170,6 +170,7 @@ def _view_context(user: User, state: CalendarState, period: Period, result: Cale
     else:
         week = build_week(result.items, zone, period.selected, weekday)
         out["week"] = week
+        out["hour_labels"] = hour_labels(week.hours, get_locale())
         cells = week.row.days
     out["selected_day"] = next((cell for cell in cells if cell.day == period.selected), None)
     out["busy_days"] = sum(1 for cell in cells if cell.items)

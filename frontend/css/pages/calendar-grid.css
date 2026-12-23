@@ -180,37 +180,92 @@
   font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-secondary);
 }
 .sp-cal-wcol-num { font-family: var(--sp-font-display); font-size: 1.35rem; color: var(--sp-text-primary); line-height: 1; }
+/* A day with items: its heading opens the day's list (an equivalent 24px target for narrow hour-grid lanes). */
+.sp-cal-wcol-link {
+  display: inline-flex; align-items: baseline; gap: 6px; min-height: 24px; margin: -2px -4px; padding: 2px 4px;
+  border-radius: 4px; color: inherit; text-decoration: none;
+}
+.sp-cal-wcol-link:hover { background: var(--sp-bg-page); }
+.sp-cal-wcol-link:hover .sp-cal-wcol-num { text-decoration: underline; text-underline-offset: 3px; }
+.sp-cal-wcol-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: 1px; }
 .sp-cal-wcol.sp-cal-cell-today .sp-cal-wcol-num { padding: 2px 7px; border-radius: 999px; background: var(--sp-cal-today-bg); color: var(--sp-cal-today-text); }
 
-/* The hour grid (timed items only): half-hour rows, a time gutter, blocks placed by their rows. */
+/* The hour grid (timed items only): half-hour rows, a time gutter, blocks placed by their rows.
+   A row is at least 28px, so a 30-minute block is 24px tall and 4px from the next (2.5.8). */
 .sp-cal-hours {
+  --sp-cal-slot-h: max(28px, 1.9rem);
   display: grid; grid-template-columns: 3.25rem repeat(7, minmax(0, 1fr)); margin-top: var(--sp-space-md);
   border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg); background: var(--sp-bg-surface); overflow: clip;
 }
 .sp-cal-hours-gutter, .sp-cal-hours-day {
-  display: grid; grid-template-rows: repeat(var(--sp-cal-slots), 1.4rem); margin: 0; padding: 0; list-style: none;
+  display: grid; grid-template-rows: repeat(var(--sp-cal-slots), var(--sp-cal-slot-h)); margin: 0; padding: 0; list-style: none;
 }
 .sp-cal-hour {
-  grid-row: span 2; padding: 2px 6px 0 0; text-align: right; border-top: 1px solid var(--sp-border);
+  grid-row: span 2; padding: 2px 6px 0 0; text-align: right; white-space: nowrap; border-top: 1px solid var(--sp-border);
   font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); font-variant-numeric: tabular-nums;
 }
+/* --sp-cal-strip: the strip at the right edge that holds "+N" beside a cluster of more than three lanes. */
 .sp-cal-hours-day {
+  --sp-cal-strip: max(26px, 1.9rem);
   position: relative; border-left: 1px solid var(--sp-border);
-  background: repeating-linear-gradient(to bottom, var(--sp-border) 0 1px, transparent 1px 2.8rem);
+  background: repeating-linear-gradient(to bottom, var(--sp-border) 0 1px, transparent 1px calc(2 * var(--sp-cal-slot-h)));
 }
 .sp-cal-block {
-  grid-row: var(--sp-cal-row) / span var(--sp-cal-rows); grid-column: 1; z-index: 1; min-width: 0;
-  margin: 1px 2px 1px calc(var(--sp-cal-lane) * 100% / var(--sp-cal-lanes) + 2px);
-  width: calc(100% / var(--sp-cal-lanes) - 4px);
+  --sp-cal-more-w: 0px;
+  --sp-cal-lane-w: calc((100% - var(--sp-cal-more-w)) / var(--sp-cal-lanes));
+  grid-row: var(--sp-cal-row) / span var(--sp-cal-rows); grid-column: 1; z-index: 1; min-width: 0; min-height: 24px;
+  margin: 2px 2px 2px calc(var(--sp-cal-lane) * var(--sp-cal-lane-w) + 2px);
+  width: calc(var(--sp-cal-lane-w) - 4px);
   background: var(--sp-cal-start-tint); border-left: 3px solid var(--sp-cal-start); border-radius: 4px; overflow: hidden;
+  container-type: inline-size;
 }
-.sp-cal-block-link {
-  display: block; height: 100%; padding: 2px 6px; font-size: var(--sp-font-size-xs); line-height: 1.3;
-  color: var(--sp-text-primary); text-decoration: none;
-}
+.sp-cal-block-more { --sp-cal-more-w: var(--sp-cal-strip); }
 .sp-cal-block.sp-cal-kind-meeting { background: var(--sp-cal-meeting-tint); border-left-color: var(--sp-cal-meeting); }
-.sp-cal-block-link time { display: block; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sp-cal-block-link {
+  display: flex; flex-direction: column; gap: 1px; height: 100%; min-height: 24px; padding: 3px 5px;
+  font-size: var(--sp-font-size-xs); line-height: 1.3; color: var(--sp-text-primary); text-decoration: none;
+}
+.sp-cal-block-link:hover .sp-cal-block-title { text-decoration: underline; text-underline-offset: 2px; }
 .sp-cal-block-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: -2px; }
+.sp-cal-block-time { flex: none; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sp-cal-block-title { min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
+/* A longer block: the title runs to the lines that fit (about two per half hour, less the time's), then an ellipsis. */
+.sp-cal-block:not(.sp-cal-block-short) .sp-cal-block-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: calc(2 * var(--sp-cal-rows) - 2);
+}
+/* One row (30 minutes or less): the start and the title on one line, the title cut with an ellipsis. */
+.sp-cal-block-short .sp-cal-block-link { flex-direction: row; align-items: center; gap: 4px; padding-block: 0; white-space: nowrap; }
+.sp-cal-block-short .sp-cal-block-title { overflow-wrap: normal; text-overflow: ellipsis; }
+/* The end where the block has room for "10:00–10:45"; screen readers always get "until 10:45". */
+.sp-cal-block-short .sp-cal-block-end {
+  position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;
+}
+@container (max-width: 6.5rem) {
+  .sp-cal-block-end {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;
+  }
+}
+/* Too narrow for the start as well (three lanes at tablet widths): the title takes the room, the
+   gutter and the tooltip give the time. */
+@container (max-width: 3.25rem) {
+  .sp-cal-block-time {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;
+  }
+  .sp-cal-block-link { padding-inline: 3px; }
+}
+/* "+N": the blocks of a cluster past three lanes, in the strip at the column's right edge; opens the day's list. */
+.sp-cal-hours-more {
+  grid-row: var(--sp-cal-row) / span var(--sp-cal-rows); grid-column: 1; justify-self: end; z-index: 1;
+  display: flex; width: var(--sp-cal-strip); min-height: 24px; margin: 2px 0;
+}
+.sp-cal-hours-more-link {
+  display: flex; justify-content: center; width: 100%; min-height: 24px; padding-top: 4px; white-space: nowrap;
+  border: 1px solid var(--sp-border-control); border-radius: 4px; background: var(--sp-bg-surface);
+  font-size: var(--sp-font-size-xs); font-weight: 600; line-height: 1.2; color: var(--sp-text-primary); text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+.sp-cal-hours-more-link:hover { background: var(--sp-bg-page); text-decoration: underline; }
+.sp-cal-hours-more-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: -2px; }
 
 .sp-cal-dayl-week { display: none; }
 /* Without JavaScript, "+N more" of a week column goes to its day with #sp-cal-dayl: the list shows there. */
@@ -271,6 +326,6 @@
 @media (forced-colors: active) {
   .sp-cal-cell-today .sp-cal-cell-num { outline: 2px solid CanvasText; outline-offset: 1px; }
   .sp-cal-cell-selected .sp-cal-cell-num { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  .sp-cal-bar, .sp-cal-block { border: 1px solid CanvasText; }
+  .sp-cal-bar, .sp-cal-block, .sp-cal-hours-more-link { border: 1px solid CanvasText; }
   .sp-cal-dot { border: 1px solid CanvasText; }
 }
