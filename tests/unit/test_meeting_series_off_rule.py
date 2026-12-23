@@ -226,9 +226,17 @@ def test_a_new_time_zone_flags_the_meetings_prepared_in_the_old_one() -> None:
 def test_series_start_and_until_past_year_2999_are_refused() -> None:
     from pydantic import ValidationError
 
-    from specivo.schemas.meeting_series import MeetingSeriesCreate
+    from specivo.schemas.meeting_series import MeetingSeriesCreate, SeriesRecurrenceIn
 
     with pytest.raises(ValidationError, match="between 1900 and 2999"):
         MeetingSeriesCreate(name="Far", dtstart=datetime(9999, 1, 4, 10, 0), recurrence=SeriesRecurrence(freq="daily"))
     with pytest.raises(ValidationError, match="between 1900 and 2999"):
-        SeriesRecurrence(freq="daily", until=datetime(9999, 1, 1))
+        SeriesRecurrenceIn(freq="daily", until=datetime(9999, 1, 1))
+    with pytest.raises(ValidationError, match="between 1900 and 2999"):
+        MeetingSeriesCreate(
+            name="Far end",
+            dtstart=datetime(2027, 1, 4, 10, 0),
+            recurrence=SeriesRecurrence(freq="daily", until=datetime(9999, 1, 1)),
+        )
+    # A stored rule is read back as it is: only requests are checked.
+    assert SeriesRecurrence(freq="daily", until=datetime(9999, 1, 1)).until is not None

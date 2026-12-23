@@ -32,6 +32,7 @@ from specivo.schemas.meeting_series import (
     MeetingSeriesUpdate,
     SeriesParticipantIn,
     SeriesRecurrence,
+    SeriesRecurrenceIn,
 )
 from specivo.web.meeting_form import FormError, Person, person_chip, posted_people
 from specivo.web.meeting_series_view import WEEKDAYS
@@ -240,7 +241,7 @@ def _end(form: SeriesForm) -> dict[str, Any]:
     return {}
 
 
-def rule(form: SeriesForm) -> SeriesRecurrence:
+def rule(form: SeriesForm) -> SeriesRecurrenceIn:
     """The rule the form describes; a part that cannot be read is the form's error on that field."""
     if form.freq not in FREQS:
         raise FormError({"freq": _("Choose how often the series repeats.")})
@@ -262,7 +263,7 @@ def rule(form: SeriesForm) -> SeriesRecurrence:
         **_end(form),
     }
     try:
-        return SeriesRecurrence(**parts)
+        return SeriesRecurrenceIn(**parts)
     except PydanticValidationError:
         raise FormError({"recurrence": _("Check the repeat settings.")}) from None
 

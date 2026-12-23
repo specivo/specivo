@@ -18,6 +18,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.meeting import Meeting
+from specivo.models.meeting_series import MeetingSeries
 from specivo.models.user import User
 from tests.integration.meeting_world import World, build_world, call
 from tests.integration.test_meeting_series_pages import (
@@ -320,3 +321,49 @@ async def test_delete_of_a_meeting_the_deleter_may_not_open_is_404(
         select(Meeting.id).where(Meeting.project_id == world.project.id, Meeting.number == first)
     )
     assert kept is not None
+
+
+async def test_a_stored_far_until_still_reads_and_a_request_with_one_is_refused(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    series, (first, _second) = await _world_with_off_rule(client, world)
+    far = {"freq": "weekly", "interval": 1, "byday": ["TU"], "until": "9999-12-31T16:59:00+00:00"}
+    # A row written before the year bound existed: reads keep working.
+    await db_session.execute(update(MeetingSeries).where(MeetingSeries.id == series["id"]).values(recurrence=far))
+    await db_session.commit()
+    read = await call(client, world, "author", "GET", f"{_api(world)}{series['id']}/")
+    assert read.status_code == 200, read.text
+    assert read.json()["recurrence"]["until"].startswith("9999-12-31")
+    assert read.json()["off_rule_meetings"][0] == first
+    page = await get(client, world, "author", f"{series_base(world)}{series['id']}/")
+    assert page.status_code == 200 and 'data-testid="series-off-rule"' in page.text
+    listed = await call(client, world, "member", "GET", _api(world))
+    assert listed.status_code == 200, listed.text
+
+    # A request that sends such an end is refused.
+    patched = await call(
+        client,
+        world,
+        "author",
+        "PATCH",
+        f"{_api(world)}{series['id']}/",
+        json={
+            "lock_version": read.json()["lock_version"],
+            "recurrence": {"freq": "weekly", "byday": ["TU"], "until": "9999-12-31T23:59:00"},
+        },
+    )
+    assert patched.status_code == 422, patched.text
+    created = await call(
+        client,
+        world,
+        "author",
+        "POST",
+        _api(world),
+        json={
+            "name": "Far end",
+            "dtstart": f"{next_monday().isoformat()}T06:00:00",
+            "timezone": "Asia/Bangkok",
+            "recurrence": {"freq": "weekly", "byday": ["MO"], "until": "9999-12-31T23:59:00"},
+        },
+    )
+    assert created.status_code == 422, created.text

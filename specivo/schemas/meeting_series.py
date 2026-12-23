@@ -58,11 +58,6 @@ class SeriesRecurrence(BaseModel):
         default=None, description="The last instant an occurrence may start; without an offset, local time"
     )
 
-    @field_validator("until")
-    @classmethod
-    def _until_year(cls, value: datetime | None) -> datetime | None:
-        return check_meeting_year(value)
-
     @field_validator("byday")
     @classmethod
     def _upper(cls, value: list[str] | None) -> list[str] | None:
@@ -73,6 +68,25 @@ class SeriesRecurrence(BaseModel):
         if self.count is not None and self.until is not None:
             raise ValueError("Give count or until, not both")
         return self
+
+
+class SeriesRecurrenceIn(SeriesRecurrence):
+    """The rule as a request sends it: ``until`` must fall in the years a meeting may have.
+
+    Only requests check the year; a rule read back from a stored series (``SeriesRecurrence``) is not
+    refused, so an old row never breaks a read.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_rule(cls, data: object) -> object:
+        """A plain ``SeriesRecurrence`` (as code builds one) is read by its fields, so the checks run on it too."""
+        return data.model_dump() if isinstance(data, SeriesRecurrence) and not isinstance(data, cls) else data
+
+    @field_validator("until")
+    @classmethod
+    def _until_year(cls, value: datetime | None) -> datetime | None:
+        return check_meeting_year(value)
 
 
 class SeriesParticipantIn(BaseModel):
@@ -124,7 +138,7 @@ class MeetingSeriesCreate(_SeriesFields):
     location: str | None = Field(default=None, max_length=LOCATION_MAX)
     dtstart: datetime = Field(description="The first occurrence; without an offset, local time in timezone")
     timezone: str = "UTC"
-    recurrence: SeriesRecurrence
+    recurrence: SeriesRecurrenceIn
     enabled: bool = True
     visibility: MeetingVisibility = "project"
     participants: list[SeriesParticipantIn] = Field(default_factory=list, max_length=MAX_PARTICIPANTS)
@@ -155,7 +169,7 @@ class MeetingSeriesUpdate(_SeriesFields):
     location: str | None = Field(default=None, max_length=LOCATION_MAX)
     dtstart: datetime | None = None
     timezone: str | None = None
-    recurrence: SeriesRecurrence | None = None
+    recurrence: SeriesRecurrenceIn | None = None
     enabled: bool | None = None
     visibility: MeetingVisibility | None = None
     participants: list[SeriesParticipantIn] | None = Field(default=None, max_length=MAX_PARTICIPANTS)
