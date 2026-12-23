@@ -302,8 +302,8 @@ async def test_unusable_filters_are_dropped_with_a_notice(client: AsyncClient, t
     assert 'data-testid="tl-dropped-filters"' in reversed_window.text
     assert "since=" not in endpoint(reversed_window.text)
 
-    # A window the endpoint refuses drops every filter, the assignee with the others.
-    both = await get(client, tw.alex, page_url(tw, "assignee=me&since=2026-12-31&until=2026-12-01"))
+    # A window outside the years the endpoint takes drops every filter, the assignee with the others.
+    both = await get(client, tw.alex, page_url(tw, "assignee=me&since=1850-01-01&until=1850-12-31"))
     assert both.status_code == 200
     assert 'data-testid="tl-dropped-filters"' in both.text
     assert 'data-filter-chip="assignee"' not in both.text
@@ -350,7 +350,7 @@ async def test_a_non_ascii_digit_id_is_no_id(client: AsyncClient, tw: TimelineWo
         assert "version=" not in endpoint(body.text) and "sprint=" not in endpoint(body.text), query
 
 
-async def test_markup_in_the_assignee_is_not_repeated_as_markup(client: AsyncClient, tw: TimelineWorld, issues) -> None:
+async def test_markup_in_the_assignee_is_not_repeated(client: AsyncClient, tw: TimelineWorld, issues) -> None:
     resp = await get(client, tw.alex, page_url(tw, "assignee=%3Cb%3Ex%3C%2Fb%3E"))
 
     assert resp.status_code == 200
@@ -358,7 +358,8 @@ async def test_markup_in_the_assignee_is_not_repeated_as_markup(client: AsyncCli
     notice = html.split('data-testid="tl-dropped-assignee"')[1].split("</p>")[0]
     # Not login-like: the notice names no one rather than repeating it.
     assert "That person is not among the people you can see." in notice and "No one called" not in notice
-    assert "<b>x</b>" not in html
+    # Not rendered at all, neither as markup nor escaped.
+    assert "<b>x</b>" not in html and "&lt;b&gt;x" not in html
 
 
 async def test_the_unknown_assignee_notice_repeats_only_a_login(client: AsyncClient, tw: TimelineWorld, issues) -> None:
@@ -372,11 +373,6 @@ async def test_the_unknown_assignee_notice_repeats_only_a_login(client: AsyncCli
 
 
 # ---------------------------------------------------------------------------
-# States and the bundle
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # The canonical address and the pushed URL
 # ---------------------------------------------------------------------------
 
@@ -387,6 +383,9 @@ async def test_a_plain_form_submit_is_sent_to_the_canonical_address(
     empty = await get(client, tw.alex, page_url(tw, "zoom=week&version=&sprint=&assignee=&status="))
     assert empty.status_code == 303
     assert empty.headers["location"] == page_url(tw)
+
+    assert empty.headers["cache-control"] == "private, no-store"
+    assert "HX-Request" in empty.headers["vary"]
 
     filled = await get(client, tw.alex, page_url(tw, f"group=Assignee&zoom=week&version=&assignee=ME&{DECEMBER}"))
     assert filled.status_code == 303
@@ -425,7 +424,8 @@ async def test_crlf_in_the_window_never_reaches_a_header(client: AsyncClient, tw
         for value in (body.headers["HX-Push-Url"], plain.headers.get("location", "")):
             assert "\r" not in value and "\n" not in value, (query, value)
             assert "Set-Cookie" not in value and "example.net" not in value, (query, value)
-        assert "set-cookie" not in body.headers and "set-cookie" not in plain.headers, query
+        for resp in (body, plain):
+            assert all("x=1" not in cookie for cookie in resp.headers.get_list("set-cookie")), query
 
 
 async def test_crlf_kept_in_a_bound_is_percent_encoded_in_the_pushed_url(
@@ -437,6 +437,15 @@ async def test_crlf_kept_in_a_bound_is_percent_encoded_in_the_pushed_url(
 
     assert resp.status_code == 200
     assert resp.headers["HX-Push-Url"] == page_url(tw, "since=2026-12-01%0D%0AX%3A+y")
+    # The same for the canonical redirect of a plain submit (zoom=week is the default, so not canonical).
+    plain = await get(client, tw.alex, page_url(tw, "zoom=week&since=2026-12-01%0d%0aX:%20y"))
+    assert plain.status_code == 303
+    assert plain.headers["location"] == page_url(tw, "since=2026-12-01%0D%0AX%3A+y")
+
+
+# ---------------------------------------------------------------------------
+# States and the bundle
+# ---------------------------------------------------------------------------
 
 
 async def test_no_dated_issues_explains_and_links_the_unscheduled(
@@ -475,12 +484,16 @@ async def test_issue_tracking_off_and_no_view_issues_is_the_unknown_key_404(
     await db_session.commit()
     await member(db_session, tw.omar, tw.home, ["view_wiki"])
 
-    hidden = await get(client, tw.omar, page_url(tw))
-    unknown = await get(client, tw.omar, "/projects/NOSUCHKEY/timeline/")
+    # A non-canonical query too: the 404 comes before any redirect.
+    for query in ("", "?zoom=week&version="):
+        hidden = await get(client, tw.omar, page_url(tw) + query)
+        unknown = await get(client, tw.omar, "/projects/NOSUCHKEY/timeline/" + query)
+        stranger = await get(client, tw.priya, f"/projects/{tw.world.hidden.key}/timeline/" + query)
 
-    assert hidden.status_code == unknown.status_code == 404
-    assert "Issue tracking is turned off" not in hidden.text
-    assert hidden.text.replace(tw.home.key, "K") == unknown.text.replace("NOSUCHKEY", "K")
+        assert hidden.status_code == unknown.status_code == stranger.status_code == 404, query
+        assert tw.home.name not in hidden.text and "Issue tracking is turned off" not in hidden.text
+        assert hidden.text.replace(tw.home.key, "K") == unknown.text.replace("NOSUCHKEY", "K"), query
+        assert stranger.text.replace(tw.world.hidden.key, "K") == unknown.text.replace("NOSUCHKEY", "K"), query
 
 
 async def test_truncated_timeline_shows_a_banner(

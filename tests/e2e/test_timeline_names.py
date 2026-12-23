@@ -69,9 +69,11 @@ def world(api_client: httpx.Client) -> dict:
         due_date=_day(3),
         parent_id=parent["id"],
         fixed_version_id=version.json()["id"],
-        assigned_to_id=person.json()["id"],
     )
-    create_issue(api_client, key, "Sweep the yard", start_date=_day(1), due_date=_day(5))
+    # A root issue of its own: grouped by assignee, a sub-issue stays with its parent's lane.
+    create_issue(
+        api_client, key, "Sweep the yard", start_date=_day(1), due_date=_day(5), assigned_to_id=person.json()["id"]
+    )
     data = api_client.get(f"/api/v1/projects/{key}/timeline/").json()
     names = {marker["name"] for marker in data["markers"]}
     assert {VERSION, SPRINT} <= names, data["markers"]
@@ -92,8 +94,9 @@ def _assert_literal(tl: TimelinePage, name: str) -> None:
     label = _label(tl, name)
     expect(label.first).to_be_visible()
     for text in label.all_text_contents():
-        # The token and the markup's start are text (a label may be truncated after them).
-        assert text.startswith(_token(name) + "<"), text
+        # The token and the markup's start are text (a label may be truncated after them; a row's label
+        # puts its key first).
+        assert _token(name) + "<" in text, text
 
 
 def _on_the_plot(label: Locator) -> Locator:

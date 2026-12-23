@@ -4,8 +4,10 @@
 title, in localStorage, where it would outlive a logout. Every Back to a URL
 htmx pushed is then a history miss, and ``refreshOnHistoryMiss`` reloads that
 URL from the server. These tests walk the pages that push URLs (the calendar,
-the timeline) and the issue list, go Back, and check the page that comes back
-is the right one, alive, and that nothing was written to localStorage.
+the timeline's grouping links) and the issue list, go Back, and check the page
+that comes back is the right one, alive, and that nothing was written to
+localStorage. The timeline's zoom is the chart's own (``replaceState``) and a bar
+opens its issue with a full navigation: Back there is the browser's, not htmx's.
 """
 
 from __future__ import annotations
@@ -93,6 +95,47 @@ def test_calendar_to_the_week_and_back(admin_page: Page, world: dict) -> None:
     expect(grid.week).to_be_visible()
     _no_snapshots(admin_page)
     tracker.assert_no_errors()
+
+
+def test_timeline_grouping_and_back_reloads_a_live_chart(admin_page: Page, world: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    tl = TimelinePage(admin_page)
+    tl.open(world["key"])
+    tl.wait_drawn()
+    admin_page.evaluate("window.__hbSamePage = true")
+
+    tl.group_link("None").click()
+    expect(admin_page).to_have_url(re.compile(r"[?&]group=none"))
+    tl.wait_drawn()
+    # Boosted: no reload, and no snapshot of the page it left.
+    assert admin_page.evaluate("window.__hbSamePage") is True
+    _no_snapshots(admin_page)
+
+    admin_page.go_back()
+    expect(admin_page).to_have_url(re.compile(r"/timeline/$"))
+    expect(tl.group_link("Version")).to_have_attribute("aria-current", "true")
+    tl.wait_drawn()
+    # A history miss: loaded afresh, its scripts run once, its chart alive.
+    assert admin_page.evaluate("window.__hbSamePage") is None
+    assert admin_page.evaluate("() => window.spTimelineBoots") == 1
+    tl.mark("bar", world["first"]).hover()
+    expect(tl.tooltip()).to_contain_text("Check the gutters")
+    _no_snapshots(admin_page)
+    tracker.assert_no_errors()
+
+
+def test_a_cache_left_from_before_is_dropped_on_load(admin_page: Page, world: dict) -> None:
+    calendar = f"/projects/{world['key']}/calendar/"
+    admin_page.goto(f"/projects/{world['key']}/issues/")
+    admin_page.evaluate(
+        "([key, url]) => localStorage.setItem(key, JSON.stringify([{url, content: '<p>Old private title</p>',"
+        " title: 'Old', scroll: 0}]))",
+        [CACHE_KEY, calendar],
+    )
+    admin_page.goto(calendar)
+    expect(CalendarPage(admin_page).body).to_be_visible()
+    _no_snapshots(admin_page)
+    expect(admin_page.get_by_text("Old private title")).to_have_count(0)
 
 
 def test_timeline_zoom_then_an_issue_and_back(admin_page: Page, world: dict) -> None:

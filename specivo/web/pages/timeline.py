@@ -118,7 +118,8 @@ async def _assignee(db: AsyncSession, user: User, read: _Read) -> None:
 async def _version(db: AsyncSession, user: User, project: Project, read: _Read) -> None:
     """Drop a version filter naming no version the reader may see (the endpoint's 404), with the filters notice.
 
-    A value that is no id is left to :func:`_build`, which drops every filter for it.
+    The URL state holds only ids and ``none`` (:func:`~specivo.web.timeline_view.parse_state`), so the filter's
+    422 for another value cannot happen here.
     """
     if not read.state.version:
         return
@@ -127,8 +128,6 @@ async def _version(db: AsyncSession, user: User, project: Project, read: _Read) 
     except NotFoundError:
         read.dropped.append(DROPPED_FILTERS)
         read.state = replace(read.state, version="")
-    except ValidationError:
-        return
 
 
 def _window(user: User, read: _Read) -> TimeWindow:
@@ -157,7 +156,7 @@ async def _build(db: AsyncSession, user: User, project: Project, read: _Read, wi
         try:
             return await _service.build(db, user, project.key, _filters(read.state, window), read.state.group)
         except ValidationError:
-            # An id beyond the ones that exist or a window outside the years the endpoint takes: no filters.
+            # A window outside the years the endpoint takes: no filters.
             read.dropped.append(DROPPED_FILTERS)
             read.state = TimelineState(group=read.state.group, zoom=read.state.zoom)
             return await _service.build(db, user, project.key, None, read.state.group)
@@ -206,6 +205,8 @@ def _canonical_redirect(request: Request, read: _Read, path: str) -> Response | 
 
     So reloading and sharing give the same address as the links do. Not when the page dropped a filter: its
     notice says what was dropped (and, for an assignee, what was typed), which the canonical URL would lose.
+    Such a submit reads the timeline twice (here, to learn what was dropped, and after the redirect): only
+    the no-JavaScript path pays for it.
     """
     if read.dropped:
         return None

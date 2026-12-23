@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sp-base" content="{{ base }}">
   {#- No htmx history cache: htmx would keep snapshots of the pages, private titles included, in
-      localStorage, where they outlive a logout (a cache size of 0 also clears the old one). So every
+      localStorage, where they outlive a logout (htmx-behaviors.js drops a cache left from before). So every
       Back is a history miss, and a miss reloads the page instead of swapping the full answer into the
       body and running its scripts again. -#}
   <meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'>

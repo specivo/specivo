@@ -8,7 +8,7 @@ URL that names the state in another form (a plain GET form submit) is
 redirected (303) to its canonical form, so a reload or a shared link gives
 the same address the page's own links do.
 
-Every answer carries :data:`BODY_HEADERS`: the pages list private titles, so
+Every answer carries :data:`PAGE_HEADERS`: the pages list private titles, so
 no shared cache keeps them, and the page and its body differ by the htmx
 headers.
 """
@@ -24,7 +24,7 @@ from specivo.core.app_url import prefixed
 from specivo.web.deps import redirect_to
 
 #: The headers of every answer of such a page, whole or body only.
-BODY_HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
+PAGE_HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
 
 
 def is_htmx(request: Request) -> bool:
@@ -39,8 +39,8 @@ def wants_body(request: Request, body_id: str) -> bool:
 
 
 def finish(response: Response, push_url: str | None = None) -> Response:
-    """*response* with :data:`BODY_HEADERS`, and ``HX-Push-Url`` set to *push_url* (an app path) when given."""
-    response.headers.update(BODY_HEADERS)
+    """*response* with :data:`PAGE_HEADERS`, and ``HX-Push-Url`` set to *push_url* (an app path) when given."""
+    response.headers.update(PAGE_HEADERS)
     if push_url is not None:
         response.headers["HX-Push-Url"] = prefixed(push_url)
     return response
@@ -56,4 +56,4 @@ def canonical_redirect(request: Request, pairs: list[tuple[str, str]], url: str)
         return None
     if parse_qsl(request.url.query, keep_blank_values=True) == pairs:
         return None
-    return redirect_to(url, status_code=303)
+    return finish(redirect_to(url, status_code=303))
