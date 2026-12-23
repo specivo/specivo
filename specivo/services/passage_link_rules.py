@@ -52,8 +52,8 @@ detail ``issue_key``, type ``discussed``) equal what its passage texts say now:
   own-project key) goes once its issue is in another project: nobody's
   rights were judged for it there.
 - **The meeting side too.** Keys of other projects link only while the actor
-  (and an agent's person) still holds ``manage_meetings`` in the meeting's
-  project, as linking by hand needs.
+  (and an agent's person) may still open the meeting and holds
+  ``manage_meetings`` in its project, as linking by hand needs.
 
 The same run matches the glossary's terms in the same passages
 (``glossary_passages``).
@@ -316,17 +316,25 @@ async def _add_other_projects(
 
 
 async def _still_manages(session: AsyncSession, user: User, conversation: Conversation) -> bool:
-    """Whether *user* (and an agent's person) still holds ``manage_meetings`` where the meeting is, as linking by hand.
+    """Whether *user* (and an agent's person) may still open the meeting and hold ``manage_meetings`` there.
 
-    Judged without raising or auditing, under the actor's principal; the
-    caller then links nothing of another project.
+    The meeting side of linking by hand, judged without raising or auditing,
+    under the actor's principal (so an agent's person's sight binds it); the
+    caller then links nothing of another project. False for a conversation
+    that is no meeting (its row is locked by ``link_conversation``).
     """
+    from specivo.models.meeting import Meeting
+    from specivo.services.meeting_visibility import is_visible
+
     project_id = conversation.project_id
-    if project_id is None:
+    meeting = await session.scalar(select(Meeting).where(Meeting.conversation_id == conversation.id))
+    if project_id is None or meeting is None:
         return False
     if not await check_module_permission(session, user, project_id, Permission.MANAGE_MEETINGS):
         return False
-    return await acting_principal.person_refusal(session, user, Permission.MANAGE_MEETINGS, project_id) is None
+    if await acting_principal.person_refusal(session, user, Permission.MANAGE_MEETINGS, project_id) is not None:
+        return False
+    return await is_visible(session, meeting, user)
 
 
 async def issue_ids_in(session: AsyncSession, project_id: int | None, text: str) -> set[int]:

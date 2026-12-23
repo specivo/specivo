@@ -443,3 +443,52 @@ async def test_an_own_project_rule_link_goes_when_its_issue_moves_to_another_pro
     rules.queue_all(link.conversation_id)
     assert await rules.run(db_session) == [(0, 1)]
     assert await _rule_links(db_session) == {}
+
+
+async def _restricted(client: AsyncClient, w: World, who: str, participants: tuple[str, ...]) -> int:
+    """A participants-only meeting (made by the manager) whose transcript *who* imports, with ``<P>B-1``."""
+    body = {"visibility": "participants", "participants": [{"user_id": w.user(n).id} for n in participants]}
+    number = int((await create_meeting(client, w, who="manager", **body))["number"])
+    resp = await import_transcript(client, w, number, ("Alex Kim", f"{w.other.key}-1 is next."), who=who)
+    assert resp.status_code == 201, resp.text
+    return number
+
+
+async def _set_participants(client: AsyncClient, w: World, number: int, participants: tuple[str, ...]) -> None:
+    body = {"participants": [{"user_id": w.user(n).id} for n in participants]}
+    resp = await call(client, w, "manager", "PUT", f"{w.base}{number}/participants/", json=body)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_an_actor_removed_from_a_restricted_meeting_before_the_run_links_no_other_project(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    number = await _restricted(client, world, "author", ("manager", "author"))
+    await _set_participants(client, world, number, ("manager",))
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_an_agent_whose_person_left_a_restricted_meeting_before_the_run_links_no_other_project(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    await _grant(db_session, world, "agent_for_author")
+    number = await _restricted(client, world, "agent_for_author", ("manager", "author", "agent_for_author"))
+    await _set_participants(client, world, number, ("manager", "agent_for_author"))
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_a_participant_of_a_restricted_meeting_links_on_their_rights(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    foreign = await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    await _grant(db_session, world, "agent_for_author")
+    await _restricted(client, world, "agent_for_author", ("manager", "author", "agent_for_author"))
+    assert await rules.run(db_session) == [(1, 0)]
+    assert set(await _rule_links(db_session)) == {foreign.id}
