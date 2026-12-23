@@ -91,6 +91,7 @@ def _proposals_up() -> None:
         sa.Column("decided_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("decided_channel_unknown", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("decided_payload", JSONB(), nullable=True),
+        sa.Column("numbers_unknown", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         *fk_columns,
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),

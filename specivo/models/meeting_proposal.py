@@ -137,6 +137,9 @@ class MeetingProposal(Base, TimestampMixin):
     decided_channel_unknown: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    # An import into the transcript, or the delete of a cited passage, made the cited numbers name other
+    # words (or none): a redaction of any passage of the meeting then counts for this proposal.
+    numbers_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     # What was accepted, when the accepter edited the payload first.
     decided_payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     result_decision_id: Mapped[int | None] = mapped_column(

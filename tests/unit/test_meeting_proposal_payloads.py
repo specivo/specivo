@@ -65,7 +65,7 @@ def test_a_payload_that_breaks_its_kinds_schema_is_refused_naming_the_field(
         ({"kind": "summary", "payload": {"text": "x"}, "passage_numbers": []}, "passage_numbers: empty"),
         ({"kind": "summary", "payload": {"text": "x"}, "passage_numbers": [0]}, "passage_numbers.0: invalid value"),
         ({"kind": "summary", "payload": {"text": "x"}, "passage_numbers": [2, 2]}, "passage_numbers: invalid value"),
-        ({"kind": "summary", "payload": {"text": "x"}, "passage_numbers": [True]}, "passage_numbers: invalid value"),
+        ({"kind": "summary", "payload": {"text": "x"}, "passage_numbers": [True]}, "passage_numbers.0: invalid value"),
         (
             {"kind": "summary", "payload": {"text": "x"}, "passage_numbers": list(range(1, 52))},
             "passage_numbers: too long",

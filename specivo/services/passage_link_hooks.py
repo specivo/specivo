@@ -173,16 +173,18 @@ class PassageLinkHooks:
 
     async def on_delete(self, session: AsyncSession, passage_ids: Sequence[uuid.UUID], actor: User) -> None:  # noqa: ARG002
         """Passages go (a delete, the second passage of a merge): the copies naming them become ``unknown``."""
-        from specivo.services import quote_copies
+        from specivo.services import meeting_proposal_redaction, quote_copies
 
         passages = await conversations.passages_by_ids(session, passage_ids)
         await quote_copies.forget_numbers_of(session, passages.values())
+        await meeting_proposal_redaction.forget_numbers_of(session, passages.values())
 
     async def on_clear(self, session: AsyncSession, conversation_id: int, actor: User) -> None:  # noqa: ARG002
         """A replace import: the copies of the old transcript's words may now hold any passage (``unknown``)."""
-        from specivo.services import quote_copies
+        from specivo.services import meeting_proposal_redaction, quote_copies
 
         await quote_copies.forget_numbers(session, conversation_id)
+        await meeting_proposal_redaction.forget_numbers(session, conversation_id)
 
 
 async def _rule_links_on(session: AsyncSession, passage_id: uuid.UUID) -> list[PassageLink]:
@@ -399,10 +401,11 @@ async def _after_change(
 async def _after_import(
     session: AsyncSession, conversation_id: int, actor: User, written: conversations.Written
 ) -> None:
-    from specivo.services import quote_copies
+    from specivo.services import meeting_proposal_redaction, quote_copies
 
     # Any import (replace or append) may bring words under numbers a copy named, or other numbers.
     await quote_copies.forget_numbers(session, conversation_id)
+    await meeting_proposal_redaction.forget_numbers(session, conversation_id)
     _pending.append(session, RuleRun(conversation_id, None, capture(actor), _granted(written)))
 
 

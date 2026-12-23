@@ -8,7 +8,7 @@ Surfaces (the list of the leak test plan, in this order; ``id`` is the key used 
 Meetings REST: ``meetings.list``, ``meetings.list.participant``, ``meetings.detail``, ``meetings.passages``,
 ``meetings.passages.q``, ``meetings.revisions``, ``meetings.speakers``, ``meetings.links``,
 ``meetings.passage_links``, ``meetings.excerpts``, ``meetings.excerpt``, ``meetings.action_items``,
-``meetings.agenda``, ``meetings.redactions``, ``meetings.preview``, ``meetings.media.stream``,
+``meetings.proposals``, ``meetings.agenda``, ``meetings.redactions``, ``meetings.preview``, ``meetings.media.stream``,
 ``meetings.media.download``, ``attachments.detail``, ``attachments.download``, ``attachments.thumbnail``.
 Series: ``series.list``, ``series.detail``, ``series.agenda``, ``series.occurrences``, ``series.speakers``.
 Meeting pages: ``web.meetings.list``, ``web.meetings.detail``, ``web.meetings.transcript``,
@@ -92,6 +92,7 @@ SURFACES: tuple[Surface, ...] = (
     ),
     Surface("meetings.excerpt", "api", MN + "/excerpts/{excerpt}/", shows=('lit:"parts"',), missing=True),
     Surface("meetings.action_items", "api", MN + "/action-items/", shows=("action",), missing=True),
+    Surface("meetings.proposals", "api", MN + "/proposals/", shows=("proposal",), missing=True),
     Surface("meetings.agenda", "api", MN + "/agenda/", shows=("agenda",), missing=True),
     Surface(
         "meetings.redactions",

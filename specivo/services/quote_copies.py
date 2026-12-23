@@ -320,8 +320,13 @@ async def redact(
     conversation = await conversations.get(session, meeting.conversation_id)
     change = await _review.redact(session, conversation, number, data, actor)
     copies = await copies_for(session, conversation, [number], actor)
-    cleared = await meeting_proposal_redaction.scrub(session, meeting, [number])
-    return PassageRedactOut(**dict(change), quote_copies=copies, proposals_cleared=cleared)
+    scrubbed = await meeting_proposal_redaction.scrub(session, meeting, [number])
+    return PassageRedactOut(
+        **dict(change),
+        quote_copies=copies,
+        proposals_cleared=scrubbed.cleared,
+        proposal_results=scrubbed.results,
+    )
 
 
 async def copies_of_redactions(session: AsyncSession, meeting: Meeting, reader: User) -> QuoteCopiesOut:

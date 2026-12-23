@@ -206,6 +206,34 @@ def clean_text(value: str, *, one_line: bool) -> str:
     return _BLANK_LINES.sub("\n\n", "\n".join(lines)).strip()
 
 
+def _cleaned_fields(kind: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """*payload*'s strings cleaned; an optional field left empty by cleaning is dropped."""
+    cleaned: dict[str, Any] = {}
+    required = PAYLOAD_SCHEMAS[kind]["required"]
+    for name, value in payload.items():
+        if isinstance(value, str):
+            value = clean_text(value, one_line=name in _ONE_LINE_FIELDS) or (None if name not in required else "")
+        if value is not None:
+            cleaned[name] = value
+    if kind == KIND_LINK:
+        cleaned.setdefault("link_type", "discussed")
+    return cleaned
+
+
+def _check_date(cleaned: Mapping[str, Any]) -> None:
+    if "due_date" not in cleaned:
+        return
+    try:
+        date.fromisoformat(cleaned["due_date"])
+    except ValueError:
+        raise PayloadError("payload.due_date: not a date") from None
+
+
+def _in_payload(reason: str) -> str:
+    """*reason* of the payload's validator, named under ``payload`` (``payload.text: empty``)."""
+    return f"payload.{reason}" if ": " in reason else f"payload: {reason}"
+
+
 def clean_payload(kind: str, payload: Mapping[str, Any]) -> dict[str, Any]:
     """*payload* of *kind* checked against its schema and cleaned; :class:`PayloadError` when it does not hold.
 
@@ -216,25 +244,13 @@ def clean_payload(kind: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         raise PayloadError("kind: invalid value")
     reason = _first_error(validator, payload)
     if reason is not None:
-        raise PayloadError(f"payload.{reason}" if not reason.startswith("payload") else reason)
-    cleaned: dict[str, Any] = {}
-    for name, value in payload.items():
-        if isinstance(value, str):
-            value = clean_text(value, one_line=name in _ONE_LINE_FIELDS)
-            if not value and name not in PAYLOAD_SCHEMAS[kind]["required"]:
-                value = None
-        if value is not None:
-            cleaned[name] = value
-    if kind == KIND_LINK:
-        cleaned.setdefault("link_type", "discussed")
+        raise PayloadError(_in_payload(reason))
+    cleaned = _cleaned_fields(kind, payload)
     reason = _first_error(validator, cleaned)
     if reason is not None:
-        raise PayloadError(f"payload.{reason}")
-    if kind == KIND_ACTION_ITEM and "due_date" in cleaned:
-        try:
-            date.fromisoformat(cleaned["due_date"])
-        except ValueError:
-            raise PayloadError("payload.due_date: not a date") from None
+        raise PayloadError(_in_payload(reason))
+    if kind == KIND_ACTION_ITEM:
+        _check_date(cleaned)
     return cleaned
 
 

@@ -51,6 +51,7 @@ from specivo.conversations.schemas.transcript_review import PassageRedactIn
 from specivo.models.attachment import Attachment
 from specivo.models.meeting import Meeting
 from specivo.models.meeting_action_item import MeetingActionItem
+from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
 from specivo.models.role import Role
@@ -88,6 +89,7 @@ CANARIES: dict[str, str] = {
     "action": "CANARY-ACTION-7f3a",
     "media": "CANARY-MEDIA-7f3a",
     "excerpt": "CANARY-EXCERPT-7f3a",
+    "proposal": "CANARY-PROPOSAL-7f3a",
 }
 #: Words redacted from the transcript: in no response at all, for a participant and an administrator alike.
 REDACTED = "CANARY-REDACTED-7f3a"
@@ -185,6 +187,8 @@ class CanaryWorld:
     guest_id: int
     attachment_id: int
     action_item_id: int
+    #: An open decision proposal of the restricted meeting (proposed by the ``agent`` account).
+    proposal_id: int
     series_occurrence: str
     passages: dict[str, int]
     feeds: dict[str, str] = field(default_factory=dict)
@@ -224,6 +228,7 @@ class CanaryWorld:
             "guest": self.guest_id,
             "attachment": self.attachment_id,
             "item": self.action_item_id,
+            "proposal": self.proposal_id,
             "occurrence": self.series_occurrence,
             "other": self.world.other.key,
             "participant_id": self.world.user("participant").id,
@@ -468,6 +473,7 @@ async def build_canary_world(
         await TranscriptReviewService().redact(
             db, await conversations.get(db, row.conversation_id), 6, PassageRedactIn(), w.user("author")
         )
+    proposal_id = await _plant_proposals(db, w, row)
     await db.commit()
     # The recording lives on a second restricted meeting: a redaction makes a recording unplayable for
     # everyone but administrators, so the first meeting cannot carry both.
@@ -533,6 +539,7 @@ async def build_canary_world(
         guest_id=int(guest.json()["items"][0]["id"]),
         attachment_id=int(attachment_id),
         action_item_id=int(item.json()["id"]),
+        proposal_id=proposal_id,
         series_occurrence=occurrence,
         passages=passage_ids,
         feeds=feeds,
@@ -541,6 +548,32 @@ async def build_canary_world(
         db=db,
         meeting_ids=meeting_ids,
     )
+
+
+async def _plant_proposals(db: AsyncSession, w: World, meeting: Meeting) -> int:
+    """Two proposals of *meeting*, stored as an agent's proposing leaves them; the id of the open decision one.
+
+    The second cites the redacted passage 6 and repeats its words, as if proposed before the redaction and
+    left behind: every read must withhold its quote and text, for an administrator too.
+    """
+    agent = w.user("agent")
+    common = {"meeting_id": meeting.id, "origin": "agent", "proposed_by_id": agent.id, "proposed_autonomous": True}
+    decision = MeetingProposal(
+        kind="decision",
+        payload={"title": f"{CANARIES['proposal']} ship it", "statement": "Ship the hosted export."},
+        passage_numbers=[2],
+        **common,
+    )
+    stale = MeetingProposal(
+        kind="summary",
+        payload={"text": f"The call said {REDACTED}."},
+        passage_numbers=[6],
+        quote=REDACTED,
+        **common,
+    )
+    db.add_all([decision, stale])
+    await db.commit()
+    return int(decision.id)
 
 
 MEETINGS_SOURCE = LeakSource("meetings", build_canary_world, READERS, CANARIES)
