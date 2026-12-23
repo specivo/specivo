@@ -1,7 +1,7 @@
 """The meeting form of the web pages: what it posts, how that becomes a create or an update, and its errors.
 
 The form posts plain fields (``title``, ``date``, ``start_time``,
-``end_time``, ``timezone``, ``location``, ``visibility``, ``status``,
+``end_time``, ``end_date``, ``timezone``, ``location``, ``visibility``, ``status``,
 ``fixed_version_id``, ``sprint_id``, ``agenda``) and one ``participant``
 field per person, each with a ``participant_label`` beside it (what the
 chip shows when the form comes back with an error). A participant is
@@ -12,7 +12,10 @@ written ``kind:role:value``:
 - ``n:attendee:Somchai Wong``: a person by name (found ignoring case, or added).
 
 The date and times are local times in the chosen zone; the service turns them
-into UTC instants. A form that fails validation comes back with what was
+into UTC instants. The end is on the start's day, or on the next one when its
+time is not after the start (23:30 to 00:30), unless an end date is given: a
+meeting that ends on a later day (a two-day workshop, 30 hours) names it, and
+the form of such a meeting comes back with it filled in. A form that fails validation comes back with what was
 typed and an error by field.
 """
 
@@ -74,6 +77,7 @@ class MeetingForm:
     date: str = ""
     start_time: str = ""
     end_time: str = ""
+    end_date: str = ""
     timezone: str = "UTC"
     location: str = ""
     visibility: str = "project"
@@ -102,16 +106,38 @@ def person_chip(participant: ParticipantOut) -> Person | None:
     return Person(f"u:{participant.role}:{user.id}", user.name, participant.role, "u")
 
 
+_A_DAY = timedelta(hours=24)
+
+
+def _minute(value: datetime) -> datetime:
+    """A local time as the form writes it: naive, to the minute."""
+    return value.replace(tzinfo=None, second=0, microsecond=0)
+
+
+def _needed_end_date(starts: datetime, ends: datetime | None) -> str:
+    """The end date the form shows: only for a meeting of 24 hours or more, which the times alone cannot rebuild.
+
+    Shorter ones end on the start's day or the next (23:30 to 00:30) and keep it empty, so moving the
+    date of an overnight meeting moves its end too.
+    """
+    if ends is None:
+        return ""
+    start, end = _minute(starts), _minute(ends)
+    return end.date().isoformat() if end - start >= _A_DAY else ""
+
+
 def form_from_meeting(meeting: Meeting, participants: list[ParticipantOut]) -> MeetingForm:
     """The form of an existing meeting: its date and times in its own zone."""
     zone = recipient_timezone(meeting.timezone)
     starts = meeting.starts_at.astimezone(zone)
+    ends = meeting.ends_at.astimezone(zone) if meeting.ends_at is not None else None
     people = [p for p in (person_chip(x) for x in participants) if p is not None]
     return MeetingForm(
         title=meeting.title,
         date=starts.date().isoformat(),
         start_time=starts.strftime("%H:%M"),
-        end_time=meeting.ends_at.astimezone(zone).strftime("%H:%M") if meeting.ends_at is not None else "",
+        end_time=ends.strftime("%H:%M") if ends is not None else "",
+        end_date=_needed_end_date(starts, ends),
         timezone=meeting.timezone,
         location=meeting.location or "",
         visibility=meeting.visibility,
@@ -154,6 +180,7 @@ def read_form(data: FormData, hidden_people: int = 0) -> MeetingForm:
         date=_text(data, "date"),
         start_time=_text(data, "start_time"),
         end_time=_text(data, "end_time"),
+        end_date=_text(data, "end_date"),
         timezone=_text(data, "timezone") or "UTC",
         location=_text(data, "location"),
         visibility=_text(data, "visibility") or "project",
@@ -167,12 +194,18 @@ def read_form(data: FormData, hidden_people: int = 0) -> MeetingForm:
     )
 
 
+def posted_id(value: str) -> int | None:
+    """A posted id as a number; anything else (empty, text, out of the database's range) is None."""
+    if not value.isdecimal() or len(value) > 10 or int(value) > MAX_DB_INT:
+        return None
+    return int(value)
+
+
 def _entry(person: Person) -> ParticipantIn:
     _kind, _role, value = person.token.split(":", 2)
     if person.kind == "n":
         return ParticipantIn(external_name=value, role=person.role)
-    number = int(value) if value.isdecimal() and len(value) <= 10 else 0
-    number = number if number <= MAX_DB_INT else 0
+    number = posted_id(value) or 0
     if person.kind == "u":
         return ParticipantIn(user_id=number, role=person.role)
     return ParticipantIn(external_participant_id=number, role=person.role)
@@ -186,11 +219,23 @@ def participants(form: MeetingForm) -> list[ParticipantIn]:
         raise FormError({"participants": _("A participant could not be read; remove it and add it again.")}) from exc
 
 
-def _parse_date(form: MeetingForm) -> date:
+#: Years a date of the form may have: far ones would overflow when turned into UTC.
+_YEARS = range(1900, 3000)
+
+
+def _read_date(value: str) -> date | None:
     try:
-        return date.fromisoformat(form.date)
+        day = date.fromisoformat(value)
     except ValueError:
-        raise FormError({"date": _("Enter the date of the meeting.")}) from None
+        return None
+    return day if day.year in _YEARS else None
+
+
+def _parse_date(form: MeetingForm) -> date:
+    day = _read_date(form.date)
+    if day is None:
+        raise FormError({"date": _("Enter the date of the meeting.")})
+    return day
 
 
 def _read_time(value: str, name: str) -> time:
@@ -213,15 +258,32 @@ def _end_time(form: MeetingForm) -> time | None:
 def _optional_id(value: str, name: str) -> int | None:
     if not value:
         return None
-    if not value.isdecimal() or len(value) > 10 or int(value) > MAX_DB_INT:
+    number = posted_id(value)
+    if number is None:
         raise FormError({name: _("Choose one of the listed options.")})
-    return int(value)
+    return number
 
 
-def _end_at(day: date, start: time, end: time | None) -> datetime | None:
-    """The end on the start's day, or on the next day when it is not after the start (23:30 to 00:30)."""
+def _end_day(form: MeetingForm, day: date) -> date | None:
+    """The end date the form names, if any; one that cannot be read or is before the start's is an error."""
+    if not form.end_date:
+        return None
+    end_day = _read_date(form.end_date)
+    if end_day is None:
+        raise FormError({"end_date": _("Enter the date the meeting ends, or leave it empty.")})
+    if end_day < day:
+        raise FormError({"end_date": _("The end date must not be before the date of the meeting.")})
+    if not form.end_time:
+        raise FormError({"end_time": _("Enter the time the meeting ends on its end date.")})
+    return end_day
+
+
+def _end_at(day: date, start: time, end: time | None, end_day: date | None) -> datetime | None:
+    """The end on *end_day* when given; else on the start's day, or the next one when not after the start."""
     if end is None:
         return None
+    if end_day is not None:
+        return datetime.combine(end_day, end)
     ends = datetime.combine(day, end)
     return ends + timedelta(days=1) if end <= start else ends
 
@@ -231,10 +293,11 @@ def _fields(form: MeetingForm) -> dict[str, Any]:
     day = _parse_date(form)
     start = _start_time(form)
     end = _end_time(form)
+    end_day = _end_day(form, day)
     return {
         "title": form.title,
         "starts_at": datetime.combine(day, start),
-        "ends_at": _end_at(day, start, end),
+        "ends_at": _end_at(day, start, end, end_day),
         "timezone": form.timezone,
         "location": form.location or None,
         "visibility": form.visibility,

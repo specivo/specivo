@@ -1,4 +1,4 @@
-"""What the meeting web pages read: the two lists, a page of the transcript, the form's choices, the history.
+"""What the meeting web pages read: the two lists, a page of the transcript, the history.
 
 The pages (``specivo.web.pages.meetings``) check the module, the permission
 and the meeting the same way the REST routes do (``meeting_lookup``); this
@@ -23,17 +23,13 @@ REST routes use, so a page never shows what the API would hide:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
-
-from sqlalchemy import select
 
 from specivo.conversations import api as conversations
 from specivo.core.constants import TRANSCRIPT_MAX_PASSAGES
 from specivo.core.exceptions import ValidationError
-from specivo.models.sprint import Sprint
 from specivo.services.meeting_service import MeetingFilters, MeetingService
-from specivo.services.version_service import VersionService
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,7 +40,6 @@ if TYPE_CHECKING:
     from specivo.models.meeting import Meeting
     from specivo.models.project import Project
     from specivo.models.user import User
-    from specivo.models.version import Version
 
 #: Passages on one page of the transcript view.
 TRANSCRIPT_PAGE_SIZE = 200
@@ -251,27 +246,3 @@ class MeetingPageService:
         conversation = await conversations.get(session, meeting.conversation_id)
         rows, _total = await _speakers.list_for_reader(session, conversation, reader, limit=SPEAKER_CHOICES)
         return rows
-
-    async def form_choices(
-        self, session: AsyncSession, project: Project, reader: User, meeting: Meeting | None = None
-    ) -> tuple[list[Version], list[Sprint]]:
-        """The versions *reader* may pick (shared ones included) that are not closed, the project's sprints
-        that are not completed, plus the meeting's own version and sprint."""
-        keep_version = meeting.fixed_version_id if meeting is not None else None
-        keep_sprint = meeting.sprint_id if meeting is not None else None
-        visible = await VersionService().visible_versions(session, project, reader)
-        versions = sorted(
-            (v for v in visible if v.status != "closed" or v.id == keep_version),
-            key=lambda v: (v.effective_date is None, v.effective_date or date.min, v.name),
-        )
-        sprints = (
-            await session.scalars(
-                select(Sprint)
-                .where(
-                    Sprint.project_id == project.id,
-                    (Sprint.status != "completed") | (Sprint.id == keep_sprint),
-                )
-                .order_by(Sprint.start_date.asc().nullslast(), Sprint.name)
-            )
-        ).all()
-        return versions, list(sprints)

@@ -84,7 +84,9 @@ Filters:
 **New meeting** opens the form:
 
 - **Title**.
-- **Date**, **Starts** and **Ends (optional)**. An end time before the start time is on the next day.
+- **Date**, **Starts**, **Ends (optional)** and **End date (optional)**. Without an end date, an end
+  time before the start time is on the next day. A meeting that ends on a later day, such as a
+  two-day workshop, names its end date; its form opens with the end date filled in.
 - **Time zone**: the zone the date and times are written in. Everyone sees them in their own zone.
 - **Location (optional)**: a room, or a link to the call.
 - **Who can open it**: everyone in the project, or only its participants (see
@@ -93,6 +95,9 @@ Filters:
   from the guests the project already has, or **Or add a new guest by name**. Guests are listed by
   name only and get no access to anything.
 - **Version (optional)** and **Sprint (optional)**: the release or sprint the meeting is about.
+  Type to search: the fields offer the open versions of the project and those shared with it, and
+  the sprints that are not completed. A meeting keeps its own version or sprint after it closes.
+  The choice shows above the field; its **×** button clears it.
 - **Agenda (optional)**, in [Markdown](../reference/markdown.md).
 
 **Create meeting** saves it with the project's next number and opens it. **Edit** on the meeting
