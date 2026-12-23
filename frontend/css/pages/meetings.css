@@ -372,6 +372,8 @@
 .sp-cite-ref { font-weight: 600; white-space: nowrap; }
 .sp-cite-title { min-width: 0; overflow-wrap: anywhere; }
 .sp-cite-meta { margin: 2px 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
+/* A link whose words a transcript edit changed: it now covers the whole passage. */
+.sp-cite-note { margin: 2px 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-warning-text); overflow-wrap: anywhere; }
 .sp-cite-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); margin-top: var(--sp-space-xs); }
 
 /* The toolbar floats at the foot of the window while something is selected. */
@@ -460,6 +462,7 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 }
 .sp-quote-more:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
 .sp-quote-rest { margin-left: var(--sp-space-md); font-size: var(--sp-font-size-sm); }
+.sp-quote-note { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-warning-text); }
 .sp-quote-provenance { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
 .sp-quote-next { list-style: none; padding: var(--sp-space-xs) 0; }
 

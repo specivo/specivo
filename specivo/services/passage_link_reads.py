@@ -334,6 +334,7 @@ def _quote(
         truncated=quote.truncated,
         verified=row.transcript_status == TRANSCRIPT_VERIFIED,
         provenance=proven[link.id],
+        span_dropped_at=quote.span_dropped_at,
     )
 
 

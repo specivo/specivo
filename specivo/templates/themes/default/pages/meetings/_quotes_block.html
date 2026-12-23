@@ -2,7 +2,8 @@
    has a quote to see. Each quote is an excerpt: its parts in time order with a gap marker between them,
    each passage with its speaker (where it changes) and its time as a play link (opens the meeting at the
    passage and starts the recording, transcript.js). A quote longer than 600 characters shows its start;
-   "Show more" (meeting-quotes.js) shows the rest. Words, speakers and titles are plain text.
+   "Show more" (meeting-quotes.js) shows the rest. A quote whose linked words a transcript edit changed says
+   so (`span_dropped_at`: it now shows the whole passage). Words, speakers and titles are plain text.
    `offset` > 0: only the next quotes, for "Show more quotes". #}
 {% macro quote_parts(view, parts) %}
 {% for lines in parts %}
@@ -41,6 +42,7 @@
           data-sp-quote-more data-label-more="{{ _('Show more') }}" data-label-less="{{ _('Show less') }}" data-testid="quote-more">{% trans %}Show more{% endtrans %}</button>
   {% if q.truncated %}<a class="sp-quote-rest" href="{{ (view.meeting_url ~ '#p' ~ q.passage_number) | prefixed }}">{% trans %}Read the rest in the meeting{% endtrans %}</a>{% endif %}
   {% endif %}
+  {% if q.span_dropped_at %}<p class="sp-quote-note" data-testid="quote-span-dropped">{% trans %}The quoted words changed in a transcript edit; showing the whole passage{% endtrans %}</p>{% endif %}
   <p class="sp-quote-provenance" data-testid="quote-provenance">{{ view.provenance }}</p>
 </li>
 {% endfor %}
