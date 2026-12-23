@@ -88,7 +88,8 @@ def test_pick_a_version_and_a_sprint_from_the_keyboard(
     number = int(admin_page.url.rstrip("/").split("/meetings/")[1].split("/")[0])
     stored = api_client.get(f"/api/v1/projects/{project}/meetings/{number}/").json()
     assert stored["ends_at"].startswith("2026-12-11T09:00"), stored  # 16:00 in Bangkok
-    page.open(project, number, "edit/")
+    admin_page.goto(f"/projects/{project}/meetings/{number}/edit/")
+    form.wait_ready()
     expect(form.end_date).to_have_value("2026-12-11")
     expect(form.version_chosen).to_contain_text("Orchid 1.0")
     tracker.assert_no_errors()

@@ -475,6 +475,8 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 .sp-meeting-form-zone { grid-column: 1 / -1; max-width: 26rem; }
 .sp-meeting-form-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0 var(--sp-space-lg); }
 /* Version and Sprint: the chosen value as a chip above the search field (meetingFormChoice). */
+/* Each keeps its group spacing in the grid: as the last child, .form-group:last-child would drop it. */
+.sp-meeting-form-plan > .form-group { margin-bottom: var(--sp-space-xl); }
 .sp-meeting-pick { min-width: 0; }
 .sp-meeting-pick-chosen { display: flex; margin: 0 0 var(--sp-space-xs); }
 .sp-meeting-pick-chosen[hidden], .sp-meeting-pick-note[hidden] { display: none; }
