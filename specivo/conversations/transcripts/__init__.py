@@ -6,8 +6,10 @@ hostile input: it either returns passages with warnings, or no passages and
 fatal errors, never raising for bad input.
 
 Formats (see :mod:`.detect`): ``vtt`` (:mod:`.vtt`), ``srt`` (:mod:`.srt`),
-``whisperx_json`` (:mod:`.whisperx`), ``plain`` (:mod:`.plain`) and the
-canonical ``specivo_json`` (:mod:`.canonical`). Shared steps: :mod:`.decode`
+``whisperx_json`` (:mod:`.whisperx`), ``plain`` (:mod:`.plain`), the
+canonical ``specivo_json`` (:mod:`.canonical`) and ``speech-transcript`` of
+Specivo Speech (:mod:`.speech`; :func:`parse_speech_transcript` takes the
+document already loaded, as a speech job holds it). Shared steps: :mod:`.decode`
 (size, encoding), :mod:`.finalize` (clean-up, order checks, limits).
 """
 
@@ -24,6 +26,7 @@ from specivo.conversations.transcripts.jsonfields import load_json
 from specivo.conversations.transcripts.plain import parse_plain
 from specivo.conversations.transcripts.result import (
     FATAL_CODES,
+    INFO_CODES,
     FatalParseError,
     IssueCode,
     ParsedPassage,
@@ -34,6 +37,8 @@ from specivo.conversations.transcripts.result import (
     SpeakerCount,
     fatal,
 )
+from specivo.conversations.transcripts.speech import FORMAT_NAME as SPEECH_FORMAT
+from specivo.conversations.transcripts.speech import parse_speech
 from specivo.conversations.transcripts.srt import parse_srt
 from specivo.conversations.transcripts.vtt import parse_vtt
 from specivo.conversations.transcripts.whisperx import parse_whisperx
@@ -41,24 +46,27 @@ from specivo.conversations.transcripts.whisperx import parse_whisperx
 __all__ = [
     "FATAL_CODES",
     "FORMATS",
+    "INFO_CODES",
     "IssueCode",
     "ParseIssue",
     "ParseResult",
     "ParsedPassage",
     "SpeakerCount",
     "parse",
+    "parse_speech_transcript",
     "to_canonical_json",
 ]
 
-_TEXT_PARSERS: dict[str, Callable[[str, Report], list[RawCue]]] = {
+# Text formats read the decoded text, JSON formats the loaded document.
+_PARSERS: dict[str, Callable[[Any, Report], list[RawCue]]] = {
     "vtt": parse_vtt,
     "srt": parse_srt,
     "plain": parse_plain,
-}
-_JSON_PARSERS: dict[str, Callable[[Any, Report], list[RawCue]]] = {
     "whisperx_json": parse_whisperx,
     "specivo_json": parse_canonical,
+    SPEECH_FORMAT: parse_speech,
 }
+_TEXT_FORMATS = frozenset({"vtt", "srt", "plain"})
 
 
 def _resolve_format(text: str, filename: str | None, format: str | None) -> str:
@@ -75,13 +83,32 @@ def _resolve_format(text: str, filename: str | None, format: str | None) -> str:
     return detected
 
 
-def _raw_cues(text: str, chosen: str, report: Report) -> tuple[str, list[RawCue]]:
-    if chosen in _TEXT_PARSERS:
-        return chosen, _TEXT_PARSERS[chosen](text, report)
+def _source(text: str, chosen: str) -> tuple[str, Any]:
+    """The format and what its parser reads: the text, or the loaded JSON (whose shape picks the format)."""
+    if chosen in _TEXT_FORMATS:
+        return chosen, text
     data = load_json(text)
-    if chosen == JSON_FAMILY:
-        chosen = json_format(data)
-    return chosen, _JSON_PARSERS[chosen](data, report)
+    return (json_format(data) if chosen == JSON_FAMILY else chosen), data
+
+
+def _finished(chosen: str, cues: list[RawCue], report: Report) -> ParseResult:
+    passages, speakers = finalize(cues, report)
+    return ParseResult(
+        format=chosen,
+        passages=tuple(passages),
+        speakers=speakers,
+        warnings=tuple(report.warnings),
+        warning_counts=dict(report.counts),
+    )
+
+
+def _failed(chosen: str | None, report: Report, exc: FatalParseError) -> ParseResult:
+    return ParseResult(
+        format=chosen if chosen in FORMATS else None,
+        warnings=tuple(report.warnings),
+        errors=tuple(exc.issues),
+        warning_counts=dict(report.counts),
+    )
 
 
 def parse(content: bytes, filename: str | None = None, format: str | None = None) -> ParseResult:
@@ -94,20 +121,21 @@ def parse(content: bytes, filename: str | None = None, format: str | None = None
     chosen: str | None = format if format in FORMATS else None
     try:
         text = decode(content)
-        chosen = _resolve_format(text, filename, format)
-        chosen, cues = _raw_cues(text, chosen, report)
-        passages, speakers = finalize(cues, report)
+        chosen, source = _source(text, _resolve_format(text, filename, format))
+        return _finished(chosen, _PARSERS[chosen](source, report), report)
     except FatalParseError as exc:
-        return ParseResult(
-            format=chosen if chosen in FORMATS else None,
-            warnings=tuple(report.warnings),
-            errors=tuple(exc.issues),
-            warning_counts=dict(report.counts),
-        )
-    return ParseResult(
-        format=chosen,
-        passages=tuple(passages),
-        speakers=speakers,
-        warnings=tuple(report.warnings),
-        warning_counts=dict(report.counts),
-    )
+        return _failed(chosen, report, exc)
+
+
+def parse_speech_transcript(data: Any) -> ParseResult:
+    """Parse a ``speech-transcript`` document that is already loaded (a Specivo Speech result).
+
+    The same result as :func:`parse` of the file, without decoding or loading
+    it again. The caller bounds the document's size first, as :func:`parse`
+    does with ``TRANSCRIPT_MAX_BYTES``; the passage limits apply here too.
+    """
+    report = Report()
+    try:
+        return _finished(SPEECH_FORMAT, parse_speech(data, report), report)
+    except FatalParseError as exc:
+        return _failed(SPEECH_FORMAT, report, exc)

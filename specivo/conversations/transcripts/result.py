@@ -29,6 +29,7 @@ class IssueCode(StrEnum):
     TOO_LARGE = "too_large"
     TOO_MANY_PASSAGES = "too_many_passages"
     BAD_ENCODING = "bad_encoding"
+    UNSUPPORTED_VERSION = "unsupported_version"
     # Warnings: the transcript is imported.
     BAD_TIMESTAMP = "bad_timestamp"
     OUT_OF_ORDER = "out_of_order"
@@ -39,6 +40,11 @@ class IssueCode(StrEnum):
     MARKUP_STRIPPED = "markup_stripped"
     DUPLICATE_CUE = "duplicate_cue"
     SPEAKER_TRUNCATED = "speaker_truncated"
+    # Reported by the tool that made the transcript (Specivo Speech): a warning
+    # of the service or a partial transcript.
+    SPEECH_WARNING = "speech_warning"
+    # Information, not a problem: a model a stage of Specivo Speech ran.
+    SPEECH_MODEL = "speech_model"
 
 
 FATAL_CODES = frozenset(
@@ -51,8 +57,12 @@ FATAL_CODES = frozenset(
         IssueCode.TOO_LARGE,
         IssueCode.TOO_MANY_PASSAGES,
         IssueCode.BAD_ENCODING,
+        IssueCode.UNSUPPORTED_VERSION,
     }
 )
+
+# Report entries that inform without warning: listed with the warnings, not counted as ones.
+INFO_CODES = frozenset({IssueCode.SPEECH_MODEL})
 
 
 @dataclass(frozen=True, slots=True)
