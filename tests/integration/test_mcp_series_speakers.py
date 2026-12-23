@@ -8,13 +8,15 @@ may not open it, word for word like a series that does not exist.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.register.meetings import specivo_series_speakers
 from specivo.models.meeting_series import MeetingSeriesSpeaker
-from specivo.schemas.meeting_series import MeetingSeriesCreate
+from specivo.schemas.meeting_series import MeetingSeriesCreate, MeetingSeriesUpdate
 from specivo.services.meeting_series_service import MeetingSeriesService
 from tests.integration.mcp_meeting_world import audit_rows, call, refused_fresh, use_test_session  # noqa: F401
 from tests.integration.meeting_world import World, build_world
@@ -152,3 +154,34 @@ async def test_memory_id_only_with_forget(db_session: AsyncSession, world: World
     )
     assert "memory_id" in message
     assert await db_session.scalar(select(MeetingSeriesSpeaker.id).where(MeetingSeriesSpeaker.id == memory_id))
+
+
+async def test_list_names_prepared_meetings_off_the_current_rule(db_session: AsyncSession, world: World) -> None:
+    service = MeetingSeriesService()
+    author = world.user("author")
+    monday = (datetime.now(UTC) + timedelta(days=14)).date()
+    monday -= timedelta(days=monday.weekday())
+    data = MeetingSeriesCreate.model_validate(
+        {
+            "name": "Weekly planning",
+            "dtstart": f"{monday.isoformat()}T10:00:00",
+            "timezone": "Asia/Bangkok",
+            "recurrence": {"freq": "weekly", "byday": ["MO"]},
+        }
+    )
+    series = await service.create(db_session, world.project, data, author)
+    first = series.dtstart.astimezone(UTC)
+    meeting, _created = await service.materialise(db_session, world.project, series, first, author)
+    await db_session.commit()
+    plain = await call(world, "member", specivo_series_speakers, project_key=KEY, series_id=series.id)
+    assert plain.splitlines() == [f"Remembered speakers of series {series.id}: none."]
+
+    change = MeetingSeriesUpdate.model_validate(
+        {"lock_version": series.lock_version, "recurrence": {"freq": "weekly", "byday": ["TU"]}}
+    )
+    await service.update(db_session, world.project, series, change, author)
+    await db_session.commit()
+    out = await call(world, "member", specivo_series_speakers, project_key=KEY, series_id=series.id)
+    assert out.splitlines()[-1] == (
+        f"Prepared meetings off the series' current rule (move or delete them): meeting:{KEY}/{meeting.number}"
+    )

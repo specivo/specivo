@@ -222,6 +222,13 @@ class MeetingSeriesOut(BaseModel):
     next_occurrence_at: datetime | None = Field(
         default=None, description="The next occurrence from now that is not cancelled, within a year"
     )
+    off_rule_meetings: list[int] = Field(
+        default_factory=list,
+        description=(
+            "Numbers of the scheduled future meetings of the series (that you may open) whose time and "
+            "occurrence the current rule no longer has; they keep their time until someone moves or deletes them"
+        ),
+    )
     lock_version: int
     created_at: datetime
     updated_at: datetime

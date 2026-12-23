@@ -14,6 +14,9 @@
 - ``GET /{id}/agenda/?occurrence_at=``: the agenda block alone (htmx).
 - ``POST /{id}/occurrences/`` (``occurrence_at``, ``action`` = ``prepare`` or
   ``cancel``) and ``POST /{id}/speakers/{memory_id}/delete/``.
+- ``POST /{id}/meetings/{n}/delete/``: delete a prepared meeting the rule no
+  longer has, from the page's "off the schedule" notice (``delete_meetings``,
+  no transcript or recording; ``meeting_series_off_rule``).
 - ``GET /projects/{key}/meeting-series/topics/?q=``: the standing topic
   picker's suggestions, issues of the project the writer may see.
 
@@ -41,11 +44,13 @@ from specivo.core.utils import utcnow
 from specivo.models.meeting import VISIBILITIES
 from specivo.services.issue_service import IssueService
 from specivo.services.meeting_access import require_access
+from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_series_access import open_series
 from specivo.services.meeting_series_memory import forget
+from specivo.services.meeting_series_off_rule import delete_off_rule
 from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_series_service import MeetingSeriesService
-from specivo.services.permission_service import Permission
+from specivo.services.permission_service import Permission, check_permission
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.meeting_form import FormError
 from specivo.web.meeting_pages_base import TIMEZONES, can_manage, default_zone, nav, render, save
@@ -65,6 +70,7 @@ from specivo.web.meeting_series_view import (
     occurrence_at_value,
     occurrence_param,
     occurrence_rows,
+    off_rule_rows,
     rule_text,
 )
 from specivo.web.meeting_view import when, when_at
@@ -83,11 +89,12 @@ _series = MeetingSeriesService()
 _pages = MeetingSeriesPageService()
 _issues = IssueService()
 
-_NOTICES = frozenset({"created", "saved", "cancelled", "forgotten"})
+_NOTICES = frozenset({"created", "saved", "cancelled", "forgotten", "deleted"})
 _ERRORS = {
     "series_disabled": "disabled",
     "not_an_occurrence": "occurrence",
     "occurrence_held": "held",
+    "off_rule_not_deletable": "not_deletable",
 }
 SeriesId = Annotated[int, Path(ge=1, le=MAX_DB_INT)]
 
@@ -305,6 +312,9 @@ async def series_detail(
             "past": [{"meeting": m, "when": when(m, user.timezone)} for m in page.past],
             "past_total": page.past_total,
             "speakers": page.speakers,
+            "off_rule": off_rule_rows(list(page.off_rule), user.timezone),
+            "can_delete": bool(page.off_rule)
+            and await check_permission(user, project.id, Permission.DELETE_MEETINGS, db, request),
             "series_url": series_path(project.key, series.id),
             "meetings_url": f"/projects/{project.key}/meetings/",
             "can_manage": await can_manage(db, user, project, request),
@@ -356,3 +366,25 @@ async def series_speaker_forget(
     series = await _find(db, user, project, series_id, request, Permission.MANAGE_MEETINGS)
     await forget(db, series, memory_id, user)
     return redirect_to(series_path(project.key, series_id) + "?notice=forgotten#speakers", 303)
+
+
+@router.post("/projects/{project_key}/meeting-series/{series_id}/meetings/{number}/delete/", response_model=None)
+async def series_off_rule_delete(
+    request: Request,
+    series_id: SeriesId,
+    number: Annotated[int, Path(ge=1, le=MAX_DB_INT)],
+    user: WebUser,
+    project: ProjectForReader,
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """Delete a meeting of the series that is off its rule and has no transcript or recording."""
+    series = await _find(db, user, project, series_id, request)
+    project, meeting = await find_meeting(db, project.key, number, user, Permission.DELETE_MEETINGS, request=request)
+    try:
+        async with db.begin_nested():
+            await delete_off_rule(db, series, meeting, user, utcnow())
+    except AppError as exc:
+        if exc.code not in _ERRORS:
+            raise
+        return redirect_to(series_path(project.key, series_id) + f"?error={_ERRORS[exc.code]}#sp-series-off-rule", 303)
+    return redirect_to(series_path(project.key, series_id) + "?notice=deleted#sp-series-off-rule", 303)

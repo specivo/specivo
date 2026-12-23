@@ -604,6 +604,21 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 .sp-occurrence-current { box-shadow: inset 3px 0 0 var(--sp-accent); padding-left: var(--sp-space-sm); }
 .sp-series-past-row { grid-template-columns: minmax(0, 1fr) auto; }
 
+/* Prepared meetings the series' rule no longer has (series page): a warning panel above the next
+   meetings. Their date tiles carry the warning colour on top instead of the accent, so they read
+   as set apart from the schedule. */
+.sp-off-rule {
+  margin: 0 0 var(--sp-space-2xl); padding: var(--sp-space-md) var(--sp-space-lg) var(--sp-space-xs);
+  border: 1px solid var(--sp-warning-border); border-left: 4px solid var(--sp-warning);
+  border-radius: var(--sp-border-radius); background: var(--sp-warning-subtle);
+}
+.sp-off-rule-title { margin: 0; font-size: var(--sp-font-size-base); font-weight: 600; color: var(--sp-warning-text); }
+.sp-off-rule-lead { margin: var(--sp-space-xs) 0 var(--sp-space-sm); max-width: 70ch; font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); }
+.sp-off-rule-list { list-style: none; margin: 0; padding: 0; }
+.sp-off-rule-row { border-bottom-color: var(--sp-warning-border); }
+.sp-off-rule-row:last-child { border-bottom: 0; }
+.sp-off-rule-row .sp-meeting-tile { border-top-color: var(--sp-warning); }
+
 .sp-agenda-for { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); }
 .sp-agenda-title { margin: var(--sp-space-md) 0 var(--sp-space-xs); font-size: var(--sp-font-size-sm); font-weight: 600; }
 .sp-agenda-title:first-child, .sp-agenda-for + .sp-agenda-title { margin-top: 0; }
@@ -673,6 +688,7 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
   .sp-series-row { grid-template-columns: minmax(0, 1fr); }
   .sp-series-row .sp-meeting-row-badges { grid-column: 1; }
   .sp-occurrence-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .sp-off-rule { padding: var(--sp-space-sm) var(--sp-space-md) 0; }
   .sp-series-past-row { grid-template-columns: minmax(0, 1fr); }
   .sp-series-past-row .sp-meeting-row-badges { grid-column: 1; }
   .sp-meeting-tile { width: 3rem; height: 3rem; }

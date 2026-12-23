@@ -14,6 +14,9 @@ page never shows what the API would hide:
 - **Past meetings** go through ``MeetingService.list_for_reader`` with the
   series filter, so a meeting the reader may not open is neither listed nor
   counted.
+- **Meetings off the rule** (``meeting_series_off_rule``): the prepared
+  future meetings the reader may open whose time the current rule no longer
+  has, for the page's notice.
 - **A meeting's place in its series** (previous and next meeting) is read
   only when the reader may open the series, and among the meetings they may
   open.
@@ -35,6 +38,7 @@ from specivo.services.meeting_pages import ONE_MICROSECOND
 from specivo.services.meeting_series_access import visible_series_clause
 from specivo.services.meeting_series_agenda import MeetingAgendaService
 from specivo.services.meeting_series_memory import Remembered, remembered
+from specivo.services.meeting_series_off_rule import off_rule_meetings
 from specivo.services.meeting_series_service import MeetingSeriesService
 from specivo.services.meeting_service import MeetingFilters, MeetingService
 
@@ -68,6 +72,8 @@ class SeriesPage:
     speakers: list[Remembered]
     #: The agenda asked for is not an occurrence (a stale link): the next occurrence's is shown instead.
     agenda_missed: bool = False
+    #: Prepared future meetings the reader may open that the current rule no longer has, by start.
+    off_rule: tuple[Meeting, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +161,7 @@ class MeetingSeriesPageService:
             past_total=past_total,
             speakers=await remembered(session, series, reader),
             agenda_missed=missed,
+            off_rule=tuple((await off_rule_meetings(session, [series], reader, now)).get(series.id, [])),
         )
 
     async def agenda(
