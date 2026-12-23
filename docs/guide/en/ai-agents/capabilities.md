@@ -660,8 +660,8 @@ shows them a page at a time:
   **On the agent's machine** page separately. When one has more than 20 items, previous and next links
   and a page size (20, 50 or 100) appear below it and load that section in place.
 - **Issues**, **Subagents**, **AI usage** and **By issue** have an **Issue** field. It suggests only the
-  issues of this session that you can see; pick one to narrow the section to it (subagents and usage
-  entries on that issue). The chip's cross clears it. A key that is not one of the session's issues you
+  issues of this session that you can see, five at a time: type part of a key or subject to narrow them.
+  Pick one to narrow the section to it (subagents and usage entries on that issue). The chip's cross clears it. A key that is not one of the session's issues you
   can see matches nothing.
 - Under **On the agent's machine**, the files, commands, MCP servers, commits, timeline spans and
   per-day rows show 20 at a time, with **Show more** for the next 20.
@@ -692,8 +692,9 @@ assigns each step to the thread whose reported timeline covers it, within 5 seco
 - Two subagents running in parallel on different issues are told apart by the issue. On the same issue,
   or for calls that name no issue (`whoami`, searches), the steps stay on the parent.
 
-On a parent's page, **In Specivo** has a **Thread** filter (**All**, **Main**, each subagent and
-**Unassigned**), and each step shows its thread. Both appear only when you can see at least one
+On a parent's page, **In Specivo** has a **Thread** filter (**All**, **Main**, **Unassigned** and each
+subagent), and each step shows its thread. With many subagents the filter shows the first 17, and
+**Show 20 more subagents** adds the next ones; the subagent you picked always stays in the filter. Both appear only when you can see at least one
 subagent and the reporter sent the threads' timelines; a step of a thread you cannot see shows as **Unassigned**.
 
 ![In Specivo on a parent session's page: the Thread filter, and each step labelled Main, a subagent or Unassigned](../../assets/img/agent-session-threads.webp)
