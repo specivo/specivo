@@ -29,10 +29,10 @@ Two other paths carry the meeting's words into other items, both recorded
   (``MeetingActionItemService.create_issue``): its subject is the item's
   text. An item with an excerpt is recorded with the excerpt's numbers. For
   one without, whether its text came from the transcript cannot be known
-  (an item's excerpt is cleared when its passages are deleted, and a typed
-  item may repeat what was said), so every action item of a meeting with a
-  transcript is recorded, with no numbers. An item of a meeting without a
-  transcript (and without an excerpt) holds no transcript words: none.
+  (an item's excerpt is cleared when its passages are deleted, a typed item
+  may repeat what was said, and a transcript imported later may hold the
+  words typed during the meeting), so every action item's issue is
+  recorded, with no numbers.
 - a decision whose source is an excerpt of the meeting (marked from a
   selection, which the dialog prefills, or named by a passage ref;
   :func:`record_decision`), at create and whenever an update gives it a

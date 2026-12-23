@@ -122,9 +122,9 @@ them too: the dialog fills its subject from the selection, and you may have type
 into it. Two more kinds of item may hold them:
 
 - an issue made from an **action item**: its subject is the action item's text, which may be the
-  transcript's words. Every issue made from an action item of a meeting with a transcript counts,
-  with or without passages behind the item, because Specivo cannot tell whether its text was typed
-  or taken from what was said;
+  transcript's words. Every issue made from an action item counts, with or without passages behind
+  the item, and also when the transcript is imported only later, because Specivo cannot tell
+  whether its text was typed or taken from what was said;
 - a **decision** whose source is a selection of the meeting's passages (marked from the selection
   toolbar, which fills in its title and statement) or one passage (`meeting:ACME/12#p34` as its
   source): its title and statement may hold the words.
@@ -141,10 +141,12 @@ once, and it tells you which issues and decisions hold a copy:
   as long as the redaction stands: "Issues and decisions made from this transcript hold or may hold
   words a redaction hid".
 - Specivo does not change those items. Edit each description, title or statement to remove the
-  words; the item's own history keeps the earlier version.
+  words; an issue's own history keeps the earlier version, a decision keeps none.
 - Issues made from action items and decisions are always listed as "may hold the words", after any
   redaction of the meeting. A deleted decision is no longer listed; an issue stays listed after its
   action item is deleted.
+- A decision whose source is the whole meeting (`meeting:ACME/12`, no passage) is not listed, nor
+  words typed into a decision or issue later: anyone can type any text.
 - Issues created from passages without the quote, issues created before Specivo 0.21.0 that were
   still linked to their passages at the upgrade, and issues
   created before a later import into the transcript (replace or append) or the delete of a passage

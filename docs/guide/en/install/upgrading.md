@@ -252,7 +252,7 @@ and the issues made from the meeting's action items (see
 [Issues and decisions that hold a copy of the words](../projects/meeting-review.md#issues-and-decisions-that-hold-a-copy-of-the-words)).
 Migration `0180` adds `decision_id` to `passage_quote_copies` and records, as "may hold the words",
 every existing decision with an excerpt of a meeting as its source and every issue made from an
-action item of a meeting with a transcript. A decision whose passages were deleted before the upgrade
+action item. A decision whose passages were deleted before the upgrade
 lost its excerpt and is not listed. In the REST response, `quote_copies` gets a `decisions` list and
 every entry a `kind` (`issue` or `decision`); `hidden_count` counts both. No action is needed.
 

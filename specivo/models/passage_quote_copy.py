@@ -6,7 +6,7 @@
     action item of a meeting with a transcript, and a decision whose source
     is an excerpt of the meeting (marked from a selection, or named by a
     passage ref). The item holds the words as they were then, in its text
-    and its history; a later redaction does not reach them, so it lists the
+    (and, for an issue, its history); a later redaction does not reach them, so it lists the
     items holding a copy (``specivo.services.quote_copies``).
 
     Exactly one target: ``issue_id`` or ``decision_id``

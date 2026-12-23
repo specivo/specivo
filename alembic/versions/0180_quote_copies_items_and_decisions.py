@@ -16,12 +16,12 @@ the meeting, so every redaction of the meeting lists it):
 - each decision whose source is an excerpt of a meeting
   (``source_excerpt_id`` with ``source_meeting_id``): marked from a selection
   or named by a passage ref, its title and statement may hold the words;
-- each issue made from an action item of a meeting with a transcript
-  (``transcript_status`` other than ``none``) or from an action item with an
-  excerpt: its subject is the item's text, which may be the transcript's
-  words. Whether the text came from the transcript cannot be known (an
-  item's excerpt is cleared when its passages go, and an item typed by hand
-  may repeat what was said), so every such issue is recorded.
+- each issue made from an action item: its subject is the item's text,
+  which may be the transcript's words. Whether the text came from the
+  transcript cannot be known (an item's excerpt is cleared when its
+  passages go, an item typed by hand may repeat what was said, and a
+  transcript imported later may hold the words typed during the meeting),
+  so every such issue is recorded.
 
 ``copied_numbers`` and ``copied_parts`` are what the excerpt covers now
 (both ends of each part and the passages between them), for information
@@ -64,7 +64,11 @@ WITH sources AS (
     FROM meeting_action_items a
     JOIN meetings m ON m.id = a.meeting_id
     JOIN issues i ON i.id = a.issue_id
-    WHERE a.excerpt_id IS NOT NULL OR m.transcript_status <> 'none'
+    -- A downgrade keeps these rows: upgrading again adds none twice.
+    WHERE NOT EXISTS (
+        SELECT 1 FROM passage_quote_copies q
+        WHERE q.issue_id = a.issue_id AND q.conversation_id = m.conversation_id AND q.quote_copy = 'unknown'
+    )
 ),
 excerpts AS (
     SELECT DISTINCT excerpt_id, conversation_id FROM sources WHERE excerpt_id IS NOT NULL
@@ -115,8 +119,7 @@ ORDER BY s.created_at, s.issue_id, s.decision_id
 def upgrade() -> None:
     op.execute("ALTER TABLE passage_quote_copies ALTER COLUMN issue_id DROP NOT NULL")
     op.execute(
-        "ALTER TABLE passage_quote_copies"
-        " ADD COLUMN decision_id INTEGER REFERENCES decisions (id) ON DELETE CASCADE"
+        "ALTER TABLE passage_quote_copies ADD COLUMN decision_id INTEGER REFERENCES decisions (id) ON DELETE CASCADE"
     )
     op.execute(
         "ALTER TABLE passage_quote_copies ADD CONSTRAINT ck_passage_quote_copies_one_target"

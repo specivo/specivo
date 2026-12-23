@@ -120,7 +120,7 @@ async def test_an_issue_from_an_action_item_with_an_excerpt_is_listed_on_a_later
     assert copies["decisions"] == [] and copies["hidden_count"] == 0
 
 
-async def test_an_action_item_without_an_excerpt_is_recorded_only_in_a_meeting_with_a_transcript(
+async def test_an_action_item_without_an_excerpt_is_recorded_also_before_a_transcript(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     number = await _meeting(client, world)
@@ -129,10 +129,14 @@ async def test_an_action_item_without_an_excerpt_is_recorded_only_in_a_meeting_w
     assert row.quote_copy == "unknown" and row.copied_numbers == [] and row.copied_parts is None
     assert _refs(await _redact(client, world, number, 1), "issues") == [("issue", typed["issue_ref"], "unknown")]
 
-    # A meeting without a transcript has no words to carry: nothing is recorded.
+    # A meeting without a transcript yet: one imported later may hold the typed words.
     bare = await _meeting(client, world, transcript=False)
     plain = await _item_issue(client, world, bare)
-    assert await _rows(db_session, issue_id=plain["issue_id"]) == []
+    [row] = await _rows(db_session, issue_id=plain["issue_id"])
+    assert row.quote_copy == "unknown" and row.copied_numbers == []
+    resp = await import_transcript(client, world, bare, *CUES)
+    assert resp.status_code == 201, resp.text
+    assert _refs(await _redact(client, world, bare, 2), "issues") == [("issue", plain["issue_ref"], "unknown")]
 
 
 async def test_the_issue_record_outlives_its_action_item(
@@ -214,6 +218,34 @@ async def test_an_update_that_gives_a_decision_a_passage_source_records_it(
     assert resp.status_code == 200, resp.text
     [row] = await _rows(db_session, decision_id=decision_id)
     assert row.copied_numbers == [3]
+    assert _refs(await _redact(client, world, number, 1), "decisions") == [("decision", made["ref"], "unknown")]
+
+
+async def test_later_updates_of_a_decisions_source_keep_its_records(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await _meeting(client, world)
+    source = f"meeting:{world.project.key}/{number}#p2"
+    body = {"title": "Rotate the vault code", "statement": "Rotated on Monday.", "source": source}
+    resp = await call(client, world, "manager", "POST", _decisions(world), json=body)
+    assert resp.status_code == 201, resp.text
+    made = resp.json()
+    path = f"{_decisions(world)}{made['number']}/"
+    decision_id = await _decision_id(db_session, world, world.project.key, made["number"])
+
+    async def patch(changes: dict) -> None:
+        current = (await call(client, world, "manager", "GET", path)).json()
+        resp = await call(
+            client, world, "manager", "PATCH", path, json={"lock_version": current["lock_version"], **changes}
+        )
+        assert resp.status_code == 200, resp.text
+
+    await patch({"source": source})  # the same passage keeps its excerpt: no second record
+    assert [r.copied_numbers for r in await _rows(db_session, decision_id=decision_id)] == [[2]]
+    await patch({"source": f"meeting:{world.project.key}/{number}#p4"})  # a new excerpt: recorded too
+    assert [r.copied_numbers for r in await _rows(db_session, decision_id=decision_id)] == [[2], [4]]
+    await patch({"source": None})  # the words may still be in it: the records stay
+    assert len(await _rows(db_session, decision_id=decision_id)) == 2
     assert _refs(await _redact(client, world, number, 1), "decisions") == [("decision", made["ref"], "unknown")]
 
 

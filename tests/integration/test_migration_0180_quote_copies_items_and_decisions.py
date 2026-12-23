@@ -5,8 +5,8 @@ without one; decisions with an excerpt source (a range: its middle passage is
 named too), with the meeting alone as source, and with no source; action
 items with an issue (with an excerpt, without one, and one in the meeting
 without a transcript) and one without an issue. After the upgrade the
-decision with an excerpt and the two action-item issues of the meeting with a
-transcript have an ``unknown`` row each, with the numbers and parts the
+decision with an excerpt and the three action-item issues have an
+``unknown`` row each, with the numbers and parts the
 excerpt covers (none without one), dated by the decision or the issue; the
 others get none. A decision row goes with its decision. The downgrade drops
 the decision rows and ``decision_id`` and keeps the issue rows.
@@ -250,7 +250,7 @@ async def test_decisions_and_action_item_issues_become_unknown_copies_and_downgr
         with_excerpt, typed, bare = await _issue(1), await _issue(2), await _issue(3)
         await _item(ids["meeting"], ids["project"], with_excerpt, await _excerpt(conv, 3))
         await _item(ids["meeting"], ids["project"], typed, None)
-        await _item(ids["bare"], ids["project"], bare, None)  # no transcript: nothing to carry
+        await _item(ids["bare"], ids["project"], bare, None)  # no transcript yet: one may be imported later
         await _item(ids["meeting"], ids["project"], None, await _excerpt(conv, 1))  # no issue
 
         _alembic("upgrade", head)
@@ -260,6 +260,7 @@ async def test_decisions_and_action_item_issues_become_unknown_copies_and_downgr
             ("decision", ranged): (conv, None, "unknown", [2, 3, 4], whole, True),
             ("issue", with_excerpt): (conv, None, "unknown", [3], one, True),
             ("issue", typed): (conv, None, "unknown", [], None, True),
+            ("issue", bare): (ids["bare_conversation"], None, "unknown", [], None, True),
         }
         # Exactly one target per row.
         with pytest.raises(IntegrityError, match="ck_passage_quote_copies_one_target"):
@@ -283,7 +284,14 @@ async def test_decisions_and_action_item_issues_become_unknown_copies_and_downgr
 
         _alembic("downgrade", previous)
         assert not await _column()
-        assert set(await _copies(decisions=False)) == {("issue", with_excerpt), ("issue", typed)}
+        kept = {("issue", with_excerpt), ("issue", typed), ("issue", bare)}
+        assert set(await _copies(decisions=False)) == kept
+        # Upgrading again adds the kept issue rows no second time.
+        _alembic("upgrade", head)
+        rows = await _execute(
+            "SELECT count(*) FROM passage_quote_copies WHERE issue_id IN (:a, :b, :c)", a=with_excerpt, b=typed, c=bare
+        )
+        assert rows[0][0] == 3
     finally:
         _alembic("upgrade", "head")
         await _cleanup()

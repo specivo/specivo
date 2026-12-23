@@ -29,8 +29,8 @@ which for an agent acting for a person means both may, rule 5 of
   transcript is copied into the issue, but the item's text may be the
   transcript's words: the issue is recorded as an ``unknown`` quote copy
   (``quote_copies.record_unknown``, with the item's excerpt when it has
-  one) when the item has an excerpt or the meeting has a transcript, so a
-  redaction of the meeting lists it. The write takes the transcript's lock
+  one), so a redaction of the meeting lists it: every item, since a
+  transcript imported later may hold the words typed into it. The write takes the transcript's lock
   (after the meeting's, before the item's row), so a redaction lists the
   issue or comes before it.
 
@@ -47,7 +47,7 @@ from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedErr
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
-from specivo.models.meeting import TRANSCRIPT_NONE, Meeting, MeetingParticipant
+from specivo.models.meeting import Meeting, MeetingParticipant
 from specivo.models.meeting_action_item import STATUS_DONE, STATUS_DROPPED, STATUS_OPEN, MeetingActionItem
 from specivo.models.project import Project
 from specivo.schemas.issue import IssueCreate
@@ -258,8 +258,7 @@ class MeetingActionItemService:
             actor,
         )
         item.issue_id = issue.id
-        if item.excerpt_id is not None or meeting.transcript_status != TRANSCRIPT_NONE:
-            await quote_copies.record_unknown(session, meeting.conversation_id, (ISSUE, issue.id), item.excerpt_id)
+        await quote_copies.record_unknown(session, meeting.conversation_id, (ISSUE, issue.id), item.excerpt_id)
         await session.flush()
         await session.refresh(item)
         return issue, item
