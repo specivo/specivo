@@ -16,10 +16,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from specivo.core.i18n import activate, deactivate, join_date_time
-from specivo.mcp.tools.agenda import _times
-from specivo.services.calendar_model import CalendarItem
+from specivo.core.time_span import end_day, span_end
+from specivo.mcp.tools.agenda import _times, _zone_note
+from specivo.services.calendar_model import CalendarItem, CalendarWindow
 from specivo.web.meeting_view import when_at
-from specivo.web.time_span import end_day, span_end
 
 pytestmark = pytest.mark.unit
 
@@ -161,3 +161,40 @@ def test_agenda_times_carry_the_end_date_when_it_is_a_later_day() -> None:
     assert _times(_item(LONG_START, LONG_END), bangkok) == "10:00-2026-12-11T16:00"
     assert _times(_item(NIGHT_START, NIGHT_END), bangkok) == "22:00-2026-12-11T02:00"
     assert _times(_item(NIGHT_START, NIGHT_END), UTC) == "15:00-19:00"
+
+
+def test_an_end_at_the_next_midnight_stays_on_the_start_day(english) -> None:
+    w = when_at(datetime(2026, 12, 3, 23, 30, tzinfo=UTC), datetime(2026, 12, 4, 0, 0, tzinfo=UTC), "UTC", "UTC")
+    assert (w.start, w.end, w.end_at) == ("23:30", "00:00", "")
+    starts, ends = datetime(2026, 12, 3, 23, 30, tzinfo=UTC), datetime(2026, 12, 4, 0, 0, tzinfo=UTC)
+    assert _times(_item(starts, ends), UTC) == "23:30-00:00"
+    # Past that midnight the day is named, and it is the real end day, never the day before.
+    late = when_at(datetime(2026, 12, 3, 10, 0, tzinfo=UTC), datetime(2026, 12, 5, 0, 0, tzinfo=UTC), "UTC", "UTC")
+    assert late.end_at == "Sat, Dec 5, 00:00"
+
+
+def test_the_end_instant_is_given_for_the_time_element(english) -> None:
+    assert when_at(LONG_START, LONG_END, BANGKOK, "UTC").end_iso == "2026-12-11T09:00:00+00:00"
+    assert when_at(LONG_START, None, BANGKOK, "UTC").end_iso == ""
+
+
+def test_agenda_zone_note_gives_the_planned_end_date() -> None:
+    item = CalendarItem(
+        kind="meeting",
+        title="Night deploy",
+        url="/",
+        project_key="ACME",
+        start=NIGHT_START,
+        end=NIGHT_END,
+        all_day=False,
+        timezone=BANGKOK,
+    )
+    window = CalendarWindow(
+        since=datetime(2026, 12, 10, tzinfo=UTC),
+        until=datetime(2026, 12, 11, tzinfo=UTC),
+        zone=UTC,
+        zone_name="UTC",
+        today=NIGHT_START.date(),
+        now=NIGHT_START,
+    )
+    assert _zone_note(item, window) == "(UTC; 22:00-2026-12-11T02:00 Asia/Bangkok)"

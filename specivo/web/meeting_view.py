@@ -5,7 +5,7 @@
   so 10:00 in ``Asia/Bangkok`` reads "03:00" with "10:00 Asia/Bangkok" to a
   reader in UTC, and just "10:00" to a reader in Bangkok. When the end falls
   on another local day than the start (in that zone), its day is named too:
-  "10:00 – Fri, Dec 11, 16:00" (``specivo.web.time_span``).
+  "10:00 – Fri, Dec 11, 16:00" (``specivo.core.time_span``).
 - **Passages** become rows: the speaker is shown at the start of a turn (a
   change of speaker) and kept for screen readers on the others; each row has
   its time as text and the second the recording should seek to (the
@@ -26,9 +26,9 @@ from specivo.core.constants import (
     TRANSCRIPT_MAX_SPEAKER_CHARS,
 )
 from specivo.core.i18n import format_date, join_date_time, recipient_timezone
+from specivo.core.time_span import end_day
 from specivo.services.meeting_media_access import download_only
 from specivo.services.meeting_pages import speaker_key
-from specivo.web.time_span import end_day
 
 if TYPE_CHECKING:
     from specivo.conversations.schemas.transcript import PassageOut
@@ -49,6 +49,7 @@ class When:
 
     ``end_at`` (and ``planned_end_at``) is the end's day and time when the end falls on another local
     day than the start, else ""; ``planned_start_at`` is then the planned start's day and time.
+    ``end_iso`` is the end instant in UTC (ISO 8601), "" without an end.
     """
 
     day: str
@@ -61,6 +62,7 @@ class When:
     planned_end: str = ""
     planned_zone: str = ""
     end_at: str = ""
+    end_iso: str = ""
     planned_start_at: str = ""
     planned_end_at: str = ""
 
@@ -99,6 +101,7 @@ def when_at(
         zone=zone_name(zone),
         iso=starts.astimezone(UTC).isoformat(),
         end_at=_end_at(starts, ends, zone, skeleton),
+        end_iso=ends.astimezone(UTC).isoformat() if ends is not None else "",
     )
     planned = recipient_timezone(planned_zone)
     if zone_name(planned) == out.zone:

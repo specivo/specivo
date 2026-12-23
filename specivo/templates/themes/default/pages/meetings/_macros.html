@@ -32,7 +32,11 @@
    line, which then starts with the planned start's day instead of ending with it. #}
 {% macro time_range(w, testid="meeting-when") %}
 <span class="sp-meeting-when" data-testid="{{ testid }}">
-  <time datetime="{{ w.iso }}">{{ w.start }}{% if w.end_at %} &ndash; <span class="sp-meeting-end-day" data-testid="meeting-end-day">{{ w.end_at }}</span>{% elif w.end %}&ndash;{{ w.end }}{% endif %}</time>
+  {% if w.end_at %}
+  <span class="sp-meeting-range"><time datetime="{{ w.iso }}">{{ w.start }}</time> &ndash; <time class="sp-meeting-end-day" datetime="{{ w.end_iso }}" data-testid="{{ testid }}-end-day">{{ w.end_at }}</time></span>
+  {% else %}
+  <time datetime="{{ w.iso }}">{{ w.start }}{% if w.end %}&ndash;{{ w.end }}{% endif %}</time>
+  {% endif %}
   <span class="sp-meeting-zone">{{ w.zone }}</span>
   {% if w.other_zone %}
   {% if w.planned_end_at %}{% set planned = w.planned_start_at ~ ' – ' ~ w.planned_end_at %}{% else %}{% set planned = w.planned_start ~ ('–' ~ w.planned_end if w.planned_end else '') %}{% endif %}

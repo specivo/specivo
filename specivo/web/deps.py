@@ -28,10 +28,10 @@ from specivo.core.middleware import (
     ROBOTS_NOINDEX_FOLLOW,
     ROBOTS_STATE_KEY,
 )
+from specivo.core.time_span import span_end
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.web.time_span import span_end
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates" / "themes"
 SHARED_DIR = Path(__file__).resolve().parent.parent / "templates" / "_shared"

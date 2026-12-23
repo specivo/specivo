@@ -160,12 +160,15 @@ async def test_a_same_day_meeting_reads_as_before(client: AsyncClient, world: Wo
 
 async def test_the_calendar_agenda_names_the_end_day(client: AsyncClient, world: World) -> None:
     made = await _long(client, world)
-    for who, expected in (("participant", "10:00 – Fri, Dec 11, 16:00"), ("member", "03:00 – Fri, Dec 11, 09:00")):
+    readers = (("participant", ["10:00", "Fri, Dec 11, 16:00"]), ("member", ["03:00", "Fri, Dec 11, 09:00"]))
+    for who, expected in readers:
         resp = await page(client, world.user(who), "/calendar/?date=2026-12-09")
         assert resp.status_code == 200, resp.text
         tree = parse(resp.text)
         item = next(node for node in tree.find_all(data_testid="cal-item") if node.attrs.get("data-ref") == made["ref"])
-        assert expected in " ".join(item.all_text().split()), item.all_text()
+        times = [node for node in item.iter() if node.tag == "time"]
+        assert [node.all_text().strip() for node in times] == expected
+        assert [node.attrs["datetime"] for node in times] == ["2026-12-10T03:00:00+00:00", "2026-12-11T09:00:00+00:00"]
 
 
 async def test_the_week_block_says_until_the_end_day(client: AsyncClient, world: World) -> None:
@@ -178,6 +181,9 @@ async def test_the_week_block_says_until_the_end_day(client: AsyncClient, world:
     (block,) = column.find_all(data_testid="cal-block")
     text = " ".join(block.all_text().split())
     assert "until Fri, Dec 11, 16:00" in text
+    # The visible end takes its own line (sp-cal-block-end-day), so the day is not cut off mid-text.
+    ends = [node for node in block.iter() if node.has_class("sp-cal-block-end-day")]
+    assert len(ends) == 1 and "Fri, Dec 11, 16:00" in ends[0].all_text()
 
 
 async def test_a_same_day_week_block_keeps_its_time_only(client: AsyncClient, world: World) -> None:

@@ -52,12 +52,12 @@ def test_the_page_and_the_list_name_the_end_day(
 
     admin_page.goto(f"/projects/{project}/meetings/{made['number']}/")
     when = admin_page.get_by_test_id("meeting-when")
-    expect(when.get_by_test_id("meeting-end-day")).to_have_text("Fri, Dec 11, 09:00")
+    expect(when.get_by_test_id("meeting-when-end-day")).to_have_text("Fri, Dec 11, 09:00")
     expect(when.get_by_test_id("meeting-planned")).to_contain_text("Thu, Dec 10, 2026, 10:00 – Fri, Dec 11, 16:00")
     _no_sideways_scroll(admin_page)
 
     admin_page.goto(f"/projects/{project}/meetings/")
     row = admin_page.get_by_test_id("meeting-row-when")
-    expect(row.get_by_test_id("meeting-end-day")).to_have_text("Fri, Dec 11, 09:00")
+    expect(row.get_by_test_id("meeting-row-when-end-day")).to_have_text("Fri, Dec 11, 09:00")
     _no_sideways_scroll(admin_page)
     tracker.assert_no_errors()
