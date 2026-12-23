@@ -700,3 +700,38 @@ async def test_one_chain_of_sends_per_job(
     assert await job_runner.send(db_session, job_id)
     assert len(fake_speech.uploads) == 1
     assert (await _job(db_session, job_id)).next_send_at is None
+
+
+async def test_a_job_ended_elsewhere_while_it_was_created_is_not_reopened(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy import update
+
+    await connect(db_session)
+    await opt_in(db_session, world.project)
+    number = await meeting_with_recording(client, db_session, world)
+    job_id = (await submit(client, world, "author", number)).json()["id"]
+    create = job_runner._create_job
+
+    async def ended_meanwhile(client: Any, request: Any) -> dict[str, Any]:
+        created = await create(client, request)
+        # Another session fails the job; this session's copy of the row is stale now.
+        await db_session.execute(
+            update(SpeechJob)
+            .where(SpeechJob.id == job_id)
+            .values(status="failed", error_code="cancelled", cleanup_status="done")
+            .execution_options(synchronize_session=False)
+        )
+        return created
+
+    monkeypatch.setattr(job_runner, "_create_job", ended_meanwhile)
+    assert not await job_runner.send(db_session, job_id)
+    job = await _job(db_session, job_id)
+    assert job.status == "failed" and job.service_job_id is not None
+    assert job.cleanup_status == "pending"
