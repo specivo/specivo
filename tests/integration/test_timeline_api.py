@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.models.user import User
+from specivo.models.version import Version
 from specivo.services import calendar_service
 from specivo.services.auth_service import _make_access_token
 from tests.integration.timeline_world import NOW, TimelineWorld, build_timeline_world, dated, dec, precedes
@@ -213,6 +214,29 @@ async def test_a_hidden_assignee_filter_answers_like_an_unknown_one(client: Asyn
     assert hidden.status_code == unknown.status_code == 404
     assert error(hidden)["code"] == error(unknown)["code"]
     assert error(hidden)["message"].replace(tw.omar.login, "X") == error(unknown)["message"].replace("nobody_here", "X")
+
+
+async def test_an_unreadable_version_filter_answers_like_an_unknown_one(
+    client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld
+) -> None:
+    elsewhere = Version(project_id=tw.world.hidden.id, name="Hidden 3.1", status="open", sharing="system")
+    db_session.add(elsewhere)
+    await db_session.commit()
+    missing = 2_147_483_000
+
+    hidden = await client.get(url(tw), params={"version": elsewhere.id}, headers=auth(tw.priya))
+    unknown = await client.get(url(tw), params={"version": missing}, headers=auth(tw.priya))
+
+    assert hidden.status_code == unknown.status_code == 404
+    assert error(hidden)["code"] == error(unknown)["code"] == "not_found"
+    assert error(hidden)["field"] == error(unknown)["field"] == "version"
+    assert error(hidden)["message"].replace(str(elsewhere.id), "N") == error(unknown)["message"].replace(
+        str(missing), "N"
+    )
+    assert "Hidden 3.1" not in hidden.text
+    # An administrator may read the other project: the filter applies.
+    admin = await client.get(url(tw), params={"version": elsewhere.id}, headers=auth(tw.admin))
+    assert admin.status_code == 200, admin.text
 
 
 async def test_grouping_by_assignee_over_rest(client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld) -> None:

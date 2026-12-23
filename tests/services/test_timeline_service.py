@@ -12,7 +12,7 @@ import json
 from datetime import date
 
 import pytest
-from sqlalchemy import delete, insert, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError, ValidationError
@@ -24,11 +24,15 @@ from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.services import acting_principal, calendar_service, issue_service, timeline_service
 from specivo.services.api_key_scope import ProjectScope, bound_scope
+from specivo.services.calendar_access import query_readable, readable_issues_clause, resolve_scope
 from specivo.services.calendar_model import (
     DUE_AFTER_VERSION,
     OVERDUE,
+    SCOPE_PROJECT,
     STARTS_BEFORE_PREDECESSOR_ENDS,
     VERSION_OVERDUE,
+    CalendarQuery,
+    CalendarScope,
 )
 from specivo.services.timeline_service import MAX_ROWS, Timeline, TimelineFilters, TimelineService
 from specivo.testing.sql_recorder import recorded_statements
@@ -520,6 +524,33 @@ async def test_hidden_and_unknown_assignee_filters_answer_alike(db_session: Asyn
     assert errors[0] == errors[1]
 
 
+async def test_an_unreadable_version_filter_answers_like_an_unknown_one(
+    db_session: AsyncSession, tw: TimelineWorld
+) -> None:
+    elsewhere = Version(project_id=tw.world.hidden.id, name="Hidden 3.1", status="open", sharing="system")
+    db_session.add(elsewhere)
+    await db_session.flush()
+    theirs = await dated(db_session, tw, "In a hidden version", dec(3), dec(4))
+    await db_session.execute(update(Issue).where(Issue.id == theirs.id).values(fixed_version_id=elsewhere.id))
+    await db_session.commit()
+    missing = 2_147_483_000
+
+    errors = []
+    for version_id in (elsewhere.id, missing):
+        with pytest.raises(NotFoundError) as caught:
+            await read(db_session, tw, tw.priya, version=str(version_id))
+        assert str(version_id) in caught.value.message
+        errors.append((caught.value.code, caught.value.status_code, caught.value.message.replace(str(version_id), "N")))
+    assert errors[0] == errors[1]
+    assert "Hidden 3.1" not in errors[0][2]
+
+    # Positive control: an administrator may read the other project, so the filter applies.
+    admin = await read(db_session, tw, tw.admin, version=str(elsewhere.id))
+    assert refs(admin.rows) == [theirs.display_key]
+    # A version of the project itself still filters for a member.
+    assert refs((await read(db_session, tw, tw.priya, version=str(tw.v19.id))).rows) == []
+
+
 @pytest.mark.parametrize(
     ("filters", "field"),
     [
@@ -776,6 +807,27 @@ async def test_scope_and_visibility_are_resolved_once_per_read(
     assert [m.code for m in late_marker.markers] == [VERSION_OVERDUE]
     assert STARTS_BEFORE_PREDECESSOR_ENDS in [m.code for m in row_of(timeline, second).markers]
     assert len(timeline.dependencies) == 1
+
+
+async def test_a_scope_resolved_for_one_reader_lends_no_visibility_to_another(
+    db_session: AsyncSession, tw: TimelineWorld
+) -> None:
+    secret = await dated(db_session, tw, "Quiet harbour plan", dec(3), dec(8), assignee=tw.alex, private=True)
+    scope = await resolve_scope(db_session, tw.alex, CalendarScope(SCOPE_PROJECT, tw.home.key))
+    alex_clause = await readable_issues_clause(db_session, tw.alex)
+    carried = scope.with_readable(tw.alex, alex_clause)
+    assert carried.readable_for(tw.alex) is alex_clause
+    assert carried.readable_for(tw.priya) is None
+    assert scope.readable_for(tw.alex) is None
+
+    window = calendar_service.calendar_window(TimeWindow(), tw.priya.timezone, NOW)
+    query = CalendarQuery(db_session, tw.priya, carried, window, frozenset())
+    priya_clause = await query_readable(query)
+    assert priya_clause is not alex_clause
+    seen = set((await db_session.execute(select(Issue.id).where(Issue.id == secret.id, priya_clause))).scalars())
+    assert seen == set()
+    alex_query = CalendarQuery(db_session, tw.alex, carried, window, frozenset())
+    assert await query_readable(alex_query) is alex_clause
 
 
 @pytest.mark.parametrize("window", [(None, None), DECEMBER])

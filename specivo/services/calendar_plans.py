@@ -103,7 +103,8 @@ async def _versions(query: CalendarQuery, projects: dict[int, str]) -> list[Cale
     )
     versions = list((await query.session.execute(stmt)).scalars())
     late = [v.id for v in versions if v.effective_date is not None and v.effective_date < window.today]
-    with_open = await versions_with_open_issues(query.session, query.reader, late, readable=query.scope.readable)
+    readable = query.scope.readable_for(query.reader)
+    with_open = await versions_with_open_issues(query.session, query.reader, late, readable=readable)
     clashes = await _ref_clashes(query, Version, versions)
     return [
         CalendarItem(

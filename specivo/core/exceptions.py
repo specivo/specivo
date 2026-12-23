@@ -375,6 +375,9 @@ def _route_label(request: Request) -> str:
 async def database_error_handler(request: Request, exc: Exception) -> JSONResponse | HTMLResponse:
     """Answer a statement cut off by the statement timeout; any other database error goes on as before.
 
+    An int path id the driver refused to encode for its column (out of the column's integer range)
+    is answered as an unknown id: the 404 of :func:`app_error_handler` (``specivo.core.path_ids``).
+
     A cancelled statement (SQLSTATE 57014) gets a 503 with the code
     ``statement_timeout``: a page in the app's layout for a browser, a short
     note for an htmx request, the JSON error envelope for everyone else. It is
@@ -383,6 +386,7 @@ async def database_error_handler(request: Request, exc: Exception) -> JSONRespon
     test client) exactly as it did without this handler.
     """
     from specivo.core.middleware import ANONYMOUS_READER_STATE_KEY
+    from specivo.core.path_ids import path_id_overflow
     from specivo.core.statement_timeout import (
         anonymous_timeout_ms,
         current_class,
@@ -390,6 +394,9 @@ async def database_error_handler(request: Request, exc: Exception) -> JSONRespon
         is_statement_timeout,
     )
 
+    if path_id_overflow(request, exc):
+        # An int path id its column cannot hold: the unknown id's 404 (specivo.core.path_ids).
+        return await app_error_handler(request, NotFoundError())
     if not is_statement_timeout(exc):
         raise exc
     # The limit that fired: an anonymous visitor's reads run under the stricter anonymous one.

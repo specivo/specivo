@@ -15,8 +15,9 @@ swapped in, and the URL pushed (``HX-Push-Url``). Every answer is
 ``private, no-store``.
 
 A filter the page cannot use is dropped with a notice instead of failing: an
-assignee the reader may not list (the same for an unknown login), a window
-the endpoint refuses. A project the reader may not read answers 404, the same
+assignee the reader may not list (the same for an unknown login), a version
+the reader may not read (the same for an unknown one), a window the endpoint
+refuses. A project the reader may not read answers 404, the same
 as an unknown key; a project with issue tracking off shows the empty state.
 
 Rescheduling (``frontend/js/modules/timeline-drag.js`` and
@@ -50,7 +51,14 @@ from specivo.services.calendar_access import AssigneeFilter, assignee_filter, ha
 from specivo.services.calendar_model import SCOPE_ME
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.timeline_layout import GROUPINGS
-from specivo.services.timeline_service import MAX_ID, NONE, Timeline, TimelineFilters, TimelineService
+from specivo.services.timeline_service import (
+    NONE,
+    Timeline,
+    TimelineFilters,
+    TimelineService,
+    is_id,
+    version_filter,
+)
 from specivo.services.version_service import VersionService
 from specivo.web.deps import PROJECT_NOT_FOUND, WebUser, get_templates, readable_project
 from specivo.web.pages.issues import person_chip
@@ -116,6 +124,22 @@ async def _assignee(db: AsyncSession, user: User, read: _Read) -> None:
     read.state = replace(read.state, assignee=read.assignee.text)
 
 
+async def _version(db: AsyncSession, user: User, project: Project, read: _Read) -> None:
+    """Drop a version filter naming no version the reader may see (the endpoint's 404), with the filters notice.
+
+    A value that is no id is left to :func:`_build`, which drops every filter for it.
+    """
+    if not read.state.version:
+        return
+    try:
+        await version_filter(db, user, project, read.state.version)
+    except NotFoundError:
+        read.dropped.append(DROPPED_FILTERS)
+        read.state = replace(read.state, version="")
+    except ValidationError:
+        return
+
+
 def _window(user: User, read: _Read) -> TimeWindow:
     """The window of the state; a refused one is dropped (the default window instead)."""
     try:
@@ -146,7 +170,12 @@ async def _build(db: AsyncSession, user: User, project: Project, read: _Read, wi
             read.dropped.append(DROPPED_FILTERS)
             read.state = TimelineState(group=read.state.group, zoom=read.state.zoom)
             return await _service.build(db, user, project.key, None, read.state.group)
-    except NotFoundError:
+    except NotFoundError as exc:
+        if exc.field == "version":
+            # The version went away since _version checked it: drop it like an unknown one.
+            read.dropped.append(DROPPED_FILTERS)
+            read.state = replace(read.state, version="")
+            return await _build(db, user, project, read, window)
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND) from None
 
 
@@ -168,6 +197,7 @@ async def _read(db: AsyncSession, user: User, project: Project, state: TimelineS
             raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
         return read
     await _assignee(db, user, read)
+    await _version(db, user, project, read)
     read.timeline = await _build(db, user, project, read, _window(user, read))
     return read
 
@@ -181,7 +211,8 @@ def _echoable(login: str | None) -> str:
 
 
 def _id(value: str) -> int | None:
-    return int(value) if value.isdigit() and int(value) <= MAX_ID else None
+    """*value* as an id when it is one (ASCII digits within ``int4``); else None."""
+    return int(value) if is_id(value) else None
 
 
 async def _version_label(db: AsyncSession, user: User, project: Project, value: str) -> str:
