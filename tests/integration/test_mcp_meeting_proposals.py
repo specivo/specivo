@@ -104,7 +104,9 @@ async def test_an_agent_may_not_accept_unless_the_project_allows_and_never_its_o
         db_session, world, "author", specivo_meeting_proposals, ref=REF, op="accept", proposal_id=proposal_id
     )
     assert "API key that proposed it" in own
-    answer = await call(world, "agent_for_author", specivo_meeting_proposals, ref=REF, op="accept", proposal_id=proposal_id)
+    answer = await call(
+        world, "agent_for_author", specivo_meeting_proposals, ref=REF, op="accept", proposal_id=proposal_id
+    )
     assert answer.startswith(f"Accepted #{proposal_id} (decision): created decision:MMQ/1 (agent_confirmed)."), answer
     again = await refused_fresh(
         db_session, world, "agent_for_author", specivo_meeting_proposals, ref=REF, op="reject", proposal_id=proposal_id
