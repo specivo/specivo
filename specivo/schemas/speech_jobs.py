@@ -111,9 +111,17 @@ class SpeechJobOut(BaseModel):
     status: JobStatus
     result: JobResult | None = Field(description="What came back: imported, pending (waits for an import), ...")
     error_code: str | None
-    error_message: str | None
-    warnings: list[str] = Field(description="The service's warnings (a stage skipped, a language uncertain).")
-    models: list[str] = Field(description="The models the service's stages named: how the transcript was made.")
+    error_message: str | None = Field(
+        description="The service's error text; null unless the reader holds manage_meetings (it can echo speech)."
+    )
+    warnings: list[str] = Field(
+        description="The service's warnings (a stage skipped, a language uncertain); empty unless the reader holds "
+        "manage_meetings."
+    )
+    models: list[str] = Field(
+        description="The models the service's stages named: how the transcript was made; empty unless the reader "
+        "holds manage_meetings."
+    )
     delivery: Literal["webhook", "poll"] = Field(description="How the result comes back.")
     delivery_note: str | None = Field(
         description="webhook_unavailable: webhook mode is set but no endpoint is registered (the key lacks the "

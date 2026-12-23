@@ -1,7 +1,9 @@
 """MCP tool of the ``meetings`` toolset for the speech service: start a job, read the jobs.
 
 ``status`` finds the meeting as the REST route does (``view_meetings``) and
-prints whether a transcription or a conversion may start, then the jobs.
+prints whether a transcription or a conversion may start, then the jobs (the
+service's models and warnings only for a reader with ``manage_meetings``, and
+an agent's person, as ``job_status.status`` gives them).
 ``transcribe`` and ``convert`` start one through the same service as
 ``POST .../speech/transcribe/`` (``speech.meeting_jobs.submit``): the agent and
 the person it works for both need ``manage_meetings``, and both are recorded

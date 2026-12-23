@@ -1,6 +1,7 @@
 {# The speech service panel of the meeting page (specivo.web.speech_view, specivo.web.pages.meeting_speech).
 
-   Every reader sees the newest job of each kind and "How was this transcript made"; people who
+   Every reader sees the newest job of each kind and "How was this transcript made" (names only for
+   project members and administrators; models and warnings only for meeting managers); people who
    manage meetings also get Transcribe and Convert, or the reason the service would refuse them,
    next to the action. The status part (_speech_jobs.html) polls while a job is open; when it finds
    none open it sends sp-speech-ended and this panel loads itself once more. Starting a job posts
@@ -61,7 +62,8 @@
         {{ made.requester or _('someone') }} ({{ made.origin }})
         {%- endif -%}
       </dd>
-      {% if made.job.models %}
+      {#- The service's details (models, warnings) are for people who manage meetings, as in REST and MCP. -#}
+      {% if made.job.models and speech.manage %}
       <dt>{% trans %}Models{% endtrans %}</dt>
       <dd data-testid="speech-made-models">{{ made.job.models | join("; ") }}</dd>
       {% endif %}

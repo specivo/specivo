@@ -13,7 +13,8 @@
   restricted meeting asks for a confirmation naming the host; the status part
   polls while a job is open and stops (``HX-Trigger``) when it ends; a waiting
   transcript offers "Review and import"; "How was this transcript made"
-  shows the job's provenance and models.
+  shows the job's provenance, and its models to people who manage meetings
+  (the rules by role: ``test_meeting_speech_visibility``).
 """
 
 from __future__ import annotations
@@ -324,7 +325,10 @@ async def test_how_the_transcript_was_made(
 
     status, body, _ = await _get(client, world, "member", _meeting_page(world, number))
     assert 'data-testid="speech-made"' in body and "How was this transcript made" in body
-    assert world.user("author").display_name in body and "whisper-small (local)" in body
+    # A member reads who asked; the models are the service's details, for people who manage meetings.
+    assert world.user("author").display_name in body and "whisper-small (local)" not in body
+    status, body, _ = await _get(client, world, "author", _meeting_page(world, number))
+    assert 'data-testid="speech-made-models"' in body and "whisper-small (local)" in body
 
 
 async def test_a_restricted_meeting_asks_a_participant_to_confirm(

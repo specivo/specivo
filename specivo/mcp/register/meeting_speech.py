@@ -32,7 +32,8 @@ async def specivo_meeting_speech(
     op='status' prints whether a transcription or a conversion may start
     now (else the first reason: speech_not_available, speech_not_enabled,
     remote_not_allowed, no_recording, redacted_meeting, restricted_meeting)
-    and the meeting's jobs with their result. op='transcribe' asks for a
+    and the meeting's jobs with their result (the service's models and
+    warnings only with manage_meetings). op='transcribe' asks for a
     transcript: a meeting without passages gets it imported as "not
     verified" passages; one with passages gets a pending import that a
     person reviews in the meeting page (seven days). op='convert' asks for a
