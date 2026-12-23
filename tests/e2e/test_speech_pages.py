@@ -211,7 +211,8 @@ def test_connect_opt_in_transcribe_and_import(
     expect(report).to_be_visible()
     expect(report.get_by_test_id("import-passage-count")).to_have_text("1")
     report.get_by_test_id("import-submit").click()
-    expect(admin_page.get_by_test_id("meeting-imported")).to_be_visible()
+    # The import's own next step: the service's speaker label is not mapped yet, so the speaker screen opens.
+    expect(admin_page.get_by_role("status").filter(has_text="Transcript imported.")).to_be_visible()
     expect(admin_page.get_by_text("Good morning, everyone.")).to_be_visible()
     tracker.assert_no_errors()
 
