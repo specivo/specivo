@@ -147,7 +147,10 @@ async def test_an_administrator_loses_decisions_only_with_both_modules_off(
 
 @pytest.fixture
 async def spread(client: AsyncClient, decided: World) -> World:
-    """Also decision 1 of ``<P>B`` (implemented by its issue, related to ``open`` in ``<P>``) and of ``<P>H``."""
+    """Also decision 1 of ``<P>B`` (implemented by its issue, related to ``open`` in ``<P>``) and of ``<P>H``.
+
+    And ``<P>``'s decision 1 relates to ``<P>B-1``: a decision outside a key limited to ``<P>B``, on an issue inside.
+    """
     w = decided
     for project, issue in ((w.other, "other"), (w.hidden, "hidden")):
         resp = await call(
@@ -161,6 +164,7 @@ async def spread(client: AsyncClient, decided: World) -> World:
         assert resp.status_code == 201, resp.text
         await _link(client, w, "admin", project, 1, "implemented_by", w.ref(issue))
     await _link(client, w, "admin", w.other, 1, "relates", w.ref("open"))
+    await _link(client, w, "admin", w.project, 1, "relates", w.ref("other"))
     return w
 
 
@@ -227,13 +231,16 @@ async def test_an_administrator_behind_a_limited_key_reads_only_its_projects(
 async def test_a_path_of_a_limited_administrator_stops_at_the_key_limit(
     db_session: AsyncSession, spread: World
 ) -> None:
-    """``<P>B-1`` reaches ``open`` through ``<P>B``'s decision; behind a key limited to ``<P>B`` it does not."""
+    """``<P>B-1`` reaches ``open`` through a decision; behind a key limited to ``<P>B`` it does not."""
     db, w = db_session, spread
     admin = w.user("admin")
     start = await resolve_root(db, admin, w.ref("other"))
     goal = await resolve_root(db, admin, w.ref("open"))
     free = (await find_path(db, admin, start, goal, types=["decision_link"])).as_dict()
-    assert [n["ref"] for n in free["path"]["nodes"]] == [w.ref("other"), f"decision:{w.prefix}B/1", w.ref("open")]
+    # Through either project's decision: both link the two issues.
+    refs = [n["ref"] for n in free["path"]["nodes"]]
+    assert (refs[0], refs[-1], len(refs)) == (w.ref("other"), w.ref("open"), 3)
+    assert refs[1] in (f"decision:{w.prefix}B/1", _one(w))
     with bound_scope(ProjectScope(frozenset({w.other.id}))):
         limited = (await find_path(db, admin, start, goal, types=["decision_link"])).as_dict()
     assert limited["path"] is None
@@ -262,6 +269,14 @@ async def test_a_limited_administrator_reads_its_projects_decisions_through_the_
         graph = await _service.get_links(db, admin, root, kinds=["decision_link"], limit=1)
     assert _edges(graph) == {(other, "decision_link", w.ref("other"), "implemented_by")}
     assert graph.truncated is False
+    # From the issue inside the limit: ``<P>``'s decision on it is outside, so it takes no place under the cap.
+    issue = await resolve_root(db, admin, w.ref("other"))
+    with bound_scope(ProjectScope(frozenset({w.other.id}))):
+        from_issue = await _service.get_links(db, admin, issue, kinds=["decision_link"], limit=1)
+    assert _edges(from_issue) == {(other, "decision_link", w.ref("other"), "implemented_by")}
+    assert from_issue.truncated is False
+    unlimited = await _service.get_links(db, admin, issue, kinds=["decision_link"], limit=1)
+    assert unlimited.truncated is True
 
 
 async def test_an_administrator_agent_for_a_non_administrator_has_no_admin_reads(
