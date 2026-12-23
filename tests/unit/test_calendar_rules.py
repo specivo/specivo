@@ -289,14 +289,6 @@ def test_truncated_is_said() -> None:
     assert "Truncated: more than 2000 items" in agenda_text(result)
 
 
-def test_a_capped_result_keeps_the_first_items_and_says_it_was_cut() -> None:
-    result = _result()
-    assert result.capped(len(result.items)) is result and not result.truncated
-    cut = result.capped(2)
-    assert cut.items == result.items[:2] and cut.truncated
-    assert cut.overdue == result.overdue and not cut.overdue_truncated
-
-
 def test_day_heading() -> None:
     assert day_heading(date(2026, 12, 3)) == "2026-12-03 Thu"
     assert day_heading(date(2026, 12, 3) + timedelta(days=4)) == "2026-12-07 Mon"

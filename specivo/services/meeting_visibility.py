@@ -33,7 +33,7 @@ parsed and written by the item-type registry
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -116,25 +116,42 @@ async def visible_meetings_clause(session: AsyncSession, user: User) -> ColumnEl
 
 async def visible_clause_for(session: AsyncSession, user: User, shape: ReadShape) -> ColumnElement[bool]:
     """Rules 1 to 5 over the table of *shape*: the one read rule, for meetings and meeting series alike."""
-    clause = await _reader_clause(session, user, shape)
+    return (await visible_clauses_for(session, user, (shape,)))[0]
+
+
+async def visible_clauses_for(
+    session: AsyncSession, user: User, shapes: Sequence[ReadShape]
+) -> list[ColumnElement[bool]]:
+    """Rules 1 to 5 over each of *shapes*, in order, looking up the reader's rights once.
+
+    A read that lists several tables of the same reader (the calendar reads meetings and series) gets
+    every clause from one lookup of the reader's projects and of the person an agent acts for, instead of
+    one per table. The clauses belong to *user* alone: never hand them to another reader.
+    """
+    clauses = await _reader_clauses(session, user, shapes)
     principal = acting_principal.principal_for(user.id)
     if principal is None or not principal.acts_for_someone_else:
-        return clause
+        return clauses
     # Read afresh: a check repeated within one request (the import's recheck) must see a changed status.
     person = await session.get(User, principal.on_behalf_of_id, populate_existing=True)
     if person is None or person.status != "active" or person.is_system_principal:
-        return false()
-    return and_(clause, await _reader_clause(session, person, shape))
+        return [false() for _shape in shapes]
+    return [
+        and_(own, theirs) for own, theirs in zip(clauses, await _reader_clauses(session, person, shapes), strict=True)
+    ]
 
 
-async def _reader_clause(session: AsyncSession, user: User, shape: ReadShape = MEETINGS) -> ColumnElement[bool]:
-    """Rules 1 to 4 for *user* alone."""
+async def _reader_clause(
+    session: AsyncSession, user: User, shape: ReadShape = MEETINGS, *, granted: set[int] | None = None
+) -> ColumnElement[bool]:
+    """Rules 1 to 4 for *user* alone; *granted* are the reader's projects when the caller looked them up already."""
     if acts_as_admin(user):
         enabled = select(EnabledModule.project_id).where(EnabledModule.name == MODULE_MEETINGS)
         clause: ColumnElement[bool] = shape.project_id.in_(enabled)
         limit = scope_clause(shape.project_id)
         return clause if limit is None else and_(clause, limit)
-    granted = await meeting_project_ids(session, user)
+    if granted is None:
+        granted = await meeting_project_ids(session, user)
     if not granted:
         return false()
     return and_(
@@ -146,6 +163,12 @@ async def _reader_clause(session: AsyncSession, user: User, shape: ReadShape = M
             shape.participant(user.id),
         ),
     )
+
+
+async def _reader_clauses(session: AsyncSession, user: User, shapes: Sequence[ReadShape]) -> list[ColumnElement[bool]]:
+    """Rules 1 to 4 for *user* alone over each of *shapes*: :func:`_reader_clause` with one lookup of the projects."""
+    granted = None if acts_as_admin(user) else await meeting_project_ids(session, user)
+    return [await _reader_clause(session, user, shape, granted=granted) for shape in shapes]
 
 
 async def own_rights_clause(session: AsyncSession, user: User, shape: ReadShape) -> ColumnElement[bool]:
@@ -259,6 +282,7 @@ __all__ = [
     "own_rights_clause",
     "reader_ids",
     "visible_clause_for",
+    "visible_clauses_for",
     "visible_ids",
     "visible_meetings_clause",
 ]

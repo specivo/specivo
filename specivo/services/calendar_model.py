@@ -334,6 +334,10 @@ class CalendarQuery:
     #: With ``issue_span`` asked too: an issue that has a span item gets no ``issue_due`` item of its own
     #: (the ICS feeds' span mode), so it costs one item of the cap, not two.
     span_replaces_due: bool = False
+    #: The most items the caller keeps (the agenda: :data:`MAX_ITEMS`; a grid: its own cap). A provider that
+    #: expands without end (meeting series) stops each source after ``limit + 1`` items; the answer is
+    #: ``truncated`` when more than ``limit`` were found.
+    limit: int = MAX_ITEMS
 
 
 class CalendarProvider(Protocol):
@@ -342,6 +346,7 @@ class CalendarProvider(Protocol):
     ``kinds`` are the kinds it answers. ``items`` returns the items of the
     kinds in ``query.kinds`` that the reader may see, filtered (visibility,
     scope, window) before any limit, and at most ``MAX_ITEMS + 1`` of them
+    (``query.limit + 1`` for a provider that expands without end, meeting series)
     so the service can tell that the answer was cut. Register one with
     :func:`specivo.services.calendar_service.register_provider`.
     """
@@ -375,16 +380,6 @@ class CalendarResult:
             "truncated": self.truncated,
             "overdue_truncated": self.overdue_truncated,
         }
-
-    def capped(self, limit: int) -> CalendarResult:
-        """This answer with at most *limit* items (the first ones), ``truncated`` when that cut any.
-
-        The pages' month and week grids keep fewer than :data:`MAX_ITEMS`, so a crowded period cannot make a
-        page that is megabytes long; the overdue list is kept as it is.
-        """
-        if len(self.items) <= limit:
-            return self
-        return replace(self, items=self.items[:limit], truncated=True)
 
     def by_day(self) -> list[tuple[date, list[CalendarItem]]]:
         """The items grouped by the day they are listed on, days in order (items keep their order)."""
