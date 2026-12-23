@@ -330,7 +330,10 @@ async def _create_job(client: SpeechClient, request: _JobRequest) -> dict[str, A
 
 
 async def _locked(session: AsyncSession, job_id: int) -> SpeechJob | None:
-    return await session.scalar(select(SpeechJob).where(SpeechJob.id == job_id).with_for_update())
+    """The job's row under FOR UPDATE, read again: another session may have ended it since it was loaded."""
+    return await session.scalar(
+        select(SpeechJob).where(SpeechJob.id == job_id).with_for_update().execution_options(populate_existing=True)
+    )
 
 
 async def _fail_by_id(session: AsyncSession, job_id: int, code: str, message: str) -> None:
