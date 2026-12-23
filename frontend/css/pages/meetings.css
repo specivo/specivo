@@ -618,6 +618,7 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 .sp-off-rule-row { border-bottom-color: var(--sp-warning-border); }
 .sp-off-rule-row:last-child { border-bottom: 0; }
 .sp-off-rule-row .sp-meeting-tile { border-top-color: var(--sp-warning); }
+.sp-meeting-badge-off-rule { background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
 
 .sp-agenda-for { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); }
 .sp-agenda-title { margin: var(--sp-space-md) 0 var(--sp-space-xs); font-size: var(--sp-font-size-sm); font-weight: 600; }

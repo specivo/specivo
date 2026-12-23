@@ -136,7 +136,8 @@ class MeetingSeriesPageService:
         An *agenda_at* that is not an occurrence of the series (an old link, a moved rule) falls back to
         the next occurrence, with ``agenda_missed`` set so the page can say so.
         """
-        out = (await _series.to_out(session, project, [series], reader, now))[0]
+        off_rule = await off_rule_meetings(session, [series], reader, now)
+        out = (await _series.to_out(session, project, [series], reader, now, off_rule))[0]
         missed = False
         try:
             agenda = await self.agenda(session, project, series, reader, now, agenda_at)
@@ -161,7 +162,7 @@ class MeetingSeriesPageService:
             past_total=past_total,
             speakers=await remembered(session, series, reader),
             agenda_missed=missed,
-            off_rule=tuple((await off_rule_meetings(session, [series], reader, now)).get(series.id, [])),
+            off_rule=tuple(off_rule.get(series.id, [])),
         )
 
     async def agenda(

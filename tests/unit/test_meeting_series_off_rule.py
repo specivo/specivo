@@ -187,3 +187,48 @@ def test_meeting_times_past_year_2999_are_refused() -> None:
     with pytest.raises(ValidationError, match="between 1900 and 2999"):
         MeetingUpdate(lock_version=1, ends_at=datetime(3000, 1, 1))
     assert MeetingCreate(title="Near", starts_at=datetime(2999, 12, 31)).starts_at.year == 2999
+
+
+def test_the_horizon_edge_is_checked_and_one_microsecond_past_it_is_not() -> None:
+    rule = _rule(freq="weekly", byday=["MO"])
+    edge = NOW + HORIZON  # 00:00Z: never the rule's 03:00Z, so off the rule once checked
+    past = edge + timedelta(microseconds=1)
+    flagged = off_rule(rule, [_meeting(1, None, edge), _meeting(2, None, past)], NOW)
+    assert [m.number for m in flagged] == [1]
+
+
+def _berlin(local: datetime, **parts: Any) -> Rule:
+    stored = meeting_series_rule.stored(SeriesRecurrence(**parts), "Europe/Berlin")
+    return Rule(meeting_series_rule.anchor(local, "Europe/Berlin"), "Europe/Berlin", stored)
+
+
+def test_meetings_across_a_daylight_saving_change_still_fit() -> None:
+    # Weekly Monday 10:00 Berlin from 2027-03-01; summer time starts 2027-03-28 (09:00Z, then 08:00Z).
+    rule = _berlin(datetime(2027, 3, 1, 10, 0), freq="weekly", byday=["MO"])
+    now = datetime(2027, 2, 26, tzinfo=UTC)
+    before = _meeting(1, datetime(2027, 3, 22, 9, 0, tzinfo=UTC))
+    after = _meeting(2, datetime(2027, 3, 29, 8, 0, tzinfo=UTC))
+    assert off_rule(rule, [before, after], now) == []
+
+
+def test_a_new_time_zone_flags_the_meetings_prepared_in_the_old_one() -> None:
+    now = datetime(2027, 2, 26, tzinfo=UTC)
+    berlin = _berlin(datetime(2027, 3, 1, 10, 0), freq="weekly", byday=["MO"])
+    prepared = [
+        _meeting(n, at) for n, at in enumerate(meeting_series_rule.expand(berlin, now, now + timedelta(days=20)))
+    ]
+    assert off_rule(berlin, prepared, now) == []
+    # The same wall-clock rule in Bangkok (10:00 at UTC+7) has none of the Berlin instants.
+    bangkok = Rule(meeting_series_rule.anchor(datetime(2027, 3, 1, 10, 0), BANGKOK), BANGKOK, berlin.recurrence)
+    assert [m.number for m in off_rule(bangkok, prepared, now)] == [m.number for m in prepared]
+
+
+def test_series_start_and_until_past_year_2999_are_refused() -> None:
+    from pydantic import ValidationError
+
+    from specivo.schemas.meeting_series import MeetingSeriesCreate
+
+    with pytest.raises(ValidationError, match="between 1900 and 2999"):
+        MeetingSeriesCreate(name="Far", dtstart=datetime(9999, 1, 4, 10, 0), recurrence=SeriesRecurrence(freq="daily"))
+    with pytest.raises(ValidationError, match="between 1900 and 2999"):
+        SeriesRecurrence(freq="daily", until=datetime(9999, 1, 1))

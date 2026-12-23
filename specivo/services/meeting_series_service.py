@@ -187,14 +187,25 @@ class MeetingSeriesService:
         return list(rows.all()), int(total)
 
     async def to_out(
-        self, session: AsyncSession, project: Project, series: Sequence[MeetingSeries], reader: User, now: datetime
+        self,
+        session: AsyncSession,
+        project: Project,
+        series: Sequence[MeetingSeries],
+        reader: User,
+        now: datetime,
+        off_rule: dict[int, list[Meeting]] | None = None,
     ) -> list[MeetingSeriesOut]:
-        """The response of *series* as *reader* sees them."""
+        """The response of *series* as *reader* sees them.
+
+        *off_rule* is ``off_rule_meetings`` already worked out by the caller (the series page needs the
+        meetings themselves); None works it out here.
+        """
         ids = [s.id for s in series]
         participants, people = await self._participants_out(session, reader, ids, {s.author_id for s in series})
         topics, hidden_topics = await self._topics_out(session, reader, ids)
         cancelled = await self._cancelled(session, ids, reader)
-        off_rule = await off_rule_meetings(session, series, reader, now)
+        if off_rule is None:
+            off_rule = await off_rule_meetings(session, series, reader, now)
         return [
             MeetingSeriesOut(
                 id=s.id,

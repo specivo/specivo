@@ -28,7 +28,7 @@ logged, so it cannot break the page or the list it is on.
 Deleting from the series page (:func:`delete_off_rule`) is the meeting delete
 (``MeetingService.delete``, ``delete_meetings``), allowed only for a meeting of
 this series that is still off the rule, has no transcript and no recording,
-checked again under the meeting's row lock.
+checked again under the series' and the meeting's row locks.
 """
 
 from __future__ import annotations
@@ -45,9 +45,12 @@ from specivo.core.i18n import gettext as _
 from specivo.models.meeting import STATUS_SCHEDULED, TRANSCRIPT_NONE, Meeting
 from specivo.schemas.meeting_series import MAX_WINDOW_DAYS
 from specivo.services import meeting_series_rule
-from specivo.services.meeting_access import lock_meeting, meeting_not_found
+from specivo.services.meeting_access import meeting_not_found
+from specivo.services.meeting_access import recheck_under_lock as recheck_meeting
+from specivo.services.meeting_series_access import recheck_under_lock as recheck_series
 from specivo.services.meeting_service import MeetingService
 from specivo.services.meeting_visibility import visible_meetings_clause
+from specivo.services.permission_service import Permission
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -98,13 +101,14 @@ async def _candidates(
     ids = list(series_ids)
     if not ids:
         return {}
+    now = _utc(now)
     rows = await session.scalars(
         select(Meeting)
         .where(
             Meeting.series_id.in_(ids),
             Meeting.status == STATUS_SCHEDULED,
             Meeting.starts_at > now,
-            Meeting.starts_at <= _utc(now) + HORIZON,
+            Meeting.starts_at <= now + HORIZON,
             await visible_meetings_clause(session, reader),
         )
         .order_by(Meeting.starts_at, Meeting.number)
@@ -162,14 +166,19 @@ async def delete_off_rule(
 ) -> None:
     """Delete *meeting*, a meeting of *series* off its rule without transcript or recording; else 404 or 422.
 
-    The caller found *meeting* with ``delete_meetings``; ``MeetingService.delete``
-    checks it again under the row lock taken here first.
+    Locks in the order the series writes take them: the series row (so its rule
+    cannot change meanwhile), then the meeting row. Access to both is checked
+    again under the locks before the meeting's state is looked at, so an actor
+    who lost either gets the route's 404, never a hint of its state.
+    ``MeetingService.delete`` checks the meeting once more.
     """
     if meeting.series_id != series.id:
         raise meeting_not_found()
-    await lock_meeting(session, meeting)
+    await recheck_series(session, actor, Permission.DELETE_MEETINGS, series)
+    await recheck_meeting(session, actor, Permission.DELETE_MEETINGS, meeting)
     if meeting.series_id != series.id:
         raise meeting_not_found()
+    now = _utc(now)
     fresh = meeting.status == STATUS_SCHEDULED and _utc(meeting.starts_at) > now
     try:
         flagged = fresh and can_delete(meeting) and bool(off_rule(series, [meeting], now))

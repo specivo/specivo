@@ -28,6 +28,7 @@ from specivo.schemas.meeting import (
     ParticipantOut,
     ParticipantRole,
     ParticipantUserOut,
+    check_meeting_year,
     check_timezone,
 )
 
@@ -56,6 +57,11 @@ class SeriesRecurrence(BaseModel):
     until: datetime | None = Field(
         default=None, description="The last instant an occurrence may start; without an offset, local time"
     )
+
+    @field_validator("until")
+    @classmethod
+    def _until_year(cls, value: datetime | None) -> datetime | None:
+        return check_meeting_year(value)
 
     @field_validator("byday")
     @classmethod
@@ -87,6 +93,11 @@ class SeriesParticipantIn(BaseModel):
 
 class _SeriesFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("dtstart", check_fields=False)
+    @classmethod
+    def _dtstart_year(cls, value: datetime | None) -> datetime | None:
+        return check_meeting_year(value)
 
     @field_validator("timezone", check_fields=False)
     @classmethod

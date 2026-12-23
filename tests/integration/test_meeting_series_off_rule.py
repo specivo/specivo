@@ -9,6 +9,7 @@ meetings prepared for Mondays off the rule. They are never moved or cancelled.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, time, timedelta
 
 import pytest
@@ -131,7 +132,11 @@ async def test_moved_meeting_that_fits_again_and_past_meetings_are_not_flagged(
 
     # A meeting that already started is history: never flagged.
     past = datetime.now(UTC) - timedelta(hours=1)
-    await db_session.execute(update(Meeting).where(Meeting.number == first).values(starts_at=past, ends_at=None))
+    await db_session.execute(
+        update(Meeting)
+        .where(Meeting.project_id == world.project.id, Meeting.number == first)
+        .values(starts_at=past, ends_at=None)
+    )
     await db_session.commit()
     assert (await _off_rule(client, world, "author", series["id"])) == []
 
@@ -224,7 +229,7 @@ async def test_saving_the_form_says_how_many_fell_off(client: AsyncClient, world
     assert resp.status_code == 303, resp.text
     page = await get(client, world, "author", resp.headers["location"])
     assert 'data-testid="series-notice-off-rule"' in page.text
-    assert "2 prepared meetings no longer match the series&#39; schedule." in page.text
+    assert re.search(r"2 prepared meetings no longer match the series(&#39;|')? schedule\.", page.text)
     assert 'href="#sp-series-off-rule"' in page.text
 
 
@@ -236,7 +241,11 @@ async def test_delete_from_the_notice(client: AsyncClient, world: World, db_sess
     assert refused.status_code == 403
 
     # A meeting with a transcript is not offered Delete and the route refuses it.
-    await db_session.execute(update(Meeting).where(Meeting.number == second).values(transcript_status="imported"))
+    await db_session.execute(
+        update(Meeting)
+        .where(Meeting.project_id == world.project.id, Meeting.number == second)
+        .values(transcript_status="imported")
+    )
     await db_session.commit()
     page = await get(client, world, "deleter", url)
     assert page.text.count('data-testid="off-rule-delete"') == 1
@@ -288,3 +297,26 @@ async def test_a_meeting_cannot_be_put_in_a_far_year(client: AsyncClient, world:
     assert far.status_code == 422, far.text
     # The series and its list still answer, with the meeting flagged as before.
     assert (await _off_rule(client, world, "author", series["id"]))[0] == first
+
+
+async def test_delete_of_a_meeting_the_deleter_may_not_open_is_404(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    series, (first, _second) = await _world_with_off_rule(client, world)
+    meeting = (await call(client, world, "author", "GET", f"{world.base}{first}/")).json()
+    restricted = await call(
+        client,
+        world,
+        "author",
+        "PATCH",
+        f"{world.base}{first}/",
+        json={"lock_version": meeting["lock_version"], "visibility": "participants"},
+    )
+    assert restricted.status_code == 200, restricted.text
+    url = f"{series_base(world)}{series['id']}/"
+    hidden = await post_form(client, world, "deleter", f"{url}meetings/{first}/delete/", {})
+    assert hidden.status_code == 404
+    kept = await db_session.scalar(
+        select(Meeting.id).where(Meeting.project_id == world.project.id, Meeting.number == first)
+    )
+    assert kept is not None

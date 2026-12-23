@@ -233,7 +233,8 @@ async def series_create(
 
 
 async def _out(db: AsyncSession, project: Project, series: MeetingSeries, user: User) -> MeetingSeriesOut:
-    return (await _series.to_out(db, project, [series], user, utcnow()))[0]
+    """The series as the form reads it (the form shows no off-rule meetings, so they are not worked out)."""
+    return (await _series.to_out(db, project, [series], user, utcnow(), off_rule={}))[0]
 
 
 @router.get("/projects/{project_key}/meeting-series/{series_id}/edit/", response_class=HTMLResponse)
