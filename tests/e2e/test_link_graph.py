@@ -246,6 +246,28 @@ def test_issue_graph_shows_a_decision_with_its_legend_entry(admin_page: Page, de
     tracker.assert_no_errors()
 
 
+def test_two_decision_links_to_one_issue_are_two_edges(
+    admin_page: Page, api_client: httpx.Client, decided: dict
+) -> None:
+    """Links of different types between the same decision and issue stay apart (keyed by edge id), never doubled.
+
+    The issue graph reads two hops, so each link is met from both of its ends; it is drawn once.
+    """
+    resp = api_client.post(
+        f"/api/v1/projects/{decided['key']}/decisions/1/links/",
+        json={"link_type": "relates", "target": decided["issue"]["key"]},
+    )
+    assert resp.status_code == 201, resp.text
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/issue/{decided['issue']['key']}/")
+    admin_page.get_by_test_id("graph-tab").click()
+    graph = admin_page.get_by_test_id("issue-graph")
+    expect(graph.locator("[data-graph-canvas] svg")).to_be_visible()
+    expect(graph.get_by_test_id("issue-graph-items").locator("li")).to_have_count(2)
+    expect(graph.locator("[data-graph-status]")).to_contain_text("2 items, 2 links")
+    tracker.assert_no_errors()
+
+
 @pytest.fixture
 def discussed(api_client: httpx.Client) -> dict:
     """An issue discussed in a meeting (a passage link): the meeting is its only neighbour."""

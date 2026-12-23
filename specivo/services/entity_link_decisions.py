@@ -36,7 +36,9 @@ issues or read the wiki there), meetings the reader may open
 (``IssueService.visible_issues_clause``), live pages of wikis the reader may
 read, and, for anyone but an administrator, no private comment. A hidden
 decision, source or target therefore takes no place under the cap, exactly
-like one that does not exist; the reader's own filter
+like one that does not exist. For an administrator the project rule is
+only the module gates within their key's project limit
+(:class:`ReadableProjects`): no project list is read or bound. The reader's own filter
 (``entity_link_reader.GraphReader``) then checks every end again. Every edge
 carries its time (``at``), read with it, and a read's time window bounds the
 rows in SQL too (``entity_link_time``): a link's ``created_at``, for a
@@ -52,22 +54,25 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import false, func, or_, select, true
+from sqlalchemy import and_, false, func, or_, select, true
 from sqlalchemy.orm import aliased
 
 from specivo.core.sql_ids import id_in
 from specivo.models.decision import Decision, DecisionLink
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
+from specivo.models.project import EnabledModule
 from specivo.models.wiki import Wiki, WikiPage
+from specivo.services.api_key_scope import acts_as_admin, current_project_scope, scope_clause
 from specivo.services.entity_link_model import NodeKey, _RawEdge
 from specivo.services.entity_link_types import DECISION, ISSUE, MEETING, WIKI_PAGE
+from specivo.services.permission_catalogue import permission_module
+from specivo.services.permission_service import Permission
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
     from specivo.core.time_window import TimeWindow
-    from specivo.models.project import Project
     from specivo.services.entity_link_meetings import MeetingEdges
     from specivo.services.entity_link_nodes import HubReader
 
@@ -116,61 +121,110 @@ class _Frontier:
         return bool(self.issues or self.pages or self.out)
 
 
+@dataclass(frozen=True, slots=True)
+class ReadableProjects:
+    """The projects a reader may read something in, as a SQL predicate on a project column.
+
+    For anyone but an administrator, the ids of those projects
+    (``projects_granting``, read once over the reader's own and the public
+    projects). For an administrator (``acts_as_admin``) no project list at
+    all: only the module gates (*modules*: a project with one of them on),
+    within the API key's project limit (``scope_clause``), which is what
+    ``projects_granting(..., module=True)`` grants an administrator. So an
+    administrator's read never loads every project nor binds every id.
+    """
+
+    ids: frozenset[int] | None = None
+    modules: tuple[str, ...] = ()
+
+    @classmethod
+    def gated(cls, *permissions: Permission) -> ReadableProjects:
+        """An administrator's: the projects with the module of one of *permissions* on, within the key's limit.
+
+        Every permission must depend on a module: one that does not would be
+        granted by ``projects_granting`` without a gate, which this rule
+        cannot express, so it is refused rather than silently dropped.
+        """
+        modules: set[str] = set()
+        for permission in permissions:
+            module = permission_module(str(permission))
+            if module is None:
+                raise ValueError(f"Permission {permission} depends on no project module")
+            modules.add(module)
+        return cls(modules=tuple(sorted(modules)))
+
+    @property
+    def empty(self) -> bool:
+        """Whether no project can qualify, known without a query (no id, or a key limited to nothing)."""
+        if self.ids is not None:
+            return not self.ids
+        scope = current_project_scope()
+        return scope is not None and not scope.project_ids
+
+    def clause(self, project_id: Any) -> ColumnElement[bool]:
+        """*project_id* (a column) names one of these projects."""
+        if self.ids is not None:
+            return id_in(project_id, self.ids) if self.ids else false()
+        gate = project_id.in_(select(EnabledModule.project_id).where(EnabledModule.name.in_(self.modules)))
+        key_limit = scope_clause(project_id)
+        return gate if key_limit is None else and_(key_limit, gate)
+
+
 class DecisionEdges:
     """The decision edges one reader may see, read in batches; the decision half of ``GraphReader``.
 
     Holds the reader's project answers once per read (which projects'
-    decisions and wikis they may read); the issue visibility predicate and the
-    read's window come from the reader's ``HubReader``.
+    decisions, issues and wikis they may read, :class:`ReadableProjects`); the
+    issue visibility predicate and the read's window come from the reader's
+    ``HubReader``.
     """
 
     def __init__(self, hubs: HubReader) -> None:
         self.hubs = hubs
+        self._decision_projects = ReadableProjects(frozenset())
+        self._wiki_projects = ReadableProjects(frozenset())
+        self._issue_projects = ReadableProjects(frozenset())
         self._loaded = False
-        self._decision_projects: set[int] = set()
-        self._wiki_projects: set[int] = set()
-        self._candidates: list[Project] | None = None
-        self._issue_projects: frozenset[int] | None = None
         self.meeting_edges: MeetingEdges | None = None
 
     async def _load(self) -> None:
+        """The reader's projects, read once: for an administrator, the module gates alone (no query)."""
         if self._loaded:
             return
-        from specivo.services.decision_access import readable_project_ids
-
-        projects = await self._load_wikis()
-        self._decision_projects = await readable_project_ids(self.hubs.session, self.hubs.user, projects)
         self._loaded = True
+        if acts_as_admin(self.hubs.user):
+            self._issue_projects = ReadableProjects.gated(Permission.VIEW_ISSUES)
+            self._wiki_projects = ReadableProjects.gated(Permission.VIEW_WIKI)
+            self._decision_projects = ReadableProjects.gated(Permission.VIEW_ISSUES, Permission.VIEW_WIKI)
+            return
+        from specivo.services.decision_access import candidate_projects
+        from specivo.services.permission_service import projects_granting
 
-    async def _load_wikis(self) -> list[Project]:
-        """The reader's candidate projects, read once; on the first call, also which wikis they may read."""
-        if self._candidates is None:
-            from specivo.services.decision_access import candidate_projects
-            from specivo.services.permission_service import Permission, projects_granting
-
-            session, user = self.hubs.session, self.hubs.user
-            self._candidates = await candidate_projects(session, user)
-            self._wiki_projects = await projects_granting(
-                session, user, self._candidates, Permission.VIEW_WIKI, module=True
-            )
-        return self._candidates
+        session, user = self.hubs.session, self.hubs.user
+        candidates = await candidate_projects(session, user)
+        issues = await projects_granting(session, user, candidates, Permission.VIEW_ISSUES, module=True)
+        wikis = await projects_granting(session, user, candidates, Permission.VIEW_WIKI, module=True)
+        # The decision log's read rule (``decision_access.readable_project_ids``): issues or the wiki.
+        self._issue_projects = ReadableProjects(frozenset(issues))
+        self._wiki_projects = ReadableProjects(frozenset(wikis))
+        self._decision_projects = ReadableProjects(frozenset(issues | wikis))
 
     # -- what the reader may see, as SQL ------------------------------------------
 
     def _decision_ok(self, project_id: Any) -> ColumnElement[bool]:
-        return id_in(project_id, self._decision_projects) if self._decision_projects else false()
+        return self._decision_projects.clause(project_id)
 
     async def _issue_ok(self, issue_id: Any) -> ColumnElement[bool]:
         clause = await self.hubs.issue_clause()
         return true() if clause is None else issue_id.in_(select(Issue.id).where(clause))
 
     def _page_ok(self, page_id: Any) -> ColumnElement[bool]:
-        if not self._wiki_projects:
+        if self._wiki_projects.empty:
             return false()
         live = (
             select(WikiPage.id)
             .join(Wiki, Wiki.id == WikiPage.wiki_id)
-            .where(WikiPage.deleted_at.is_(None), id_in(Wiki.project_id, self._wiki_projects))
+            .where(WikiPage.deleted_at.is_(None), self._wiki_projects.clause(Wiki.project_id))
         )
         clause: ColumnElement[bool] = page_id.in_(live)
         return clause
@@ -189,22 +243,14 @@ class DecisionEdges:
         await self._load()
         return self._page_ok(page_id)
 
-    async def readable_wiki_ids(self) -> frozenset[int]:
+    async def readable_wikis(self) -> ReadableProjects:
         """The projects whose wiki the reader may read (``view_wiki``, module on), for another batched reader."""
-        await self._load_wikis()
-        return frozenset(self._wiki_projects)
+        await self._load()
+        return self._wiki_projects
 
-    async def readable_issue_ids(self) -> frozenset[int]:
-        """The projects whose issues the reader may view (``view_issues``, module on), read once when asked."""
-        if self._issue_projects is None:
-            from specivo.services.permission_service import Permission, projects_granting
-
-            candidates = await self._load_wikis()
-            self._issue_projects = frozenset(
-                await projects_granting(
-                    self.hubs.session, self.hubs.user, candidates, Permission.VIEW_ISSUES, module=True
-                )
-            )
+    async def readable_issues(self) -> ReadableProjects:
+        """The projects whose issues the reader may view (``view_issues``, module on), for another batched reader."""
+        await self._load()
         return self._issue_projects
 
     def note_clause(self, journal: Any) -> ColumnElement[bool]:
@@ -220,8 +266,6 @@ class DecisionEdges:
 
     def _note_ok(self, journal: Any) -> ColumnElement[bool]:
         """No comment, or one the reader may read: private notes are for administrators only (as on the graph)."""
-        from specivo.services.api_key_scope import acts_as_admin, scope_clause
-
         public = or_(journal.id.is_(None), journal.is_private.is_(False))
         if not acts_as_admin(self.hubs.user):
             return public
@@ -245,7 +289,7 @@ class DecisionEdges:
         if not reads:
             return [], False
         await self._load()
-        if not self._decision_projects:
+        if self._decision_projects.empty:
             return [], False
         edges: list[_RawEdge] = []
         hit = False

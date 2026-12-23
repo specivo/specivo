@@ -159,6 +159,8 @@ from history and does not date the link. Links that Specivo rebuilt, imported or
   later, and each issue's `status` as it was then, with `status_as_of`. Suggested links are left
   out. The answer says `"as_of_semantics": "created_before"`: links and items removed since are
   not brought back, so it is "what exists now and already existed then", not a full history.
+  Decisions keep no history: a decision shows its status and source as they are today, and
+  `supersedes` edges are left out, since a supersession is not dated.
 
 Each value is a date (`2026-11-15`) or a date and time (`2026-11-15T09:00:00+07:00`). A date, or a
 time without an offset, is read in the time zone of the key's owner (their profile setting). A date
