@@ -61,6 +61,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.wiki_service import WikiService
 from specivo.testing.browser_client import browser_cookies
+from specivo.testing.factories.worker import WORKER_SUFFIX
 from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.fixtures import meeting_media as samples
 from tests.integration.feed_helpers import make_feed
@@ -321,7 +322,14 @@ async def _extra_readers(db: AsyncSession, w: World) -> None:
 async def build_canary_world(
     client: AsyncClient, db: AsyncSession, rules: RuleRuns, prefix: str = "LKS"
 ) -> CanaryWorld:
-    """The canary world (see the module docstring); *rules* come from :func:`prepare` (the ``canary`` fixture)."""
+    """The canary world (see the module docstring); *rules* come from :func:`prepare` (the ``canary`` fixture).
+
+    The prefix (project key, role names, logins) gets the xdist worker's suffix: every leak module builds this
+    world, and two workers building it with one key make the second insert wait for the first test's open
+    transaction. When that test then waits for a table lock the second one holds (the semantic-search module
+    creates vector storage), Postgres aborts one of them with a deadlock error.
+    """
+    prefix = f"{prefix}{WORKER_SUFFIX.upper()}"
     w = await build_outcomes_world(db, prefix)
     # Every project member may read the wiki, so the hidden ones can open the page the meeting is linked to;
     # the recorder role also manages the glossary (a surface only its managers may call).
