@@ -59,6 +59,7 @@ async def test_shape_of_the_answer(client: AsyncClient, db_session: AsyncSession
         "last_day": "2026-12-31",
         "today": "2026-12-03",
         "timezone": "Asia/Bangkok",
+        "default": False,
     }
     assert body["groups"] == [{"key": f"version:{tw.v19.id}", "label": "1.9"}]
     assert [r["ref"] for r in body["rows"]] == [pred.display_key, succ.display_key]
@@ -87,6 +88,8 @@ async def test_shape_of_the_answer(client: AsyncClient, db_session: AsyncSession
         "editable": True,
         "derived": False,
         "lock_version": succ.lock_version,
+        "assignee": None,
+        "version": {"id": tw.v19.id, "name": "1.9"},
     }
     assert body["dependencies"] == [{"from": pred.display_key, "to": succ.display_key, "delay": 2, "violated": True}]
     assert body["markers"] == [
