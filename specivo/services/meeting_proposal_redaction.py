@@ -1,4 +1,4 @@
-"""Meeting proposals and transcript redaction: words a redaction hid never come back through a proposal.
+"""Meeting proposals and transcript redaction: a proposal citing what a redaction hid stops carrying its words.
 
 A proposal's ``quote`` is a literal excerpt of its cited passages, and its
 text fields (a summary, a decision's title, statement and rationale, an
@@ -8,7 +8,8 @@ action item's text) may repeat what was said. So:
   pages and MCP take), in the same transaction, every proposal of the
   meeting whose cited passages meet the *lineage* of the redacted passage
   (the number and every number a split or a merge joined to it,
-  ``conversations.passage_lineage``), and every proposal whose numbers are
+  ``conversations.passage_lineage``), every summary proposal (a summary
+  speaks for the whole meeting) and every proposal whose numbers are
   unknown, loses its quote and has its text fields replaced by the
   redaction placeholder, in ``payload`` and ``decided_payload`` alike
   (:func:`scrub`). Nothing of it is kept, so a later purge of the redaction
@@ -22,8 +23,13 @@ action item's text) may repeat what was said. So:
   marks every proposal of the meeting ``numbers_unknown``
   (:func:`forget_numbers`), and the delete of a passage (a delete, the
   second passage of a merge) marks those citing it (:func:`forget_numbers_of`),
-  as ``quote_copies`` does with its copies. This may mask a proposal that
-  holds none of the hidden words, never miss one.
+  as ``quote_copies`` does with its copies.
+
+The rule follows the cited numbers (and every summary): a decision or an
+action item that cites other passages but repeats the hidden words in its
+own text is not found, as a typed action item is not. Proposals citing a
+redacted passage are dropped at propose (``passage_redacted``), and a masked
+or renumbered proposal cannot be accepted (``meeting_proposal_accept``).
 
 What an accepted proposal made: a decision and an action item's issue are
 already listed by the redaction's quote copies (``quote_copies.record_decision``,
@@ -75,6 +81,11 @@ def masked_payload(payload: Mapping[str, Any] | None) -> dict[str, Any] | None:
 
 
 def _cites(proposal: MeetingProposal, numbers: set[int]) -> bool:
+    """Whether a current redaction of *numbers* masks *proposal* at a read (unknown numbers count too).
+
+    Summaries are not masked by kind here: every summary proposal made before a redaction was scrubbed by it,
+    and one made after it must stay acceptable.
+    """
     return proposal.numbers_unknown or bool(numbers.intersection(proposal.passage_numbers))
 
 
@@ -110,7 +121,11 @@ async def scrub(session: AsyncSession, meeting: Meeting, redacted: Iterable[int]
             select(MeetingProposal)
             .where(
                 MeetingProposal.meeting_id == meeting.id,
-                or_(MeetingProposal.passage_numbers.overlap(sorted(lineage)), MeetingProposal.numbers_unknown),
+                or_(
+                    MeetingProposal.passage_numbers.overlap(sorted(lineage)),
+                    MeetingProposal.numbers_unknown,
+                    MeetingProposal.kind == KIND_SUMMARY,
+                ),
             )
             .order_by(MeetingProposal.id)
             .with_for_update()

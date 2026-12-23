@@ -151,3 +151,10 @@ def test_a_literal_excerpt_of_the_cited_passages_matches(quote: str) -> None:
 )
 def test_a_quote_that_is_not_an_excerpt_of_the_cited_passages_fails(quote: str) -> None:
     assert not payloads.quote_in_passages(quote, PASSAGES[:2])
+
+
+def test_a_huge_list_of_cited_numbers_is_refused_before_the_schema_walks_it() -> None:
+    item = {"kind": "summary", "payload": {"text": "x"}, "passage_numbers": [{"a": n} for n in range(10_000)]}
+    with pytest.raises(payloads.PayloadError) as exc:
+        payloads.clean_item(item)
+    assert str(exc.value) == "passage_numbers: too long"

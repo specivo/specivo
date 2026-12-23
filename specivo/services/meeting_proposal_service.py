@@ -244,8 +244,10 @@ class MeetingProposalService:
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
         await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
         room = payloads.OPEN_PROPOSALS_MAX - await open_count(session, meeting)
+        # A meeting at its cap drops every item: no passage is read for them.
+        cited = _cited_numbers(items) if room > 0 else set()
         passages = await conversations.passages_by_numbers(
-            session, meeting.conversation_id, conversations.KIND_MEETING, _cited_numbers(items)
+            session, meeting.conversation_id, conversations.KIND_MEETING, cited
         )
         redacted = await meeting_proposal_redaction.redacted_lineage(session, meeting.conversation_id)
         checker = _Checker(session, actor, passages, redacted)

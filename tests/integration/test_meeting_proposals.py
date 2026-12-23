@@ -23,9 +23,10 @@ from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.notification import Notification
 from specivo.models.passage_link import PassageLink
-from specivo.services import acting_principal, quote_copies
+from specivo.services import acting_principal, nameable_users, quote_copies
 from specivo.services.api_key_service import ApiKeyService
 from specivo.testing.browser_client import cookie_headers, open_browser_session
+from tests.factories.issue import IssueFactory
 from tests.integration.meeting_outcomes_world import CUES, SECRET, build_outcomes_world, meeting
 from tests.integration.meeting_world import World, add_issue, call
 from tests.integration.passage_link_helpers import import_transcript
@@ -198,7 +199,7 @@ async def test_a_person_signed_in_cannot_propose_and_who_may_not_open_the_meetin
     for_member = await _propose(client, world, "agent", number, ACTION)
     assert for_member.status_code == 404, "agent works for member, who may not open it"
     assert SECRET not in for_member.text
-    (proposal_id,) = await _ids(client, world, number, ACTION)
+    (proposal_id,) = await _ids(client, world, number, ACTION, who="author")
     for who in ("member", "outsider", "agent"):
         for method, suffix in (("GET", ""), ("POST", f"{proposal_id}/accept/"), ("POST", f"{proposal_id}/reject/")):
             resp = await call(client, world, who, method, _path(world, number, suffix))
@@ -227,12 +228,30 @@ async def test_a_meeting_holds_at_most_a_hundred_open_proposals(
     assert resp.json()["items"][0]["reason"] == "too_many_open_proposals"
 
 
+async def _nobody(*_args: Any) -> dict[int, Any]:
+    return {}
+
+
+async def _other_issue(db: AsyncSession, w: World) -> Issue:
+    """An issue of the world's other project, where ``member`` and ``author`` are no members."""
+    issue = IssueFactory.build(
+        project_id=w.other.id, project_key=w.other.key, sequence_number=1, tracker_id=w.tracker_id,
+        status_id=w.status_id, priority_id=w.priority_id, author_id=w.user("scoped").id, subject="Other plan",
+    )  # fmt: skip
+    db.add(issue)
+    await db.flush()
+    issue.root_id = issue.id
+    w.other.issue_sequence = 1
+    await db.commit()
+    return issue
+
+
 async def test_a_reader_sees_no_hidden_link_target_and_no_assignee_they_may_not_list(
-    client: AsyncClient, db_session: AsyncSession, world: World
+    client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     number = await meeting(client, world, restricted=False)
     row = await _meeting_row(db_session, world, number)
-    hidden = await add_issue(db_session, world, "Private plan", private_by="manager")
+    hidden = await _other_issue(db_session, world)
     visible = await add_issue(db_session, world, "Open plan")
     common = {"meeting_id": row.id, "origin": "agent", "proposed_by_id": world.user("agent_for_author").id}
     db_session.add_all([
@@ -245,11 +264,14 @@ async def test_a_reader_sees_no_hidden_link_target_and_no_assignee_they_may_not_
     (edited,) = await _ids(
         client, world, number, {"kind": "link", "payload": {"target": visible.display_key}, "passage_numbers": [4]}
     )
+    # The directory is open in this world: the reader may list nobody here, as with a closed directory.
+    monkeypatch.setattr(nameable_users, "listable_by_viewers", _nobody)
     shown = await call(client, world, "member", "GET", _path(world, number))
     assert shown.status_code == 200, shown.text
     assert hidden.display_key not in shown.text and world.user("outsider").login not in shown.text
     kinds = {p["kind"]: p for p in shown.json()}
     assert set(kinds) == {"action_item", "link"} and kinds["action_item"]["payload"]["assignee"] == "a person"
+    monkeypatch.undo()
     # An edit to a target the accepter may not see is refused, and the proposal stays open.
     resp = await _browser(
         client, db_session, world, "author", "POST", _path(world, number, f"{edited}/accept/"),
@@ -347,3 +369,18 @@ async def test_a_quote_runs_across_passages_only_where_they_follow_each_other(
     resp = await _propose(client, world, "agent_for_author", number, across, gap)
     assert [i["status"] for i in resp.json()["items"]] == ["proposed", "dropped"], resp.text
     assert resp.json()["items"][1]["reason"] == "quote_not_in_passages"
+
+
+async def test_a_redaction_anywhere_clears_every_summary_proposal_made_before_it(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    number = await meeting(client, world, restricted=False)
+    (before,) = await _ids(client, world, number, {**SUMMARY, "passage_numbers": [1]})
+    out = await _redact(db_session, world, number, 4)
+    assert out.proposals_cleared == 1
+    (after,) = await _ids(client, world, number, {**SUMMARY, "passage_numbers": [1]})
+    listed = {p["id"]: p for p in (await call(client, world, "author", "GET", _path(world, number))).json()}
+    assert listed[before]["payload"]["text"] == REDACTED_PLACEHOLDER
+    assert listed[after]["payload"]["text"] == SUMMARY["payload"]["text"] and not listed[after]["redacted"]
+    accepted = await _browser(client, db_session, world, "author", "POST", _path(world, number, f"{after}/accept/"))
+    assert accepted.status_code == 200, accepted.text

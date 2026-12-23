@@ -8,7 +8,7 @@ model, so it is untrusted, exactly as an answer of ``concept_extraction``:
   ``payload``): required fields, bounded sizes, no unknown fields. A bad
   item is dropped and reported; the other items of the batch go on;
 - every string is **cleaned** (:func:`clean_payload`): control and format
-  characters removed (a line break and a tab stay in long text), one-line
+  characters removed (a line break stays in long text, a tab becomes a space), one-line
   fields on single spaces, surrounding space trimmed. Nothing is fetched,
   rendered or executed: the cleaned text is stored and later shown as text;
 - an optional ``quote`` must be a **literal excerpt** of the cited passages
@@ -127,7 +127,6 @@ ITEM_SCHEMA: dict[str, Any] = {
             "type": "array",
             "minItems": 1,
             "maxItems": CITED_MAX,
-            "uniqueItems": True,
             "items": {"type": "integer", "minimum": 1, "maximum": 2_147_483_647},
         },
         "quote": {"type": ["string", "null"], "maxLength": QUOTE_MAX},
@@ -180,7 +179,7 @@ def _describe(error: SchemaError) -> str:
 
 
 def strip_controls(value: str, *, keep_lines: bool) -> str:
-    """*value* without control or format characters; a line break (and with *keep_lines* a tab) stays.
+    """*value* without control or format characters; with *keep_lines* a line break stays, a tab becomes a space.
 
     A zero-width joiner stays (emoji sequences need it); ``\\r\\n`` and ``\\r`` become ``\\n``.
     """
@@ -256,12 +255,21 @@ def clean_payload(kind: str, payload: Mapping[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def _bound_numbers(item: Any) -> None:
+    """Refuse an over-long ``passage_numbers`` before the schema walks it (its checks may cost more per entry)."""
+    numbers = item.get("passage_numbers") if isinstance(item, dict) else None
+    if isinstance(numbers, list) and len(numbers) > CITED_MAX:
+        raise PayloadError("passage_numbers: too long")
+
+
 def clean_item(item: Any) -> CleanItem:
     """One item of a batch, checked against :data:`ITEM_SCHEMA` and its kind's payload schema, cleaned."""
+    _bound_numbers(item)
     reason = _first_error(_ITEM_VALIDATOR, item)
     if reason is not None:
         raise PayloadError(reason)
-    if any(isinstance(n, bool) for n in item["passage_numbers"]):
+    numbers = item["passage_numbers"]
+    if any(isinstance(n, bool) for n in numbers) or len(set(numbers)) != len(numbers):
         raise PayloadError("passage_numbers: invalid value")
     kind = item["kind"]
     payload = clean_payload(kind, item["payload"])

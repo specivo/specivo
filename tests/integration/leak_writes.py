@@ -669,7 +669,7 @@ _ORDER = (
     "meeting.update", "meeting.participants", "meeting.link.create", "meeting.link.delete", "transcript.import",
     "passage.edit", "speaker.map", "verify.set", "verify.clear", "media.upload", "media.delete",
     "finding.dismiss", "action_item.create", "action_item.update", "action_item.issue", "action_item.delete",
-    "decision.from_meeting",
+    "proposal.create", "proposal.accept", "proposal.reject", "decision.from_meeting",
     "decision.from_ref", "decision.update", "excerpt.create", "excerpt.update", "excerpt.delete", "excerpt.issue",
     "passage_link.create", "passage_link.confirm", "passage_link.reject", "passage_link.delete", "guest.update",
     "guest.delete", "series.occurrence", "meeting.create.outside", "meeting.create.inside", "passage.redact",
