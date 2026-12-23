@@ -425,3 +425,29 @@ def test_month_shows_a_timed_item_begun_before_the_grid_on_its_first_day() -> No
     # In Bangkok the same meeting starts on 30 Nov (05:00) and stays on that day.
     rows = build_month([overnight], BANGKOK, date(2026, 12, 1), MONDAY)
     assert rows[0].days[0].items == [overnight]
+
+
+def test_hidden_runs_that_share_a_row_get_one_plus_n() -> None:
+    # Three lanes busy 10:00-11:00; then 10:00-10:15 and 10:15-10:45 past them: they touch in minutes
+    # but both sit on the 10:00 row, so one "+2" covers them (two "+1" would cover each other).
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    busy = [meeting_at(f"Busy {n}", at, 60) for n in range(3)]
+    early = meeting_at("Early", at, 15)
+    later = meeting_at("Later", at + timedelta(minutes=15), 30)
+    week = build_week([*busy, early, later], UTC, date(2026, 12, 3), MONDAY)
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert thursday.timed_more == [TimedMore(row=1, rows=2, count=2)]
+
+
+def test_a_block_covers_every_row_it_touches() -> None:
+    # 10:15-10:45 touches the 10:00 and the 10:30 rows: two rows, not a short block drawn at 10:00-10:30.
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    week = build_week(
+        [meeting_at("Anchor", at, 30), meeting_at("Quarter past", at + timedelta(minutes=15), 30)],
+        UTC,
+        date(2026, 12, 3),
+        MONDAY,
+    )
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    quarter = next(b for b in thursday.timed if b.item.title == "Quarter past")
+    assert (quarter.row, quarter.rows, quarter.short) == (1, 2, False)

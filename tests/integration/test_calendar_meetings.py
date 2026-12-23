@@ -270,8 +270,9 @@ async def test_more_than_three_overlapping_meetings_show_three_and_a_plus_n(clie
     tree = parse(html)
     (more,) = tree.find_all(data_testid="cal-hours-more")
     link = more.find_all("a")[0]
-    assert link.all_text().strip() == "+2"
-    assert link.attrs["aria-label"].startswith("+2 more: ") and link.attrs["aria-haspopup"] == "dialog"
+    # The name starts with the visible "+2" (label in name); the rest is for screen readers.
+    assert link.text == ["+2"] and link.all_text().startswith("+2 more items at this time: ")
+    assert "aria-label" not in link.attrs and link.attrs["aria-haspopup"] == "dialog"
     assert "date=2026-12-03" in link.attrs["href"] and link.attrs["href"].endswith("#sp-cal-dayl")
     assert link.attrs["data-sp-cal-more"] == "2026-12-03"
 
@@ -296,3 +297,30 @@ async def test_month_shows_a_meeting_begun_before_the_grid_on_its_first_day(clie
     resp = await page(client, world.user("participant"), "/calendar/?view=month&date=2026-12-03")
     assert resp.status_code == 200, resp.text
     assert bar_refs(cells(resp.text)["2026-11-29"]) == [made["ref"]]
+
+
+async def test_a_week_days_heading_opens_its_list_when_it_has_items(client: AsyncClient, world: World) -> None:
+    await meeting(client, world)
+    html = (await page(client, world.user("participant"), "/calendar/?view=week&date=2026-12-03")).text
+    grid = cells(html)
+    (link,) = grid["2026-12-03"].find_all(data_testid="cal-wcol-link")
+    assert link.attrs["data-sp-cal-more"] == "2026-12-03" and link.attrs["href"].endswith("#sp-cal-dayl")
+    assert link.all_text().startswith("Thu 3 : Thursday, December 3, 2026")  # the visible text first
+    assert grid["2026-12-04"].find_all(data_testid="cal-wcol-link") == []
+
+
+async def test_the_month_first_days_popover_asks_its_week(client: AsyncClient, world: World) -> None:
+    made = await meeting(
+        client, world, title="Overnight release", starts_at="2026-11-28T23:00:00", ends_at="2026-11-29T01:00:00"
+    )
+    grid = cells((await page(client, world.user("participant"), "/calendar/?view=month&date=2026-12-03")).text)
+    first = grid["2026-11-29"]
+    assert "view=week" in first.attrs["data-sp-cal-list"] and "date=2026-11-29" in first.attrs["data-sp-cal-list"]
+    assert "data-sp-cal-list" not in grid["2026-11-30"].attrs
+    # That week answers the day's list with the meeting that runs into it.
+    popover = {"HX-Request": "true", "HX-Target": "sp-cal-pop-body"}
+    resp = await page(client, world.user("participant"), first.attrs["data-sp-cal-list"], headers=popover)
+    assert resp.status_code == 200, resp.text
+    (listed,) = parse(resp.text).find_all(data_testid="cal-daylist")
+    assert listed.attrs["data-date"] == "2026-11-29"
+    assert [node.attrs.get("data-ref") for node in listed.find_all(data_testid="cal-item")] == [made["ref"]]

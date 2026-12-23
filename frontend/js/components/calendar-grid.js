@@ -14,7 +14,7 @@
    it close it, and the focus goes back to the day's cell (the "+N more" or "+N" link in the week;
    not after a click elsewhere).
    The page does not carry each day's list: on opening, the popover asks the day's own URL (the
-   href of its "+N more" or day link) with HX-Target sp-cal-pop-body, which answers that day's
+   href of its "+N more" or day link, or the cell's data-sp-cal-list) with HX-Target sp-cal-pop-body, which answers that day's
    list alone (_daylist.html), and imports its <ul> (DOMParser, no innerHTML). "Loading…" stands
    in meanwhile; an answer that comes after the popover closed or moved to another day is dropped.
    The live region #sp-cal-status then says the day's count, "Nothing scheduled", or the error
@@ -217,7 +217,8 @@ export function calendarGrid() {
             this.opener = inGrid ? cell : link;
             if (inGrid) this.moveTo(cell);
             popTitle.focus();
-            this.load(link.href, iso);
+            // The month's first day asks its week for the list (data-sp-cal-list, see _month.html).
+            this.load(cell.getAttribute('data-sp-cal-list') || link.href, iso);
         },
 
         async load(href, iso) {

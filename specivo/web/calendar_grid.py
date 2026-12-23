@@ -39,6 +39,7 @@ from calendar import monthrange
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, tzinfo
+from functools import lru_cache
 
 from specivo.core.i18n import LOCALE_ERRORS, format_date
 from specivo.services.calendar_model import ISSUE_DUE, ISSUE_SPAN, ISSUE_START, CalendarItem
@@ -384,21 +385,32 @@ def _place(found: list[_Minutes]) -> tuple[list[_Placed], int]:
     return placed, len(lane_ends)
 
 
+def _span(lo: int, hi: int, offset: int) -> tuple[int, int]:
+    """The rows *lo* to *hi* touch (rows from minute *offset*): the first, 0-based, and the one after the last."""
+    first = (lo - offset) // SLOT_MINUTES
+    return first, max(first + 1, -(-(hi - offset) // SLOT_MINUTES))
+
+
 def _rows(lo: int, hi: int, offset: int) -> tuple[int, int]:
-    """The first row (1-based) and the row count of the minutes *lo* to *hi*, rows from minute *offset*."""
-    return (lo - offset) // SLOT_MINUTES + 1, max(1, -(-(hi - lo) // SLOT_MINUTES))
+    """The first row (1-based) and the row count of the minutes *lo* to *hi*: every row they touch."""
+    first, after = _span(lo, hi, offset)
+    return first + 1, after - first
 
 
 def _more(hidden: list[_Placed], offset: int) -> list[TimedMore]:
-    """The "+N" of the *hidden* blocks: one per run of them that overlap, over the rows the run covers."""
-    groups: list[list[int]] = []  # [first minute, last minute, count]
-    for lo, hi, _lane, _item in sorted(hidden, key=lambda entry: entry[0]):
-        if groups and lo < groups[-1][1]:
-            groups[-1][1] = max(groups[-1][1], hi)
+    """The "+N" of the *hidden* blocks: one per run of them whose rows overlap, over the rows the run covers.
+
+    Merged by rows, not minutes: two runs that only touch in minutes can share a row, and two "+N" on one
+    row would cover each other.
+    """
+    groups: list[list[int]] = []  # [first row, row after the last, count]
+    for first, after in sorted(_span(lo, hi, offset) for lo, hi, _lane, _item in hidden):
+        if groups and first < groups[-1][1]:
+            groups[-1][1] = max(groups[-1][1], after)
             groups[-1][2] += 1
         else:
-            groups.append([lo, hi, 1])
-    return [TimedMore(*_rows(lo, hi, offset), count=count) for lo, hi, count in groups]
+            groups.append([first, after, 1])
+    return [TimedMore(row=first + 1, rows=after - first, count=count) for first, after, count in groups]
 
 
 def _blocks(found: list[_Minutes], first_hour: int) -> tuple[list[TimedBlock], list[TimedMore]]:
@@ -418,16 +430,18 @@ def _blocks(found: list[_Minutes], first_hour: int) -> tuple[list[TimedBlock], l
 
 
 def hour_labels(hours: Iterable[int], locale: str) -> list[str]:
-    """The hour grid's labels in *locale*: ``9 AM`` where the language uses a 12-hour clock, else ``09``.
+    """The hour grid's labels in *locale*: ``9 AM`` where the language uses a 12-hour clock, else its 24-hour hour.
 
-    The clock is the language's own (CLDR's short time format); the 24-hour labels are the hour
-    of the ``Hm`` times the blocks and lists show. English when Babel does not know *locale*.
+    The clock is the language's own (CLDR's short time format); a 24-hour label is CLDR's ``H``
+    for the language (``09`` in Thai and French, ``9`` in Spanish, ``9时`` in Chinese). English
+    when Babel does not know *locale*.
     """
     skeleton = "h" if _twelve_hour(locale) else "H"
     day = date(2000, 1, 3)
     return [format_date(datetime.combine(day, time(hour)), skeleton, locale) for hour in hours]
 
 
+@lru_cache(maxsize=32)
 def _twelve_hour(locale: str) -> bool:
     """Whether *locale*'s short time format uses a 12-hour clock (``h`` or ``K``; quoted text left out)."""
     from babel.dates import get_time_format
