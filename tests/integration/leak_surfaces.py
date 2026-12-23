@@ -487,6 +487,14 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/projects/{}/meeting-series/new/"): "an empty form",
     (
         "GET",
+        "/projects/{}/meeting-form/versions/",
+    ): "version names and ids for the meeting form, behind manage_meetings; a meeting id is checked like its form",
+    (
+        "GET",
+        "/projects/{}/meeting-form/sprints/",
+    ): "sprint names and ids for the meeting form, behind manage_meetings; a meeting id is checked like its form",
+    (
+        "GET",
         "/projects/{}/glossary/{}/merge/confirm/",
     ): "names the two concepts the reader may open; mentions are not on it",
     ("GET", "/api/v1/calendar-feeds/"): "the reader's own feed settings, no items",
