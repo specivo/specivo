@@ -289,6 +289,78 @@ async def test_filters_narrow_the_rows_and_show_chips(
     assert issues["found"].display_key in table_refs(unassigned)
 
 
+async def test_toolbar_groups_the_zoom_and_offers_the_pan_buttons(
+    client: AsyncClient, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+
+    # The zoom presets change the view, not the page: a labelled group, not a navigation landmark.
+    zooms = re.search(
+        r'<div class="sp-tl-switch" role="group" aria-label="Zoom" data-testid="tl-zooms">(.*?)</div>', html, re.S
+    )
+    assert zooms, "the zoom presets are a role=group"
+    assert '<nav class="sp-tl-switch" aria-label="Zoom"' not in html
+    assert re.search(r'<a [^>]*aria-current="true" data-tl-zoom="week">Weeks</a>', zooms.group(1))
+    # The pan buttons: real buttons, hidden until the chart is drawn (they need it), with the words for
+    # the live region on the chart element.
+    pan = re.search(
+        r'<div class="sp-tl-switch sp-tl-pan" role="group" aria-label="([^"]+)" data-tl-pan data-testid="tl-pan" '
+        r"hidden>(.*?)</div>",
+        html,
+        re.S,
+    )
+    assert pan and pan.group(1) == "Move along the time axis"
+    buttons = re.findall(
+        r'<button type="button" class="sp-tl-seg" data-tl-pan-to="(\w+)"[^>]*>(.*?)</button>', pan.group(2), re.S
+    )
+    assert [(move, re.sub(r"<[^>]+>", "", label)) for move, label in buttons] == [
+        ("earlier", "Earlier"),
+        ("today", "Today"),
+        ("later", "Later"),
+    ]
+    assert 'data-msg-window="Shown: %(start)s to %(end)s"' in html
+
+
+async def test_no_pan_buttons_without_a_chart(client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld) -> None:
+    await dated(db_session, tw, "Write the FAQ", None, None)
+
+    html = (await get(client, tw.alex, page_url(tw))).text
+
+    assert 'data-testid="tl-empty"' in html and "data-tl-pan" not in html
+    assert 'data-testid="tl-zooms"' in html
+
+
+async def test_filter_fields_have_visible_labels_until_a_chip_is_shown(
+    client: AsyncClient, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+    for name, label in (("version", "Version"), ("sprint", "Sprint"), ("assignee", "Assignee")):
+        ident = f"sp-tl-{name}-filter"
+        # A click on the label focuses the text field of the combobox.
+        assert f'<label class="filter-label" for="{ident}">{label}</label>' in html, name
+        assert re.search(
+            rf'<div class="sp-filter-combo"\s+data-filter-combo="{name}".*?<input type="text"\s+id="{ident}" ',
+            html,
+            re.S,
+        ), name
+
+    chosen = (await get(client, tw.alex, page_url(tw, f"version={tw.v19.id}&assignee=me&{DECEMBER}"))).text
+    # A chosen value is a chip with no text field: its name stays a plain span, and no label points nowhere.
+    for name, label in (("version", "Version"), ("assignee", "Assignee")):
+        assert f'for="sp-tl-{name}-filter"' not in chosen, name
+        assert f'id="sp-tl-{name}-filter"' not in chosen, name
+        assert f'<span class="filter-label" aria-hidden="true">{label}</span>' in chosen, name
+    assert '<label class="filter-label" for="sp-tl-sprint-filter">Sprint</label>' in chosen
+
+
+async def test_table_cells_carry_their_column_names_for_the_stacked_layout(
+    client: AsyncClient, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    row = row_html((await get(client, tw.alex, page_url(tw, DECEMBER))).text, issues["found"].display_key)
+
+    assert re.findall(r'<td class="sp-tl-cell" data-label="(\w+)">', row) == ["Start", "Due", "Status", "Done"]
+
+
 async def test_unusable_filters_are_dropped_with_a_notice(client: AsyncClient, tw: TimelineWorld, issues) -> None:
     hidden = await get(client, tw.priya, page_url(tw, f"assignee={tw.omar.login}&{DECEMBER}"))
     assert hidden.status_code == 200

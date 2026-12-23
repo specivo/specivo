@@ -17,6 +17,8 @@
    - The zoom presets (day, week, month) set the visible span; the slider and
      Ctrl + wheel change it. The preset is kept in the URL (replaceState) and in
      the grouping links and the filter form, so it survives their navigation.
+   - The toolbar's Earlier, Today and Later buttons move the window by one
+     span (timeline-pan.js); that position is the chart's own, not in the URL.
    - Clicking a mark opens its issue.
 
    Titles, version, sprint and group names are stored text: they reach the

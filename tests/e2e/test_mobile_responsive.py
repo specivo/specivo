@@ -742,6 +742,11 @@ class TestResponsiveTimeline:
             assert scroll.evaluate("el => getComputedStyle(el).overflowX") == "auto"
             if width <= 480:
                 assert scroll.evaluate("el => el.scrollWidth > el.clientWidth"), "the chart should scroll in its box"
+                # The rows stack, so the table itself never needs sideways scrolling.
+                wrap = responsive_page.locator(".sp-tl-table-wrap")
+                assert wrap.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), "the table scrolls sideways"
+                status = row.locator('td[data-label="Status"]').bounding_box()
+                assert status and status["x"] >= 0 and status["x"] + status["width"] <= width + 1, status
         else:
             assert box["y"] < table_box["y"], "the chart should come before the table"
 

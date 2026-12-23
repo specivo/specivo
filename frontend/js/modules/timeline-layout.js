@@ -78,6 +78,38 @@ export function zoomRange(zoom, axis, todayMs) {
     return { start, end: start + span };
 }
 
+/** The pan buttons' moves: one span back, centred on today, one span on. */
+export const PAN_MOVES = Object.freeze(['earlier', 'today', 'later']);
+
+/**
+ * The window a pan button shows: the visible span *view* ({start, end}) moved
+ * by one span earlier or later, or centred on today's day (a whole day
+ * boundary), kept inside the axis with its length unchanged; null for an
+ * unknown move or an empty window.
+ */
+export function panRange(move, view, axis, todayMs) {
+    if (!view || !axis || !PAN_MOVES.includes(move)) return null;
+    const length = Math.min(view.end - view.start, axis.max - axis.min);
+    if (!(length > 0)) return null;
+    let start = view.start;
+    if (move === 'earlier') start -= length;
+    else if (move === 'later') start += length;
+    else {
+        const today = Number.isFinite(todayMs) ? todayMs : view.start;
+        start = Math.round((today + DAY_MS / 2 - length / 2) / DAY_MS) * DAY_MS;
+    }
+    start = Math.min(Math.max(start, axis.min), axis.max - length);
+    return { start, end: start + length };
+}
+
+/** Whether the window *view* already touches the axis' start and end (a pan that way changes nothing). */
+export function panEdges(view, axis) {
+    if (!view || !axis) return { atStart: true, atEnd: true };
+    // Within a minute: the slider rounds its values a little.
+    const slack = 60000;
+    return { atStart: view.start <= axis.min + slack, atEnd: view.end >= axis.max - slack };
+}
+
 /** The tone of a row's mark: closed, overdue, at risk (any other marker) or normal. */
 export function markTone(row) {
     if (row.closed) return 'closed';

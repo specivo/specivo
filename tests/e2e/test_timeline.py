@@ -38,6 +38,13 @@ X_CHANGED = (
     "([sel, x]) => { const el = document.querySelector(sel);"
     " return !el || Math.abs(el.getBoundingClientRect().x - x) > 3; }"
 )
+#: Page function: the dataZoom window no longer starts at *start* (ms).
+WINDOW_MOVED = (
+    "start => { const z = document.querySelector('[data-sp-timeline]'); let w = null;"
+    " window.spTimeline.onTimeline((c) => { if (c.el === z) w = c.state.chart.getOption().dataZoom[0].startValue; });"
+    " return w !== null && Math.abs(w - start) > 1000; }"
+)
+DAY_MS = 86_400_000
 XSS_TITLE = '<img src=x onerror="window.__tlXss=1"> Fix <b>the</b> gate'
 
 
@@ -230,6 +237,158 @@ def test_zoom_presets_change_the_visible_window_and_today_is_marked(admin_page: 
     expect(tl.tooltip()).to_contain_text("Raise the walls")
     # The page was loaded afresh, not swapped in with its scripts run a second time.
     assert admin_page.evaluate("() => window.spTimelineBoots") == 1
+
+
+def test_pan_buttons_move_the_window_with_the_keyboard(admin_page: Page, world: dict) -> None:
+    """Earlier, Today and Later move the window by one span, from the keyboard alone (WCAG 2.1.1, 2.5.7).
+
+    The position is the chart's own: no new read, and the address does not change.
+    """
+    tl = TimelinePage(admin_page)
+    tl.open(world["key"])
+    drawn = tl.wait_drawn()
+    expect(tl.zooms).to_have_attribute("role", "group")
+    expect(tl.pan).to_be_visible()
+    expect(tl.pan).to_have_attribute("role", "group")
+    url = admin_page.url
+    start, end = tl.zoom_window()
+    span = end - start
+    assert span == pytest.approx(84 * DAY_MS)  # Weeks
+
+    # Reach the buttons with Tab from the last zoom preset: Earlier comes next.
+    tl.zoom_link("Months").focus()
+    admin_page.keyboard.press("Tab")
+    expect(tl.pan_button("Earlier")).to_be_focused()
+    admin_page.keyboard.press("Enter")
+    admin_page.wait_for_function(WINDOW_MOVED, arg=start)
+    earlier = tl.zoom_window()
+    assert earlier[0] == pytest.approx(start - span) and earlier[1] - earlier[0] == pytest.approx(span), earlier
+    expect(tl.pan_button("Earlier")).to_be_focused()
+    expect(tl.live).to_contain_text("Shown:")
+
+    # Later, with Space, brings the same window back.
+    admin_page.keyboard.press("Tab")
+    admin_page.keyboard.press("Tab")
+    expect(tl.pan_button("Later")).to_be_focused()
+    admin_page.keyboard.press("Space")
+    admin_page.wait_for_function(WINDOW_MOVED, arg=earlier[0])
+    assert tl.zoom_window()[0] == pytest.approx(start)
+
+    # Later again, then Today centres the window on today's day.
+    admin_page.keyboard.press("Enter")
+    admin_page.wait_for_function(WINDOW_MOVED, arg=start)
+    admin_page.keyboard.press("Shift+Tab")
+    expect(tl.pan_button("Today")).to_be_focused()
+    admin_page.keyboard.press("Enter")
+    admin_page.wait_for_function(WINDOW_MOVED, arg=start + span)
+    centred = tl.zoom_window()
+    today = datetime.combine(datetime.now(UTC).date(), datetime.min.time(), UTC).timestamp() * 1000
+    assert abs((centred[0] + centred[1]) / 2 - (today + DAY_MS / 2)) <= DAY_MS, (centred, today)
+    assert centred[1] - centred[0] == pytest.approx(span)
+
+    # At the start of the axis Earlier says so (aria-disabled), keeps the focus and moves nothing.
+    admin_page.keyboard.press("Shift+Tab")
+    expect(tl.pan_button("Earlier")).to_be_focused()
+    for _ in range(8):
+        if tl.pan_button("Earlier").get_attribute("aria-disabled") == "true":
+            break
+        before = tl.zoom_window()[0]
+        admin_page.keyboard.press("Enter")
+        admin_page.wait_for_function(WINDOW_MOVED, arg=before)
+    expect(tl.pan_button("Earlier")).to_have_attribute("aria-disabled", "true")
+    at_start = tl.zoom_window()
+    admin_page.keyboard.press("Enter")
+    expect(tl.pan_button("Earlier")).to_be_focused()
+    assert tl.zoom_window() == at_start
+    expect(tl.pan_button("Later")).not_to_have_attribute("aria-disabled", "true")
+
+    # A bar moved on screen, the chart was not read again and the address is the same.
+    assert int(tl.chart.get_attribute("data-tl-drawn") or 0) == drawn
+    assert admin_page.url == url
+
+    # A zoom preset shows its window around today again, and the buttons follow it.
+    tl.zoom_link("Days").click()
+    admin_page.wait_for_function(WINDOW_MOVED, arg=at_start[0])
+    expect(tl.pan_button("Earlier")).not_to_have_attribute("aria-disabled", "true")
+
+    # The pure move (timeline-layout.js panRange): one span, kept inside the axis, today centred.
+    out = admin_page.evaluate(
+        """() => {
+        const L = window.spTimeline.layout;
+        const D = L.DAY_MS;
+        const axis = {min: L.dayMs('2026-11-01'), max: L.dayMs('2027-03-01')};
+        const view = {start: L.dayMs('2026-12-01'), end: L.dayMs('2026-12-15')};
+        const iso = (r) => r && [L.isoDay(r.start), L.isoDay(r.end)];
+        return {
+            earlier: iso(L.panRange('earlier', view, axis, 0)),
+            later: iso(L.panRange('later', view, axis, 0)),
+            today: iso(L.panRange('today', view, axis, L.dayMs('2027-01-10'))),
+            clampStart: iso(L.panRange('earlier', {start: axis.min + 3 * D, end: axis.min + 17 * D}, axis, 0)),
+            clampEnd: iso(L.panRange('later', {start: axis.max - 20 * D, end: axis.max - 6 * D}, axis, 0)),
+            todayEdge: iso(L.panRange('today', view, axis, axis.max - D)),
+            whole: iso(L.panRange('later', {start: axis.min - D, end: axis.max + D}, axis, 0)),
+            unknown: L.panRange('sideways', view, axis, 0),
+            edges: [L.panEdges({start: axis.min, end: axis.min + 14 * D}, axis),
+                    L.panEdges({start: axis.max - 14 * D, end: axis.max}, axis),
+                    L.panEdges(view, axis)],
+        };
+    }"""
+    )
+    assert out["earlier"] == ["2026-11-17", "2026-12-01"]
+    assert out["later"] == ["2026-12-15", "2026-12-29"]
+    assert out["today"] == ["2027-01-04", "2027-01-18"]  # 10 January in the middle: 6 days before, 7 after
+    assert out["clampStart"] == ["2026-11-01", "2026-11-15"]
+    assert out["clampEnd"] == ["2027-02-15", "2027-03-01"]
+    assert out["todayEdge"] == ["2027-02-15", "2027-03-01"]
+    assert out["whole"] == ["2026-11-01", "2027-03-01"]
+    assert out["unknown"] is None
+    assert out["edges"] == [
+        {"atStart": True, "atEnd": False},
+        {"atStart": False, "atEnd": True},
+        {"atStart": False, "atEnd": False},
+    ]
+
+
+def test_the_table_stacks_at_375px_without_sideways_scrolling(admin_page: Page, world: dict) -> None:
+    """At 480px and below the rows stack: every column is on screen without scrolling the table box."""
+    admin_page.set_viewport_size({"width": 375, "height": 812})
+    tl = TimelinePage(admin_page)
+    tl.open(world["key"])
+    tl.wait_drawn()
+    wrap = admin_page.locator(".sp-tl-table-wrap")
+    expect(tl.table).to_be_visible()
+    assert wrap.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), "the table scrolls sideways"
+    assert admin_page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
+
+    issues = world["issues"]
+    row = tl.row(issues["walls"])
+    title = row.locator("td.sp-tl-title")
+    title_box = title.bounding_box()
+    wrap_box = wrap.bounding_box()
+    assert title_box and wrap_box
+    cells = {label: row.locator(f'td[data-label="{label}"]') for label in ("Start", "Due", "Status", "Done")}
+    markers = row.locator("td.sp-tl-markers")
+    expect(markers).to_contain_text(f"Starts before {issues['found']} ends")
+    for name, cell in [*cells.items(), ("Markers", markers), ("Edit dates", tl.edit_dates(issues["walls"]))]:
+        expect(cell).to_be_visible()
+        box = cell.bounding_box()
+        assert box, name
+        # Inside the table box, and under the title: the row reads top to bottom.
+        assert wrap_box["x"] - 1 <= box["x"] and box["x"] + box["width"] <= wrap_box["x"] + wrap_box["width"] + 1, (
+            name,
+            box,
+            wrap_box,
+        )
+        assert box["y"] >= title_box["y"] + title_box["height"] - 1, (name, box, title_box)
+    # Each value carries its column's name on screen (the header row is out of sight).
+    label = cells["Due"].evaluate("el => getComputedStyle(el, '::before').content")
+    assert "Due" in label, label
+    assert admin_page.locator(".sp-tl-table thead").evaluate("el => el.getBoundingClientRect().height") <= 1
+    # Rows still take the focus for rescheduling, and a sub-issue stays indented under its parent.
+    tl.row(issues["tiles"]).scroll_into_view_if_needed()
+    parent_x = tl.row(issues["roof"]).locator("th").bounding_box()
+    child_x = tl.row(issues["tiles"]).locator("th").bounding_box()
+    assert parent_x and child_x and child_x["x"] > parent_x["x"]
 
 
 def test_grouping_reorders_without_a_reload_and_updates_the_url(admin_page: Page, world: dict) -> None:

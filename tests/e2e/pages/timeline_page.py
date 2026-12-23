@@ -30,6 +30,8 @@ class TimelinePage:
         self.table = page.get_by_test_id("tl-table")
         self.groups = page.get_by_test_id("tl-groups")
         self.zooms = page.get_by_test_id("tl-zooms")
+        self.pan = page.get_by_test_id("tl-pan")
+        self.live = page.get_by_test_id("tl-live")
         self.canvas = page.locator("[data-tl-canvas]")
 
     def open(self, key: str, query: str = "") -> None:
@@ -72,6 +74,10 @@ class TimelinePage:
 
     def zoom_link(self, label: str) -> Locator:
         return self.zooms.get_by_role("link", name=label, exact=True)
+
+    def pan_button(self, label: str) -> Locator:
+        """A pan button of the toolbar: Earlier, Today or Later."""
+        return self.pan.get_by_role("button", name=label, exact=True)
 
     def view(self) -> dict[str, float] | None:
         """The chart's visible span, as the controller an extension gets reports it."""

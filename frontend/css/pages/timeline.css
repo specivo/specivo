@@ -35,6 +35,14 @@
 .sp-tl-seg-current, .sp-tl-seg-current:hover {
   background: var(--sp-bg-sidebar); border-color: var(--sp-bg-sidebar); color: var(--sp-text-sidebar-active); font-weight: 600;
 }
+/* The pan buttons (modules/timeline-pan.js): segments too, hidden until the chart is drawn. A button
+   at an end of the axis keeps the focus (aria-disabled, not disabled) and reads as unavailable. */
+.sp-tl-pan[hidden] { display: none; }
+button.sp-tl-seg { gap: var(--sp-space-xs); font: inherit; font-size: var(--sp-font-size-sm); cursor: pointer; }
+.sp-tl-pan-icon { width: 0.875rem; height: 0.875rem; flex: none; }
+.sp-tl-seg[aria-disabled="true"], .sp-tl-seg[aria-disabled="true"]:hover {
+  background: var(--sp-bg-surface); color: var(--sp-text-secondary); cursor: default;
+}
 
 .sp-tl-filters { margin: 0; }
 /* tables.css sizes the combobox along a row; in a column field that basis would become its height. */
@@ -183,4 +191,30 @@
   .sp-tl-switch { flex-wrap: wrap; }
   .sp-tl-seg { flex: 1 1 0; justify-content: center; padding: 0 var(--sp-space-sm); }
   .sp-tl-loose { columns: 1; }
+
+  /* The table stacks: each row a block with the key and title, then start, due, status and done side
+     by side under their column's name (data-label), then the markers and Edit dates. The header row
+     stays for screen readers, out of sight; nothing needs sideways scrolling. */
+  .sp-tl-table, .sp-tl-table tbody { display: block; width: 100%; }
+  .sp-tl-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .sp-tl-table tr.sp-tl-row {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-space-xs) var(--sp-space-md);
+    padding: var(--sp-space-sm) var(--sp-space-md); border-bottom: 1px solid var(--sp-border);
+  }
+  .sp-tl-table tr.sp-tl-row > th, .sp-tl-table tr.sp-tl-row > td { display: block; padding: 0; border: 0; min-width: 0; }
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-title { flex: 1 1 12rem; min-width: 0; padding: 0; }
+  .sp-tl-table tr.sp-tl-row-child { padding-left: calc(var(--sp-space-md) + 1rem); }
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-cell { flex: 1 1 calc(25% - var(--sp-space-md)); white-space: normal; font-size: var(--sp-font-size-sm); }
+  .sp-tl-cell::before {
+    content: attr(data-label); content: attr(data-label) / "";
+    display: block; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary);
+  }
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-markers { flex: 1 1 100%; min-width: 0; }
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-markers:not(:has(*)) { display: none; }
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-actions { flex: 1 1 100%; text-align: left; }
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-actions:not(:has(*)) { display: none; }
+  .sp-tl-table tr.sp-tl-group-row, .sp-tl-table tr.sp-tl-group-row th { display: block; }
+  .sp-tl-table tr.sp-tl-group-row th { border-bottom: 1px solid var(--sp-border); }
 }
