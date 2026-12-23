@@ -65,7 +65,8 @@ def test_the_pager_swaps_the_history_and_page_two_acts_on_its_redaction(
     pager.get_by_role("link", name="Next page").click()
     expect(admin_page).to_have_url(re.compile(r"\?tab=history&page=2$"))
     expect(admin_page.get_by_test_id("history-row")).to_have_count(2)
-    expect(admin_page.get_by_role("heading", name="Transcript history, page 2 of 2")).to_be_focused()
+    # The hidden ", page 2 of 2" is read with the heading (Chromium joins the parts with a space).
+    expect(admin_page.get_by_role("heading", name=re.compile(r"^Transcript history ?, page 2 of 2$"))).to_be_focused()
     assert admin_page.evaluate("window.spNotReloaded") is True, "the pager loaded the whole page"
 
     button = admin_page.get_by_test_id("history-purge")

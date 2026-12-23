@@ -172,7 +172,9 @@ function beforePage(event) {
     const status = detail.xhr.status;
     if (status >= 200 && status < 300) return;
     detail.shouldSwap = false;
-    const link = detail.elt && detail.elt.href;
+    const elt = detail.requestConfig && detail.requestConfig.elt;
+    const path = detail.pathInfo || {};
+    const link = (elt && elt.href) || path.finalRequestPath || path.requestPath;
     if (link) window.location.assign(link);
 }
 
