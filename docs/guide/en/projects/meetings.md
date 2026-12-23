@@ -370,12 +370,15 @@ When a transcript comes back for a meeting that already had passages, the status
 **How was this transcript made**, under the status, shows for a transcript the service made: when
 it was made, who asked (an agent and the person it worked for, or "started on its own" for an
 automatic transcription), the models the service used, the language setting and the service's
-warnings.
+warnings. Who asked is named only for members of the project and administrators; other readers of
+a public project see "a project member" (or "an agent"). The models, the warnings and the
+service's error text of a failed job are shown only to people who manage meetings.
 
 Jobs can also start through the REST API
 (`POST /api/v1/projects/ACME/meetings/12/speech/transcribe/` or `.../speech/convert/`) or the MCP
 tool `specivo_meeting_speech`; `GET .../speech/` says whether a job can start, and why not, and lists
-the meeting's jobs. Whoever asked is notified when a job ends. Only one job of each kind runs per
+the meeting's jobs. Its `error_message`, `warnings` and `models` are filled in only for readers who
+manage meetings (an agent only while the person it works for does too); who asked is given by id. Whoever asked is notified when a job ends. Only one job of each kind runs per
 meeting.
 
 Only the recording is sent, under a generic file name. The meeting's title, its participants,

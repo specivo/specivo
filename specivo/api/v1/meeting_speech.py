@@ -4,7 +4,10 @@
 or a conversion may start now (and the first reason why not) and the
 meeting's jobs, newest first, for anyone who may open the meeting
 (``view_meetings``, 404 otherwise). ``GET .../speech/jobs/{id}/`` answers one.
-Neither carries any transcript text.
+Neither carries any transcript text; the service's ``error_message``,
+``warnings`` and ``models`` only for a reader with ``manage_meetings`` (and an
+agent's person), empty for others; who asked is given by id only
+(``specivo.services.speech.job_status``).
 
 ``POST .../speech/transcribe/`` and ``POST .../speech/convert/`` start a job
 (202, the job). Like every meetings write they need ``manage_meetings`` on a
@@ -87,11 +90,11 @@ async def speech_job(
     db: AsyncSession = DB_SESSION,
 ) -> SpeechJobOut:
     """One speech job of the meeting (no transcript text)."""
-    _project, meeting = await find_meeting(db, project_key, number, current_user, request=request)
-    job = await job_status.job_of(db, meeting, job_id)
+    project, meeting = await find_meeting(db, project_key, number, current_user, request=request)
+    job = await job_status.one_job(db, project, meeting, job_id, current_user)
     if job is None:
         raise _job_not_found()
-    return job_status.job_out(job)
+    return job
 
 
 async def _submit(
@@ -102,7 +105,8 @@ async def _submit(
         db, project, meeting, user, kind, confirm_restricted=body.confirm_restricted, request=request
     )
     await db.commit()
-    return job_status.job_out(job)
+    # The submitter holds manage_meetings (and so does an agent's person: the submit's guard checked it).
+    return job_status.job_out(job, details=True)
 
 
 @router.post(

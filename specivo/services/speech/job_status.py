@@ -1,12 +1,24 @@
 """What the meeting page, the REST status route and the MCP tool show of a meeting's speech jobs.
 
 A reader who may open the meeting sees its jobs: kind, status, result,
-errors, the service's warnings and models, the options sent, who asked and
-for whom, the deletion receipts. Never a transcript's text (a pending import
-is read through its preview, which needs ``manage_meetings``). The
-availability says whether a job may start now and, when not, the first
-refusal's code (``meeting_jobs.refusal``), without the person's own rights:
-the start checks them.
+error code, the options sent, who asked and for whom (ids), the deletion
+receipts. Never a transcript's text (a pending import is read through its
+preview, which needs ``manage_meetings``). The availability says whether a
+job may start now and, when not, the first refusal's code
+(``meeting_jobs.refusal``), without the person's own rights: the start
+checks them.
+
+Two things depend on who reads:
+
+- **The service's details** (``error_message``, ``warnings``, ``models``)
+  can echo what was said or name the instance's setup: only a reader who
+  holds ``manage_meetings`` in the project gets them
+  (:func:`sees_service_details`; an agent only while its person holds it
+  too, ``agent_read_guard.holds``). Others get them empty.
+- **Who asked, by name** ("How was this transcript made" on the meeting
+  page): only members of the project and instance administrators
+  (:func:`sees_names`). Anyone else reads "a project member", or "an agent"
+  for a service account. REST and MCP give ids only.
 """
 
 from __future__ import annotations
@@ -18,6 +30,9 @@ from sqlalchemy import select
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS
 from specivo.models.speech_job import KIND_CONVERT, KIND_TRANSCRIBE, RESULT_IMPORTED, SpeechJob
 from specivo.schemas.speech_jobs import SpeechAvailabilityOut, SpeechJobOut, SpeechStatusOut
+from specivo.services import agent_read_guard
+from specivo.services.api_key_scope import admin_reaches
+from specivo.services.permission_service import Permission, membership_roles
 from specivo.services.speech import meeting_jobs
 from specivo.services.speech.connection import get_connection, service_host
 
@@ -32,7 +47,20 @@ if TYPE_CHECKING:
 LISTED_JOBS = 20
 
 
-def job_out(job: SpeechJob) -> SpeechJobOut:
+async def sees_service_details(session: AsyncSession, project: Project, reader: User) -> bool:
+    """Whether *reader* gets the service's error text, warnings and models (see the module docstring)."""
+    return await agent_read_guard.holds(session, reader, Permission.MANAGE_MEETINGS, project.id)
+
+
+async def sees_names(session: AsyncSession, project: Project, reader: User) -> bool:
+    """Whether *reader* sees who asked for a job by name: a project member or an administrator (module docstring)."""
+    if reader.is_anonymous:
+        return False
+    return admin_reaches(reader, project.id) or await membership_roles(session, reader, project) is not None
+
+
+def job_out(job: SpeechJob, *, details: bool) -> SpeechJobOut:
+    """The job as REST and MCP give it; *details* (:func:`sees_service_details`) adds the service's own text."""
     receipts = [
         str(entry["receipt_id"])
         for entry in job.deletion_receipts or []
@@ -44,9 +72,9 @@ def job_out(job: SpeechJob) -> SpeechJobOut:
         status=job.status,
         result=job.result,
         error_code=job.error_code,
-        error_message=job.error_message,
-        warnings=list(job.warnings or []),
-        models=list(job.models or []),
+        error_message=job.error_message if details else None,
+        warnings=list(job.warnings or []) if details else [],
+        models=list(job.models or []) if details else [],
         delivery=job.delivery,
         delivery_note=job.delivery_note,
         options=dict(job.options or {}),
@@ -107,10 +135,21 @@ async def availability(session: AsyncSession, project: Project, meeting: Meeting
 
 
 async def status(session: AsyncSession, project: Project, meeting: Meeting, actor: User) -> SpeechStatusOut:
+    details = await sees_service_details(session, project, actor)
     return SpeechStatusOut(
         availability=await availability(session, project, meeting, actor),
-        jobs=[job_out(job) for job in await jobs_of(session, meeting)],
+        jobs=[job_out(job, details=details) for job in await jobs_of(session, meeting)],
     )
+
+
+async def one_job(
+    session: AsyncSession, project: Project, meeting: Meeting, job_id: int, actor: User
+) -> SpeechJobOut | None:
+    """One job of *meeting* as *actor* may read it, or None when the meeting has no such job."""
+    job = await job_of(session, meeting, job_id)
+    if job is None:
+        return None
+    return job_out(job, details=await sees_service_details(session, project, actor))
 
 
 def latest_by_kind(jobs: list[SpeechJob]) -> dict[str, SpeechJob]:

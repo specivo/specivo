@@ -7,7 +7,10 @@ is ``pending_imports.latest_pending`` (with its redaction rule).
 
 The meeting panel (``pages/meetings/_speech_panel.html``) shows, to every
 reader of the meeting, the newest job of each kind with its status, and "How
-was this transcript made" for a transcript the service made. To people who
+was this transcript made" for a transcript the service made: who asked by
+name only to project members and administrators (``job_status.sees_names``),
+the service's error text, warnings and models only to people who manage
+meetings (as ``job_status.sees_service_details`` does for REST and MCP). To people who
 manage meetings it adds Transcribe and Convert when the service would take
 them, or the reason it would not, next to the action; a restricted meeting
 asks for a confirmation naming the service's host and processing policy.
@@ -216,20 +219,25 @@ class SpeechPanel:
         return any(job.status in OPEN_STATUSES for job in self.latest)
 
 
-async def _name(db: AsyncSession, user_id: int | None) -> str | None:
+async def _name(db: AsyncSession, user_id: int | None, *, names: bool) -> str | None:
+    """Who *user_id* is for this reader: the display name with *names* (``job_status.sees_names``), else a role."""
     if user_id is None:
         return None
     user = await db.get(User, user_id)
-    return user.display_name if user is not None else None
+    if user is None:
+        return None
+    if names:
+        return user.display_name
+    return _("an agent") if user.is_service_account else _("a project member")
 
 
-async def _provenance(db: AsyncSession, job: SpeechJob | None) -> Provenance | None:
+async def _provenance(db: AsyncSession, job: SpeechJob | None, *, names: bool) -> Provenance | None:
     if job is None:
         return None
     return Provenance(
         job=job,
-        requester=await _name(db, job.created_by_id),
-        on_behalf_of=await _name(db, job.created_on_behalf_of_id),
+        requester=await _name(db, job.created_by_id, names=names),
+        on_behalf_of=await _name(db, job.created_on_behalf_of_id, names=names),
         origin=origin_label(job.origin),
     )
 
@@ -278,7 +286,9 @@ async def speech_panel(
         host=service_host(connection.base_url) if connection is not None else None,
         processing=processing_label(meeting_jobs.processing_of(connection)),
         latest=list(job_status.latest_by_kind(jobs).values()),
-        made=await _provenance(db, job_status.transcript_maker(jobs)),
+        made=await _provenance(
+            db, job_status.transcript_maker(jobs), names=await job_status.sees_names(db, project, user)
+        ),
         error=error,
         notice=notice,
     )
