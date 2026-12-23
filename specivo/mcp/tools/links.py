@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,9 @@ from specivo.models.user import User
 from specivo.services.audit_link_project import shared_project
 from specivo.services.entity_link_refs import canonical_ref
 from specivo.services.security_audit_service import AuditEvent
+
+if TYPE_CHECKING:
+    from specivo.schemas.passage_link import MeetingQuoteOut
 
 
 def _short_title(title: str | None) -> str:
@@ -162,7 +165,7 @@ async def meeting_lines(session: AsyncSession, user: User, root: tuple[str, int]
     return [line, *content_block(body, "meeting quotes"), *_span_dropped_line(quotes)]
 
 
-def _span_dropped_line(quotes: list[Any]) -> list[str]:
+def _span_dropped_line(quotes: list[MeetingQuoteOut]) -> list[str]:
     """``Span dropped:`` the quotes whose linked words changed in a transcript edit, so they show whole passages.
 
     Outside the content block: it is the server's note, not words of the meeting.

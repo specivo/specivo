@@ -115,7 +115,16 @@ async def test_rest_quotes_carry_span_dropped_at_only_after_an_edit_dropped_the_
         assert resp.json()["items"] == [] and resp.json()["total_count"] == 0
 
 
-async def test_mcp_meetings_lines_name_the_quote_whose_span_an_edit_dropped(
+async def _pack_citation(client: AsyncClient, w: World, ref: str) -> dict:
+    """The citation of the one ``passages`` item of *ref*'s context pack, as ``participant`` reads it."""
+    resp = await call(client, w, "participant", "GET", "/api/v1/context-pack/", params={"ref": ref})
+    assert resp.status_code == 200, resp.text
+    items = next(s for s in resp.json()["sections"] if s["name"] == "passages")["items"]
+    assert len(items) == 1, items
+    return dict(items[0]["citation"])
+
+
+async def test_mcp_lines_and_the_context_pack_flag_the_quote_whose_span_an_edit_dropped(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     from specivo.mcp.tools.links import _link_lines
@@ -130,6 +139,7 @@ async def test_mcp_meetings_lines_name_the_quote_whose_span_an_edit_dropped(
 
     shown = split_marked("\n".join(await _link_lines(db_session, participant, ("issue", issue.id))))
     assert not any(line.startswith("Span dropped:") for line in shown.outside), shown.outside
+    assert (await _pack_citation(client, world, issue_key(world, "Export")))["span_dropped"] is False
 
     await _edit(client, world, number, EDITED)
 
@@ -138,6 +148,7 @@ async def test_mcp_meetings_lines_name_the_quote_whose_span_an_edit_dropped(
     assert len(notes) == 1 and anchor in notes[0] and "showing the whole passage" in notes[0], shown.outside
     quotes = [b for b in shown.blocks if b.label == "meeting quotes"]
     assert len(quotes) == 1 and EDITED in "\n".join(quotes[0].lines)
+    assert (await _pack_citation(client, world, issue_key(world, "Export")))["span_dropped"] is True
 
     # The agent bound by a person who may not open the meeting: no line, no note, no quote.
     reader = world.user("agent")

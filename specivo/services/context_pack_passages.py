@@ -17,7 +17,9 @@ An item:
   ``[time speaker]`` before each passage and `` … `` between parts, cut to
   ``CONTEXT_PACK_EXCERPT_CHARS``.
 - ``citation``: the meeting's ref and start, the excerpt's parts
-  (``p34-p36, p40``), the first passage's speaker and time, ``verified``.
+  (``p34-p36, p40``), the first passage's speaker and time, ``verified``,
+  ``span_dropped`` (a transcript edit changed the linked words, so the
+  excerpt shows whole passages at that end).
 
 Ranking: ``kind_weight`` 0.7 (a passage link) x the link's ``confidence`` x
 the transcript's (verified 1.0, unverified 0.9) x ``recency`` of the
@@ -112,6 +114,7 @@ def _item(ctx: PackContext, quote: MeetingQuoteOut) -> PackItem:
             "speaker": quote.speaker,
             "time": _clock(quote.start_ms) or None,
             "verified": quote.verified,
+            "span_dropped": quote.span_dropped_at is not None,
         },
     )
     item.tokens = line_tokens(item)

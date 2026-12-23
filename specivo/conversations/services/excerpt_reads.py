@@ -324,7 +324,7 @@ async def quotes(session: AsyncSession, ids: Iterable[int], kind: str, max_chars
             part = QuotePart(number=row.number, end_number=row.end_number, span_dropped_at=row.span_dropped_at)
             current[key] = part
             quote.parts.append(part)
-            quote.span_dropped_at = _later(quote.span_dropped_at, row.span_dropped_at)
+            quote.span_dropped_at = later(quote.span_dropped_at, row.span_dropped_at)
         if left <= 0:
             quote.truncated = True
             continue
@@ -364,7 +364,8 @@ async def passage_numbers(session: AsyncSession, excerpt_id: int, kind: str) -> 
     return set((await session.scalars(stmt)).all())
 
 
-def _later(a: datetime | None, b: datetime | None) -> datetime | None:
+def later(a: datetime | None, b: datetime | None) -> datetime | None:
+    """The later of two optional times (``None`` when both are)."""
     if a is None or b is None:
         return a or b
     return max(a, b)
