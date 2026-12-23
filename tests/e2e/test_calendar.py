@@ -416,12 +416,32 @@ def test_week_more_opens_the_days_list_in_a_popover(admin_page: Page, crowded: d
     for title in crowded["crowded_titles"]:
         expect(grid.popover.get_by_test_id("cal-item").filter(has_text=title)).to_be_visible()
     expect(admin_page).to_have_url(ends(f"/projects/{crowded['key']}/calendar/{query}"))
+    # A screen reader hears the day's count once the list is in, not the whole list.
+    expect(admin_page.get_by_test_id("cal-status")).to_have_text("14 items")
     # Escape closes it and gives the focus back to "+N more".
     admin_page.keyboard.press("Escape")
     expect(grid.popover).to_be_hidden()
     expect(more).to_be_focused()
     expect(more).to_have_attribute("aria-expanded", "false")
+    # Shift+Tab from the title leaves the popover back to its opener, not past the other days.
+    admin_page.keyboard.press("Enter")
+    expect(admin_page.locator("#sp-cal-pop-h")).to_be_focused()
+    admin_page.keyboard.press("Shift+Tab")
+    expect(grid.popover).to_be_hidden()
+    expect(more).to_be_focused()
     tracker.assert_no_errors()
+
+
+def test_a_day_list_that_fails_to_load_says_so(admin_page: Page, crowded: dict) -> None:
+    cal, grid = CalendarPage(admin_page), CalendarGrid(admin_page)
+    day = crowded["crowded_day"].isoformat()
+    cal.open_project(crowded["key"], f"?view=week&date={day}&kinds=issue_due")
+    admin_page.route(re.compile(r".*/calendar/\?.*"), lambda route: route.fulfill(status=500, body="down"))
+    grid.more(day).click()
+    expect(grid.popover).to_contain_text("This list could not be loaded. Try again.")
+    expect(grid.popover.get_by_role("link", name="Open the day")).to_be_visible()
+    expect(admin_page.get_by_test_id("cal-status")).to_have_text("This list could not be loaded. Try again.")
+    expect(grid.popover.get_by_test_id("cal-item")).to_have_count(0)
 
 
 def test_week_more_without_javascript_shows_the_days_list(

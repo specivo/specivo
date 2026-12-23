@@ -215,7 +215,8 @@
 .sp-cal-dayl-week { display: none; }
 /* Without JavaScript, "+N more" of a week column goes to its day with #sp-cal-dayl: the list shows there. */
 .sp-cal-dayl-week:target { display: block; }
-.sp-cal-wcol .sp-cal-more-link { display: inline-block; }
+/* At least 24px tall (2.5.8): it sits right under the lanes. */
+.sp-cal-wcol .sp-cal-more-link { display: inline-flex; align-items: center; min-height: 24px; }
 
 /* ---- Narrow, tablet, phone --------------------------------------------------------------- */
 

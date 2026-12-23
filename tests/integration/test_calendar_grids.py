@@ -75,7 +75,12 @@ async def page(client: AsyncClient, user: User, url: str) -> str:
 
 async def popover(client: AsyncClient, user: User, cw: CalendarWorld, day: str, view: str = "month") -> Node:
     """The list the day popover ("+N more") loads for *day*: the same URL with the day, answered alone."""
-    resp = await get(client, user, project_url(cw, f"view={view}&date={day}"), POPOVER_HEADERS)
+    return await popover_at(client, user, project_url(cw, f"view={view}&date={day}"), day)
+
+
+async def popover_at(client: AsyncClient, user: User, href: str, day: str) -> Node:
+    """The list the popover loads from a "+N more" link's *href* (as the page's script does: without its hash)."""
+    resp = await get(client, user, href.split("#")[0], POPOVER_HEADERS)
     assert resp.status_code == 200, resp.status_code
     listed = day_list(resp.text, day)
     assert listed is not None, day
@@ -176,7 +181,7 @@ async def test_a_busy_day_shows_three_and_more(
     assert len(number) == 1 and number[0].attrs["aria-label"] == "Wed, December 16, 2026, 5 items"
     # The page carries no copy of the day's list; the popover loads it, all five.
     assert "<template" not in html and "data-sp-cal-daylist" not in html
-    assert len(item_refs(await popover(client, cw.alex, cw, "2026-12-16"))) == 5
+    assert len(item_refs(await popover_at(client, cw.alex, more[0].attrs["href"], "2026-12-16"))) == 5
 
 
 async def test_the_selected_day_is_listed_under_the_grid(client: AsyncClient, cw: CalendarWorld) -> None:
@@ -378,7 +383,7 @@ async def test_a_busy_week_day_shows_twelve_lanes_and_more(
     # Without JavaScript it goes to the day's list, which shows as the link's target.
     assert more.attrs["href"] == project_url(cw, "view=week&date=2026-12-16&kinds=issue_due") + "#sp-cal-dayl"
     assert parse(html).find_all(data_testid="cal-popover")
-    assert len(item_refs(await popover(client, cw.alex, cw, "2026-12-16", view="week"))) == 14
+    assert len(item_refs(await popover_at(client, cw.alex, more.attrs["href"], "2026-12-16"))) == 14
 
 
 async def test_switching_views_keeps_date_and_filters(client: AsyncClient, cw: CalendarWorld) -> None:

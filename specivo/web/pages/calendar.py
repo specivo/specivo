@@ -110,6 +110,8 @@ class _Where:
 BODY_ID = "sp-calendar"
 #: The id of the grids' day popover body (``_month.html``, ``_week.html``): its request gets the day list alone.
 POPOVER_ID = "sp-cal-pop-body"
+#: What answers the popover: the selected day's list alone.
+DAYLIST_TEMPLATE = "pages/calendar/_daylist.html"
 #: Every answer: the agenda lists private titles, so no shared cache keeps it; the body and the page differ.
 _HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
 
@@ -127,7 +129,7 @@ def _wants_body(request: Request) -> bool:
 def _template(request: Request, state: CalendarState) -> str:
     """The template that answers: the whole page, the body (a navigation), or a grid's day list (its popover)."""
     if _is_htmx(request) and state.view in GRID_VIEWS and request.headers.get("HX-Target") == POPOVER_ID:
-        return "pages/calendar/_daylist.html"
+        return DAYLIST_TEMPLATE
     return "pages/calendar/_body.html" if _wants_body(request) else "pages/calendar/index.html"
 
 
@@ -223,6 +225,7 @@ async def _render(request: Request, db: AsyncSession, user: User, where: _Where)
         **where.nav(),
     }
     template = _template(request, state)
+    context["popover"] = template == DAYLIST_TEMPLATE
     response = get_templates().TemplateResponse(request, template, context=context)
     response.headers.update(_HEADERS)
     if template.endswith("_body.html"):

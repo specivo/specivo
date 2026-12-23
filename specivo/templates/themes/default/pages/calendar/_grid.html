@@ -61,7 +61,7 @@
     with data-title and the href of its [data-sp-cal-select] link). The texts below stand in while it loads. -#}
 {% macro day_popover() -%}
 <div class="sp-cal-pop" role="dialog" aria-modal="false" aria-labelledby="sp-cal-pop-h" x-ref="pop" hidden data-testid="cal-popover"
-     data-loading="{{ _('Loading…') }}" data-error="{{ _('This list could not be loaded. Try again.') }}" data-empty="{{ _('Nothing scheduled') }}">
+     data-loading="{{ _('Loading…') }}" data-error="{{ _('This list could not be loaded. Try again.') }}" data-empty="{{ _('Nothing scheduled') }}" data-open="{{ _('Open the day') }}">
   <div class="sp-cal-pop-head">
     <h3 class="sp-cal-pop-title" id="sp-cal-pop-h" tabindex="-1" x-ref="popTitle"></h3>
     <button type="button" class="sp-cal-pop-close" @click="close()" aria-label="{{ _('Close') }}" data-testid="cal-popover-close">
