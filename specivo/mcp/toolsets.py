@@ -192,7 +192,7 @@ TOOLSET_SUMMARIES: dict[str, str] = {
     AI_SPEND: "AI usage, spend reports, subscriptions, billing accounts, claims, budgets",
     MEETINGS: (
         "meetings: list, show, read transcripts, create, update, import transcripts, map speakers, "
-        "correct and link passages, propose and review summaries, decisions, action items and links"
+        "correct and link passages, propose outcomes"
     ),
     KNOWLEDGE: "who knows about an issue, page or topic; the decision log; the glossary; knowledge health",
 }
