@@ -22,13 +22,11 @@ shows the empty state. Signed-out visitors go to the login page.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.app_url import prefixed
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import get_locale, recipient_timezone
@@ -59,7 +57,8 @@ from specivo.web.calendar_view import (
     parse_state,
     period_of,
 )
-from specivo.web.deps import PROJECT_NOT_FOUND, WebUser, get_templates, readable_project, redirect_to
+from specivo.web.deps import PROJECT_NOT_FOUND, WebUser, get_templates, readable_project
+from specivo.web.htmx_body import canonical_redirect, finish, is_htmx, wants_body
 
 router = APIRouter(tags=["web-calendar"], include_in_schema=False)
 _service = CalendarService()
@@ -113,25 +112,13 @@ BODY_ID = "sp-calendar"
 POPOVER_ID = "sp-cal-pop-body"
 #: What answers the popover: the selected day's list alone.
 DAYLIST_TEMPLATE = "pages/calendar/_daylist.html"
-#: Every answer: the agenda lists private titles, so no shared cache keeps it; the body and the page differ.
-_HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
-
-
-def _is_htmx(request: Request) -> bool:
-    return request.headers.get("HX-Request") == "true"
-
-
-def _wants_body(request: Request) -> bool:
-    """An htmx navigation inside the page (it targets the calendar body): answer the body alone."""
-    headers = request.headers
-    return _is_htmx(request) and headers.get("HX-Target") == BODY_ID and not headers.get("HX-History-Restore-Request")
 
 
 def _template(request: Request, state: CalendarState) -> str:
     """The template that answers: the whole page, the body (a navigation), or a grid's day list (its popover)."""
-    if _is_htmx(request) and state.view in GRID_VIEWS and request.headers.get("HX-Target") == POPOVER_ID:
+    if is_htmx(request) and state.view in GRID_VIEWS and request.headers.get("HX-Target") == POPOVER_ID:
         return DAYLIST_TEMPLATE
-    return "pages/calendar/_body.html" if _wants_body(request) else "pages/calendar/index.html"
+    return "pages/calendar/_body.html" if wants_body(request, BODY_ID) else "pages/calendar/index.html"
 
 
 def _canonical_redirect(request: Request, state: CalendarState, path: str, unknown_assignee: str) -> Response | None:
@@ -140,12 +127,9 @@ def _canonical_redirect(request: Request, state: CalendarState, path: str, unkno
     So reloading and sharing give the same address as the links do. Not when the assignee named nobody: the
     page says so, with what was typed.
     """
-    if _is_htmx(request) or unknown_assignee:
+    if unknown_assignee:
         return None
-    asked = parse_qsl(request.url.query, keep_blank_values=True)
-    if asked == state.pairs():
-        return None
-    return redirect_to(state.url(path), status_code=303)
+    return canonical_redirect(request, state.pairs(), state.url(path))
 
 
 def _kinds(state: CalendarState) -> tuple[str, ...] | None:
@@ -229,10 +213,7 @@ async def _render(request: Request, db: AsyncSession, user: User, where: _Where)
     template = _template(request, state)
     context["popover"] = template == DAYLIST_TEMPLATE
     response = get_templates().TemplateResponse(request, template, context=context)
-    response.headers.update(_HEADERS)
-    if template.endswith("_body.html"):
-        response.headers["HX-Push-Url"] = prefixed(state.url(where.path))
-    return response
+    return finish(response, state.url(where.path) if template.endswith("_body.html") else None)
 
 
 @router.get(MY_PATH, response_class=HTMLResponse)

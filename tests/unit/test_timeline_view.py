@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from specivo.services.timeline_service import Dependency
+from specivo.services.timeline_service import Dependency, parse_id
 from specivo.web.timeline_view import TimelineState, followed_predecessors, parse_state, violated_predecessors
 
 pytestmark = pytest.mark.unit
@@ -55,6 +55,9 @@ def test_every_value_is_carried_and_the_zoom_stays_on_the_page() -> None:
         ({"version": "1.9"}, TimelineState()),
         ({"version": "٣"}, TimelineState()),  # a non-ASCII digit is no id
         ({"sprint": "9" * 21}, TimelineState()),
+        ({"version": "2147483648"}, TimelineState()),  # beyond int4: no id either
+        ({"sprint": "+5"}, TimelineState()),
+        ({"version": "007"}, TimelineState(version="7")),  # an id in its canonical form
         ({"status": "all"}, TimelineState()),
         ({"status": "Resolved"}, TimelineState()),
         ({"since": "x" * 41}, TimelineState()),
@@ -64,6 +67,26 @@ def test_every_value_is_carried_and_the_zoom_stays_on_the_page() -> None:
 )
 def test_values_out_of_range_fall_back_to_their_defaults(params: dict[str, str], expected: TimelineState) -> None:
     assert parse_state(params) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("12", 12),
+        ("0", 0),
+        ("2147483647", 2147483647),
+        ("2147483648", None),
+        ("99999999999", None),
+        ("", None),
+        ("-1", None),
+        (" 1", None),
+        ("1.0", None),
+        ("\u00b2", None),  # "²".isdigit() is true, int() refuses it
+        ("\u0663", None),  # an Arabic-Indic digit
+    ],
+)
+def test_parse_id_takes_ascii_int4_ids_only(text: str, expected: int | None) -> None:
+    assert parse_id(text) == expected
 
 
 def test_changes_override_the_state_in_links() -> None:
