@@ -6,12 +6,19 @@
    passages' start times, transcript-review-rules.js) becomes the current one (.sp-transcript-current,
    aria-current) without taking the focus; with "Follow" pressed it is also scrolled into view, unless
    a passage is being edited. Passages loaded later (more pages, review edits) are picked up through a
-   MutationObserver on the list. Clicking a passage time to seek is transcript.js's. A recording that
-   fails to load is loaded again a few times (media-retry.js). */
+   MutationObserver on the list. When the time is past the start of the last loaded passage and more
+   remain, the next page is loaded first (transcript.js's loadNextPage), then the passage is marked; a
+   seek far ahead loads pages until the time is covered, at most FOLLOW_PAGES pages per seek (past that,
+   or when a page fails to load, nothing is marked or loaded until the next seek). Nothing is announced and the focus stays where it is.
+   Clicking a passage time to seek is transcript.js's. A recording that fails to load is loaded again a
+   few times (media-retry.js). */
 
 import { keepLoading } from './media-retry';
-import { markCurrent } from './transcript';
-import { clockText, passageAt, timedPassages } from './transcript-review-rules';
+import { hasNextPage, loadNextPage, markCurrent } from './transcript';
+import { clockText, needsNextPage, passageAt, timedPassages } from './transcript-review-rules';
+
+/** The most pages follow mode loads for one seek before it gives up until the next seek. */
+const FOLLOW_PAGES = 10;
 
 /**
  * @typedef {object} Player
@@ -76,8 +83,13 @@ function bindBar(bar, media) {
  * @param {() => boolean} editing
  */
 function bindFollow(media, list, followButton, editing) {
+    const box = list.closest('[data-sp-transcript]');
     let timed = null;
     let followed = null;
+    /** Pages are being loaded for the current time; `stalled`: the last seek used up FOLLOW_PAGES or a
+        page failed to load, so nothing more is asked before the next seek. */
+    let covering = false;
+    let stalled = false;
     new MutationObserver(() => { timed = null; }).observe(list, { childList: true });
     if (followButton) {
         followButton.addEventListener('click', () => {
@@ -85,19 +97,61 @@ function bindFollow(media, list, followButton, editing) {
             followButton.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
     }
-    media.addEventListener('timeupdate', () => {
+    const loaded = () => {
         if (timed === null) timed = timedPassages(entriesOf(list));
-        const index = passageAt(timed, media.currentTime);
-        const item = index >= 0 ? document.getElementById(`p${timed[index].number}`) : null;
+        return timed;
+    };
+    const unmark = () => {
+        if (followed && followed.isConnected) {
+            followed.classList.remove('sp-transcript-current');
+            followed.removeAttribute('aria-current');
+        }
+        followed = null;
+    };
+    const show = () => {
+        const all = loaded();
+        if (hasNextPage(box) && needsNextPage(all, media.currentTime)) {
+            // The passage being played is on a page not loaded (yet, or past the seek's budget).
+            unmark();
+            return;
+        }
+        const index = passageAt(all, media.currentTime);
+        const item = index >= 0 ? document.getElementById(`p${all[index].number}`) : null;
         if (item === followed) return;
         const follow = !followButton || followButton.getAttribute('aria-pressed') === 'true';
         if (item) {
             markCurrent(item, { focus: false, scroll: follow && !editing() ? 'nearest' : null });
-        } else if (followed && followed.isConnected) {
-            followed.classList.remove('sp-transcript-current');
-            followed.removeAttribute('aria-current');
+            followed = item;
+        } else {
+            unmark();
         }
-        followed = item;
+    };
+    /* Load pages until the time is covered (FOLLOW_PAGES at most), then mark the passage. */
+    const cover = async () => {
+        covering = true;
+        try {
+            let pages = 0;
+            while (hasNextPage(box) && needsNextPage(loaded(), media.currentTime)) {
+                // Past the budget, or a page that did not load: wait for the next seek, not the next timeupdate.
+                if (pages === FOLLOW_PAGES || !await loadNextPage(box)) {
+                    stalled = true;
+                    break;
+                }
+                pages += 1;
+            }
+        } finally {
+            covering = false;
+        }
+        show();
+    };
+    media.addEventListener('seeking', () => { stalled = false; });
+    media.addEventListener('timeupdate', () => {
+        if (covering) return;
+        if (!stalled && hasNextPage(box) && needsNextPage(loaded(), media.currentTime)) {
+            cover();
+            return;
+        }
+        show();
     });
 }
 

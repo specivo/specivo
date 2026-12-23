@@ -9,8 +9,12 @@
      marks the passage and updates the address.
    - The search form fetches the matching passages into the list instead of reloading the page;
      "Show in the transcript" on a match loads the whole transcript up to it and goes there.
-   - "Load more" itself is htmx (hx-trigger "click, revealed"); after a swap the list's summary
-     template is moved to the status line.
+   - The next page loads through one function, loadNextPage(): when the "load more" item scrolls into
+     view or its button is pressed, when follow mode (transcript-player.js) plays past the loaded
+     passages, and when Down (transcript-review.js) leaves the last loaded one. A call while a page is
+     loading waits for that page instead of asking for it again. A loaded page replaces the item with
+     its passages and the next item, then `sp:transcript-loaded` bubbles from the list. The first
+     page's summary template is moved to the status line.
    - `?play=1#p34` (the play links of quotes on issue and wiki pages) also seeks the recording to
      passage 34 and starts it; when the browser does not let a page start playing by itself, the
      player stays at that time and the status line says to press Play. `play` then leaves the address.
@@ -47,7 +51,13 @@ function fail(box) {
 }
 
 async function fetchInto(box, url, apply) {
-    const response = await window.fetch(url, { credentials: 'same-origin', headers: { 'HX-Request': 'true' } });
+    let response;
+    try {
+        response = await window.fetch(url, { credentials: 'same-origin', headers: { 'HX-Request': 'true' } });
+    } catch (_e) {
+        fail(box);
+        return false;
+    }
     if (response.redirected) {
         // The session ended and the answer is the sign-in page: let the browser go there.
         window.location.reload();
@@ -61,7 +71,75 @@ async function fetchInto(box, url, apply) {
     apply(html);
     if (window.htmx) window.htmx.process(list(box));
     takeSummary(box);
+    watchMore(box);
+    list(box).dispatchEvent(new CustomEvent('sp:transcript-loaded', { bubbles: true }));
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// The next page
+// ---------------------------------------------------------------------------
+
+/** The page in flight (a promise of whether the list grew), and the observer of the "load more" item. */
+const paging = { loading: null, observer: null };
+
+function moreItem(box) {
+    return list(box).querySelector('[data-sp-transcript-more]');
+}
+
+/** Whether passages remain to load after the ones in the list. */
+export function hasNextPage(box) {
+    return Boolean(box && moreItem(box));
+}
+
+/* Load the next page when the "load more" item scrolls into view (what htmx's "revealed" did). */
+function watchMore(box) {
+    if (!window.IntersectionObserver) return;
+    if (!paging.observer) {
+        paging.observer = new IntersectionObserver((entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) loadNextPage(box);
+        });
+    }
+    paging.observer.disconnect();
+    const more = moreItem(box);
+    if (more) paging.observer.observe(more);
+}
+
+/**
+ * Load the page after the passages in the list, in place of its "load more" item.
+ * While a page is loading, every call answers that page's promise: nothing is asked twice.
+ * @param {HTMLElement} box the transcript ([data-sp-transcript])
+ * @param {{through?: number|null}} [options] `through`: load every passage up to the end of the page that
+ *   holds this passage number (a link to a late passage), not just one page
+ * @returns {Promise<boolean>} whether passages were added (false at the end or when the request failed)
+ */
+export function loadNextPage(box, options = {}) {
+    if (paging.loading) return paging.loading;
+    const more = box ? moreItem(box) : null;
+    if (!more) return Promise.resolve(false);
+    const { through = null } = options;
+    const base = more.getAttribute('data-url') || '';
+    const url = through === null ? base : `${base}&through=${through}`;
+    // The button was pressed: once it is replaced, the focus goes on to the first passage it brought.
+    const button = more.querySelector('button');
+    more.setAttribute('data-sp-loading', '');
+    let added = null;
+    let refocus = false;
+    paging.loading = fetchInto(box, url, (html) => {
+        // A search or "Show in the transcript" replaced the list meanwhile: its own page stands.
+        if (!more.isConnected) return;
+        refocus = Boolean(button) && document.activeElement === button;
+        const before = more.previousElementSibling;
+        more.outerHTML = html;
+        added = before ? before.nextElementSibling : list(box).firstElementChild;
+    }).then((done) => {
+        if (refocus && added && added.matches('.sp-transcript-passage')) added.focus({ preventScroll: true });
+        return done && added !== null;
+    }).finally(() => {
+        paging.loading = null;
+        if (more.isConnected) more.removeAttribute('data-sp-loading');
+    });
+    return paging.loading;
 }
 
 /**
@@ -91,24 +169,29 @@ function mark(item) {
     markCurrent(item);
 }
 
+/**
+ * The passage after *item*, the last loaded one, once the next page is in (Down in review mode).
+ * @param {HTMLElement} box the transcript
+ * @param {HTMLElement} item
+ * @returns {Promise<HTMLElement|null>} null at the end, when the page did not load, or when the reader
+ *   moved the focus while it loaded (the focus then stays where they put it)
+ */
+export async function loadPassageAfter(box, item) {
+    const focused = document.activeElement;
+    if (!await loadNextPage(box) || document.activeElement !== focused || !item.isConnected) return null;
+    const next = item.nextElementSibling;
+    return next && next.matches('.sp-transcript-passage') ? next : null;
+}
+
 /* Show passage *number*, loading the pages before it when it is not in the list yet; the passage. */
 async function reach(box, number) {
     let item = document.getElementById(`p${number}`);
-    if (!item) {
-        const more = list(box).querySelector('[data-sp-transcript-more]');
-        if (!more || more.hasAttribute('data-sp-loading')) return null;
-        more.setAttribute('data-sp-loading', '');
-        const url = `${more.getAttribute('data-url')}&through=${number}`;
-        let replaced = false;
-        const done = await fetchInto(box, url, (html) => {
-            // htmx's own "load more" may have swapped the item meanwhile: then keep its page and go on from there.
-            if (!more.isConnected) return;
-            more.outerHTML = html;
-            replaced = true;
-        });
-        if (!done) return null;
-        if (!replaced) return reach(box, number);
+    while (!item && hasNextPage(box)) {
+        // A page already loading (scrolling, follow mode) is awaited first; then ours goes up to *number*.
+        const joined = paging.loading !== null;
+        if (!await loadNextPage(box, { through: number })) return null;
         item = document.getElementById(`p${number}`);
+        if (!joined) break;
     }
     if (item) mark(item);
     return item;
@@ -184,7 +267,14 @@ export function initTranscript() {
     const box = root();
     if (!box) return;
     takeSummary(box);
+    watchMore(box);
     box.addEventListener('click', (event) => {
+        const more = event.target.closest('[data-sp-transcript-more] button');
+        if (more) {
+            event.preventDefault();
+            loadNextPage(box);
+            return;
+        }
         const context = event.target.closest('[data-sp-transcript-context]');
         if (context) {
             event.preventDefault();
