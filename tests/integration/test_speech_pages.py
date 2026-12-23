@@ -289,7 +289,10 @@ async def test_a_start_polls_until_the_job_ends_then_offers_the_import(
 
     status, body, headers = await _get(client, world, "author", page + "speech/?part=jobs", **HTMX)
     assert headers.get("hx-trigger") == "sp-speech-ended" and "every 4s" not in body
-    assert 'data-testid="speech-ready-open"' in body and "Transcript ready" in body
+    # The chip says so; the button comes with the panel this answer makes reload (never shown twice).
+    assert "Transcript ready" in body and 'data-testid="speech-ready-open"' not in body
+    status, panel, _ = await _get(client, world, "author", page + "speech/", **HTMX)
+    assert 'data-testid="speech-ready-open"' in panel and 'id="sp-speech-import-dialog"' in panel
     # The page's live region (outside the swapped part) is told once, out of band.
     assert '<p id="sp-speech-live" hx-swap-oob="innerHTML">Transcription: Transcript ready.' in body
     assert "Good morning, everyone." not in body

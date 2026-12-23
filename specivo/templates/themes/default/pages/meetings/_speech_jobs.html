@@ -26,9 +26,11 @@
       {% elif job.status in ("queued", "running") %}
       <span class="sp-speech-job-note">{% trans %}This updates by itself.{% endtrans %}</span>
       {% endif %}
-      {% if job.result == "pending" and speech_pending and speech_pending.id == job.id %}
+      {#- Not in the poll that finds the jobs ended: the panel loads again right after, and a button
+          shown for that moment would be replaced under the pointer. The reloaded panel brings it. -#}
+      {% if job.result == "pending" and speech_pending and speech_pending.id == job.id and not speech_ended %}
       <button type="button" class="sp-btn sp-btn-primary sp-speech-review" data-open-modal="sp-speech-import-dialog" data-testid="speech-ready-open">{% trans %}Review and import{% endtrans %}</button>
-      {% elif job.result == "imported" and speech_live and job.kind == "transcribe" %}
+      {% elif job.result == "imported" and speech_live and job.kind == "transcribe" and not speech_ended %}
       <a class="sp-speech-job-note" href="{{ meeting_url | prefixed }}" data-testid="speech-reload">{% trans %}Show the transcript{% endtrans %}</a>
       {% endif %}
     </li>

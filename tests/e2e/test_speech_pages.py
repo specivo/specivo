@@ -243,6 +243,7 @@ def test_the_pages_fit_a_phone(
         # The Meetings tab is the last of a long strip: opening it scrolls the strip, not the page.
         page.goto(f"/projects/{key}/settings/")
         page.get_by_test_id("settings-tab-meetings").click()
+        expect(page.get_by_test_id("speech-settings")).to_be_visible()
         section = page.get_by_test_id("speech-settings").bounding_box()
         assert section is not None and section["x"] >= 0 and section["x"] + section["width"] <= PHONE["width"]
         assert page.evaluate("document.querySelector('.main-content').scrollLeft") == 0
