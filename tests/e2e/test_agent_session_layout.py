@@ -93,8 +93,11 @@ def test_suggestions_open_under_the_field_and_show_at_most_five(sized_page: Page
     for testid in ("as-issues", "as-subagents-section"):
         section = page.get_by_test_id(testid)
         field = section.get_by_role("combobox", name="Issue")
+        # Room below the field: near the bottom of the window the list opens above it instead.
+        field.evaluate("el => el.scrollIntoView({block: 'center'})")
         field.click()
-        options = section.get_by_role("option")
+        # The suggestions only: the section's pager has a page-size select with options too.
+        options = section.get_by_role("listbox").get_by_role("option")
         expect(options).to_have_count(5)
         expect(section.get_by_test_id("combo-narrow-hint")).to_be_visible()
         menu = _box(page, section.get_by_role("listbox"))
@@ -136,8 +139,9 @@ def test_thread_filter_shows_twenty_chips_and_loads_more(sized_page: Page, long_
     expect(chips).to_have_count(40)
 
     while more.count():
+        shown = chips.count()
         more.click()
-        page.wait_for_load_state("networkidle")
+        expect(chips).not_to_have_count(shown)
     expect(chips).to_have_count(3 + SUBAGENTS)
     last = chips.last.get_attribute("data-thread")
 

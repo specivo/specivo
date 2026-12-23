@@ -223,6 +223,10 @@
    and the "Show more" link under a capped list of "On the agent's machine". */
 .sp-as-filter { margin-bottom: var(--sp-space-sm); }
 .sp-as-filter .sp-filter-combo { min-width: 16rem; }
+/* Its suggestions are issues: the key keeps its width, the subject is cut (as in the issue picker). */
+.sp-as-filter .sp-filter-combo-menu { min-width: min(22rem, calc(100vw - 32px)); }
+.sp-as-filter .sp-ac-name { flex: none; font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); }
+.sp-as-filter .sp-ac-suffix { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-agent-activity-more-link { display: inline-block; margin-top: 2px; font-size: var(--sp-font-size-sm); }
 .sp-agent-activity .sp-as-pager { padding: var(--sp-space-sm) 0; }
 @media (max-width: 640px) {
