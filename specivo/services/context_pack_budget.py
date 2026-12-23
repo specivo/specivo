@@ -85,6 +85,12 @@ def allocate[T: Costed](
     ]
 
 
+def first_pass[T: Costed](items: Sequence[T], room: int, max_items: int) -> tuple[int, int]:
+    """How many of *items* one section's first pass takes into *room*, and the tokens they use (as :func:`allocate`)."""
+    flags, used = _fill(items, [False] * len(items), room, max_items)
+    return flags.count(True), used
+
+
 def _fill[T: Costed](
     items: Sequence[T], flags: list[bool], room: int, max_items: int, *, already: int = 0
 ) -> tuple[list[bool], int]:

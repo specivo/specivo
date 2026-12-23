@@ -35,6 +35,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
+from specivo.core.time_window import TimeWindow
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.entity_link_model import LinkNode, NodeKey, _RawEdge, ids_of
@@ -197,16 +198,30 @@ async def query_items(session: AsyncSession, user: User, project: Project, query
 
 
 async def rank_people(
-    session: AsyncSession, user: User, items: Sequence[NodeKey], kinds: frozenset[str], limit: int
+    session: AsyncSession,
+    user: User,
+    items: Sequence[NodeKey],
+    kinds: frozenset[str],
+    limit: int,
+    *,
+    window: TimeWindow | None = None,
 ) -> RankedPeople:
-    """The *limit* people with the highest score over *items* (a neighbourhood), each with their evidence."""
+    """The *limit* people with the highest score over *items* (a neighbourhood), each with their evidence.
+
+    With *window* only the edges inside it count, as in a graph read with it
+    (``entity_link_time``): ``as_of`` a time, the contributions made by then
+    and an assignee set by then.
+    """
     from specivo.services.entity_link_reader import GraphReader
 
     if not items or not shows_people(user):
         return RankedPeople([])
     reader = GraphReader(session, user)
+    clock = reader.hubs.set_window(window if window is not None and window.active else None)
     raw, truncated = await _edges(reader, items, kinds)
     edges = await reader.filter(raw)
+    if clock is not None:
+        edges = await clock.keep(edges)
     people = {edge.target for edge in edges if edge.target is not None and reader.hubs.visible(edge.target)}
     if not people:
         return RankedPeople([], truncated)
