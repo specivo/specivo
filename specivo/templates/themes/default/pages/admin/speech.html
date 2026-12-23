@@ -1,0 +1,228 @@
+{% extends "base.html" %}
+{% from "components/macros.html" import pagination %}
+{% from "components/filter_combobox.html" import filter_combobox %}
+
+{# Administration → Integrations → Speech service (specivo.web.pages.admin_speech).
+   The key field is write-only: it is never filled, whatever is stored. #}
+
+{% block title %}{% trans %}Speech service{% endtrans %} - {% trans %}Admin{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+<div class="breadcrumbs">
+  <a href="{{ base }}/">{% trans %}Home{% endtrans %}</a>
+  <span class="sep">/</span>
+  <a href="{{ base }}/admin/">{% trans %}Admin{% endtrans %}</a>
+  <span class="sep">/</span>
+  <span>{% trans %}Integrations{% endtrans %}</span>
+  <span class="sep">/</span>
+  <span class="current">{% trans %}Speech service{% endtrans %}</span>
+</div>
+
+<header class="sp-speech-admin-head">
+  <h1 class="sp-page-h1">{% trans %}Speech service{% endtrans %}</h1>
+  {% if connection.enabled %}
+  <span class="sp-speech-state sp-speech-state-on" data-testid="speech-admin-state">{% trans %}On{% endtrans %}</span>
+  {% elif connection.configured %}
+  <span class="sp-speech-state sp-speech-state-off" data-testid="speech-admin-state">{% trans %}Off{% endtrans %}</span>
+  {% else %}
+  <span class="sp-speech-state sp-speech-state-off" data-testid="speech-admin-state">{% trans %}Not set up{% endtrans %}</span>
+  {% endif %}
+</header>
+<p class="sp-speech-admin-lead">{% trans %}A Specivo Speech service turns meeting recordings into transcripts and playback copies. Recordings are sent only for projects that opt in, and only the recording goes: no titles, participants or speaker names.{% endtrans %}</p>
+
+{% if notice == "saved" %}<div class="flash flash-success" role="status" data-testid="speech-admin-notice">{% trans %}Connection saved.{% endtrans %}</div>
+{% elif notice == "checked" %}<div class="flash flash-success" role="status" data-testid="speech-admin-notice">{% trans %}Connection checked. The result is under Last check.{% endtrans %}</div>
+{% elif notice == "registered" %}<div class="flash flash-success" role="status" data-testid="speech-admin-notice">{% trans %}Webhook registered again with a new signing secret.{% endtrans %}</div>{% endif %}
+
+{% if form.problem %}
+<div class="flash flash-error sp-speech-admin-problem-box" role="alert" data-testid="speech-admin-problem">
+  <p class="sp-speech-admin-problem">{{ form.problem }}</p>
+  {% if form.service_error and form.service_error.code %}
+  <p class="sp-speech-admin-problem-code">{% trans code=form.service_error.code %}The service answered: %(code)s{% endtrans %}</p>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="sp-speech-admin-grid">
+  <section class="card sp-card-pad sp-speech-admin-card" aria-labelledby="speech-connection-title">
+    <h2 class="sp-card-h3" id="speech-connection-title">{% trans %}Connection{% endtrans %}</h2>
+    <form method="post" action="{{ base }}/admin/integrations/speech/" class="sp-speech-admin-form" data-testid="speech-admin-form" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group">
+        <label class="form-label" for="speech-base-url">{% trans %}Base URL{% endtrans %}</label>
+        <input class="form-input" type="url" id="speech-base-url" name="base_url" value="{{ form.base_url }}" maxlength="2048"
+               placeholder="https://speech.example.com" autocomplete="off" spellcheck="false"
+               aria-describedby="speech-base-url-hint{% if form.errors.base_url %} speech-base-url-error{% endif %}"
+               {% if form.errors.base_url %}aria-invalid="true"{% endif %} data-testid="speech-base-url">
+        {% if form.errors.base_url %}<div class="form-error" id="speech-base-url-error" data-testid="speech-base-url-error">{{ form.errors.base_url }}</div>{% endif %}
+        <div class="form-hint" id="speech-base-url-hint">{% trans %}Use https://. Plain http:// works only for a host on your own network. Leave out /v1.{% endtrans %}</div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="speech-api-key">{% trans %}API key{% endtrans %}</label>
+        {# Write-only: the value is never rendered. #}
+        <input class="form-input" type="password" id="speech-api-key" name="api_key" value="" maxlength="1000"
+               autocomplete="new-password" spellcheck="false"
+               placeholder="{% if connection.has_api_key %}{{ _('A key is stored. Leave empty to keep it.') }}{% else %}ssk_…{% endif %}"
+               aria-describedby="speech-api-key-hint{% if form.errors.api_key %} speech-api-key-error{% endif %}"
+               {% if form.errors.api_key %}aria-invalid="true"{% endif %} data-testid="speech-api-key">
+        {% if form.errors.api_key %}<div class="form-error" id="speech-api-key-error" data-testid="speech-api-key-error">{{ form.errors.api_key }}</div>{% endif %}
+        <div class="form-hint" id="speech-api-key-hint">{% if connection.has_api_key %}{% trans %}The stored key is never shown. Enter a new one to replace it; a changed host or port needs the key again.{% endtrans %}{% else %}{% trans %}Made by the service's operator, with the scopes batch and read, plus webhooks for webhook mode.{% endtrans %}{% endif %}</div>
+        {% if connection.has_api_key %}
+        <label class="sp-speech-admin-check">
+          <input type="checkbox" name="remove_key" value="1" class="sp-checkbox-accent-pointer" data-testid="speech-remove-key">
+          {% trans %}Remove the stored key (only while the connection is off){% endtrans %}
+        </label>
+        {% endif %}
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="speech-receiver-mode">{% trans %}How results come back{% endtrans %}</label>
+        <select class="form-input" id="speech-receiver-mode" name="receiver_mode" aria-describedby="speech-receiver-mode-hint" data-testid="speech-receiver-mode">
+          {% for mode in receiver_modes %}
+          <option value="{{ mode }}"{% if form.receiver_mode == mode %} selected{% endif %}>{% if mode == "webhook" %}{% trans %}Webhook: the service tells Specivo{% endtrans %}{% else %}{% trans %}Polling: Specivo asks the service{% endtrans %}{% endif %}</option>
+          {% endfor %}
+        </select>
+        {% if form.errors.receiver_mode %}<div class="form-error">{{ form.errors.receiver_mode }}</div>{% endif %}
+        <div class="form-hint" id="speech-receiver-mode-hint">{% trans %}Webhook needs a public address in APP_URL that the service can reach. Polling also runs as a fallback in webhook mode.{% endtrans %}{% if connection.default_receiver_mode == "poll" %} {% trans %}This instance's APP_URL is not public, so polling is the default.{% endtrans %}{% endif %}</div>
+      </div>
+      <div class="form-group">
+        <label class="sp-speech-admin-check">
+          <input type="checkbox" name="enabled" value="1" class="sp-checkbox-accent-pointer"{% if form.enabled %} checked{% endif %} aria-describedby="speech-enabled-hint" data-testid="speech-enabled">
+          {% trans %}Connection on{% endtrans %}
+        </label>
+        <div class="form-hint" id="speech-enabled-hint">{% trans %}Switching on checks the connection first and saves nothing if the check fails. Off, no new jobs start; jobs already sent still finish.{% endtrans %}</div>
+      </div>
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="speech-save">{% trans %}Save{% endtrans %}</button>
+    </form>
+  </section>
+
+  <div class="sp-speech-admin-side">
+    <section class="card sp-card-pad sp-speech-admin-card" aria-labelledby="speech-check-title" data-testid="speech-admin-check">
+      <h2 class="sp-card-h3" id="speech-check-title">{% trans %}Last check{% endtrans %}</h2>
+      {% set check = connection.last_check %}
+      {% if check.at %}
+      <p class="sp-speech-admin-check-line">
+        {% if check.ok %}<span class="sp-speech-state sp-speech-state-on">{% trans %}Passed{% endtrans %}</span>
+        {% else %}<span class="sp-speech-state sp-speech-state-bad">{% trans %}Failed{% endtrans %}</span>{% endif %}
+        <span class="sp-text-muted">{{ check.at | localdt(user.timezone, 'yMMMd Hm') }}</span>
+      </p>
+      {% if not check.ok and check.error %}
+      <p class="form-error" data-testid="speech-admin-check-error">{{ check.error.code }}{% if check.error.message %}: {{ check.error.message }}{% endif %}</p>
+      {% endif %}
+      {% else %}
+      <p class="sp-text-muted">{% trans %}Not checked yet.{% endtrans %}</p>
+      {% endif %}
+      {% if connection.has_api_key %}
+      <form method="post" action="{{ base }}/admin/integrations/speech/check/">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sp-btn sp-btn-ghost" data-testid="speech-test">{% trans %}Test connection{% endtrans %}</button>
+      </form>
+      {% endif %}
+
+      {% set caps = connection.capabilities %}
+      {% if caps %}
+      <h3 class="sp-speech-admin-h4">{% trans %}What the service can do{% endtrans %}</h3>
+      <dl class="sp-speech-admin-facts" data-testid="speech-admin-capabilities">
+        <dt>{% trans %}Processing{% endtrans %}</dt>
+        <dd data-testid="speech-admin-processing">{% trans policy=processing %}The service %(policy)s.{% endtrans %}</dd>
+        <dt>{% trans %}Models{% endtrans %}</dt>
+        <dd>{% for m in caps.models %}{{ m.label or m.id }}{% if m.location %} ({% if m.location == "remote" %}{% trans %}remote{% endtrans %}{% else %}{% trans %}local{% endtrans %}{% endif %}){% endif %}{% if not loop.last %}; {% endif %}{% else %}{% trans %}None listed{% endtrans %}{% endfor %}</dd>
+        <dt>{% trans %}Languages{% endtrans %}</dt>
+        <dd>{% for l in caps.languages %}{{ l.code }}{% if not loop.last %}, {% endif %}{% else %}{% trans %}None listed{% endtrans %}{% endfor %}</dd>
+        <dt>{% trans %}Telling speakers apart{% endtrans %}</dt>
+        <dd>{% if caps.features.diarization %}{% trans %}Yes{% endtrans %}{% else %}{% trans %}No{% endtrans %}{% endif %}</dd>
+        <dt>{% trans %}Largest recording{% endtrans %}</dt>
+        <dd>{{ caps.limits.max_upload_bytes | filesizeformat }}</dd>
+      </dl>
+      {% if connection.capabilities_checked_at %}<p class="form-hint">{% trans when=connection.capabilities_checked_at | localdt(user.timezone, 'yMMMd Hm') %}As the service reported it on %(when)s.{% endtrans %}</p>{% endif %}
+      {% endif %}
+    </section>
+
+    <section class="card sp-card-pad sp-speech-admin-card" aria-labelledby="speech-webhook-title" data-testid="speech-admin-webhook">
+      <h2 class="sp-card-h3" id="speech-webhook-title">{% trans %}Webhook{% endtrans %}</h2>
+      {% set hook = connection.webhook %}
+      <dl class="sp-speech-admin-facts">
+        <dt>{% trans %}Receiver{% endtrans %}</dt>
+        <dd><code class="sp-speech-admin-url">{{ hook.url }}</code></dd>
+        <dt>{% trans %}Registered at the service{% endtrans %}</dt>
+        <dd data-testid="speech-webhook-registered">{% if hook.registered %}{% trans %}Yes{% endtrans %}{% if hook.registered_at %}, {{ hook.registered_at | localdt(user.timezone, 'yMMMd Hm') }}{% endif %}{% elif form.receiver_mode == "poll" %}{% trans %}No: results are polled{% endtrans %}{% else %}{% trans %}No: results are polled until it is (the key may lack the webhooks scope){% endtrans %}{% endif %}</dd>
+        <dt>{% trans %}Last event received{% endtrans %}</dt>
+        <dd>{% if hook.last_received_at %}{{ hook.last_received_at | localdt(user.timezone, 'yMMMd Hm') }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd>
+        <dt>{% trans %}Last event refused{% endtrans %}</dt>
+        <dd>{% if hook.last_rejected_at %}{{ hook.last_rejected_at | localdt(user.timezone, 'yMMMd Hm') }} <a href="{{ base }}/admin/audit-log/?event_type=speech_webhook_rejected">{% trans %}See the audit log{% endtrans %}</a>{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd>
+      </dl>
+      {% if connection.receiver_mode == "webhook" and connection.has_api_key %}
+      <form method="post" action="{{ base }}/admin/integrations/speech/webhook/">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sp-btn sp-btn-ghost" aria-describedby="speech-reregister-hint" data-testid="speech-reregister">{% trans %}Register again{% endtrans %}</button>
+        <p class="form-hint" id="speech-reregister-hint">{% trans %}Makes a new endpoint with a new signing secret and deletes the old one: the way to rotate the secret.{% endtrans %}</p>
+      </form>
+      {% endif %}
+    </section>
+  </div>
+</div>
+
+<section class="sp-speech-admin-jobs" id="speech-jobs" aria-labelledby="speech-jobs-title" data-testid="speech-admin-jobs">
+  <h2 class="sp-card-h3" id="speech-jobs-title">{% trans %}Jobs{% endtrans %}</h2>
+  <p class="sp-text-muted">{% trans %}Every job of the instance, newest first. Transcripts, warnings and the titles of restricted meetings you do not take part in are not shown here.{% endtrans %}</p>
+  <form method="get" action="{{ base }}/admin/integrations/speech/#speech-jobs" class="sp-form-row sp-mb-md" data-testid="speech-jobs-filter">
+    <div class="sp-form-field">
+      <label class="filter-label" for="speech-jobs-status">{% trans %}Status{% endtrans %}</label>
+      <select class="filter-select" id="speech-jobs-status" name="status" data-testid="speech-jobs-status">
+        <option value="">{% trans %}Any status{% endtrans %}</option>
+        {% for s in job_statuses %}<option value="{{ s }}"{% if jobs_filter.status == s %} selected{% endif %}>{{ status_labels[s] }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="sp-form-field">
+      {% if project_chip %}<span class="filter-label">{% trans %}Project{% endtrans %}</span>
+      {% else %}<label class="filter-label" for="speech-jobs-project">{% trans %}Project{% endtrans %}</label>{% endif %}
+      {{ filter_combobox("project", _("Project"), _("All projects"), base ~ "/api/v1/projects/", "project",
+           chip=project_chip, text_name="project", input_id="speech-jobs-project",
+           text_value=jobs_filter.project if jobs_filter.project_problem else '',
+           described_by='speech-jobs-project-error' if jobs_filter.project_problem else '') }}
+    </div>
+    <button type="submit" class="sp-btn sp-btn-ghost" data-testid="speech-jobs-apply">{% trans %}Filter{% endtrans %}</button>
+  </form>
+  {% if jobs_filter.project_problem %}<p class="form-error" id="speech-jobs-project-error" role="alert">{{ jobs_filter.project_problem }}</p>{% endif %}
+
+  {% if jobs %}
+  <div class="sp-table-scroll">
+    <table class="sp-table sp-speech-jobs-table" data-testid="speech-jobs-table">
+      <thead>
+        <tr>
+          <th scope="col">{% trans %}Sent{% endtrans %}</th>
+          <th scope="col">{% trans %}Meeting{% endtrans %}</th>
+          <th scope="col">{% trans %}Kind{% endtrans %}</th>
+          <th scope="col">{% trans %}Status{% endtrans %}</th>
+          <th scope="col">{% trans %}Recording{% endtrans %}</th>
+          <th scope="col">{% trans %}Error{% endtrans %}</th>
+          <th scope="col">{% trans %}Asked by{% endtrans %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for job in jobs %}
+        <tr data-testid="speech-jobs-row" data-job="{{ job.id }}">
+          <td data-label="{{ _('Sent') }}" class="sp-nowrap">{{ job.submitted_at | localdt(user.timezone, 'yMMMd Hm') }}</td>
+          <td data-label="{{ _('Meeting') }}">
+            {% if job.meeting_ref %}
+            <a href="{{ base }}/projects/{{ job.project_key }}/meetings/{{ job.meeting_number }}/" class="sp-speech-jobs-ref">{{ job.meeting_ref }}</a>
+            {% if job.meeting_title %}<span class="sp-speech-jobs-title">{{ job.meeting_title }}</span>
+            {% elif job.restricted %}<span class="sp-speech-jobs-title sp-text-muted" data-testid="speech-jobs-restricted">{% trans %}Restricted meeting{% endtrans %}</span>{% endif %}
+            {% elif job.project_key %}<span class="sp-text-muted">{{ job.project_key }}: {% trans %}meeting deleted{% endtrans %}</span>
+            {% else %}<span class="sp-text-muted">{% trans %}Project deleted{% endtrans %}</span>{% endif %}
+          </td>
+          <td data-label="{{ _('Kind') }}">{{ kind_label(job.kind) }}{% if job.automatic %} <span class="sp-text-muted">({% trans %}automatic{% endtrans %})</span>{% endif %}</td>
+          <td data-label="{{ _('Status') }}"><span class="sp-speech-chip sp-speech-chip-{% if job.status in ('queued', 'running') %}open{% elif job.status == 'failed' %}failed{% elif job.status == 'succeeded' %}done{% else %}quiet{% endif %}"><span class="sp-speech-signal" aria-hidden="true"><i></i><i></i><i></i></span><span>{{ status_labels[job.status] }}</span></span>{% if job.result %} <span class="sp-text-muted">{{ result_labels.get(job.result, job.result) }}</span>{% endif %}</td>
+          <td data-label="{{ _('Recording') }}" class="sp-nowrap">{% if job.size_bytes %}{{ job.size_bytes | filesizeformat }}{% endif %}{% if job.duration_ms %}, {{ (job.duration_ms // 60000) }}:{{ '%02d' % ((job.duration_ms // 1000) % 60) }}{% endif %}</td>
+          <td data-label="{{ _('Error') }}">{% if job.error_code %}<code>{{ job.error_code }}</code>{% endif %}</td>
+          <td data-label="{{ _('Asked by') }}">{{ job.requester_name or '' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pagination(jobs_total, jobs_paging, "/admin/integrations/speech/", jobs_query) }}
+  {% else %}
+  <p class="sp-speech-admin-empty" data-testid="speech-jobs-empty">{% if jobs_filter.status or jobs_filter.project %}{% trans %}No job matches these filters.{% endtrans %}{% else %}{% trans %}No recording was sent yet. Jobs appear here once a project opts in and someone transcribes or converts a meeting.{% endtrans %}{% endif %}</p>
+  {% endif %}
+</section>
+{% endblock %}

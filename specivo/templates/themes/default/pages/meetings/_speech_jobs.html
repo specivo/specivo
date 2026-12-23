@@ -1,0 +1,35 @@
+{# The status part of the speech panel: the newest job of each kind as a chip.
+
+   While a job is open the list polls itself (hx-get ...?part=jobs every few seconds, outerHTML).
+   The answer that finds none open has no trigger, so the polling stops, and its HX-Trigger
+   (sp-speech-ended) makes the panel load itself once more. A transcript waiting for an import
+   offers "Review and import", which opens the import dialog (_speech_pending.html). #}
+<div class="sp-speech-jobs" data-testid="speech-jobs"
+     {%- if speech.polling %} hx-get="{{ speech.url | prefixed }}?part=jobs" hx-trigger="every {{ speech_poll_seconds }}s" hx-swap="outerHTML" data-sp-speech-polling{% endif %}>
+  {% if speech.latest %}
+  <ul class="sp-speech-job-list" aria-live="polite">
+    {% for job in speech.latest %}
+    {% set tone = speech_tone(job) %}
+    <li class="sp-speech-job" data-testid="speech-job" data-kind="{{ job.kind }}" data-status="{{ job.status }}">
+      <span class="sp-speech-job-kind">{{ speech_kind(job.kind) }}</span>
+      <span class="sp-speech-chip sp-speech-chip-{{ tone }}" data-testid="speech-chip">
+        <span class="sp-speech-signal" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>{{ speech_status(job) }}</span>
+      </span>
+      {% if job.status == "failed" and job.error_message %}
+      <span class="sp-speech-job-note" data-testid="speech-job-error">{{ job.error_message }}{% if job.error_code %} ({{ job.error_code }}){% endif %}</span>
+      {% elif job.status in ("queued", "running") %}
+      <span class="sp-speech-job-note">{% trans %}This updates by itself.{% endtrans %}</span>
+      {% endif %}
+      {% if job.result == "pending" and speech_pending and speech_pending.id == job.id %}
+      <button type="button" class="sp-btn sp-btn-primary sp-speech-review" data-open-modal="sp-speech-import-dialog" data-testid="speech-ready-open">{% trans %}Review and import{% endtrans %}</button>
+      {% elif job.result == "imported" and speech_live and job.kind == "transcribe" %}
+      <a class="sp-speech-job-note" href="{{ meeting_url | prefixed }}" data-testid="speech-reload">{% trans %}Show the transcript{% endtrans %}</a>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="sp-speech-hint" data-testid="speech-no-jobs">{% trans %}No recording of this meeting was sent yet.{% endtrans %}</p>
+  {% endif %}
+</div>

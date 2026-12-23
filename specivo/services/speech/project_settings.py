@@ -75,3 +75,30 @@ async def audit_change(
         details={"project_key": project.key, "old": old.model_dump(), "new": new.model_dump()},
         request=request,
     )
+
+
+async def page_state(session: AsyncSession, project: Project) -> dict[str, Any] | None:
+    """What the project settings page shows of the speech setting, or None while the instance connection is off.
+
+    The setting in effect, the service's host and processing policy (the last
+    capabilities check: ``local``, ``remote_allowed`` or None) and the language
+    codes it reported. The page offers the setting only when a connection is on.
+    """
+    from specivo.services.speech import meeting_jobs
+    from specivo.services.speech.connection import get_connection, service_host
+
+    connection = await get_connection(session)
+    if not meeting_jobs.usable(connection) or connection is None:
+        return None
+    capabilities = connection.capabilities or {}
+    languages = [
+        str(entry["code"])
+        for entry in capabilities.get("languages") or []
+        if isinstance(entry, dict) and isinstance(entry.get("code"), str)
+    ]
+    return {
+        "settings": settings_of(project).model_dump(),
+        "service_host": service_host(connection.base_url),
+        "processing": meeting_jobs.processing_of(connection),
+        "languages": languages,
+    }

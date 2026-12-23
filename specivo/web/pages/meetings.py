@@ -63,7 +63,6 @@ from specivo.services.meeting_proposal_review import open_count
 from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission
-from specivo.services.speech import pending_imports
 from specivo.services.version_service import VersionService
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.meeting_form import (
@@ -84,6 +83,7 @@ from specivo.web.meeting_proposal_view import proposals_context
 from specivo.web.meeting_selection import markers_context, selection_context
 from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
 from specivo.web.pagination import LIST_PAGING, Paging, first_page, fixed_page_params
+from specivo.web.speech_view import panel_context, speech_panel
 
 if TYPE_CHECKING:
     from specivo.models.meeting_series import MeetingSeries
@@ -481,8 +481,12 @@ async def _render_detail(
         "can_manage": manage,
         # The Summary tab's count of open proposals; that tab's own context counts them as it lists them.
         "proposals_open": await open_count(db, meeting, user) if manage and ask.tab != "summary" else 0,
-        # A speech transcript waiting for an import (meetings that already had passages).
-        "speech_pending": await pending_imports.latest_pending(db, meeting, user) if manage else None,
+        # The speech panel: job status, Transcribe and Convert, a transcript waiting for an import.
+        **panel_context(
+            await speech_panel(
+                db, user, project, meeting, meeting_path(project.key, meeting.number) + "speech/", manage=manage
+            )
+        ),
         "can_reprobe": is_global_admin(user) and can_reprobe(meeting),
         "version_name": await _version_name(db, project, user, meeting.fixed_version_id),
         "sprint_name": await _sprint_name(db, project, meeting.sprint_id),

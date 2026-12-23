@@ -30,6 +30,7 @@
     <button type="button" class="filter-tab" :class="{ active: tab === 'knowledge_health' }" aria-pressed="false" :aria-pressed="tab === 'knowledge_health' ? 'true' : 'false'" @click="tab = 'knowledge_health'">{% trans %}Knowledge health{% endtrans %}</button>
     <button type="button" class="filter-tab" :class="{ active: tab === 'webhooks' }" aria-pressed="false" :aria-pressed="tab === 'webhooks' ? 'true' : 'false'" @click="tab = 'webhooks'">{% trans %}Webhooks{% endtrans %}</button>
     <button type="button" class="filter-tab" :class="{ active: tab === 'repositories' }" aria-pressed="false" :aria-pressed="tab === 'repositories' ? 'true' : 'false'" @click="tab = 'repositories'">{% trans %}Repositories{% endtrans %}</button>
+    {% if speech_settings %}<button type="button" class="filter-tab" :class="{ active: tab === 'meetings' }" aria-pressed="false" :aria-pressed="tab === 'meetings' ? 'true' : 'false'" @click="tab = 'meetings'" data-testid="settings-tab-meetings">{% trans %}Meetings{% endtrans %}</button>{% endif %}
   </div>
 
   <!-- General tab -->
@@ -1790,6 +1791,8 @@
   </div>
 
   <!-- Search tab -->
+  {% if speech_settings %}{% include "pages/projects/_speech_settings.html" %}{% endif %}
+
   <div x-show="tab === 'search'" x-cloak>
     {% from "pages/_fts_i18n.html" import fts_i18n %}
     <div class="card" style="padding: var(--sp-space-lg); max-width: 720px;"

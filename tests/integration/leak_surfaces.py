@@ -13,7 +13,8 @@ Meetings REST: ``meetings.list``, ``meetings.list.participant``, ``meetings.deta
 ``meetings.media.download``, ``attachments.detail``, ``attachments.download``, ``attachments.thumbnail``.
 Series: ``series.list``, ``series.detail``, ``series.agenda``, ``series.occurrences``, ``series.speakers``.
 Meeting pages: ``web.meetings.list``, ``web.meetings.detail``, ``web.meetings.transcript``,
-``web.meetings.summary_panel``, ``web.meetings.speakers``, ``web.meetings.speaker_people``, ``web.meetings.edit``,
+``web.meetings.summary_panel``, ``web.meetings.speakers``, ``web.meetings.speech``, ``web.meetings.speaker_people``,
+``web.meetings.edit``,
 ``web.series.list``, ``web.series.detail``, ``web.series.edit``, ``web.series.topics``.
 Quotes on other items: ``quotes.issue``, ``quotes.wiki``, ``web.quotes.issue``, ``web.quotes.wiki``,
 ``web.issue_page``, ``web.wiki_page``, ``web.issue_page.decisions`` (its "Decisions" block).
@@ -174,6 +175,8 @@ SURFACES: tuple[Surface, ...] = (
         note="the Summary and outcomes panel the proposals' review redraws; proposals for manage_meetings only",
     ),
     Surface("web.meetings.speakers", "web", "/projects/{key}/meetings/{n}/speakers/", shows=("speaker",), missing=True),
+    # The speech panel: job status only (no transcript text); the canary world has no connection or job.
+    Surface("web.meetings.speech", "web", "/projects/{key}/meetings/{n}/speech/", shows=("lit:sp-speech-panel",)),
     Surface(
         "web.meetings.speaker_people",
         "web",
@@ -471,6 +474,11 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
         "GET",
         "/api/v1/admin/speech/connection/",
     ): "global administrators only; the speech service connection (URL, mode, capabilities), no meeting data",
+    (
+        "GET",
+        "/admin/integrations/speech/",
+    ): "global administrators only; the connection and the instance's jobs by ref and status, no transcript text, "
+    "and no title of a restricted meeting the administrator is not in (test_speech_pages)",
     (
         "GET",
         "/api/v1/projects/{}/concept-extraction/",

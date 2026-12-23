@@ -10,14 +10,15 @@
  * concept page does the same for its aliases (focus back on the alias field), its mentions
  * (Reject), its merge panel and the concept itself (Promote, Merge). The meeting's Summary and
  * outcomes panel does it for its proposals (Accept, Edit and accept, Reject, Accept all); its Cancel
- * is a button, not a form, and says so with data-sp-swap-focus-from. When the request fails, focus
+ * is a button, not a form, and says so with data-sp-swap-focus-from. The meeting's speech panel
+ * does it for Transcribe and Convert (and their confirmation dialog). When the request fails, focus
  * goes back to the pressed button. A target that is focusable already (a field, a button) keeps
  * its own tabindex; the template gives it tabindex="0" so none is added.
  */
 
 const BLOCKS = '.sp-backlinks-block, .sp-suggestions, .sp-context-panel, '
     + '.sp-glossary-aliases, .sp-glossary-mentions, .sp-glossary-merge, .sp-glossary-concept, '
-    + '.sp-summary-panel';
+    + '.sp-summary-panel, .sp-speech';
 
 export function initSwapFocus() {
     let scope = null;
