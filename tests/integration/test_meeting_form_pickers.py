@@ -138,7 +138,10 @@ async def test_a_meetings_own_closed_version_and_completed_sprint_are_offered_on
     assert f'name="sprint_id" value="{sprint.id}"' in form.text
     assert f"meeting-form/versions/{own}" in form.text
     assert 'aria-label="Clear the version"' in form.text and 'aria-label="Clear the sprint"' in form.text
-    assert "Chosen:" in form.text
+    assert 'id="sp-mf-version-current" x-text="description()">Chosen: 1.0, Closed</span>' in form.text
+    assert re.search(r'id="sp-mf-sprint-current" x-text="description\(\)">Chosen: Sprint 6, Completed', form.text)
+    new = (await get(client, world, "author", list_url(world) + "new/")).text
+    assert 'id="sp-mf-version-current" x-text="description()">Nothing chosen</span>' in new
 
     # Saving the form as it is keeps both.
     body = [

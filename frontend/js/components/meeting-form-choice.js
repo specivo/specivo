@@ -7,7 +7,8 @@
 
      data-value, data-label, data-note  the value the server rendered
      data-label-cleared                 what the live region says when the value is cleared
-     data-label-chosen                  its prefix when a value is picked ("Version:") */
+     data-label-chosen                  its prefix when a value is picked ("Version:")
+     data-label-current, data-label-none  the field's description: "Chosen: <name>, <note>" or "Nothing chosen" */
 
 export function meetingFormChoice() {
     return {
@@ -28,6 +29,12 @@ export function meetingFormChoice() {
 
         isEmpty() {
             return this.value === '';
+        },
+
+        description() {
+            if (this.value === '') return this.$root.dataset.labelNone || '';
+            const chosen = `${this.$root.dataset.labelCurrent || ''} ${this.label}`.trim();
+            return this.note ? `${chosen}, ${this.note}` : chosen;
         },
 
         noteHidden() {

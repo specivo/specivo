@@ -55,6 +55,7 @@ def test_pick_a_version_and_a_sprint_from_the_keyboard(
     form.version_search.press("ArrowDown")
     form.version_search.press("Enter")
     expect(form.version_chosen).to_contain_text("Orchid 1.0")
+    expect(admin_page.locator("#sp-mf-version-current")).to_have_text("Chosen: Orchid 1.0")
     expect(form.version_search).to_have_value("")
     expect(form.version_search).to_be_focused()
 

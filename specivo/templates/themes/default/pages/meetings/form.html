@@ -24,6 +24,8 @@
      data-note="{{ choice.note if choice else '' }}"
      data-label-chosen="{{ words["chosen"] }}"
      data-label-cleared="{{ words["cleared"] }}"
+     data-label-current="{{ _("Chosen:") }}"
+     data-label-none="{{ _("Nothing chosen") }}"
      data-testid="{{ testid }}">
   <label class="form-label" for="{{ field_id }}">{{ words["label"] }}</label>
   <input type="hidden" name="{{ name }}" value="{{ choice.id if choice else '' }}" :value="value" data-testid="{{ testid }}-value">
@@ -33,7 +35,8 @@
       <button type="button" class="sp-meeting-person-remove" @click="clear()" aria-label="{{ words["clear"] }}" title="{{ words["clear"] }}" data-testid="{{ testid }}-clear"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
     </span>
   </p>
-  <span class="sp-visually-hidden" id="{{ field_id }}-current"><span{% if not choice %} hidden{% endif %} :hidden="isEmpty()">{{ _("Chosen:") }} <span x-text="label">{{ choice.name if choice else '' }}</span><span{% if not (choice and choice.note) %} hidden{% endif %} :hidden="noteHidden()">, <span x-text="note">{{ choice.note if choice else '' }}</span></span></span><span{% if choice %} hidden{% endif %} :hidden="hasValue()">{{ _("Nothing chosen") }}</span></span>
+  {# One text, rebuilt on every change: hidden alternatives would still be in its text content. #}
+  <span class="sp-visually-hidden" id="{{ field_id }}-current" x-text="description()">{% if choice %}{{ _("Chosen:") }} {{ choice.name }}{% if choice.note %}, {{ choice.note }}{% endif %}{% else %}{{ _("Nothing chosen") }}{% endif %}</span>
   {{ pick_combobox(field_id, words["list"], words["placeholder"], endpoint, "choice", event, testid=testid ~ "-search",
                    described_by=field_id ~ "-current" ~ (" " ~ error_id if errors.get(name) else ""), invalid=errors.get(name)) }}
   <p class="sp-visually-hidden" role="status" aria-live="polite" x-text="announcement"></p>
