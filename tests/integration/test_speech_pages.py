@@ -374,6 +374,26 @@ async def test_a_start_without_htmx_keeps_its_message(
     assert refusal_message("no_such_code") in body
 
 
+async def test_a_start_reads_a_small_form_only(
+    client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path, sends: list[int]
+) -> None:
+    await connect(db_session)
+    await opt_in(db_session, world.project)
+    number = await meeting_with_recording(client, db_session, world)
+    path = _meeting_page(world, number) + "speech/transcribe/"
+    auth = await browser_headers(client, world.user("author").login)
+
+    resp = await client.post(path, data={"confirm_restricted": "1", "padding": "x" * 4096}, headers={**auth, **HTMX})
+    assert resp.status_code == 413
+    many = {f"field{n}": "1" for n in range(10)}
+    resp = await client.post(path, data=many, headers={**auth, **HTMX})
+    assert resp.status_code == 422
+    assert await jobs_of(db_session, world, number) == [] and sends == []
+
+    resp = await client.post(path, data={"confirm_restricted": "0"}, headers={**auth, **HTMX})
+    assert resp.status_code == 200 and 'data-testid="speech-notice"' in resp.text
+
+
 @pytest.mark.parametrize("who", ["deleter", "member", "outsider"])
 async def test_a_restricted_meeting_is_not_found_for_non_participants(
     client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path, sends: list[int], who: str

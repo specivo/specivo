@@ -20,13 +20,17 @@ no API key), CSRF-checked like every form. No transcript text is shown.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
+from specivo.api.v1.transcript_upload import read_body
+from specivo.conversations import api as conversations
+from specivo.core.after_commit import has_uncommitted_work
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.i18n import gettext as _
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.speech import meeting_jobs
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
@@ -80,6 +84,21 @@ async def _panel_response(
     return response
 
 
+#: A start's form: the CSRF token and the restricted-meeting confirmation, nothing else.
+START_BODY_BYTES = 2 * 1024
+_START_FIELDS = 4
+
+
+async def _confirmed(request: Request) -> bool:
+    """Whether the start's form confirms a restricted meeting; a bounded, slow-client-safe read (413, 408, 422)."""
+    body = await read_body(request, START_BODY_BYTES)
+    try:
+        fields = parse_qs(body.decode("utf-8", "replace"), max_num_fields=_START_FIELDS)
+    except ValueError as exc:
+        raise ValidationError(_("The form is not valid.")) from exc
+    return fields.get("confirm_restricted", [""])[0] == "1"
+
+
 @router.get("/projects/{project_key}/meetings/{number}/speech/", response_class=HTMLResponse)
 async def speech_panel_part(
     request: Request,
@@ -104,12 +123,15 @@ async def speech_start(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Start a transcription or a conversion of the meeting's recording; the panel back (htmx)."""
-    # The (tiny) body first, before any query holds a pooled connection.
-    confirm = (await request.form()).get("confirm_restricted") == "1"
     project_key = project.key
     project, meeting = await find_meeting(db, project_key, number, user, request=request)
     if not await can_manage(db, user, project, request):
         raise HTTPException(status_code=403, detail="Permission denied")
+    # The dependencies and the checks above hold a pooled connection: give it back before the body
+    # arrives at the client's pace (objects stay loaded across the commit), then read a few bytes at most.
+    if not has_uncommitted_work(db):
+        await conversations.release_connection(db)
+    confirm = await _confirmed(request)
     error = notice = ""
     code = SENT
     try:
