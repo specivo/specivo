@@ -25252,57 +25252,57 @@ msgstr "เลือกผู้ที่เปิดชุดการประ
 msgid "A standing topic could not be read; remove it and add it again."
 msgstr "อ่านหัวข้อประจำรายการหนึ่งไม่ได้ โปรดนำออกแล้วเพิ่มใหม่"
 
-#: specivo/web/meeting_series_view.py:48
+#: specivo/web/meeting_series_view.py:54
 #, python-format
 msgid "%(items)s and %(last)s"
 msgstr "%(items)s และ %(last)s"
 
-#: specivo/web/meeting_series_view.py:53
+#: specivo/web/meeting_series_view.py:59
 #, python-format
 msgid "Every day"
 msgid_plural "Every %(count)s days"
 msgstr[0] "ทุก %(count)s วัน"
 
-#: specivo/web/meeting_series_view.py:55
+#: specivo/web/meeting_series_view.py:61
 #, python-format
 msgid "Every week"
 msgid_plural "Every %(count)s weeks"
 msgstr[0] "ทุก %(count)s สัปดาห์"
 
-#: specivo/web/meeting_series_view.py:57
+#: specivo/web/meeting_series_view.py:63
 #, python-format
 msgid "Every month"
 msgid_plural "Every %(count)s months"
 msgstr[0] "ทุก %(count)s เดือน"
 
-#: specivo/web/meeting_series_view.py:58
+#: specivo/web/meeting_series_view.py:64
 #, python-format
 msgid "Every year"
 msgid_plural "Every %(count)s years"
 msgstr[0] "ทุก %(count)s ปี"
 
-#: specivo/web/meeting_series_view.py:77
+#: specivo/web/meeting_series_view.py:87
 msgid "the last day"
 msgstr "วันสุดท้าย"
 
-#: specivo/web/meeting_series_view.py:78
+#: specivo/web/meeting_series_view.py:88
 #, python-format
 msgid "on day %(days)s"
 msgid_plural "on days %(days)s"
 msgstr[0] "ในวันที่ %(days)s"
 
-#: specivo/web/meeting_series_view.py:111
+#: specivo/web/meeting_series_view.py:122
 #, python-format
 msgid "once"
 msgid_plural "%(count)s times"
 msgstr[0] "%(count)s ครั้ง"
 
-#: specivo/web/meeting_series_view.py:117
+#: specivo/web/meeting_series_view.py:128
 #, python-format
 msgid "until %(date)s"
 msgstr "จนถึง %(date)s"
 
-#: specivo/web/meeting_series_view.py:129
+#: specivo/web/meeting_series_view.py:140
 #, python-format
 msgid "at %(time)s (%(zone)s)"
 msgstr "เวลา %(time)s (%(zone)s)"
@@ -26249,13 +26249,25 @@ msgctxt "recurrence days"
 msgid "on %(days)s"
 msgstr "ใน%(days)s"
 
-#: specivo/web/recurrence_phrases.py:124
+#: specivo/web/recurrence_phrases.py:120
+#, python-format
+msgctxt "recurrence nth weekday fallback"
+msgid "the %(day)s number %(position)s from the end"
+msgstr "%(day)sที่ %(position)s นับจากท้าย"
+
+#: specivo/web/recurrence_phrases.py:122
+#, python-format
+msgctxt "recurrence nth weekday fallback"
+msgid "the %(day)s number %(position)s"
+msgstr "%(day)sที่ %(position)s"
+
+#: specivo/web/recurrence_phrases.py:138
 #, python-format
 msgctxt "recurrence set position"
 msgid "occurrence %(position)s from the end of %(days)s"
 msgstr "ครั้งที่ %(position)s นับจากท้ายของ%(days)s"
 
-#: specivo/web/recurrence_phrases.py:126
+#: specivo/web/recurrence_phrases.py:140
 #, python-format
 msgctxt "recurrence set position"
 msgid "occurrence %(position)s of %(days)s"

@@ -111,6 +111,20 @@ def nth_weekday_phrase(position: int, code: str) -> str | None:
     return nth_weekday_phrases().get((position, code))
 
 
+def nth_weekday_fallback(position: int, day: str) -> str:
+    """The nth *day* (a weekday name) for a position without its own phrase: "the Monday number 2 from the end".
+
+    Worded with a number, so no ordinal has to agree with the weekday.
+    """
+    if position < 0:
+        text = pgettext("recurrence nth weekday fallback", "the %(day)s number %(position)s from the end")
+        return text % {"day": day, "position": -position}
+    return pgettext("recurrence nth weekday fallback", "the %(day)s number %(position)s") % {
+        "day": day,
+        "position": position,
+    }
+
+
 def set_position_phrase(position: int, days: str) -> str:
     """The nth of *days* (already joined): "the last of Monday and Friday".
 

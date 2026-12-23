@@ -21,7 +21,13 @@ from babel.dates import get_day_names
 from specivo.core.i18n import LOCALE_ERRORS, format_date, get_locale, ngettext, recipient_timezone
 from specivo.core.i18n import gettext as _
 from specivo.web.meeting_view import When, date_tile_at, when_at
-from specivo.web.recurrence_phrases import days_frame, nth_weekday_phrase, set_position_phrase, weekday_phrase
+from specivo.web.recurrence_phrases import (
+    days_frame,
+    nth_weekday_fallback,
+    nth_weekday_phrase,
+    set_position_phrase,
+    weekday_phrase,
+)
 
 if TYPE_CHECKING:
     from specivo.schemas.meeting_series import AgendaOut, MeetingSeriesOut, OccurrenceOut
@@ -61,7 +67,7 @@ def _every(freq: str, interval: int) -> str:
 def _nth_weekday(position: int, code: str) -> str:
     """``(2, "TU")`` as "the second Tuesday"; a position without its own phrase is said by number."""
     phrase = nth_weekday_phrase(position, code)
-    return phrase if phrase is not None else set_position_phrase(position, _day_name(code))
+    return phrase if phrase is not None else nth_weekday_fallback(position, _day_name(code))
 
 
 def _weekday_token(token: str) -> str:
@@ -70,7 +76,11 @@ def _weekday_token(token: str) -> str:
     if day not in WEEKDAYS:
         return token
     prefix = token[:-2]
-    return _nth_weekday(int(prefix), day) if prefix else weekday_phrase(day)
+    if not prefix:
+        return weekday_phrase(day)
+    if not prefix.lstrip("+-").isdigit():
+        return token
+    return _nth_weekday(int(prefix), day)
 
 
 def _monthdays(monthdays: list[int]) -> str:
@@ -84,6 +94,7 @@ def _parts(rule: dict[str, Any], name: str) -> list[Any]:
 
 def _nth_weekdays(byday: list[str], positions: list[int]) -> str:
     """``bysetpos`` over the weekdays: "the second Tuesday", or "the last of Monday and Friday"."""
+    # bysetpos picks from the set of weekdays, so an ordinal prefix on a token adds nothing here.
     days = [d[-2:] for d in byday]
     if len(days) == 1 and days[0] in WEEKDAYS:
         items = [_nth_weekday(p, days[0]) for p in positions]

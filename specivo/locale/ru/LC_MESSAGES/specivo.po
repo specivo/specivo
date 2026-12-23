@@ -26036,12 +26036,12 @@ msgstr "Выберите, кто может открыть серию."
 msgid "A standing topic could not be read; remove it and add it again."
 msgstr "Не удалось прочитать постоянную тему. Удалите её и добавьте снова."
 
-#: specivo/web/meeting_series_view.py:48
+#: specivo/web/meeting_series_view.py:54
 #, python-format
 msgid "%(items)s and %(last)s"
 msgstr "%(items)s и %(last)s"
 
-#: specivo/web/meeting_series_view.py:53
+#: specivo/web/meeting_series_view.py:59
 #, python-format
 msgid "Every day"
 msgid_plural "Every %(count)s days"
@@ -26049,7 +26049,7 @@ msgstr[0] "Раз в %(count)s день"
 msgstr[1] "Раз в %(count)s дня"
 msgstr[2] "Раз в %(count)s дней"
 
-#: specivo/web/meeting_series_view.py:55
+#: specivo/web/meeting_series_view.py:61
 #, python-format
 msgid "Every week"
 msgid_plural "Every %(count)s weeks"
@@ -26057,7 +26057,7 @@ msgstr[0] "Раз в %(count)s неделю"
 msgstr[1] "Раз в %(count)s недели"
 msgstr[2] "Раз в %(count)s недель"
 
-#: specivo/web/meeting_series_view.py:57
+#: specivo/web/meeting_series_view.py:63
 #, python-format
 msgid "Every month"
 msgid_plural "Every %(count)s months"
@@ -26065,7 +26065,7 @@ msgstr[0] "Раз в %(count)s месяц"
 msgstr[1] "Раз в %(count)s месяца"
 msgstr[2] "Раз в %(count)s месяцев"
 
-#: specivo/web/meeting_series_view.py:58
+#: specivo/web/meeting_series_view.py:64
 #, python-format
 msgid "Every year"
 msgid_plural "Every %(count)s years"
@@ -26073,11 +26073,11 @@ msgstr[0] "Раз в %(count)s год"
 msgstr[1] "Раз в %(count)s года"
 msgstr[2] "Раз в %(count)s лет"
 
-#: specivo/web/meeting_series_view.py:77
+#: specivo/web/meeting_series_view.py:87
 msgid "the last day"
 msgstr "последний день"
 
-#: specivo/web/meeting_series_view.py:78
+#: specivo/web/meeting_series_view.py:88
 #, python-format
 msgid "on day %(days)s"
 msgid_plural "on days %(days)s"
@@ -26085,7 +26085,7 @@ msgstr[0] "в день %(days)s"
 msgstr[1] "в дни %(days)s"
 msgstr[2] "в дни %(days)s"
 
-#: specivo/web/meeting_series_view.py:111
+#: specivo/web/meeting_series_view.py:122
 #, python-format
 msgid "once"
 msgid_plural "%(count)s times"
@@ -26093,12 +26093,12 @@ msgstr[0] "%(count)s раз"
 msgstr[1] "%(count)s раза"
 msgstr[2] "%(count)s раз"
 
-#: specivo/web/meeting_series_view.py:117
+#: specivo/web/meeting_series_view.py:128
 #, python-format
 msgid "until %(date)s"
 msgstr "до %(date)s"
 
-#: specivo/web/meeting_series_view.py:129
+#: specivo/web/meeting_series_view.py:140
 #, python-format
 msgid "at %(time)s (%(zone)s)"
 msgstr "в %(time)s (%(zone)s)"
@@ -27089,13 +27089,25 @@ msgctxt "recurrence days"
 msgid "on %(days)s"
 msgstr "%(days)s"
 
-#: specivo/web/recurrence_phrases.py:124
+#: specivo/web/recurrence_phrases.py:120
+#, python-format
+msgctxt "recurrence nth weekday fallback"
+msgid "the %(day)s number %(position)s from the end"
+msgstr "в день недели «%(day)s» № %(position)s с конца"
+
+#: specivo/web/recurrence_phrases.py:122
+#, python-format
+msgctxt "recurrence nth weekday fallback"
+msgid "the %(day)s number %(position)s"
+msgstr "в день недели «%(day)s» № %(position)s"
+
+#: specivo/web/recurrence_phrases.py:138
 #, python-format
 msgctxt "recurrence set position"
 msgid "occurrence %(position)s from the end of %(days)s"
 msgstr "в %(position)s-й с конца из дней: %(days)s"
 
-#: specivo/web/recurrence_phrases.py:126
+#: specivo/web/recurrence_phrases.py:140
 #, python-format
 msgctxt "recurrence set position"
 msgid "occurrence %(position)s of %(days)s"

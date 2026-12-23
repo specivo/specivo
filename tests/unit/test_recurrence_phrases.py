@@ -19,7 +19,7 @@ from babel.messages.pofile import read_po
 
 from specivo.core.i18n import activate, deactivate
 from specivo.schemas.meeting_series import SeriesRecurrence
-from specivo.web import recurrence_phrases
+from specivo.web import meeting_series_view, recurrence_phrases
 from specivo.web.meeting_series_view import WEEKDAYS, rule_text
 
 pytestmark = pytest.mark.unit
@@ -95,9 +95,20 @@ def test_position_without_its_own_phrase_is_said_by_number(locale: Any) -> None:
     assert "on occurrence 2 from the end of Monday and Friday at" in _text(
         freq="monthly", byday=["MO", "FR"], bysetpos=[-2]
     )
-    assert "on occurrence 10 of Saturday at" in _text(freq="yearly", byday=["10SA"])
+    assert "on the Saturday number 10 at" in _text(freq="yearly", byday=["10SA"])
+    assert "on the Monday number 2 from the end at" in _text(freq="monthly", byday=["-2MO"])
+    assert "on the Monday number 2 from the end at" in _text(freq="monthly", byday=["MO"], bysetpos=[-2])
     locale("ru")
     assert "в 2-й с конца из дней: понедельник и пятница" in _text(freq="monthly", byday=["MO", "FR"], bysetpos=[-2])
+    assert "в день недели «понедельник» № 2 с конца" in _text(freq="monthly", byday=["-2MO"])
+    locale("zh")
+    assert "在第 10 个星期六" in _text(freq="yearly", byday=["10SA"])
+
+
+def test_tokens_the_view_cannot_read_are_shown_as_given() -> None:
+    assert meeting_series_view._weekday_token("2XX") == "2XX"
+    assert meeting_series_view._weekday_token("XMO") == "XMO"
+    assert meeting_series_view._nth_weekdays(["XX"], [1]) == "on the first of XX"
 
 
 def test_tables_cover_every_weekday_and_position() -> None:
@@ -114,13 +125,17 @@ def _phrases() -> list[str]:
         *recurrence_phrases.nth_weekday_phrases().values(),
         *recurrence_phrases.set_position_phrases().values(),
         recurrence_phrases.days_frame("%(days)s"),
+        recurrence_phrases.set_position_phrase(7, "%(days)s"),
+        recurrence_phrases.set_position_phrase(-7, "%(days)s"),
+        recurrence_phrases.nth_weekday_fallback(7, "%(day)s"),
+        recurrence_phrases.nth_weekday_fallback(-7, "%(day)s"),
     ]
 
 
 @pytest.mark.parametrize("lang", TRANSLATED)
 def test_every_phrase_is_translated(locale: Any, lang: str) -> None:
     english = _phrases()
-    assert len(english) == len(set(english)) == 7 + 42 + 6 + 1
+    assert len(english) == len(set(english)) == 7 + 42 + 6 + 1 + 4
     locale(lang)
     translated = _phrases()
     untranslated = [e for e, t in zip(english, translated, strict=True) if e == t]
@@ -138,7 +153,7 @@ def test_every_phrase_has_a_msgid_with_context(lang: str) -> None:
         for d in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
     }
     assert nth <= keys
-    assert len(keys) == 7 + 42 + 6 + 2 + 1
+    assert len(keys) == 7 + 42 + 6 + 1 + 4
     fuzzy = [m.id for m in catalog if m.context and m.context.startswith("recurrence ") and m.fuzzy]
     assert fuzzy == []
 
