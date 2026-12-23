@@ -73,6 +73,12 @@ async def _as(client: AsyncClient, db: AsyncSession, w: World, who: str, method:
     return await client.request(method, path, headers=headers, follow_redirects=False, **kw)
 
 
+async def _restricted(client: AsyncClient, w: World) -> int:
+    """A restricted meeting whose participants include the agent that proposes (it works for ``author``)."""
+    people = [{"user_id": w.user(n).id} for n in ("author", "participant", "agent", "agent_for_author")]
+    return await meeting(client, w, restricted=True, participants=people)
+
+
 async def _summary(client: AsyncClient, db: AsyncSession, w: World, who: str, number: int) -> Response:
     resp = await _as(client, db, w, who, "GET", page_url(w, number) + "?tab=summary")
     assert resp.status_code == 200, (who, resp.status_code)
@@ -153,7 +159,7 @@ async def test_a_manager_sees_the_proposals_by_kind_with_their_passages_and_who_
 async def test_a_viewer_sees_accepted_outcomes_and_no_proposals(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    number = await meeting(client, world, restricted=True)
+    number = await _restricted(client, world)
     decision_id, _action_id = await _propose(client, world, number, DECISION, ACTION)
     accepted = await _as(
         client, db_session, world, "author", "POST", page_url(world, number) + f"proposals/{decision_id}/accept/"
@@ -181,7 +187,7 @@ async def test_a_viewer_sees_accepted_outcomes_and_no_proposals(
 async def test_a_non_participant_gets_404_for_the_tab_and_the_partials(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    number = await meeting(client, world, restricted=True)
+    number = await _restricted(client, world)
     (proposal_id,) = await _propose(client, world, number, DECISION)
     base = page_url(world, number)
     for method, path in (
@@ -309,11 +315,11 @@ async def test_an_action_item_accepted_with_an_issue(
     panel = await _as(
         client, db_session, world, "author", "GET", page_url(world, number) + f"summary-panel/?edit={action_id}"
     )
-    tracker = re.search(r'data-testid="proposal-tracker">\s*<option value="(\d+)"', panel.text)
-    assert tracker is not None, panel.text
+    # The select lists every tracker (other tests add theirs); the world's project uses this one.
+    assert f'<option value="{world.tracker_id}"' in panel.text, panel.text
     body = {
         "mode": "edit", "text": "Send the export sample", "assignee": "", "due_date": "2026-12-11",
-        "create_issue": "1", "tracker_id": tracker.group(1),
+        "create_issue": "1", "tracker_id": str(world.tracker_id),
     }  # fmt: skip
     resp = await _as(
         client,
@@ -325,6 +331,7 @@ async def test_an_action_item_accepted_with_an_issue(
         data=body,
     )
     assert resp.status_code == 200, resp.text
+    assert 'data-testid="proposal-error"' not in resp.text
     row = await _row(db_session, action_id)
     assert row.status == "accepted" and row.result_issue_id is not None and row.result_action_item_id is not None
     issue = await db_session.get(Issue, row.result_issue_id)

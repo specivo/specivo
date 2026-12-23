@@ -12,7 +12,7 @@
 {% set proposals_url = meeting_url ~ "proposals/" %}
 {% set link_type_labels = {"discussed": _("The passages discuss it"), "action_for": _("The passages ask for work on it")} %}
 {% set first_error = (proposal_errors.keys() | list | first) if proposal_errors else none %}
-{% set focus_on = "edit" if proposal_edit else ("done" if proposals_done else ("error" if first_error else ("item" if proposal_focus else ""))) %}
+{% set focus_on = "edit" if proposal_edit else ("done" if proposals_done else ("stray" if proposal_stray_errors else ("error" if first_error else ("item" if proposal_focus else "")))) %}
 
 {% macro swap() -%}
 hx-target="#sp-summary-panel" hx-swap="outerHTML" hx-disabled-elt="find button"
@@ -175,6 +175,9 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
     {% trans %}Proposals to review{% endtrans %}{% if review.open_count %} <span class="sp-meeting-count" data-testid="proposals-open-count">{{ review.open_count }}</span>{% endif %}
   </h2>
   <p class="sp-proposals-message{% if not proposals_done %} sp-proposals-message-empty{% endif %}" role="status" tabindex="-1"{% if focus_on == "done" %} data-sp-swap-focus{% endif %} data-testid="proposals-message">{{ proposals_done }}</p>
+  {% for message in proposal_stray_errors %}
+  <p class="form-error sp-proposal-error" role="alert" tabindex="-1"{% if focus_on == "stray" and loop.first %} data-sp-swap-focus{% endif %} data-testid="proposals-error">{{ message }}</p>
+  {% endfor %}
   {% if review.groups %}
   <p class="sp-proposals-intro">{% trans %}Nothing changes until you accept. An accepted item joins the lists below with who proposed and who accepted it.{% endtrans %}</p>
   {% for group in review.groups %}

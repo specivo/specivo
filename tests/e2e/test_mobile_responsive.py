@@ -880,6 +880,38 @@ class TestResponsiveMeetings:
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 2"), "Import dialog scrolls sideways"
         _buttons_within_viewport(responsive_page, ".sp-import-dialog .sp-btn", viewport_size["width"])
 
+    def test_summary_tab_with_proposals_and_the_edit_form_fits(
+        self, responsive_page: Page, api_client, responsive_project: str, viewport_size: dict
+    ):
+        from tests.e2e.test_meeting_proposals import _propose
+
+        width = viewport_size["width"]
+        long_title = f"{self.LONG_TITLE}: ship https://example.com/a/very/long/address/{'z' * 60}"
+        decision_id, _first, _second = _propose(
+            api_client,
+            responsive_project,
+            self.number,
+            {
+                "kind": "decision",
+                "payload": {"title": long_title[:200], "statement": long_title},
+                "passage_numbers": [2, 3, 4, 5, 6, 7],
+            },
+            {"kind": "action_item", "payload": {"text": f"Follow up with {self.LONG_SPEAKER}"}, "passage_numbers": [8]},
+            {"kind": "action_item", "payload": {"text": "Book the warehouse walkthrough"}, "passage_numbers": [9]},
+        )
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/?tab=summary")
+        item = responsive_page.locator(f'[data-testid="proposal"][data-proposal-id="{decision_id}"]')
+        expect(item).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "The Summary tab with proposals overflows"
+        _buttons_within_viewport(
+            responsive_page, ".sp-proposal-actions .sp-btn, .sp-proposal-source, .sp-proposal-group-head .sp-btn", width
+        )
+        item.get_by_test_id("proposal-edit").click()
+        form = responsive_page.get_by_test_id("proposal-edit-form")
+        expect(form).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "The open edit form overflows"
+        _buttons_within_viewport(responsive_page, ".sp-proposal-form .sp-btn, .sp-proposal-form .form-input", width)
+
     def test_selection_toolbar_dialog_and_markers_fit(
         self, responsive_page: Page, api_client, responsive_project: str, viewport_size: dict
     ):

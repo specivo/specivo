@@ -43,7 +43,7 @@ from specivo.services import meeting_proposal_accept, meeting_proposal_reads
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_proposal_payloads import OPEN_PROPOSALS_MAX
 from specivo.services.meeting_proposal_review import BULK_KINDS, BulkOutcome, accept_all
-from specivo.services.meeting_proposal_service import get_proposal
+from specivo.services.meeting_proposal_service import get_proposal, proposal_not_found
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission, clear_role_cache
 from specivo.web.deps import ProjectForReader, WebUser
@@ -89,8 +89,9 @@ def _gone() -> str:
 
 
 def _refusal(exc: AppError) -> str:
-    """A refusal of the services in the reader's words."""
-    return _gone() if isinstance(exc, NotFoundError) else exc.message
+    """A refusal of the services in the reader's words: the proposal itself gone reads as such, the rest as said."""
+    gone = isinstance(exc, NotFoundError) and exc.message == proposal_not_found().message
+    return _gone() if gone else exc.message
 
 
 async def _recheck(request: Request, db: AsyncSession, user: User, project: Project, number: int) -> Meeting:

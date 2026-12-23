@@ -242,8 +242,12 @@ async def proposals_context(
     *focus* is the proposal whose "Edit and accept" button takes focus (after Cancel closed its form).
     """
     review = await review_for(db, meeting, user)
+    errors = errors or {}
+    open_ids = {p.id for group in review.groups for p in group.items}
     return {
         "review": review,
+        # A refusal of a proposal no longer listed as open (decided meanwhile, or gone) is shown above the list.
+        "proposal_stray_errors": [message for pid, message in errors.items() if pid not in open_ids],
         "proposals_open": review.open_count if manage else 0,
         "show_proposals": manage,
         "proposal_label": proposal_label,
@@ -256,7 +260,7 @@ async def proposals_context(
         "link_types": LINK_TYPES,
         "proposals_guide_url": PROPOSALS_GUIDE_URL,
         "proposal_edit": edit,
-        "proposal_errors": errors or {},
+        "proposal_errors": {pid: message for pid, message in errors.items() if pid in open_ids},
         "proposals_done": done,
         "proposal_focus": focus,
     }

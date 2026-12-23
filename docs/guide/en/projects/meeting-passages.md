@@ -136,6 +136,9 @@ comes from the item, and the issue gets the item's assignee (when they may be as
 project) and due date. An open item reads as done while its issue is closed, for readers who may see
 that issue.
 
+Decisions, action items and a summary can also come from an agent's proposals, which someone who
+manages meetings accepts on the same tab; see [Reviewing proposals](meetings.md#reviewing-proposals).
+
 Open action items also appear on the [agenda](meeting-series.md#the-agenda) of a series' next meeting.
 Agents can list a project's open action items that no issue tracks with the knowledge report
 (`specivo_knowledge_report`, rule `action_item_without_issue`).
