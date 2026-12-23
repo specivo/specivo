@@ -14,9 +14,10 @@ project's opt-in (409 ``speech_not_enabled``), the project allowing remote
 vendors when the service may use them (409 ``remote_not_allowed``), an
 uploaded recording (409 ``no_recording``) and no redaction in the transcript
 (409 ``redacted_meeting``). A restricted meeting is sent only by a
-participant or an instance administrator (403 ``restricted_meeting``) and
-with ``confirm_restricted`` (409 ``confirmation_required``, whose details name
-the service host and processing). One open job per kind (409
+participant or an instance administrator (403 ``restricted_meeting``), in a
+browser session (an agent, API key or login token gets 403
+``person_confirmation_required``), with ``confirm_restricted`` (409
+``confirmation_required``, whose details name the service host and processing). One open job per kind (409
 ``speech_job_open``). See ``specivo.services.speech.meeting_jobs``.
 
 A transcript that came back for a meeting that already had passages waits on

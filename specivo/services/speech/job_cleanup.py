@@ -56,6 +56,21 @@ def _due(job: SpeechJob) -> list[tuple[str, str]]:
     return due
 
 
+def mark_due(job: SpeechJob) -> bool:
+    """Make the clean-up of a final *job* due again when the service may still hold something of it; whether it did.
+
+    For a service job or file learned after the job ended (an end that beat the
+    send, a send that finished late): its clean-up may already be done or
+    given up, and would never run again.
+    """
+    if job.status in OPEN_STATUSES or not _due(job):
+        return False
+    job.cleanup_status = CLEANUP_PENDING
+    if (job.cleanup_attempts or 0) >= MAX_ATTEMPTS:
+        job.cleanup_attempts = 0
+    return True
+
+
 async def _delete(client: SpeechClient, what: str, service_id: str) -> str:
     """Delete one thing; its receipt id ('' when none came, a 404 included). Raises on a failure to retry."""
     try:

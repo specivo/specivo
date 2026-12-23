@@ -19,17 +19,13 @@ from specivo.mcp.untrusted import UserText
         "A meeting's recording and the speech service: op='status' (what may start, jobs), "
         "op='transcribe' or 'convert' (manage_meetings) sends it."
     ),
-    params={"ref": "", "op": "status, transcribe or convert.", "confirm_restricted": "Restricted meetings only."},
+    params={"ref": "", "op": "status, transcribe or convert."},
 )
 async def specivo_meeting_speech(
     ref: Annotated[str, Field(description="The meeting: meeting:KEY/<number>, e.g. meeting:ACME/12.")],
     op: Annotated[
         Literal["status", "transcribe", "convert"], Field(description="status (default), transcribe or convert.")
     ] = "status",
-    confirm_restricted: Annotated[
-        bool,
-        Field(description="For a restricted meeting: confirms the recording goes to the service status names."),
-    ] = False,
 ) -> str:
     """Send a meeting's uploaded recording to the instance's speech service, or read its speech jobs.
 
@@ -42,8 +38,9 @@ async def specivo_meeting_speech(
     person reviews in the meeting page (seven days). op='convert' asks for a
     playback copy that becomes the meeting's recording. Both need
     manage_meetings, for you and the person you work for; both of you are
-    recorded on the job. The project must opt in; a restricted meeting needs
-    a participant and confirm_restricted=true. Audited.
+    recorded on the job. The project must opt in; a restricted meeting is
+    sent only by a participant who confirms it in the browser
+    (person_confirmation_required). Audited.
     """
     async with _get_session_and_user() as (session, user):
-        return await _meeting_speech(session, user, ref, op, confirm_restricted)
+        return await _meeting_speech(session, user, ref, op)

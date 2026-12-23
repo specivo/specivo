@@ -45,6 +45,7 @@ from specivo.models.notification import NotificationReason, change_entry
 from specivo.models.project import Project
 from specivo.models.speech_job import (
     CLEANUP_DONE,
+    CLEANUP_FAILED,
     CLEANUP_PENDING,
     ERROR_CODE_MAX,
     ERROR_MESSAGE_MAX,
@@ -79,6 +80,11 @@ EVENT_TASK = "specivo.tasks.speech.take_speech_job_event"
 _CHUNK = 1024 * 1024
 #: A recording still being checked delays its send by this much, at most ``PROBE_WAIT_LIMIT`` after the submit.
 PROBE_WAIT_SECONDS = 60
+#: How long a send owns a queued job: longer than the send task's hard time limit (31 minutes), so the sweep
+#: only sends again a job whose send died (``job_sweep.lost_uploads``).
+SEND_CLAIM = timedelta(minutes=35)
+#: The next try after a probe wait may come this much early (the broker's clock) and still be taken.
+_CLAIM_SLACK = timedelta(seconds=5)
 PROBE_WAIT_LIMIT = timedelta(hours=24)
 _audit = SecurityAuditService()
 
@@ -400,14 +406,22 @@ async def _keep_file(session: AsyncSession, job_id: int, file_id: str) -> Speech
 
 async def send(session: AsyncSession, job_id: int) -> bool:
     """Upload a queued job's recording and create its job at the service; whether it was sent now."""
-    job = await session.get(SpeechJob, job_id, populate_existing=True)
+    job = await session.scalar(
+        select(SpeechJob).where(SpeechJob.id == job_id).with_for_update().execution_options(populate_existing=True)
+    )
+    now = utcnow()
     if job is None or job.status != STATUS_QUEUED or job.service_job_id is not None:
         await session.commit()
         return False
+    if job.next_send_at is not None and job.next_send_at > now:
+        await session.commit()  # another send holds the job, or its next try is already queued
+        return False
     if await _waits_for_probe(session, job):
+        job.next_send_at = now + timedelta(seconds=PROBE_WAIT_SECONDS) - _CLAIM_SLACK
         await session.commit()
         queue_send([job_id], countdown=PROBE_WAIT_SECONDS)
         return False
+    job.next_send_at = now + SEND_CLAIM
     ready = await _ready(session, job)
     if isinstance(ready, tuple):
         await _fail_by_id(session, job_id, *ready)
@@ -437,28 +451,27 @@ async def _keep_sent(session: AsyncSession, job_id: int, service_job_id: str, st
     """Record the service's job on the row, unless the row moved on meanwhile (see below); whether it was kept.
 
     The end event may have come first and found the row by its ``client_ref``
-    (same id: nothing to do), or the job was failed or ended meanwhile: then the
-    service's job is not adopted, so a failed job is never reopened, and the
-    row's clean-up (or the sweep's) deletes what the row names.
+    (same id), or the job was failed or ended meanwhile: a final row is never
+    reopened; it names the service's job and its clean-up becomes due again
+    while the service may still hold it (``job_cleanup.mark_due``).
     """
+    from specivo.services.speech import job_cleanup
+
     job = await _locked(session, job_id)
-    if job is not None and job.status != STATUS_QUEUED and job.service_job_id is None:
-        # Failed or ended meanwhile: name the service's job for the clean-up only, never reopen the row.
-        job.service_job_id = service_job_id
-        if job.cleanup_status in (None, CLEANUP_DONE):
-            job.cleanup_status = CLEANUP_PENDING
-        await session.commit()
-        logger.info(
-            "Speech job %s ended while it was sent; service job %s left to the clean-up", job_id, service_job_id
-        )
-        return False
     if job is None or job.service_job_id not in (None, service_job_id):
         await session.commit()
         logger.info("Speech job %s moved on while it was sent; service job %s not adopted", job_id, service_job_id)
         return False
     if job.service_job_id is None:
         job.service_job_id = service_job_id
+    if not job.is_open:
+        job_cleanup.mark_due(job)
+        await session.commit()
+        logger.info("Speech job %s ended while it was sent; service job %s left to clean up", job_id, service_job_id)
+        return False
+    if job.status == STATUS_QUEUED:
         job.status = status
+    job.next_send_at = None
     await session.commit()
     return True
 
@@ -509,7 +522,10 @@ async def take_event(session: AsyncSession, message: dict[str, Any]) -> str:
         logger.info("Speech event %s names no meeting job; dropped", message.get("event_id"))
         return "unknown_job"
     if not job.is_open:
+        cleaning = job_cleanup.mark_due(job)
         await session.commit()
+        if cleaning or job.cleanup_status in (CLEANUP_PENDING, CLEANUP_FAILED):
+            await job_cleanup.clean(session, job.id)
         return "already_final"
     status = resource.get("status")
     if status == "succeeded":

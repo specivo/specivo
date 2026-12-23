@@ -376,8 +376,9 @@ A job is refused (and nothing is sent) when:
   checked (`media_not_checked`), or its transcript has
   [redacted text](meeting-review.md#redacted-text) (`redacted_meeting`);
 - the meeting is [restricted](#restricted-meetings) and you are not one of its participants, or you
-  did not confirm sending it (`confirm_restricted`). Restricted meetings are never sent on their own,
-  and an agent cannot give the confirmation for its person (`person_confirmation_required`).
+  did not confirm sending it (`confirm_restricted`). The confirmation is a person's, signed in to the
+  browser: an agent, an API key or a login token is refused (`person_confirmation_required`), so the
+  MCP tool never sends a restricted meeting. Restricted meetings are never sent on their own either.
 
 A recording still being checked is sent once its check has passed. These checks run again when the
 file is sent, after it is uploaded and when the result comes back: a person who lost access to the

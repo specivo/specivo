@@ -53,11 +53,11 @@ def _availability_line(available: SpeechAvailabilityOut) -> str:
     if available.reason:
         line += f" (reason: {available.reason})"
     if available.restricted:
-        line += f". Restricted meeting: needs confirm_restricted=true; audio goes to {available.service_host}"
+        line += f". Restricted meeting: a person must send it from the browser (audio goes to {available.service_host})"
     return line
 
 
-async def _meeting_speech(session: AsyncSession, user: User, ref: str, op: str, confirm_restricted: bool) -> str:
+async def _meeting_speech(session: AsyncSession, user: User, ref: str, op: str) -> str:
     """Run one op of ``specivo_meeting_speech``; see the module docstring."""
     if op not in SPEECH_OPS:
         raise ValueError(f"op must be one of {', '.join(SPEECH_OPS)}")
@@ -68,7 +68,7 @@ async def _meeting_speech(session: AsyncSession, user: User, ref: str, op: str, 
         lines = [f"Speech for {parsed.text}", _availability_line(status.availability)]
         lines += [_job_line(job) for job in status.jobs] or ["No speech jobs yet."]
         return "\n".join(lines)
-    job = await meeting_jobs.submit(session, project, meeting, user, _KINDS[op], confirm_restricted=confirm_restricted)
+    job = await meeting_jobs.submit(session, project, meeting, user, _KINDS[op])
     await _log_tool(
         session,
         user,

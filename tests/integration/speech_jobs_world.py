@@ -29,6 +29,7 @@ from specivo.services.speech import job_runner
 from tests.factories.meeting import conversation_id_of
 from tests.fixtures import meeting_media as samples
 from tests.fixtures.speech_service import BASE_URL, CAPABILITIES, VALID_KEY, FakeSpeechService
+from tests.integration.browser_session import browser_headers
 from tests.integration.meeting_world import World, call, create_meeting
 
 VTT = b"WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Alex Kim>We ship on Friday.</v>\n"
@@ -112,6 +113,14 @@ async def submit(
     client: AsyncClient, world: World, who: str, number: int, kind: str = "transcribe", **body: Any
 ) -> Response:
     return await call(client, world, who, "POST", f"{world.base}{number}/speech/{kind}/", json=body)
+
+
+async def submit_in_browser(
+    client: AsyncClient, world: World, who: str, number: int, kind: str = "transcribe", **body: Any
+) -> Response:
+    """The submit of *who* signed in to the browser (session cookie and CSRF token), as a restricted meeting needs."""
+    headers = await browser_headers(client, world.user(who).login)
+    return await client.post(f"{world.base}{number}/speech/{kind}/", json=body, headers=headers)
 
 
 async def jobs_of(db: AsyncSession, world: World, number: int) -> list[SpeechJob]:
