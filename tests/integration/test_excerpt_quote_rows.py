@@ -2,7 +2,7 @@
 
 ``excerpt_reads.quotes`` reads every part's words in one flat statement, one
 row per passage of the part's run (``coalesce(end, start)`` for a single
-passage, capped at the quote's length in passages for a range). An earlier
+passage; a range's run is capped at the quote's *max_chars* in passages). An earlier
 read aggregated a range's text in a correlated subquery that also ran for
 single-passage parts, over up to the cap's worth of following passages, and
 threw the result away. These tests pin the shape: the statement has no
@@ -12,7 +12,6 @@ subplan or aggregate, a single passage in a long meeting yields one row in
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
@@ -21,11 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
 from tests.integration.passage_link_helpers import import_transcript, issue_quotes_path, link
-from tests.sql_plans import plan_nodes, recorded
+from tests.sql_plans import plan_of, recorded
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-#: Passages after the linked one: more than a single part may ever read.
+#: Passages after the linked one, so a single part that read past its passage would show.
 _FOLLOWING = 40
 #: A label only the quote rows statement selects (``excerpt_reads._quote_rows``).
 _QUOTE_NEEDLE = "AS piece"
@@ -50,29 +49,19 @@ async def _meeting(client: AsyncClient, w: World) -> int:
 
 async def _quoted(
     client: AsyncClient, w: World, db: AsyncSession, name: str
-) -> tuple[list[dict[str, Any]], list[tuple[str, Any]]]:
-    """The issue's meeting quotes over REST, and the quote rows statements that read them."""
+) -> tuple[list[dict[str, Any]], tuple[str, Any]]:
+    """The issue's meeting quotes over REST, and the one quote rows statement that read them."""
     with recorded(db, _QUOTE_NEEDLE) as seen:
         resp = await call(client, w, "author", "GET", issue_quotes_path(_key(w, name)))
     assert resp.status_code == 200, resp.text
-    assert seen, "the quote rows statement did not run"
-    return resp.json()["items"], seen
+    assert len(seen) == 1, seen
+    return resp.json()["items"], seen[0]
 
 
-async def _analyzed(db: AsyncSession, statement: tuple[str, Any]) -> dict[str, Any]:
-    """The top node of ``EXPLAIN ANALYZE`` of *statement* on the test's connection."""
-    sql, params = statement
-    connection = await db.connection()
-    plan = (await connection.exec_driver_sql(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params)).scalar_one()
-    if isinstance(plan, str):
-        plan = json.loads(plan)
-    return dict(plan[0]["Plan"])
-
-
-def _subplans_and_aggregates(top: dict[str, Any]) -> list[str]:
+def _subplans_and_aggregates(nodes: list[dict[str, Any]]) -> list[str]:
     return [
         str(node["Node Type"])
-        for node in plan_nodes(top)
+        for node in nodes
         if node.get("Parent Relationship") == "SubPlan" or node["Node Type"] == "Aggregate"
     ]
 
@@ -85,12 +74,12 @@ async def test_a_single_passage_quote_reads_only_its_passage(
     resp = await link(client, world, "author", number, 1, _key(world, "Single"))
     assert resp.status_code == 201, resp.text
 
-    items, seen = await _quoted(client, world, db_session, "Single")
+    items, (sql, params) = await _quoted(client, world, db_session, "Single")
 
     assert [item["text"] for item in items] == ["Point 1 of the weekly plan."]
-    top = await _analyzed(db_session, seen[-1])
-    assert _subplans_and_aggregates(top) == []
-    assert top["Actual Rows"] == 1
+    nodes = await plan_of(db_session, sql, params, analyze=True)
+    assert _subplans_and_aggregates(nodes) == []
+    assert nodes[0]["Actual Rows"] == 1
 
 
 async def test_a_range_quote_reads_one_row_per_passage_it_covers(
@@ -101,11 +90,11 @@ async def test_a_range_quote_reads_one_row_per_passage_it_covers(
     resp = await link(client, world, "author", number, 2, _key(world, "Range"), end_number=4)
     assert resp.status_code == 201, resp.text
 
-    items, seen = await _quoted(client, world, db_session, "Range")
+    items, (sql, params) = await _quoted(client, world, db_session, "Range")
 
     assert [item["text"] for item in items] == [
         "Point 2 of the weekly plan. Point 3 of the weekly plan. Point 4 of the weekly plan."
     ]
-    top = await _analyzed(db_session, seen[-1])
-    assert _subplans_and_aggregates(top) == []
-    assert top["Actual Rows"] == 3
+    nodes = await plan_of(db_session, sql, params, analyze=True)
+    assert _subplans_and_aggregates(nodes) == []
+    assert nodes[0]["Actual Rows"] == 3
