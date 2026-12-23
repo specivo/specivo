@@ -179,12 +179,14 @@ def test_back_after_a_filter_change_keeps_the_assignee_chip(admin_page: Page, wo
     cal.wait_swapped()
     expect(admin_page).to_have_url(ends(f"/projects/{key}/calendar/?kinds=issue_due&assignee={admin}"))
     expect(chip).to_be_visible()
-    expect(cal.item("2.0")).to_have_count(0)
+    versions = admin_page.locator('[data-testid="cal-item"][data-kind="version"]')
+    expect(versions).to_have_count(0)
 
     admin_page.go_back()
     expect(admin_page).to_have_url(ends(f"/projects/{key}/calendar/?assignee={admin}"))
     expect(chip).to_be_visible()
     expect(cal.kind_box("Versions")).to_be_checked()
+    expect(versions).to_have_count(1)  # versions stay under an assignee filter: they are the project's dates
     expect(cal.item("Draft the release notes")).to_be_visible()
     expect(cal.item("Water the plants")).to_have_count(0)
     # The restored chip still works: clearing it lists everyone's items again.
