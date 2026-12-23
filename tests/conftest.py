@@ -32,6 +32,7 @@ from specivo.testing.conftest_base import (  # noqa: F401
     _test_connection,
     _test_lifespan,
     _unhurried_api_audit,
+    admin_browser_client,
     admin_client,
     agent_client,
     auth_client,

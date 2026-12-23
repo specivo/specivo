@@ -145,23 +145,23 @@ async def test_a_project_limited_key_cannot_manage_receivers(
 
 
 async def test_an_admin_manages_a_service_accounts_receivers(
-    admin_client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     robot = ServiceAccountFactory.build(login="hrecv_robot", status="active")
     db_session.add(robot)
     await db_session.commit()
     base = f"/api/v1/admin/users/{robot.id}/hermes-receivers/"
 
-    created = await admin_client.post(base, json={"name": "robot host"})
+    created = await admin_browser_client.post(base, json={"name": "robot host"})
     assert created.status_code == 201, created.text
     assert created.json()["user_id"] == robot.id
-    assert created.json()["created_by_id"] == admin_client.state.user.id  # type: ignore[attr-defined]
-    listed = (await admin_client.get(base)).json()
+    assert created.json()["created_by_id"] == admin_browser_client.state.user.id  # type: ignore[attr-defined]
+    listed = (await admin_browser_client.get(base)).json()
     assert [r["name"] for r in listed] == ["robot host"]
-    assert (await admin_client.delete(f"{base}{listed[0]['id']}/")).status_code == 204
+    assert (await admin_browser_client.delete(f"{base}{listed[0]['id']}/")).status_code == 204
 
     [created_row, deleted_row] = await _audit_rows(db_session)
-    assert created_row.user_id == admin_client.state.user.id  # type: ignore[attr-defined]
+    assert created_row.user_id == admin_browser_client.state.user.id  # type: ignore[attr-defined]
     assert created_row.details["target_login"] == "hrecv_robot"
     assert deleted_row.event_type == "hermes_receiver_deleted"
 
@@ -174,8 +174,10 @@ async def test_a_person_cannot_use_the_admin_routes(auth_client: AsyncClient, db
     assert resp.status_code == 403
 
 
-async def test_the_my_page_and_the_admin_panel_render(admin_client: AsyncClient, db_session: AsyncSession) -> None:
-    page = await admin_client.get("/my/hermes-receivers/")
+async def test_the_my_page_and_the_admin_panel_render(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    page = await admin_browser_client.get("/my/hermes-receivers/")
     assert page.status_code == 200, page.text
     assert 'data-api="/api/v1/my/hermes-receivers/"' in page.text
     assert 'x-data="hermesReceiverManager"' in page.text
@@ -183,7 +185,7 @@ async def test_the_my_page_and_the_admin_panel_render(admin_client: AsyncClient,
     robot = ServiceAccountFactory.build(login="hrecv_robot3", status="active")
     db_session.add(robot)
     await db_session.commit()
-    detail = await admin_client.get(f"/admin/users/{robot.id}/")
+    detail = await admin_browser_client.get(f"/admin/users/{robot.id}/")
     assert detail.status_code == 200, detail.text
     assert f'data-api="/api/v1/admin/users/{robot.id}/hermes-receivers/"' in detail.text
 

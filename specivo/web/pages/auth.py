@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.auth_cookies import clear_auth_cookies
 from specivo.core.database import DB_SESSION
 from specivo.core.utils import utcnow
 from specivo.models.user import User
@@ -168,8 +169,7 @@ async def logout(
 
     provider_url = await end_session_url(sso_session) if sso_session is not None else None
     response = RedirectResponse(provider_url, status_code=302) if provider_url else redirect_to(logged_out_path(), 302)
-    response.delete_cookie("access_token", path="/")
-    response.delete_cookie("refresh_token", path="/")
+    clear_auth_cookies(response)
     return response
 
 

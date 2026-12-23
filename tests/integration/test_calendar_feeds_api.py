@@ -21,6 +21,7 @@ from specivo.services.auth_service import _make_access_token
 from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY, MAX_ACTIVE_FEEDS, hash_token
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.settings_service import SettingsService
+from specivo.testing.browser_client import cookie_headers, open_browser_session, replayed_token_headers
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.calendar_world import CalendarWorld, build_calendar_world, frozen_now  # noqa: F401
 from tests.integration.feed_helpers import make_feed
@@ -35,7 +36,23 @@ async def cw(db_session: AsyncSession, frozen_now) -> CalendarWorld:  # noqa: F8
     return await build_calendar_world(db_session, "ICA")
 
 
+#: A live browser session of each person of the world, by user id (filled per test).
+_SESSIONS: dict[int, dict[str, str]] = {}
+
+
+@pytest.fixture(autouse=True)
+async def _browser_sessions(db_session: AsyncSession, cw: CalendarWorld) -> None:
+    _SESSIONS.clear()
+    for user in (cw.alex, cw.priya, cw.omar):
+        _SESSIONS[user.id] = await open_browser_session(db_session, user)
+
+
 def auth(user: User) -> dict[str, str]:
+    """*user* in a live browser session: creating and rotating a feed needs one."""
+    return cookie_headers(_SESSIONS[user.id])
+
+
+def token_auth(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {_make_access_token(user, get_settings())}"}
 
 
@@ -223,3 +240,18 @@ async def test_create_rotate_and_revoke_are_audited(client: AsyncClient, cw: Cal
     assert rows[1].details["token_prefix"] == rotated["token_prefix"]
     for url in (created["url"], rotated["url"]):
         assert all(token_of(url) not in repr(row.details) for row in rows)
+
+
+async def test_a_login_token_cannot_create_or_rotate_a_feed(client: AsyncClient, cw: CalendarWorld) -> None:
+    """A feed URL outlives the token: a Bearer token, or one replayed as the cookie, is refused."""
+    made = await client.post(URL, json={"name": "Mine"}, headers=auth(cw.alex))
+    assert made.status_code == 201, made.text
+    rotate = f"{URL}{made.json()['id']}/rotate/"
+    token = _make_access_token(cw.alex, get_settings())
+    for headers in (token_auth(cw.alex), await replayed_token_headers(client, token)):
+        for resp in (
+            await client.post(URL, json={"name": "Scripted"}, headers=headers),
+            await client.post(rotate, headers=headers),
+        ):
+            assert resp.status_code == 403, resp.text
+            assert error(resp)["code"] == "api_key_not_allowed"

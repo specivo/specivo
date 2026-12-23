@@ -10,7 +10,7 @@ A feed URL is a long-lived read credential, so it ends where a person's other cr
   everywhere" for them. It writes no audit row of its own: each path puts the count in its own
   entry (``calendar_feeds_revoked``), as it does for sessions and API keys.
 - :func:`admin_revoke_feeds` is an administrator revoking another person's feeds, all of them,
-  from a signed-in session (an API key, REST or MCP, gets 403 ``api_key_not_allowed``). It is
+  from a browser session (an API key, REST or MCP, or a login token gets 403 ``api_key_not_allowed``). It is
   audited as ``calendar_feeds_revoked`` with the count, never a token. The sessions stay: it is
   the answer to a leaked feed URL, where "sign out everywhere" answers a compromised account.
 - :func:`ensure_admin_session` is the check both administrator actions share.
@@ -36,13 +36,13 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 
-from specivo.core.exceptions import AppError, PermissionDeniedError
+from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.user import User
-from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.browser_session import require_browser_session
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
@@ -106,28 +106,27 @@ async def count_active_feeds(session: AsyncSession, user_id: int) -> int:
 
 
 def ensure_admin_session(actor: User, refusal: str) -> None:
-    """Refuse *actor* unless it is an instance administrator acting from a signed-in session.
+    """Refuse *actor* unless it is an instance administrator acting from a browser session.
 
     403 for anyone who is not an administrator, 403 ``api_key_not_allowed`` (with *refusal* as the
-    message) for a call through an API key, REST or MCP. The routes check the session already;
-    this keeps any other caller of the service to the same rule.
+    message) for a call through an API key, REST or MCP, or a login token
+    (``specivo.services.browser_session``). The routes check the session already; this keeps any
+    other caller of the service to the same rule.
     """
     if not is_global_admin(actor):
         raise PermissionDeniedError("Admin access required")
-    if acting_principal.through_key(actor.id):
-        raise AppError(code="api_key_not_allowed", message=refusal, status_code=403)
+    require_browser_session(actor.id, refusal, in_request=False)
 
 
 async def admin_revoke_feeds(session: AsyncSession, target: User, actor: User, request: Request | None = None) -> int:
     """Revoke every feed of *target* as administrator *actor*; returns the count. Always audited.
 
     403 for anyone who is not an instance administrator in this call, and 403
-    ``api_key_not_allowed`` through an API key (REST or MCP): the routes take a signed-in session
-    only, and this check keeps any other caller to the same rule.
+    ``api_key_not_allowed`` through an API key (REST or MCP) or a login token: the routes take a
+    browser session only (``specivo.services.browser_session``), and this check keeps any
+    other caller to the same rule.
     """
-    ensure_admin_session(
-        actor, _("Revoking another person's calendar feeds needs a signed-in session; API keys cannot do it.")
-    )
+    ensure_admin_session(actor, _("Revoking another person's calendar feeds needs a signed-in browser session."))
     count = await revoke_all_feeds(session, target.id)
     await SecurityAuditService().log_event(
         session,

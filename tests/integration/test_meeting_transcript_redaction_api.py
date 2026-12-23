@@ -31,7 +31,7 @@ from specivo.services import attachment_service, meeting_media_probe
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.meeting import conversation_id_of
 from tests.fixtures import meeting_media as samples
-from tests.integration.browser_session import browser_headers, token_headers
+from tests.integration.browser_session import browser_headers, replayed_headers, token_headers
 from tests.integration.meeting_world import World, build_world, call, create_meeting
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -197,6 +197,9 @@ async def test_redact_is_refused_to_api_keys_and_without_manage_meetings(client:
     # A login token is the person's identity, not a browser: refused like a key.
     for who in ("author", "manager", "admin"):
         resp = await _redact(client, world, number, 2, await _token(client, world, who))
+        assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
+        # Replayed by a script as the session cookie, with a CSRF token from a GET: no browser binding.
+        resp = await _redact(client, world, number, 2, await replayed_headers(client, world.user(who).login))
         assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
     resp = await _redact(client, world, number, 2, await _session(client, world, "participant"))
     assert resp.status_code == 403 and _code(resp) == "permission_denied"

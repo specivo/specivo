@@ -18,14 +18,13 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.config import get_settings
 from specivo.models.concept import ConceptMention, ConceptTerm, EntityConcept
 from specivo.models.member import Member, MemberRole
 from specivo.models.provenance import ORIGIN_LLM, ORIGIN_RULE
 from specivo.models.user import User
-from specivo.services.auth_service import _make_access_token
 from specivo.services.concept_extraction import ENABLED_SETTING
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.browser_client import browser_cookies
 from tests.integration.decision_world import _issue
 from tests.integration.glossary_world import World, build_glossary_world, create, extracted
 from tests.integration.meeting_world import _role
@@ -55,7 +54,8 @@ async def world(db_session: AsyncSession) -> World:
 
 
 def cookies(user: User) -> dict[str, str]:
-    return {"access_token": _make_access_token(user, get_settings())}
+    """*user* in a browser session: rejecting a suggested mention is a person's act at the browser."""
+    return browser_cookies(user)
 
 
 async def get(client: AsyncClient, world: World, who: str | None, url: str, **headers: str) -> Response:

@@ -644,7 +644,7 @@ class TokenRefreshMiddleware:
     ``scope["state"]["refreshed_tokens"]`` when it transparently rotates an
     expired access token using the refresh token cookie.  This middleware
     intercepts the ``http.response.start`` message and appends ``Set-Cookie``
-    headers for both ``access_token`` and ``refresh_token``.
+    headers for ``access_token``, ``refresh_token`` and a renewed ``browser_binding``.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -670,6 +670,7 @@ class TokenRefreshMiddleware:
                             refresh_token=tokens["refresh_token"],
                             settings=settings,
                             remember=bool(tokens.get("remember", True)),
+                            browser_binding=tokens.get("browser_binding"),
                         )
                     )
                     message["headers"] = resp_headers
@@ -684,8 +685,9 @@ def _build_auth_cookie_headers(
     settings: object,
     *,
     remember: bool = True,
+    browser_binding: str | None = None,
 ) -> list[tuple[bytes, bytes]]:
-    """Build raw ``Set-Cookie`` header tuples for the auth cookies.
+    """Build raw ``Set-Cookie`` header tuples for the auth cookies and the browser binding, if given.
 
     Mirrors the cookie attributes in ``specivo.core.auth_cookies.set_auth_cookies``
     but produces raw ASGI header tuples for use in middleware.
@@ -706,10 +708,13 @@ def _build_auth_cookie_headers(
 
     access_cookie = f"access_token={access_token}; HttpOnly; SameSite=Lax; Path=/{max_age_access}{secure_flag}"
     refresh_cookie = f"refresh_token={refresh_token}; HttpOnly; SameSite=Lax; Path=/{max_age_refresh}{secure_flag}"
-    return [
-        (b"set-cookie", access_cookie.encode()),
-        (b"set-cookie", refresh_cookie.encode()),
-    ]
+    headers = [(b"set-cookie", access_cookie.encode()), (b"set-cookie", refresh_cookie.encode())]
+    if browser_binding is not None:
+        from specivo.core.browser_binding import binding_cookie_header
+
+        age = getattr(settings, "refresh_token_expire_days", 30) * 86400 if remember else None
+        headers.append(binding_cookie_header(browser_binding, max_age=age, secure=not debug))
+    return headers
 
 
 # ---------------------------------------------------------------------------

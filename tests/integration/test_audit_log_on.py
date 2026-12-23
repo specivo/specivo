@@ -129,8 +129,8 @@ async def test_attachment_upload_is_audited_without_registering_anything(
     assert row.ip_address is not None
 
 
-async def test_admin_user_action_is_audited(admin_client: AsyncClient, db_session: AsyncSession) -> None:
-    resp = await admin_client.post(
+async def test_admin_user_action_is_audited(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:
+    resp = await admin_browser_client.post(
         "/api/v1/admin/users/",
         json={"login": "aud_created", "email": "aud_created@example.com", "display_name": "Created"},
     )
@@ -138,7 +138,7 @@ async def test_admin_user_action_is_audited(admin_client: AsyncClient, db_sessio
 
     rows = [r for r in await _rows(db_session, AuditEvent.MEMBER_CHANGE) if r.details.get("action") == "user_created"]
     assert len(rows) == 1
-    assert rows[0].user_id == admin_client.state.user.id  # type: ignore[attr-defined]
+    assert rows[0].user_id == admin_browser_client.state.user.id  # type: ignore[attr-defined]
     assert rows[0].details["target_login"] == "aud_created"
 
 
@@ -286,16 +286,16 @@ async def test_search_query_text_is_capped(client: AsyncClient, db_session: Asyn
 
 
 async def test_oversized_request_id_and_user_agent_keep_the_event(
-    admin_client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     headers = {"X-Request-ID": _LONG_REQUEST_ID, "User-Agent": _LONG_USER_AGENT}
-    created = await admin_client.post(
+    created = await admin_browser_client.post(
         "/api/v1/admin/users/",
         json={"login": "aud_long_headers", "email": "aud_long_headers@example.com", "display_name": "Long"},
         headers=headers,
     )
     assert created.status_code == 201, created.text
-    refused = await admin_client.get("/api/v1/my/api-keys/", headers={**headers, **_bearer("spv_" + "q" * 40)})
+    refused = await admin_browser_client.get("/api/v1/my/api-keys/", headers={**headers, **_bearer("spv_" + "q" * 40)})
     assert refused.status_code == 401
 
     members = await _rows(db_session, AuditEvent.MEMBER_CHANGE)
@@ -351,7 +351,7 @@ async def test_anonymous_wiki_page_writes_no_rows(client: AsyncClient, db_sessio
 
 
 async def test_failed_flush_does_not_fail_the_response(
-    admin_client: AsyncClient,
+    admin_browser_client: AsyncClient,
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -362,7 +362,7 @@ async def test_failed_flush_does_not_fail_the_response(
     # The batch flush imports this when it runs, so patching the service module reaches it.
     monkeypatch.setattr("specivo.services.security_audit_service.bounded_log", _broken)
     with caplog.at_level("WARNING", logger="specivo.core.middleware"):
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             "/api/v1/admin/users/",
             json={"login": "aud_flush_fails", "email": "aud_flush_fails@example.com", "display_name": "Flush"},
         )

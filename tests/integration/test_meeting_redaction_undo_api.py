@@ -17,7 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.server import mcp
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.testing.browser_client import replayed_token_headers
 from specivo.testing.conftest_base import only_own_audit_rows
+from tests.integration.browser_session import login_token
 from tests.integration.meeting_world import World, add_issue, build_world, call
 from tests.integration.test_meeting_redaction_purge_api import (
     MISHEARD,
@@ -27,7 +29,6 @@ from tests.integration.test_meeting_redaction_purge_api import (
     _leaks,
     _redacted_meeting,
     _session,
-    _token,
 )
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -107,8 +108,11 @@ async def test_undo_is_refused_to_keys_tokens_agents_non_instance_admins_and_wit
     resp = await call(client, world, "agent", "POST", path, json={"confirm": True})
     assert resp.status_code == 403
     for who in ("manager", "admin"):
-        resp = await client.post(path, json={"confirm": True}, headers=await _token(client, world, who))
-        assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
+        # One sign-in per person (the login rate limit): the token as a Bearer header, then replayed as the cookie.
+        token = await login_token(client, world.user(who).login)
+        for headers in ({"Authorization": f"Bearer {token}"}, await replayed_token_headers(client, token)):
+            resp = await client.post(path, json={"confirm": True}, headers=headers)
+            assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
     # A project administrator may see and purge the text, but not undo the redaction.
     for who in ("author", "manager"):
         resp = await client.post(path, json={"confirm": True}, headers=await _session(client, world, who))

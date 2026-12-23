@@ -37,6 +37,7 @@ from specivo.services import acting_principal, transcript_access
 from specivo.services.api_key_scope import end_scope_context, start_scope_context
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.browser_client import browser_auth_headers
 from tests.factories.user import TEST_PASSWORD, ServiceAccountFactory, UserFactory
 from tests.integration.meeting_world import (
     World,
@@ -220,13 +221,11 @@ async def test_an_agent_whose_person_is_deactivated_opens_and_writes_nothing(
     assert (await call(client, world, "agent_for_deleter", "GET", meeting_url)).status_code == 200
 
     # An administrator signed in reassigns the agent: it acts for the new person, never autonomously.
-    from specivo.core.config import get_settings
-    from specivo.services.auth_service import _make_access_token
 
     resp = await client.put(
         f"/api/v1/admin/users/{world.user('agent_for_author').id}/works-for/",
         json={"works_for_id": world.user("deleter").id},
-        headers={"Authorization": f"Bearer {_make_access_token(world.user('admin'), get_settings())}"},
+        headers=browser_auth_headers(world.user("admin")),  # a session-only admin action
     )
     assert resp.status_code == 200, resp.text
     resp = await call(client, world, "agent_for_author", "POST", f"{meeting_url}links/", json={"target": target})

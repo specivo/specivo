@@ -31,7 +31,7 @@ import httpx
 import pytest
 from playwright.sync_api import Browser, BrowserContext, Page, expect
 
-from specivo.testing.e2e_base import E2E_SSO_BASE_URL
+from specivo.testing.e2e_base import E2E_SSO_BASE_URL, browser_session_client
 from tests.conftest import _issuer_is_up
 from tests.e2e.pages.authentik_login import AuthentikLoginPage
 from tests.e2e.pages.keycloak_login import KeycloakLoginPage
@@ -242,8 +242,9 @@ def idp_provider(e2e_server: str, _admin_auth: tuple[str, list[dict]], e2e_idp: 
     provider adds a "Sign in with" button to the login page every other E2E
     test (and the visual baselines) sees.
     """
-    token, _ = _admin_auth
-    with httpx.Client(base_url=e2e_server, headers={"Authorization": f"Bearer {token}"}, timeout=10) as api:
+    _, cookies = _admin_auth
+    # The SSO admin API is session-only: the admin's browser session, not its login token.
+    with browser_session_client(e2e_server, cookies) as api:
         for other in _IDPS.values():
             _delete_provider(api, other.slug)
         _release_seed_emails()

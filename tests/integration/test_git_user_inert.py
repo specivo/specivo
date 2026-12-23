@@ -33,6 +33,7 @@ from specivo.services.api_key_service import ApiKeyService, _hash_key
 from specivo.services.auth_service import AuthService, _hash_token, _make_access_token
 from specivo.services.repository_hooks import get_git_user
 from specivo.services.user_service import UserService
+from specivo.testing.browser_client import browser_auth_headers
 from specivo.testing.sso import SsoLoginDriver, link_identity
 from tests.factories.user import AdminUserFactory
 
@@ -145,7 +146,7 @@ async def test_api_key_creation_is_refused(db_session: AsyncSession, git: User) 
 
 async def test_admin_cannot_create_an_api_key_for_it(client: AsyncClient, admin: User, git: User) -> None:
     resp = await client.post(
-        f"/api/v1/admin/users/{git.id}/api-keys/", json={"name": "not-allowed"}, headers=_bearer(admin)
+        f"/api/v1/admin/users/{git.id}/api-keys/", json={"name": "not-allowed"}, headers=browser_auth_headers(admin)
     )
 
     assert resp.status_code == 403
@@ -216,7 +217,7 @@ async def test_admin_cannot_set_its_password(client: AsyncClient, admin: User, g
     resp = await client.post(
         f"/api/v1/admin/users/{git.id}/reset-password/",
         json={"password": "a-long-enough-password"},
-        headers=_bearer(admin),
+        headers=browser_auth_headers(admin),
     )
 
     assert resp.status_code == 403
@@ -225,7 +226,7 @@ async def test_admin_cannot_set_its_password(client: AsyncClient, admin: User, g
 
 @pytest.mark.parametrize("action", ["unlock", "lock"])
 async def test_admin_cannot_lock_or_unlock_it(client: AsyncClient, admin: User, git: User, action: str) -> None:
-    resp = await client.post(f"/api/v1/admin/users/{git.id}/{action}/", headers=_bearer(admin))
+    resp = await client.post(f"/api/v1/admin/users/{git.id}/{action}/", headers=browser_auth_headers(admin))
 
     assert resp.status_code == 403
     assert _error_code(resp) == "anonymous_user_protected"
@@ -235,7 +236,7 @@ async def test_admin_cannot_lock_or_unlock_it(client: AsyncClient, admin: User, 
 async def test_admin_cannot_deactivate_or_reactivate_it(
     client: AsyncClient, admin: User, git: User, action: str
 ) -> None:
-    resp = await client.post(f"/api/v1/admin/users/{git.id}/{action}/", headers=_bearer(admin))
+    resp = await client.post(f"/api/v1/admin/users/{git.id}/{action}/", headers=browser_auth_headers(admin))
 
     assert resp.status_code == 403
     assert _error_code(resp) == "anonymous_user_protected"
@@ -271,7 +272,7 @@ async def test_reserved_login_cannot_be_created(client: AsyncClient, admin: User
             "display_name": "Git two",
             "password": "a-long-enough-password",
         },
-        headers=_bearer(admin),
+        headers=browser_auth_headers(admin),
     )
 
     assert resp.status_code == 422

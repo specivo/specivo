@@ -290,7 +290,8 @@ def refuse_key_enabling_agent_confirm(actor: User | None, *, enabling: bool) -> 
     """Only a person signed in lets agents confirm links: a key switching it on is 403 ``api_key_not_allowed``.
 
     An agent could otherwise turn on the setting that lets its own confirmations count. A login token
-    sent as ``Authorization: Bearer`` counts as a key here (``acting_principal.through_key_or_token``).
+    (Bearer, or the cookie without its browser binding) counts as a key here
+    (``acting_principal.through_key_or_token``).
     Switching it off through a key stays allowed.
     """
     from specivo.core.exceptions import AppError

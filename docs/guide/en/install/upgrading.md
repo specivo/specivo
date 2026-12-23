@@ -233,6 +233,18 @@ and feed, `POST /api/v1/admin/users/{id}/sign-out-everywhere/`; see
 [Calendar feeds](configuration.md#calendar-feeds)). Feeds of accounts deactivated before the upgrade
 answer 404 as before, and are revoked when such an account is reactivated. No action is needed.
 
+### Session-only actions need a fresh sign-in
+
+Actions reserved to a person in the browser now need the browser's own session. These are the
+session-only administration actions (SSO settings, password resets, accounts created with a
+password, unlocking and reactivating accounts, keys and Hermes receiver secrets for other users,
+turning calendar feeds on, revoking a person's feeds), redacting, purging and undoing transcript
+text, reading redacted text, confirming links as a person, creating or rotating your calendar
+feeds, and connecting an SSO account or signing in again there to change your email. A login
+token is refused there with 403 `api_key_not_allowed`, whether it is sent as
+`Authorization: Bearer` or as the session cookie. Browser sessions from before the upgrade are
+refused there too: sign in again once.
+
 ### Redactions list the issues that hold copied words (migration `0179`)
 
 An issue created from meeting passages now records that it holds, or may hold, the passages' words,

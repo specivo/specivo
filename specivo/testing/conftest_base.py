@@ -594,6 +594,37 @@ async def admin_client(
 
 
 @pytest_asyncio.fixture
+async def admin_browser_client(
+    db_engine: AsyncEngine,  # noqa: ARG001
+    _test_connection: AsyncConnection,
+    db_session: AsyncSession,
+) -> AsyncGenerator[AsyncClient]:
+    """Client signed in as an admin user the way a browser is (``specivo.testing.browser_client``).
+
+    It holds the session cookies and the browser binding and sends the CSRF
+    token, so it passes the session-only admin actions, which refuse
+    ``admin_client``'s Bearer login token. Exposes ``state.user`` and ``state.token``.
+    """
+    from specivo.testing.browser_client import BROWSER_BASE_URL, sign_in_browser
+    from specivo.testing.factories.user import AdminUserFactory
+
+    _test_app.dependency_overrides[get_db] = _make_test_get_db(_test_connection)
+
+    transport = ASGITransport(app=_test_app)
+    async with AsyncClient(transport=transport, base_url=BROWSER_BASE_URL) as ac:
+        user = AdminUserFactory.build(login=fixture_login("admin_browser_fixture_user"), status="active")
+        db_session.add(user)
+        await db_session.flush()
+
+        token = await sign_in_browser(ac, user.login)
+        ac.state = type("_State", (), {"user": user, "token": token})()  # type: ignore[attr-defined]
+
+        yield ac
+
+    _test_app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
 async def agent_client(
     db_engine: AsyncEngine,  # noqa: ARG001
     _test_connection: AsyncConnection,

@@ -20,13 +20,12 @@ from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.config import get_settings
 from specivo.main import app
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services.auth_service import _make_access_token
+from specivo.testing.browser_client import browser_cookies
 from specivo.testing.conftest_base import only_own_audit_rows
-from tests.integration.browser_session import browser_headers, token_headers
+from tests.integration.browser_session import browser_headers, replayed_headers, token_headers
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
 from tests.integration.passage_link_helpers import link
 
@@ -67,8 +66,14 @@ async def _token(client: AsyncClient, world: World, who: str) -> dict[str, str]:
     return await token_headers(client, world.user(who).login)
 
 
+async def _replayed(client: AsyncClient, world: World, who: str) -> dict[str, str]:
+    """*who*'s login token replayed by a script as the session cookie, with a CSRF token from a GET."""
+    return await replayed_headers(client, world.user(who).login)
+
+
 def _cookies(user: User) -> dict[str, str]:
-    return {"access_token": _make_access_token(user, get_settings())}
+    """*user*'s browser session cookies: the purge and undo are offered only in a browser session."""
+    return browser_cookies(user)
 
 
 def _code(resp: Response) -> str:
@@ -213,6 +218,10 @@ async def test_purge_is_refused_to_keys_agents_non_admins_and_without_confirm(
     # A login token is the administrator's identity, not a browser: refused like a key.
     for who in ("manager", "admin"):
         resp = await client.post(path, json={"confirm": True}, headers=await _token(client, world, who))
+        assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
+    # So is the token replayed as the session cookie: it carries no browser binding.
+    for who in ("manager", "admin"):
+        resp = await client.post(path, json={"confirm": True}, headers=await _replayed(client, world, who))
         assert resp.status_code == 403 and _code(resp) == "api_key_not_allowed", who
     resp = await client.post(path, json={"confirm": True}, headers=await _session(client, world, "author"))
     assert resp.status_code == 403 and _code(resp) == "permission_denied"

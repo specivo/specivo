@@ -21,6 +21,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.browser_binding import BINDING_COOKIE
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.sso import SsoProvider, UserIdentity
 from specivo.models.user import User
@@ -116,6 +117,7 @@ async def _password_browser(client: AsyncClient, user: User) -> dict[str, str]:
     assert resp.status_code == 200, resp.text
     body = resp.json()
     cookies = {"access_token": body["access_token"], "refresh_token": body["refresh_token"]}
+    cookies[BINDING_COOKIE] = _set_cookie_value(resp, BINDING_COOKIE)  # a browser session, not a replayed token
     cookies["csrf_token"] = await _csrf(client)
     client.cookies.clear()
     return cookies
@@ -290,17 +292,17 @@ async def test_link_and_unlink_are_audited_with_the_user_as_actor(
 
 
 async def test_admin_unlink_has_the_admin_as_actor(
-    admin_client: AsyncClient,
+    admin_browser_client: AsyncClient,
     db_session: AsyncSession,
     sso_provider: SsoProvider,
 ) -> None:
     target = await _user(db_session, login="audittarget", email="audit-target@example.com")
     identity = await link_identity(db_session, target, sso_provider, subject="audit-admin-unlink-subject")
 
-    deleted = await admin_client.delete(f"/api/v1/admin/users/{target.id}/identities/{identity.id}/")
+    deleted = await admin_browser_client.delete(f"/api/v1/admin/users/{target.id}/identities/{identity.id}/")
     assert deleted.status_code == 204, deleted.text
 
-    admin_id = admin_client.state.user.id  # type: ignore[attr-defined]
+    admin_id = admin_browser_client.state.user.id  # type: ignore[attr-defined]
     [row] = await _rows(db_session, AuditEvent.SSO_ACCOUNT_UNLINKED)
     assert row.user_id == admin_id
     assert row.details["by"] == "admin"
@@ -378,11 +380,11 @@ async def test_backchannel_logout_is_audited_without_an_actor(
 
 
 async def test_provider_crud_is_audited_with_the_admin_as_actor(
-    admin_client: AsyncClient, db_session: AsyncSession, caplog: pytest.LogCaptureFixture
+    admin_browser_client: AsyncClient, db_session: AsyncSession, caplog: pytest.LogCaptureFixture
 ) -> None:
     secret = "audit-provider-secret-0001"
     caplog.set_level(logging.DEBUG)
-    created = await admin_client.post(
+    created = await admin_browser_client.post(
         "/api/v1/admin/sso/providers/",
         json={
             "slug": "audit-crud",
@@ -394,15 +396,15 @@ async def test_provider_crud_is_audited_with_the_admin_as_actor(
     )
     assert created.status_code == 201, created.text
     provider_id = created.json()["id"]
-    updated = await admin_client.patch(
+    updated = await admin_browser_client.patch(
         f"/api/v1/admin/sso/providers/{provider_id}/",
         json={"display_name": "Renamed IdP", "client_secret": "audit-provider-secret-0002"},
     )
     assert updated.status_code == 200, updated.text
-    deleted = await admin_client.delete(f"/api/v1/admin/sso/providers/{provider_id}/")
+    deleted = await admin_browser_client.delete(f"/api/v1/admin/sso/providers/{provider_id}/")
     assert deleted.status_code == 204, deleted.text
 
-    admin_id = admin_client.state.user.id  # type: ignore[attr-defined]
+    admin_id = admin_browser_client.state.user.id  # type: ignore[attr-defined]
     rows = [r for r in await _rows(db_session) if r.event_type.startswith("sso_provider_")]
     assert [r.event_type for r in rows] == [
         AuditEvent.SSO_PROVIDER_CREATED.value,

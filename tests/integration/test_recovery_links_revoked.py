@@ -32,6 +32,7 @@ from specivo.services.email_change_service import EmailChangeService
 from specivo.services.security_audit_service import AuditEvent
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import TEST_PASSWORD, AdminUserFactory, UserFactory
+from tests.integration.browser_session import browser_headers
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -54,6 +55,12 @@ async def _sign_in(client: AsyncClient, login: str) -> str:
     assert resp.status_code == 200, resp.text
     client.cookies.clear()
     return resp.json()["access_token"]
+
+
+async def _sign_in_browser(client: AsyncClient, login: str) -> tuple[str, dict[str, str]]:
+    """*login* signed in in a browser: the access token and the headers of its requests (the admin actions)."""
+    headers = await browser_headers(client, login)
+    return headers["Cookie"].split("access_token=", 1)[1].split(";", 1)[0], headers
 
 
 async def _answer(client: AsyncClient, access: str) -> int:
@@ -112,12 +119,12 @@ class TestPendingEmailChangeEnds:
         assert done.details["email_changes_cancelled"] == 1
 
     async def test_after_an_admin_sign_out_everywhere(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         user = await _person(db_session, "rl_signout")
         link = await _pending_link(db_session, user, "rl-signout-new@example.com")
 
-        out = await admin_client.post(f"/api/v1/admin/users/{user.id}/sign-out-everywhere/")
+        out = await admin_browser_client.post(f"/api/v1/admin/users/{user.id}/sign-out-everywhere/")
         assert out.status_code == 200, out.text
 
         resp = await _confirm(client, link)
@@ -126,12 +133,12 @@ class TestPendingEmailChangeEnds:
         assert row.details["email_changes_cancelled"] == 1
 
     async def test_after_an_admin_password_reset(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         user = await _person(db_session, "rl_admin_reset")
         link = await _pending_link(db_session, user, "rl-admin-reset-new@example.com")
 
-        reset = await admin_client.post(
+        reset = await admin_browser_client.post(
             f"/api/v1/admin/users/{user.id}/reset-password/", json={"password": NEW_PASSWORD}
         )
         assert reset.status_code == 200, reset.text
@@ -157,12 +164,12 @@ class TestPendingEmailChangeEnds:
 
 class TestUnusedResetLinkEnds:
     async def test_after_an_admin_sign_out_everywhere(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         user = await _person(db_session, "rl_reset_signout")
         await _reset_link(db_session, user, "rl-reset-signout-token")
 
-        out = await admin_client.post(f"/api/v1/admin/users/{user.id}/sign-out-everywhere/")
+        out = await admin_browser_client.post(f"/api/v1/admin/users/{user.id}/sign-out-everywhere/")
         assert out.status_code == 200, out.text
 
         resp = await client.post(
@@ -175,7 +182,7 @@ class TestUnusedResetLinkEnds:
 
 class TestAdminEmailChangeEndsSessions:
     async def test_the_person_is_signed_out(
-        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+        self, admin_browser_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         target = await _person(db_session, "rl_admin_email_target")
         bystander = await _person(db_session, "rl_admin_email_bystander")
@@ -183,7 +190,7 @@ class TestAdminEmailChangeEndsSessions:
         other = await _sign_in(client, bystander.login)
 
         with patch(MAIL_DELAY):
-            resp = await admin_client.patch(
+            resp = await admin_browser_client.patch(
                 f"/api/v1/admin/users/{target.id}/email/", json={"email": "rl-admin-email-new@example.com"}
             )
 
@@ -199,7 +206,7 @@ class TestAdminEmailChangeEndsSessions:
         self, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         admin = await _person(db_session, "rl_admin_self", AdminUserFactory)
-        current = await _sign_in(client, admin.login)
+        current, browser = await _sign_in_browser(client, admin.login)
         elsewhere = await _sign_in(client, admin.login)
 
         client.cookies.clear()
@@ -207,7 +214,7 @@ class TestAdminEmailChangeEndsSessions:
             resp = await client.patch(
                 f"/api/v1/admin/users/{admin.id}/email/",
                 json={"email": "rl-admin-self-new@example.com"},
-                headers={"Authorization": f"Bearer {current}"},
+                headers=browser,
             )
 
         assert resp.status_code == 200, resp.text
@@ -224,21 +231,21 @@ class TestAdminSignOutRefusals:
         self, client: AsyncClient, db_session: AsyncSession
     ) -> None:
         admin = await _person(db_session, "rl_out_self", AdminUserFactory)
-        access = await _sign_in(client, admin.login)
+        access, browser = await _sign_in_browser(client, admin.login)
 
-        resp = await client.post(
-            f"/api/v1/admin/users/{admin.id}/sign-out-everywhere/", headers={"Authorization": f"Bearer {access}"}
-        )
+        resp = await client.post(f"/api/v1/admin/users/{admin.id}/sign-out-everywhere/", headers=browser)
 
         assert (resp.status_code, _code(resp)) == (400, "sign_out_self")
         assert await _answer(client, access) == 200
 
-    async def test_the_anonymous_user_is_refused(self, admin_client: AsyncClient, db_session: AsyncSession) -> None:
+    async def test_the_anonymous_user_is_refused(
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
+    ) -> None:
         from specivo.services.anonymous_user_service import get_anonymous_user
 
         anonymous = await get_anonymous_user(db_session)
         assert anonymous is not None
-        refused = await admin_client.post(f"/api/v1/admin/users/{anonymous.id}/sign-out-everywhere/")
+        refused = await admin_browser_client.post(f"/api/v1/admin/users/{anonymous.id}/sign-out-everywhere/")
         assert (refused.status_code, _code(refused)) == (403, "anonymous_user_protected")
 
 

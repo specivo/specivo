@@ -364,7 +364,7 @@ async def test_deprovision_never_reaches_the_same_subject_at_another_provider(
 
 
 @pytest.mark.parametrize("action", ["revoke_session", "revoke_all_sessions", "deprovision"])
-async def test_admin_api_sets_the_action(admin_client: AsyncClient, provider: SsoProvider, action: str) -> None:
-    resp = await admin_client.patch(f"{PROVIDERS_URL}{provider.id}/", json={"backchannel_action": action})
+async def test_admin_api_sets_the_action(admin_browser_client: AsyncClient, provider: SsoProvider, action: str) -> None:
+    resp = await admin_browser_client.patch(f"{PROVIDERS_URL}{provider.id}/", json={"backchannel_action": action})
     assert resp.status_code == 200, resp.text
     assert resp.json()["backchannel_action"] == action

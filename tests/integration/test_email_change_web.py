@@ -23,6 +23,7 @@ import pytest
 from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.browser_binding import BINDING_COOKIE
 from specivo.models.scim import ScimResource
 from specivo.models.sso import SsoProvider
 from specivo.models.user import User
@@ -61,6 +62,7 @@ class Browser:
         assert resp.status_code == 200, resp.text
         self.cookies["access_token"] = resp.json()["access_token"]
         self.cookies["refresh_token"] = resp.json()["refresh_token"]
+        self.cookies[BINDING_COOKIE] = _set_cookie_value(resp, BINDING_COOKIE)  # a browser session
         await self.load_csrf()
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -225,6 +227,7 @@ async def _sso_browser(
     assert signed_in.status_code == 302, signed_in.text
     browser = Browser(client)
     browser.cookies["access_token"] = _set_cookie_value(signed_in, "access_token")
+    browser.cookies[BINDING_COOKIE] = _set_cookie_value(signed_in, BINDING_COOKIE)  # the SSO sign-in sets it too
     await browser.load_csrf()
     return browser, user
 

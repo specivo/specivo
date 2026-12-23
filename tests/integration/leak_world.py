@@ -48,7 +48,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import api as conversations
 from specivo.conversations.api import TranscriptReviewService
 from specivo.conversations.schemas.transcript_review import PassageRedactIn
-from specivo.core.config import get_settings
 from specivo.models.attachment import Attachment
 from specivo.models.meeting import Meeting
 from specivo.models.meeting_action_item import MeetingActionItem
@@ -59,9 +58,9 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.services import acting_principal, attachment_service, meeting_media_probe
 from specivo.services.api_key_service import ApiKeyService
-from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.wiki_service import WikiService
+from specivo.testing.browser_client import browser_cookies
 from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.fixtures import meeting_media as samples
 from tests.integration.feed_helpers import make_feed
@@ -253,8 +252,8 @@ def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RuleRuns:
 
 
 def cookies_of(user: User) -> dict[str, str]:
-    """The session cookie of a signed-in person."""
-    return {"access_token": _make_access_token(user, get_settings())}
+    """The cookies of a person signed in in a browser (the session cookie and its binding)."""
+    return browser_cookies(user)
 
 
 async def _extra_readers(db: AsyncSession, w: World) -> None:

@@ -34,7 +34,7 @@ does, for a browser session or a login token). A login token is not a
 browser, though: where only a person at the browser may act (link
 confirmation as a person, the agent confirmation setting, redacting and
 purging transcript text and reading what a redaction hid), a token counts
-like a key (:func:`in_browser`, :func:`through_key_or_token`). Code outside a request (a
+like a key (:func:`in_browser`, ``specivo.services.browser_session``). Code outside a request (a
 Celery task, a command, startup code) that sets neither a principal nor a
 signed-in person gets origin ``unknown``
 (:func:`specivo.services.provenance.stamp`).
@@ -148,7 +148,7 @@ class ActingPrincipal:
 _current: ContextVar[ActingPrincipal | None] = ContextVar("specivo_acting_principal", default=None)
 #: The person signed in for this request (browser session or login token), set by :func:`sign_in`.
 _signed_in: ContextVar[int | None] = ContextVar("specivo_signed_in_user", default=None)
-#: Whether that person signed in with a login token (``Authorization: Bearer``) rather than a browser cookie.
+#: Whether that person signed in with a login token (Bearer, or the cookie without its browser binding).
 _by_token: ContextVar[bool] = ContextVar("specivo_signed_in_by_token", default=False)
 
 #: What :func:`start_context` returns and :func:`end_context` restores.
@@ -164,15 +164,15 @@ def sign_in[U: User](user: U, *, by_token: bool = False) -> U:
     """Mark *user* as the person signed in for this request (dropped with :func:`end_context`); return it.
 
     Called by ``authenticate_request`` for a browser session or, with
-    *by_token*, a login token sent as ``Authorization: Bearer``, never for an
-    API key. Only with this mark does a write without a principal count as the
-    person's own act.
+    *by_token*, a login token, never for an API key. Only with this mark does
+    a write without a principal count as the person's own act.
 
     A login token is the person's identity, but not proof that the person is
     at a browser: anything that holds the token (a script, an agent given it)
-    sends it. So where a person must act in the browser (confirming links as
-    a person, letting agents confirm them) a token counts like a key
-    (:func:`in_browser`, :func:`through_key_or_token`).
+    sends it, as a Bearer header or as the cookie (a browser also has the
+    binding: ``specivo.core.browser_binding``). So where a person must act in
+    the browser (confirming links as a person, letting agents confirm them) a
+    token counts like a key (:func:`in_browser`, :func:`through_key_or_token`).
     """
     _signed_in.set(user.id)
     _by_token.set(by_token)

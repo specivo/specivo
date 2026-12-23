@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 
 from specivo.core.access_tokens import request_session, request_session_id
 from specivo.core.auth_cookies import ACCESS_COOKIE, REFRESH_COOKIE, clear_auth_cookies, set_auth_cookies
+from specivo.core.browser_binding import binding_for_token, renewed_binding
 from specivo.core.client_ip import get_client_ip
 from specivo.core.constants import API_KEY_PREFIX
 from specivo.core.database import DbSession
@@ -159,7 +160,16 @@ async def login(
         expires_in=settings.access_token_expire_minutes * 60,
     )
     response = JSONResponse(content=token_data.model_dump(), status_code=status.HTTP_200_OK)
-    set_auth_cookies(response, access_token, refresh_token, settings, remember=body.remember)
+    # The browser binding goes only into a cookie, never into the JSON body: the token
+    # alone does not make its holder a browser (specivo.core.browser_binding).
+    set_auth_cookies(
+        response,
+        access_token,
+        refresh_token,
+        settings,
+        remember=body.remember,
+        browser_binding=binding_for_token(access_token),
+    )
     return response
 
 
@@ -208,7 +218,14 @@ async def refresh(
         expires_in=settings.access_token_expire_minutes * 60,
     )
     response = JSONResponse(content=token_data.model_dump(), status_code=status.HTTP_200_OK)
-    set_auth_cookies(response, access_token, new_refresh_token, settings, remember=remember)
+    set_auth_cookies(
+        response,
+        access_token,
+        new_refresh_token,
+        settings,
+        remember=remember,
+        browser_binding=renewed_binding(request, access_token),
+    )
     return response
 
 

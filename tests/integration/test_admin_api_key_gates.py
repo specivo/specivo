@@ -147,9 +147,9 @@ async def test_create_service_account_stays_key_accessible(key_client: AsyncClie
     assert resp.json()["is_service_account"] is True
 
 
-async def test_create_person_works_with_a_session(admin_client: AsyncClient) -> None:
+async def test_create_person_works_with_a_session(admin_browser_client: AsyncClient) -> None:
     body = {"login": "gatesession", "email": "gate-session@example.com", "display_name": "Gate"}
-    resp = await admin_client.post("/api/v1/admin/users/", json=body)
+    resp = await admin_browser_client.post("/api/v1/admin/users/", json=body)
     assert resp.status_code == 201, resp.text
 
 
@@ -256,20 +256,23 @@ def test_session_only_routes_depend_on_the_gate(module: str, method: str, path: 
     assert require_admin_session_api in _dependency_calls(route.dependant)
 
 
-async def test_gate_refuses_api_key_requests_only() -> None:
+def test_gate_lets_only_a_browser_session_through() -> None:
+    """The admin session gate passes a browser session; a login token and an anonymous call are refused."""
     from types import SimpleNamespace
 
     from specivo.api.v1.admin import require_admin_session_api
     from specivo.core.exceptions import AppError
+    from specivo.services import acting_principal
 
-    admin = SimpleNamespace(is_admin=True)
-    by_session = SimpleNamespace(state=SimpleNamespace())
-    assert require_admin_session_api(by_session, admin) is admin  # type: ignore[arg-type]
-    by_key = SimpleNamespace(state=SimpleNamespace(api_key_id=7))
-    with pytest.raises(AppError) as exc:
-        require_admin_session_api(by_key, admin)  # type: ignore[arg-type]
-    assert exc.value.code == "api_key_not_allowed"
-    assert exc.value.status_code == 403
+    admin = SimpleNamespace(id=41, is_admin=True)
+    with acting_principal.signed_in(admin.id, by_token=False):
+        assert require_admin_session_api(admin) is admin  # type: ignore[arg-type]
+    with acting_principal.signed_in(admin.id, by_token=True), pytest.raises(AppError) as by_token:
+        require_admin_session_api(admin)  # type: ignore[arg-type]
+    with pytest.raises(AppError) as nobody:
+        require_admin_session_api(admin)  # type: ignore[arg-type]
+    for exc in (by_token, nobody):
+        assert (exc.value.status_code, exc.value.code) == (403, "api_key_not_allowed")
 
 
 async def test_web_reactivate_form_refuses_a_key(key_client: AsyncClient, db_session: AsyncSession) -> None:
@@ -299,13 +302,17 @@ async def test_ordinary_admin_routes_still_work_with_a_key(key_client: AsyncClie
     assert resp.status_code == 200, resp.text
 
 
-async def test_the_same_routes_work_with_a_session(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_the_same_routes_work_with_a_session(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:
     target = await _user(db_session)
-    resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/reset-password/", json={"password": NEW_PASSWORD})
+    resp = await admin_browser_client.post(
+        f"/api/v1/admin/users/{target.id}/reset-password/", json={"password": NEW_PASSWORD}
+    )
     assert resp.status_code == 200, resp.text
-    resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/api-keys/", json={"name": "minted"})
+    resp = await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/api-keys/", json={"name": "minted"})
     assert resp.status_code == 201, resp.text
-    resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/hermes-receivers/", json={"name": "minted"})
+    resp = await admin_browser_client.post(
+        f"/api/v1/admin/users/{target.id}/hermes-receivers/", json={"name": "minted"}
+    )
     assert resp.status_code == 201, resp.text
     assert TEST_PASSWORD  # the fixture admin signed in with it
 

@@ -389,12 +389,12 @@ async def test_mails_render_without_a_request(db_session: AsyncSession) -> None:
 
 
 async def test_admin_change_audits_and_notifies_both_addresses(
-    admin_client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    admin: User = admin_client.state.user  # type: ignore[attr-defined]
+    admin: User = admin_browser_client.state.user  # type: ignore[attr-defined]
     target = await _user(db_session, login="emctarget", email="emc-target-old@example.com")
     with patch(DELAY) as delay:
-        resp = await admin_client.patch(
+        resp = await admin_browser_client.patch(
             f"/api/v1/admin/users/{target.id}/email/", json={"email": "emc-target-new@example.com"}
         )
     assert resp.status_code == 200, resp.text
@@ -415,11 +415,13 @@ async def test_admin_change_audits_and_notifies_both_addresses(
     }
 
 
-async def test_admin_change_refuses_a_taken_address(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_admin_change_refuses_a_taken_address(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
     target = await _user(db_session, login="emctarget2", email="emc-target2@example.com")
     await _user(db_session, login="emcother2", email="emc-other2@example.com")
     with patch(DELAY) as delay:
-        resp = await admin_client.patch(
+        resp = await admin_browser_client.patch(
             f"/api/v1/admin/users/{target.id}/email/", json={"email": "EMC-other2@example.com"}
         )
     assert resp.status_code == 409
@@ -428,10 +430,10 @@ async def test_admin_change_refuses_a_taken_address(admin_client: AsyncClient, d
     assert target.email == "emc-target2@example.com"
 
 
-async def test_admin_web_form_changes_the_address(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_admin_web_form_changes_the_address(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:
     target = await _user(db_session, login="emctarget3", email="emc-target3@example.com")
     with patch(DELAY) as delay:
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             f"/admin/users/{target.id}/email/", data={"email": "emc-target3-new@example.com"}, follow_redirects=False
         )
     assert resp.status_code == 303, resp.text
@@ -439,5 +441,5 @@ async def test_admin_web_form_changes_the_address(admin_client: AsyncClient, db_
     assert len(_mails(delay)) == 2
     await db_session.refresh(target)
     assert target.email == "emc-target3-new@example.com"
-    page = await admin_client.get(f"/admin/users/{target.id}/?account=email_changed")
+    page = await admin_browser_client.get(f"/admin/users/{target.id}/?account=email_changed")
     assert "A notice went to the old and the new address." in page.text

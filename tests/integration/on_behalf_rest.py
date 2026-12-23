@@ -12,6 +12,7 @@ from httpx import AsyncClient, Response
 
 from specivo.core.config import get_settings
 from specivo.services.auth_service import _make_access_token
+from specivo.testing.browser_client import browser_auth_headers
 from tests.integration.on_behalf_writes_world import REFUSED, World
 
 
@@ -24,6 +25,11 @@ def headers(w: World, who: str) -> dict[str, str]:
 async def send(client: AsyncClient, w: World, who: str, method: str, url: str, **kwargs: Any) -> Response:
     """*method* on ``/api/v1{url}`` as *who*; *kwargs* go to httpx (``json``, ``data``, ``files``)."""
     return await client.request(method, f"/api/v1{url}", headers=headers(w, who), **kwargs)
+
+
+async def send_in_browser(client: AsyncClient, w: World, who: str, method: str, url: str, **kwargs: Any) -> Response:
+    """:func:`send` as person *who* in a browser session, for the session-only admin actions."""
+    return await client.request(method, f"/api/v1{url}", headers=browser_auth_headers(w.user(who)), **kwargs)
 
 
 def refused(resp: Response, *hidden: str) -> None:
