@@ -1647,10 +1647,6 @@ class IssueService:
             if parent is not None:
                 await self._nested_set.recalculate_parent_attributes(session, parent)
 
-    async def resolve_status_filter(self, session: AsyncSession, value: str | int) -> int:
-        """A status filter value as a status id: :func:`specivo.services.issue_statuses.resolve_status_filter`."""
-        return await resolve_status_filter(session, value)
-
     async def list_issues(
         self,
         session: AsyncSession,
@@ -1818,7 +1814,7 @@ class IssueService:
             closed = IssueStatus.category == "closed" if status_filter == "closed" else IssueStatus.category != "closed"
             stmt = stmt.join(IssueStatus, Issue.status_id == IssueStatus.id).where(closed)
         elif status_filter not in (None, "all"):
-            sid = await self.resolve_status_filter(session, status_filter)
+            sid = await resolve_status_filter(session, status_filter)
             stmt = stmt.where(Issue.status_id == sid)
         stmt = stmt.where(*_field_conditions(filters))
         return stmt.where(*metadata_conditions(filters.get("metadata_filters")))

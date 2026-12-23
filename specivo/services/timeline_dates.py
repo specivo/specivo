@@ -149,23 +149,23 @@ def window_of(days: Days, span: tuple[date | None, date | None], today: date) ->
 
 
 async def span(
-    session: AsyncSession, scheduled: list[ColumnElement[bool]], days: Days, today: date, open_ids: Sequence[int]
+    session: AsyncSession, dated: list[ColumnElement[bool]], days: Days, today: date, open_ids: Sequence[int]
 ) -> tuple[date | None, date | None]:
-    """The earliest first and latest last date of the open issues meeting *scheduled* within *days* (else of all).
+    """The earliest first and latest last date of the open issues meeting *dated* within *days* (else of all).
 
     Open by status id (*open_ids*), so ``ix_issues_project_dated_status`` reads
     only the project's open dated issues.
     """
-    conditions = [*scheduled, *overlaps(days, today, open_ids)]
+    conditions = [*dated, *overlaps(days, today, open_ids)]
     open_only = id_in(Issue.status_id, open_ids)
-    span: tuple[date | None, date | None] = (None, None)
+    bounds: tuple[date | None, date | None] = (None, None)
     for extra in ([open_only], []):
         stmt = (
             select(func.min(first_date()), func.max(last_date(today)))
             .join(IssueStatus, IssueStatus.id == Issue.status_id)
             .where(*conditions, *extra)
         )
-        span = tuple((await session.execute(stmt)).one())  # type: ignore[assignment]
-        if span[0] is not None:
+        bounds = tuple((await session.execute(stmt)).one())  # type: ignore[assignment]
+        if bounds[0] is not None:
             break
-    return span
+    return bounds

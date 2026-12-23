@@ -59,7 +59,7 @@ async def test_an_id_within_int4_is_taken_as_is(db_session: AsyncSession, value:
     assert await resolve_status_filter(db_session, value) == expected
 
 
-@pytest.mark.parametrize("value", ["-1", "١٢", "1e3"])
+@pytest.mark.parametrize("value", ["-1", "\u0661\u0662", "1e3", "\x00x", "In\tProgress"])
 async def test_anything_but_ascii_digits_is_read_as_a_name(db_session: AsyncSession, value: str) -> None:
     with pytest.raises(ValidationError) as refused:
         await resolve_status_filter(db_session, value)
@@ -79,6 +79,13 @@ async def test_rest_issue_list(client: AsyncClient, tw: TimelineWorld, value: st
     assert resp.status_code == 422, resp.text
     (err,) = resp.json()["errors"]
     assert err["field"] == "status"
+
+
+async def test_rest_issue_list_refuses_a_nul_byte(client: AsyncClient, tw: TimelineWorld) -> None:
+    resp = await client.get(
+        f"/api/v1/projects/{tw.home.key}/issues/", params={"status": "\x00x"}, headers=bearer(tw.alex)
+    )
+    assert resp.status_code == 422, resp.text
 
 
 async def test_rest_issue_list_still_takes_a_real_id(

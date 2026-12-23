@@ -776,3 +776,19 @@ async def test_scope_and_visibility_are_resolved_once_per_read(
     assert [m.code for m in late_marker.markers] == [VERSION_OVERDUE]
     assert STARTS_BEFORE_PREDECESSOR_ENDS in [m.code for m in row_of(timeline, second).markers]
     assert len(timeline.dependencies) == 1
+
+
+@pytest.mark.parametrize("window", [(None, None), DECEMBER])
+async def test_open_and_closed_filters_hold_in_every_window(
+    db_session: AsyncSession, tw: TimelineWorld, window: tuple[str | None, str | None]
+) -> None:
+    """The default window reads each date index on its own: the status filter must still apply there."""
+    still_open = await dated(db_session, tw, "Still open", dec(3), dec(5))
+    done = await dated(db_session, tw, "Done already", dec(2), dec(4))
+    await close(db_session, tw, done)
+
+    open_rows = await read(db_session, tw, tw.alex, window=window, status="open")
+    closed_rows = await read(db_session, tw, tw.alex, window=window, status="closed")
+
+    assert refs(open_rows.rows) == [still_open.display_key]
+    assert refs(closed_rows.rows) == [done.display_key]

@@ -74,6 +74,7 @@ from sqlalchemy import ColumnElement, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 
+from specivo.core.constants import MAX_DB_INT
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import recipient_timezone
 from specivo.core.sql_ids import id_in
@@ -104,6 +105,7 @@ from specivo.services.calendar_model import (
 from specivo.services.calendar_service import MAX_YEAR, MIN_YEAR, CalendarService, day_start, utc_now
 from specivo.services.entity_link_types import issue_ref, issue_url
 from specivo.services.issue_service import IssueService
+from specivo.services.issue_statuses import resolve_status_filter
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.scheduling_planner import Link, Node, violations
 from specivo.services.timeline_dates import (
@@ -134,7 +136,7 @@ NONE = "none"
 #: Status filter sentinels (any other value is a status id or name).
 STATUS_OPEN, STATUS_CLOSED, STATUS_ALL = "open", "closed", "all"
 #: The largest id a filter may name (ids are int4).
-MAX_ID = 2**31 - 1
+MAX_ID = MAX_DB_INT
 #: The calendar's window limit, lifted for the markers: the timeline window is already within the years 1900-9000.
 UNBOUNDED_DAYS = (MAX_YEAR - MIN_YEAR + 1) * 366
 
@@ -424,7 +426,8 @@ class TimelineService:
     async def row(self, session: AsyncSession, reader: User, project: str, ref: str) -> TimelineRow:
         """Issue *ref* of project *project* as a row of its timeline: dates, ``lock_version``, ``editable``.
 
-        What the timeline's date form shows (no markers, no group). The same
+        What the timeline's date form shows (no markers, no group, and no
+        parent, assignee or version: those stay null whatever the issue holds). The same
         404 as for the project when *reader* may not read it, and a 404 for an
         issue that is not one of its issues *reader* may see, whatever the
         reason (another project's issue included).
@@ -565,14 +568,19 @@ async def _assignee_clause(session: AsyncSession, reader: User, value: str | Non
 
 
 async def _status_clause(session: AsyncSession, value: str | None) -> ColumnElement[bool] | None:
+    """The status filter on ``issues.status_id`` alone (never on a joined ``issue_statuses``).
+
+    Each date-index arm of :func:`~specivo.services.timeline_dates.nearest_candidates` is its own
+    ``SELECT ... FROM issues``: a condition on ``issue_statuses`` there would be a cross join that
+    keeps every issue.
+    """
     text = (value or "").strip()
     if not text or text.lower() == STATUS_ALL:
         return None
-    if text.lower() == STATUS_OPEN:
-        return IssueStatus.category.not_in(CLOSED_CATEGORIES)
-    if text.lower() == STATUS_CLOSED:
-        return IssueStatus.category.in_(CLOSED_CATEGORIES)
-    return Issue.status_id == await IssueService().resolve_status_filter(session, text[:100])
+    if text.lower() in (STATUS_OPEN, STATUS_CLOSED):
+        closed = select(IssueStatus.id).where(IssueStatus.category.in_(CLOSED_CATEGORIES))
+        return Issue.status_id.in_(closed) if text.lower() == STATUS_CLOSED else Issue.status_id.not_in(closed)
+    return Issue.status_id == await resolve_status_filter(session, text[:100])
 
 
 async def _editable(session: AsyncSession, reader: User, project_id: int, rows: Sequence[_Read]) -> set[int]:

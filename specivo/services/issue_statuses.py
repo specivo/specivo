@@ -73,14 +73,21 @@ async def resolve_status_filter(session: AsyncSession, value: str | int) -> int:
         return number
 
     name = str(value).strip()
+    if not name.isprintable():
+        # A control character (a NUL byte) names no status, and PostgreSQL refuses it in a text value.
+        raise await _unknown(session, name)
     result = await session.execute(select(IssueStatus).where(func.lower(IssueStatus.name) == name.lower()))
     status = result.scalars().first()
     if status is not None:
         return status.id
+    raise await _unknown(session, value)
 
+
+async def _unknown(session: AsyncSession, value: str | int) -> ValidationError:
+    """The 422 for a filter that names no status, listing the statuses that exist."""
     known_result = await session.execute(select(IssueStatus.name).order_by(IssueStatus.position))
     known = ", ".join(known_result.scalars().all())
-    raise ValidationError(
+    return ValidationError(
         message=_(
             "Unknown status filter '{value}'. Use 'open', 'closed', 'all', a status id, or one of: {known}"
         ).format(value=value, known=known),
