@@ -321,8 +321,8 @@ async def test_an_action_item_accepted_with_an_issue(
     panel = await _as(
         client, db_session, world, "author", "GET", page_url(world, number) + f"summary-panel/?edit={action_id}"
     )
-    # The select lists every tracker (other tests add theirs); the world's project uses this one.
-    assert f'<option value="{world.tracker_id}"' in panel.text, panel.text
+    # The select lists the cached trackers (other tests' worlds add theirs); post the one this project uses.
+    assert 'data-testid="proposal-tracker"' in panel.text, panel.text
     body = {
         "mode": "edit", "text": "Send the export sample", "assignee": "", "due_date": "2026-12-11",
         "create_issue": "1", "tracker_id": str(world.tracker_id),

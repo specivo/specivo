@@ -78,6 +78,9 @@ def meeting(api_client: httpx.Client, project: str) -> int:
 def _open_summary(page: Page, project: str, number: int) -> None:
     page.goto(f"/projects/{project}/meetings/{number}/?tab=summary")
     expect(page.get_by_test_id("summary-panel")).to_be_visible()
+    # htmx and the page's modules must be running before a key press, or Enter submits the form natively.
+    page.wait_for_load_state("networkidle")
+    page.wait_for_function("() => window.htmx !== undefined")
     # A marker that a full page load would wipe: every step below must keep it.
     page.evaluate("() => { window.spNoReload = true; }")
 
@@ -104,7 +107,7 @@ def test_a_source_passage_link_jumps_to_the_passage_and_plays_from_it(
     expect(admin_page.get_by_text("Propose with AI")).to_have_count(0)
 
     source = item.get_by_test_id("proposal-source")
-    expect(source).to_have_accessible_name("p12, play from passage 12")
+    expect(source).to_have_accessible_name(re.compile(r"^p12\s*, play from passage 12$"))
     source.click()
     expect(admin_page).to_have_url(re.compile(rf"/meetings/{meeting}/#p12$"))
     expect(admin_page.locator("#p12")).to_have_class(re.compile(r"\bsp-transcript-current\b"))
