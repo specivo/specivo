@@ -61,6 +61,8 @@ MEDIA_WORKER = os.environ.get("SPECIVO_MEDIA_WORKER", "") == "1"
 _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS = 3600
 # Mirrors specivo.tasks.media.REPORT_INTERVAL_SECONDS; a literal for the same reason.
 _MEDIA_REPORT_INTERVAL_SECONDS = 3600
+# Mirrors specivo.tasks.speech.POLL_INTERVAL_SECONDS; a literal for the same reason.
+_SPEECH_POLL_INTERVAL_SECONDS = 120
 
 celery_app = Celery("specivo")
 celery_app.config_from_object(
@@ -161,6 +163,13 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.meetings.sweep_media_probes",
                 "schedule": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS,
                 "options": {"expires": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS - 60},
+            },
+            # Speech service jobs Specivo still considers open: hand off those that ended (the fallback
+            # when no webhook came; how results come back in poll mode). Nothing without a connection.
+            "poll-speech-jobs": {
+                "task": "specivo.tasks.speech.poll_speech_jobs",
+                "schedule": _SPEECH_POLL_INTERVAL_SECONDS,
+                "options": {"expires": _SPEECH_POLL_INTERVAL_SECONDS - 10},
             },
             # Budget thresholds alert once per month; hourly keeps an overnight agent run from
             # going unnoticed until the next day.
@@ -360,6 +369,7 @@ from specivo.tasks import (  # noqa: E402, F401
     recurring,
     repositories,
     search,
+    speech,
     valkey_memory,
     vector_storage,
     webhooks,

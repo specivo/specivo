@@ -651,6 +651,26 @@ EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ): "administrators only; resets one recording's probe state, returns counts only",
     ("POST", "/api/v1/admin/links/rebuild/"): "administrators only; queues a rebuild of derived graph rows",
     (
+        "PATCH",
+        "/api/v1/admin/speech/connection/",
+    ): "global administrators only; saves the speech service connection, no meeting data in or out",
+    (
+        "POST",
+        "/api/v1/admin/speech/connection/check/",
+    ): "global administrators only; asks the speech service for its capabilities",
+    (
+        "POST",
+        "/api/v1/admin/speech/connection/webhook/",
+    ): "global administrators only; registers the speech webhook endpoint again",
+    (
+        "POST",
+        "/api/v1/integrations/speech/webhook/",
+    ): "the speech service's signed receiver: no session or key, answers 204 or an error with no content",
+    (
+        "POST",
+        "/api/v1/integrations/speech/webhook",
+    ): "the same receiver without the trailing slash (the service follows no redirects)",
+    (
         "POST",
         "/api/v1/projects/{project_key}/links/rebuild/",
     ): "needs manage_project; queues a rebuild, returns no content",

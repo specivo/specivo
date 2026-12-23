@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 from http import HTTPStatus
+from typing import Any
 
 from fastapi import Request, status
 from fastapi.exceptions import RequestValidationError
@@ -438,6 +440,24 @@ async def database_error_handler(request: Request, exc: Exception) -> JSONRespon
     )
 
 
+_SECRET_FIELD = re.compile(r"(?i)(key|secret|password|token)$")
+
+
+def _echoable_input(error: Any, field_parts: list[str]) -> Any:
+    """The input to show back with a validation error, or None.
+
+    Never a key, secret, password or token (any part of the path naming one:
+    proxies and client logs keep answers), never a whole object or list (it
+    may hold one), and nothing for a missing field or a body-level error.
+    """
+    raw_input = error.get("input")
+    if error.get("type") == "missing" or not field_parts or isinstance(raw_input, dict | list):
+        return None
+    if any(_SECRET_FIELD.search(part) for part in field_parts):
+        return None
+    return raw_input
+
+
 async def request_validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:  # noqa: ARG001
     """Convert Pydantic V2 RequestValidationError into the standard error envelope."""
     errors = []
@@ -446,7 +466,7 @@ async def request_validation_error_handler(request: Request, exc: RequestValidat
         # Skip the first element if it's "body" / "query" / "path" — keep field path only
         field_parts = [str(p) for p in loc if p not in ("body", "query", "path", "header")]
         field = ".".join(field_parts) if field_parts else None
-        raw_input = error.get("input")
+        raw_input = _echoable_input(error, field_parts)
         if isinstance(raw_input, bytes):
             raw_input = raw_input.decode("utf-8", errors="replace")
         errors.append(

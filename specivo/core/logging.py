@@ -29,6 +29,9 @@ _SENSITIVE_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
+# Specivo Speech API keys (``ssk_...``) and webhook signing secrets (``whsec_...``), wherever they appear.
+_SPEECH_SECRET_PATTERN = re.compile(r"(?<![A-Za-z0-9])(ssk_|whsec_)[A-Za-z0-9+/=_-]+")
+
 # Email addresses: user part → masked
 _EMAIL_PATTERN = re.compile(r"([a-zA-Z0-9_.+-]+)@([a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)")
 
@@ -151,6 +154,7 @@ def _sanitize(message: str) -> str:
     """Remove sensitive data from a log message."""
     # Mask key=value secrets
     message = _SENSITIVE_PATTERNS.sub(lambda m: m.group(1) + "***", message)
+    message = _SPEECH_SECRET_PATTERN.sub(lambda m: m.group(1) + "***", message)
     # Mask email user parts
     message = _EMAIL_PATTERN.sub(lambda m: _mask(m.group(1)) + "@" + m.group(2), message)
     # Mask usernames in login=/username= patterns

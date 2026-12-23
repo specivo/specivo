@@ -458,6 +458,10 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/admin/meeting-media/reprobe/"): "administrators only; an instance-wide count, no meeting data",
     (
         "GET",
+        "/api/v1/admin/speech/connection/",
+    ): "global administrators only; the speech service connection (URL, mode, capabilities), no meeting data",
+    (
+        "GET",
         "/api/v1/projects/{}/concept-extraction/",
     ): "the project's extraction settings and status, no concept or passage text",
     ("GET", "/projects/{}/decisions/new/"): "an empty form",
