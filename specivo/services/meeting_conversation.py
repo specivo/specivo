@@ -56,6 +56,7 @@ from specivo.models.meeting_series import MeetingSeries
 from specivo.models.passage_link import PassageLink
 from specivo.models.user import User
 from specivo.services import (
+    audit_throttle,
     conversation_references,  # noqa: F401  (registers the delete listeners)
     domain_events,
 )
@@ -67,6 +68,8 @@ if TYPE_CHECKING:
     from fastapi import Request
 
 _audit = SecurityAuditService()
+#: The throttle of refused attempts (``audit_refusal``): one row a minute per key, kept per process without Valkey.
+_REFUSAL_POLICY = audit_throttle.Policy(local_fallback=True)
 
 _EVENTS: dict[str, AuditEvent] = {
     conversations.EVENT_TRANSCRIPT_IMPORTED: AuditEvent.MEETING_TRANSCRIPT_IMPORTED,
@@ -253,7 +256,7 @@ class MeetingPolicy:
         event: str,
         details: dict[str, Any],
     ) -> None:
-        from specivo.services import acting_principal, audit_throttle
+        from specivo.services import acting_principal
         from specivo.services.meeting_service import principal_details
 
         meeting = _meeting(owner)
@@ -266,6 +269,8 @@ class MeetingPolicy:
             session,
             f"{audit_event}:{meeting.id}:{actor.id}:{key_id or '-'}:{details.get('code', '-')}",
             audit_event,
+            # Anyone who manages meetings can repeat it at will: throttled in this process while Valkey is down.
+            policy=_REFUSAL_POLICY,
             user_id=actor.id,
             resource_type="meeting",
             resource_id=meeting.id,

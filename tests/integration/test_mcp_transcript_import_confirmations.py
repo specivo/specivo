@@ -27,7 +27,7 @@ from tests.integration.mcp_meeting_world import (
     refused_fresh,
     use_test_session,  # noqa: F401
 )
-from tests.integration.meeting_world import World, build_world
+from tests.integration.meeting_world import World, build_world, forget_audit_throttle
 
 pytestmark = [
     pytest.mark.integration,
@@ -107,6 +107,7 @@ def may_undo(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_no_mcp_caller_imports_over_redactions_whatever_the_flags(
     db_session: AsyncSession, world: World, who: str, mode: str
 ) -> None:
+    await forget_audit_throttle()
     message = await refused_fresh(
         db_session,
         world,

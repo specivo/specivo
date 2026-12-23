@@ -157,6 +157,11 @@ async def _keep_pending(session: AsyncSession, job_id: int, meeting: Meeting, co
         await session.commit()
         return "already_final"
     meeting = await job_runner.meeting_of(session, job) or meeting
+    if await conversations.has_redactions(session, meeting.conversation_id):
+        # Redacted while the import was tried (it was refused for that): the words are not kept for anyone.
+        await _finish(session, job, meeting, RESULT_DISCARDED, "speech_transcript")
+        await session.commit()
+        return RESULT_DISCARDED
     job.result = RESULT_PENDING
     job.pending_content = content
     job.pending_expires_at = utcnow() + timedelta(days=PENDING_DAYS)

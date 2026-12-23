@@ -132,7 +132,7 @@
      sent, only for a replace. #}
   {% set confirm_links = preview.has_links and replacing %}
   {% if preview.has_redactions %}
-  <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if 'redactions' in preview.force_needed else 'note' }}" data-testid="import-redactions">
+  <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if 'redactions' in preview.force_needed or preview.redactions_forbidden else 'note' }}" data-testid="import-redactions">
     <p><strong>{% trans %}Parts of this transcript were redacted{% endtrans %}</strong></p>
     <p>{% trans %}Importing brings the file's text in, including what was hidden.{% endtrans %}</p>
     {% if preview.redactions_forbidden %}
@@ -146,7 +146,7 @@
     {% endif %}
   </div>
   {% endif %}
-  {% if preview.has_links %}
+  {% if preview.has_links and not preview.redactions_forbidden %}
   <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if 'links' in preview.force_needed else 'note' }}" data-sp-import-when="replace" {{ 'hidden' if not replacing }} data-testid="import-links-warning">
     <p><strong>{% trans %}Passages of the current transcript are linked{% endtrans %}</strong></p>
     <p>{% trans %}Issues, pages, decisions or action items point at them. Replacing the transcript removes those links; adding after it keeps them.{% endtrans %}</p>

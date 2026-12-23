@@ -51,7 +51,7 @@ LINES_PER_WARNING = 12
 CODE_HAS_LINKS = "transcript_has_links"
 CODE_HAS_REDACTIONS = "transcript_has_redactions"
 CODE_NEEDS_CONFIRMATION = "transcript_needs_confirmation"
-CODE_REDACTIONS_FORBIDDEN = "transcript_redactions_forbidden"
+CODE_REDACTIONS_FORBIDDEN = conversations.CODE_REDACTIONS_FORBIDDEN
 #: The consequence each refusal code is about, as the dialog names them.
 _CONFIRMATION_CODES = {CODE_HAS_LINKS: "links", CODE_HAS_REDACTIONS: "redactions"}
 CODE_INVALID = "transcript_invalid"
@@ -156,7 +156,8 @@ class TranscriptImportPages:
         conversation = await conversations.get(session, meeting.conversation_id)
         labels = [(s.label, s.count) for s in report.speakers[:PREVIEW_SPEAKERS]]
         existing = await _transcripts.count(session, conversation)
-        redacted = existing > 0 and await conversations.has_redactions(session, conversation.id)
+        # Redactions outlive the passages they hid (they hang off the history), so no passage count here.
+        redacted = await conversations.has_redactions(session, conversation.id)
         return ImportPreview(
             report=report,
             speakers=await _speakers.propose(session, conversation, actor, labels),

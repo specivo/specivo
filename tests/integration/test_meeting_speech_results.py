@@ -38,7 +38,7 @@ from specivo.testing.factories.meeting import conversation_id_of
 from tests.fixtures.speech_service import FakeSpeechService
 from tests.fixtures.speech_service import fake_speech as fake_speech  # the fixture, re-exported for pytest
 from tests.integration.browser_session import browser_headers
-from tests.integration.meeting_world import World, build_world, call, create_meeting
+from tests.integration.meeting_world import World, build_world, call, create_meeting, forget_audit_throttle
 from tests.integration.speech_jobs_world import (
     connect,
     ended,
@@ -271,6 +271,7 @@ async def test_a_pending_import_over_redactions_needs_an_administrator_in_a_brow
     assert redacted.status_code == 200, redacted.text
     url = f"{world.base}{number}/speech/jobs/{job.id}/import/"
     body = {"mode": "append", "force_links": True, "force_redactions": True}
+    await forget_audit_throttle()
 
     manager = await client.post(url, json=body, headers=await browser_headers(client, "msr_manager"))
 
@@ -292,6 +293,38 @@ async def test_a_pending_import_over_redactions_needs_an_administrator_in_a_brow
     texts = [p.text for p in await passages_of(db_session, world, number)]
     assert texts == ["[redacted]", "Good morning, everyone."]
     assert (await _job(db_session, job.id)).result == "imported"
+
+
+async def test_a_redaction_made_while_the_result_is_imported_discards_it(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The meeting is redacted between the result's first check and the import: nothing is kept pending."""
+    from specivo.conversations.services import transcript_service
+    from specivo.services.speech import job_results
+
+    number, job = await _started(client, db_session, world)
+    assert job.service_job_id is not None
+    checks = iter([False])
+
+    async def redacted_after_first_check(_session: AsyncSession, _conversation_id: int) -> bool:
+        return next(checks, True)
+
+    async def redacted(_session: AsyncSession, _conversation_id: int) -> bool:
+        return True
+
+    monkeypatch.setattr(job_results.conversations, "has_redactions", redacted_after_first_check)
+    monkeypatch.setattr(transcript_service.transcript_redaction, "has_redactions", redacted)
+
+    assert await take(db_session, world, ended(fake_speech, job.service_job_id)) == "discarded"
+    job = await _job(db_session, job.id)
+    assert (job.result, job.pending_content) == ("discarded", None)
+    assert await passages_of(db_session, world, number) == []
 
 
 async def test_a_key_deleted_since_never_imports_with_the_accounts_own_rights(

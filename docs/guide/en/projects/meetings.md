@@ -247,7 +247,9 @@ Ticking one never confirms the other. Through the REST API or an agent the two a
 names the flag it needs (both when both apply). A flag is a confirmation, not a right: an import
 into a meeting with redactions through an API key, an agent or a login token is refused with `403`
 (`transcript_redactions_forbidden`) whatever the flags say, and the refused attempt is recorded in the
-security audit log (`meeting_transcript_import_refused`).
+security audit log (`meeting_transcript_import_refused`). A meeting keeps counting as redacted after a
+replace and after a purge, until each redaction is undone, so every later import into it stays with the
+administrator.
 
 ![The import dialog asking to replace a linked transcript](../../assets/img/meeting-import-links.webp)
 

@@ -22,7 +22,7 @@ from specivo.conversations.models.passage import Passage, Speaker
 from specivo.models.meeting import ExternalParticipant, Meeting
 from specivo.models.security_audit import SecurityAuditLog
 from tests.integration.browser_session import browser_headers
-from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
+from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting, forget_audit_throttle
 from tests.integration.passage_link_helpers import link
 from tests.integration.test_meeting_pages import cookies, get
 
@@ -641,6 +641,7 @@ async def test_a_manager_is_told_only_an_administrator_imports_over_redactions(
     redacted = await _redact(client, world, number, 1, await _session(client, world, "author"))
     assert redacted.status_code == 200, redacted.text
     before = await stored(db_session, number, world)
+    await forget_audit_throttle()
 
     for mode in ("replace", "append"):
         preview = await preview_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode=mode)
@@ -664,6 +665,29 @@ async def test_a_manager_is_told_only_an_administrator_imports_over_redactions(
         )
     )
     assert [d["code"] for d in rows] == ["transcript_redactions_forbidden"]  # one a minute per actor and meeting
+
+
+async def test_a_redaction_made_after_the_preview_is_said_on_import(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    from tests.integration.test_meeting_transcript_redaction_api import _redact, _session
+
+    number = (await create_meeting(client, world))["number"]
+    assert (await import_file(client, world, number, "call.vtt", GOOD_VTT.encode())).status_code == 204
+    preview = await preview_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode="append")
+    assert 'data-testid="import-submit"' in preview.text
+    assert 'data-testid="import-redactions"' not in preview.text
+    redacted = await _redact(client, world, number, 2, await _session(client, world, "author"))
+    assert redacted.status_code == 200, redacted.text
+    before = await stored(db_session, number, world)
+
+    refused = await import_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode="append")
+
+    assert refused.status_code == 200, refused.text
+    assert 'role="alert" data-testid="import-redactions"' in refused.text
+    assert 'data-testid="import-redactions-forbidden"' in refused.text
+    assert 'data-testid="import-submit"' not in refused.text
+    assert await stored(db_session, number, world) == before
 
 
 async def test_a_linked_and_redacted_transcript_asks_for_both_confirmations(
