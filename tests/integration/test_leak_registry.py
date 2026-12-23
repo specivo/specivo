@@ -38,7 +38,7 @@ from tests.integration.leak_writes import EXEMPT_WRITES, WRITES
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
 PATH_WORDS = re.compile(r"meeting|passage|excerpt|external-participants|decision|glossary|action-item|quote|concept")
-MODULE_WORDS = re.compile(r"meeting|passage|excerpt|conversation|decision|glossary|concept|transcript")
+MODULE_WORDS = re.compile(r"meeting|passage|excerpt|conversation|decision|glossary|concept|transcript|speech")
 #: Modules next to the area that serve meeting content to other items' readers.
 ADJACENT_MODULES = frozenset(
     {

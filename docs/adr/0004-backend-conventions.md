@@ -62,6 +62,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-20 — recorded the audit event id and schema version, the export feed, who acted, MCP permission refusals, maintenance run requests and the retention trail (§18).
 **Revised:** 2026-12-21 — recorded that a search's audit row carries its search id as `event_id`, shared with its search impression, and the `search_impressions_purged` event (§18).
 **Revised:** 2026-12-21 — recorded the agent session on history entries, wiki versions and issues, and the evidence trail's read rule (§4).
+**Revised:** 2026-12-23 — recorded the speech service connection, its webhook receiver, the hand-off registry and the polling fallback (§4).
 **Status:** Accepted
 **Deciders:** Maintainers
 
@@ -577,6 +578,29 @@ the id, parents through `set_external`), so an id another account uses never att
 `AiUsageService.require_can_log`, checked on every event; otherwise the session names no issue and its rows no
 project), which puts its events on that project's timeline. `end_session` sets `ended_at`. The receiver
 never writes AI usage or cost.
+
+**Speech service connection.** One `speech_connection` row (`id` 1, a check constraint) holds a Specivo Speech
+service's base URL, its API key and the signing secret of the webhook endpoint Specivo registered there (two
+`secret_box` purposes, `speech-api-key` and `speech-webhook-secret`; never returned, logged or audited), the receiver
+mode (`webhook` or `poll`) and the last capabilities snapshot. Only global administrators change it
+(`/api/v1/admin/speech/connection/`); a save checks `GET /v1/capabilities` first and is refused with the service's
+error when it would switch the connection on. Administrator API keys and administrator agents may change it, as other
+instance settings (global administrators only; an agent working for a non-administrator is refused); every change is
+audited. Every request goes through `PinnedTransport` (`specivo.services.speech.transport`): the host is resolved per
+request, every answer checked (never link-local, cloud metadata, unspecified or multicast; loopback only with
+`SPEECH_ALLOW_LOOPBACK`; plain `http` only when all answers are private) and the connection pinned to a checked
+address with the host name kept for `Host` and TLS. The capabilities answer is reduced to a bounded Pydantic model
+(`specivo.services.speech.capabilities`) before it is stored. A replaced webhook endpoint is deleted at the service
+only after the commit, and an endpoint registered by a save that then fails is deleted again. The client
+(`specivo.services.speech.client`) retries 429/503/504 and
+connection errors only for calls that are safe to repeat (reads, deletes, creates with an `Idempotency-Key`), never
+follows a redirect and raises typed errors. The receiver `POST /api/v1/integrations/speech/webhook/` (with and without
+the slash, no session or key) checks size (413), a per-address rate limit (429), the Standard Webhooks signature over
+the raw body (401), a five-minute timestamp window (401 `stale`) and the body (400), drops a repeated `webhook-id`
+(Valkey, 24 hours) with 204, and answers 503 when Valkey or the broker cannot be asked, so the service retries.
+Refusals are `speech_webhook_rejected`, throttled per address. Verified events and the ends of open jobs found by the
+`poll-speech-jobs` beat task go through one hand-off (`specivo.services.speech.handoff`): event type to a Celery task
+name, filled in by the features that act on results; the end of a job is queued once whichever path sees it first.
 
 **MCP transport sessions** are a different thing from agent sessions: the `Mcp-Session-Id` of a Streamable HTTP
 connection. Their Redis entry (`specivo.mcp.session_store`, sliding TTL `mcp_session_ttl_seconds`) is the source of

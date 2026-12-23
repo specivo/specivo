@@ -19,6 +19,7 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
+from specivo.core.config import get_settings
 from tests.integration.leak_harness import Surface, check, report
 from tests.integration.leak_surfaces import SURFACES
 from tests.integration.leak_world import (
@@ -45,6 +46,13 @@ SEARCHES_PER_CHUNK = 2
 
 def _is_search(surface: Surface) -> bool:
     return surface.id.startswith(("search.", "web.search"))
+
+
+@pytest.fixture(autouse=True)
+def _no_search_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lift the per-IP search budget: a chunk with several search surfaces asks once per reader, from one
+    address, and would otherwise hit 429 instead of checking visibility. The budget has its own tests."""
+    monkeypatch.setattr(get_settings(), "search_rate_limit_per_minute", 100_000)
 
 
 def _chunks(kind: str) -> list[tuple[Surface, ...]]:

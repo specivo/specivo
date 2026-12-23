@@ -125,7 +125,7 @@ one click and keep the other filters:
 |---|---|
 | People only | A person's account acting without an agent: in the browser, or with their own key outside an agent session. |
 | Agents only | Service accounts, and any account acting through MCP or in an agent session. |
-| Denied | Refusals and failures: `access_denied`, `auth_failure`, `login_failure`, `sso_login_failure`, `sso_session_rejected`, `scim_request_refused`, `on_behalf_of_refused`, `recurring_author_refused`, `hermes_event_rejected`. |
+| Denied | Refusals and failures: `access_denied`, `auth_failure`, `login_failure`, `sso_login_failure`, `sso_session_rejected`, `scim_request_refused`, `on_behalf_of_refused`, `recurring_author_refused`, `hermes_event_rejected`, `speech_webhook_rejected`. |
 
 The address carries it as `who=people`, `who=agents` or `who=denied`. An MCP call refused a
 project permission writes `access_denied` with the call's agent session and key (`api_key_id`,
@@ -508,6 +508,8 @@ AI usage.
 | `meeting_media_uploaded`, `meeting_media_deleted` | the person or agent who uploaded or deleted the recording | `number` (the meeting's), for an upload `replaced`, the type and size; an agent's row adds `on_behalf_of` |
 | `meeting_media_expired` | none (the daily retention job) | `number`, `retention_days` |
 | `meeting_media_rejected` | none (the probe found the upload unreadable and deleted it) | `number`, `attachment_id`, `reason`, `main_side` |
+| `speech_connection_changed` | the global administrator who saved the [speech service connection](../integrations/speech-service.md) or registered its webhook again | `action` (`saved` or `webhook_registered`), `changed` (the fields that changed, `api_key` when the key did), `enabled`, `receiver_mode`, `service_host`, `api_key_changed`, `webhook_registered`, `check_ok` and `check_error_code` when the capabilities check failed; never the key or the secret |
+| `speech_webhook_rejected` | none (the sender is not signed in) | `reason`: `not_configured`, `secret_unreadable`, `missing_headers`, `invalid_signature`, `stale` (timestamp more than five minutes off) or `invalid_payload`; at most one row a minute per client address and reason, the rest counted |
 | `meeting_media_reprobe_requested` | the administrator who asked to probe recordings again (none from the command line) | `scope` (`all` or `meeting`), `count` (recordings reset to pending), `queued` (probes queued at once; the hourly job queues the rest), for one meeting `meeting_id` and `number`; from the command line `cli`, through an API key its principal |
 | `meeting_media_download_only_inherited` | the person or agent who uploaded the recording | `number`, `attachment_id`, and `matched_meeting_id` and `matched_attachment_id`: a recording anywhere on the instance with the same bytes whose probe crashed ffprobe or that is kept download only, so the upload is kept download only from the start (the match may be in another project; the uploader is not told) |
 | `meeting_media_download_only_lifted` | none (the media worker's probe of a recording kept download only succeeded, so it plays inline again: one that once crashed ffprobe and was probed again, or an upload with the bytes of one that did) | `number`, `attachment_id` |

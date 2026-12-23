@@ -21,6 +21,7 @@ from specivo.api.v1.admin.metadata_schemas import router as admin_metadata_schem
 from specivo.api.v1.admin.projects import router as admin_projects_router
 from specivo.api.v1.admin.roles import router as admin_roles_router
 from specivo.api.v1.admin.settings import router as admin_settings_router
+from specivo.api.v1.admin.speech import router as admin_speech_router
 from specivo.api.v1.admin.sso import router as admin_sso_router
 from specivo.api.v1.admin.user_groups import router as admin_user_groups_router
 from specivo.api.v1.admin.users import router as admin_users_router
@@ -77,6 +78,7 @@ from specivo.api.v1.saved_filters import router as saved_filters_router
 from specivo.api.v1.scheduling import router as scheduling_router
 from specivo.api.v1.search import router as search_router
 from specivo.api.v1.search_admin import router as search_admin_router
+from specivo.api.v1.speech_webhook import router as speech_webhook_router
 from specivo.api.v1.sprints import router as sprints_router
 from specivo.api.v1.tags import router as tags_router
 from specivo.api.v1.time_entries import router as time_entries_router
@@ -150,10 +152,12 @@ api_router.include_router(saved_filters_router)
 api_router.include_router(admin_embedding_models_router)
 api_router.include_router(admin_maintenance_jobs_router)
 api_router.include_router(admin_meeting_media_router)
+api_router.include_router(admin_speech_router)
 api_router.include_router(users_router)
 api_router.include_router(agent_sessions_router)
 api_router.include_router(evidence_trail_router)
 api_router.include_router(hermes_events_router)
+api_router.include_router(speech_webhook_router)
 api_router.include_router(hermes_receivers_router)
 api_router.include_router(admin_users_router)
 api_router.include_router(admin_agent_issues_router)

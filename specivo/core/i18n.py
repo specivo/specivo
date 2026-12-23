@@ -2,7 +2,7 @@
 
 Provides:
 - Per-request locale activation via ``ContextVar`` (async-safe).
-- ``gettext()`` / ``ngettext()`` for immediate translation.
+- ``gettext()`` / ``ngettext()`` / ``pgettext()`` for immediate translation.
 - ``gettext_lazy()`` / ``LazyString`` for deferred translation (module-level constants).
 - Translation catalog loading and caching with multi-package merging.
 - ``format_date()`` / ``format_datetime()`` for dates in the active locale.
@@ -137,6 +137,21 @@ def ngettext(singular: str, plural: str, n: int) -> str:
         return trans.ngettext(singular, plural, n)
     except _CATALOG_ERRORS:  # no readable catalog: English passthrough
         return singular if n == 1 else plural
+
+
+def pgettext(context: str, message: str) -> str:
+    """Translate *message* within *context* (``msgctxt``) in the active locale.
+
+    The context keeps apart msgids whose wording is the same in English but
+    whose translation depends on where they sit. Returns *message* when no
+    catalog is loaded or the catalog has no entry for it.
+    """
+    locale = get_locale()
+    try:
+        trans = _load_translations(locale)
+        return trans.pgettext(context, message)
+    except _CATALOG_ERRORS:  # no readable catalog: English passthrough
+        return message
 
 
 # ---------------------------------------------------------------------------

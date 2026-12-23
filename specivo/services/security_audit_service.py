@@ -515,6 +515,15 @@ class AuditEvent(StrEnum):
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
     # are written at most once a minute per client address.
     HERMES_EVENT_REJECTED = "hermes_event_rejected"
+    # The speech service connection was saved or its webhook registered again by a global administrator
+    # (``action``: ``saved`` or ``webhook_registered``; ``changed``: the names of the fields that changed;
+    # ``enabled``, ``receiver_mode``, ``service_host``, ``api_key_changed``, ``webhook_registered``,
+    # ``check_ok`` and ``check_error_code`` when the capabilities check failed). Never the key or the secret.
+    SPEECH_CONNECTION_CHANGED = "speech_connection_changed"
+    # A delivery the speech webhook receiver refused (``reason``: ``not_configured``, ``secret_unreadable``,
+    # ``missing_headers``, ``invalid_signature``, ``stale``, ``invalid_payload``). Anyone can send these, so
+    # written at most once a minute per client address and reason, the rest counted.
+    SPEECH_WEBHOOK_REJECTED = "speech_webhook_rejected"
     # A write by a service account refused because the person it works for may
     # not make it, or is not active (``reason``: ``on_behalf_of_not_permitted``,
     # ``on_behalf_of_inactive``; ``on_behalf_of``: that person's id;
@@ -903,6 +912,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MAINTENANCE_RUN_REQUESTED,
             AuditEvent.MEETING_MEDIA_REPROBE_REQUESTED,
             AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED,
+            AuditEvent.SPEECH_CONNECTION_CHANGED,
+            AuditEvent.SPEECH_WEBHOOK_REJECTED,
             AuditEvent.AUDIT_PARTITION_DROPPED,
             AuditEvent.AUDIT_ROWS_PRUNED,
             AuditEvent.AUDIT_RETENTION_FAILED,

@@ -53,6 +53,7 @@ sprint, wiki) that the rest of this guide uses.
 | Write and organize documentation | [Wiki & knowledge base](wiki/index.md) |
 | Link commits and pull requests from GitHub, GitLab, Gitea or Forgejo to issues | [Repository integrations](integrations/repositories.md) |
 | Notify another system when issues or wiki pages change | [Outgoing webhooks](integrations/webhooks.md) |
+| Connect a Specivo Speech service for recordings and transcripts | [Speech service connection](integrations/speech-service.md) |
 | Connect Claude Code, Codex, or another AI client | [AI agents & MCP](ai-agents/index.md) |
 | See what your team spends on AI, per person, project and feature | [AI usage](projects/ai-usage.md), [AI spend reports](projects/ai-spend-reports.md) |
 | Install or self-host Specivo | [Installing Specivo](install/index.md) |

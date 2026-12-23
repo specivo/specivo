@@ -25252,96 +25252,57 @@ msgstr "เลือกผู้ที่เปิดชุดการประ
 msgid "A standing topic could not be read; remove it and add it again."
 msgstr "อ่านหัวข้อประจำรายการหนึ่งไม่ได้ โปรดนำออกแล้วเพิ่มใหม่"
 
-#: specivo/web/meeting_series_view.py:45
-msgid "first"
-msgstr "ที่หนึ่ง"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "second"
-msgstr "ที่สอง"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "third"
-msgstr "ที่สาม"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "fourth"
-msgstr "ที่สี่"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "fifth"
-msgstr "ที่ห้า"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "last"
-msgstr "สุดท้าย"
-
-#: specivo/web/meeting_series_view.py:52
+#: specivo/web/meeting_series_view.py:54
 #, python-format
 msgid "%(items)s and %(last)s"
 msgstr "%(items)s และ %(last)s"
 
-#: specivo/web/meeting_series_view.py:57
+#: specivo/web/meeting_series_view.py:59
 #, python-format
 msgid "Every day"
 msgid_plural "Every %(count)s days"
 msgstr[0] "ทุก %(count)s วัน"
 
-#: specivo/web/meeting_series_view.py:59
+#: specivo/web/meeting_series_view.py:61
 #, python-format
 msgid "Every week"
 msgid_plural "Every %(count)s weeks"
 msgstr[0] "ทุก %(count)s สัปดาห์"
 
-#: specivo/web/meeting_series_view.py:61
+#: specivo/web/meeting_series_view.py:63
 #, python-format
 msgid "Every month"
 msgid_plural "Every %(count)s months"
 msgstr[0] "ทุก %(count)s เดือน"
 
-#: specivo/web/meeting_series_view.py:62
+#: specivo/web/meeting_series_view.py:64
 #, python-format
 msgid "Every year"
 msgid_plural "Every %(count)s years"
 msgstr[0] "ทุก %(count)s ปี"
 
-#: specivo/web/meeting_series_view.py:71
-#, python-format
-msgid "the %(position)s %(day)s"
-msgstr "%(day)s%(position)s"
-
-#: specivo/web/meeting_series_view.py:75
+#: specivo/web/meeting_series_view.py:87
 msgid "the last day"
 msgstr "วันสุดท้าย"
 
-#: specivo/web/meeting_series_view.py:76
+#: specivo/web/meeting_series_view.py:88
 #, python-format
 msgid "on day %(days)s"
 msgid_plural "on days %(days)s"
 msgstr[0] "ในวันที่ %(days)s"
 
-#: specivo/web/meeting_series_view.py:85
-#, python-format
-msgid "on the %(position)s %(days)s"
-msgstr "ใน%(days)s%(position)s"
-
-#: specivo/web/meeting_series_view.py:96
-#, python-format
-msgid "on %(days)s"
-msgstr "ใน%(days)s"
-
-#: specivo/web/meeting_series_view.py:103
+#: specivo/web/meeting_series_view.py:122
 #, python-format
 msgid "once"
 msgid_plural "%(count)s times"
 msgstr[0] "%(count)s ครั้ง"
 
-#: specivo/web/meeting_series_view.py:109
+#: specivo/web/meeting_series_view.py:128
 #, python-format
 msgid "until %(date)s"
 msgstr "จนถึง %(date)s"
 
-#: specivo/web/meeting_series_view.py:121
+#: specivo/web/meeting_series_view.py:140
 #, python-format
 msgid "at %(time)s (%(zone)s)"
 msgstr "เวลา %(time)s (%(zone)s)"
@@ -26001,6 +25962,317 @@ msgstr "คุณไม่มีสิทธิ์สร้างลิงก์
 msgid "These items are already linked."
 msgstr "รายการเหล่านี้ลิงก์กันอยู่แล้ว"
 
+#: specivo/web/recurrence_phrases.py:29
+msgctxt "recurrence weekday"
+msgid "Monday"
+msgstr "วันจันทร์"
+
+#: specivo/web/recurrence_phrases.py:30
+msgctxt "recurrence weekday"
+msgid "Tuesday"
+msgstr "วันอังคาร"
+
+#: specivo/web/recurrence_phrases.py:31
+msgctxt "recurrence weekday"
+msgid "Wednesday"
+msgstr "วันพุธ"
+
+#: specivo/web/recurrence_phrases.py:32
+msgctxt "recurrence weekday"
+msgid "Thursday"
+msgstr "วันพฤหัสบดี"
+
+#: specivo/web/recurrence_phrases.py:33
+msgctxt "recurrence weekday"
+msgid "Friday"
+msgstr "วันศุกร์"
+
+#: specivo/web/recurrence_phrases.py:34
+msgctxt "recurrence weekday"
+msgid "Saturday"
+msgstr "วันเสาร์"
+
+#: specivo/web/recurrence_phrases.py:35
+msgctxt "recurrence weekday"
+msgid "Sunday"
+msgstr "วันอาทิตย์"
+
+#: specivo/web/recurrence_phrases.py:42
+msgctxt "recurrence monthly weekday"
+msgid "the first Monday"
+msgstr "วันจันทร์แรก"
+
+#: specivo/web/recurrence_phrases.py:43
+msgctxt "recurrence monthly weekday"
+msgid "the second Monday"
+msgstr "วันจันทร์ที่สอง"
+
+#: specivo/web/recurrence_phrases.py:44
+msgctxt "recurrence monthly weekday"
+msgid "the third Monday"
+msgstr "วันจันทร์ที่สาม"
+
+#: specivo/web/recurrence_phrases.py:45
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Monday"
+msgstr "วันจันทร์ที่สี่"
+
+#: specivo/web/recurrence_phrases.py:46
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Monday"
+msgstr "วันจันทร์ที่ห้า"
+
+#: specivo/web/recurrence_phrases.py:47
+msgctxt "recurrence monthly weekday"
+msgid "the last Monday"
+msgstr "วันจันทร์สุดท้าย"
+
+#: specivo/web/recurrence_phrases.py:48
+msgctxt "recurrence monthly weekday"
+msgid "the first Tuesday"
+msgstr "วันอังคารแรก"
+
+#: specivo/web/recurrence_phrases.py:49
+msgctxt "recurrence monthly weekday"
+msgid "the second Tuesday"
+msgstr "วันอังคารที่สอง"
+
+#: specivo/web/recurrence_phrases.py:50
+msgctxt "recurrence monthly weekday"
+msgid "the third Tuesday"
+msgstr "วันอังคารที่สาม"
+
+#: specivo/web/recurrence_phrases.py:51
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Tuesday"
+msgstr "วันอังคารที่สี่"
+
+#: specivo/web/recurrence_phrases.py:52
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Tuesday"
+msgstr "วันอังคารที่ห้า"
+
+#: specivo/web/recurrence_phrases.py:53
+msgctxt "recurrence monthly weekday"
+msgid "the last Tuesday"
+msgstr "วันอังคารสุดท้าย"
+
+#: specivo/web/recurrence_phrases.py:54
+msgctxt "recurrence monthly weekday"
+msgid "the first Wednesday"
+msgstr "วันพุธแรก"
+
+#: specivo/web/recurrence_phrases.py:55
+msgctxt "recurrence monthly weekday"
+msgid "the second Wednesday"
+msgstr "วันพุธที่สอง"
+
+#: specivo/web/recurrence_phrases.py:56
+msgctxt "recurrence monthly weekday"
+msgid "the third Wednesday"
+msgstr "วันพุธที่สาม"
+
+#: specivo/web/recurrence_phrases.py:57
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Wednesday"
+msgstr "วันพุธที่สี่"
+
+#: specivo/web/recurrence_phrases.py:58
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Wednesday"
+msgstr "วันพุธที่ห้า"
+
+#: specivo/web/recurrence_phrases.py:59
+msgctxt "recurrence monthly weekday"
+msgid "the last Wednesday"
+msgstr "วันพุธสุดท้าย"
+
+#: specivo/web/recurrence_phrases.py:60
+msgctxt "recurrence monthly weekday"
+msgid "the first Thursday"
+msgstr "วันพฤหัสบดีแรก"
+
+#: specivo/web/recurrence_phrases.py:61
+msgctxt "recurrence monthly weekday"
+msgid "the second Thursday"
+msgstr "วันพฤหัสบดีที่สอง"
+
+#: specivo/web/recurrence_phrases.py:62
+msgctxt "recurrence monthly weekday"
+msgid "the third Thursday"
+msgstr "วันพฤหัสบดีที่สาม"
+
+#: specivo/web/recurrence_phrases.py:63
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Thursday"
+msgstr "วันพฤหัสบดีที่สี่"
+
+#: specivo/web/recurrence_phrases.py:64
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Thursday"
+msgstr "วันพฤหัสบดีที่ห้า"
+
+#: specivo/web/recurrence_phrases.py:65
+msgctxt "recurrence monthly weekday"
+msgid "the last Thursday"
+msgstr "วันพฤหัสบดีสุดท้าย"
+
+#: specivo/web/recurrence_phrases.py:66
+msgctxt "recurrence monthly weekday"
+msgid "the first Friday"
+msgstr "วันศุกร์แรก"
+
+#: specivo/web/recurrence_phrases.py:67
+msgctxt "recurrence monthly weekday"
+msgid "the second Friday"
+msgstr "วันศุกร์ที่สอง"
+
+#: specivo/web/recurrence_phrases.py:68
+msgctxt "recurrence monthly weekday"
+msgid "the third Friday"
+msgstr "วันศุกร์ที่สาม"
+
+#: specivo/web/recurrence_phrases.py:69
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Friday"
+msgstr "วันศุกร์ที่สี่"
+
+#: specivo/web/recurrence_phrases.py:70
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Friday"
+msgstr "วันศุกร์ที่ห้า"
+
+#: specivo/web/recurrence_phrases.py:71
+msgctxt "recurrence monthly weekday"
+msgid "the last Friday"
+msgstr "วันศุกร์สุดท้าย"
+
+#: specivo/web/recurrence_phrases.py:72
+msgctxt "recurrence monthly weekday"
+msgid "the first Saturday"
+msgstr "วันเสาร์แรก"
+
+#: specivo/web/recurrence_phrases.py:73
+msgctxt "recurrence monthly weekday"
+msgid "the second Saturday"
+msgstr "วันเสาร์ที่สอง"
+
+#: specivo/web/recurrence_phrases.py:74
+msgctxt "recurrence monthly weekday"
+msgid "the third Saturday"
+msgstr "วันเสาร์ที่สาม"
+
+#: specivo/web/recurrence_phrases.py:75
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Saturday"
+msgstr "วันเสาร์ที่สี่"
+
+#: specivo/web/recurrence_phrases.py:76
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Saturday"
+msgstr "วันเสาร์ที่ห้า"
+
+#: specivo/web/recurrence_phrases.py:77
+msgctxt "recurrence monthly weekday"
+msgid "the last Saturday"
+msgstr "วันเสาร์สุดท้าย"
+
+#: specivo/web/recurrence_phrases.py:78
+msgctxt "recurrence monthly weekday"
+msgid "the first Sunday"
+msgstr "วันอาทิตย์แรก"
+
+#: specivo/web/recurrence_phrases.py:79
+msgctxt "recurrence monthly weekday"
+msgid "the second Sunday"
+msgstr "วันอาทิตย์ที่สอง"
+
+#: specivo/web/recurrence_phrases.py:80
+msgctxt "recurrence monthly weekday"
+msgid "the third Sunday"
+msgstr "วันอาทิตย์ที่สาม"
+
+#: specivo/web/recurrence_phrases.py:81
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Sunday"
+msgstr "วันอาทิตย์ที่สี่"
+
+#: specivo/web/recurrence_phrases.py:82
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Sunday"
+msgstr "วันอาทิตย์ที่ห้า"
+
+#: specivo/web/recurrence_phrases.py:83
+msgctxt "recurrence monthly weekday"
+msgid "the last Sunday"
+msgstr "วันอาทิตย์สุดท้าย"
+
+#: specivo/web/recurrence_phrases.py:90
+#, python-format
+msgctxt "recurrence set position"
+msgid "the first of %(days)s"
+msgstr "วันแรกในบรรดา%(days)s"
+
+#: specivo/web/recurrence_phrases.py:91
+#, python-format
+msgctxt "recurrence set position"
+msgid "the second of %(days)s"
+msgstr "วันที่สองในบรรดา%(days)s"
+
+#: specivo/web/recurrence_phrases.py:92
+#, python-format
+msgctxt "recurrence set position"
+msgid "the third of %(days)s"
+msgstr "วันที่สามในบรรดา%(days)s"
+
+#: specivo/web/recurrence_phrases.py:93
+#, python-format
+msgctxt "recurrence set position"
+msgid "the fourth of %(days)s"
+msgstr "วันที่สี่ในบรรดา%(days)s"
+
+#: specivo/web/recurrence_phrases.py:94
+#, python-format
+msgctxt "recurrence set position"
+msgid "the fifth of %(days)s"
+msgstr "วันที่ห้าในบรรดา%(days)s"
+
+#: specivo/web/recurrence_phrases.py:95
+#, python-format
+msgctxt "recurrence set position"
+msgid "the last of %(days)s"
+msgstr "วันสุดท้ายในบรรดา%(days)s"
+
+#: specivo/web/recurrence_phrases.py:101
+#, python-format
+msgctxt "recurrence days"
+msgid "on %(days)s"
+msgstr "ใน%(days)s"
+
+#: specivo/web/recurrence_phrases.py:120
+#, python-format
+msgctxt "recurrence nth weekday fallback"
+msgid "the %(day)s number %(position)s from the end"
+msgstr "%(day)sที่ %(position)s นับจากท้าย"
+
+#: specivo/web/recurrence_phrases.py:122
+#, python-format
+msgctxt "recurrence nth weekday fallback"
+msgid "the %(day)s number %(position)s"
+msgstr "%(day)sที่ %(position)s"
+
+#: specivo/web/recurrence_phrases.py:138
+#, python-format
+msgctxt "recurrence set position"
+msgid "occurrence %(position)s from the end of %(days)s"
+msgstr "ครั้งที่ %(position)s นับจากท้ายของ%(days)s"
+
+#: specivo/web/recurrence_phrases.py:140
+#, python-format
+msgctxt "recurrence set position"
+msgid "occurrence %(position)s of %(days)s"
+msgstr "ครั้งที่ %(position)s ของ%(days)s"
+
 #: specivo/web/transcript_import_form.py:36
 msgid "Enter the offset as seconds, m:ss or h:mm:ss."
 msgstr "กรอกค่าชดเชยเวลาเป็นวินาที m:ss หรือ h:mm:ss"
@@ -26089,4 +26361,22 @@ msgstr "ข้อมูลที่อัปโหลดไม่ใช่ฟอ
 
 #~ msgid "Project: %(key)s"
 #~ msgstr "โปรเจกต์: %(key)s"
+
+#~ msgid "first"
+#~ msgstr "ที่หนึ่ง"
+
+#~ msgid "second"
+#~ msgstr "ที่สอง"
+
+#~ msgid "third"
+#~ msgstr "ที่สาม"
+
+#~ msgid "fourth"
+#~ msgstr "ที่สี่"
+
+#~ msgid "fifth"
+#~ msgstr "ที่ห้า"
+
+#~ msgid "last"
+#~ msgstr "สุดท้าย"
 

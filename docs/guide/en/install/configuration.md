@@ -1793,6 +1793,11 @@ as *Accepted* and outgoing ones as *Pending*, and both are picked up once they r
 | `GIT_HOOK_UNKNOWN_RATE_LIMIT_PER_MINUTE` | Requests per minute one client address may send to hook URLs that match no integration, or with a bad signature. Default `30`. |
 | `HERMES_EVENT_MAX_BODY_BYTES` | Largest event body a [Hermes receiver](../ai-agents/hermes-events.md) accepts; larger ones are answered 413. Default `1048576` (1 MB), at least `1024`. |
 | `HERMES_EVENT_RATE_LIMIT_PER_MINUTE` | Hermes events per minute one client address may send before Specivo answers 429. Default `600`. |
+| `SPEECH_WEBHOOK_MAX_BODY_BYTES` | Largest event body the [speech service](../integrations/speech-service.md) receiver accepts; larger ones are answered 413. Default `262144` (256 KB), at least `1024`. |
+| `SPEECH_WEBHOOK_RATE_LIMIT_PER_MINUTE` | Speech service events per minute one client address may send before Specivo answers 429. Default `600`. |
+| `SPEECH_REQUEST_TIMEOUT_SECONDS` | Seconds Specivo waits for an answer of the speech service. Default `30`. |
+| `SPEECH_TRANSFER_TIMEOUT_SECONDS` | Seconds an upload to or a download from the speech service may wait for data. Default `600`. |
+| `SPEECH_ALLOW_LOOPBACK` | Allow a speech service on a loopback address (`127.0.0.1`, `::1`). Default `false`: inside the containers loopback is Specivo itself. For an instance run outside the containers during development. |
 | `AI_USAGE_INGEST_RATE_LIMIT_PER_MINUTE` | Batches per minute one account may send to the [AI usage ingest API](../ai-agents/reporting-ai-usage.md) before Specivo answers 429. Default `60`. |
 | `WEBHOOK_TIMEOUT` | Seconds an outgoing webhook may take for each step of a request (connecting, sending, reading the answer). Default `30`; a whole attempt is always cut off after 60 seconds. |
 
