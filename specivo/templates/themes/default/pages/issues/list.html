@@ -110,18 +110,25 @@
 {# ============ LIST VIEW ============ #}
 {% if bulk_dates %}
 {# Bulk date change (frontend/js/modules/issue-bulk-dates.js): the rows'
-   checkboxes belong to this form; it goes through the reschedule preview. #}
-<form class="sp-form-row sp-bulk-dates" id="sp-bulk-dates" data-sp-bulk-dates data-testid="bulk-dates"
+   checkboxes belong to this form; it goes through the reschedule preview.
+   The form is a toolbar shown only while at least one row is ticked; the
+   script reveals it. Without JavaScript it stays hidden, as it could not be
+   sent anyway. The live region sits outside it, so "N selected" is announced
+   when the toolbar appears and "No issues selected" when it goes away. #}
+<p class="sp-visually-hidden" role="status" data-sp-bulk-live data-testid="bulk-dates-live"></p>
+<form class="sp-form-row sp-bulk-dates" id="sp-bulk-dates" data-sp-bulk-dates data-testid="bulk-dates" hidden
       aria-label="{{ _('Change the dates of the selected issues') }}"
       data-i18n='{{ bulk_dates.i18n | tojson }}'>
-  <p class="sp-bulk-dates-count" role="status" data-sp-bulk-count data-testid="bulk-dates-count">{{ _('No issues selected') }}</p>
-  <div class="sp-form-field">
-    <label class="filter-label" for="sp-bulk-start">{{ _('Start date') }}</label>
-    <input type="date" id="sp-bulk-start" name="start_date" class="filter-input" data-sp-bulk-field>
-  </div>
-  <div class="sp-form-field">
-    <label class="filter-label" for="sp-bulk-due">{{ _('Due date') }}</label>
-    <input type="date" id="sp-bulk-due" name="due_date" class="filter-input" data-sp-bulk-field>
+  <p class="sp-bulk-dates-count" data-sp-bulk-count data-testid="bulk-dates-count">{{ _('No issues selected') }}</p>
+  <div class="sp-bulk-dates-fields">
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-bulk-start">{{ _('Start date') }}</label>
+      <input type="date" id="sp-bulk-start" name="start_date" class="filter-input" data-sp-bulk-field>
+    </div>
+    <div class="sp-form-field">
+      <label class="filter-label" for="sp-bulk-due">{{ _('Due date') }}</label>
+      <input type="date" id="sp-bulk-due" name="due_date" class="filter-input" data-sp-bulk-field>
+    </div>
   </div>
   <button type="submit" class="sp-btn sp-btn-ghost" data-testid="bulk-dates-submit">{{ _('Change dates') }}</button>
   <p class="form-error sp-bulk-dates-error" id="sp-bulk-dates-error" role="alert" data-sp-bulk-error data-testid="bulk-dates-error"></p>

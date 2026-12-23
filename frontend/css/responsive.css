@@ -93,6 +93,8 @@
   .sp-filter-combo { flex: 1 1 9rem; }
   .sp-filter-chip { max-width: 100%; font-size: var(--sp-font-size-xs); }
   .view-toggle { width: 100%; justify-content: flex-end; }
+  /* The issue list's List/Board switch: its two segments share the row, so no empty strip sits beside them. */
+  .filter-bar .view-toggle-btn { flex: 1 1 0; justify-content: center; }
 
   /* Issue table: hide more columns on very narrow screens */
   .issue-table th:nth-child(7),

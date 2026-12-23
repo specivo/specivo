@@ -23,13 +23,31 @@ function selected(form) {
     return rowBoxes(form).filter(function (box) { return box.checked; });
 }
 
-/* The count line, and "select all" ticked, cleared or mixed to match the rows. */
-function showCount(form, i18n) {
+/* The toolbar shown while rows are ticked (hidden with none), its count
+   line, and "select all" ticked, cleared or mixed to match the rows. With
+   *announce*, the live region outside the toolbar says the new count when
+   it changed (*state* keeps the last one); it is not written on load, so a
+   restored selection is not read out, and an unrelated htmx swap stays quiet. */
+function showCount(form, i18n, state, announce) {
     var boxes = rowBoxes(form);
     var n = selected(form).length;
+    var changed = n !== state.count;
+    state.count = n;
+    var text = n ? plural(n, i18n.selected, document.documentElement.lang) : i18n.none;
     var out = form.querySelector('[data-sp-bulk-count]');
-    if (out) out.textContent = n ? plural(n, i18n.selected, document.documentElement.lang) : i18n.none;
+    if (out) out.textContent = text;
+    var wasHidden = form.hidden;
+    var hadFocus = form.contains(document.activeElement);
     var all = document.querySelector('input[data-select-all="issue"][form="' + form.id + '"]');
+    form.hidden = n === 0;
+    if (form.hidden && !wasHidden) {
+        showError(form, '');
+        /* Hiding the field that has focus would drop it to the page top. */
+        if (hadFocus && all) all.focus();
+    }
+    var live = document.querySelector('[data-sp-bulk-live]');
+    /* The first tick also says where the toolbar is: it sits above the rows. */
+    if (live && announce && changed) live.textContent = wasHidden && n ? text + ' ' + i18n.where : text;
     if (all) {
         all.checked = n > 0 && n === boxes.length;
         all.indeterminate = n > 0 && n < boxes.length;
@@ -86,16 +104,22 @@ async function submit(form, i18n) {
 export function initIssueBulkDates() {
     var form = document.querySelector('[data-sp-bulk-dates]');
     if (!form) return;
-    var i18n = readI18n(form, {selected: {}, none: '', pickIssue: '', pickDate: '', failed: ''});
+    var i18n = readI18n(form, {selected: {}, none: '', where: '', pickIssue: '', pickDate: '', failed: ''});
+    var state = {count: 0};
     form.addEventListener('submit', function (e) {
         e.preventDefault();
         submit(form, i18n);
     });
-    /* The row checkboxes sit outside the form (form=""), so listen on the document. */
+    /* The row checkboxes sit outside the form (form=""), so listen on the document.
+       initSelectAll (app.js) registers its listener first, so "select all" has
+       ticked the rows by the time this one counts them. */
     document.addEventListener('change', function (e) {
         var box = e.target;
-        if (box && box.form === form && box.type === 'checkbox') showCount(form, i18n);
+        if (box && box.form === form && box.type === 'checkbox') showCount(form, i18n, state, true);
     });
     /* A filter or page change swaps the rows (and their ticks) out: count again. */
-    document.body.addEventListener('htmx:afterSwap', function () { showCount(form, i18n); });
+    document.body.addEventListener('htmx:afterSwap', function () { showCount(form, i18n, state, true); });
+    /* The browser may restore ticks on Back: match the toolbar to them, quietly. */
+    showCount(form, i18n, state, false);
+    window.addEventListener('pageshow', function () { showCount(form, i18n, state, false); });
 }

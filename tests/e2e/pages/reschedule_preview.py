@@ -28,6 +28,8 @@ class ReschedulePreview:
         # Issue list
         self.bulk_form = page.get_by_test_id("bulk-dates")
         self.bulk_submit = page.get_by_test_id("bulk-dates-submit")
+        self.bulk_count = page.get_by_test_id("bulk-dates-count")
+        self.bulk_live = page.get_by_test_id("bulk-dates-live")
         # Edit form
         self.stale = page.get_by_test_id("issue-form-stale")
 

@@ -143,6 +143,7 @@ def bulk_dates_config() -> dict[str, Any]:
         "i18n": {
             "selected": plural_forms("%(num)s issue selected", "%(num)s issues selected"),
             "none": _("No issues selected"),
+            "where": _("The date fields are above the table."),
             "pickIssue": _("Select at least one issue."),
             "pickDate": _("Enter a start date, a due date or both."),
             "failed": _("Some dates could not be saved. Reload the page to see what changed."),

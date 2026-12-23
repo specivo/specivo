@@ -474,6 +474,19 @@ class TestIssueList:
         assert f'name="issue" value="{a.display_key}" data-issue-id="{a.id}"' in resp.text
         assert 'data-testid="reschedule-dialog"' in resp.text
 
+    async def test_the_date_form_starts_hidden_with_its_live_region_outside(
+        self, client: AsyncClient, db_session, cast
+    ):
+        """Nothing is ticked on load: the toolbar is hidden; the status line it updates is not inside it."""
+        await chain(db_session, cast)
+        resp = await client.get(f"/projects/{cast.world.home.key}/issues/?view=list", cookies=cookie(cast.alex))
+        form = re.search(r'<form[^>]*id="sp-bulk-dates"[^>]*>', resp.text)
+        assert form is not None
+        assert re.search(r"\shidden(\s|>)", form.group(0)), form.group(0)
+        live = resp.text.index('data-testid="bulk-dates-live"')
+        assert 'role="status"' in resp.text[resp.text.rindex("<p", 0, live) : live]
+        assert live < form.start()
+
     async def test_a_viewer_gets_neither(self, client: AsyncClient, db_session, cast):
         await chain(db_session, cast)
         resp = await client.get(f"/projects/{cast.world.home.key}/issues/?view=list", cookies=cookie(cast.priya))

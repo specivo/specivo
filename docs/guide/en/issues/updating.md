@@ -73,8 +73,9 @@ change dates; without it the sidebar shows them as text.
 
 ## Change the dates of several issues
 
-In the issue list (the **List** view), tick the issues to change, enter a **Start date**, a **Due
-date** or both above the table (a blank date is kept), and press **Change dates**. The same preview
+In the issue list (the **List** view), tick the issues to change. A toolbar appears above the table
+with the number of selected issues; it goes away again when nothing is ticked. Enter a **Start
+date**, a **Due date** or both (a blank date is kept), and press **Change dates**. The same preview
 dialog shows every issue that would move, the selected ones and their followers; an issue that
 follows two of the selected ones moves once. When nothing else would move, the dates are saved at
 once. **Change only the selected issues** saves the dates and leaves the followers alone.
