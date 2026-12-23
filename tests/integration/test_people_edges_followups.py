@@ -20,14 +20,15 @@ from specivo.models.sprint import Sprint
 from specivo.models.tag import Tag, TagLink
 from specivo.models.user import User
 from specivo.models.version import Version
+from specivo.services import context_pack
 from specivo.services import who_knows as who_knows_module
 from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
 from specivo.services.journal_service import JournalService
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.who_knows import who_knows
-from tests.factories.user import UserFactory
+from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.link_graph_helpers import World, build_world, grant, issue, links, page
-from tests.integration.link_review_helpers import use_browser
+from tests.integration.link_review_helpers import use_browser, use_key
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -225,3 +226,53 @@ async def test_who_knows_says_truncated_when_an_item_has_more_people_than_one_re
     assert answer.truncated is True and answer.as_dict()["truncated"] is True
     # The read keeps the person with the most contributions.
     assert [p["login"] for p in answer.people] == [alex.login]
+
+
+# -- the status for an agent and in the context pack ------------------------------------------
+
+
+async def test_an_agent_is_told_the_status_only_when_its_person_may_list_every_user(client, db_session, world):
+    db = db_session
+    alex = await _person(db, world, "pef_alex")
+    carol = await _person(db, world, "pef_carol")
+    bot = ServiceAccountFactory.build(login="pef_bot", status="active", works_for_id=alex.id)
+    db.add(bot)
+    await db.commit()
+    await grant(db, bot, world.home, ["view_issues", "view_wiki"])
+    target = await issue(db, world, world.home, "Agent work")
+    target.assigned_to_id = carol.id
+    carol.status = "locked"
+    await db.commit()
+    url = f"/api/v1/projects/{world.home.key}/who-knows/"
+
+    # The agent's own role lists every user, its person's does not: the status stays hidden.
+    await _directory(db, world, alex, USERS_VISIBILITY_MEMBERS)
+    await use_key(client, db, bot)
+    resp = await client.get(url, params={"ref": target.display_key})
+    assert resp.status_code == 200, resp.text
+    assert [(p["login"], p["active"]) for p in resp.json()["people"]] == [(carol.login, None)]
+
+    await _directory(db, world, alex, USERS_VISIBILITY_ALL)
+    resp = await client.get(url, params={"ref": target.display_key})
+    assert resp.status_code == 200, resp.text
+    assert [(p["login"], p["active"]) for p in resp.json()["people"]] == [(carol.login, False)]
+
+
+@pytest.mark.parametrize(
+    ("visibility", "status"), [(USERS_VISIBILITY_ALL, "inactive"), (USERS_VISIBILITY_MEMBERS, None)]
+)
+async def test_the_context_pack_marks_an_inactive_person_only_where_the_status_is_shown(
+    db_session, world, visibility, status
+):
+    db = db_session
+    alex = await _person(db, world, "pef_alex")
+    bea = await _person(db, world, "pef_bea")
+    target = await issue(db, world, world.home, "Pack work")
+    target.assigned_to_id = alex.id
+    alex.status = "deactivated"
+    await db.commit()
+    await _directory(db, world, bea, visibility)
+
+    built = (await context_pack.build(db, bea, target.display_key)).as_dict()
+    people = next(s for s in built["sections"] if s["name"] == "people")["items"]
+    assert [(p["ref"], p["status"]) for p in people] == [(f"user:{alex.login}", status)]

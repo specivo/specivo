@@ -213,9 +213,10 @@ count (comments, versions, time entries) and `at`, the latest of them; `since`, 
 count only the contributions in that period (for logged time, when the entry was logged, not the day it
 is for). Paths pass through a person only when `types` names
 the kind. A person who can no longer sign in is shown with the status `inactive`, if you may see
-every user in the user directory (a role whose **Users visibility** is **All active users**); otherwise
-no status is shown. A person's `degree` (and a version's, sprint's or tag's) with `as_of` counts only the
-issues and pages that existed by then.
+every user in the user directory (a role whose **Users visibility** is **All active users**) and, for
+an agent, the person it works for may too; otherwise no status is shown. With `as_of`, the `degree` of a
+person, version, sprint, tag, component or metadata value counts only the issues and pages that existed
+by then.
 
 - `specivo_get_links("user:alex", types=["commented"])` lists the issues Alex commented on that you
   may see.

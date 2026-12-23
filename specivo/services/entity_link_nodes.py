@@ -37,7 +37,8 @@ it is the root of the read, or when its edge kind is asked for explicitly.
 Otherwise it is a leaf that carries ``degree``: how many items the reader may
 see point at it, and nothing about the rest. With ``as_of``, a tag, component,
 metadata, version, sprint or user degree counts only the items created by then
-(``TimeWindow.created_clause``), the same rule their member reads follow.
+(``TimeWindow.created_clause``); member reads also filter by when the tag or
+field was set, which a degree does not.
 
 Visibility
 ----------

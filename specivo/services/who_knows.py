@@ -208,6 +208,8 @@ async def rank_people(
     raw, truncated = await _edges(reader, items, kinds)
     edges = await reader.filter(raw)
     people = {edge.target for edge in edges if edge.target is not None and reader.hubs.visible(edge.target)}
+    if not people:
+        return RankedPeople([], truncated)
     described = await reader.hubs.people.describe({person[1] for person in people})
     statuses = await reader.hubs.people.statuses_visible()
     experts = _tally(edges, described)
