@@ -91,7 +91,7 @@ def test_a_missing_header_is_refused(missing: str) -> None:
     assert _reason(headers) == "missing_headers"
 
 
-@pytest.mark.parametrize("stamp", ["-5", "1.5", "abc", "1" * 13])
+@pytest.mark.parametrize("stamp", ["-5", "1.5", "abc", "1" * 13, "\u00b2\u00b3\u00b9", "\u0661\u0662"])
 def test_a_timestamp_that_is_not_unix_seconds_is_refused(stamp: str) -> None:
     assert _reason({**_headers(), "webhook-timestamp": stamp}) == "invalid_signature"
 

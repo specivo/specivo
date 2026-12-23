@@ -16,7 +16,9 @@ A test moves a job on with :meth:`FakeSpeechService.finish_job` and gets a
 signed webhook delivery for it with :meth:`FakeSpeechService.delivery`.
 
 The ``fake_speech`` fixture points every client the connection service makes
-at a fresh fake (``specivo.services.speech.connection.transport_override``).
+at a fresh fake (``specivo.services.speech.connection.transport_override``)
+and gives host names addresses from :attr:`FakeSpeechService.dns`
+(``connection.resolver``), so the pinned transport's checks still run.
 Import it into a test module (``from tests.fixtures.speech_service import
 fake_speech  # noqa: F401``). Sample data is neutral.
 """
@@ -44,12 +46,36 @@ VALID_KEY = "ssk_testkey0-0000000000000000000000"
 BASE_URL = "https://speech.example.test"
 ALL_SCOPES = frozenset({"read", "batch", "webhooks"})
 
+#: A capabilities answer in exactly the shape Specivo keeps (``specivo.services.speech.capabilities``).
 CAPABILITIES: dict[str, Any] = {
     "transcript_format_versions": [1],
-    "pools": [{"name": "default", "models": ["whisper-small"]}],
-    "models": [{"id": "whisper-small", "kind": "recognizer", "languages": ["en", "th"]}],
-    "languages": [{"code": "en", "recognition": True}, {"code": "th", "recognition": True}],
-    "tiers": ["standard"],
+    "pools": [{"name": "default", "available": "now", "workers": 1}],
+    "models": [
+        {
+            "id": "whisper-small",
+            "label": "Whisper small",
+            "kind": "recognizer",
+            "location": "local",
+            "tier": "balanced",
+            "languages": ["en", "th"],
+            "pools": ["default"],
+            "gated": False,
+            "status": "stable",
+            "size_bytes": 480_000_000,
+        }
+    ],
+    "languages": [
+        {
+            "code": code,
+            "recognizers": ["whisper-small"],
+            "aligners": [],
+            "language_id": True,
+            "punctuators": [],
+            "word_unit": unit,
+        }
+        for code, unit in (("en", "word"), ("th", "character"))
+    ],
+    "tiers": ["balanced"],
     "features": {
         "diarization": True,
         "language_detection": True,
@@ -59,7 +85,20 @@ CAPABILITIES: dict[str, Any] = {
         "streaming": False,
     },
     "limits": {"max_upload_bytes": 1024 * 1024 * 1024},
+    "conversion_presets": [{"name": "playback", "status": "available"}],
+    "conversion_formats": [
+        {
+            "codec": "opus",
+            "container": "webm",
+            "default_sample_rate": 48000,
+            "default_kbps_per_channel": 32,
+            "status": "available",
+        }
+    ],
 }
+
+#: The address the fake resolver gives every host name a test does not list in ``FakeSpeechService.dns``.
+FAKE_ADDRESS = "198.51.100.20"
 
 _SCOPE_OF = {
     "/v1/webhook-endpoints": "webhooks",
@@ -112,6 +151,10 @@ class FakeSpeechService:
 
     api_key: str = VALID_KEY
     scopes: frozenset[str] = ALL_SCOPES
+    #: Host name to addresses for the connection's resolver (others get :data:`FAKE_ADDRESS`).
+    dns: dict[str, list[str]] = field(default_factory=dict)
+    #: The ``(url host, Host header)`` of every request the pinned transport sent on.
+    targets: list[tuple[str, str]] = field(default_factory=list)
     capabilities: dict[str, Any] = field(default_factory=lambda: json.loads(json.dumps(CAPABILITIES)))
     files: dict[str, dict[str, Any]] = field(default_factory=dict)
     contents: dict[str, bytes] = field(default_factory=dict)
@@ -123,6 +166,10 @@ class FakeSpeechService:
     _faults: list[_Fault] = field(default_factory=list)
     _replays: dict[tuple[str, str], tuple[int, dict[str, Any]]] = field(default_factory=dict)
     _receipts: Iterator[int] = field(default_factory=lambda: itertools.count(1))
+
+    async def resolve(self, host: str, port: int) -> list[str]:
+        """The connection's resolver while the fixture is on: :attr:`dns`, else :data:`FAKE_ADDRESS`."""
+        return list(self.dns.get(host, [FAKE_ADDRESS]))
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -205,6 +252,7 @@ class FakeSpeechService:
     async def handle(self, request: httpx.Request) -> httpx.Response:
         body = await request.aread()
         path = request.url.path
+        self.targets.append((request.url.host, request.headers.get("host", "")))
         self.calls.append(
             Call(request.method, path, dict(request.url.params), request.headers.get("idempotency-key"), len(body))
         )
@@ -355,4 +403,5 @@ def fake_speech(monkeypatch: pytest.MonkeyPatch) -> FakeSpeechService:
     """A fresh fake service; every client the connection service makes talks to it."""
     fake = FakeSpeechService()
     monkeypatch.setattr(speech_connection, "transport_override", fake.transport)
+    monkeypatch.setattr(speech_connection, "resolver", fake.resolve)
     return fake

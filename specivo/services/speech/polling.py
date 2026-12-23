@@ -2,21 +2,25 @@
 
 It runs every two minutes (Celery beat, ``poll-speech-jobs``) in both receiver
 modes: with ``poll`` it is how results come back, with ``webhook`` it catches
-an event that never arrived. It does nothing while the connection is off or
-has no readable key, and nothing until a feature registers where its open
+an event that never arrived. It runs also while the connection is off (the
+switch stops new jobs, not the results of jobs already sent), and does
+nothing without a readable key, or until a feature registers where its open
 jobs are (:func:`register_open_jobs_source`; the meeting jobs do).
 
 **Back-off per job,** by its age (:func:`interval_for`): every run (2 minutes)
 for the first 10 minutes, then every 4, 8 and 15 minutes, and from two hours on
 every 30 minutes. The time of a job's last poll is kept in Valkey
 (:data:`LAST_POLL_PREFIX`); without Valkey every open job is due. A job open
-for longer than :data:`GIVE_UP_AFTER` (24 hours) is handed off as failed with
-the code ``timed_out``; a job the service no longer knows (404) as failed with
+for longer than :data:`GIVE_UP_AFTER` (24 hours) is read once more and, if it
+has not ended, handed off as failed with the code ``timed_out``; a job the service no longer knows (404) as failed with
 ``not_found``. A job that ended goes through the same hand-off as a webhook
 (:mod:`.handoff`), so it is handed off once whichever comes first.
 
 A run stops early, and the rest wait for the next one, when the service is
-unreachable or asks Specivo to slow down (``429``, ``503``). At most
+unreachable, asks Specivo to slow down (``429``, ``503``) or refuses the key
+(``401``, ``403``). Its client does not retry: the next run is the retry. The
+database transaction ends once the open jobs are read, so no connection is
+held idle in a transaction during the calls to the service. At most
 :data:`MAX_JOBS_PER_RUN` jobs are read per run.
 """
 
@@ -35,7 +39,13 @@ from specivo.core import secret_box
 from specivo.core.error_text import describe_error
 from specivo.core.redis import REDIS_ERRORS, get_redis
 from specivo.services.speech import handoff
-from specivo.services.speech.client import SpeechApiError, SpeechClient, SpeechError, SpeechUnreachableError
+from specivo.services.speech.client import (
+    RetryPolicy,
+    SpeechApiError,
+    SpeechClient,
+    SpeechError,
+    SpeechUnreachableError,
+)
 from specivo.services.speech.connection import get_connection, make_client, read_api_key
 
 logger = logging.getLogger(__name__)
@@ -54,7 +64,7 @@ SCHEDULE: tuple[tuple[timedelta, timedelta], ...] = (
 LONGEST_INTERVAL = timedelta(minutes=30)
 #: Slack under a run's own cadence, so a job due "in two minutes" is not missed by a run a second early.
 _SLACK = timedelta(seconds=20)
-_STOP_STATUSES = frozenset({429, 503})
+_STOP_STATUSES = frozenset({401, 403, 429, 503})
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,19 +183,21 @@ class SpeechPollService:
     async def run(self, session: AsyncSession, now: datetime) -> PollReport:
         report = PollReport()
         row = await get_connection(session)
-        if row is None or not row.enabled:
+        if row is None:
             return report
         try:
             api_key = read_api_key(row)
         except secret_box.SecretUnreadableError:
             logger.warning("Speech poll skipped: the API key is unreadable (SECRET_KEY changed?)")
             return report
+        base_url = row.base_url
         jobs = await _open_jobs(session)
+        await session.commit()  # read-only so far; nothing stays open during the calls below
         report.open = len(jobs)
         if not jobs or api_key is None:
             return report
         last = await _last_polls(jobs)
-        async with make_client(row.base_url, api_key) as client:
+        async with make_client(base_url, api_key, retry=RetryPolicy(attempts=1)) as client:
             for job in jobs:
                 if not await self._one(client, job, last.get(job.service_job_id), now, report):
                     break
@@ -198,11 +210,7 @@ class SpeechPollService:
         if await handoff.is_final_claimed(job.service_job_id):
             return True
         age = now - job.submitted_at
-        if age > GIVE_UP_AFTER:
-            report.timed_out += 1
-            message = "No result within 24 hours"
-            return await self._hand_off(_failed(job.service_job_id, "timed_out", message), report)
-        if not is_due(age, last, now):
+        if age <= GIVE_UP_AFTER and not is_due(age, last, now):
             return True
         try:
             resource = await client.get_job(job.service_job_id)
@@ -217,6 +225,9 @@ class SpeechPollService:
         report.polled += 1
         await _remember_poll(job.service_job_id, now)
         event = _ended(resource)
+        if event is None and age > GIVE_UP_AFTER:
+            event = _failed(job.service_job_id, "timed_out", "No result within 24 hours")
+            return await self._hand_off(event, report, timed_out=True)
         return True if event is None else await self._hand_off(event, report)
 
     async def _api_error(self, job: OpenJob, exc: SpeechApiError, report: PollReport) -> bool:
@@ -230,7 +241,7 @@ class SpeechPollService:
         return True
 
     @staticmethod
-    async def _hand_off(event: handoff.HandOff, report: PollReport) -> bool:
+    async def _hand_off(event: handoff.HandOff, report: PollReport, *, timed_out: bool = False) -> bool:
         try:
             outcome = await handoff.hand_off(event)
         except handoff.HandOffError as exc:
@@ -240,4 +251,5 @@ class SpeechPollService:
         report.outcomes.append(f"{event.event_id}:{outcome}")
         if outcome is handoff.Outcome.QUEUED:
             report.handed_off += 1
+            report.timed_out += timed_out
         return True

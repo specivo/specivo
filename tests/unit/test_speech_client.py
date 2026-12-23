@@ -249,3 +249,18 @@ async def test_an_open_job_cannot_be_deleted(fake: FakeSpeechService, sleeps: Sl
 
 def test_the_client_repr_never_shows_the_key() -> None:
     assert VALID_KEY not in repr(SpeechClient(BASE_URL, VALID_KEY))
+
+
+async def test_a_retry_after_that_is_not_ascii_digits_is_ignored_not_raised(sleeps: Sleeps) -> None:
+    answers = iter([httpx.Response(503, headers={"Retry-After": "\u00b2"}), httpx.Response(200, json=CAPABILITIES)])
+    async with SpeechClient(
+        BASE_URL, VALID_KEY, transport=httpx.MockTransport(lambda r: next(answers)), sleep=sleeps
+    ) as c:
+        assert await c.capabilities() == CAPABILITIES
+
+
+async def test_capabilities_outside_the_contract_are_a_protocol_error() -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"transcript_format_versions": [1]}))
+    async with SpeechClient(BASE_URL, VALID_KEY, transport=transport) as client:
+        with pytest.raises(SpeechProtocolError, match="contract"):
+            await client.capabilities()

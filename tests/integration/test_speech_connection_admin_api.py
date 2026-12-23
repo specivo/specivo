@@ -43,7 +43,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
-from tests.fixtures.speech_service import BASE_URL, CAPABILITIES, VALID_KEY, FakeSpeechService
+from tests.fixtures.speech_service import BASE_URL, CAPABILITIES, FAKE_ADDRESS, VALID_KEY, FakeSpeechService
 from tests.fixtures.speech_service import fake_speech as fake_speech  # the fixture, re-exported for pytest
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -231,8 +231,19 @@ async def test_switching_on_without_a_key_is_refused(admin_client: AsyncClient, 
         "http://8.8.8.8",
         "ftp://speech.example.test",
         "https://user:pass@speech.example.test",
+        "https://@speech.example.test",
         "https://speech.example.test/?key=1",
+        "https://speech.example.test?",
+        "https://speech.example.test/#",
         "speech.example.test",
+        # Never a speech service: link-local and cloud metadata, unspecified, loopback while not allowed.
+        "http://169.254.169.254",
+        "https://169.254.169.254",
+        "https://[fd00:ec2::254]",
+        "https://[::ffff:169.254.169.254]",
+        "https://0.0.0.0",
+        "http://127.0.0.1:8100",
+        "http://[::1]:8100",
     ],
 )
 async def test_base_urls_outside_the_rules_are_refused(
@@ -245,15 +256,116 @@ async def test_base_urls_outside_the_rules_are_refused(
 
 
 @pytest.mark.parametrize(
+    ("scheme", "addresses"),
+    [
+        ("https", ["169.254.169.254"]),
+        ("https", ["10.0.0.5", "fd00:ec2::254"]),  # one bad answer is enough
+        ("http", ["10.0.0.5", "93.184.215.14"]),  # plain http with a public answer
+        ("http", []),  # plain http to a name that does not resolve
+    ],
+)
+async def test_a_host_name_is_checked_by_what_it_resolves_to(
+    admin_client: AsyncClient, fake_speech: FakeSpeechService, world: World, scheme: str, addresses: list[str]
+) -> None:
+    fake_speech.dns["speech.internal.example"] = addresses
+    resp = await admin_client.patch(API, json={**_good(), "base_url": f"{scheme}://speech.internal.example"})
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["errors"][0]["field"] == "base_url"
+    assert fake_speech.calls == []
+
+
+@pytest.mark.parametrize(
     ("url", "stored"),
-    [("http://127.0.0.1:8100", "http://127.0.0.1:8100"), (f"{BASE_URL}/v1/", BASE_URL), ("http://[::1]:8100", None)],
+    [
+        ("http://10.0.0.5:8100", None),
+        ("http://speech.internal.example:8100", None),
+        (f"{BASE_URL}/v1/", BASE_URL),
+        ("http://127.0.0.1:8100", None),
+        ("http://[::1]:8100", None),
+    ],
 )
 async def test_http_is_allowed_for_a_private_host_and_v1_is_dropped(
-    admin_client: AsyncClient, fake_speech: FakeSpeechService, world: World, url: str, stored: str | None
+    admin_client: AsyncClient,
+    fake_speech: FakeSpeechService,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    stored: str | None,
 ) -> None:
+    monkeypatch.setattr(get_settings(), "speech_allow_loopback", True)
+    fake_speech.dns["speech.internal.example"] = ["10.0.0.5"]
     resp = await admin_client.patch(API, json={**_good(receiver_mode="poll"), "base_url": url})
     assert resp.status_code == 200, resp.text
     assert resp.json()["base_url"] == (stored or url)
+
+
+async def test_requests_go_to_the_checked_address_with_the_host_name_kept(
+    admin_client: AsyncClient, fake_speech: FakeSpeechService, world: World
+) -> None:
+    assert (await admin_client.patch(API, json=_good(receiver_mode="poll"))).status_code == 200
+    assert fake_speech.targets == [(FAKE_ADDRESS, "speech.example.test")]
+
+
+async def test_a_name_that_moves_to_a_metadata_address_later_is_not_contacted(
+    admin_client: AsyncClient, fake_speech: FakeSpeechService, world: World
+) -> None:
+    assert (await admin_client.patch(API, json=_good(receiver_mode="poll"))).status_code == 200
+    calls = len(fake_speech.calls)
+    fake_speech.dns["speech.example.test"] = ["169.254.169.254"]
+    resp = await admin_client.post(f"{API}check/")
+    assert resp.status_code == 200
+    assert resp.json()["last_check"]["error"]["code"] == "blocked_address"
+    assert len(fake_speech.calls) == calls
+
+
+async def test_plain_http_is_refused_at_request_time_when_the_name_turns_public(
+    admin_client: AsyncClient, fake_speech: FakeSpeechService, world: World
+) -> None:
+    fake_speech.dns["speech.internal.example"] = ["10.0.0.5"]
+    saved = await admin_client.patch(
+        API, json={**_good(receiver_mode="poll"), "base_url": "http://speech.internal.example"}
+    )
+    assert saved.status_code == 200, saved.text
+    calls = len(fake_speech.calls)
+    fake_speech.dns["speech.internal.example"] = ["93.184.215.14"]
+    resp = await admin_client.post(f"{API}check/")
+    assert resp.json()["last_check"]["error"]["code"] == "blocked_address"
+    assert len(fake_speech.calls) == calls
+
+
+async def test_only_the_known_capability_fields_are_kept(
+    admin_client: AsyncClient, db_session: AsyncSession, fake_speech: FakeSpeechService, world: World
+) -> None:
+    fake_speech.capabilities["operator_notes"] = {"anything": "x" * 1000}
+    fake_speech.capabilities["models"][0]["capabilities"] = {"free": "form"}
+    fake_speech.capabilities["models"][0]["devices"] = [{"kind": "cpu"}]
+    resp = await admin_client.patch(API, json=_good(receiver_mode="poll"))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["capabilities"] == CAPABILITIES
+    row = await _row(db_session)
+    assert row is not None and row.capabilities == CAPABILITIES
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda c: c.pop("limits"),
+        lambda c: c.update(tiers=["t"] * 101),
+        lambda c: c["models"][0].update(id="m" * 201),
+        lambda c: c.update(transcript_format_versions="1"),
+    ],
+)
+async def test_capabilities_outside_the_contract_fail_the_check(
+    admin_client: AsyncClient, db_session: AsyncSession, fake_speech: FakeSpeechService, world: World, spoil: Any
+) -> None:
+    spoil(fake_speech.capabilities)
+    resp = await admin_client.patch(API, json=_good(receiver_mode="poll"))
+    assert resp.status_code == 422, resp.text
+    [error] = resp.json()["errors"]
+    assert error["code"] == "speech_check_failed"
+    assert error["details"]["service"]["code"] == "bad_response"
+    assert "m" * 201 not in resp.text
+    assert await _row(db_session) is None
 
 
 async def test_a_key_is_never_sent_to_another_server(
@@ -338,6 +450,26 @@ async def test_removing_the_key_switches_nothing_on(
     assert row is not None and row.api_key_encrypted is None
 
 
+async def test_removing_the_key_deletes_the_webhook_endpoint_too(
+    admin_client: AsyncClient, db_session: AsyncSession, fake_speech: FakeSpeechService, world: World
+) -> None:
+    assert (await admin_client.patch(API, json=_good())).status_code == 200
+    assert len(fake_speech.endpoints) == 1
+    resp = await admin_client.patch(API, json={"api_key": "", "enabled": False})
+    assert resp.status_code == 200, resp.text
+    assert fake_speech.endpoints == {}
+    assert resp.json()["webhook"]["registered"] is False and resp.json()["webhook"]["has_secret"] is False
+    row = await _row(db_session)
+    assert row is not None and row.webhook_secret_encrypted is None
+
+
+async def test_a_key_is_never_echoed_by_a_validation_error(admin_client: AsyncClient, world: World) -> None:
+    long_key = "ssk_" + "k" * 5000
+    resp = await admin_client.patch(API, json={**_good(), "api_key": long_key, "unknown": 1})
+    assert resp.status_code == 422
+    assert "kkkkkkkk" not in resp.text
+
+
 # ---------------------------------------------------------------------------
 # Receiver mode and the webhook endpoint
 # ---------------------------------------------------------------------------
@@ -373,16 +505,6 @@ async def test_poll_mode_registers_nothing_and_drops_an_endpoint_registered_befo
     assert resp.json()["webhook"]["registered"] is False
     row = await _row(db_session)
     assert row is not None and row.webhook_secret_encrypted is None and row.webhook_endpoint_id is None
-
-
-async def test_the_default_mode_is_poll_while_app_url_is_local(
-    admin_client: AsyncClient, fake_speech: FakeSpeechService, world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(get_settings(), "app_url", "http://localhost:8030")
-    resp = await admin_client.patch(API, json=_good())
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["receiver_mode"] == "poll"
-    assert fake_speech.endpoints == {}
 
 
 async def test_a_key_without_the_webhooks_scope_is_refused_in_webhook_mode_and_nothing_is_saved(
@@ -429,3 +551,48 @@ async def test_registering_again_needs_webhook_mode(
     assert (await admin_client.patch(API, json=_good(receiver_mode="poll"))).status_code == 200
     resp = await admin_client.post(f"{API}webhook/")
     assert resp.status_code == 409 and resp.json()["errors"][0]["code"] == "speech_not_webhook_mode"
+
+
+async def test_a_new_key_moves_the_webhook_to_an_endpoint_of_that_key(
+    admin_client: AsyncClient, db_session: AsyncSession, fake_speech: FakeSpeechService, world: World
+) -> None:
+    assert (await admin_client.patch(API, json=_good())).status_code == 200
+    [old_id] = fake_speech.endpoints
+    new_key = "ssk_otherkey-2222222222222222222222"
+    fake_speech.api_key = new_key  # another tenant: only the new key is accepted from now on
+    resp = await admin_client.patch(API, json={"api_key": new_key})
+    assert resp.status_code == 200, resp.text
+    new_id = resp.json()["webhook"]["endpoint_id"]
+    assert new_id and new_id != old_id and new_id in fake_speech.endpoints
+    assert ("DELETE", f"/v1/webhook-endpoints/{old_id}") in [(c.method, c.path) for c in fake_speech.calls]
+
+
+async def test_a_save_that_fails_after_registering_deletes_the_new_endpoint(
+    db_session: AsyncSession, fake_speech: FakeSpeechService, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services.speech.connection import ConnectionPatch, SpeechConnectionService
+
+    async def broken_audit(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("audit write failed")
+
+    monkeypatch.setattr(SpeechConnectionService, "_audit_save", staticmethod(broken_audit))
+    patch = ConnectionPatch(base_url=BASE_URL, api_key=VALID_KEY, receiver_mode="webhook", enabled=True)
+    with pytest.raises(RuntimeError):
+        await SpeechConnectionService().save(db_session, patch, world.users["admin"])
+    assert fake_speech.endpoints == {}
+    assert [c.method for c in fake_speech.calls if c.path.startswith("/v1/webhook-endpoints")] == ["POST", "DELETE"]
+
+
+@pytest.mark.parametrize("app_url", ["http://localhost:8030", "http://10.0.0.5:8030", "https://192.168.1.20"])
+async def test_the_default_mode_is_poll_when_app_url_is_not_reachable_by_others(
+    admin_client: AsyncClient,
+    fake_speech: FakeSpeechService,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    app_url: str,
+) -> None:
+    monkeypatch.setattr(get_settings(), "app_url", app_url)
+    resp = await admin_client.patch(API, json=_good())
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["receiver_mode"] == "poll"
+    assert fake_speech.endpoints == {}

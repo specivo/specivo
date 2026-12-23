@@ -639,10 +639,13 @@ class Settings(BaseSettings):
     # event carries a job resource, no content) and requests per minute per
     # client address. The client: the read timeout of an ordinary call, and of
     # an upload or a download (a recording can take minutes to stream).
+    # Loopback service addresses are refused unless allowed (a host-run
+    # development instance; in the containers loopback is Specivo itself).
     speech_webhook_max_body_bytes: int = Field(default=256 * 1024, ge=1024)
     speech_webhook_rate_limit_per_minute: int = Field(default=600, ge=1)
     speech_request_timeout_seconds: float = Field(default=30.0, gt=0)
     speech_transfer_timeout_seconds: float = Field(default=600.0, gt=0)
+    speech_allow_loopback: bool = False
 
     # SCIM provisioning (``/scim/v2/{provider_slug}/``): the largest request
     # body, requests per minute per provider (and per client address for

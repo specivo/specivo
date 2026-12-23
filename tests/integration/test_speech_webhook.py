@@ -94,6 +94,8 @@ async def _reasons(db: AsyncSession) -> list[str]:
 async def test_a_signed_job_event_is_handed_off_once(
     client: AsyncClient, db_session: AsyncSession, connected: SpeechConnection, fake: FakeSpeechService, sent: list
 ) -> None:
+    await db_session.refresh(connected)
+    changed_at = connected.updated_at
     headers, body = _job_event(fake)
     resp = await _post(client, headers, body)
     assert resp.status_code == 204, resp.text
@@ -109,6 +111,7 @@ async def test_a_signed_job_event_is_handed_off_once(
     assert len(sent) == 1
     await db_session.refresh(connected)
     assert connected.webhook_last_received_at is not None
+    assert connected.updated_at == changed_at  # deliveries are not changes by an administrator
 
 
 async def test_the_end_of_a_job_is_handed_off_once_under_two_ids(

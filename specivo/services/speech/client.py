@@ -44,6 +44,8 @@ from typing import Any, Self
 import httpx
 
 from specivo.core.error_text import describe_error
+from specivo.services.speech.capabilities import CapabilitiesError, parse_capabilities
+from specivo.services.speech.transport import BlockedTargetError
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +102,12 @@ class SpeechUnreachableError(SpeechError):
     """The service could not be reached, or did not answer in time."""
 
     code = "unreachable"
+
+
+class SpeechBlockedTargetError(SpeechError):
+    """The service's host is, or resolves to, an address Specivo does not send to (nothing was sent)."""
+
+    code = "blocked_address"
 
 
 class SpeechProtocolError(SpeechError):
@@ -166,12 +174,16 @@ def _check_id(value: str, what: str) -> str:
     return value
 
 
+#: ASCII digits only: ``str.isdigit`` also takes superscripts, which ``int`` and ``float`` refuse.
+_DIGITS = re.compile(r"[0-9]{1,15}")
+
+
 def _retry_after(response: httpx.Response) -> float | None:
     raw = response.headers.get("retry-after")
     if not raw:
         return None
     raw = raw.strip()
-    if raw.isdigit():
+    if _DIGITS.fullmatch(raw):
         return float(raw)
     try:
         moment = parsedate_to_datetime(raw)
@@ -209,7 +221,7 @@ def _api_error(response: httpx.Response, body: bytes) -> SpeechApiError:
 
 async def _read_capped(response: httpx.Response, limit: int) -> bytes:
     declared = response.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > limit:
+    if declared and _DIGITS.fullmatch(declared) and int(declared) > limit:
         raise SpeechProtocolError("The service's answer is larger than Specivo reads")
     buffer = bytearray()
     async for chunk in response.aiter_bytes():
@@ -314,8 +326,12 @@ class SpeechClient:
     # -- the calls ------------------------------------------------------------------------------
 
     async def capabilities(self) -> dict[str, Any]:
-        """``GET /v1/capabilities``: models, languages, features and limits of the deployment."""
-        return await self._json(_Call("GET", "/v1/capabilities", idempotent=True))
+        """``GET /v1/capabilities``: models, languages, features and limits, reduced to the known, bounded fields."""
+        raw = await self._json(_Call("GET", "/v1/capabilities", idempotent=True))
+        try:
+            return parse_capabilities(raw)
+        except CapabilitiesError as exc:
+            raise SpeechProtocolError(str(exc)) from None
 
     async def upload_file(
         self,
@@ -477,6 +493,8 @@ class SpeechClient:
         while True:
             try:
                 response = await self._http_send(call)
+            except BlockedTargetError as exc:
+                raise SpeechBlockedTargetError(str(exc)) from None
             except httpx.TransportError as exc:
                 if not await self._may_retry_transport(call, exc, attempt):
                     raise SpeechUnreachableError(
@@ -501,7 +519,7 @@ class SpeechClient:
         return self._http
 
     async def _may_retry_transport(self, call: _Call, exc: httpx.TransportError, attempt: int) -> bool:
-        safe = call.idempotent or isinstance(exc, httpx.ConnectError)
+        safe = call.idempotent or isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
         if not safe or attempt + 1 >= self._retry.attempts:
             return False
         delay = self._retry.delay(attempt, None)

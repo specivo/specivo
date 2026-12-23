@@ -15,8 +15,9 @@ never content). It looks up its own rows by the service's job id or the
 ``client_ref`` it sent.
 
 **Once per final job.** A job's end can arrive twice: as a webhook and by a
-poll, or as two webhooks with different ids (a redelivery the operator asked
-for). A job event whose job is final (``succeeded``, ``failed``,
+poll, or as a webhook delivered again (a redelivery keeps its ``webhook-id``;
+the receiver drops an id it saw in the last 24 hours, and this claim drops a
+job's end handed off in the last 48 hours, whatever the id). A job event whose job is final (``succeeded``, ``failed``,
 ``cancelled``) is queued only by the first to claim the job in Valkey
 (:data:`FINAL_CLAIM_PREFIX`, kept :data:`FINAL_CLAIM_TTL_SECONDS`); the others
 are dropped as ``duplicate``. A task that could not be queued gives the claim
@@ -27,6 +28,7 @@ This module never imports a transcript parser or any result handling.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Iterator, Mapping
@@ -154,7 +156,8 @@ async def is_final_claimed(job_id: str) -> bool:
 def _send(task_name: str, message: dict[str, Any]) -> None:
     from specivo.tasks import celery_app
 
-    celery_app.send_task(task_name, args=[message])
+    # No publish retry: a broker that is down is a 503, and the service delivers again.
+    celery_app.send_task(task_name, args=[message], retry=False)
 
 
 async def hand_off(event: HandOff) -> Outcome:
@@ -171,7 +174,8 @@ async def hand_off(event: HandOff) -> Outcome:
         logger.info("Speech event %s: the end of job %s was handed off already", event.event_id, job_id)
         return Outcome.DUPLICATE
     try:
-        _send(task_name, event.message())
+        # Publishing blocks on the broker: off the event loop, so one slow broker stalls no other request.
+        await asyncio.to_thread(_send, task_name, event.message())
     except Exception as exc:  # noqa: BLE001 - any broker failure means "not queued": give the claim back, retry
         if job_id is not None:
             await _release_final(job_id)

@@ -22,6 +22,8 @@ OpenAPI): the service follows no redirects. Nothing of the body is logged.
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
@@ -39,13 +41,16 @@ _receiver = SpeechWebhookService()
 _HEADERS = ("webhook-id", "webhook-timestamp", "webhook-signature")
 
 
+_DIGITS = re.compile(r"[0-9]{1,15}")
+
+
 def _too_large() -> AppError:
     return AppError(code="payload_too_large", message="Payload too large", status_code=413)
 
 
 async def _read_body(request: Request, limit: int) -> bytes:
     declared = request.headers.get("content-length")
-    if declared is not None and not declared.isdigit():
+    if declared is not None and not _DIGITS.fullmatch(declared):
         raise AppError(code="bad_request", message="Invalid Content-Length", status_code=400)
     if declared is not None and int(declared) > limit:
         raise _too_large()
@@ -77,7 +82,7 @@ async def receive_speech_webhook(request: Request, response: Response, db: DbSes
     """Verify one event of the speech service and hand it off (see the module docstring)."""
     settings = get_settings()
     declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > settings.speech_webhook_max_body_bytes:
+    if declared is not None and _DIGITS.fullmatch(declared) and int(declared) > settings.speech_webhook_max_body_bytes:
         raise _too_large()
     subject = rate_limit_subject(get_client_ip(request) or "unknown")
     await enforce_rate_limit(

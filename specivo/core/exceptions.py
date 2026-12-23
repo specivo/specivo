@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 from http import HTTPStatus
 
 from fastapi import Request, status
@@ -438,6 +439,9 @@ async def database_error_handler(request: Request, exc: Exception) -> JSONRespon
     )
 
 
+_SECRET_FIELD = re.compile(r"(?i)(key|secret|password|token)$")
+
+
 async def request_validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:  # noqa: ARG001
     """Convert Pydantic V2 RequestValidationError into the standard error envelope."""
     errors = []
@@ -447,6 +451,8 @@ async def request_validation_error_handler(request: Request, exc: RequestValidat
         field_parts = [str(p) for p in loc if p not in ("body", "query", "path", "header")]
         field = ".".join(field_parts) if field_parts else None
         raw_input = error.get("input")
+        if _SECRET_FIELD.search(field_parts[-1] if field_parts else ""):
+            raw_input = None  # never echo a key, secret or password back (proxies and client logs keep answers)
         if isinstance(raw_input, bytes):
             raw_input = raw_input.decode("utf-8", errors="replace")
         errors.append(

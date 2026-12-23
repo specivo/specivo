@@ -66,8 +66,7 @@ async def save_connection(
         receiver_mode=data.receiver_mode,
         enabled=data.enabled,
     )
-    row = await _service.save(db, patch, current_user, request)
-    await db.commit()
+    row = await _service.commit(db, await _service.save(db, patch, current_user, request))
     return SpeechConnectionOut.model_validate(describe(row))
 
 
@@ -81,8 +80,7 @@ async def check_connection(
     db: AsyncSession = DB_SESSION,
 ) -> SpeechConnectionOut:
     """Ask the service for its capabilities now; the result is in ``last_check`` (and the snapshot)."""
-    row = await _service.check(db)
-    await db.commit()
+    row = await _service.commit(db, await _service.check(db))
     return SpeechConnectionOut.model_validate(describe(row))
 
 
@@ -97,6 +95,5 @@ async def reregister_webhook(
     db: AsyncSession = DB_SESSION,
 ) -> SpeechConnectionOut:
     """Register the receiver again with a new signing secret and delete the old endpoint."""
-    row = await _service.reregister_webhook(db, current_user, request)
-    await db.commit()
+    row = await _service.commit(db, await _service.reregister_webhook(db, current_user, request))
     return SpeechConnectionOut.model_validate(describe(row))

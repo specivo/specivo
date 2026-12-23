@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import or_, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import secret_box
@@ -107,6 +107,10 @@ class WebhookResult:
     rejection: Rejection | None = None
 
 
+#: Unix seconds in ASCII digits (``str.isdigit`` also takes superscripts, which ``int`` refuses).
+_TIMESTAMP_RE = re.compile(r"[0-9]{1,12}")
+
+
 def decode_secret(secret: str) -> bytes:
     """The HMAC key of a ``whsec_<base64>`` secret; ``ValueError`` for anything else."""
     raw = secret.removeprefix(_SECRET_PREFIX)
@@ -133,7 +137,7 @@ def verify(secret: str, headers: Mapping[str, str], body: bytes, now: float) -> 
     offered = headers.get("webhook-signature") or ""
     if not (webhook_id and raw_timestamp and offered):
         raise WebhookRejectedError("missing_headers")
-    if not _WEBHOOK_ID_RE.fullmatch(webhook_id) or not raw_timestamp.isdigit() or len(raw_timestamp) > 12:
+    if not _WEBHOOK_ID_RE.fullmatch(webhook_id) or not _TIMESTAMP_RE.fullmatch(raw_timestamp):
         raise WebhookRejectedError("invalid_signature")
     timestamp = int(raw_timestamp)
     expected = signature(secret, webhook_id, timestamp, body)
@@ -184,10 +188,20 @@ async def _note(session: AsyncSession, column: str) -> None:
     """Set the connection's ``webhook_last_<column>_at`` to now, at most once per :data:`NOTE_INTERVAL`."""
     now = utcnow()
     attribute = getattr(SpeechConnection, f"webhook_last_{column}_at")
+    # SKIP LOCKED: while an administrator saves the connection (the row is locked during calls to
+    # the service) the note is skipped rather than holding the delivery; ``updated_at`` stays the
+    # time of the last change by an administrator.
+    unlocked = (
+        select(SpeechConnection.id)
+        .where(SpeechConnection.id == SPEECH_CONNECTION_ID, or_(attribute.is_(None), attribute < now - NOTE_INTERVAL))
+        .with_for_update(skip_locked=True)
+        .scalar_subquery()
+    )
     await session.execute(
         update(SpeechConnection)
-        .where(SpeechConnection.id == SPEECH_CONNECTION_ID, or_(attribute.is_(None), attribute < now - NOTE_INTERVAL))
-        .values({attribute: now})
+        .where(SpeechConnection.id == unlocked)
+        .values({attribute: now, SpeechConnection.updated_at: SpeechConnection.updated_at})
+        .execution_options(synchronize_session=False)
     )
 
 
@@ -229,10 +243,11 @@ class SpeechWebhookService:
         if secret is None:
             raise WebhookRejectedError("not_configured")
         try:
-            webhook_id = verify(secret, headers, body, utcnow().timestamp() if now is None else now)
+            decode_secret(secret)
         except ValueError:
             logger.warning("Speech webhook secret is not a whsec_ secret; register the webhook again")
             raise WebhookRejectedError("secret_unreadable") from None
+        webhook_id = verify(secret, headers, body, utcnow().timestamp() if now is None else now)
         return parse_event(webhook_id, body)
 
     async def _hand_off(self, event: handoff.HandOff) -> handoff.Outcome:

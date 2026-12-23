@@ -30,7 +30,7 @@ _SENSITIVE_PATTERNS = re.compile(
 )
 
 # Specivo Speech API keys (``ssk_...``) and webhook signing secrets (``whsec_...``), wherever they appear.
-_SPEECH_SECRET_PATTERN = re.compile(r"\b(ssk_|whsec_)[A-Za-z0-9+/=_-]+")
+_SPEECH_SECRET_PATTERN = re.compile(r"(?<![A-Za-z0-9])(ssk_|whsec_)[A-Za-z0-9+/=_-]+")
 
 # Email addresses: user part → masked
 _EMAIL_PATTERN = re.compile(r"([a-zA-Z0-9_.+-]+)@([a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)")

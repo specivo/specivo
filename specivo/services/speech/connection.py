@@ -32,8 +32,9 @@ Every save and registration is audited as ``speech_connection_changed``.
 
 from __future__ import annotations
 
-import ipaddress
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -45,11 +46,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import secret_box
-from specivo.core.app_url import absolute_url, app_url_problem, is_local_host
+from specivo.core.app_url import absolute_url, app_url_host, app_url_problem
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.core.net_safety import Resolver, is_public_address, system_resolver
+from specivo.core.net_safety import Resolver, is_blocked_literal
 from specivo.core.utils import utcnow
 from specivo.models.speech_connection import (
     RECEIVER_MODES,
@@ -61,8 +62,9 @@ from specivo.models.speech_connection import (
 from specivo.models.user import User
 from specivo.services.ai_provider_service import check_base_url
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
-from specivo.services.speech.client import SpeechClient, SpeechError, SpeechProtocolError
+from specivo.services.speech.client import RetryPolicy, SpeechClient, SpeechError, SpeechProtocolError
 from specivo.services.speech.handoff import JOB_EVENTS
+from specivo.services.speech.transport import PROBLEMS, PinnedTransport, loopback_allowed, resolve, target_problem
 
 logger = logging.getLogger(__name__)
 
@@ -71,21 +73,25 @@ WEBHOOK_PATH = "/api/v1/integrations/speech/webhook/"
 WEBHOOK_DESCRIPTION = "Specivo"
 _KEY_MAX = 1000
 
-#: Tests point every client this module makes at a fake service (``tests/fixtures/speech_service.py``).
+#: Tests point every client this module makes at a fake service (``tests/fixtures/speech_service.py``),
+#: and give host names an address with ``resolver``; the target checks of :class:`PinnedTransport` still apply.
 transport_override: httpx.AsyncBaseTransport | None = None
+resolver: Resolver | None = None
 
 _audit = SecurityAuditService()
 
 
-def make_client(base_url: str, api_key: str) -> SpeechClient:
+def make_client(base_url: str, api_key: str, *, retry: RetryPolicy | None = None) -> SpeechClient:
     """A client of the service at *base_url* with the instance's timeouts (use it with ``async with``)."""
     settings = get_settings()
+    inner = transport_override or httpx.AsyncHTTPTransport(retries=0)
     return SpeechClient(
         base_url,
         api_key,
-        transport=transport_override,
+        transport=PinnedTransport(inner, resolver=resolver),
         timeout=settings.speech_request_timeout_seconds,
         transfer_timeout=settings.speech_transfer_timeout_seconds,
+        retry=retry or RetryPolicy(),
     )
 
 
@@ -95,8 +101,16 @@ def webhook_url() -> str:
 
 
 def default_receiver_mode() -> str:
-    """``webhook`` when ``APP_URL`` is an address others can reach, else ``poll``."""
-    return "webhook" if app_url_problem(get_settings().app_url) is None else "poll"
+    """``webhook`` when ``APP_URL`` is an address others can reach, else ``poll``.
+
+    Not reachable: unset, this machine, or a private IP literal (the service
+    refuses receivers on private addresses unless its operator allows them).
+    A host name is not resolved here; an administrator can always pick ``poll``.
+    """
+    app_url = get_settings().app_url
+    if app_url_problem(app_url) is not None or is_blocked_literal(app_url_host(app_url or "")):
+        return "poll"
+    return "webhook"
 
 
 def _origin(url: str) -> tuple[str, str | None, int | None]:
@@ -108,35 +122,51 @@ def service_host(url: str | None) -> str | None:
     return urlsplit(url).hostname if url else None
 
 
-async def _is_private_host(host: str, port: int, resolver: Resolver | None) -> bool:
-    """Whether *host* is this machine or names only non-public addresses (a name that does not resolve is not)."""
-    if is_local_host(host):
-        return True
-    try:
-        addresses = [ipaddress.ip_address(host.strip("[]"))]
-    except ValueError:
-        try:
-            raw = await (resolver or system_resolver)(host, port)
-        except OSError, UnicodeError, ValueError:
-            return False
-        addresses = [ipaddress.ip_address(a.split("%", 1)[0]) for a in raw]
-    return bool(addresses) and not any(is_public_address(a) for a in addresses)
+async def check_speech_base_url(value: str, host_resolver: Resolver | None = None) -> str:
+    """The service's base URL as stored, without ``/v1``; 422 on ``base_url`` for a URL or a target it may not use.
 
-
-async def check_speech_base_url(value: str, resolver: Resolver | None = None) -> str:
-    """The service's base URL as stored: the AI provider rules, ``https`` unless the host is private, no ``/v1``."""
-    url = check_base_url(value)
+    The AI provider rules apply (http(s), a host, no user name, password,
+    query or fragment), and a ``?``, ``#`` or ``@`` is refused even when empty.
+    The host is resolved now and every address is checked by
+    :func:`~specivo.services.speech.transport.target_problem` (``https``
+    unless private; never link-local, metadata or unspecified; loopback only
+    with ``SPEECH_ALLOW_LOOPBACK``). Each request checks again
+    (:class:`~specivo.services.speech.transport.PinnedTransport`). A plain
+    ``http`` host that does not resolve is refused; an ``https`` one is
+    saved, and the capabilities check reports it unreachable.
+    """
+    raw = (value or "").strip()
+    if any(mark in raw for mark in "?#") or "@" in urlsplit(raw).netloc:
+        raise ValidationError(
+            _("The base URL must not hold a user name, password, query or fragment; enter the key in its own field"),
+            field="base_url",
+        )
+    url = check_base_url(raw)
     if url.endswith("/v1"):
         url = url.removesuffix("/v1")
     parts = urlsplit(url)
-    if parts.scheme == "http":
-        port = parts.port or 80
-        if not await _is_private_host(parts.hostname or "", port, resolver):
-            raise ValidationError(
-                _("Use https:// for a speech service outside your own network; http:// is only for private hosts"),
-                field="base_url",
-            )
-    return url
+    host = parts.hostname or ""
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        addresses = await resolve(host, port, host_resolver or resolver)
+    except OSError:
+        if parts.scheme == "https":
+            return url
+        addresses = []
+    problem = target_problem(addresses, parts.scheme, allow_loopback=loopback_allowed())
+    if problem is None:
+        return url
+    logger.info("Speech service URL refused: %s (%s)", host, PROBLEMS[problem])
+    if problem == "public_http":
+        message = _("Use https:// for a speech service outside your own network; http:// is only for private hosts")
+    elif problem == "no_address":
+        message = _("The host of this http:// URL does not resolve")
+    else:
+        message = _(
+            "Specivo does not connect to this address: link-local, cloud metadata, unspecified, "
+            "multicast, or loopback while SPEECH_ALLOW_LOOPBACK is off"
+        )
+    raise ValidationError(message, field="base_url")
 
 
 async def get_connection(session: AsyncSession, *, for_update: bool = False) -> SpeechConnection | None:
@@ -300,8 +330,8 @@ async def _delete_endpoint(stale: _StaleEndpoint) -> None:
         logger.warning("Speech webhook endpoint %s not deleted at the service: %s", stale.endpoint_id, exc.code)
 
 
-async def _register_endpoint(row: SpeechConnection, api_key: str) -> None:
-    """Register the receiver at the service and keep the new endpoint and secret on *row*."""
+async def _register_endpoint(row: SpeechConnection, api_key: str) -> _StaleEndpoint:
+    """Register the receiver at the service and keep the new endpoint and secret on *row*; the endpoint, for undo."""
     try:
         async with make_client(row.base_url, api_key) as client:
             endpoint = await client.register_webhook_endpoint(
@@ -323,6 +353,27 @@ async def _register_endpoint(row: SpeechConnection, api_key: str) -> None:
     row.webhook_endpoint_id = endpoint_id[:100]
     row.webhook_secret_encrypted = secret_box.encrypt(secret, SPEECH_WEBHOOK_SECRET_PURPOSE)
     row.webhook_registered_at = utcnow()
+    return _StaleEndpoint(row.base_url, api_key, row.webhook_endpoint_id)
+
+
+@dataclass(slots=True)
+class SavedConnection:
+    """A save not yet committed: the row, the endpoint it replaced and the one it registered."""
+
+    row: SpeechConnection
+    stale: _StaleEndpoint | None = None
+    fresh: _StaleEndpoint | None = None
+
+    @asynccontextmanager
+    async def undone_on_error(self) -> AsyncIterator[None]:
+        """On any error inside, delete the endpoint this save registered (its secret would be lost), then re-raise."""
+        try:
+            yield
+        except BaseException:
+            if self.fresh is not None:
+                await _delete_endpoint(self.fresh)
+                self.fresh = None
+            raise
 
 
 def _take_endpoint(row: SpeechConnection, api_key: str | None) -> _StaleEndpoint | None:
@@ -341,39 +392,54 @@ class SpeechConnectionService:
 
     async def save(
         self, session: AsyncSession, patch: ConnectionPatch, actor: User, request: Request | None = None
-    ) -> SpeechConnection:
-        row = await get_connection(session, for_update=True)
-        plan = await self._plan(row, patch)
+    ) -> SavedConnection:
+        """Check and apply *patch*; finish with :meth:`commit`, which also deletes a replaced endpoint."""
+        # The check runs before the row is locked: it may take a while, and nothing waits on it.
+        plan = await self._plan(await get_connection(session), patch)
         if plan.api_key is not None:
             plan.check = await run_check(plan.base_url, plan.api_key)
         if plan.enabled and not plan.check.ok:
             raise _check_refused(plan.check)
+        row = await get_connection(session, for_update=True)
+        plan = await self._plan(row, patch, plan.check)
         before = _snapshot(row)
         old_key = _stored_key(row)
         if row is None:
             row = SpeechConnection(id=SPEECH_CONNECTION_ID, base_url=plan.base_url)
             session.add(row)
-        stale = self._release_endpoint(row, plan, old_key)
+        saved = SavedConnection(row, stale=self._release_endpoint(row, plan, old_key))
         self._apply(row, plan, actor)
         if plan.enabled and plan.receiver_mode == "webhook" and row.webhook_endpoint_id is None and plan.api_key:
-            await _register_endpoint(row, plan.api_key)
-        await session.flush()
-        await self._audit_save(session, row, before, plan, actor, request)
-        if stale is not None:
-            await _delete_endpoint(stale)
-        return row
+            saved.fresh = await _register_endpoint(row, plan.api_key)
+        async with saved.undone_on_error():
+            await session.flush()
+            await self._audit_save(session, row, before, plan, actor, request)
+        return saved
 
-    async def check(self, session: AsyncSession) -> SpeechConnection:
+    async def check(self, session: AsyncSession) -> SavedConnection:
         """Ask the service for its capabilities now and keep the snapshot or the error; 409 without a key."""
-        row, api_key = self._key_or_conflict(await get_connection(session, for_update=True))
-        _record_check(row, await run_check(row.base_url, api_key))
+        row, api_key = self._key_or_conflict(await get_connection(session))
+        check = await run_check(row.base_url, api_key)
+        row, _key = self._key_or_conflict(await get_connection(session, for_update=True))
+        _record_check(row, check)
         await session.flush()
-        return row
+        return SavedConnection(row)
+
+    @staticmethod
+    async def commit(session: AsyncSession, saved: SavedConnection) -> SpeechConnection:
+        """Commit a save; then delete the endpoint it replaced, or, when the commit fails, the one it registered."""
+        async with saved.undone_on_error():
+            await session.commit()
+        if saved.stale is not None:
+            await _delete_endpoint(saved.stale)
+        # ``updated_at`` is set by the database on update and expired by the flush: load it now, not lazily.
+        await session.refresh(saved.row, attribute_names=["updated_at"])
+        return saved.row
 
     async def reregister_webhook(
         self, session: AsyncSession, actor: User, request: Request | None = None
-    ) -> SpeechConnection:
-        """Register a new endpoint (a new secret), then delete the old one; 409 outside ``webhook`` mode."""
+    ) -> SavedConnection:
+        """Register a new endpoint (a new secret); :meth:`commit` deletes the old one. 409 outside ``webhook`` mode."""
         row, api_key = self._key_or_conflict(await get_connection(session, for_update=True))
         if row.receiver_mode != "webhook":
             raise AppError(
@@ -381,10 +447,18 @@ class SpeechConnectionService:
                 message=_("The connection polls for results; switch it to webhook mode first"),
                 status_code=409,
             )
-        stale = _take_endpoint(row, api_key)
-        await _register_endpoint(row, api_key)
+        saved = SavedConnection(row, stale=_take_endpoint(row, api_key))
+        saved.fresh = await _register_endpoint(row, api_key)
         row.updated_by_id = actor.id
-        await session.flush()
+        async with saved.undone_on_error():
+            await session.flush()
+            await self._audit_reregistered(session, row, actor, request)
+        return saved
+
+    @staticmethod
+    async def _audit_reregistered(
+        session: AsyncSession, row: SpeechConnection, actor: User, request: Request | None
+    ) -> None:
         await _audit.log_event(
             session,
             AuditEvent.SPEECH_CONNECTION_CHANGED,
@@ -400,9 +474,6 @@ class SpeechConnectionService:
             },
             request=request,
         )
-        if stale is not None:
-            await _delete_endpoint(stale)
-        return row
 
     # -- helpers --------------------------------------------------------------------------------
 
@@ -418,7 +489,7 @@ class SpeechConnectionService:
         return row, key
 
     @staticmethod
-    async def _plan(row: SpeechConnection | None, patch: ConnectionPatch) -> _Plan:
+    async def _plan(row: SpeechConnection | None, patch: ConnectionPatch, check: _Check | None = None) -> _Plan:
         raw_url = patch.base_url if patch.base_url is not None else (row.base_url if row is not None else None)
         if raw_url is None:
             raise ValidationError(_("Enter the speech service's base URL"), field="base_url")
@@ -433,14 +504,28 @@ class SpeechConnectionService:
             key_changed=key_changed,
             receiver_mode=_receiver_mode(row, patch.receiver_mode),
             enabled=enabled,
+            check=check or _Check(),
         )
 
     @staticmethod
     def _release_endpoint(row: SpeechConnection, plan: _Plan, old_key: str | None) -> _StaleEndpoint | None:
-        """Take the endpoint off the row when it no longer fits: poll mode, or another server."""
+        """Take the endpoint off the row when it no longer fits: poll mode, another server, another key or none.
+
+        A new key may belong to another tenant of the service: the old endpoint
+        is deleted with the old key and a new one registered with the new key.
+
+        Removing the key drops the endpoint too (deleted at the service with
+        the old key, the secret cleared): without a key Specivo could no longer
+        delete it, and the receiver would keep taking its events.
+        """
         if row.webhook_endpoint_id is None and row.webhook_secret_encrypted is None:
             return None
-        if plan.receiver_mode == "poll" or _origin(row.base_url) != _origin(plan.base_url):
+        if (
+            plan.receiver_mode == "poll"
+            or plan.api_key is None
+            or plan.key_changed
+            or _origin(row.base_url) != _origin(plan.base_url)
+        ):
             return _take_endpoint(row, old_key)
         return None
 

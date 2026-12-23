@@ -70,15 +70,23 @@ def source() -> Iterator[Source]:
         yield jobs
 
 
-async def test_nothing_runs_without_an_enabled_connection(
+async def test_nothing_runs_without_a_connection(
     db_session: AsyncSession, fake_speech: FakeSpeechService, source: Source, sent: list
 ) -> None:
     now = utcnow()
     source.add(fake_speech.add_job("succeeded")["id"], timedelta(minutes=3), now)
     assert (await SpeechPollService().run(db_session, now)).open == 0
-    await _connect(db_session, enabled=False)
-    assert (await SpeechPollService().run(db_session, now)).open == 0
     assert fake_speech.calls == [] and sent == []
+
+
+async def test_a_switched_off_connection_still_takes_the_results_of_jobs_sent(
+    db_session: AsyncSession, fake_speech: FakeSpeechService, source: Source, sent: list
+) -> None:
+    await _connect(db_session, enabled=False)
+    now = utcnow()
+    source.add(fake_speech.add_job("succeeded")["id"], timedelta(minutes=3), now)
+    assert (await SpeechPollService().run(db_session, now)).handed_off == 1
+    assert [message["event_type"] for _task, message in sent] == ["job.succeeded"]
 
 
 async def test_ended_jobs_are_handed_off_and_running_ones_wait(
@@ -122,7 +130,7 @@ async def test_a_job_polled_lately_waits_for_its_interval(
     assert len(fake_speech.calls) == 2
 
 
-async def test_a_job_open_for_a_day_is_handed_off_as_timed_out_without_asking_the_service(
+async def test_a_job_open_for_a_day_is_read_once_more_then_handed_off_as_timed_out(
     db_session: AsyncSession, fake_speech: FakeSpeechService, source: Source, sent: list
 ) -> None:
     await _connect(db_session)
@@ -130,10 +138,40 @@ async def test_a_job_open_for_a_day_is_handed_off_as_timed_out_without_asking_th
     job = fake_speech.add_job("running")
     source.add(job["id"], timedelta(hours=24, minutes=1), now)
     report = await SpeechPollService().run(db_session, now)
-    assert report.timed_out == 1 and fake_speech.calls == []
+    assert report.timed_out == 1
+    assert [c.path for c in fake_speech.calls] == [f"/v1/jobs/{job['id']}"]
     [(_task, message)] = sent
     assert message["event_type"] == "job.failed"
     assert message["data"]["job"]["error"]["code"] == "timed_out"
+    # The claim is taken: the next run neither asks nor hands off again.
+    again = await SpeechPollService().run(db_session, now + timedelta(hours=1))
+    assert again.timed_out == 0 and len(sent) == 1 and len(fake_speech.calls) == 1
+
+
+async def test_a_job_that_ended_just_before_the_give_up_keeps_its_real_result(
+    db_session: AsyncSession, fake_speech: FakeSpeechService, source: Source, sent: list
+) -> None:
+    await _connect(db_session)
+    now = utcnow()
+    job = fake_speech.add_job("running")
+    fake_speech.finish_job(job["id"])
+    source.add(job["id"], timedelta(hours=25), now)
+    report = await SpeechPollService().run(db_session, now)
+    assert report.timed_out == 0 and report.handed_off == 1
+    assert [message["event_type"] for _task, message in sent] == ["job.succeeded"]
+
+
+@pytest.mark.parametrize(("status", "code"), [(401, "unauthorized"), (403, "insufficient_scope")])
+async def test_a_refused_key_stops_the_run(
+    db_session: AsyncSession, fake_speech: FakeSpeechService, source: Source, sent: list, status: int, code: str
+) -> None:
+    await _connect(db_session)
+    now = utcnow()
+    for _ in range(3):
+        source.add(fake_speech.add_job("running")["id"], timedelta(minutes=5), now)
+    fake_speech.fail_next("/v1/jobs", status, code, times=3)
+    report = await SpeechPollService().run(db_session, now)
+    assert report.stopped == code and len(fake_speech.calls) == 1
 
 
 async def test_a_job_the_service_forgot_is_handed_off_as_not_found(

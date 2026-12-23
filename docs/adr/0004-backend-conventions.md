@@ -584,7 +584,15 @@ service's base URL, its API key and the signing secret of the webhook endpoint S
 `secret_box` purposes, `speech-api-key` and `speech-webhook-secret`; never returned, logged or audited), the receiver
 mode (`webhook` or `poll`) and the last capabilities snapshot. Only global administrators change it
 (`/api/v1/admin/speech/connection/`); a save checks `GET /v1/capabilities` first and is refused with the service's
-error when it would switch the connection on. The client (`specivo.services.speech.client`) retries 429/503/504 and
+error when it would switch the connection on. Administrator API keys and administrator agents may change it, as other
+instance settings (global administrators only; an agent working for a non-administrator is refused); every change is
+audited. Every request goes through `PinnedTransport` (`specivo.services.speech.transport`): the host is resolved per
+request, every answer checked (never link-local, cloud metadata, unspecified or multicast; loopback only with
+`SPEECH_ALLOW_LOOPBACK`; plain `http` only when all answers are private) and the connection pinned to a checked
+address with the host name kept for `Host` and TLS. The capabilities answer is reduced to a bounded Pydantic model
+(`specivo.services.speech.capabilities`) before it is stored. A replaced webhook endpoint is deleted at the service
+only after the commit, and an endpoint registered by a save that then fails is deleted again. The client
+(`specivo.services.speech.client`) retries 429/503/504 and
 connection errors only for calls that are safe to repeat (reads, deletes, creates with an `Idempotency-Key`), never
 follows a redirect and raises typed errors. The receiver `POST /api/v1/integrations/speech/webhook/` (with and without
 the slash, no session or key) checks size (413), a per-address rate limit (429), the Standard Webhooks signature over
