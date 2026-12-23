@@ -209,7 +209,7 @@ async def test_the_table_says_what_the_chart_draws(
 
     tiles = row_html(html, issues["tiles"].display_key)
     assert f"Follows {issues['found'].display_key}, delay: 2 days" in tiles
-    assert re.search(r"<td>\w[^<]*</td>\s*<td>0%</td>", tiles)
+    assert re.search(r'<td [^>]*data-label="Status">\w[^<]*</td>\s*<td [^>]*data-label="Done">0%</td>', tiles)
     assert f"Sub-issue of {issues['roof'].display_key}:" in tiles
     # The broken link is said once, as broken, not as a kept one too.
     assert "Follows" not in row_html(html, issues["walls"].display_key)
@@ -319,6 +319,8 @@ async def test_toolbar_groups_the_zoom_and_offers_the_pan_buttons(
         ("later", "Later"),
     ]
     assert 'data-msg-window="Shown: %(start)s to %(end)s"' in html
+    assert 'data-msg-pan-start="Already at the start of the timeline."' in html
+    assert 'data-msg-pan-end="Already at the end of the timeline."' in html
 
 
 async def test_no_pan_buttons_without_a_chart(client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld) -> None:
@@ -358,7 +360,19 @@ async def test_table_cells_carry_their_column_names_for_the_stacked_layout(
 ) -> None:
     row = row_html((await get(client, tw.alex, page_url(tw, DECEMBER))).text, issues["found"].display_key)
 
-    assert re.findall(r'<td class="sp-tl-cell" data-label="(\w+)">', row) == ["Start", "Due", "Status", "Done"]
+    assert re.findall(r'<td class="sp-tl-cell" role="cell" data-label="(\w+)">', row) == [
+        "Start",
+        "Due",
+        "Status",
+        "Done",
+    ]
+    # Explicit roles: the stacked layout changes the display of the table's parts, and some browsers then
+    # drop its semantics; the roles keep every cell under its column header.
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+    assert '<table class="sp-table sp-tl-table" role="table"' in html
+    assert re.search(r'<thead role="rowgroup">\s*<tr role="row">\s*<th scope="col" role="columnheader">Key</th>', html)
+    assert '<th scope="row" role="rowheader">' in row and row.count('role="cell"') == 7
+    assert 'role="rowheader" colspan=' in html  # the group headings
 
 
 async def test_unusable_filters_are_dropped_with_a_notice(client: AsyncClient, tw: TimelineWorld, issues) -> None:

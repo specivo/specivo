@@ -7,11 +7,12 @@
    new read (grouping, filters, a zoom preset) shows the preset's window around today again.
 
    At an end of the axis the button that would go further carries aria-disabled (it keeps the
-   focus, so a keyboard user pressing it again stays where they are); a press then only says the
-   window again. After every move the window shown is read out in the page's live region.
+   focus, so a keyboard user pressing it again stays where they are); a press then says that the
+   window is already at that end. After every move, and after a zoom preset changed the window in
+   place (no page load to announce it), the days shown are read out in the page's live region.
 
-   An extension of the chart through window.spTimeline.onTimeline, like the drag and keyboard
-   modules. */
+   An extension of the chart through window.spTimeline (onTimeline for the draws, controllers()
+   for the charts mounted now), like the drag and keyboard modules. */
 
 import { formatDay } from './timeline-chart';
 import { DAY_MS, fill, panEdges, panRange } from './timeline-layout';
@@ -19,10 +20,9 @@ import { announce } from './timeline-reschedule';
 
 const GROUP_SELECTOR = '[data-tl-pan]';
 const BUTTON_SELECTOR = '[data-tl-pan-to]';
+const ZOOM_SELECTOR = '[data-tl-zoom]';
 const BODY_SELECTOR = '#sp-timeline';
 
-/** The controllers of the mounted charts, by chart element. */
-const controllers = new Map();
 /** The ECharts instances that already report their dataZoom changes to us. */
 const watched = new WeakSet();
 
@@ -63,57 +63,80 @@ function windowText(controller, view) {
     return fill(message, { start: formatDay(view.start), end: formatDay(last) });
 }
 
+/** Read out *prefix* (if any) and the days *controller*'s chart shows now. */
+function sayWindow(controller, prefix) {
+    const view = windowOf(controller.state);
+    if (!view) return;
+    announce([prefix, windowText(controller, view)].filter(Boolean).join(' '));
+}
+
 /** Move the window of *controller*'s chart: *move* is earlier, today or later. */
 export function pan(controller, move) {
     const state = controller.state;
     const view = windowOf(state);
     if (!view) return;
     const range = panRange(move, view, state.model.axis, state.model.todayMs);
-    if (!range) return;
-    if (range.start !== view.start || range.end !== view.end) {
+    if (range && (range.start !== view.start || range.end !== view.end)) {
         state.chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, startValue: range.start, endValue: range.end });
     }
     syncPan(controller);
-    announce(windowText(controller, windowOf(state) || range));
+    sayWindow(controller, '');
 }
 
-function onClick(event) {
+/** The controllers of the charts inside the page body *body*. */
+function controllersIn(api, body) {
+    return api.controllers().filter((controller) => body.contains(controller.el));
+}
+
+function onPanClick(api, event) {
     const button = event.target instanceof Element ? event.target.closest(BUTTON_SELECTOR) : null;
     const body = button && button.closest(BODY_SELECTOR);
     if (!body) return;
     event.preventDefault();
     const move = button.getAttribute('data-tl-pan-to');
-    controllers.forEach((controller, el) => {
-        if (!body.contains(el)) return;
-        if (button.getAttribute('aria-disabled') === 'true') {
-            const view = windowOf(controller.state);
-            if (view) announce(windowText(controller, view));
-            return;
-        }
-        pan(controller, move);
+    const stuck = button.getAttribute('aria-disabled') === 'true';
+    controllersIn(api, body).forEach((controller) => {
+        if (stuck) sayWindow(controller, controller.el.getAttribute(`data-msg-pan-${move === 'earlier' ? 'start' : 'end'}`));
+        else pan(controller, move);
     });
 }
 
-function forgetGone() {
-    controllers.forEach((_controller, el) => {
-        if (!document.body.contains(el)) controllers.delete(el);
+/**
+ * A zoom preset changed the window in place (timeline.js handled the click and kept the page):
+ * say which preset and the days it shows, as a page load would have made itself heard.
+ */
+function onZoomClick(api, event) {
+    const link = event.target instanceof Element ? event.target.closest(ZOOM_SELECTOR) : null;
+    const body = link && link.closest(BODY_SELECTOR);
+    if (!body || !event.defaultPrevented) return;
+    const name = link.textContent.trim();
+    controllersIn(api, body).forEach((controller) => sayWindow(controller, name ? `${name}.` : ''));
+}
+
+/** Keep the buttons in step with a window the slider, a drag or Shift + wheel moved (once a frame). */
+function watchChart(controller) {
+    const chart = controller.state.chart;
+    if (!chart || watched.has(chart)) return;
+    watched.add(chart);
+    let frame = 0;
+    chart.on('datazoom', () => {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+            frame = 0;
+            syncPan(controller);
+        });
     });
 }
 
 /** Wire the pan buttons to every timeline *api* (window.spTimeline) mounts. */
 export function initTimelinePan(api) {
-    if (!api || typeof api.onTimeline !== 'function') return;
-    document.addEventListener('click', onClick);
+    if (!api || typeof api.onTimeline !== 'function' || typeof api.controllers !== 'function') return;
+    document.addEventListener('click', (event) => onPanClick(api, event));
+    // After timeline.js's own listener (added earlier), which decides whether the zoom stays in place.
+    document.addEventListener('click', (event) => onZoomClick(api, event));
     api.onTimeline((controller, event) => {
-        forgetGone();
-        controllers.set(controller.el, controller);
         if (event !== 'draw') return;
-        const chart = controller.state.chart;
-        if (chart && !watched.has(chart)) {
-            watched.add(chart);
-            // The slider, a drag or Shift + wheel move the window too.
-            chart.on('datazoom', () => syncPan(controller));
-        }
+        watchChart(controller);
         syncPan(controller);
     });
 }

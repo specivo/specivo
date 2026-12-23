@@ -85,7 +85,7 @@ export const PAN_MOVES = Object.freeze(['earlier', 'today', 'later']);
  * The window a pan button shows: the visible span *view* ({start, end}) moved
  * by one span earlier or later, or centred on today's day (a whole day
  * boundary), kept inside the axis with its length unchanged; null for an
- * unknown move or an empty window.
+ * unknown move, an empty window, or Today without a known today.
  */
 export function panRange(move, view, axis, todayMs) {
     if (!view || !axis || !PAN_MOVES.includes(move)) return null;
@@ -94,10 +94,8 @@ export function panRange(move, view, axis, todayMs) {
     let start = view.start;
     if (move === 'earlier') start -= length;
     else if (move === 'later') start += length;
-    else {
-        const today = Number.isFinite(todayMs) ? todayMs : view.start;
-        start = Math.round((today + DAY_MS / 2 - length / 2) / DAY_MS) * DAY_MS;
-    }
+    else if (Number.isFinite(todayMs)) start = Math.round((todayMs + DAY_MS / 2 - length / 2) / DAY_MS) * DAY_MS;
+    else return null;
     start = Math.min(Math.max(start, axis.min), axis.max - length);
     return { start, end: start + length };
 }

@@ -72,8 +72,8 @@ are in date order.
   a little before today. Changing the grouping or the filters keeps the zoom.
 - **Earlier** and **Later**, next to the zoom, move the window back or on by its own width: with
   **Weeks**, by about three months. **Today** centres the window on today. They work from the
-  keyboard like any button; at the first or last day of the chart, the button that would go further
-  does nothing. Where you moved to is not part of the address: reloading the page, or changing the
+  keyboard like any button, and a screen reader reads out the days shown after each move. At the
+  first or last day of the chart, the button that would go further stays where it is and says so. Where you moved to is not part of the address: reloading the page, or changing the
   zoom, the grouping or the filters, starts again a little before today.
 - The slider under the chart moves and stretches the window: drag it, or drag one of its ends.
 - Over the chart, <kbd>Ctrl</kbd> + mouse wheel zooms, <kbd>Shift</kbd> + mouse wheel moves sideways,

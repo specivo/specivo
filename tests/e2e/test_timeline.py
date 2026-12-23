@@ -40,9 +40,16 @@ X_CHANGED = (
 )
 #: Page function: the dataZoom window no longer starts at *start* (ms).
 WINDOW_MOVED = (
-    "start => { const z = document.querySelector('[data-sp-timeline]'); let w = null;"
-    " window.spTimeline.onTimeline((c) => { if (c.el === z) w = c.state.chart.getOption().dataZoom[0].startValue; });"
+    "start => { const z = document.querySelector('[data-sp-timeline]');"
+    " const c = window.spTimeline.controllers().find((x) => x.el === z);"
+    " const w = c && c.state.chart ? c.state.chart.getOption().dataZoom[0].startValue : null;"
     " return w !== null && Math.abs(w - start) > 1000; }"
+)
+#: Page function: the words the chart uses for the days *start* to *end* (ms, exclusive end) in the live region.
+SHOWN = (
+    "([a, b]) => { const f = (ms) => spFormatDate(new Date(ms),"
+    " {timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric'});"
+    " return `Shown: ${f(a)} to ${f(b - 86400000)}`; }"
 )
 DAY_MS = 86_400_000
 XSS_TITLE = '<img src=x onerror="window.__tlXss=1"> Fix <b>the</b> gate'
@@ -259,12 +266,16 @@ def test_pan_buttons_move_the_window_with_the_keyboard(admin_page: Page, world: 
     tl.zoom_link("Months").focus()
     admin_page.keyboard.press("Tab")
     expect(tl.pan_button("Earlier")).to_be_focused()
+    bar = f'[ecmeta_sp_mark="bar"][ecmeta_sp_ref="{world["issues"]["found"]}"]'
+    bar_x = tl.box(tl.mark("bar", world["issues"]["found"]))["x"]
     admin_page.keyboard.press("Enter")
     admin_page.wait_for_function(WINDOW_MOVED, arg=start)
     earlier = tl.zoom_window()
     assert earlier[0] == pytest.approx(start - span) and earlier[1] - earlier[0] == pytest.approx(span), earlier
     expect(tl.pan_button("Earlier")).to_be_focused()
-    expect(tl.live).to_contain_text("Shown:")
+    # The bar moved on screen (right, or out of the window), and the days shown were read out.
+    admin_page.wait_for_function(X_CHANGED, arg=[bar, bar_x])
+    expect(tl.live).to_have_text(admin_page.evaluate(SHOWN, earlier))
 
     # Later, with Space, brings the same window back.
     admin_page.keyboard.press("Tab")
@@ -282,8 +293,9 @@ def test_pan_buttons_move_the_window_with_the_keyboard(admin_page: Page, world: 
     admin_page.keyboard.press("Enter")
     admin_page.wait_for_function(WINDOW_MOVED, arg=start + span)
     centred = tl.zoom_window()
-    today = datetime.combine(datetime.now(UTC).date(), datetime.min.time(), UTC).timestamp() * 1000
-    assert abs((centred[0] + centred[1]) / 2 - (today + DAY_MS / 2)) <= DAY_MS, (centred, today)
+    today = tl.today_ms()
+    # Whole days: with an even number of them the middle is half a day after today's.
+    assert abs((centred[0] + centred[1]) / 2 - (today + DAY_MS / 2)) <= DAY_MS / 2, (centred, today)
     assert centred[1] - centred[0] == pytest.approx(span)
 
     # At the start of the axis Earlier says so (aria-disabled), keeps the focus and moves nothing.
@@ -300,16 +312,18 @@ def test_pan_buttons_move_the_window_with_the_keyboard(admin_page: Page, world: 
     admin_page.keyboard.press("Enter")
     expect(tl.pan_button("Earlier")).to_be_focused()
     assert tl.zoom_window() == at_start
+    expect(tl.live).to_have_text("Already at the start of the timeline. " + admin_page.evaluate(SHOWN, at_start))
     expect(tl.pan_button("Later")).not_to_have_attribute("aria-disabled", "true")
 
-    # A bar moved on screen, the chart was not read again and the address is the same.
+    # The chart was not read again and the address is the same.
     assert int(tl.chart.get_attribute("data-tl-drawn") or 0) == drawn
     assert admin_page.url == url
 
-    # A zoom preset shows its window around today again, and the buttons follow it.
+    # A zoom preset shows its window around today again, says so, and the buttons follow it.
     tl.zoom_link("Days").click()
     admin_page.wait_for_function(WINDOW_MOVED, arg=at_start[0])
     expect(tl.pan_button("Earlier")).not_to_have_attribute("aria-disabled", "true")
+    expect(tl.live).to_have_text("Days. " + admin_page.evaluate(SHOWN, tl.zoom_window()))
 
     # The pure move (timeline-layout.js panRange): one span, kept inside the axis, today centred.
     out = admin_page.evaluate(
@@ -327,6 +341,7 @@ def test_pan_buttons_move_the_window_with_the_keyboard(admin_page: Page, world: 
             clampEnd: iso(L.panRange('later', {start: axis.max - 20 * D, end: axis.max - 6 * D}, axis, 0)),
             todayEdge: iso(L.panRange('today', view, axis, axis.max - D)),
             whole: iso(L.panRange('later', {start: axis.min - D, end: axis.max + D}, axis, 0)),
+            noToday: L.panRange('today', view, axis, NaN),
             unknown: L.panRange('sideways', view, axis, 0),
             edges: [L.panEdges({start: axis.min, end: axis.min + 14 * D}, axis),
                     L.panEdges({start: axis.max - 14 * D, end: axis.max}, axis),
@@ -342,6 +357,7 @@ def test_pan_buttons_move_the_window_with_the_keyboard(admin_page: Page, world: 
     assert out["todayEdge"] == ["2027-02-15", "2027-03-01"]
     assert out["whole"] == ["2026-11-01", "2027-03-01"]
     assert out["unknown"] is None
+    assert out["noToday"] is None
     assert out["edges"] == [
         {"atStart": True, "atEnd": False},
         {"atStart": False, "atEnd": True},

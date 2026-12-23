@@ -509,7 +509,16 @@ function watchPage() {
 /** Draw every timeline on the page, and the ones an htmx swap brings. */
 export function initTimelines() {
     // The pure layout functions too, for tests and for rescheduling (timeline-drag.js adds dragRules).
-    window.spTimeline = { mount: mountTimeline, onTimeline, addDecorator, layout, buildModel, tickLabel };
+    // controllers(): the charts mounted now, read without registering a listener (timeline-pan.js, tests).
+    window.spTimeline = {
+        mount: mountTimeline,
+        onTimeline,
+        controllers: () => Array.from(mounted.values(), controllerOf),
+        addDecorator,
+        layout,
+        buildModel,
+        tickLabel,
+    };
     watchPage();
     document.querySelectorAll(SELECTOR).forEach(mountTimeline);
 }
