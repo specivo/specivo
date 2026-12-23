@@ -200,6 +200,8 @@
 .sp-sprint-issue-row:hover {
   background: var(--sp-accent-subtle);
 }
+/* Full-width row in a list that clips its overflow: the ring goes inside. */
+.sp-sprint-issue-row:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }
 .sp-sprint-issue-key {
   font-family: var(--sp-font-mono);
   font-size: var(--sp-font-size-xs);

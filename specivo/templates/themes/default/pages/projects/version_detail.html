@@ -80,10 +80,10 @@
   <div>
     <div class="vd-section-header">
       <h2 class="vd-section-title">{% trans %}Issues{% endtrans %}</h2>
-      <div class="filter-tabs">
-        <button class="filter-tab" :class="{ active: filter === 'all' }" @click="filter = 'all'">{% trans %}All{% endtrans %} <span class="count">{{ total_count }}</span></button>
-        <button class="filter-tab" :class="{ active: filter === 'open' }" @click="filter = 'open'">{% trans %}Open{% endtrans %} <span class="count">{{ open_count }}</span></button>
-        <button class="filter-tab" :class="{ active: filter === 'closed' }" @click="filter = 'closed'">{% trans %}Closed{% endtrans %} <span class="count">{{ closed_count }}</span></button>
+      <div class="filter-tabs" role="group" aria-label="{{ _('Show issues') }}">
+        <button type="button" class="filter-tab" :class="{ active: filter === 'all' }" :aria-pressed="filter === 'all' ? 'true' : 'false'" @click="filter = 'all'">{% trans %}All{% endtrans %} <span class="count">{{ total_count }}</span></button>
+        <button type="button" class="filter-tab" :class="{ active: filter === 'open' }" :aria-pressed="filter === 'open' ? 'true' : 'false'" @click="filter = 'open'">{% trans %}Open{% endtrans %} <span class="count">{{ open_count }}</span></button>
+        <button type="button" class="filter-tab" :class="{ active: filter === 'closed' }" :aria-pressed="filter === 'closed' ? 'true' : 'false'" @click="filter = 'closed'">{% trans %}Closed{% endtrans %} <span class="count">{{ closed_count }}</span></button>
       </div>
     </div>
 

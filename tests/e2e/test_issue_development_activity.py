@@ -343,7 +343,7 @@ def test_mobile_width_has_no_horizontal_scroll(admin_page: Page, dev_issue: dict
 
 def _open_edit(page: Page, project_key: str) -> Locator:
     page.goto(f"/projects/{project_key}/settings/")
-    page.get_by_role("link", name="Repositories").click()
+    page.get_by_role("button", name="Repositories", exact=True).click()
     card = page.get_by_test_id("repositories-card")
     expect(card).to_be_visible()
     card.get_by_role("button", name="Edit").first.click()

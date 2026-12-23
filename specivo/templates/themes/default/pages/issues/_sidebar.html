@@ -89,7 +89,7 @@
 
     {# Assignee #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Assignee{% endtrans %}</label>
+      <label style="{{ lbl }}" for="issue-sidebar-assignee">{% trans %}Assignee{% endtrans %}</label>
       {% if issue.assigned_to %}
       <div style="display: flex; align-items: center; gap: var(--sp-space-sm); margin-bottom: var(--sp-space-xs);">
         {{ avatar(issue.assigned_to.login, size='sm', color=issue.assigned_to.preferences.avatar_color|default(''), avatar_url=issue.assigned_to.avatar_url|default('')) }}
@@ -97,7 +97,7 @@
         {% if issue.assigned_to.is_service_account %}<span class="sp-badge-agent" data-testid="assignee-agent-badge" title="{{ _('Service account: an AI agent works the issues assigned to it') }}">{% trans %}Agent{% endtrans %}</span>{% endif %}
       </div>
       {% endif %}
-      <select style="{{ sel }}" @change="onSelectInt('assigned_to_id', $event)">
+      <select style="{{ sel }}" id="issue-sidebar-assignee" @change="onSelectInt('assigned_to_id', $event)">
         <option value="">{% trans %}-- Unassigned --{% endtrans %}</option>
         {% for m in members if m.is_active is not false or issue.assigned_to_id == m.user_id %}
         <option value="{{ m.user_id if m.user_id is defined else m.id }}" {{ 'selected' if issue.assigned_to_id == (m.user_id if m.user_id is defined else m.id) }}>{{ m.user.login if m.user is defined else m.login }}{% if m.is_service_account %} · {{ _('agent') }}{% endif %}</option>
@@ -107,8 +107,8 @@
 
     {# Priority #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Priority{% endtrans %}</label>
-      <select style="{{ sel }}" @change="onSelectIntRequired('priority_id', $event)">
+      <label style="{{ lbl }}" for="issue-sidebar-priority">{% trans %}Priority{% endtrans %}</label>
+      <select style="{{ sel }}" id="issue-sidebar-priority" @change="onSelectIntRequired('priority_id', $event)">
         {% for p in priorities %}
         <option value="{{ p.id }}" {{ 'selected' if issue.priority_id == p.id }}>{{ p.name }}</option>
         {% endfor %}
@@ -123,7 +123,7 @@
 
     {# Version — autocomplete #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Version{% endtrans %}</label>
+      <label style="{{ lbl }}" for="issue-sidebar-version">{% trans %}Version{% endtrans %}</label>
       <div x-data='entityAutocomplete({
              endpoint: "{{ base }}/api/v1/projects/{{ project.key }}/versions/search/",
              field: "fixed_version_id",
@@ -134,7 +134,7 @@
              currentStatus: {{ (issue.fixed_version.status if issue.fixed_version else "") | tojson }},
              kind: "version"
            })' class="sp-ac">
-        <input type="text" class="sp-ac-input" style="{{ sel }}"
+        <input type="text" class="sp-ac-input" id="issue-sidebar-version" style="{{ sel }}"
                x-model="query"
                @focus="onFocus()"
                @keydown.down.prevent="moveDown()"
@@ -168,7 +168,7 @@
 
     {# Sprint — autocomplete #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Sprint{% endtrans %}</label>
+      <label style="{{ lbl }}" for="issue-sidebar-sprint">{% trans %}Sprint{% endtrans %}</label>
       <div x-data='entityAutocomplete({
              endpoint: "{{ base }}/api/v1/projects/{{ project.key }}/sprints/search/",
              field: "sprint_id",
@@ -179,7 +179,7 @@
              currentStatus: {{ (current_sprint.status if current_sprint is defined and current_sprint else "") | tojson }},
              kind: "sprint"
            })' class="sp-ac">
-        <input type="text" class="sp-ac-input" style="{{ sel }}"
+        <input type="text" class="sp-ac-input" id="issue-sidebar-sprint" style="{{ sel }}"
                x-model="query"
                @focus="onFocus()"
                @keydown.down.prevent="moveDown()"
@@ -216,13 +216,14 @@
 
 {# Card: Tags #}
 <div class="card" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-md);">
-  <label style="{{ lbl }}">{% trans %}Tags{% endtrans %}</label>
+  <label style="{{ lbl }}"{% if can_tag_issue | default(true) %} for="issue-sidebar-tags"{% endif %}>{% trans %}Tags{% endtrans %}</label>
   {% if can_tag_issue | default(true) %}
   {{ tag_field_input(
        base ~ "/api/v1/projects/" ~ project.key ~ "/tags/search/",
        base ~ "/api/v1/issues/" ~ issue.display_key ~ "/tags/",
        (issue_tags if issue_tags is defined else []) | tojson,
-       _('Add tags...')
+       _('Add tags...'),
+       input_id='issue-sidebar-tags'
      ) }}
   {% else %}
   <div style="display:flex;flex-wrap:wrap;gap:var(--sp-space-xs);">
@@ -241,13 +242,13 @@
 
     {# Progress #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Progress{% endtrans %}</label>
+      <label style="{{ lbl }}" for="issue-sidebar-progress">{% trans %}Progress{% endtrans %}</label>
       <div style="display:flex;align-items:center;gap:var(--sp-space-sm);">
         <div style="flex:1;background: var(--sp-bg-input); border-radius: 4px; height: 8px; overflow: hidden;">
           <div style="background: var(--sp-accent); height: 100%; width: {{ issue.done_ratio }}%; transition: width 0.3s;"></div>
         </div>
         <select style="width: auto; padding: var(--sp-space-xs); border-radius: var(--sp-border-radius); border:1px solid var(--sp-border-control); font-size: var(--sp-font-size-xs); background: var(--sp-bg-surface); color: var(--sp-text-primary);"
-                @change="onSelectIntRequired('done_ratio', $event)">
+                id="issue-sidebar-progress" @change="onSelectIntRequired('done_ratio', $event)">
           {% for pct in range(0, 101, 10) %}
           <option value="{{ pct }}" {{ 'selected' if issue.done_ratio == pct }}>{{ pct }}%</option>
           {% endfor %}

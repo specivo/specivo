@@ -29,7 +29,7 @@ def project_key(api_client: httpx.Client) -> str:
 
 def _open_tab(page: Page, project_key: str) -> None:
     page.goto(f"/projects/{project_key}/settings/")
-    page.get_by_role("link", name="Repositories").click()
+    page.get_by_role("button", name="Repositories", exact=True).click()
     expect(page.get_by_test_id("repositories-card")).to_be_visible()
 
 

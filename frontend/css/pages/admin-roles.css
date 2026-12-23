@@ -59,11 +59,18 @@
 /* Full access: a checkbox drawn as a switch. */
 .sp-roles-switch { margin-bottom: var(--sp-space-lg); }
 .sp-roles-switch-label { font-weight: 600; }
-.sp-roles-switch input { appearance: none; flex-shrink: 0; position: relative; width: 2.25rem; height: 1.25rem; margin: 1px 0 0; border-radius: 999px; background: var(--sp-border-control); cursor: pointer; transition: background 0.15s; }
-.sp-roles-switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: calc(1.25rem - 4px); height: calc(1.25rem - 4px); border-radius: 50%; background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-sm); transition: transform 0.15s; }
+.sp-roles-switch input { appearance: none; flex-shrink: 0; position: relative; width: 2.25rem; height: 1.25rem; margin: 1px 0 0; border: 1px solid transparent; border-radius: 999px; background: var(--sp-border-control); cursor: pointer; transition: background 0.15s; }
+.sp-roles-switch input::after { content: ""; position: absolute; top: 1px; left: 1px; width: calc(1.25rem - 4px); height: calc(1.25rem - 4px); border-radius: 50%; background: var(--sp-bg-surface); box-shadow: var(--sp-shadow-sm); transition: transform 0.15s; }
 .sp-roles-switch input:checked { background: var(--sp-accent-strong); }
 .sp-roles-switch input:checked::after { transform: translateX(1rem); }
 .sp-roles-switch input:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
+/* Forced colours remove the track fill: draw the track's edge and thumb, Highlight when on. */
+@media (forced-colors: active) {
+  .sp-roles-switch input { border-color: CanvasText; }
+  .sp-roles-switch input::after { background: CanvasText; }
+  .sp-roles-switch input:checked { border-color: Highlight; background: Highlight; }
+  .sp-roles-switch input:checked::after { background: HighlightText; }
+}
 
 .sp-roles-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-space-md); }
 .sp-roles-group { position: relative; margin: 0; padding: var(--sp-space-md); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); min-width: 0; }
