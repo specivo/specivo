@@ -115,8 +115,8 @@
 /* --- Scope select (project-settings-metadata) --- */
 .sp-scope-select { display: inline-flex; align-items: center; gap: var(--sp-space-sm); padding: 4px 8px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); background: var(--sp-bg-input); cursor: pointer; }
 .sp-scope-select select { border: none; background: transparent; font-family: var(--sp-font-body); font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); cursor: pointer; outline: none; padding-right: 4px; }
-/* The select has no edge of its own: the wrapper shows the ring. */
-.sp-scope-select:focus-within { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+/* The select has no edge of its own: the wrapper shows the ring for keyboard focus. */
+.sp-scope-select:has(select:focus-visible) { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 
 /* --- Warning banner --- */
 .sp-warning-banner { display: flex; align-items: flex-start; gap: var(--sp-space-md); padding: var(--sp-space-lg); background: var(--sp-warning-subtle); border: 1px solid rgba(217,119,6,0.2); border-radius: var(--sp-border-radius); margin-bottom: var(--sp-space-lg); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); line-height: 1.5; }

@@ -6,9 +6,9 @@ allowed only when the same stylesheet puts something visible back for the same s
 
 - a ``:focus``, ``:focus-visible`` or ``:focus-within`` rule on that selector that draws an
   outline, a box-shadow or a border colour, or
-- a ``:focus-within`` rule on an ancestor written at the start of the selector
-  (``.sp-scope-select:focus-within`` for ``.sp-scope-select select``), or
-- the suppressing rule itself draws a box-shadow or a border colour.
+- a ``:focus-within`` or ``:has(...:focus-visible)`` rule on an ancestor written at the start of
+  the selector (``.sp-scope-select:has(select:focus-visible)`` for ``.sp-scope-select select``), or
+- the suppressing rule is itself a focus rule and draws a box-shadow or a border colour.
 
 Elements that take focus only from script (``tabindex="-1"`` headings and regions the page
 moves focus to) and rows whose ring comes from an ancestor the selector does not name are
@@ -42,12 +42,12 @@ EXEMPT: dict[tuple[str, str], str] = {
 }
 
 _RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
-_SUPPRESS = re.compile(r"(?<![-\w])outline\s*:\s*(?:none|0)\s*(?:!important\s*)?(?:;|$)")
+_SUPPRESS = re.compile(r"(?<![-\w])outline(?:-style)?\s*:\s*(?:none|0(?:px)?)(?:\s+none)?\s*(?:!important\s*)?(?:;|$)")
 _FOCUS = re.compile(r":focus(?:-visible|-within)?(?![-\w])")
 _VISIBLE = re.compile(
     r"(?<![-\w])(?:outline\s*:\s*(?!none\b|0\b)\S|box-shadow\s*:\s*(?!none\b)\S|border(?:-[a-z]+)*-color\s*:)"
 )
-_ANCESTOR_FOCUS = re.compile(r"^(?P<ancestor>.+?):focus-within$")
+_ANCESTOR_FOCUS = re.compile(r"^(?P<ancestor>[^:]+?):(?:focus-within|has\([^)]*:focus(?:-visible)?\))$")
 
 
 def _strip_comments(css: str) -> str:
@@ -56,7 +56,8 @@ def _strip_comments(css: str) -> str:
 
 def _rules(path: Path) -> list[tuple[list[str], str]]:
     """Every rule of *path* as (selector parts, body); @media blocks are flattened."""
-    css = _strip_comments(path.read_text(encoding="utf-8"))
+    # At-statements without a block (@import ...;) would otherwise prefix the next selector.
+    css = re.sub(r"@[^{};]+;", "", _strip_comments(path.read_text(encoding="utf-8")))
     return [
         ([part.strip() for part in sel.split(",")], body)
         for sel, body in _RULE.findall(css)
@@ -87,9 +88,15 @@ def suppressed_focus(path: Path) -> list[str]:
     name = str(path.relative_to(CSS_DIR))
     bad = []
     for parts, body in rules:
-        if not _SUPPRESS.search(body) or _VISIBLE.search(body):
+        if not _SUPPRESS.search(body):
             continue
-        bad += [part for part in parts if (name, part) not in EXEMPT and not _restored(part, rules)]
+        # A focus rule may swap the outline for a box-shadow or border in the same body.
+        self_visible = bool(_VISIBLE.search(body))
+        bad += [
+            part
+            for part in parts
+            if (name, part) not in EXEMPT and not (self_visible and _FOCUS.search(part)) and not _restored(part, rules)
+        ]
     return bad
 
 
@@ -116,12 +123,15 @@ def test_guard_catches_a_bare_outline_none(tmp_path: Path, monkeypatch: pytest.M
         ".a { outline: none; }\n"
         ".b { outline: 0; } .b:focus-visible { box-shadow: 0 0 0 2px red; }\n"
         ".c select { outline: none; } .c:focus-within { outline: 2px solid red; }\n"
+        ".k input { outline: none; } .k:has(input:focus-visible) { outline: 2px solid red; }\n"
         ".d:focus { outline: none; } .d:focus-visible { outline: none; }\n"
-        ".e { outline: none; border-color: red; }\n",
+        ".e:focus { outline: none; border-color: red; }\n"
+        ".f { outline: none; box-shadow: 0 1px 2px grey; }\n"
+        ".g { outline: 0px; } .h { outline-style: none; }\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(f"{__name__}.CSS_DIR", tmp_path)
-    assert suppressed_focus(css) == [".a", ".d:focus", ".d:focus-visible"]
+    assert suppressed_focus(css) == [".a", ".d:focus", ".d:focus-visible", ".f", ".g", ".h"]
 
 
 _STYLE_ATTR = re.compile(r"""(?<![-\w:])style=(["'])(.*?)\1""", re.S)

@@ -15,27 +15,27 @@
 <div class="card" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-md); border-left: 3px solid var(--sp-accent);">
   <div style="display: flex; flex-direction: column; gap: var(--sp-space-lg);">
     <div>
-      <label style="{{ lbl }}">{% trans %}Status{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Status{% endtrans %}</span>
       {{ status_badge(issue.status.name if issue.status else '') }}
     </div>
     <div>
-      <label style="{{ lbl }}">{% trans %}Assignee{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Assignee{% endtrans %}</span>
       <span style="font-size: var(--sp-font-size-sm); font-weight: 500;">
         {%- if issue.assigned_to %}{{ issue.assigned_to.display_name or issue.assigned_to.login }}{% else %}{% trans %}Unassigned{% endtrans %}{% endif -%}
       </span>
       {% if issue.assigned_to and issue.assigned_to.is_service_account %}<span class="sp-badge-agent" data-testid="assignee-agent-badge">{% trans %}Agent{% endtrans %}</span>{% endif %}
     </div>
     <div>
-      <label style="{{ lbl }}">{% trans %}Priority{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Priority{% endtrans %}</span>
       {{ priority_badge(issue.priority.name if issue.priority else 'Normal') }}
       <span style="font-size: var(--sp-font-size-sm);">{{ issue.priority.name if issue.priority else '' }}</span>
     </div>
     <div>
-      <label style="{{ lbl }}">{% trans %}Tracker{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Tracker{% endtrans %}</span>
       {{ tracker_badge(issue.tracker.name if issue.tracker else '') }}
     </div>
     <div>
-      <label style="{{ lbl }}">{% trans %}Progress{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Progress{% endtrans %}</span>
       <div style="display:flex;align-items:center;gap:var(--sp-space-sm);">
         <div style="flex:1;background: var(--sp-bg-input); border-radius: 4px; height: 8px; overflow: hidden;">
           <div style="background: var(--sp-accent); height: 100%; width: {{ issue.done_ratio }}%;"></div>
@@ -45,7 +45,7 @@
     </div>
     {% if issue.due_date %}
     <div>
-      <label style="{{ lbl }}">{% trans %}Due Date{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Due Date{% endtrans %}</span>
       <span style="font-size: var(--sp-font-size-sm);">{{ issue.due_date.strftime('%Y-%m-%d') }}</span>
     </div>
     {% endif %}
@@ -54,7 +54,7 @@
 
 {% if relations is defined and relations %}
 <div class="card" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-md);">
-  <label style="{{ lbl }}">{% trans %}Relations{% endtrans %}</label>
+  <span style="{{ lbl }}">{% trans %}Relations{% endtrans %}</span>
   <div style="display:flex;flex-direction:column;gap:var(--sp-space-xs);">
     {% for rel in relations %}
     <div style="display:flex;align-items:baseline;gap:var(--sp-space-sm);font-size:var(--sp-font-size-sm);">
@@ -117,7 +117,7 @@
 
     {# Tracker #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Tracker{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Tracker{% endtrans %}</span>
       {{ tracker_badge(issue.tracker.name if issue.tracker else '') }}
     </div>
 
@@ -216,7 +216,8 @@
 
 {# Card: Tags #}
 <div class="card" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-md);">
-  <label style="{{ lbl }}"{% if can_tag_issue | default(true) %} for="issue-sidebar-tags"{% endif %}>{% trans %}Tags{% endtrans %}</label>
+  {% set tags_label = 'label' if can_tag_issue | default(true) else 'span' %}
+  <{{ tags_label }} style="{{ lbl }}"{% if can_tag_issue | default(true) %} for="issue-sidebar-tags"{% endif %}>{% trans %}Tags{% endtrans %}</{{ tags_label }}>
   {% if can_tag_issue | default(true) %}
   {{ tag_field_input(
        base ~ "/api/v1/projects/" ~ project.key ~ "/tags/search/",
@@ -306,7 +307,7 @@
     {# Estimates: hours and minutes, saved together like the other fields #}
     {% macro hours_editor(label, value, field, ref) %}
     <div>
-      <label style="{{ lbl }}">{{ label }}</label>
+      <span style="{{ lbl }}">{{ label }}</span>
       {% set h = (value | int) if value is not none else '' %}
       {% set m = (((value - (value | int)) * 60) | round | int) if value is not none else '' %}
       <div style="display:flex;gap:var(--sp-space-xs);align-items:stretch;">
@@ -329,7 +330,7 @@
     {# Time Logged #}
     {% if can_view_time_entries %}
     <div>
-      <label style="{{ lbl }}">{% trans %}Time Logged{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Time Logged{% endtrans %}</span>
       <span style="font-size: var(--sp-font-size-sm); font-family: var(--sp-font-mono);" data-testid="sidebar-time-logged" title="{{ _("People's hours. Time that agents logged is not counted.") }}">{{ '%.1f' | format(time_logged) if time_logged is defined else '0.0' }}h</span>
       {% if agent_time_logged is defined and agent_time_logged %}
       <span class="sp-time-agent-hours" data-testid="sidebar-agent-time-logged">{% trans hours='%.1f' | format(agent_time_logged) %}+ %(hours)sh agents (logged){% endtrans %}</span>
@@ -345,7 +346,7 @@
 
     {# Watchers #}
     <div>
-      <label style="{{ lbl }}">{% trans %}Watchers{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Watchers{% endtrans %}</span>
       <div style="display:flex;flex-wrap:wrap;gap:var(--sp-space-xs);align-items:center;">
         {% for w in watchers if watchers is defined %}
         <span class="sp-watcher-chip">
@@ -367,7 +368,7 @@
     {# Relations #}
     {% if relations is defined and relations %}
     <div>
-      <label style="{{ lbl }}">{% trans %}Relations{% endtrans %}</label>
+      <span style="{{ lbl }}">{% trans %}Relations{% endtrans %}</span>
       <div style="display:flex;flex-direction:column;gap:var(--sp-space-xs);">
         {% for rel in relations %}
         <div style="display:flex;align-items:baseline;gap:var(--sp-space-sm);font-size:var(--sp-font-size-sm);">

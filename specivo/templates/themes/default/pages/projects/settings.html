@@ -19,17 +19,17 @@
 <!-- Settings tabs -->
 <div x-data="{ tab: 'general' }" class="sp-mb-xl">
   <div class="filter-tabs" role="group" aria-label="{{ _('Settings sections') }}">
-    <button type="button" class="filter-tab" :class="{ active: tab === 'general' }" :aria-pressed="tab === 'general' ? 'true' : 'false'" @click="tab = 'general'">{% trans %}General{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'members' }" :aria-pressed="tab === 'members' ? 'true' : 'false'" @click="tab = 'members'">{% trans %}Members{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'modules' }" :aria-pressed="tab === 'modules' ? 'true' : 'false'" @click="tab = 'modules'">{% trans %}Modules{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'versions' }" :aria-pressed="tab === 'versions' ? 'true' : 'false'" @click="tab = 'versions'">{% trans %}Versions{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'recurring' }" :aria-pressed="tab === 'recurring' ? 'true' : 'false'" @click="tab = 'recurring'">{% trans %}Recurring tasks{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'metadata' }" :aria-pressed="tab === 'metadata' ? 'true' : 'false'" @click="tab = 'metadata'">{% trans %}Metadata{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'tags' }" :aria-pressed="tab === 'tags' ? 'true' : 'false'" @click="tab = 'tags'">{% trans %}Tags{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'search' }" :aria-pressed="tab === 'search' ? 'true' : 'false'" @click="tab = 'search'">{% trans %}Search{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'knowledge_health' }" :aria-pressed="tab === 'knowledge_health' ? 'true' : 'false'" @click="tab = 'knowledge_health'">{% trans %}Knowledge health{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'webhooks' }" :aria-pressed="tab === 'webhooks' ? 'true' : 'false'" @click="tab = 'webhooks'">{% trans %}Webhooks{% endtrans %}</button>
-    <button type="button" class="filter-tab" :class="{ active: tab === 'repositories' }" :aria-pressed="tab === 'repositories' ? 'true' : 'false'" @click="tab = 'repositories'">{% trans %}Repositories{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'general' }" aria-pressed="true" :aria-pressed="tab === 'general' ? 'true' : 'false'" @click="tab = 'general'">{% trans %}General{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'members' }" aria-pressed="false" :aria-pressed="tab === 'members' ? 'true' : 'false'" @click="tab = 'members'">{% trans %}Members{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'modules' }" aria-pressed="false" :aria-pressed="tab === 'modules' ? 'true' : 'false'" @click="tab = 'modules'">{% trans %}Modules{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'versions' }" aria-pressed="false" :aria-pressed="tab === 'versions' ? 'true' : 'false'" @click="tab = 'versions'">{% trans %}Versions{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'recurring' }" aria-pressed="false" :aria-pressed="tab === 'recurring' ? 'true' : 'false'" @click="tab = 'recurring'">{% trans %}Recurring tasks{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'metadata' }" aria-pressed="false" :aria-pressed="tab === 'metadata' ? 'true' : 'false'" @click="tab = 'metadata'">{% trans %}Metadata{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'tags' }" aria-pressed="false" :aria-pressed="tab === 'tags' ? 'true' : 'false'" @click="tab = 'tags'">{% trans %}Tags{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'search' }" aria-pressed="false" :aria-pressed="tab === 'search' ? 'true' : 'false'" @click="tab = 'search'">{% trans %}Search{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'knowledge_health' }" aria-pressed="false" :aria-pressed="tab === 'knowledge_health' ? 'true' : 'false'" @click="tab = 'knowledge_health'">{% trans %}Knowledge health{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'webhooks' }" aria-pressed="false" :aria-pressed="tab === 'webhooks' ? 'true' : 'false'" @click="tab = 'webhooks'">{% trans %}Webhooks{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'repositories' }" aria-pressed="false" :aria-pressed="tab === 'repositories' ? 'true' : 'false'" @click="tab = 'repositories'">{% trans %}Repositories{% endtrans %}</button>
   </div>
 
   <!-- General tab -->

@@ -19,10 +19,10 @@
     </select>
     <div class="filter-tabs">
       {% if show_completed %}
-      <a href="{{ base }}/projects/{{ project.key }}/roadmap/?show=open" class="filter-tab active" aria-pressed="true"
+      <a href="{{ base }}/projects/{{ project.key }}/roadmap/?show=open" class="filter-tab active"
          data-testid="roadmap-completed-toggle">{% trans count=completed_count %}Hide completed versions (%(count)s){% endtrans %}</a>
       {% else %}
-      <a href="{{ base }}/projects/{{ project.key }}/roadmap/?show=all" class="filter-tab" aria-pressed="false"
+      <a href="{{ base }}/projects/{{ project.key }}/roadmap/?show=all" class="filter-tab"
          data-testid="roadmap-completed-toggle">{% trans count=completed_count %}Show completed versions (%(count)s){% endtrans %}</a>
       {% endif %}
     </div>
