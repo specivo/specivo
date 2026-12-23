@@ -36,6 +36,11 @@ Who may see what
   only items the reader may see, in SQL, so a hidden issue or page never
   shows up in a number.
 - The setting of the item's own project decides, item by item.
+- Whether a person can still sign in (``inactive``) is shown only to a reader
+  who may list every user (:func:`shows_status`); in a restricted directory
+  the status would tell more than the names the reader may list.
+- A person's ``degree`` follows the read's ``as_of`` like every other hub
+  degree: only issues created by then count (``TimeWindow.created_clause``).
 """
 
 from __future__ import annotations
@@ -154,15 +159,43 @@ INACTIVE = "inactive"
 _INACTIVE_STATUSES = frozenset({"locked", "deactivated"})
 
 
-async def describe_people(session: AsyncSession, person_ids: Iterable[int]) -> dict[NodeKey, LinkNode]:
-    """The ``user:<login>`` nodes of *person_ids* (already visible to the reader); inactive ones say so."""
+async def shows_status(session: AsyncSession, user: User) -> bool:
+    """Whether *user* may be told that a person can no longer sign in (``inactive``).
+
+    Only a reader who may list every user (``sees_all_users``) and, for an
+    agent, whose person may too (``nameable_users.viewers``): with a
+    restricted directory the status stays hidden, as on the people pages.
+    """
+    from specivo.services.nameable_users import viewers
+    from specivo.services.user_listing import sees_all_users
+
+    if not shows_people(user):
+        return False
+    for viewer in await viewers(session, user):
+        if not await sees_all_users(session, viewer):
+            return False
+    return True
+
+
+async def describe_people(
+    session: AsyncSession, person_ids: Iterable[int], *, statuses: bool
+) -> dict[NodeKey, LinkNode]:
+    """The ``user:<login>`` nodes of *person_ids* (already visible to the reader).
+
+    With *statuses* (:func:`shows_status` of the reader), inactive people say
+    so; without, no node carries a status.
+    """
     ids = set(person_ids)
     if not ids:
         return {}
     rows = await session.execute(select(User.id, User.login, User.display_name, User.status).where(User.id.in_(ids)))
     return {
         (_USER, user_id): LinkNode(
-            f"{_USER}:{login}", _USER, display_name or login, INACTIVE if status in _INACTIVE_STATUSES else None, None
+            f"{_USER}:{login}",
+            _USER,
+            display_name or login,
+            INACTIVE if statuses and status in _INACTIVE_STATUSES else None,
+            None,
         )
         for user_id, login, display_name, status in rows
     }
@@ -268,6 +301,7 @@ class PeopleReader:
         self._private_notes: list[int] | None = None
         self._entries_loaded = False
         self._entries: ColumnElement[bool] | None = None
+        self._statuses: bool | None = None
         self.speakers = SpeakerReader(self)
 
     # -- what the reader may count ----------------------------------------------
@@ -289,6 +323,19 @@ class PeopleReader:
                 ids = await projects_with_module(self.session, ids, "time_tracking")
             self._enabled[kind] = sorted(ids)
         return self._enabled[kind]
+
+    async def statuses_visible(self) -> bool:
+        """Whether the reader is shown who can no longer sign in (:func:`shows_status`), read once."""
+        if self._statuses is None:
+            self._statuses = await shows_status(self.session, self.user)
+        return self._statuses
+
+    async def describe(self, person_ids: Iterable[int]) -> dict[NodeKey, LinkNode]:
+        """The user nodes of *person_ids* for this reader (:func:`describe_people`)."""
+        ids = set(person_ids)
+        if not ids:
+            return {}
+        return await describe_people(self.session, ids, statuses=await self.statuses_visible())
 
     async def _readable_notes(self) -> ColumnElement[bool]:
         """Journals the reader may read: not private, their own, or in a project granting *View private notes*."""
@@ -447,7 +494,7 @@ class PeopleReader:
             clause = await self.hubs.issue_clause()
             assignees = select(
                 Issue.assigned_to_id.label("person"), literal(_ISSUE).label("item_type"), Issue.id.label("item")
-            ).where(Issue.assigned_to_id.in_(ids))
+            ).where(Issue.assigned_to_id.in_(ids), self.hubs.window.created_clause(Issue.created_at))
             parts.append(assignees if clause is None else assignees.where(clause))
         if not parts:
             return counts

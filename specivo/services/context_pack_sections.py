@@ -156,15 +156,16 @@ async def collect_people(ctx: PackContext) -> list[PackItem]:
     from specivo.services.who_knows import rank_people
 
     kinds = people_edge_kinds(ctx.project.settings) | {KIND_ASSIGNED_TO}
-    people = await rank_people(ctx.session, ctx.user, neighbourhood_items(ctx), kinds, CONTEXT_PACK_PEOPLE_MAX)
+    ranked_people = await rank_people(ctx.session, ctx.user, neighbourhood_items(ctx), kinds, CONTEXT_PACK_PEOPLE_MAX)
     items: list[PackItem] = []
-    for person in people:
+    for person in ranked_people.people:
         kinds_seen = sorted({kind for evidence in person["evidence"] for kind in evidence["kinds"]})
         item = PackItem(
             ref=person["user"],
             type="user",
             title=person["name"],
-            status=None if person["active"] else "inactive",
+            # ``active`` is None when the reader may not be told (``shows_status``).
+            status="inactive" if person["active"] is False else None,
             url=None,
             updated_at=None,
             why=kinds_seen,

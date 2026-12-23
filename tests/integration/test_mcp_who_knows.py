@@ -74,6 +74,7 @@ async def test_who_knows_answers_json_with_names_on_one_line(use_test_session, d
     assert data["people"][0]["login"] == alex.login
     assert data["people"][0]["name"] == "Alex FORGED line"
     assert data["people"][0]["evidence"] == [{"ref": here.display_key, "kinds": ["authored", "commented"]}]
+    assert data["truncated"] is False and data["people"][0]["active"] is True
     by_query = json.loads(await specivo_who_knows(project_key=home_key, query="rate limits"))
     assert by_query["people"][0]["login"] == alex.login
     assert "specivo_who_knows" in TOOLSETS["knowledge"]

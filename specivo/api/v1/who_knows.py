@@ -33,7 +33,8 @@ async def get_who_knows(
     author 2, wiki editor 2, commenter 1, time logger 1), counting only the people edges the project switched
     on (``graph_people_edges``) and only what you may see. 404 for a ref you may not see or a project you
     cannot reach; 422 ``people_edges_off`` when the project shows no people edges and ``include_assignee``
-    is false.
+    is false. ``truncated`` says an item had more people than one read takes; ``active`` is null when you
+    may not list every user.
     """
     try:
         project = await ProjectService().get_readable_by_key(db, project_key.upper(), current_user)

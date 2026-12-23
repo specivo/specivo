@@ -18,6 +18,11 @@ answer is 422 ``people_edges_off``. Every edge goes through the reader's
 filter first, so a hidden item, a private note or time entries the reader may
 not read never lift a person's score, and the anonymous reader gets no people.
 Ties go to the person with more contributions, then by login.
+
+An edge read is bounded (:data:`EDGE_ROW_CAP` people per item and kind):
+when an item had more, the answer says ``truncated`` and the ranking is
+over the people read. A person's ``active`` is null for a reader who may not
+list every user (``entity_link_people.shows_status``).
 """
 
 from __future__ import annotations
@@ -39,7 +44,6 @@ from specivo.services.entity_link_people import (
     KIND_COMMENTED,
     KIND_EDITED,
     KIND_LOGGED_TIME,
-    describe_people,
     people_edge_kinds,
     shows_people,
 )
@@ -61,8 +65,8 @@ QUERY_HITS = 20
 #: People returned at most.
 WHO_KNOWS_MAX_LIMIT = 20
 CODE_PEOPLE_EDGES_OFF = "people_edges_off"
-# Rows per edge query: generous for ~20 items, but bounded.
-_ROW_CAP = 2000
+#: Rows per edge query (people per item and kind): generous for ~20 items, but bounded.
+EDGE_ROW_CAP = 2000
 
 
 @dataclass(slots=True)
@@ -83,6 +87,7 @@ class WhoKnows:
     kinds: list[str]
     items: int
     people: list[dict[str, Any]]
+    truncated: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -91,8 +96,17 @@ class WhoKnows:
             "query": self.query,
             "kinds": self.kinds,
             "items": self.items,
+            "truncated": self.truncated,
             "people": self.people,
         }
+
+
+@dataclass(slots=True)
+class RankedPeople:
+    """What :func:`rank_people` found: the people, best first, and whether an edge read was capped."""
+
+    people: list[dict[str, Any]]
+    truncated: bool = False
 
 
 def counted_kinds(project: Project, *, include_assignee: bool) -> frozenset[str]:
@@ -137,8 +151,8 @@ async def who_knows(
         items = await ref_neighbourhood(session, user, project, ref)
     else:
         items = await query_items(session, user, project, query or "")
-    people = await rank_people(session, user, items, kinds, limit)
-    return WhoKnows(project.key, ref, query, sorted(kinds), len(items), people)
+    ranked = await rank_people(session, user, items, kinds, limit)
+    return WhoKnows(project.key, ref, query, sorted(kinds), len(items), ranked.people, ranked.truncated)
 
 
 async def require_graph_readable(session: AsyncSession, user: User, project: Project) -> None:
@@ -184,30 +198,35 @@ async def query_items(session: AsyncSession, user: User, project: Project, query
 
 async def rank_people(
     session: AsyncSession, user: User, items: Sequence[NodeKey], kinds: frozenset[str], limit: int
-) -> list[dict[str, Any]]:
+) -> RankedPeople:
     """The *limit* people with the highest score over *items* (a neighbourhood), each with their evidence."""
     from specivo.services.entity_link_reader import GraphReader
 
     if not items or not shows_people(user):
-        return []
+        return RankedPeople([])
     reader = GraphReader(session, user)
-    edges = await reader.filter(await _edges(reader, items, kinds))
+    raw, truncated = await _edges(reader, items, kinds)
+    edges = await reader.filter(raw)
     people = {edge.target for edge in edges if edge.target is not None and reader.hubs.visible(edge.target)}
-    described = await describe_people(session, {person[1] for person in people})
+    described = await reader.hubs.people.describe({person[1] for person in people})
+    statuses = await reader.hubs.people.statuses_visible()
     experts = _tally(edges, described)
     ranked = sorted(experts, key=lambda e: (-e.score, -e.contributions, e.user.ref))[:limit]
     refs = await _item_refs(session, {item for expert in ranked for item in expert.evidence})
-    return [_expert_dict(expert, items, refs) for expert in ranked]
+    return RankedPeople([_expert_dict(expert, items, refs, statuses=statuses) for expert in ranked], truncated)
 
 
-async def _edges(reader: Any, items: Sequence[NodeKey], kinds: frozenset[str]) -> list[_RawEdge]:
-    """The assignee and people edges of *items*, before the reader's filter."""
+async def _edges(reader: Any, items: Sequence[NodeKey], kinds: frozenset[str]) -> tuple[list[_RawEdge], bool]:
+    """The assignee and people edges of *items*, before the reader's filter, and whether a read was capped."""
     issues, pages, meetings = ids_of(items, ISSUE), ids_of(items, WIKI_PAGE), ids_of(items, MEETING)
     edges: list[_RawEdge] = []
+    hit = False
     if KIND_ASSIGNED_TO in kinds and issues:
-        edges.extend((await hub_edges_of(reader.hubs, issues, set(), frozenset({KIND_ASSIGNED_TO}), _ROW_CAP))[0])
-    edges.extend((await reader.hubs.people.item_edges(issues, pages, kinds, _ROW_CAP, meetings=meetings))[0])
-    return [edge for edge in edges if edge.target is not None and edge.target[0] == NODE_USER]
+        assignees, hit = await hub_edges_of(reader.hubs, issues, set(), frozenset({KIND_ASSIGNED_TO}), EDGE_ROW_CAP)
+        edges.extend(assignees)
+    people, people_hit = await reader.hubs.people.item_edges(issues, pages, kinds, EDGE_ROW_CAP, meetings=meetings)
+    edges.extend(people)
+    return [edge for edge in edges if edge.target is not None and edge.target[0] == NODE_USER], hit or people_hit
 
 
 def _tally(edges: Sequence[_RawEdge], people: dict[NodeKey, LinkNode]) -> list[Expert]:
@@ -232,7 +251,9 @@ async def _item_refs(session: AsyncSession, nodes: set[NodeKey]) -> dict[NodeKey
     return refs
 
 
-def _expert_dict(expert: Expert, items: Sequence[NodeKey], refs: dict[NodeKey, str]) -> dict[str, Any]:
+def _expert_dict(
+    expert: Expert, items: Sequence[NodeKey], refs: dict[NodeKey, str], *, statuses: bool
+) -> dict[str, Any]:
     from specivo.services.entity_link_people import INACTIVE
 
     node = expert.user
@@ -245,7 +266,7 @@ def _expert_dict(expert: Expert, items: Sequence[NodeKey], refs: dict[NodeKey, s
         "user": node.ref,
         "login": node.ref.removeprefix(f"{NODE_USER}:"),
         "name": node.title,
-        "active": node.status != INACTIVE,
+        "active": node.status != INACTIVE if statuses else None,
         "score": expert.score,
         "evidence": evidence,
     }
