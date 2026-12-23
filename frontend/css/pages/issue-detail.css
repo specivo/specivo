@@ -54,9 +54,13 @@
 .activity-tab .tab-count { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-left: 4px; }
 /* Panels take focus (tabindex="0") so a keyboard user can reach a panel without links. */
 .activity-tabs [role="tabpanel"]:focus-visible { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); border-radius: var(--sp-border-radius); }
-/* Forced colours drop the accent: keep the open tab's underline in the system highlight. */
+/* Forced colours drop the accent and the row's shadow rule, and would paint the closed tabs'
+   transparent underline too: closed tabs get a Canvas underline, the open tab a thicker
+   Highlight one, and the row a real border. */
 @media (forced-colors: active) {
-  .activity-tab.active { border-bottom-color: Highlight; }
+  .activity-tabs-header { box-shadow: none; border-bottom: 1px solid CanvasText; }
+  .activity-tab { border-bottom-color: Canvas; }
+  .activity-tab.active, .activity-tab[aria-selected="true"] { border-bottom: 3px solid Highlight; color: Highlight; }
 }
 
 /* Journal entries */

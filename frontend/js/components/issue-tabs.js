@@ -14,8 +14,9 @@
  * focus to the previous or next tab (wrapping), Home and End to the first and
  * last, and Enter or Space opens the focused tab. Focus alone does not open a
  * tab, because most panels load content when first opened. Only the open tab
- * is in the Tab order (roving tabindex); ``selected()`` and ``tabIndex()``
- * feed its ``aria-selected`` and ``tabindex`` bindings.
+ * is in the Tab order (roving tabindex): the stop follows focus along the
+ * row and returns to the open tab when focus leaves it; ``selected()`` and
+ * ``tabIndex()`` feed the ``aria-selected`` and ``tabindex`` bindings.
  */
 // Index of the tab a key moves focus to, from the current index and the tab count.
 var KEY_MOVES = {
@@ -60,7 +61,19 @@ export function issueTabs() {
             var next = KEY_MOVES[event.key] ? KEY_MOVES[event.key](at, tabs.length) : -1;
             if (next < 0) return;
             event.preventDefault();
+            // The Tab stop moves with focus, so Tab from a focused tab leaves the row.
+            tabs.forEach(function (tab, i) { tab.tabIndex = i === next ? 0 : -1; });
             tabs[next].focus();
+        },
+
+        /* When focus leaves the row, the Tab stop goes back to the open tab (bound with ``@focusout``). */
+        onFocusOut(event) {
+            var row = event.currentTarget;
+            if (event.relatedTarget && row.contains(event.relatedTarget)) return;
+            var open = this.tab;
+            row.querySelectorAll('[role="tab"]').forEach(function (tab) {
+                tab.tabIndex = tab.getAttribute('data-tab') === open ? 0 : -1;
+            });
         },
 
         /* Open *name* and record it in the address. */

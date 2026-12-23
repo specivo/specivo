@@ -49,12 +49,19 @@ def test_tabs_expose_roles_and_the_open_tab(admin_page: Page, issue_ref: str) ->
         assert panel_id, name
         panel = admin_page.locator(f"#{panel_id}")
         expect(panel).to_have_attribute("role", "tabpanel")
-        expect(panel).to_have_attribute("aria-labelledby", tab.get_attribute("id") or "")
+        # The panel is named by the tab's label alone, without its count.
+        expect(panel).to_have_attribute("aria-labelledby", f"{tab.get_attribute('id')}-label")
         selected = "true" if name == "activity" else "false"
         expect(tab).to_have_attribute("aria-selected", selected)
         expect(tab).to_have_attribute("tabindex", "0" if name == "activity" else "-1")
 
-    expect(admin_page.get_by_role("tabpanel", name="Activity")).to_be_visible()
+    expect(admin_page.get_by_role("tabpanel", name="Activity", exact=True)).to_be_visible()
+    # The bindings, not only the server markup: a deep link moves the state.
+    admin_page.goto(f"/issue/{issue_ref}/#relations")
+    expect(_tab(admin_page, "relations")).to_have_attribute("aria-selected", "true")
+    expect(_tab(admin_page, "relations")).to_have_attribute("tabindex", "0")
+    expect(_tab(admin_page, "activity")).to_have_attribute("aria-selected", "false")
+    expect(_tab(admin_page, "activity")).to_have_attribute("tabindex", "-1")
     tracker.assert_no_errors()
 
 
@@ -104,3 +111,22 @@ def test_tab_key_leaves_the_row_from_the_open_tab(admin_page: Page, issue_ref: s
     admin_page.keyboard.press("Tab")
     focused_id = admin_page.evaluate("() => document.activeElement.id")
     assert focused_id == "issue-relations-tab"
+
+
+def test_tab_stop_follows_focus_and_returns_to_the_open_tab(admin_page: Page, issue_ref: str) -> None:
+    """After arrowing to a closed tab, Tab leaves the row; coming back lands on the open tab."""
+    admin_page.goto(f"/issue/{issue_ref}/#relations")
+    relations = _tab(admin_page, "relations")
+    expect(relations).to_have_attribute("aria-selected", "true")
+    relations.focus()
+    admin_page.keyboard.press("ArrowLeft")
+    moved_to = _focused_tab(admin_page)
+    assert moved_to and moved_to != "relations"
+    expect(_tab(admin_page, moved_to)).to_have_attribute("tabindex", "0")
+    admin_page.keyboard.press("Tab")
+    assert admin_page.evaluate("() => document.activeElement.id") == "issue-relations-tab"
+    # Focus left the row: the Tab stop is the open tab again.
+    expect(relations).to_have_attribute("tabindex", "0")
+    expect(_tab(admin_page, moved_to)).to_have_attribute("tabindex", "-1")
+    admin_page.keyboard.press("Shift+Tab")
+    assert _focused_tab(admin_page) == "relations"

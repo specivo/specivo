@@ -293,9 +293,12 @@ _ISSUE_TAB_COLOURS = [
 @pytest.mark.parametrize("theme", sorted(THEMES))
 @pytest.mark.parametrize(("selector", "prop", "minimum"), _ISSUE_TAB_COLOURS, ids=lambda v: str(v))
 def test_issue_tab_state_is_legible_on_the_page(theme: str, selector: str, prop: str, minimum: float) -> None:
+    # _rules flattens @media blocks (the forced-colours rules use system colours): take the
+    # first rule of the selector that sets a token for the property.
+    token = re.compile(rf"(?<![-\w]){re.escape(prop)}:\s*var\(--([\w-]+)\)")
     bodies = [body for sel, body in _rules(_ISSUE_TABS_CSS) if sel == selector]
     assert bodies, f"{selector} is not in {_ISSUE_TABS_CSS.name}"
-    match = re.search(rf"(?<![-\w]){re.escape(prop)}:\s*var\(--([\w-]+)\)", bodies[0])
+    match = next((m for m in map(token.search, bodies) if m), None)
     assert match, f"{selector} {{ {prop} }} must be a design token"
     ratio = contrast_ratio(THEMES[theme], match.group(1), "sp-bg-page")
     assert ratio >= minimum, f"{theme}: {selector} {prop} --{match.group(1)} is {ratio:.2f}:1 on the page"
