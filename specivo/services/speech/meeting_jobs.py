@@ -268,7 +268,15 @@ def new_client_ref() -> str:
 
 
 async def _create(
-    session: AsyncSession, meeting: Meeting, actor: User, kind: str, plan: Plan, *, automatic: bool, request: Any
+    session: AsyncSession,
+    meeting: Meeting,
+    actor: User,
+    kind: str,
+    plan: Plan,
+    *,
+    automatic: bool,
+    request: Any,
+    confirmed: bool = False,
 ) -> SpeechJob:
     delivery, note = delivery_of(plan.connection)
     columns = stamp(actor).columns()
@@ -285,6 +293,9 @@ async def _create(
         options=_options(kind, plan.settings, plan.connection),
         delivery=delivery,
         delivery_note=note,
+        submitted_via_key=columns.get("created_via_api_key_id") is not None,
+        automatic=automatic,
+        confirmed_restricted=confirmed,
         submitted_at=utcnow(),
         **columns,
     )
@@ -337,7 +348,8 @@ async def submit(
     plan, error = await refusal(session, project, meeting, actor, kind, confirm=confirm_restricted)
     if error is not None or plan is None:
         raise error or _refused(CODE_NOT_AVAILABLE, _("No speech service is connected to this instance."))
-    return await _create(session, meeting, actor, kind, plan, automatic=False, request=request)
+    confirmed = confirm_restricted and meeting.visibility == VISIBILITY_PARTICIPANTS
+    return await _create(session, meeting, actor, kind, plan, automatic=False, request=request, confirmed=confirmed)
 
 
 async def auto_transcribe(

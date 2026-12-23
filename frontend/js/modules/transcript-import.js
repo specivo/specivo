@@ -13,6 +13,8 @@
    - The server answers a refusal the person can act on with a report too (any status); a
      stored import answers HX-Redirect. After a swap the report's heading takes the focus.
    - On opening, the title takes the focus; closing gives it back to the button (modal.js).
+   - The dialog of a speech transcript waiting for an import (_speech_pending.html) works the same
+     way, without the file fields: its form sends only the mode and the confirmations.
 
    Recording control: Upload sends the chosen file to the media API with a progress bar; a file
    over the limit is refused before anything is sent, and the server's refusal is shown in place
@@ -82,7 +84,7 @@ function showMode(dialog) {
 
 function initImportDialog(dialog) {
     dialog.addEventListener('sp:modal-open', () => {
-        const title = dialog.querySelector('#sp-import-title');
+        const title = dialog.querySelector('[data-sp-import-title]');
         if (title) title.focus();
     });
     dialog.addEventListener('change', (event) => {
@@ -247,8 +249,8 @@ function initSpeakerPlay() {
 }
 
 export function initTranscriptImport() {
-    const dialog = document.querySelector('[data-sp-import-dialog]');
-    if (dialog) initImportDialog(dialog);
+    // The transcript import dialog, and the one of a speech transcript waiting for an import.
+    document.querySelectorAll('[data-sp-import-dialog]').forEach(initImportDialog);
     document.querySelectorAll('[data-sp-media]').forEach(createMediaControl);
     const speakerPlayer = document.querySelector('[data-sp-speaker-player]');
     if (speakerPlayer) {

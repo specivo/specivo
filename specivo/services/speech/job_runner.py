@@ -2,7 +2,9 @@
 
 - :func:`send` (task ``send_speech_job``, queued once the job's row is
   committed): the switches are checked again (a connection or project turned
-  off, a recording gone or redacted since refuses it), then the recording is
+  off, remote vendors the project no longer allows, a recording gone or
+  redacted since, a meeting restricted since without a confirmation, refuses
+  it; the processing policy sent is the one the settings give now), then the recording is
   streamed to ``POST /v1/files`` with a generic name (``recording.<ext>``) and
   the job's random ``client_ref``, and the transcription or conversion is
   created. Both carry idempotency keys derived from ``client_ref``, so a retry
@@ -36,7 +38,7 @@ from specivo.core import secret_box
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.attachment import Attachment
-from specivo.models.meeting import Meeting
+from specivo.models.meeting import VISIBILITY_PARTICIPANTS, Meeting
 from specivo.models.notification import NotificationReason, change_entry
 from specivo.models.project import Project
 from specivo.models.speech_job import (
@@ -56,6 +58,7 @@ from specivo.services.attachment_service import AttachmentService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.speech.client import SpeechClient, SpeechError
 from specivo.services.speech.connection import get_connection, make_client, read_api_key
+from specivo.services.speech.meeting_jobs import remote_allowed
 from specivo.services.speech.polling import OpenJob
 from specivo.services.speech.project_settings import settings_of
 
@@ -166,10 +169,22 @@ async def _send_refusal(session: AsyncSession, job: SpeechJob) -> tuple[str, str
         return "speech_not_available", _("No speech service is connected to this instance.")
     if project is None or meeting is None or not settings_of(project).enabled:
         return "speech_not_enabled", _("This project does not send recordings to the speech service.")
+    settings = settings_of(project)
+    remote = remote_allowed(connection.capabilities)
+    if remote and not settings.allow_remote_vendors:
+        return "remote_not_allowed", _("The speech service may use remote vendors, which this project does not allow.")
     if job.attachment_id is None or job.attachment_id != meeting.media_attachment_id:
         return "no_recording", _("The recording changed or was deleted before it was sent.")
     if await conversations.has_redactions(session, meeting.conversation_id):
         return "redacted_meeting", _("Parts of this meeting's transcript were redacted before it was sent.")
+    if meeting.visibility == VISIBILITY_PARTICIPANTS and (job.automatic or not job.confirmed_restricted):
+        return "restricted_meeting", _("The meeting was restricted before its recording was sent.")
+    if job.kind != KIND_CONVERT:
+        # The processing policy as the settings say now, not at the submit.
+        job.options = {
+            **(job.options or {}),
+            "processing": "any" if remote and settings.allow_remote_vendors else "local",
+        }
     return None
 
 

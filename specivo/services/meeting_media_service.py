@@ -61,7 +61,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import MEETING_MEDIA_RETENTION_SETTING
@@ -190,7 +190,7 @@ class MeetingMediaService:
         """
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
         await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
-        if meeting.media_attachment_id is None:
+        if meeting.media_attachment_id is None and meeting.media_original_attachment_id is None:
             raise NotFoundError(_("This meeting has no recording"))
         await remove_media_file(session, meeting, actor)
         mark_deleted(meeting, actor)
@@ -219,7 +219,7 @@ class MeetingMediaService:
                 select(Meeting)
                 .where(
                     Meeting.project_id == project_id,
-                    Meeting.media_attachment_id.is_not(None),
+                    or_(Meeting.media_attachment_id.is_not(None), Meeting.media_original_attachment_id.is_not(None)),
                     held < now - timedelta(days=days),
                 )
                 .order_by(Meeting.id)

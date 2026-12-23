@@ -68,6 +68,13 @@
 {% elif notice == "reprobed" %}<div class="flash flash-success" role="status" data-testid="meeting-reprobed">{% trans %}The recording will be probed again.{% endtrans %}</div>
 {% elif notice == "reprobe_none" %}<div class="flash flash-info" role="status" data-testid="meeting-reprobe-none">{% trans %}Nothing to probe again: the recording's metadata is not in a failed or unavailable state.{% endtrans %}</div>{% endif %}
 
+{% if can_manage and speech_pending %}
+<div class="flash flash-info" role="status" data-testid="speech-pending">
+  {% trans date=speech_pending.pending_expires_at | localdt(user.timezone, 'yMMMd') %}A transcript from the speech service is ready to import (until %(date)s).{% endtrans %}
+  <button type="button" class="sp-btn sp-btn-ghost" data-open-modal="sp-speech-import-dialog" data-testid="speech-pending-open">{% trans %}Review and import{% endtrans %}</button>
+</div>
+{% endif %}
+
 {% if can_manage %}
 {# Review mode and verification (transcript-review.js): the meetings API and the messages it shows. #}
 <div hidden data-sp-review-config data-api="{{ meeting_api_url }}"
@@ -196,4 +203,5 @@
 </div>
 {% if tab == "summary" %}{% include "pages/meetings/_outcomes_dialog.html" %}{% endif %}
 {% if can_manage %}{% include "pages/meetings/_import.html" %}{% endif %}
+{% if can_manage and speech_pending %}{% include "pages/meetings/_speech_pending.html" %}{% endif %}
 {% endblock %}

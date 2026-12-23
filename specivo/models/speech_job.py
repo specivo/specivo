@@ -42,6 +42,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -158,6 +159,16 @@ class SpeechJob(Base, TimestampMixin, ProvenanceMixin):
         String(8), nullable=False, default=DELIVERY_POLL, server_default=text(f"'{DELIVERY_POLL}'")
     )
     delivery_note: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # How the job was asked for, fixed at the submit: through an API key (the key may be deleted later,
+    # which clears created_via_api_key_id but never this), started by an upload, and whether the person
+    # confirmed sending a restricted meeting.
+    submitted_via_key: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    automatic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    confirmed_restricted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     service_file_id: Mapped[str | None] = mapped_column(String(SERVICE_ID_MAX), nullable=True)
     service_job_id: Mapped[str | None] = mapped_column(String(SERVICE_ID_MAX), nullable=True)
     transcript_id: Mapped[str | None] = mapped_column(String(SERVICE_ID_MAX), nullable=True)

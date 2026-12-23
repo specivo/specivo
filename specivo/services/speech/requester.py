@@ -6,7 +6,11 @@ must then pass the checks it would have passed in the request: the requester
 active and unexpired, its project limit, and the person the agent worked for
 (``acting_principal.require_active_person``). :func:`as_requester` restores
 that principal and limit for a block, or yields None when the requester can no
-longer act (the result then waits for someone to import it by hand).
+longer act; the result then waits for someone to import it by hand. A job sent
+through a key whose key is gone acts for nobody: ``submitted_via_key`` is fixed
+at the submit, so a deleted key never falls back to the account's own rights.
+A service account signed in without a key must still work for the recorded
+person, who must be active.
 """
 
 from __future__ import annotations
@@ -40,11 +44,16 @@ async def as_requester(session: AsyncSession, job: SpeechJob) -> AsyncIterator[U
     if user is None or user.status != "active":
         yield None
         return
-    if job.created_via_api_key_id is None:
+    if not job.submitted_via_key:
+        principal = acting_principal.account_principal(user)
+        if principal is not None and not await _account_may_act(session, user, principal, job):
+            yield None
+            return
         with acting_principal.as_account(user):
             yield user
         return
-    key = await session.get(ApiKey, job.created_via_api_key_id)
+    # Through a key: a key deleted since (its id cleared) acts for nobody, never with the account's own rights.
+    key = await session.get(ApiKey, job.created_via_api_key_id) if job.created_via_api_key_id else None
     if key is None or not _usable_key(key, user.id):
         yield None
         return
@@ -56,6 +65,19 @@ async def as_requester(session: AsyncSession, job: SpeechJob) -> AsyncIterator[U
     finally:
         api_key_scope.end_scope_context(scope_token)
         acting_principal.end_context(tokens)
+
+
+async def _account_may_act(
+    session: AsyncSession, user: User, principal: acting_principal.ActingPrincipal, job: SpeechJob
+) -> bool:
+    """A service account signed in without a key: still working for the recorded person, who is active."""
+    if principal.on_behalf_of_id != job.created_on_behalf_of_id:
+        return False
+    try:
+        await acting_principal.require_active_person(session, user, principal)
+    except AppError:
+        return False
+    return True
 
 
 async def _restore(session: AsyncSession, user: User, key: ApiKey, job: SpeechJob) -> bool:

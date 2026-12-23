@@ -160,7 +160,7 @@
     <button type="button" class="sp-btn {{ 'sp-btn-danger' if confirm_links else 'sp-btn-primary' }}" {{ 'disabled' if preview.has_redactions or confirm_links }}
             {% if preview.has_redactions or preview.has_links %}aria-describedby="sp-import-confirm-hint"{% endif %}
             {% if preview.has_links %}data-sp-import-destructive{% endif %}
-            hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
+            hx-post="{{ (import_url or meeting_url ~ 'import/') | prefixed }}" hx-encoding="multipart/form-data" hx-target="{{ result_target or '#sp-import-result' }}"
             data-sp-import-submit data-testid="import-submit">{% trans %}Import{% endtrans %}</button>
   </div>
 {% endif %}

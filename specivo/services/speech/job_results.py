@@ -50,7 +50,8 @@ from specivo.models.speech_job import (
     STATUS_SUCCEEDED,
     SpeechJob,
 )
-from specivo.models.user import User
+from specivo.services import transcript_access
+from specivo.services.meeting_access import lock_meeting
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.speech import job_runner, playback_copy
 from specivo.services.speech.client import SpeechError
@@ -241,22 +242,45 @@ async def _take_conversion(session: AsyncSession, job_id: int, resource: dict[st
 
 
 async def _store_copy(session: AsyncSession, job_id: int, output: str, received: ReceivedMedia) -> str:
+    """Store the copy as the requester, after the upload's access check again under the meeting's lock.
+
+    A requester who can no longer act, or may no longer manage the meeting, drops the copy (``discarded``).
+    """
     job = await _relock(session, job_id)
     meeting = await session.get(Meeting, job.meeting_id) if job is not None else None
-    author = await session.get(User, job.created_by_id) if job is not None and job.created_by_id else None
     if job is None or meeting is None:
         received.discard()
         await session.commit()
         return "already_final"
     job.output_file_id = output[:100]
     try:
-        stored = author is not None and await playback_copy.store(session, job, meeting, received, author)
+        stored = await _store_as_requester(session, job, meeting, received)
     except AppError as exc:
         await session.rollback()
         received.discard()
         return await _fail(session, job_id, exc.code, exc.message)
     if not stored:
         received.discard()
+        job = await _relock(session, job_id) or job
+        meeting = await session.get(Meeting, job.meeting_id) or meeting
+        job.output_file_id = output[:100]
     await _finish(session, job, meeting, RESULT_STORED if stored else RESULT_DISCARDED, "speech_playback")
     await session.commit()
     return job.result or RESULT_DISCARDED
+
+
+async def _store_as_requester(session: AsyncSession, job: SpeechJob, meeting: Meeting, received: ReceivedMedia) -> bool:
+    """Whether the copy was stored; a refusal of access drops it (False), any other refusal raises."""
+    async with as_requester(session, job) as requester:
+        if requester is None:
+            return False
+        try:
+            await lock_meeting(session, meeting)
+            meeting = await transcript_access.recheck(session, meeting.project_id, meeting.number, requester)
+        except AppError as exc:
+            if exc.status_code not in (401, 403, 404):
+                raise
+            await session.rollback()
+            logger.info("Speech job %d: playback copy dropped (%s)", job.id, exc.code)
+            return False
+        return await playback_copy.store(session, job, meeting, received, requester)

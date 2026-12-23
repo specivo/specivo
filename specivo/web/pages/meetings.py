@@ -63,6 +63,7 @@ from specivo.services.meeting_proposal_review import open_count
 from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission
+from specivo.services.speech import pending_imports
 from specivo.services.version_service import VersionService
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.meeting_form import (
@@ -480,6 +481,8 @@ async def _render_detail(
         "can_manage": manage,
         # The Summary tab's count of open proposals; that tab's own context counts them as it lists them.
         "proposals_open": await open_count(db, meeting, user) if manage and ask.tab != "summary" else 0,
+        # A speech transcript waiting for an import (meetings that already had passages).
+        "speech_pending": await pending_imports.latest_pending(db, meeting) if manage else None,
         "can_reprobe": is_global_admin(user) and can_reprobe(meeting),
         "version_name": await _version_name(db, project, user, meeting.fixed_version_id),
         "sprint_name": await _sprint_name(db, project, meeting.sprint_id),
