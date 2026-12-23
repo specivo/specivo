@@ -297,6 +297,16 @@ label for the speakers remembered before the upgrade: their original case cannot
 one as written, forget it on the series page and map it again. Series answers (REST) gain
 `hidden_topics`, the number of standing topics the caller cannot see. No action is needed.
 
+### Speech jobs for meetings (migration `0205`)
+
+Projects can send meeting recordings to a connected speech service for a transcript or a playback
+copy (see [Transcribe or convert with the speech service](../projects/meetings.md#transcribe-or-convert-with-the-speech-service)).
+Migration `0205` adds the table `speech_jobs` and the nullable column
+`meetings.media_original_attachment_id`; existing meetings keep their recording. Every project starts
+with the `speech` setting off, so nothing is sent until a project opts in. A connection in webhook
+mode with a key without the `webhooks` scope is now saved and polls instead of being refused. No
+action is needed.
+
 ## Upgrading to 0.20.0
 
 After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.

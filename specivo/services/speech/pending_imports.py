@@ -28,6 +28,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select, update
+from sqlalchemy.orm import undefer
 
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError
@@ -72,6 +73,7 @@ async def pending_job(session: AsyncSession, meeting: Meeting, job_id: int, acto
     job = await session.scalar(
         select(SpeechJob)
         .where(SpeechJob.id == job_id, SpeechJob.meeting_id == meeting.id, SpeechJob.result == RESULT_PENDING)
+        .options(undefer(SpeechJob.pending_content))
         .execution_options(populate_existing=True)
     )
     if job is None or job.pending_content is None or (job.pending_expires_at and job.pending_expires_at <= utcnow()):

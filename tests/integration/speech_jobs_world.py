@@ -106,14 +106,29 @@ async def submit(
 async def jobs_of(db: AsyncSession, world: World, number: int) -> list[SpeechJob]:
     meeting = await meeting_of(db, world, number)
     rows = await db.scalars(
-        select(SpeechJob).where(SpeechJob.meeting_id == meeting.id).order_by(SpeechJob.id).execution_options(
-            populate_existing=True
-        )
+        select(SpeechJob)
+        .where(SpeechJob.meeting_id == meeting.id)
+        .order_by(SpeechJob.id)
+        .execution_options(populate_existing=True)
     )
     return list(rows.all())
 
 
+async def settle(db: AsyncSession, world: World) -> None:
+    """Reload the world's rows after a service committed (a commit expires them; async access cannot reload)."""
+    for row in (world.project, world.other, *world.users.values()):
+        await db.refresh(row)
+
+
+async def take(db: AsyncSession, world: World, message: dict[str, Any]) -> str:
+    """Hand one event of the service to the job runner, as the Celery task does."""
+    outcome = await job_runner.take_event(db, message)
+    await settle(db, world)
+    return outcome
+
+
 async def meeting_of(db: AsyncSession, world: World, number: int) -> Meeting:
+    await settle(db, world)
     meeting = await db.scalar(
         select(Meeting)
         .where(Meeting.project_id == world.project.id, Meeting.number == number)
