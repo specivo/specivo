@@ -3,6 +3,8 @@
     day_label(day, count, today)   a day's accessible name: its date, "today", and how many items
     grid_slot(slot)                one lane of one day: a bar part, or an empty lane
     day_items(cell, show_project)  every item of a day as the agenda lists them
+    more_link(cell, url, hash)     "+N more": the day's link (url, unprefixed, then hash), which opens the day popover with JavaScript
+    day_popover()                  the grids' one day popover; its list is loaded when it opens
 
     A bar that covers several days is drawn by each of its cells; the first cell of the bar in its
     row (slot.head) holds the link with the title, which runs over the next cells
@@ -47,4 +49,25 @@
 <ul class="sp-cal-list">
   {% for item in cell.items %}{{ calendar_item(item, show_project) }}{% endfor %}
 </ul>
+{%- endmacro %}
+
+{% macro more_link(cell, url, hash='') -%}
+{%- set iso = cell.day.isoformat() -%}
+<a class="sp-cal-more-link" href="{{ url | prefixed }}{{ hash }}" data-sp-cal-more="{{ iso }}" data-sp-cal-select="{{ iso }}" aria-haspopup="dialog" aria-expanded="false" data-testid="cal-more-link">{% trans count=cell.more %}+{{ count }} more{% pluralize %}+{{ count }} more{% endtrans %}<span class="sp-visually-hidden">: {{ cell.day | localdate('yEEEEMMMMd') }}</span></a>
+{%- endmacro %}
+
+{#- The day popover (desktop): a non-modal dialog that lists one day. Its list is not on the page: calendarGrid
+    asks the day's URL with HX-Target sp-cal-pop-body and puts the answer's list in (the day's cell names it
+    with data-title and the href of its [data-sp-cal-select] link). The texts below stand in while it loads. -#}
+{% macro day_popover() -%}
+<div class="sp-cal-pop" role="dialog" aria-modal="false" aria-labelledby="sp-cal-pop-h" x-ref="pop" hidden data-testid="cal-popover"
+     data-loading="{{ _('Loading…') }}" data-error="{{ _('This list could not be loaded. Try again.') }}" data-empty="{{ _('Nothing scheduled') }}" data-open="{{ _('Open the day') }}">
+  <div class="sp-cal-pop-head">
+    <h3 class="sp-cal-pop-title" id="sp-cal-pop-h" tabindex="-1" x-ref="popTitle"></h3>
+    <button type="button" class="sp-cal-pop-close" @click="close()" aria-label="{{ _('Close') }}" data-testid="cal-popover-close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div id="sp-cal-pop-body" x-ref="popBody" data-testid="cal-popover-body"></div>
+</div>
 {%- endmacro %}

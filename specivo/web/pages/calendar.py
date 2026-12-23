@@ -9,7 +9,10 @@ and a GET form, so the page works without JavaScript; a form submitted that
 way is redirected (303) to the canonical URL of its state. With htmx they are
 boosted: the calendar body (``#sp-calendar``, named in ``HX-Target``) is
 answered alone, swapped in, and the URL pushed (``HX-Push-Url``, the canonical
-form of the state). Every answer is ``private, no-store``.
+form of the state). The grids' day popover ("+N more") asks the same URL with
+the day as ``date`` and ``HX-Target: sp-cal-pop-body``, and gets the selected
+day's list alone (``_daylist.html``), so the page never carries a copy of each
+day's items. Every answer is ``private, no-store``.
 
 A project the reader may not read answers 404, the same as an unknown key,
 before the assignee filter is looked up; a project with issue tracking off
@@ -43,6 +46,7 @@ from specivo.services.week_start import first_weekday
 from specivo.web.calendar_grid import build_month, build_week, wanted_kinds, weekday_names
 from specivo.web.calendar_view import (
     FILTER_KINDS,
+    GRID_MAX_ITEMS,
     GRID_VIEWS,
     READY_VIEWS,
     STEP_DAYS,
@@ -104,6 +108,10 @@ class _Where:
 
 #: The id of the element the calendar's own htmx requests target (``_body.html``).
 BODY_ID = "sp-calendar"
+#: The id of the grids' day popover body (``_month.html``, ``_week.html``): its request gets the day list alone.
+POPOVER_ID = "sp-cal-pop-body"
+#: What answers the popover: the selected day's list alone.
+DAYLIST_TEMPLATE = "pages/calendar/_daylist.html"
 #: Every answer: the agenda lists private titles, so no shared cache keeps it; the body and the page differ.
 _HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
 
@@ -116,6 +124,13 @@ def _wants_body(request: Request) -> bool:
     """An htmx navigation inside the page (it targets the calendar body): answer the body alone."""
     headers = request.headers
     return _is_htmx(request) and headers.get("HX-Target") == BODY_ID and not headers.get("HX-History-Restore-Request")
+
+
+def _template(request: Request, state: CalendarState) -> str:
+    """The template that answers: the whole page, the body (a navigation), or a grid's day list (its popover)."""
+    if _is_htmx(request) and state.view in GRID_VIEWS and request.headers.get("HX-Target") == POPOVER_ID:
+        return DAYLIST_TEMPLATE
+    return "pages/calendar/_body.html" if _wants_body(request) else "pages/calendar/index.html"
 
 
 def _canonical_redirect(request: Request, state: CalendarState, path: str, unknown_assignee: str) -> Response | None:
@@ -177,7 +192,8 @@ async def _read(
     window = period.window(user.timezone)
     if state.no_kinds:
         return CalendarService.nothing(user, scope, window)
-    return await _service.items(db, user, scope, window, _kinds(state), assignee=picked.person)
+    result = await _service.items(db, user, scope, window, _kinds(state), assignee=picked.person)
+    return result.capped(GRID_MAX_ITEMS) if state.view in GRID_VIEWS else result
 
 
 async def _render(request: Request, db: AsyncSession, user: User, where: _Where) -> Response:
@@ -208,11 +224,11 @@ async def _render(request: Request, db: AsyncSession, user: User, where: _Where)
         "module_off": where.project is not None and not await has_issue_module(db, where.project.id),
         **where.nav(),
     }
-    body_only = _wants_body(request)
-    template = "pages/calendar/_body.html" if body_only else "pages/calendar/index.html"
+    template = _template(request, state)
+    context["popover"] = template == DAYLIST_TEMPLATE
     response = get_templates().TemplateResponse(request, template, context=context)
     response.headers.update(_HEADERS)
-    if body_only:
+    if template.endswith("_body.html"):
         response.headers["HX-Push-Url"] = prefixed(state.url(where.path))
     return response
 

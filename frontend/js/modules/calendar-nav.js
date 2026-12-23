@@ -14,16 +14,9 @@
    period; a failed request writes the region's data-error text there instead.
    Without JavaScript the links and the form are plain page loads and nothing here runs. */
 
-const TARGET_ID = 'sp-calendar';
-const STATUS_ID = 'sp-cal-status';
+import { announce, errorText } from '../lib/calendar-status';
 
-function announce(text) {
-    const region = document.getElementById(STATUS_ID);
-    if (!region || !text) return;
-    // Cleared first, so the same text twice in a row is read again.
-    region.textContent = '';
-    window.setTimeout(() => { region.textContent = text; }, 50);
-}
+const TARGET_ID = 'sp-calendar';
 
 function firstDayFrom(root, iso) {
     const days = root.querySelectorAll('[data-testid="cal-day"][data-day]');
@@ -63,8 +56,7 @@ export function initCalendarNav() {
     document.addEventListener('htmx:afterRequest', (event) => {
         if (!pending || (event.detail && event.detail.successful)) return;
         pending = null;
-        const region = document.getElementById(STATUS_ID);
-        if (region) announce(region.getAttribute('data-error') || '');
+        announce(errorText());
     });
     document.addEventListener('htmx:afterSettle', (event) => {
         const target = event.detail && event.detail.target;

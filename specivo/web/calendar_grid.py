@@ -13,8 +13,9 @@ lays them out for ``pages/calendar/_month.html`` and ``_week.html``.
   keeps one lane across the row, so its cells draw one bar; a span that
   crosses into the next row starts a new bar there. Lanes are filled first
   fit, earliest start and longest item first. A month shows
-  :data:`MONTH_LANES` lanes and counts the rest of each day as "+N more";
-  a week shows them all.
+  :data:`MONTH_LANES` lanes and a week :data:`WEEK_LANES`; the rest of each
+  day is counted as "+N more", whose list the page loads on demand. So a
+  page draws at most that many bars per day however many items overlap.
 - **Timed items** (meetings, later) sit in the all-day lanes of the month on
   their start day, and in the week's hour grid (:class:`TimedBlock`), which
   is only drawn when the week has one.
@@ -38,6 +39,8 @@ from specivo.services.calendar_model import ISSUE_DUE, ISSUE_SPAN, ISSUE_START, 
 
 #: The lanes a month cell shows before "+N more".
 MONTH_LANES = 3
+#: The lanes a week column shows before "+N more".
+WEEK_LANES = 12
 #: Minutes in one row of the hour grid.
 SLOT_MINUTES = 30
 _DAY_MINUTES = 24 * 60
@@ -263,10 +266,12 @@ class WeekGrid:
         return len(self.hours) * 60 // SLOT_MINUTES
 
 
-def build_week(items: Iterable[CalendarItem], zone: tzinfo, anchor: date, first_weekday: int) -> WeekGrid:
-    """*anchor*'s week: all-day items in lanes (every lane shown), timed ones in an hour grid."""
+def build_week(
+    items: Iterable[CalendarItem], zone: tzinfo, anchor: date, first_weekday: int, max_lanes: int = WEEK_LANES
+) -> WeekGrid:
+    """*anchor*'s week: all-day items in lanes (at most *max_lanes*, then "+N more"), timed ones in an hour grid."""
     listed = grid_items(items)
-    row = layout_row(week_days(anchor, first_weekday), _entries(listed, zone, timed=False))
+    row = layout_row(week_days(anchor, first_weekday), _entries(listed, zone, timed=False), max_lanes)
     timed = [item for item in listed if not item.all_day]
     return WeekGrid(row, _hour_grid(row, timed, zone) if timed else [])
 
