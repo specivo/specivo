@@ -19,6 +19,7 @@ successful post goes back to the page with a notice.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 from urllib.parse import urlencode
@@ -36,12 +37,18 @@ from specivo.models.speech_connection import RECEIVER_MODES
 from specivo.models.speech_job import STATUSES
 from specivo.models.user import User
 from specivo.services.speech import job_list
-from specivo.services.speech.connection import ConnectionPatch, SpeechConnectionService, describe, get_connection
+from specivo.services.speech.connection import (
+    ConnectionPatch,
+    SavedConnection,
+    SpeechConnectionService,
+    describe,
+    get_connection,
+)
 from specivo.services.speech.meeting_jobs import processing_of
 from specivo.web.deps import get_templates, redirect_to
 from specivo.web.pages.admin import require_admin
 from specivo.web.pagination import LIST_PAGING, Paging
-from specivo.web.speech_view import kind_label, processing_label
+from specivo.web.speech_view import kind_label, processing_label, status_label, status_name, status_tone
 
 router = APIRouter(tags=["web-admin"], include_in_schema=False)
 
@@ -70,26 +77,6 @@ class _Jobs:
     status: str
     project: str
     project_problem: str = ""
-
-
-def _status_labels() -> dict[str, str]:
-    return {
-        "queued": _("Waiting to start"),
-        "running": _("Running"),
-        "succeeded": _("Done"),
-        "failed": _("Failed"),
-        "cancelled": _("Cancelled"),
-    }
-
-
-def _result_labels() -> dict[str, str]:
-    return {
-        "imported": _("imported"),
-        "pending": _("waits for an import"),
-        "expired": _("not imported in time"),
-        "stored": _("copy stored"),
-        "discarded": _("copy discarded"),
-    }
 
 
 async def _project_id(db: AsyncSession, jobs: _Jobs) -> int | None:
@@ -122,8 +109,9 @@ async def _jobs_context(db: AsyncSession, admin: User, jobs: _Jobs, paging: Pagi
         "jobs_query": urlencode(query),
         "project_chip": chip,
         "job_statuses": list(STATUSES),
-        "status_labels": _status_labels(),
-        "result_labels": _result_labels(),
+        "status_name": status_name,
+        "status_label": status_label,
+        "status_tone": status_tone,
         "kind_label": kind_label,
     }
 
@@ -178,10 +166,18 @@ async def speech_page(
     return await _render(request, db, user, jobs=jobs, paging=paging, notice=notice)
 
 
-async def _forget(db: AsyncSession, user: User) -> None:
-    """Roll back what a refused post may have flushed, and load the signed-in user again for the page."""
-    await db.rollback()
-    await db.refresh(user)
+async def _apply(db: AsyncSession, run: Callable[[], Awaitable[SavedConnection]]) -> AppError | None:
+    """Run a change of the connection in a savepoint and commit it; the refusal, if any.
+
+    A refusal rolls back only the savepoint, so the objects the page renders stay loaded.
+    """
+    try:
+        async with db.begin_nested():
+            saved = await run()
+    except AppError as exc:
+        return exc
+    await _service.commit(db, saved)
+    return None
 
 
 def _refused(form: _Form, exc: AppError) -> _Form:
@@ -215,10 +211,7 @@ async def speech_save(
 ) -> Response:
     """Save the connection (checked with the service first); the page with the problem when it is refused."""
     patch, form = _patch(await request.form())
-    try:
-        await _service.commit(db, await _service.save(db, patch, user, request))
-    except AppError as exc:
-        await _forget(db, user)
+    if exc := await _apply(db, lambda: _service.save(db, patch, user, request)):
         return await _render(request, db, user, form=_refused(form, exc), status_code=422)
     return redirect_to(PAGE + "?notice=saved", 303)
 
@@ -230,10 +223,7 @@ async def speech_check(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Test connection: ask the service for its capabilities now (the result is the page's last check)."""
-    try:
-        await _service.commit(db, await _service.check(db))
-    except AppError as exc:
-        await _forget(db, user)
+    if exc := await _apply(db, lambda: _service.check(db)):
         return await _render(request, db, user, form=_refused(_Form(), exc), status_code=exc.status_code)
     return redirect_to(PAGE + "?notice=checked", 303)
 
@@ -245,9 +235,6 @@ async def speech_reregister(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Register the webhook again with a new signing secret; the old endpoint is deleted."""
-    try:
-        await _service.commit(db, await _service.reregister_webhook(db, user, request))
-    except AppError as exc:
-        await _forget(db, user)
+    if exc := await _apply(db, lambda: _service.reregister_webhook(db, user, request)):
         return await _render(request, db, user, form=_refused(_Form(), exc), status_code=exc.status_code)
     return redirect_to(PAGE + "?notice=registered", 303)

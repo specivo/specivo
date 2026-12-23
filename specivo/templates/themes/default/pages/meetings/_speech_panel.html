@@ -50,7 +50,7 @@
     <summary>{% trans %}How was this transcript made{% endtrans %}</summary>
     <dl class="sp-speech-made-facts">
       <dt>{% trans %}Made by{% endtrans %}</dt>
-      <dd>{% trans %}The speech service{% endtrans %}{% if made.job.finished_at %}, {{ made.job.finished_at | localdt(user.timezone, 'yMMMd') }}{% endif %}</dd>
+      <dd>{% if made.job.finished_at %}{% trans when=made.job.finished_at | localdt(user.timezone, 'yMMMd') %}The speech service, %(when)s{% endtrans %}{% else %}{% trans %}The speech service{% endtrans %}{% endif %}</dd>
       <dt>{% trans %}Asked by{% endtrans %}</dt>
       <dd data-testid="speech-made-requester">
         {%- if made.job.automatic -%}
@@ -70,7 +70,7 @@
       <dt>{% trans %}Language{% endtrans %}</dt>
       <dd>{% if opts.language == "auto" %}{% trans %}Detected{% endtrans %}{% elif opts.language is string %}{{ opts.language }}{% else %}{{ opts.language | join(", ") }}{% endif %}</dd>
       {% endif %}
-      {% if made.job.warnings %}
+      {% if made.job.warnings and speech.manage %}
       <dt>{% trans %}Warnings{% endtrans %}</dt>
       <dd><ul class="sp-speech-warnings">{% for w in made.job.warnings %}<li>{{ w }}</li>{% endfor %}</ul></dd>
       {% endif %}
@@ -98,7 +98,7 @@
           <dt>{% trans %}Sent to{% endtrans %}</dt>
           <dd><code data-testid="speech-confirm-host">{{ speech.host }}</code></dd>
           <dt>{% trans %}Processing{% endtrans %}</dt>
-          <dd data-testid="speech-confirm-processing">{% trans policy=speech.processing %}The service %(policy)s.{% endtrans %}</dd>
+          <dd data-testid="speech-confirm-processing">{{ speech.processing }}</dd>
         </dl>
         <p class="sp-speech-hint">{% trans %}Only the recording goes, under a generic file name: no title, participants or speaker names. The service deletes it after the job.{% endtrans %}</p>
       </div>

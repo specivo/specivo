@@ -25,6 +25,7 @@ import { initSelectAll } from './modules/select-all';
 import { initSpendDrill } from './modules/spend-drill';
 import { initIssueAiUsage } from './modules/issue-ai-usage';
 import { initSwapFocus } from './modules/swap-focus';
+import { initSpeechPanel } from './modules/speech-panel';
 import { initContextCopy } from './modules/context-copy';
 import { initCalendarFeeds } from './modules/calendar-feeds';
 import { initLinkGraphLoader } from './modules/link-graph-loader';
@@ -59,6 +60,7 @@ document.addEventListener('DOMContentLoaded', function () {
     initSpendDrill();
     initIssueAiUsage();
     initSwapFocus();
+    initSpeechPanel();
     initContextCopy();
     initCalendarFeeds();
     initLinkGraphLoader();

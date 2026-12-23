@@ -83,7 +83,7 @@ from specivo.web.meeting_proposal_view import proposals_context
 from specivo.web.meeting_selection import markers_context, selection_context
 from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
 from specivo.web.pagination import LIST_PAGING, Paging, first_page, fixed_page_params
-from specivo.web.speech_view import panel_context, speech_panel
+from specivo.web.speech_view import panel_context, speech_outcome, speech_panel
 
 if TYPE_CHECKING:
     from specivo.models.meeting_series import MeetingSeries
@@ -397,6 +397,7 @@ class _TabAsk:
     q: str = ""
     passage: int | None = None
     paging: Paging = first_page(HISTORY_PAGE_SIZE, (HISTORY_PAGE_SIZE,))
+    speech: str = ""  # the outcome of a speech start sent without htmx (``?speech=``)
 
 
 async def _tab_context(
@@ -484,7 +485,13 @@ async def _render_detail(
         # The speech panel: job status, Transcribe and Convert, a transcript waiting for an import.
         **panel_context(
             await speech_panel(
-                db, user, project, meeting, meeting_path(project.key, meeting.number) + "speech/", manage=manage
+                db,
+                user,
+                project,
+                meeting,
+                meeting_path(project.key, meeting.number) + "speech/",
+                manage=manage,
+                **speech_outcome(ask.speech),
             )
         ),
         "can_reprobe": is_global_admin(user) and can_reprobe(meeting),
@@ -520,7 +527,14 @@ async def meeting_detail(
     ``page`` (the History tab's) is checked on every tab: a bad one is 422 wherever it is sent.
     """
     project, meeting = await find_meeting(db, project.key, number, user, request=request)
-    ask = _TabAsk(tab=tab if tab in TABS else TABS[0], q=q.strip(), passage=passage, paging=paging)
+    ask = _TabAsk(
+        tab=tab if tab in TABS else TABS[0],
+        q=q.strip(),
+        passage=passage,
+        paging=paging,
+        # A speech start sent without htmx comes back with its outcome (speech_view.speech_outcome).
+        speech=request.query_params.get("speech", "")[:40],
+    )
     return await _render_detail(request, db, user, project, meeting, ask=ask, notice=notice)
 
 

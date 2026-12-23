@@ -68,12 +68,15 @@
         </div>
       </div>
       <label class="sp-speech-admin-check sp-speech-replace-confirm" x-show="needsReplaceConfirm()" x-cloak data-testid="speech-setting-replace-confirm">
-        <input type="checkbox" x-model="replaceConfirmed" class="sp-checkbox-accent-pointer">
+        <input type="checkbox" id="speech-replace-confirm" x-model="replaceConfirmed" class="sp-checkbox-accent-pointer"
+               :aria-invalid="replaceError ? 'true' : null" aria-describedby="speech-replace-confirm-error">
         {% trans %}I understand: once a playback copy is stored, the original recording is deleted for good.{% endtrans %}
       </label>
+      <div class="form-error" id="speech-replace-confirm-error" x-show="replaceError" x-cloak x-text="replaceError" data-testid="speech-setting-replace-error"></div>
     </fieldset>
 
-    <div x-show="message" x-cloak class="flash sp-mt-lg" :class="failed ? 'flash-error' : 'flash-success'" x-text="message" role="status" data-testid="speech-setting-message"></div>
-    <button type="button" class="sp-btn sp-btn-primary sp-btn-auto sp-mt-lg" @click="save()" :disabled="saving" data-testid="speech-setting-save">{% trans %}Save{% endtrans %}</button>
+    {#- The status region is always there (a hidden one is not followed by screen readers); its flash shows when it has text. #}
+    <div role="status" aria-atomic="true" data-testid="speech-setting-message"><div x-show="message" x-cloak class="flash sp-mt-lg" :class="failed ? 'flash-error' : 'flash-success'" x-text="message"></div></div>
+    <button type="button" class="sp-btn sp-btn-primary sp-btn-auto sp-mt-lg" @click="save()" :aria-disabled="saving ? 'true' : 'false'" data-testid="speech-setting-save">{% trans %}Save{% endtrans %}</button>
   </section>
 </div>

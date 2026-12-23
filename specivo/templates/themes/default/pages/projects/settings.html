@@ -1790,8 +1790,10 @@
     </div>
   </div>
 
-  <!-- Search tab -->
+  <!-- Meetings tab: the speech service -->
   {% if speech_settings %}{% include "pages/projects/_speech_settings.html" %}{% endif %}
+
+  <!-- Search tab -->
 
   <div x-show="tab === 'search'" x-cloak>
     {% from "pages/_fts_i18n.html" import fts_i18n %}

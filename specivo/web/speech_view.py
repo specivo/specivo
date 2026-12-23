@@ -19,7 +19,7 @@ not opted in, unless the meeting already has jobs.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS
@@ -85,20 +85,61 @@ def refusal_message(code: str | None, fallback: str = "") -> str:
     return fallback or _("The speech service could not take this job. Try again later.")
 
 
+#: The ``?speech=`` value of a start sent without htmx (a redirect back): the job went out.
+SENT = "sent"
+
+
+def start_message(sent: bool) -> str:
+    return _("The recording was sent. Its status below updates by itself.") if sent else ""
+
+
+def speech_outcome(value: str) -> dict[str, str]:
+    """The panel's message after a start sent without htmx: ``?speech=sent`` or the refusal code.
+
+    Only fixed, translated sentences come out of it; an unknown value reads as the general refusal.
+    """
+    if not value:
+        return {}
+    if value == SENT:
+        return {"notice": start_message(True)}
+    return {"error": refusal_message(value)}
+
+
 def processing_label(processing: str | None) -> str:
     """The service's processing policy in words (from the last capabilities check)."""
     if processing == meeting_jobs.PROCESSING_REMOTE:
-        return _("may send recordings to remote vendors")
+        return _("The service may send recordings to remote vendors.")
     if processing == meeting_jobs.PROCESSING_LOCAL:
-        return _("processes recordings on its own hardware only")
-    return _("has not reported its processing policy yet")
+        return _("The service processes recordings on its own hardware only.")
+    return _("The service has not reported its processing policy yet.")
 
 
 def kind_label(kind: str) -> str:
     return {KIND_TRANSCRIBE: _("Transcription"), KIND_CONVERT: _("Playback copy")}.get(kind, kind)
 
 
-def status_label(job: SpeechJob) -> str:
+class JobState(Protocol):
+    """What a chip reads of a job: a :class:`SpeechJob` or a row of the admin job list."""
+
+    @property
+    def status(self) -> str: ...
+
+    @property
+    def result(self) -> str | None: ...
+
+
+def status_name(status: str) -> str:
+    """A job status in words (the admin page's status filter, and the chip of an unfinished job)."""
+    return {
+        STATUS_QUEUED: _("Waiting to start"),
+        STATUS_RUNNING: _("Running"),
+        STATUS_SUCCEEDED: _("Done"),
+        STATUS_FAILED: _("Failed"),
+        STATUS_CANCELLED: _("Cancelled"),
+    }.get(status, status)
+
+
+def status_label(job: JobState) -> str:
     """What the job's chip says: its status, or for a finished job what came back."""
     if job.status == STATUS_SUCCEEDED:
         by_result = {
@@ -108,16 +149,11 @@ def status_label(job: SpeechJob) -> str:
             RESULT_STORED: _("Copy stored"),
             RESULT_DISCARDED: _("Copy discarded: the recording changed"),
         }
-        return by_result.get(job.result or "", _("Done"))
-    return {
-        STATUS_QUEUED: _("Waiting to start"),
-        STATUS_RUNNING: _("Running"),
-        STATUS_FAILED: _("Failed"),
-        STATUS_CANCELLED: _("Cancelled"),
-    }.get(job.status, job.status)
+        return by_result.get(job.result or "", status_name(job.status))
+    return status_name(job.status)
 
 
-def status_tone(job: SpeechJob) -> str:
+def status_tone(job: JobState) -> str:
     """The chip's colour: ``open``, ``ready``, ``done``, ``failed`` or ``quiet``."""
     if job.status in OPEN_STATUSES:
         return "open"
@@ -223,9 +259,14 @@ async def speech_panel(
     notice: str = "",
 ) -> SpeechPanel:
     """The panel for *user* (who may open *meeting*); *error* or *notice* says how a start just went."""
-    refusals = await job_status.kind_refusals(db, project, meeting, user)
+    # The per-kind checks only for who gets the actions; a reader needs to know the service is on.
+    refusals = await job_status.kind_refusals(db, project, meeting, user) if manage else {}
+    switched_on = (
+        not any(code in OFF_CODES for code in refusals.values())
+        if manage
+        else await meeting_jobs.switched_on(db, project)
+    )
     jobs = await job_status.jobs_of(db, meeting)
-    switched_on = not any(code in OFF_CODES for code in refusals.values())
     if not switched_on and not jobs and not error:
         return SpeechPanel(shown=False, manage=manage, url=url)
     connection = await get_connection(db)

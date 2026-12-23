@@ -20,19 +20,18 @@ no API key), CSRF-checked like every form. No transcript text is shown.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
-from specivo.conversations import api as conversations
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import AppError
-from specivo.core.i18n import gettext as _
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.speech import meeting_jobs
 from specivo.web.deps import ProjectForReader, WebUser, redirect_to
 from specivo.web.meeting_pages_base import can_manage, nav, render
-from specivo.web.speech_view import panel_context, refusal_message, speech_panel
+from specivo.web.speech_view import SENT, panel_context, refusal_message, speech_panel, start_message
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -71,6 +70,8 @@ async def _panel_response(
         "meeting": meeting,
         "meeting_url": url,
         "speech_live": True,
+        # The poll that finds no job open any more also tells the page's live region how they ended.
+        "speech_ended": part == "jobs" and not panel.polling,
         **panel_context(panel),
     }
     response = render(request, template, context)
@@ -103,21 +104,29 @@ async def speech_start(
     db: AsyncSession = DB_SESSION,
 ) -> Response:
     """Start a transcription or a conversion of the meeting's recording; the panel back (htmx)."""
+    # The (tiny) body first, before any query holds a pooled connection.
+    confirm = (await request.form()).get("confirm_restricted") == "1"
     project_key = project.key
     project, meeting = await find_meeting(db, project_key, number, user, request=request)
     if not await can_manage(db, user, project, request):
         raise HTTPException(status_code=403, detail="Permission denied")
-    await conversations.release_connection(db)  # no pooled connection is held while the (tiny) body arrives
-    confirm = (await request.form()).get("confirm_restricted") == "1"
     error = notice = ""
+    code = SENT
     try:
         # A savepoint: a refusal leaves the session's objects as they were (a full rollback would expire them).
         async with db.begin_nested():
             await meeting_jobs.submit(db, project, meeting, user, kind, confirm_restricted=confirm, request=request)
         await db.commit()
-        notice = _("The recording was sent. Its status below updates by itself.")
+        notice = start_message(True)
+    except NotFoundError, PermissionDeniedError:
+        # Lost access meanwhile (made restricted, removed, deleted): a 404 or 403, never the panel.
+        raise
     except AppError as exc:
+        code = exc.code
         error = refusal_message(exc.code, exc.message)
     if not request.headers.get("hx-request"):
-        return redirect_to(f"/projects/{project_key}/meetings/{number}/", 303)
+        # Without htmx the page loads again: the outcome travels as a code, shown by the panel.
+        return redirect_to(
+            f"/projects/{project_key}/meetings/{number}/?{urlencode({'speech': code})}#sp-speech-panel", 303
+        )
     return await _panel_response(request, db, user, project, meeting, error=error, notice=notice)

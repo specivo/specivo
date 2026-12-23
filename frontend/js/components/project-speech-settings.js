@@ -31,6 +31,7 @@ export function projectSpeechSettings(initial) {
         playbackCopy: stored.playback_copy || 'keep_original',
         storedPlayback: stored.playback_copy || 'keep_original',
         replaceConfirmed: false,
+        replaceError: '',
         saving: false,
         failed: false,
         message: '',
@@ -39,12 +40,25 @@ export function projectSpeechSettings(initial) {
             return this.playbackCopy === 'replace_original' && this.storedPlayback !== 'replace_original';
         },
 
-        async save() {
+        /** Show *text* in the status region; cleared first and set a tick later, so a repeat is read again. */
+        async say(text, failed) {
             this.message = '';
-            this.failed = false;
+            await this.$nextTick();
+            this.failed = failed;
+            this.message = text;
+        },
+
+        async save() {
+            // aria-disabled, not disabled: a disabled button would drop the keyboard focus.
+            if (this.saving) return;
+            this.replaceError = '';
             if (this.needsReplaceConfirm() && !this.replaceConfirmed) {
-                this.failed = true;
-                this.message = i18n.confirmReplace || '';
+                this.replaceError = i18n.confirmReplace || '';
+                this.message = '';
+                this.$nextTick(() => {
+                    const box = document.getElementById('speech-replace-confirm');
+                    if (box) box.focus();
+                });
                 return;
             }
             this.saving = true;
@@ -63,18 +77,16 @@ export function projectSpeechSettings(initial) {
                     body: JSON.stringify({ speech }),
                 });
                 if (res.ok) {
-                    this.message = i18n.saved || '';
+                    await this.say(i18n.saved || '', false);
                     this.storedPlayback = this.playbackCopy;
                     this.replaceConfirmed = false;
                 } else {
                     let body = {};
                     try { body = await res.json(); } catch (_e) { body = {}; }
-                    this.failed = true;
-                    this.message = (i18n.failed || '%(message)s').replace('%(message)s', apiErrorMessage(body, i18n.unknown || ''));
+                    await this.say((i18n.failed || '%(message)s').replace('%(message)s', apiErrorMessage(body, i18n.unknown || '')), true);
                 }
             } catch (_e) {
-                this.failed = true;
-                this.message = i18n.connectFailed || '';
+                await this.say(i18n.connectFailed || '', true);
             }
             this.saving = false;
         },

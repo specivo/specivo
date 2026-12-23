@@ -149,6 +149,21 @@ async def test_test_connection_records_the_check(
     assert any(call.path == "/v1/capabilities" for call in fake_speech.calls)
 
 
+async def test_refused_checks_show_the_problem_and_keep_the_page_usable(
+    client: AsyncClient, db_session: AsyncSession, world: World, fake_speech: FakeSpeechService
+) -> None:
+    # Nothing to check yet, then a webhook to register again while results are polled: both refused.
+    resp = await _post(client, world, "admin", ADMIN_PAGE + "check/", {}, htmx=False)
+    assert resp.status_code >= 400 and 'data-testid="speech-admin-problem"' in resp.text
+    assert 'data-testid="speech-admin-form"' in resp.text
+
+    await connect(db_session)
+    resp = await _post(client, world, "admin", ADMIN_PAGE + "webhook/", {}, htmx=False)
+    assert resp.status_code == 409 and 'data-testid="speech-admin-problem"' in resp.text
+    assert 'data-testid="speech-jobs"' in resp.text or 'id="speech-jobs"' in resp.text
+    assert VALID_KEY not in resp.text
+
+
 async def test_the_job_list_hides_restricted_titles_and_never_shows_content(
     client: AsyncClient,
     db_session: AsyncSession,
@@ -182,6 +197,7 @@ async def test_the_job_list_hides_restricted_titles_and_never_shows_content(
     assert body.count("Quarterly planning") == 2
     assert "Good morning, everyone." not in body  # the waiting transcript's text
 
+    assert "Transcript ready" in body  # the chip says what came back, as on the meeting page
     status, body, _ = await _get(client, world, "admin", ADMIN_PAGE + "?status=succeeded")
     assert body.count('data-testid="speech-jobs-row"') == 1
     status, body, _ = await _get(client, world, "admin", ADMIN_PAGE + f"?project={world.other.key}")
@@ -265,6 +281,7 @@ async def test_a_start_polls_until_the_job_ends_then_offers_the_import(
 
     status, body, headers = await _get(client, world, "member", page + "speech/?part=jobs", **HTMX)
     assert status == 200 and "every 4s" in body and "hx-trigger" not in headers
+    assert "hx-swap-oob" not in body
 
     job = await sent_job(db_session, job.id)
     assert job.service_job_id is not None
@@ -273,6 +290,8 @@ async def test_a_start_polls_until_the_job_ends_then_offers_the_import(
     status, body, headers = await _get(client, world, "author", page + "speech/?part=jobs", **HTMX)
     assert headers.get("hx-trigger") == "sp-speech-ended" and "every 4s" not in body
     assert 'data-testid="speech-ready-open"' in body and "Transcript ready" in body
+    # The page's live region (outside the swapped part) is told once, out of band.
+    assert '<p id="sp-speech-live" hx-swap-oob="innerHTML">Transcription: Transcript ready.' in body
     assert "Good morning, everyone." not in body
 
     status, body, _ = await _get(client, world, "author", page)
@@ -327,6 +346,32 @@ async def test_a_restricted_meeting_asks_a_participant_to_confirm(
     assert 'data-testid="speech-notice"' in resp.text
     [job] = await jobs_of(db_session, world, number)
     assert job.confirmed_restricted
+
+
+async def test_a_start_without_htmx_keeps_its_message(
+    client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path, sends: list[int]
+) -> None:
+    await connect(db_session)
+    await opt_in(db_session, world.project)
+    number = await meeting_with_recording(client, db_session, world, participants=("author",))
+    page = _meeting_page(world, number)
+
+    resp = await _post(client, world, "author", page + "speech/transcribe/", {}, htmx=False)
+    assert resp.status_code == 303
+    location = resp.headers["location"]
+    assert location.endswith(f"?speech={meeting_jobs.CODE_CONFIRM}#sp-speech-panel")
+    status, body, _ = await _get(client, world, "author", location.split("#")[0])
+    assert 'data-testid="speech-error"' in body and refusal_message(meeting_jobs.CODE_CONFIRM) in body
+
+    resp = await _post(client, world, "author", page + "speech/transcribe/", {"confirm_restricted": "1"}, htmx=False)
+    assert resp.headers["location"].endswith("?speech=sent#sp-speech-panel")
+    status, body, _ = await _get(client, world, "author", page + "?speech=sent")
+    assert 'data-testid="speech-notice"' in body
+
+    # Whatever else is in the address shows a fixed sentence, never itself.
+    status, body, _ = await _get(client, world, "author", page + "?speech=%3Cb%3Ehello")
+    assert "&lt;b&gt;hello" not in body and "<b>hello" not in body
+    assert refusal_message("no_such_code") in body
 
 
 @pytest.mark.parametrize("who", ["deleter", "member", "outsider"])

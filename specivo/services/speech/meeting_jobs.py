@@ -169,6 +169,11 @@ def usable(connection: SpeechConnection | None) -> bool:
     return connection is not None and connection.enabled and connection.api_key_encrypted is not None
 
 
+async def switched_on(session: AsyncSession, project: Project) -> bool:
+    """Whether the instance connection and the project's setting are both on (the first two checks of a job)."""
+    return (await _switches(session, project))[2] is None
+
+
 async def _switches(
     session: AsyncSession, project: Project
 ) -> tuple[SpeechConnection | None, SpeechProjectSettings, AppError | None]:

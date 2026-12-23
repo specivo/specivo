@@ -22,19 +22,27 @@ const BLOCKS = '.sp-backlinks-block, .sp-suggestions, .sp-context-panel, '
 
 export function initSwapFocus() {
     let scope = null;
+    let scopeElt = null;
     let pressed = null;
+    // Another request settling meanwhile (a status poll of the same page) must not use up the scope.
+    const ours = (event) => {
+        const elt = event.detail && (event.detail.requestConfig ? event.detail.requestConfig.elt : event.detail.elt);
+        return Boolean(scope) && elt === scopeElt;
+    };
     document.addEventListener('htmx:beforeRequest', (event) => {
         const elt = event.detail && event.detail.elt;
         const block = elt && elt.closest ? elt.closest(BLOCKS) : null;
         const swaps = elt && (elt.tagName === 'FORM' || elt.hasAttribute('data-sp-swap-focus-from'));
-        scope = block && swaps ? block.parentElement : null;
+        if (!(block && swaps)) return;
+        scope = block.parentElement;
+        scopeElt = elt;
         // Still the pressed button here: hx-disabled-elt disables it after this event.
-        pressed = scope ? document.activeElement : null;
+        pressed = document.activeElement;
     });
     // A failed request (network error, 4xx/5xx) swaps nothing and htmx enables the buttons
     // again: give focus back to the button that was pressed, which lost it when disabled.
     document.addEventListener('htmx:afterRequest', (event) => {
-        if (!scope || (event.detail && event.detail.successful)) return;
+        if (!ours(event) || (event.detail && event.detail.successful)) return;
         scope = null;
         const button = pressed;
         pressed = null;
@@ -43,8 +51,8 @@ export function initSwapFocus() {
             button.focus();
         }
     });
-    document.addEventListener('htmx:afterSettle', () => {
-        if (!scope) return;
+    document.addEventListener('htmx:afterSettle', (event) => {
+        if (!ours(event)) return;
         const container = scope;
         scope = null;
         const block = container.querySelector(BLOCKS);

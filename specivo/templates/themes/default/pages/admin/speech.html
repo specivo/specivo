@@ -76,12 +76,12 @@
       </div>
       <div class="form-group">
         <label class="form-label" for="speech-receiver-mode">{% trans %}How results come back{% endtrans %}</label>
-        <select class="form-input" id="speech-receiver-mode" name="receiver_mode" aria-describedby="speech-receiver-mode-hint" data-testid="speech-receiver-mode">
+        <select class="form-input" id="speech-receiver-mode" name="receiver_mode" aria-describedby="speech-receiver-mode-hint{% if form.errors.receiver_mode %} speech-receiver-mode-error{% endif %}"{% if form.errors.receiver_mode %} aria-invalid="true"{% endif %} data-testid="speech-receiver-mode">
           {% for mode in receiver_modes %}
           <option value="{{ mode }}"{% if form.receiver_mode == mode %} selected{% endif %}>{% if mode == "webhook" %}{% trans %}Webhook: the service tells Specivo{% endtrans %}{% else %}{% trans %}Polling: Specivo asks the service{% endtrans %}{% endif %}</option>
           {% endfor %}
         </select>
-        {% if form.errors.receiver_mode %}<div class="form-error">{{ form.errors.receiver_mode }}</div>{% endif %}
+        {% if form.errors.receiver_mode %}<div class="form-error" id="speech-receiver-mode-error">{{ form.errors.receiver_mode }}</div>{% endif %}
         <div class="form-hint" id="speech-receiver-mode-hint">{% trans %}Webhook needs a public address in APP_URL that the service can reach. Polling also runs as a fallback in webhook mode.{% endtrans %}{% if connection.default_receiver_mode == "poll" %} {% trans %}This instance's APP_URL is not public, so polling is the default.{% endtrans %}{% endif %}</div>
       </div>
       <div class="form-group">
@@ -123,7 +123,7 @@
       <h3 class="sp-speech-admin-h4">{% trans %}What the service can do{% endtrans %}</h3>
       <dl class="sp-speech-admin-facts" data-testid="speech-admin-capabilities">
         <dt>{% trans %}Processing{% endtrans %}</dt>
-        <dd data-testid="speech-admin-processing">{% trans policy=processing %}The service %(policy)s.{% endtrans %}</dd>
+        <dd data-testid="speech-admin-processing">{{ processing }}</dd>
         <dt>{% trans %}Models{% endtrans %}</dt>
         <dd>{% for m in caps.models %}{{ m.label or m.id }}{% if m.location %} ({% if m.location == "remote" %}{% trans %}remote{% endtrans %}{% else %}{% trans %}local{% endtrans %}{% endif %}){% endif %}{% if not loop.last %}; {% endif %}{% else %}{% trans %}None listed{% endtrans %}{% endfor %}</dd>
         <dt>{% trans %}Languages{% endtrans %}</dt>
@@ -144,7 +144,7 @@
         <dt>{% trans %}Receiver{% endtrans %}</dt>
         <dd><code class="sp-speech-admin-url">{{ hook.url }}</code></dd>
         <dt>{% trans %}Registered at the service{% endtrans %}</dt>
-        <dd data-testid="speech-webhook-registered">{% if hook.registered %}{% trans %}Yes{% endtrans %}{% if hook.registered_at %}, {{ hook.registered_at | localdt(user.timezone) }}{% endif %}{% elif form.receiver_mode == "poll" %}{% trans %}No: results are polled{% endtrans %}{% else %}{% trans %}No: results are polled until it is (the key may lack the webhooks scope){% endtrans %}{% endif %}</dd>
+        <dd data-testid="speech-webhook-registered">{% if hook.registered %}{% trans %}Yes{% endtrans %}{% if hook.registered_at %}, {{ hook.registered_at | localdt(user.timezone) }}{% endif %}{% elif connection.receiver_mode == "poll" %}{% trans %}No: results are polled{% endtrans %}{% else %}{% trans %}No: results are polled until it is (the key may lack the webhooks scope){% endtrans %}{% endif %}</dd>
         <dt>{% trans %}Last event received{% endtrans %}</dt>
         <dd>{% if hook.last_received_at %}{{ hook.last_received_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd>
         <dt>{% trans %}Last event refused{% endtrans %}</dt>
@@ -169,7 +169,7 @@
       <label class="filter-label" for="speech-jobs-status">{% trans %}Status{% endtrans %}</label>
       <select class="filter-select" id="speech-jobs-status" name="status" data-testid="speech-jobs-status">
         <option value="">{% trans %}Any status{% endtrans %}</option>
-        {% for s in job_statuses %}<option value="{{ s }}"{% if jobs_filter.status == s %} selected{% endif %}>{{ status_labels[s] }}</option>{% endfor %}
+        {% for s in job_statuses %}<option value="{{ s }}"{% if jobs_filter.status == s %} selected{% endif %}>{{ status_name(s) }}</option>{% endfor %}
       </select>
     </div>
     <div class="sp-form-field">
@@ -186,35 +186,35 @@
 
   {% if jobs %}
   <div class="sp-table-scroll">
-    <table class="sp-table sp-speech-jobs-table" data-testid="speech-jobs-table">
-      <thead>
-        <tr>
-          <th scope="col">{% trans %}Sent{% endtrans %}</th>
-          <th scope="col">{% trans %}Meeting{% endtrans %}</th>
-          <th scope="col">{% trans %}Kind{% endtrans %}</th>
-          <th scope="col">{% trans %}Status{% endtrans %}</th>
-          <th scope="col">{% trans %}Recording{% endtrans %}</th>
-          <th scope="col">{% trans %}Error{% endtrans %}</th>
-          <th scope="col">{% trans %}Asked by{% endtrans %}</th>
+    <table class="sp-table sp-speech-jobs-table" role="table" data-testid="speech-jobs-table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th scope="col" role="columnheader">{% trans %}Sent{% endtrans %}</th>
+          <th scope="col" role="columnheader">{% trans %}Meeting{% endtrans %}</th>
+          <th scope="col" role="columnheader">{% trans %}Kind{% endtrans %}</th>
+          <th scope="col" role="columnheader">{% trans %}Status{% endtrans %}</th>
+          <th scope="col" role="columnheader">{% trans %}Recording{% endtrans %}</th>
+          <th scope="col" role="columnheader">{% trans %}Error{% endtrans %}</th>
+          <th scope="col" role="columnheader">{% trans %}Asked by{% endtrans %}</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody role="rowgroup">
         {% for job in jobs %}
-        <tr data-testid="speech-jobs-row" data-job="{{ job.id }}">
-          <td data-label="{{ _('Sent') }}" class="sp-nowrap">{{ job.submitted_at | localdt(user.timezone) }}</td>
-          <td data-label="{{ _('Meeting') }}">
+        <tr role="row" data-testid="speech-jobs-row" data-job="{{ job.id }}">
+          <td role="cell" data-label="{{ _('Sent') }}" class="sp-nowrap">{{ job.submitted_at | localdt(user.timezone) }}</td>
+          <td role="cell" data-label="{{ _('Meeting') }}">
             {% if job.meeting_ref %}
             <a href="{{ base }}/projects/{{ job.project_key }}/meetings/{{ job.meeting_number }}/" class="sp-speech-jobs-ref">{{ job.meeting_ref }}</a>
             {% if job.meeting_title %}<span class="sp-speech-jobs-title">{{ job.meeting_title }}</span>
             {% elif job.restricted %}<span class="sp-speech-jobs-title sp-text-muted" data-testid="speech-jobs-restricted">{% trans %}Restricted meeting{% endtrans %}</span>{% endif %}
-            {% elif job.project_key %}<span class="sp-text-muted">{{ job.project_key }}: {% trans %}meeting deleted{% endtrans %}</span>
+            {% elif job.project_key %}<span class="sp-text-muted">{% trans key=job.project_key %}%(key)s: meeting deleted{% endtrans %}</span>
             {% else %}<span class="sp-text-muted">{% trans %}Project deleted{% endtrans %}</span>{% endif %}
           </td>
-          <td data-label="{{ _('Kind') }}">{{ kind_label(job.kind) }}{% if job.automatic %} <span class="sp-text-muted">({% trans %}automatic{% endtrans %})</span>{% endif %}</td>
-          <td data-label="{{ _('Status') }}"><span class="sp-speech-chip sp-speech-chip-{% if job.status in ('queued', 'running') %}open{% elif job.status == 'failed' %}failed{% elif job.status == 'succeeded' %}done{% else %}quiet{% endif %}"><span class="sp-speech-signal" aria-hidden="true"><i></i><i></i><i></i></span><span>{{ status_labels[job.status] }}</span></span>{% if job.result %} <span class="sp-text-muted">{{ result_labels.get(job.result, job.result) }}</span>{% endif %}</td>
-          <td data-label="{{ _('Recording') }}" class="sp-nowrap">{% if job.size_bytes %}{{ job.size_bytes | filesizeformat }}{% endif %}{% if job.duration_ms %}, {{ (job.duration_ms // 60000) }}:{{ '%02d' % ((job.duration_ms // 1000) % 60) }}{% endif %}</td>
-          <td data-label="{{ _('Error') }}">{% if job.error_code %}<code>{{ job.error_code }}</code>{% endif %}</td>
-          <td data-label="{{ _('Asked by') }}">{{ job.requester_name or '' }}</td>
+          <td role="cell" data-label="{{ _('Kind') }}">{{ kind_label(job.kind) }}{% if job.automatic %} <span class="sp-text-muted">({% trans %}automatic{% endtrans %})</span>{% endif %}</td>
+          <td role="cell" data-label="{{ _('Status') }}"><span class="sp-speech-chip sp-speech-chip-{{ status_tone(job) }}"><span class="sp-speech-signal" aria-hidden="true"><i></i><i></i><i></i></span><span>{{ status_label(job) }}</span></span></td>
+          <td role="cell" data-label="{{ _('Recording') }}" class="sp-nowrap">{% if job.size_bytes %}{{ job.size_bytes | filesizeformat }}{% endif %}{% if job.duration_ms %}{% if job.size_bytes %}, {% endif %}{{ (job.duration_ms // 60000) }}:{{ '%02d' % ((job.duration_ms // 1000) % 60) }}{% endif %}</td>
+          <td role="cell" data-label="{{ _('Error') }}">{% if job.error_code %}<code>{{ job.error_code }}</code>{% endif %}</td>
+          <td role="cell" data-label="{{ _('Asked by') }}">{{ job.requester_name or '' }}</td>
         </tr>
         {% endfor %}
       </tbody>
