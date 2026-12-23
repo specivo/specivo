@@ -10,7 +10,7 @@ description: 在 Specivo 中安排会议，导入 WebVTT、SRT、WhisperX JSON �
 
 每个会议在所属项目中都有一个编号。AI 智能体（AI agent）和链接把会议写作 `meeting:ACME/12`，把单个段落写作 `meeting:ACME/12#p34`。
 
-在项目侧边栏点击 **会议** 即可打开会议列表（项目概览和会议相关页面上都会显示该入口），也可以直接访问 `/projects/ACME/meetings/`。
+在项目侧边栏点击 **会议** 即可打开会议列表（有权查看会议的用户在项目的每个页面上都能看到该入口），也可以直接访问 `/projects/ACME/meetings/`。
 
 !!! note "会议模块"
     会议是一个项目[模块](index.md#modules)，默认启用。在某个项目中关闭后，该项目的会议对所有人隐藏（包括管理员），直到重新启用。

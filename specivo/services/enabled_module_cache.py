@@ -1,10 +1,13 @@
-"""Which projects have a module enabled, read once per session and module.
+"""Which projects have a module enabled, read once per session and project.
 
 A page that decides several module-gated permissions (the wiki for wiki pages,
-concepts and typed links, meetings for passage mentions) asks the same
-question about the same projects many times; each project's answer is kept in
-``session.info``, so it lives exactly as long as the request's (or MCP tool
-call's) session and is never shared between concurrent requests.
+concepts and typed links, meetings for passage mentions and the sidebar) asks
+the same question about the same projects many times. The first question
+about a project reads all of its enabled modules in one query, so a later
+question about another module of the same project costs nothing; each
+project's module names are kept in ``session.info``, so they live exactly as
+long as the request's (or MCP tool call's) session and are never shared
+between concurrent requests.
 
 The cache never answers stale for this session's own changes: it is dropped
 when a flush writes, changes or deletes an ``EnabledModule`` row, when a
@@ -31,52 +34,85 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import event, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
-from sqlalchemy.sql.expression import Alias
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from specivo.core.sql_ids import id_in
 from specivo.models.project import EnabledModule, Project
+from specivo.services.session_cache_events import pending_change, statement_may_write, statement_target
 
 _CACHE_KEY = "specivo.enabled_module_cache"
 #: ``session.info`` key: set while the open transaction has written a module or run a write statement.
 _WROTE_KEY = "specivo.enabled_module_cache.wrote"
 
 
-def _touches_modules(objects: Iterable[Any]) -> bool:
-    return any(isinstance(obj, EnabledModule) for obj in objects)
-
-
 def _pending_module_change(session: AsyncSession | Session) -> bool:
     """True while an ``EnabledModule`` is added, changed or deleted in *session* and not flushed yet."""
-    return _touches_modules(session.new) or _touches_modules(session.dirty) or _touches_modules(session.deleted)
+    return pending_change(session, (EnabledModule,))
 
 
-async def _read(session: AsyncSession, ids: set[int], module: str) -> set[int]:
+async def _read(session: AsyncSession, ids: set[int]) -> dict[int, frozenset[str]]:
+    """Every enabled module of the projects *ids*, by project id (an empty set for a project with none)."""
     rows = await session.execute(
-        select(EnabledModule.project_id).where(id_in(EnabledModule.project_id, ids), EnabledModule.name == module)
+        select(EnabledModule.project_id, EnabledModule.name).where(id_in(EnabledModule.project_id, ids))
     )
-    return set(rows.scalars())
+    names: dict[int, set[str]] = {project_id: set() for project_id in ids}
+    for project_id, name in rows:
+        names[project_id].add(name)
+    return {project_id: frozenset(enabled) for project_id, enabled in names.items()}
 
 
 async def projects_with_module(session: AsyncSession, project_ids: Iterable[int], module: str) -> set[int]:
     """Return the ids among *project_ids* of the projects with *module* enabled.
 
-    One query for the projects not asked about yet in this session, none when
-    all of them were.
+    One query for the projects not asked about yet in this session (whatever
+    the module), none when all of them were.
     """
     ids = set(project_ids)
     if not ids:
         return set()
     if _pending_module_change(session):
-        return await _read(session, ids, module)
-    known: dict[int, bool] = session.info.setdefault(_CACHE_KEY, {}).setdefault(module, {})
+        fresh = await _read(session, ids)
+        return {project_id for project_id in ids if module in fresh[project_id]}
+    known: dict[int, frozenset[str]] = session.info.setdefault(_CACHE_KEY, {})
     missing = ids - known.keys()
     if missing:
-        enabled = await _read(session, missing, module)
-        known.update({project_id: project_id in enabled for project_id in missing})
-    return {project_id for project_id in ids if known[project_id]}
+        known.update(await _read(session, missing))
+    return {project_id for project_id in ids if module in known[project_id]}
+
+
+async def enabled_modules(session: AsyncSession, project_id: int) -> frozenset[str]:
+    """The names of every module enabled in the project; the same one query as :func:`projects_with_module`."""
+    if _pending_module_change(session):
+        return (await _read(session, {project_id}))[project_id]
+    known: dict[int, frozenset[str]] = session.info.setdefault(_CACHE_KEY, {})
+    if project_id not in known:
+        known.update(await _read(session, {project_id}))
+    return known[project_id]
+
+
+def enabled_modules_column() -> ScalarSelect[Any]:
+    """A column of a project query: the names of the project's enabled modules, as an array (NULL with none).
+
+    A query that loads a project anyway adds it and hands the answer to
+    :func:`remember_modules`, so the session's first module question about
+    that project costs no query of its own.
+    """
+    return (
+        select(func.array_agg(EnabledModule.name))
+        .where(EnabledModule.project_id == Project.id)
+        .correlate(Project)
+        .scalar_subquery()
+    )
+
+
+def remember_modules(session: AsyncSession, project_id: int, names: Iterable[str] | None) -> None:
+    """Keep *names* as the project's enabled modules for the rest of the session (unless a change is pending)."""
+    if _pending_module_change(session):
+        return
+    session.info.setdefault(_CACHE_KEY, {})[project_id] = frozenset(names or ())
 
 
 def clear_module_cache(session: AsyncSession | Session) -> None:
@@ -99,13 +135,9 @@ def _after_flush(session: Session, _flush_context: Any) -> None:
 
 def _may_write_modules(state: ORMExecuteState) -> bool:
     """True for a statement that may change ``enabled_modules``; raw SQL text always may."""
-    if state.is_select:
-        return False
-    if not (state.is_insert or state.is_update or state.is_delete):
+    if statement_may_write(state, frozenset({EnabledModule.__tablename__})):
         return True
-    target = state.statement.table  # type: ignore[attr-defined]
-    table: str = (target.element if isinstance(target, Alias) else target).name  # type: ignore[union-attr]
-    return table == EnabledModule.__tablename__ or (state.is_delete and table == Project.__tablename__)
+    return state.is_delete and statement_target(state) == Project.__tablename__
 
 
 @event.listens_for(Session, "do_orm_execute")

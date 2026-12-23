@@ -18,8 +18,8 @@ the text.
 Each meeting has a number in its project. AI agents and links write it as `meeting:ACME/12`, and a
 single passage as `meeting:ACME/12#p34`.
 
-Open the meetings from **Meetings** in the project's sidebar (it shows on the project overview and
-on the meeting pages), or go to `/projects/ACME/meetings/`.
+Open the meetings from **Meetings** in the project's sidebar (it shows on every page of the
+project to people who may view its meetings), or go to `/projects/ACME/meetings/`.
 
 !!! note "The Meetings module"
     Meetings are a project [module](index.md#modules), on by default. Switched off in a project, its

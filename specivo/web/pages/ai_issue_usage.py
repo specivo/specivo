@@ -75,6 +75,7 @@ from specivo.web.pages.ai_usage._common import _fmt_int, _project_for
 from specivo.web.pages.ai_usage.charts import _charts_view, cached_chart_payload
 from specivo.web.pages.ai_usage.rows import _money_view, _rows, _tool_names
 from specivo.web.pagination import paging_from_text
+from specivo.web.project_navigation import load_project_navigation
 
 router = APIRouter(tags=["web-ai-usage"], include_in_schema=False)
 
@@ -636,4 +637,5 @@ async def issue_ai_usage_page(
     """The issue's AI usage as a page of its own: the tab's links without JavaScript, and a shareable view."""
     context = await _context(request, response, db, user, issue_ref, sub, page, per_page)
     context["active_project"] = context["project"]
+    await load_project_navigation(request, db, user, context["project"])
     return get_templates().TemplateResponse(request, "pages/ai_usage/issue.html", context=context)

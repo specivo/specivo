@@ -368,9 +368,16 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
     if SHARED_DIR.exists():
         loaders.append(FileSystemLoader(str(SHARED_DIR)))
 
+    from specivo.web.project_navigation import project_navigation_context
+
     templates = Jinja2Templates(
         directory=str(TEMPLATES_DIR / "default"),
-        context_processors=[_active_timer_context, _header_notifications_context, _search_engine_context],
+        context_processors=[
+            _active_timer_context,
+            _header_notifications_context,
+            _search_engine_context,
+            project_navigation_context,
+        ],
     )
     templates.env.loader = ChoiceLoader(loaders)
 
@@ -693,7 +700,21 @@ async def get_current_user_optional(
 
     await load_active_timer(request, db, user_obj)
     await load_header_notifications(request, db, user_obj)
+    from specivo.web.project_navigation import load_project_navigation_for_path
+
+    await load_project_navigation_for_path(request, db, user_obj)
     return user_obj
+
+
+def renders_full_page(request: Request) -> bool:
+    """Whether the response is a full page (header, sidebar): a ``GET`` that is not an htmx request.
+
+    Everything the page frame needs (the timer, the bell, the project
+    sidebar) is loaded only then; other methods and htmx partials skip the
+    queries. A form that answers a ``POST`` with the page again (a 422
+    re-render) shows the frame without them.
+    """
+    return request.method == "GET" and not request.headers.get("hx-request")
 
 
 # ---------------------------------------------------------------------------
@@ -714,7 +735,7 @@ async def load_active_timer(request: Request, db: AsyncSession, user: object) ->
     ``_active_timer_context`` hands the result to every template as
     ``active_timer``.
     """
-    if request.method != "GET" or request.headers.get("hx-request"):
+    if not renders_full_page(request):
         return
     if hasattr(request.state, ACTIVE_TIMER_STATE_KEY):
         return
@@ -751,7 +772,7 @@ async def load_header_notifications(request: Request, db: AsyncSession, user: ob
     without JavaScript on every signed-in page; the component keeps it current
     from there.
     """
-    if request.method != "GET" or request.headers.get("hx-request"):
+    if not renders_full_page(request):
         return
     if hasattr(request.state, HEADER_NOTIFICATIONS_STATE_KEY):
         return
@@ -1163,14 +1184,21 @@ async def readable_issue(db: AsyncSession, user: User, issue_ref: str) -> Reader
     return ReaderIssue(project, issue)
 
 
-async def issue_for_reader(issue_ref: str, user: WebUser, db: AsyncSession = DB_SESSION) -> ReaderIssue:
+async def issue_for_reader(
+    request: Request, issue_ref: str, user: WebUser, db: AsyncSession = DB_SESSION
+) -> ReaderIssue:
     """Dependency: the issue in the URL's ``{issue_ref}`` (and its project) that the signed-in user may see.
 
     Signed out: :func:`require_web_user`'s redirect. Unknown or not visible:
     404 (:func:`readable_issue`). Permission checks stay in the route: the
-    routes that check one do it without auditing the refusal.
+    routes that check one do it without auditing the refusal. A full page
+    load also gets the project's sidebar entries (``load_project_navigation``).
     """
-    return await readable_issue(db, user, issue_ref)
+    from specivo.web.project_navigation import load_project_navigation
+
+    found = await readable_issue(db, user, issue_ref)
+    await load_project_navigation(request, db, user, found.project)
+    return found
 
 
 #: The ``{issue_ref}`` issue the signed-in user may see.
