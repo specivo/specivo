@@ -19,6 +19,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.browser_binding import BINDING_COOKIE
 from specivo.core.exceptions import AppError
 from specivo.core.utils import utcnow
 from specivo.models.auth import PasswordResetToken
@@ -304,8 +305,9 @@ async def test_web_form_needs_the_csrf_token(client: AsyncClient, db_session: As
     assert login.status_code == 200, login.text
     cookies = {"csrf_token": csrf}
     for key, value in login.headers.multi_items():
-        if key.lower() == "set-cookie" and "access_token=" in value:
-            cookies["access_token"] = value.split("access_token=")[1].split(";")[0]
+        for name in ("access_token", BINDING_COOKIE):  # the browser binding: a session-only admin action
+            if key.lower() == "set-cookie" and value.startswith(f"{name}="):
+                cookies[name] = value.split("=", 1)[1].split(";")[0]
 
     url = f"/admin/users/{agent.id}/email/"
     refused = await client.post(url, data={"email": "emsa12@example.com"}, cookies=cookies, follow_redirects=False)

@@ -20,6 +20,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.browser_binding import BINDING_COOKIE
 from specivo.models.auth import ApiKey, RefreshToken
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.sso import SsoProvider
@@ -174,6 +175,7 @@ class _AdminBrowser:
         assert resp.status_code == 200, resp.text
         self.client.cookies.clear()
         self.cookies["access_token"] = resp.json()["access_token"]
+        self.cookies[BINDING_COOKIE] = _set_cookie_value(resp, BINDING_COOKIE)  # session-only admin forms
         page = await self.get("/login/")
         self.cookies["csrf_token"] = _set_cookie_value(page, "csrf_token")
 

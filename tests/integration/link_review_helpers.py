@@ -160,10 +160,15 @@ async def use_browser(client: AsyncClient, user: User) -> None:
         client.cookies.set(name, value)
     resp = await client.get("/api/v1/auth/sessions/")
     assert resp.status_code == 200, resp.text
+    # A client that already holds a CSRF cookie gets no new one: keep it.
     csrf = next(
-        value.split("=", 1)[1].split(";")[0].strip()
-        for key, value in resp.headers.multi_items()
-        if key.lower() == "set-cookie" and value.startswith("csrf_token=")
+        (
+            value.split("=", 1)[1].split(";")[0].strip()
+            for key, value in resp.headers.multi_items()
+            if key.lower() == "set-cookie" and value.startswith("csrf_token=")
+        ),
+        client.cookies.get("csrf_token"),
     )
+    assert csrf, "no CSRF token"
     client.cookies.set("csrf_token", csrf)
     client.headers["x-csrf-token"] = csrf

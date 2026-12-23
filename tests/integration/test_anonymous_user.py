@@ -42,6 +42,7 @@ from specivo.services.anonymous_user_service import (
 from specivo.services.api_key_service import ApiKeyService, _hash_key
 from specivo.services.auth_service import AuthService, _hash_token, _make_access_token, _make_refresh_token
 from specivo.services.settings_service import SettingsService
+from specivo.testing.browser_client import browser_auth_headers
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
 
@@ -323,7 +324,9 @@ async def test_admin_cannot_set_its_password(client: AsyncClient, admin: User, a
 
 async def test_admin_cannot_create_an_api_key_for_it(client: AsyncClient, admin: User, anonymous: User) -> None:
     resp = await client.post(
-        f"/api/v1/admin/users/{anonymous.id}/api-keys/", json={"name": "not-allowed"}, headers=_bearer(admin)
+        f"/api/v1/admin/users/{anonymous.id}/api-keys/",
+        json={"name": "not-allowed"},
+        headers=browser_auth_headers(admin),  # a session-only action: the anonymous check is what refuses
     )
 
     assert resp.status_code == 403
