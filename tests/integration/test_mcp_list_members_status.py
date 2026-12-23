@@ -99,6 +99,11 @@ async def test_assigning_an_inactive_member_still_fails_where_the_marker_is_hidd
         await check_assignee(db, world.home, alex.id, bea)
     assert exc.value.code == CODE_INVALID_ASSIGNEE
 
+    # The refusal comes from Alex being inactive, not from Bea's directory.
+    alex.status = "active"
+    await db.commit()
+    await check_assignee(db, world.home, alex.id, bea)
+
 
 async def test_an_agent_sees_the_marker_only_when_its_person_may_list_every_user(db_session, world):
     db = db_session
@@ -110,6 +115,7 @@ async def test_an_agent_sees_the_marker_only_when_its_person_may_list_every_user
     await grant(db, bot, world.home, ["view_issues"])
 
     # The agent's own role lists every user, its person's does not: the marker stays hidden.
+    await _directory(db, world, bot, USERS_VISIBILITY_ALL)
     await _directory(db, world, alex, USERS_VISIBILITY_MEMBERS)
     text = await _as_agent(db, world, bot)
     assert carol.login in text
