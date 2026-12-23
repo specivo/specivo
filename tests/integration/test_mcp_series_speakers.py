@@ -123,7 +123,7 @@ async def test_a_restricted_series_is_not_found_like_a_missing_one(db_session: A
     # ``manager`` holds every permission but does not take part; ``agent`` takes part but works for ``member``.
     for who in ("member", "manager", "agent"):
         for op in ("list", "forget"):
-            args = {"project_key": KEY, "op": op, "memory_id": memory_id}
+            args = {"project_key": KEY, "op": op, "memory_id": memory_id if op == "forget" else None}
             hidden = await refused_fresh(db_session, world, who, specivo_series_speakers, series_id=series_id, **args)
             gone = await refused_fresh(db_session, world, who, specivo_series_speakers, series_id=MISSING, **args)
             assert hidden == gone and "Meeting series not found" in hidden, (who, op, hidden)
