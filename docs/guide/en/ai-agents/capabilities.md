@@ -247,10 +247,11 @@ section the items the budget left out. Over REST: `GET /api/v1/context-pack/?ref
 
 - The items are the item's links, plus a second hop over typed links, decisions and parent/child.
   When an item has more than 50 such neighbours, the second hop starts from the strongest ones:
-  typed links and decisions first, then relations and parent/child, then the rest.
+  typed links and decisions first, then parent/child. (`specivo_get_links` with `depth=2` picks the
+  same way: typed links and decisions, then relations and parent/child, then the rest.)
 - With `as_of`, the pack shows what existed then. A wiki page is quoted as its last version saved
-  by then. An issue changed since is quoted with the description its history set last by then;
-  with no description change in its history by then, the excerpt is empty. A decision changed
+  by then. An issue changed since is quoted with the description its history had by then; when its
+  history holds no description by then, the excerpt is empty. A decision changed
   since has an empty excerpt, as decisions keep no history of their statement. People count only
   what they did by then: an assignee set later is left out, and so are later comments, edits and
   time entries. What you may see is decided as of now.

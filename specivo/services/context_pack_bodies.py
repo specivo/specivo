@@ -14,8 +14,10 @@ query per item type), until the section's share is used:
   cost without an excerpt), or
 - :data:`BODY_BATCHES` batches have been read.
 
-A line whose body was never read is not offered to the budget and counts in
-its section's ``omitted``, like any line the budget left out. So a pack reads
+A section that has no room even for its cheapest line reads nothing. A line
+whose body was never read is not offered to the budget (its second pass
+included) and counts in its section's ``omitted``, like any line the budget
+left out. So a pack reads
 at most ``BODY_BATCHES x CONTEXT_PACK_SECTION_MAX_ITEMS`` bodies per section,
 whatever the size of the neighbourhood; lines read but not kept stay
 available to the budget's second pass. Lines without a body (concepts,
@@ -54,27 +56,35 @@ async def read_bodies(
     for name, _share, items in sections:
         room = allowances[name] + carry
         carry = room - await _read_section(ctx, items, room, max_items)
-        kept = [item for item in items if item.body is None]
+        kept = _readable(items)
         out.append(ReadLines(kept, len(items) - len(kept)))
     return out
 
 
 async def _read_section(ctx: PackContext, items: list[PackItem], room: int, max_items: int) -> int:
-    """Read the bodies of a prefix of *items* (see the module docstring); what the first pass spends on it."""
+    """Read the bodies of a prefix of *items* (module docstring); what the first pass spends on the kept lines."""
     read = 0
     while True:
+        used = _spent(items, room, max_items)
         unread = [item for item in items[read:] if item.body is not None]
-        if not unread:
-            return first_pass(items, room, max_items)[1]
+        if not unread or room - used < min(item.tokens for item in unread):
+            return used
         batch = items[read : read + max_items]
         await _fill(ctx, batch)
         read += len(batch)
-        taken, used = first_pass(items[:read], room, max_items)
-        rest = items[read:]
-        if taken >= max_items or not rest or read >= BODY_BATCHES * max_items:
-            return used
-        if room - used < min(item.tokens for item in rest):
-            return used
+        taken = first_pass(_readable(items), room, max_items)[0]
+        if taken >= max_items or read >= BODY_BATCHES * max_items:
+            return _spent(items, room, max_items)
+
+
+def _readable(items: list[PackItem]) -> list[PackItem]:
+    """The lines the budget may consider: those with no body left to read."""
+    return [item for item in items if item.body is None]
+
+
+def _spent(items: list[PackItem], room: int, max_items: int) -> int:
+    """What ``allocate``'s first pass spends on the lines it may consider."""
+    return first_pass(_readable(items), room, max_items)[1]
 
 
 async def _fill(ctx: PackContext, batch: Sequence[PackItem]) -> None:

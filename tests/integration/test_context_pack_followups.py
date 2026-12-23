@@ -200,3 +200,25 @@ async def test_people_of_an_as_of_pack_are_those_of_then(db_session, cast):
 
     then = await _pack(db_session, cast, root.display_key, window=parse_window(as_of="2021-01-01"))
     assert [p["ref"] for p in _section(then, "people")["items"]] == [f"user:{cast.priya.login}"]
+
+
+async def test_as_of_quotes_the_replaced_text_when_the_baseline_holds_a_later_one(db_session, cast):
+    # An import writes the creation baseline with the source's current text; the next change knows what it replaced.
+    world, home = cast.world, cast.world.home
+    root = await issue(db_session, world, home, "Root of an import")
+    other = await issue(db_session, world, home, "Imported", "Final words.")
+    await _relate(db_session, cast, root, other)
+    await db_session.execute(
+        update(Journal).where(Journal.issue_id == other.id).values(created_at=datetime(2020, 1, 2, tzinfo=UTC))
+    )
+    await _history(
+        db_session, cast, other, datetime(2022, 1, 1, tzinfo=UTC), ("description", "First words.", "Final words.")
+    )
+    await db_session.execute(update(Issue).where(Issue.id.in_([root.id, other.id])).values(created_at=THEN))
+    await db_session.execute(
+        update(IssueRelation).where(IssueRelation.issue_from_id == root.id).values(created_at=THEN)
+    )
+    await db_session.commit()
+
+    then = await _pack(db_session, cast, root.display_key, window=parse_window(as_of="2021-01-01"))
+    assert [item["excerpt"] for item in _section(then, "issues")["items"]] == ["First words."]

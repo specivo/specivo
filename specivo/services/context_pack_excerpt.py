@@ -21,9 +21,13 @@ Read ``as_of`` a time, each text is the one the item had then:
 - a page: its last version saved by then;
 - an issue changed since: the description its history set last by then (the
   newest ``description`` change in a history entry that is not private, the
-  same entries the issue's history shows anyone who may see the issue); with
-  no such change by then, no text (the description's first value is not
-  journaled, so a text written later is never shown in its place);
+  same entries the issue's history shows anyone who may see the issue). An
+  issue's first description is journaled as a baseline (no old value) when it
+  is created; an import writes that baseline with the source's current text,
+  so when the change set last by then is a baseline, the old value of the next
+  change (the text it replaced) is quoted instead. With no change by then (an
+  issue created before baselines were written), no text, so a text written
+  later is never shown in its place;
 - a decision changed since: no text, as decisions keep no history of their statement.
 """
 
@@ -34,8 +38,9 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import String, func, literal, select
+from sqlalchemy import Select, String, func, literal, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -158,23 +163,52 @@ async def descriptions_as_of(session: AsyncSession, ids: set[int], as_of: dateti
     """The description each issue of *ids* had *as_of* a time, by issue id, as its visible history set it.
 
     The newest ``description`` change made by then in a history entry that is
-    not private (field changes are never written into private notes); an
-    issue with none is left out. Its start only, like every issue excerpt.
+    not private (field changes are never written into private notes); for a
+    baseline (no old value), the old value of the first such change after
+    *as_of* when it has one (see the module docstring). An issue with no change
+    by then is left out. Its start only, like every issue excerpt.
     """
     rows = await session.execute(
-        select(Journal.issue_id, func.left(JournalDetail.new_value, ITEM_TEXT_CHARS))
+        _description_changes(ids)
+        .add_columns(JournalDetail.old_value.is_(None))
+        .where(Journal.created_at <= as_of)
+        .order_by(Journal.issue_id, Journal.created_at.desc(), Journal.id.desc(), JournalDetail.id.desc())
+    )
+    out: dict[int, str] = {}
+    baselines: set[int] = set()
+    for issue_id, new_text, _old_text, baseline in rows:
+        out[int(issue_id)] = new_text or ""
+        if baseline:
+            baselines.add(int(issue_id))
+    if baselines:
+        later = await session.execute(
+            _description_changes(baselines)
+            .where(Journal.created_at > as_of)
+            .order_by(Journal.issue_id, Journal.created_at.asc(), Journal.id.asc(), JournalDetail.id.asc())
+        )
+        for issue_id, _new_text, old_text in later:
+            if old_text is not None:
+                out[int(issue_id)] = old_text
+    return out
+
+
+def _description_changes(ids: set[int]) -> Select[Any]:
+    """One ``description`` change per issue of *ids* (as the caller orders them), from visible history entries."""
+    return (
+        select(
+            Journal.issue_id,
+            func.left(JournalDetail.new_value, ITEM_TEXT_CHARS),
+            func.left(JournalDetail.old_value, ITEM_TEXT_CHARS),
+        )
         .join(JournalDetail, JournalDetail.journal_id == Journal.id)
         .where(
             Journal.issue_id.in_(ids),
             Journal.is_private.is_(False),
-            Journal.created_at <= as_of,
             JournalDetail.property == _ATTR,
             JournalDetail.prop_key == _DESCRIPTION,
         )
-        .order_by(Journal.issue_id, Journal.created_at.desc(), Journal.id.desc(), JournalDetail.id.desc())
         .ext(distinct_on(Journal.issue_id))
     )
-    return {int(issue_id): text or "" for issue_id, text in rows}
 
 
 async def _page_texts(

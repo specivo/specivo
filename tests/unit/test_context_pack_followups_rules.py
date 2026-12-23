@@ -138,3 +138,30 @@ def test_edge_tiers():
     ]
     assert tiers == [0, 0, 1, 1, 2, 2]
     assert edge_tier(_RawEdge(source=None, target=None, kind="similar", suggested=True)) == 3
+
+
+async def test_a_section_without_room_for_its_cheapest_line_reads_nothing(reads):
+    # The first section spends nearly the whole budget; the suggestions (no share) have no room left.
+    first, second = _items(1, title="t" * 1_600), _items(30, title="t" * 400, start=10)
+    read = await read_bodies(_Ctx(), [("specs", 1.0, first), ("suggested", 0.0, second)], 500, max_items=MAX_ITEMS)
+    assert [len(batch) for batch in reads] == [1]
+    assert read[1].items == [] and read[1].unread == 30
+
+
+async def test_the_carry_between_sections_matches_the_allocation(reads):
+    # The first section stops after one batch (its item limit); what it leaves flows to the second.
+    first, second = _items(60), _items(40, start=100)
+    read = await read_bodies(_Ctx(), [("specs", 0.5, first), ("issues", 0.5, second)], 6_000, max_items=MAX_ITEMS)
+    allotments = allocate([("specs", 0.5, read[0].items), ("issues", 0.5, read[1].items)], 6_000, max_items=MAX_ITEMS)
+    assert read[0].unread == 60 - MAX_ITEMS
+    assert [len(a.kept) for a in allotments] == [MAX_ITEMS, MAX_ITEMS]
+    assert sum(a.tokens for a in allotments) <= 6_000
+
+
+def test_a_node_met_again_over_a_stronger_edge_moves_up_a_tier():
+    edges = [_edge(("issue", n), "wiki_link", n) for n in range(1, 4)]
+    edges += [_RawEdge(source=("issue", 0), target=("issue", 3), kind="similar", suggested=True, identity=("s", 3))]
+    edges += [_edge(("issue", 3), "typed_link", 30)]
+    walk = Walk(("issue", 0), 200)
+    frontier = walk.take(edges, 0, frozenset())
+    assert walk.strongest(frontier, 1) == [("issue", 3)]
