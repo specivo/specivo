@@ -526,16 +526,8 @@ async def specivo_meeting_speakers(
 @mcp.tool(
     user_text=UserText.NAMES,
     annotations=TOOL_ANNOTATIONS["specivo_series_speakers"],
-    summary=(
-        "A meeting series' speaker memory (labels mapped by hand, mapped by themselves at the next import): "
-        "op='list', or op='forget' (manage_meetings) one by memory_id."
-    ),
-    params={
-        "project_key": "",
-        "series_id": "The meeting series id (Series id in specivo_show_meeting).",
-        "op": "list or forget.",
-        "memory_id": "forget: the #id from op='list'.",
-    },
+    summary="A meeting series' remembered speaker labels: op='list', or op='forget' (manage_meetings) a memory_id.",
+    params={"project_key": "", "series_id": "The series id.", "op": "", "memory_id": "forget: #id from op='list'."},
 )
 async def specivo_series_speakers(
     project_key: Annotated[str, Field(description="Project key, e.g. ACME.")],

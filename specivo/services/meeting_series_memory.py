@@ -65,9 +65,6 @@ if TYPE_CHECKING:
 
     from specivo.models.user import User
 
-#: The most remembered labels one list returns (a series remembers one row per label mapped by hand).
-MAX_REMEMBERED = 500
-
 
 async def _series_of(session: AsyncSession, conversation: conversations.Conversation) -> int | None:
     if conversation.kind != conversations.KIND_MEETING:
@@ -214,7 +211,6 @@ async def remembered(session: AsyncSession, series: MeetingSeries, reader: User)
             .outerjoin(ExternalParticipant, ExternalParticipant.id == MeetingSeriesSpeaker.external_participant_id)
             .where(MeetingSeriesSpeaker.series_id == series.id)
             .order_by(MeetingSeriesSpeaker.label_normalized, MeetingSeriesSpeaker.id)
-            .limit(MAX_REMEMBERED)
         )
     ).all()
     people = await people_out(session, reader, {row.user_id for row, _name in rows if row.user_id is not None})

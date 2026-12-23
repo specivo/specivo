@@ -46,8 +46,10 @@ async def _series_speakers(
     """List the series' remembered speaker labels, or forget one; see ``specivo_series_speakers``."""
     if op not in SERIES_SPEAKER_OPS:
         raise ValidationError(message=f"Invalid op '{op}'. Must be one of: {', '.join(SERIES_SPEAKER_OPS)}", field="op")
-    if op == "forget" and memory_id is None:
-        raise ValidationError(message="op='forget' needs memory_id (the #id from op='list')", field="memory_id")
+    if (op == "forget") != (memory_id is not None):
+        raise ValidationError(
+            message="memory_id (the #id from op='list') is needed with op='forget' and only there", field="memory_id"
+        )
     permission = Permission.MANAGE_MEETINGS if op == "forget" else Permission.VIEW_MEETINGS
     project = await project_for_meetings(session, user, project_key)
     series = await open_series(session, project, series_id, user, permission)

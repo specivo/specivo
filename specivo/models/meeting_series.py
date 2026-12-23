@@ -172,7 +172,7 @@ class MeetingSeriesTopic(Base, ProvenanceMixin):
 
 
 def _normalised_label(context: DefaultExecutionContext) -> str:
-    return str(context.get_current_parameters()["label_normalized"])
+    return str(context.get_current_parameters().get("label_normalized") or "")
 
 
 class MeetingSeriesSpeaker(Base, ProvenanceMixin):

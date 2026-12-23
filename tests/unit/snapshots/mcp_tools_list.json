@@ -3899,17 +3899,16 @@
     "openWorldHint": false,
     "readOnlyHint": false
    },
-   "description": "A meeting series' speaker memory (labels mapped by hand, mapped by themselves at the next import): op='list', or op='forget' (manage_meetings) one by memory_id.",
+   "description": "A meeting series' remembered speaker labels: op='list', or op='forget' (manage_meetings) a memory_id.",
    "inputSchema": {
     "properties": {
      "memory_id": {
-      "description": "forget: the #id from op='list'.",
+      "description": "forget: #id from op='list'.",
       "exclusiveMinimum": 0,
       "type": "integer"
      },
      "op": {
       "default": "list",
-      "description": "list or forget.",
       "enum": [
        "list",
        "forget"
@@ -3920,7 +3919,7 @@
       "type": "string"
      },
      "series_id": {
-      "description": "The meeting series id (Series id in specivo_show_meeting).",
+      "description": "The series id.",
       "exclusiveMinimum": 0,
       "type": "integer"
      }
