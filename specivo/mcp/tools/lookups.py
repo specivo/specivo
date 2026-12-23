@@ -10,6 +10,7 @@ from specivo.mcp.untrusted import one_line
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.user import User
 from specivo.services.api_key_scope import acts_as_admin
+from specivo.services.entity_link_people import shows_status
 from specivo.services.security_audit_service import AuditEvent
 
 
@@ -86,11 +87,14 @@ async def _list_members(session: AsyncSession, user: User, project_key: str) -> 
     project = await _get_project(session, user, project_key)
     await _require_permission(session, user, project.id, "view_issues")
     members = await _project_svc.list_members(session, project)
+    # Who can no longer sign in is told only to a reader who may list every user
+    # (and, for an agent, whose person may too), as in the graph and who-knows.
+    statuses = await shows_status(session, user)
     lines = [f"Members of {project.key} ({len(members)} total):", ""]
     for m in members:
         roles = ", ".join(one_line(r) for r in m["roles"]) if m["roles"] else "(no roles)"
         # An inactive member cannot be made an assignee: say so, as the pickers hide them.
-        inactive = "" if m.get("is_active", True) else "  (inactive: cannot be assigned)"
+        inactive = "  (inactive: cannot be assigned)" if statuses and not m.get("is_active", True) else ""
         lines.append(f"  {m['user_id']}  {one_line(m['login'])}  —  {one_line(m['display_name'])}  [{roles}]{inactive}")
     if not members:
         lines.append("  (none)")
