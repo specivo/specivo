@@ -108,7 +108,9 @@ async def test_an_editor_gets_edit_dates_on_each_row_that_may_move(
     dialog = re.search(r'<dialog [^>]*data-testid="tl-dates-dialog"[^>]*>', html, re.S).group(0)
     assert attr(dialog, "data-endpoint").endswith(f"/projects/{tw.home.key}/timeline/dates/")
     # The group headings span the extra actions column.
-    assert re.findall(r'<th scope="rowgroup" colspan="(\d+)">', html) == ["8"] * html.count('scope="rowgroup"')
+    assert re.findall(r'<th scope="rowgroup" role="rowheader" colspan="(\d+)">', html) == ["8"] * html.count(
+        'scope="rowgroup"'
+    )
 
 
 async def test_a_viewer_gets_no_way_to_reschedule(client: AsyncClient, tw: TimelineWorld, issues) -> None:
