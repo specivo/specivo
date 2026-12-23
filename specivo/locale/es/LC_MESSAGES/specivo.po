@@ -26038,102 +26038,63 @@ msgstr "Elige quién puede abrir la serie."
 msgid "A standing topic could not be read; remove it and add it again."
 msgstr "No se pudo leer un tema fijo; quítalo y vuelve a añadirlo."
 
-#: specivo/web/meeting_series_view.py:45
-msgid "first"
-msgstr "primer"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "second"
-msgstr "segundo"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "third"
-msgstr "tercer"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "fourth"
-msgstr "cuarto"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "fifth"
-msgstr "quinto"
-
-#: specivo/web/meeting_series_view.py:45
-msgid "last"
-msgstr "último"
-
-#: specivo/web/meeting_series_view.py:52
+#: specivo/web/meeting_series_view.py:48
 #, python-format
 msgid "%(items)s and %(last)s"
 msgstr "%(items)s y %(last)s"
 
-#: specivo/web/meeting_series_view.py:57
+#: specivo/web/meeting_series_view.py:53
 #, python-format
 msgid "Every day"
 msgid_plural "Every %(count)s days"
 msgstr[0] "Cada día"
 msgstr[1] "Cada %(count)s días"
 
-#: specivo/web/meeting_series_view.py:59
+#: specivo/web/meeting_series_view.py:55
 #, python-format
 msgid "Every week"
 msgid_plural "Every %(count)s weeks"
 msgstr[0] "Cada semana"
 msgstr[1] "Cada %(count)s semanas"
 
-#: specivo/web/meeting_series_view.py:61
+#: specivo/web/meeting_series_view.py:57
 #, python-format
 msgid "Every month"
 msgid_plural "Every %(count)s months"
 msgstr[0] "Cada mes"
 msgstr[1] "Cada %(count)s meses"
 
-#: specivo/web/meeting_series_view.py:62
+#: specivo/web/meeting_series_view.py:58
 #, python-format
 msgid "Every year"
 msgid_plural "Every %(count)s years"
 msgstr[0] "Cada año"
 msgstr[1] "Cada %(count)s años"
 
-#: specivo/web/meeting_series_view.py:71
-#, python-format
-msgid "the %(position)s %(day)s"
-msgstr "el %(position)s %(day)s"
-
-#: specivo/web/meeting_series_view.py:75
+#: specivo/web/meeting_series_view.py:77
 msgid "the last day"
 msgstr "el último día"
 
-#: specivo/web/meeting_series_view.py:76
+#: specivo/web/meeting_series_view.py:78
 #, python-format
 msgid "on day %(days)s"
 msgid_plural "on days %(days)s"
 msgstr[0] "el día %(days)s"
 msgstr[1] "los días %(days)s"
 
-#: specivo/web/meeting_series_view.py:85
-#, python-format
-msgid "on the %(position)s %(days)s"
-msgstr "el %(position)s %(days)s"
-
-#: specivo/web/meeting_series_view.py:96
-#, python-format
-msgid "on %(days)s"
-msgstr "el %(days)s"
-
-#: specivo/web/meeting_series_view.py:103
+#: specivo/web/meeting_series_view.py:111
 #, python-format
 msgid "once"
 msgid_plural "%(count)s times"
 msgstr[0] "una vez"
 msgstr[1] "%(count)s veces"
 
-#: specivo/web/meeting_series_view.py:109
+#: specivo/web/meeting_series_view.py:117
 #, python-format
 msgid "until %(date)s"
 msgstr "hasta el %(date)s"
 
-#: specivo/web/meeting_series_view.py:121
+#: specivo/web/meeting_series_view.py:129
 #, python-format
 msgid "at %(time)s (%(zone)s)"
 msgstr "a las %(time)s (%(zone)s)"
@@ -26841,6 +26802,305 @@ msgstr "No tienes permiso para enlazar desde este elemento."
 msgid "These items are already linked."
 msgstr "Estos elementos ya están enlazados."
 
+#: specivo/web/recurrence_phrases.py:29
+msgctxt "recurrence weekday"
+msgid "Monday"
+msgstr "el lunes"
+
+#: specivo/web/recurrence_phrases.py:30
+msgctxt "recurrence weekday"
+msgid "Tuesday"
+msgstr "el martes"
+
+#: specivo/web/recurrence_phrases.py:31
+msgctxt "recurrence weekday"
+msgid "Wednesday"
+msgstr "el miércoles"
+
+#: specivo/web/recurrence_phrases.py:32
+msgctxt "recurrence weekday"
+msgid "Thursday"
+msgstr "el jueves"
+
+#: specivo/web/recurrence_phrases.py:33
+msgctxt "recurrence weekday"
+msgid "Friday"
+msgstr "el viernes"
+
+#: specivo/web/recurrence_phrases.py:34
+msgctxt "recurrence weekday"
+msgid "Saturday"
+msgstr "el sábado"
+
+#: specivo/web/recurrence_phrases.py:35
+msgctxt "recurrence weekday"
+msgid "Sunday"
+msgstr "el domingo"
+
+#: specivo/web/recurrence_phrases.py:42
+msgctxt "recurrence monthly weekday"
+msgid "the first Monday"
+msgstr "el primer lunes"
+
+#: specivo/web/recurrence_phrases.py:43
+msgctxt "recurrence monthly weekday"
+msgid "the second Monday"
+msgstr "el segundo lunes"
+
+#: specivo/web/recurrence_phrases.py:44
+msgctxt "recurrence monthly weekday"
+msgid "the third Monday"
+msgstr "el tercer lunes"
+
+#: specivo/web/recurrence_phrases.py:45
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Monday"
+msgstr "el cuarto lunes"
+
+#: specivo/web/recurrence_phrases.py:46
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Monday"
+msgstr "el quinto lunes"
+
+#: specivo/web/recurrence_phrases.py:47
+msgctxt "recurrence monthly weekday"
+msgid "the last Monday"
+msgstr "el último lunes"
+
+#: specivo/web/recurrence_phrases.py:48
+msgctxt "recurrence monthly weekday"
+msgid "the first Tuesday"
+msgstr "el primer martes"
+
+#: specivo/web/recurrence_phrases.py:49
+msgctxt "recurrence monthly weekday"
+msgid "the second Tuesday"
+msgstr "el segundo martes"
+
+#: specivo/web/recurrence_phrases.py:50
+msgctxt "recurrence monthly weekday"
+msgid "the third Tuesday"
+msgstr "el tercer martes"
+
+#: specivo/web/recurrence_phrases.py:51
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Tuesday"
+msgstr "el cuarto martes"
+
+#: specivo/web/recurrence_phrases.py:52
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Tuesday"
+msgstr "el quinto martes"
+
+#: specivo/web/recurrence_phrases.py:53
+msgctxt "recurrence monthly weekday"
+msgid "the last Tuesday"
+msgstr "el último martes"
+
+#: specivo/web/recurrence_phrases.py:54
+msgctxt "recurrence monthly weekday"
+msgid "the first Wednesday"
+msgstr "el primer miércoles"
+
+#: specivo/web/recurrence_phrases.py:55
+msgctxt "recurrence monthly weekday"
+msgid "the second Wednesday"
+msgstr "el segundo miércoles"
+
+#: specivo/web/recurrence_phrases.py:56
+msgctxt "recurrence monthly weekday"
+msgid "the third Wednesday"
+msgstr "el tercer miércoles"
+
+#: specivo/web/recurrence_phrases.py:57
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Wednesday"
+msgstr "el cuarto miércoles"
+
+#: specivo/web/recurrence_phrases.py:58
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Wednesday"
+msgstr "el quinto miércoles"
+
+#: specivo/web/recurrence_phrases.py:59
+msgctxt "recurrence monthly weekday"
+msgid "the last Wednesday"
+msgstr "el último miércoles"
+
+#: specivo/web/recurrence_phrases.py:60
+msgctxt "recurrence monthly weekday"
+msgid "the first Thursday"
+msgstr "el primer jueves"
+
+#: specivo/web/recurrence_phrases.py:61
+msgctxt "recurrence monthly weekday"
+msgid "the second Thursday"
+msgstr "el segundo jueves"
+
+#: specivo/web/recurrence_phrases.py:62
+msgctxt "recurrence monthly weekday"
+msgid "the third Thursday"
+msgstr "el tercer jueves"
+
+#: specivo/web/recurrence_phrases.py:63
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Thursday"
+msgstr "el cuarto jueves"
+
+#: specivo/web/recurrence_phrases.py:64
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Thursday"
+msgstr "el quinto jueves"
+
+#: specivo/web/recurrence_phrases.py:65
+msgctxt "recurrence monthly weekday"
+msgid "the last Thursday"
+msgstr "el último jueves"
+
+#: specivo/web/recurrence_phrases.py:66
+msgctxt "recurrence monthly weekday"
+msgid "the first Friday"
+msgstr "el primer viernes"
+
+#: specivo/web/recurrence_phrases.py:67
+msgctxt "recurrence monthly weekday"
+msgid "the second Friday"
+msgstr "el segundo viernes"
+
+#: specivo/web/recurrence_phrases.py:68
+msgctxt "recurrence monthly weekday"
+msgid "the third Friday"
+msgstr "el tercer viernes"
+
+#: specivo/web/recurrence_phrases.py:69
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Friday"
+msgstr "el cuarto viernes"
+
+#: specivo/web/recurrence_phrases.py:70
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Friday"
+msgstr "el quinto viernes"
+
+#: specivo/web/recurrence_phrases.py:71
+msgctxt "recurrence monthly weekday"
+msgid "the last Friday"
+msgstr "el último viernes"
+
+#: specivo/web/recurrence_phrases.py:72
+msgctxt "recurrence monthly weekday"
+msgid "the first Saturday"
+msgstr "el primer sábado"
+
+#: specivo/web/recurrence_phrases.py:73
+msgctxt "recurrence monthly weekday"
+msgid "the second Saturday"
+msgstr "el segundo sábado"
+
+#: specivo/web/recurrence_phrases.py:74
+msgctxt "recurrence monthly weekday"
+msgid "the third Saturday"
+msgstr "el tercer sábado"
+
+#: specivo/web/recurrence_phrases.py:75
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Saturday"
+msgstr "el cuarto sábado"
+
+#: specivo/web/recurrence_phrases.py:76
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Saturday"
+msgstr "el quinto sábado"
+
+#: specivo/web/recurrence_phrases.py:77
+msgctxt "recurrence monthly weekday"
+msgid "the last Saturday"
+msgstr "el último sábado"
+
+#: specivo/web/recurrence_phrases.py:78
+msgctxt "recurrence monthly weekday"
+msgid "the first Sunday"
+msgstr "el primer domingo"
+
+#: specivo/web/recurrence_phrases.py:79
+msgctxt "recurrence monthly weekday"
+msgid "the second Sunday"
+msgstr "el segundo domingo"
+
+#: specivo/web/recurrence_phrases.py:80
+msgctxt "recurrence monthly weekday"
+msgid "the third Sunday"
+msgstr "el tercer domingo"
+
+#: specivo/web/recurrence_phrases.py:81
+msgctxt "recurrence monthly weekday"
+msgid "the fourth Sunday"
+msgstr "el cuarto domingo"
+
+#: specivo/web/recurrence_phrases.py:82
+msgctxt "recurrence monthly weekday"
+msgid "the fifth Sunday"
+msgstr "el quinto domingo"
+
+#: specivo/web/recurrence_phrases.py:83
+msgctxt "recurrence monthly weekday"
+msgid "the last Sunday"
+msgstr "el último domingo"
+
+#: specivo/web/recurrence_phrases.py:90
+#, python-format
+msgctxt "recurrence set position"
+msgid "the first of %(days)s"
+msgstr "el primer día entre %(days)s"
+
+#: specivo/web/recurrence_phrases.py:91
+#, python-format
+msgctxt "recurrence set position"
+msgid "the second of %(days)s"
+msgstr "el segundo día entre %(days)s"
+
+#: specivo/web/recurrence_phrases.py:92
+#, python-format
+msgctxt "recurrence set position"
+msgid "the third of %(days)s"
+msgstr "el tercer día entre %(days)s"
+
+#: specivo/web/recurrence_phrases.py:93
+#, python-format
+msgctxt "recurrence set position"
+msgid "the fourth of %(days)s"
+msgstr "el cuarto día entre %(days)s"
+
+#: specivo/web/recurrence_phrases.py:94
+#, python-format
+msgctxt "recurrence set position"
+msgid "the fifth of %(days)s"
+msgstr "el quinto día entre %(days)s"
+
+#: specivo/web/recurrence_phrases.py:95
+#, python-format
+msgctxt "recurrence set position"
+msgid "the last of %(days)s"
+msgstr "el último día entre %(days)s"
+
+#: specivo/web/recurrence_phrases.py:101
+#, python-format
+msgctxt "recurrence days"
+msgid "on %(days)s"
+msgstr "%(days)s"
+
+#: specivo/web/recurrence_phrases.py:124
+#, python-format
+msgctxt "recurrence set position"
+msgid "occurrence %(position)s from the end of %(days)s"
+msgstr "el día n.º %(position)s desde el final entre %(days)s"
+
+#: specivo/web/recurrence_phrases.py:126
+#, python-format
+msgctxt "recurrence set position"
+msgid "occurrence %(position)s of %(days)s"
+msgstr "el día n.º %(position)s entre %(days)s"
+
 #: specivo/web/transcript_import_form.py:36
 msgid "Enter the offset as seconds, m:ss or h:mm:ss."
 msgstr "Introduce el desplazamiento en segundos, m:ss o h:mm:ss."
@@ -26941,4 +27201,22 @@ msgstr "La subida no es un formulario válido."
 
 #~ msgid "Project: %(key)s"
 #~ msgstr "Proyecto: %(key)s"
+
+#~ msgid "first"
+#~ msgstr "primer"
+
+#~ msgid "second"
+#~ msgstr "segundo"
+
+#~ msgid "third"
+#~ msgstr "tercer"
+
+#~ msgid "fourth"
+#~ msgstr "cuarto"
+
+#~ msgid "fifth"
+#~ msgstr "quinto"
+
+#~ msgid "last"
+#~ msgstr "último"
 
