@@ -50,6 +50,7 @@
             <option value="whisperx_json">{% trans %}WhisperX or Whisper JSON{% endtrans %}</option>
             <option value="plain">{% trans %}Plain text, “Name: text”{% endtrans %}</option>
             <option value="specivo_json">{% trans %}Specivo JSON{% endtrans %}</option>
+            <option value="speech-transcript">{% trans %}Specivo Speech JSON{% endtrans %}</option>
           </select>
         </div>
         <div class="sp-form-field">
@@ -70,6 +71,7 @@
             <tr><td>{% trans %}WhisperX JSON{% endtrans %}</td><td>{% trans %}WhisperX with diarisation (SPEAKER_00), or plain Whisper JSON{% endtrans %}</td></tr>
             <tr><td>{% trans %}Plain text{% endtrans %}</td><td>{% trans %}Lines “Name: text”, with an optional time first; Google Meet and Zoom saved transcripts{% endtrans %}</td></tr>
             <tr><td>{% trans %}Specivo JSON{% endtrans %}</td><td>{% trans %}A transcript exported from Specivo{% endtrans %}</td></tr>
+            <tr><td>{% trans %}Specivo Speech JSON{% endtrans %}</td><td>{% trans %}A transcript of Specivo Speech, with its warnings and the models it used{% endtrans %}</td></tr>
           </tbody>
         </table>
         <p class="form-hint">{% trans %}Encodings: UTF-8, or UTF-16 with a byte order mark.{% endtrans %}</p>

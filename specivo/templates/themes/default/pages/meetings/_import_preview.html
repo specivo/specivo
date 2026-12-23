@@ -13,6 +13,7 @@
   "too_large": _("File too large"),
   "too_many_passages": _("Too many passages"),
   "bad_encoding": _("Unsupported text encoding"),
+  "unsupported_version": _("Unsupported format version"),
   "bad_timestamp": _("Unreadable or impossible times"),
   "out_of_order": _("Passages out of time order"),
   "overlap": _("Passages that overlap"),
@@ -22,8 +23,11 @@
   "markup_stripped": _("Subtitle markup removed"),
   "duplicate_cue": _("Repeated passages skipped"),
   "speaker_truncated": _("Speaker labels cut to 200 characters"),
+  "unlisted_speaker": _("Speakers missing from the speaker list"),
+  "speech_warning": _("Warnings of the speech service"),
+  "speech_model": _("Models the speech service used"),
 } %}
-{% set formats = {"vtt": "WebVTT", "srt": "SubRip", "whisperx_json": _("WhisperX JSON"), "plain": _("Plain text"), "specivo_json": _("Specivo JSON")} %}
+{% set formats = {"vtt": "WebVTT", "srt": "SubRip", "whisperx_json": _("WhisperX JSON"), "plain": _("Plain text"), "specivo_json": _("Specivo JSON"), "speech-transcript": _("Specivo Speech JSON")} %}
 {% macro where(issue) -%}
 {%- if issue.line %}{% trans line=issue.line %}Line %(line)s{% endtrans %}{% elif issue.path %}{{ issue.path }}{% else %}{% trans %}Whole file{% endtrans %}{% endif -%}
 {%- endmacro %}
@@ -54,7 +58,7 @@
     <div><dt>{% trans %}Format{% endtrans %}</dt><dd data-testid="import-format-found">{{ formats.get(report.format, report.format or "") }}</dd></div>
     <div><dt>{% trans %}Passages{% endtrans %}</dt><dd data-testid="import-passage-count">{{ report.passage_count }}</dd></div>
     <div><dt>{% trans %}Speakers{% endtrans %}</dt><dd data-testid="import-speaker-count">{{ report.speakers | length }}</dd></div>
-    <div><dt>{% trans %}Warnings{% endtrans %}</dt><dd data-testid="import-warning-count">{{ report.warning_counts.values() | sum }}</dd></div>
+    <div><dt>{% trans %}Warnings{% endtrans %}</dt><dd data-testid="import-warning-count">{{ report.warning_total }}</dd></div>
   </dl>
 
   {% if preview.groups %}

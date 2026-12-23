@@ -1,4 +1,4 @@
-"""JSON loading and field checks shared by the WhisperX and canonical parsers.
+"""JSON loading and field checks shared by the JSON parsers (WhisperX, canonical, Specivo Speech).
 
 ``json.loads`` with ``NaN`` and ``Infinity`` refused; nesting too deep for the
 decoder and numbers with too many digits are ``invalid_json`` instead of an
@@ -12,6 +12,7 @@ import json
 from typing import Any
 
 from specivo.conversations.transcripts.result import IssueCode, Report, fatal
+from specivo.conversations.transcripts.timecode import checked_ms
 
 
 def _refuse_constant(name: str) -> Any:
@@ -61,3 +62,19 @@ def required_text(item: dict[str, Any], key: str, path: str, report: Report) -> 
     state = "missing" if value is None else "not a string"
     report.error(IssueCode.INVALID_STRUCTURE, None, f'"{key}" is {state}.', f"{path}.{key}")
     return ""
+
+
+def optional_ms(item: dict[str, Any], key: str, path: str, report: Report) -> int | None:
+    """An integer millisecond field or null; another type is an error, a value out of range a warning."""
+    value = item.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool):
+        report.error(IssueCode.INVALID_STRUCTURE, None, f'"{key}" must be an integer or null.', f"{path}.{key}")
+        return None
+    millis = checked_ms(value)
+    if millis is None:
+        report.warn(
+            IssueCode.BAD_TIMESTAMP, None, f'"{key}" is out of range; the passage has no {key}.', f"{path}.{key}"
+        )
+    return millis

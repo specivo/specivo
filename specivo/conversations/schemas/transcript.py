@@ -13,9 +13,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from specivo.core.constants import TRANSCRIPT_MAX_TIME_MS
+from specivo.core.constants import TRANSCRIPT_INFO_CODES, TRANSCRIPT_MAX_TIME_MS
 
-TranscriptFormat = Literal["vtt", "srt", "whisperx_json", "plain", "specivo_json"]
+TranscriptFormat = Literal["vtt", "srt", "whisperx_json", "plain", "specivo_json", "speech-transcript"]
 ImportMode = Literal["replace", "append"]
 
 FILENAME_MAX = 255
@@ -90,6 +90,11 @@ class TranscriptPreviewOut(BaseModel):
     passages: list[ParsedPassageOut] = Field(description="The first 20 passages")
     warnings: list[ParseIssueOut]
     warning_counts: dict[str, int]
+
+    @property
+    def warning_total(self) -> int:
+        """The warnings by count, without the entries that only inform (the models a speech service ran)."""
+        return sum(count for code, count in self.warning_counts.items() if code not in TRANSCRIPT_INFO_CODES)
 
 
 class TranscriptImportOut(BaseModel):

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from specivo.core.constants import TRANSCRIPT_MAX_PASSAGES, TRANSCRIPT_MAX_REPORTED_ISSUES
+from specivo.core.constants import TRANSCRIPT_INFO_CODES, TRANSCRIPT_MAX_PASSAGES, TRANSCRIPT_MAX_REPORTED_ISSUES
 
 
 class IssueCode(StrEnum):
@@ -29,6 +29,7 @@ class IssueCode(StrEnum):
     TOO_LARGE = "too_large"
     TOO_MANY_PASSAGES = "too_many_passages"
     BAD_ENCODING = "bad_encoding"
+    UNSUPPORTED_VERSION = "unsupported_version"
     # Warnings: the transcript is imported.
     BAD_TIMESTAMP = "bad_timestamp"
     OUT_OF_ORDER = "out_of_order"
@@ -39,6 +40,13 @@ class IssueCode(StrEnum):
     MARKUP_STRIPPED = "markup_stripped"
     DUPLICATE_CUE = "duplicate_cue"
     SPEAKER_TRUNCATED = "speaker_truncated"
+    # A Specivo Speech segment names a speaker id its "speakers" list lacks.
+    UNLISTED_SPEAKER = "unlisted_speaker"
+    # Reported by the tool that made the transcript (Specivo Speech): a warning
+    # of the service or a partial transcript.
+    SPEECH_WARNING = "speech_warning"
+    # Information, not a problem: a model a stage of Specivo Speech ran.
+    SPEECH_MODEL = "speech_model"
 
 
 FATAL_CODES = frozenset(
@@ -51,8 +59,12 @@ FATAL_CODES = frozenset(
         IssueCode.TOO_LARGE,
         IssueCode.TOO_MANY_PASSAGES,
         IssueCode.BAD_ENCODING,
+        IssueCode.UNSUPPORTED_VERSION,
     }
 )
+
+# Report entries that inform without warning: listed with the warnings, not counted as ones.
+INFO_CODES = TRANSCRIPT_INFO_CODES
 
 
 @dataclass(frozen=True, slots=True)

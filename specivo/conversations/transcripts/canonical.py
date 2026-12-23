@@ -14,27 +14,11 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from specivo.conversations.transcripts.jsonfields import list_field, optional_text, required_text
+from specivo.conversations.transcripts.jsonfields import list_field, optional_ms, optional_text, required_text
 from specivo.conversations.transcripts.result import IssueCode, ParsedPassage, RawCue, Report, ensure_room
-from specivo.conversations.transcripts.timecode import checked_ms
 
 FORMAT_NAME = "specivo_json"
 VERSION = 1
-
-
-def _millis(item: dict[str, Any], key: str, path: str, report: Report) -> int | None:
-    value = item.get(key)
-    if value is None:
-        return None
-    if not isinstance(value, int) or isinstance(value, bool):
-        report.error(IssueCode.INVALID_STRUCTURE, None, f'"{key}" must be an integer or null.', f"{path}.{key}")
-        return None
-    millis = checked_ms(value)
-    if millis is None:
-        report.warn(
-            IssueCode.BAD_TIMESTAMP, None, f'"{key}" is out of range; the passage has no {key}.', f"{path}.{key}"
-        )
-    return millis
 
 
 def _check_header(data: dict[str, Any], report: Report) -> None:
@@ -58,8 +42,8 @@ def parse_canonical(data: Any, report: Report) -> list[RawCue]:
             continue
         text = required_text(item, "text", path, report)
         speaker = optional_text(item, "speaker", path, report)
-        start = _millis(item, "start_ms", path, report)
-        end = _millis(item, "end_ms", path, report)
+        start = optional_ms(item, "start_ms", path, report)
+        end = optional_ms(item, "end_ms", path, report)
         cues.append(RawCue(None, text, speaker, start, end, path))
     report.raise_errors()
     return cues

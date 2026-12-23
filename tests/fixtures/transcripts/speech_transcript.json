@@ -1,0 +1,58 @@
+{
+  "format": "speech-transcript",
+  "version": 1,
+  "id": "0193b2f4-8d3a-7c21-9a55-3f0c6e1d2a10",
+  "job_id": "0193b2f1-02aa-7e0f-b1c4-77d2a9f0c3e8",
+  "created_at": "2026-12-03T09:14:22Z",
+  "complete": true,
+  "client_ref": "upload-4821",
+  "metadata": {"purpose": "weekly sync"},
+  "source": {
+    "file_id": "0193b2f0-5b11-7aa0-8f3e-1c9d4b7a6e52",
+    "duration_ms": 61000,
+    "channels": 1,
+    "timeline": {"file_id": "0193b2f0-5b11-7aa0-8f3e-1c9d4b7a6e52", "edit_id": null, "derived_from": null}
+  },
+  "request": {"language": "auto", "languages": ["th", "en"], "code_switching": "segments",
+              "word_timings": "preferred", "diarization": "required", "tier": "accurate"},
+  "languages": [{"code": "en", "speech_ms": 9750, "share": 0.69}, {"code": "th", "speech_ms": 4400, "share": 0.31}],
+  "stages": [
+    {"stage": "prepare", "status": "ok", "tool": "ffmpeg 7.1", "duration_ms": 3900},
+    {"stage": "vad", "status": "ok", "model": "silero-vad-v5", "library": "silero-vad 5.1", "location": "local", "device": "cpu", "duration_ms": 5200},
+    {"stage": "recognition", "status": "ok", "location": "local", "device": "cuda",
+     "models": {"th": "whisper-th-large-v3-combined", "en": "whisper-large-v3"},
+     "library": "faster-whisper 1.2.1", "confidence_kind": "avg_token_probability", "duration_ms": 61800},
+    {"stage": "alignment", "status": "partial", "models": {"en": "wav2vec2-base-960h-en"},
+     "skipped_languages": ["th"], "reason": "no_model", "word_unit": "word"},
+    {"stage": "diarization", "status": "ok", "model": "pyannote-community-1", "library": "pyannote.audio 4.0.4", "location": "local", "device": "cuda"},
+    {"stage": "punctuation", "status": "skipped", "reason": "native"}
+  ],
+  "speakers": [
+    {"id": "S1", "label": "Speaker 1", "speech_ms": 8640, "segment_count": 2, "sample_ranges": [{"start_ms": 1200, "end_ms": 5840}]},
+    {"id": "S2", "label": "Speaker 2", "speech_ms": 5510, "segment_count": 2, "sample_ranges": [{"start_ms": 6310, "end_ms": 9900}]}
+  ],
+  "segments": [
+    {"id": 0, "start_ms": 1200, "end_ms": 5840, "speaker": "S1", "language": "en",
+     "text": "Good morning, let us start with the release plan.", "text_raw": null, "confidence": 0.95,
+     "words": null, "word_timings": "failed", "flags": []},
+    {"id": 1, "start_ms": 6310, "end_ms": 9900, "speaker": "S2", "language": "en",
+     "text": "Sure, the build is green.", "text_raw": "sure the build is green", "confidence": 0.96,
+     "words": [{"w": "Sure,", "start_ms": 6310, "end_ms": 6640, "conf": 0.98},
+               {"w": "the", "start_ms": 6700, "end_ms": 6830, "conf": 0.97},
+               {"w": "build", "start_ms": 6900, "end_ms": 7300, "conf": 0.97},
+               {"w": "is", "start_ms": 7350, "end_ms": 7500, "conf": 0.99},
+               {"w": "green.", "start_ms": 7550, "end_ms": 9900, "conf": 0.96}],
+     "word_timings": "aligned", "flags": []},
+    {"id": 2, "start_ms": 10400, "end_ms": 14400, "speaker": "S1", "language": "th",
+     "text": "สวัสดีครับ เริ่มประชุมกันเลยนะครับ", "text_raw": null, "confidence": 0.91,
+     "words": null, "word_timings": "unavailable", "flags": ["low_confidence"]},
+    {"id": 3, "start_ms": 15000, "end_ms": 16920, "speaker": "S2", "language": "en",
+     "text": "Agreed.", "text_raw": null, "confidence": 0.97,
+     "words": null, "word_timings": "failed", "flags": []}
+  ],
+  "warnings": [
+    {"code": "word_timings_unavailable", "stage": "alignment", "language": "th", "segments": 1,
+     "message": "No alignment model is installed for th; these segments have no word timings."}
+  ],
+  "stats": {"segment_count": 4, "word_count": 19, "speech_ms": 14150}
+}

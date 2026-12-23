@@ -405,12 +405,13 @@ async def specivo_import_transcript(
         Field(
             description=(
                 "The transcript file's text, at most 1 MB as UTF-8 (larger files go through the REST API): "
-                "WebVTT, SRT, WhisperX or Whisper JSON, plain 'Name: text' lines, or Specivo JSON."
+                "WebVTT, SRT, WhisperX or Whisper JSON, plain 'Name: text' lines, Specivo JSON, "
+                "or the JSON transcript of Specivo Speech."
             )
         ),
     ],
     format: Annotated[
-        Literal["vtt", "srt", "whisperx_json", "plain", "specivo_json"] | None,
+        Literal["vtt", "srt", "whisperx_json", "plain", "specivo_json", "speech-transcript"] | None,
         Field(description="The format; detected from the content (and filename) when omitted."),
     ] = None,
     mode: Annotated[
