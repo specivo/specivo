@@ -40,7 +40,7 @@ from sqlalchemy.orm import aliased
 
 from specivo.conversations.models.excerpt import MAX_PARTS, STAMP_COLUMNS, Excerpt, ExcerptPart
 from specivo.conversations.models.passage import Passage
-from specivo.conversations.services.excerpt_reads import ExcerptRef, by_ids
+from specivo.conversations.services.excerpt_reads import ExcerptRef, by_ids, later
 from specivo.conversations.services.transcript_text import (
     BadSpanError,
     redaction_span,
@@ -136,19 +136,13 @@ def _touches(previous: _Span, following: _Span, by_position: Mapping[int, _Passa
     return stops_at_end and following.start == (end_position + 1, 0)
 
 
-def _later(a: datetime | None, b: datetime | None) -> datetime | None:
-    if a is None or b is None:
-        return a or b
-    return max(a, b)
-
-
 def merge_spans(spans: Iterable[_Span], by_position: Mapping[int, _Passage]) -> list[_Span]:
     """*spans* sorted by time, with those that overlap or touch merged into one."""
     out: list[_Span] = []
     for span in sorted(spans, key=lambda s: (s.start, s.end)):
         if out and _touches(out[-1], span, by_position):
             last = out[-1]
-            out[-1] = _Span(last.start, max(last.end, span.end), _later(last.dropped, span.dropped))
+            out[-1] = _Span(last.start, max(last.end, span.end), later(last.dropped, span.dropped))
         else:
             out.append(span)
     return out

@@ -171,7 +171,9 @@ class MeetingQuoteOut(BaseModel):
     parts (``truncated``); redacted words show as the placeholder.
     ``passage_number``, ``speaker`` and ``start_ms`` are of the first passage;
     ``anchor`` points at it. ``verified`` is whether the meeting's transcript
-    is marked verified.
+    is marked verified. ``span_dropped_at`` (null: never) is when a transcript
+    edit, split or merge last changed the words an offset of the excerpt
+    pointed at, so the quote now shows the whole passage at that end.
     """
 
     link_id: int
@@ -189,3 +191,4 @@ class MeetingQuoteOut(BaseModel):
     truncated: bool
     verified: bool
     provenance: LinkProvenanceOut
+    span_dropped_at: datetime | None = None

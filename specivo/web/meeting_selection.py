@@ -19,6 +19,7 @@ from specivo.web.meeting_citation_view import (
     is_pending,
     provenance_label,
     selection_actions,
+    span_dropped,
 )
 
 if TYPE_CHECKING:
@@ -47,6 +48,7 @@ async def markers_context(db: AsyncSession, meeting: Meeting, user: User) -> dic
         "citations": await meeting_citations(db, meeting, user),
         "provenance_label": provenance_label,
         "is_pending": is_pending,
+        "span_dropped": span_dropped,
     }
 
 

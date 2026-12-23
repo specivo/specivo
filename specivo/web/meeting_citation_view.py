@@ -5,6 +5,7 @@ Formatting only, no reads (the reads are ``services.meeting_citations`` and
 
 - :func:`provenance_label`: who or what made a passage link, in words
   ("Linked by rule: issue key", "Linked by claude-code on behalf of Alex").
+- :func:`span_dropped`: whether an edit widened a link to whole passages.
 - :func:`selection_actions`: which of the selection toolbar's actions a
   reader is offered (each route checks again).
 - :func:`quote_views`: the quotes of the Meetings block, each folded to
@@ -22,7 +23,7 @@ from specivo.web.meeting_view import clock
 
 if TYPE_CHECKING:
     from specivo.schemas.meeting import MeetingOut
-    from specivo.schemas.passage_link import LinkProvenanceOut, MeetingQuoteOut, QuotePartOut
+    from specivo.schemas.passage_link import LinkProvenanceOut, MeetingQuoteOut, PassageLinkOut, QuotePartOut
 
 #: The words a quote shows before "Show more".
 QUOTE_SHORT_CHARS = 600
@@ -78,6 +79,11 @@ def provenance_label(provenance: LinkProvenanceOut) -> str:
     if provenance.confirmation == "rejected":
         return f"{text} · " + _("rejected")
     return text
+
+
+def span_dropped(link: PassageLinkOut) -> bool:
+    """Whether a transcript edit, split or merge gave up an offset of the link's excerpt (it covers whole passages)."""
+    return any(part.span_dropped_at is not None for part in link.parts)
 
 
 def is_pending(provenance: LinkProvenanceOut) -> bool:
