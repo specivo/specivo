@@ -108,7 +108,9 @@ def introduced_keys(written: Sequence[tuple[uuid.UUID, str, str]]) -> tuple[tupl
     out: list[tuple[uuid.UUID, tuple[str, ...]]] = []
     room = MAX_GRANTED_KEYS
     for passage_id, old_text, new_text in written:
-        added = sorted(set(keys_in(new_text)) - set(keys_in(old_text)))[:room]
+        # Every key of the old text counts as there before, not only the ones the cap reads: a key
+        # the old text held past the cap was written by someone else, also when it moves into the window.
+        added = sorted(set(keys_in(new_text)) - find_issue_ref_candidates(old_text))[:room]
         if added:
             out.append((passage_id, tuple(added)))
             room -= len(added)

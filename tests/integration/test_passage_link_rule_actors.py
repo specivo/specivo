@@ -356,3 +356,18 @@ async def _passage_number(db: AsyncSession, link: PassageLink) -> int:
 
     excerpt = (await conversations.excerpts_by_ids(db, {link.excerpt_id}))[link.excerpt_id]
     return int(excerpt.parts[0].number)
+
+
+async def test_a_key_that_moves_into_the_read_window_after_an_edit_is_not_the_editors(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    foreign = await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    # 50 keys of no issue sort before the deleter's key, so the rule's window (50 keys) leaves it out.
+    filler = " ".join(f"AAA-{n}" for n in range(1, 51))
+    number = await _meeting(client, world, f"{filler} {world.other.key}-1", who="deleter")
+    assert await rules.run(db_session) == [(0, 0)]
+    # The author's edit drops an early key: the deleter's key comes into the window, written by the deleter.
+    await _edit(client, world, "author", number, f"{filler.replace('AAA-1 ', '', 1)} {world.other.key}-1")
+    assert await rules.run(db_session) == [(0, 0)]
+    assert foreign.id not in await _rule_links(db_session)

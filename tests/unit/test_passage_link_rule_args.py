@@ -48,3 +48,11 @@ def test_a_run_without_an_actor_keeps_the_short_task_arguments() -> None:
         {"user_id": 5, "person_id": None, "api_key_id": None},
         [[str(A), ["OPS-1"]]],
     ]
+
+
+def test_a_key_past_the_cap_of_the_old_text_is_not_added_when_it_moves_into_the_window() -> None:
+    old = " ".join(f"OPS-{n:03d}" for n in range(1, 61))  # 60 keys: the rule reads the first 50
+    new = old.replace("OPS-001 ", "")  # OPS-051 now falls inside the window
+    assert introduced_keys([(A, old, new)]) == ()
+    assert introduced_keys([(A, old, new + " OPS-999")]) == ()  # added, but past the cap of the new text
+    assert introduced_keys([(A, old, "OPS-000 " + new)]) == ((A, ("OPS-000",)),)
