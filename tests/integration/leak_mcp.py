@@ -77,6 +77,13 @@ MCP_READS: tuple[McpRead, ...] = (
     McpRead(
         "meeting_speakers.list", "specivo_meeting_speakers", lambda cw: {"ref": _ref(cw)}, ("speaker",), echoes_ref=True
     ),
+    # op='forget' writes only on the project-visible series (its REST twin is exempt in leak_writes).
+    McpRead(
+        "series_speakers.list",
+        "specivo_series_speakers",
+        lambda cw: {"project_key": cw.key, "series_id": cw.series_id},
+        ("lit:Remembered speakers of series",),
+    ),
     McpRead("decisions.list", "specivo_decisions", lambda cw: {"project_key": cw.key, "op": "list"}, ("open",)),
     McpRead(
         "decisions.get",

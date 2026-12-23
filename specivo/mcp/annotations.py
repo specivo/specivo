@@ -96,6 +96,9 @@ _DESTRUCTIVE = (
     "specivo_complete_sprint",
     # Removes an untouched issue already generated for the skipped occurrence.
     "specivo_skip_recurrence_occurrence",
+    # Ops list, forget: forget deletes a remembered speaker label (a later hand mapping remembers it anew);
+    # forgetting it again finds nothing.
+    "specivo_series_speakers",
 )
 
 # Writes that leave the same state when repeated with the same arguments.

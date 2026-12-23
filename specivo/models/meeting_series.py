@@ -33,7 +33,7 @@ Participants, topics and remembered speakers carry ``ProvenanceMixin``.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     Boolean,
@@ -62,6 +62,9 @@ from specivo.models.meeting import (
     VISIBILITY_PROJECT,
 )
 from specivo.models.provenance import ProvenanceMixin, provenance_table_args
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine.default import DefaultExecutionContext
 
 NAME_MAX = 255
 #: The longest meeting a series makes, in minutes (a day).
@@ -168,6 +171,10 @@ class MeetingSeriesTopic(Base, ProvenanceMixin):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+def _normalised_label(context: DefaultExecutionContext) -> str:
+    return str(context.get_current_parameters()["label_normalized"])
+
+
 class MeetingSeriesSpeaker(Base, ProvenanceMixin):
     """The series' memory of one speaker label: the person a hand mapping named last."""
 
@@ -188,6 +195,9 @@ class MeetingSeriesSpeaker(Base, ProvenanceMixin):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     series_id: Mapped[int] = mapped_column(ForeignKey("meeting_series.id", ondelete="CASCADE"), nullable=False)
     label_normalized: Mapped[str] = mapped_column(String(LABEL_MAX), nullable=False)
+    #: The label as first heard (written in the first hand mapping); matching uses ``label_normalized`` only.
+    #: A row written without one shows its normalised label.
+    display_label: Mapped[str] = mapped_column(String(LABEL_MAX), nullable=False, default=_normalised_label)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
     external_participant_id: Mapped[int | None] = mapped_column(
         ForeignKey("external_participants.id", ondelete="CASCADE"), nullable=True

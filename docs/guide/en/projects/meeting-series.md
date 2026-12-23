@@ -34,7 +34,8 @@ The form has:
 
 **Create series** saves it. **Edit** on the series page opens the same form; changes apply to meetings
 not prepared yet, while meetings already prepared keep their own time, title and participants. When
-you save, participants and standing topics you cannot see stay on the series.
+you save, participants and standing topics you cannot see stay on the series; the form says how many
+there are.
 
 ## The series page
 
@@ -76,8 +77,11 @@ notice.
 
 When you map a speaker label by hand on the [Speakers](meetings.md#speakers) screen of one meeting,
 the series remembers it, and the next import into a meeting of the series maps that label by itself
-(the speakers screen says "Remembered from the meeting series"). **Forget** drops a remembered label:
-the next import asks who it is again.
+(the speakers screen says "Remembered from the meeting series"). The list shows each label as it was
+first heard; matching ignores case and spacing, so "Team Lead" and "team lead" are the same label.
+**Forget** drops a remembered label: the next import asks who it is again. Agents and scripts read and
+forget remembered speakers too, through the REST API (`/meeting-series/{id}/speakers/`) and the MCP
+tool `specivo_series_speakers`.
 
 ## On the calendar
 

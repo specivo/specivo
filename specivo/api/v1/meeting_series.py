@@ -14,6 +14,13 @@ answer 403 without it. See ``specivo.services.meeting_series_access`` and
 is created, 200 with the existing one), and with ``cancel`` creates or marks
 it cancelled. ``GET /{id}/agenda/`` is the agenda of the next occurrence that
 is not cancelled, or of ``occurrence_at``.
+
+``GET /{id}/speakers/`` lists the speaker labels the series remembers (a label
+mapped by hand in one meeting is mapped at the next import), to whoever opens
+the series, as the series page does; ``DELETE /{id}/speakers/{memory_id}/``
+forgets one (``manage_meetings``, audited as a change of the series), 404 for
+a label the series does not remember. A series' ``hidden_topics`` counts the
+standing topics the caller may not see; an edit keeps them.
 """
 
 from __future__ import annotations
@@ -39,11 +46,13 @@ from specivo.schemas.meeting_series import (
     MeetingSeriesOut,
     MeetingSeriesUpdate,
     OccurrencesOut,
+    SeriesSpeakersOut,
 )
 from specivo.services.meeting_access import require_access
 from specivo.services.meeting_link_service import MeetingLinkService
-from specivo.services.meeting_series_access import get_for_reader
+from specivo.services.meeting_series_access import open_series
 from specivo.services.meeting_series_agenda import MeetingAgendaService
+from specivo.services.meeting_series_memory import forget, speakers_out
 from specivo.services.meeting_series_service import MeetingSeriesService, window
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission
@@ -79,12 +88,8 @@ async def _find(
     permission: Permission = Permission.VIEW_MEETINGS,
 ) -> tuple[Project, MeetingSeries]:
     """The series the caller may open (404, audited for an agent stopped by its person on a write), then 403."""
-    project = await _project(db, project_key, user, request)
-    reading = permission is Permission.VIEW_MEETINGS
-    series = await get_for_reader(db, project, series_id, user, audit_as=None if reading else permission)
-    if not reading:
-        await require_access(db, user, project, permission, request=request)
-    return project, series
+    project = await _projects.get_readable_by_key(db, project_key.upper(), user)
+    return project, await open_series(db, project, series_id, user, permission, request=request)
 
 
 async def _one_out(db: AsyncSession, project: Project, series: MeetingSeries, user: User) -> MeetingSeriesOut:
@@ -219,3 +224,31 @@ async def series_agenda(
     project, series = await _find(db, project_key, series_id, current_user, request)
     target = await _series.agenda_for_occurrence(db, series, occurrence_at, current_user, datetime.now(UTC))
     return await _agenda.build(db, project, target, current_user)
+
+
+@router.get(f"{_BASE}/{{series_id}}/speakers/", response_model=SeriesSpeakersOut)
+async def list_series_speakers(
+    project_key: str,
+    series_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> SeriesSpeakersOut:
+    """The speaker labels the series remembers, by label, each with who it maps to."""
+    _project_row, series = await _find(db, project_key, series_id, current_user, request)
+    return await speakers_out(db, series, current_user)
+
+
+@router.delete(f"{_BASE}/{{series_id}}/speakers/{{memory_id}}/", status_code=status.HTTP_204_NO_CONTENT)
+async def forget_series_speaker(
+    project_key: str,
+    series_id: int,
+    memory_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """Forget one remembered label: the next import no longer maps it by itself."""
+    _project_row, series = await _find(db, project_key, series_id, current_user, request, Permission.MANAGE_MEETINGS)
+    await forget(db, series, memory_id, current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -37,10 +37,12 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant
 from specivo.services import acting_principal
+from specivo.services.meeting_access import require_access
 from specivo.services.meeting_visibility import ReadShape, own_rights_clause, visible_clause_for
 from specivo.services.permission_service import Permission, check_permission, clear_role_cache
 
 if TYPE_CHECKING:
+    from fastapi import Request
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.project import Project
@@ -94,6 +96,28 @@ async def get_for_reader(
         if audit_as is not None:
             await audit_hidden_write(session, reader, audit_as, project.id, series_id)
         raise series_not_found()
+    return series
+
+
+async def open_series(
+    session: AsyncSession,
+    project: Project,
+    series_id: int,
+    user: User,
+    permission: Permission = Permission.VIEW_MEETINGS,
+    *,
+    request: Request | None = None,
+) -> MeetingSeries:
+    """The series a route or tool addresses: meetings readable in *project* (404), the series open (404), *permission*.
+
+    A write's 404 that only an agent's person caused is audited (:func:`get_for_reader` with ``audit_as``); a
+    series the caller opens without *permission* is 403.
+    """
+    await require_access(session, user, project, request=request)
+    reading = permission is Permission.VIEW_MEETINGS
+    series = await get_for_reader(session, project, series_id, user, audit_as=None if reading else permission)
+    if not reading:
+        await require_access(session, user, project, permission, request=request)
     return series
 
 

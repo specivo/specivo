@@ -169,6 +169,7 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_update_meeting",
         "specivo_import_transcript",
         "specivo_meeting_speakers",
+        "specivo_series_speakers",
         "specivo_edit_passage",
         "specivo_link_passage",
     ),

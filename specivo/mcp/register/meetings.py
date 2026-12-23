@@ -1,4 +1,4 @@
-"""Meetings: list, show, read a transcript, create, update, import a transcript, map speakers.
+"""Meetings: list, show, read a transcript, create, update, import a transcript, map speakers, series speakers.
 
 Like every tool call, each runs inside ``held_audit`` (``specivo.mcp.app._get_session_and_user``):
 a refusal row that only the person an agent acts for caused is written after
@@ -13,6 +13,7 @@ from pydantic import Field
 
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
+from specivo.mcp.tools.meeting_series import _series_speakers
 from specivo.mcp.tools.meeting_transcripts import (
     READ_LIMIT_DEFAULT,
     SpeakerMapping,
@@ -520,3 +521,41 @@ async def specivo_meeting_speakers(
     mapping = SpeakerMapping(speaker_id, label, user, external_name, nobody, add_participant)
     async with _get_session_and_user() as (session, caller):
         return await _meeting_speakers(session, caller, ref, op, mapping)
+
+
+@mcp.tool(
+    user_text=UserText.NAMES,
+    annotations=TOOL_ANNOTATIONS["specivo_series_speakers"],
+    summary=(
+        "A meeting series' speaker memory (labels mapped by hand, mapped by themselves at the next import): "
+        "op='list', or op='forget' (manage_meetings) one by memory_id."
+    ),
+    params={
+        "project_key": "",
+        "series_id": "The meeting series id (Series id in specivo_show_meeting).",
+        "op": "list or forget.",
+        "memory_id": "forget: the #id from op='list'.",
+    },
+)
+async def specivo_series_speakers(
+    project_key: Annotated[str, Field(description="Project key, e.g. ACME.")],
+    series_id: Annotated[
+        int, Field(description="The meeting series id (shown as 'Series id' by specivo_show_meeting).", gt=0)
+    ],
+    op: Annotated[Literal["list", "forget"], Field(description="list (default) or forget.")] = "list",
+    memory_id: Annotated[
+        int | None, Field(description="For forget: the remembered label's #id from op='list'.", gt=0)
+    ] = None,
+) -> str:
+    """List the speaker labels a meeting series remembers, or forget one.
+
+    When someone maps a speaker label by hand in a meeting of a series, the
+    series remembers the label (as first heard) and the person, and the next
+    transcript import maps that label by itself. op='list' prints each label
+    with its #id and who it maps to (a user, a guest, or "Someone" you may not
+    list). op='forget' needs manage_meetings and memory_id; the next import
+    then asks who the label is. A series you may not open is "not found", the
+    same as one that does not exist. Audited.
+    """
+    async with _get_session_and_user() as (session, caller):
+        return await _series_speakers(session, caller, project_key, series_id, op, memory_id)

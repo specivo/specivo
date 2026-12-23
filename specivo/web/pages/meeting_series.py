@@ -41,7 +41,7 @@ from specivo.core.utils import utcnow
 from specivo.models.meeting import VISIBILITIES
 from specivo.services.issue_service import IssueService
 from specivo.services.meeting_access import require_access
-from specivo.services.meeting_series_access import get_for_reader
+from specivo.services.meeting_series_access import open_series
 from specivo.services.meeting_series_memory import forget
 from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_series_service import MeetingSeriesService
@@ -109,12 +109,7 @@ async def _find(
     permission: Permission = Permission.VIEW_MEETINGS,
 ) -> MeetingSeries:
     """The series the reader may open (404, audited for an agent stopped by its person on a write), then 403."""
-    await require_access(db, user, project, request=request)
-    reading = permission is Permission.VIEW_MEETINGS
-    series = await get_for_reader(db, project, series_id, user, audit_as=None if reading else permission)
-    if not reading:
-        await require_access(db, user, project, permission, request=request)
-    return series
+    return await open_series(db, project, series_id, user, permission, request=request)
 
 
 def _when_next(out: MeetingSeriesOut, user: User) -> When | None:
@@ -251,7 +246,7 @@ async def series_update(
     """Save the form; a stale ``lock_version`` or an invalid field brings the form back with the values typed."""
     series = await _find(db, user, project, series_id, request, Permission.MANAGE_MEETINGS)
     out = await _out(db, project, series, user)
-    form = read_form(await request.form(), hidden_people=hidden_people(out))
+    form = read_form(await request.form(), hidden_people=hidden_people(out), hidden_topics=out.hidden_topics)
     try:
         data = to_update(form)
         await save(db, lambda: _series.update(db, project, series, data, user), service_errors)
