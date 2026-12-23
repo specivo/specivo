@@ -9,7 +9,10 @@
   is shown as that speaker's ``label``; ``start_ms``, ``end_ms`` and ``text``
   are taken as they are. A blank label falls back to the id; a label two
   speakers share becomes ``Speaker 1 (S2)`` for the second (``speech_warning``),
-  so their passages never merge. Every other field (words, confidence, language) is
+  so their passages never merge. A segment whose ``speaker`` is not an id of
+  ``speakers`` is imported as ``Speaker <id>``, a label left for the person to
+  map, with one ``unlisted_speaker`` warning per id and its segment count.
+  Every other field (words, confidence, language) is
   ignored, as are fields this parser does not know.
 * The transcript's ``warnings`` become ``speech_warning`` entries of the report
   (``word_timings_unavailable: No alignment model ...``), and a partial
@@ -25,6 +28,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any
 
@@ -109,19 +113,64 @@ def _speaker_labels(data: dict[str, Any], report: Report) -> dict[str, str]:
     return labels
 
 
-def _speaker(segment: dict[str, Any], labels: dict[str, str], path: str, report: Report) -> str | None:
-    speaker_id = optional_text(segment, "speaker", path, report)
-    if speaker_id is None:
-        return None
-    label = labels.get(speaker_id)
-    if label is None:
-        report.error(
-            IssueCode.INVALID_STRUCTURE,
-            None,
-            f'"speaker" is "{speaker_id[:40]}", which is not an id of "speakers".',
-            f"{path}.speaker",
-        )
-    return label
+@dataclass(slots=True)
+class _Unlisted:
+    """A speaker id segments use but ``speakers`` does not list: its stand-in label and its segments."""
+
+    label: str
+    path: str
+    segments: int = 0
+
+
+@dataclass(slots=True)
+class _SpeakerMap:
+    """Speaker ids to labels; an unlisted id gets ``Speaker <id>``, left for the person to map."""
+
+    labels: dict[str, str]
+    taken: set[str] = field(init=False)
+    unlisted: dict[str, _Unlisted] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.taken = set(self.labels.values())
+
+    def label(self, speaker_id: str, path: str) -> str | None:
+        label = self.labels.get(speaker_id)
+        if label is not None:
+            return label
+        entry = self.unlisted.get(speaker_id)
+        if entry is None:
+            entry = _Unlisted(self._stand_in(speaker_id), path)
+            self.unlisted[speaker_id] = entry
+        entry.segments += 1
+        return entry.label or None
+
+    def _stand_in(self, speaker_id: str) -> str:
+        clean = normalize(speaker_id[: _MAX_NAME_CHARS * 4])[:_MAX_NAME_CHARS].rstrip()
+        if not clean:
+            return ""
+        label = f"Speaker {clean}"
+        # Never the label of a listed speaker (or of another stand-in): two voices must not merge.
+        number = 1
+        while label in self.taken:
+            number += 1
+            label = f"Speaker {clean} ({number})"
+        self.taken.add(label)
+        return label
+
+    def report(self, report: Report) -> None:
+        for speaker_id, entry in self.unlisted.items():
+            many = entry.segments != 1
+            segments = f"{entry.segments} segment{'s' if many else ''}"
+            if entry.label:
+                shown = f'{"show" if many else "shows"} as "{entry.label}"; map it after the import'
+            else:
+                shown = f"{'have' if many else 'has'} no speaker"
+            report.warn(
+                IssueCode.UNLISTED_SPEAKER,
+                None,
+                f'The speaker id "{_clip(speaker_id, 40)}" is not in "speakers": {segments} {shown}.',
+                f"{entry.path}.speaker",
+            )
 
 
 def _required_ms(segment: dict[str, Any], key: str, path: str, report: Report) -> int | None:
@@ -131,7 +180,7 @@ def _required_ms(segment: dict[str, Any], key: str, path: str, report: Report) -
     return optional_ms(segment, key, path, report)
 
 
-def _segments(data: dict[str, Any], labels: dict[str, str], report: Report) -> list[RawCue]:
+def _segments(data: dict[str, Any], speakers: _SpeakerMap, report: Report) -> list[RawCue]:
     segments = list_field(data, "segments", report)
     ensure_room(len(segments))
     cues: list[RawCue] = []
@@ -141,7 +190,8 @@ def _segments(data: dict[str, Any], labels: dict[str, str], report: Report) -> l
             report.error(IssueCode.INVALID_STRUCTURE, None, "A segment must be an object.", path)
             continue
         text = required_text(segment, "text", path, report)
-        speaker = _speaker(segment, labels, path, report)
+        speaker_id = optional_text(segment, "speaker", path, report)
+        speaker = None if speaker_id is None else speakers.label(speaker_id, path)
         start = _required_ms(segment, "start_ms", path, report)
         end = _required_ms(segment, "end_ms", path, report)
         cues.append(RawCue(None, text, speaker, start, end, path))
@@ -225,7 +275,8 @@ def parse_speech(data: Any, report: Report) -> list[RawCue]:
     # The service's entries first: they are bounded, the parser's own warnings are not.
     _report_warnings(data, report)
     _report_models(data, report)
-    labels = _speaker_labels(data, report)
-    cues = _segments(data, labels, report)
+    speakers = _SpeakerMap(_speaker_labels(data, report))
+    cues = _segments(data, speakers, report)
     report.raise_errors()
+    speakers.report(report)
     return cues

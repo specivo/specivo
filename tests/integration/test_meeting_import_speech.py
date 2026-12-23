@@ -114,3 +114,41 @@ async def test_the_format_can_be_chosen_in_the_dialog(client: AsyncClient, world
     assert 'data-testid="import-format-found">Specivo Speech JSON<' in resp.text
     page = await get(client, world, "author", page_url(world, meeting["number"]))
     assert '<option value="speech-transcript">Specivo Speech JSON</option>' in page.text
+
+
+def _with_unlisted_speaker() -> bytes:
+    """The sample with its first and third segments naming a speaker id its list lacks."""
+    document = json.loads(SAMPLE)
+    document["segments"][0]["speaker"] = "S9"
+    document["segments"][2]["speaker"] = "S9"
+    return json.dumps(document, ensure_ascii=False).encode()
+
+
+async def test_an_unlisted_speaker_is_a_warning_then_a_label_to_map(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    meeting = await create_meeting(client, world)
+
+    resp = await preview_file(client, world, meeting["number"], "transcript.json", _with_unlisted_speaker())
+
+    html = resp.text
+    assert _group(html, "unlisted_speaker") == [
+        (
+            "$.segments[0].speaker",
+            "The speaker id &#34;S9&#34; is not in &#34;speakers&#34;: "
+            "2 segments show as &#34;Speaker S9&#34;; map it after the import.",
+        )
+    ]
+    assert "Speakers missing from the speaker list" in html
+    assert re.findall(r'data-testid="import-speaker-label">([^<]*)<', html) == ["Speaker S9", "Speaker 2"]
+    assert 'data-testid="import-submit"' in html
+
+    done = await import_file(client, world, meeting["number"], "transcript.json", _with_unlisted_speaker())
+
+    assert done.status_code == 204, done.text
+    assert await stored(db_session, meeting["number"], world) == (4, 2, "imported")
+    target = page_url(world, meeting["number"]) + "speakers/?notice=imported"
+    assert done.headers["hx-redirect"].endswith(target)
+    page = await get(client, world, "author", target)
+    assert page.text.count('data-testid="speaker-unmapped"') == 2
+    assert "Speaker S9" in page.text

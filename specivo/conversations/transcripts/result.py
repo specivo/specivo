@@ -40,6 +40,8 @@ class IssueCode(StrEnum):
     MARKUP_STRIPPED = "markup_stripped"
     DUPLICATE_CUE = "duplicate_cue"
     SPEAKER_TRUNCATED = "speaker_truncated"
+    # A Specivo Speech segment names a speaker id its "speakers" list lacks.
+    UNLISTED_SPEAKER = "unlisted_speaker"
     # Reported by the tool that made the transcript (Specivo Speech): a warning
     # of the service or a partial transcript.
     SPEECH_WARNING = "speech_warning"

@@ -178,13 +178,70 @@ def test_broken_top_level_lists_are_invalid_structure(change: dict[str, Any], pa
     assert path in [e.path for e in result.errors]
 
 
-def test_a_speaker_id_that_is_not_listed_is_invalid_structure() -> None:
-    document = _doc()
+def test_an_unlisted_speaker_id_is_imported_as_a_label_to_map() -> None:
+    document = _doc(warnings=[], stages=[])
+    document["segments"][0]["speaker"] = "S9"
+    document["segments"][2]["speaker"] = "S9"
+
+    result = _parse(document)
+
+    assert result.ok, result.errors
+    assert [p.speaker for p in result.passages] == ["Speaker S9", "Speaker 2", "Speaker S9", "Speaker 2"]
+    assert result.speakers == (SpeakerCount("Speaker S9", 2), SpeakerCount("Speaker 2", 2))
+    assert [(w.code, w.message, w.path) for w in result.warnings] == [
+        (
+            "unlisted_speaker",
+            'The speaker id "S9" is not in "speakers": 2 segments show as "Speaker S9"; map it after the import.',
+            "$.segments[0].speaker",
+        )
+    ]
+
+
+def test_each_unlisted_id_is_one_warning_and_a_missing_list_is_no_error() -> None:
+    document = _doc(speakers=None, warnings=[], stages=[])
+
+    result = _parse(document)
+
+    assert result.ok, result.errors
+    assert [p.speaker for p in result.passages] == ["Speaker S1", "Speaker S2", "Speaker S1", "Speaker S2"]
+    assert [(w.code, w.path) for w in result.warnings] == [
+        ("unlisted_speaker", "$.segments[0].speaker"),
+        ("unlisted_speaker", "$.segments[1].speaker"),
+    ]
+    assert result.warning_counts == {"unlisted_speaker": 2}
+
+
+def test_a_stand_in_label_never_takes_a_listed_label() -> None:
+    document = _doc(warnings=[], stages=[])
+    document["speakers"][1]["label"] = "Speaker S9"
     document["segments"][0]["speaker"] = "S9"
 
     result = _parse(document)
 
-    assert _issues(result.errors) == [("invalid_structure", "$.segments[0].speaker")]
+    assert [p.speaker for p in result.passages][:2] == ["Speaker S9 (2)", "Speaker S9"]
+
+
+def test_an_unlisted_blank_id_has_no_speaker() -> None:
+    document = _doc(warnings=[], stages=[])
+    document["segments"][0]["speaker"] = " \u200b "
+
+    result = _parse(document)
+
+    assert result.ok
+    assert result.passages[0].speaker is None
+    assert "has no speaker" in result.warnings[0].message
+    assert result.warnings[0].code == "unlisted_speaker"
+
+
+def test_an_unlisted_id_does_not_hide_a_malformed_segment() -> None:
+    document = _doc(warnings=[], stages=[])
+    document["segments"][0]["speaker"] = "S9"
+    del document["segments"][1]["text"]
+
+    result = _parse(document)
+
+    assert _issues(result.errors) == [("invalid_structure", "$.segments[1].text")]
+    assert result.passages == ()
 
 
 def test_a_repeated_speaker_id_is_invalid_structure() -> None:
