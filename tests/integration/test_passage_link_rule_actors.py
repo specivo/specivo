@@ -402,3 +402,44 @@ async def test_an_agent_reassigned_before_the_run_links_the_own_project_only(
     await db_session.commit()
     assert await rules.run(db_session) == [(0, 0)]
     assert await _rule_links(db_session) == {}
+
+
+async def test_an_actor_who_lost_the_meeting_before_the_run_links_no_other_project(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    from sqlalchemy import delete
+
+    from specivo.models.member import Member, MemberRole
+
+    await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    await _meeting(client, world, f"{world.other.key}-1 is next.")
+    member = await db_session.scalar(
+        select(Member).where(Member.user_id == world.user("author").id, Member.project_id == world.project.id)
+    )
+    assert member is not None
+    await db_session.execute(delete(MemberRole).where(MemberRole.member_id == member.id))
+    await db_session.delete(member)
+    await db_session.commit()
+    clear_role_cache(db_session)
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_an_own_project_rule_link_goes_when_its_issue_moves_to_another_project(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    home = await add_issue(db_session, world, "Home")
+    key = f"{world.project.key}-{home.sequence_number}"
+    await _meeting(client, world, f"{key} is done.", who="deleter")
+    assert await rules.run(db_session) == [(1, 0)]
+    [link] = (await _rule_links(db_session)).values()
+    # Moved, it still answers to its old key; the link was made for nobody, so it goes.
+    from specivo.services.entity_link_store import resolve_issue_keys
+
+    home.project_id = world.other.id
+    await db_session.commit()
+    assert (await resolve_issue_keys(db_session, {key})).get(key) == home.id
+    rules.queue_all(link.conversation_id)
+    assert await rules.run(db_session) == [(0, 1)]
+    assert await _rule_links(db_session) == {}

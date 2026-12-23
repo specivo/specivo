@@ -45,10 +45,15 @@ detail ``issue_key``, type ``discussed``) equal what its passage texts say now:
   to the same issue, on an excerpt starting on the passage, blocks it the
   same way.
 - **Follows the text.** A rule link whose key is no longer in the passage
-  goes, unless someone confirmed or rejected it. A link whose key is still
-  there stays, whoever runs the rule next and wherever the issue is now:
-  it was allowed when it was made, and only new links are judged on the
-  current actor's rights.
+  goes, unless someone confirmed or rejected it. A link made on someone's
+  rights whose key is still there stays, whoever runs the rule next and
+  wherever the issue is now: it was allowed when it was made, and only new
+  links are judged on the current actor's rights. A link made for nobody (an
+  own-project key) goes once its issue is in another project: nobody's
+  rights were judged for it there.
+- **The meeting side too.** Keys of other projects link only while the actor
+  (and an agent's person) still holds ``manage_meetings`` in the meeting's
+  project, as linking by hand needs.
 
 The same run matches the glossary's terms in the same passages
 (``glossary_passages``).
@@ -78,10 +83,13 @@ from specivo.core.exceptions import NotFoundError
 from specivo.models.issue import Issue
 from specivo.models.passage_link import LINK_DISCUSSED, RULE_ISSUE_KEY, PassageLink
 from specivo.models.provenance import ORIGIN_RULE
+from specivo.models.user import User
+from specivo.services import acting_principal
 from specivo.services.entity_link_store import resolve_issue_keys
 from specivo.services.excerpt_service import drop_unreferenced_rule_excerpts
 from specivo.services.markdown_service import find_issue_ref_candidates
 from specivo.services.passage_link_actor import BoundActor, RuleActor, resolve
+from specivo.services.permission_service import Permission, check_module_permission
 from specivo.services.provenance import Stamp, stamp
 
 #: Distinct keys read from one passage; the rest of a passage listing hundreds of keys is not linked.
@@ -134,10 +142,14 @@ def _rule_clause(conversation_id: int) -> ColumnElement[bool]:
 
 @dataclass(frozen=True, slots=True)
 class _Existing:
-    """What the passages of one batch hold: the rule's links, and every discussed link, by (passage, issue)."""
+    """What the passages of one batch hold: the rule's links, and every discussed link, by (passage, issue).
+
+    ``unowned``: the ids of the rule's links made for nobody (no ``created_by_id``).
+    """
 
     rule: dict[tuple[uuid.UUID, int], list[int]]
     taken: set[tuple[uuid.UUID, int]]
+    unowned: set[int]
 
 
 async def _existing(session: AsyncSession, conversation_id: int, passage_ids: list[uuid.UUID]) -> _Existing:
@@ -145,8 +157,9 @@ async def _existing(session: AsyncSession, conversation_id: int, passage_ids: li
     excerpt_ids = sorted(await conversations.excerpts_ending_on(session, passage_ids))
     rule: dict[tuple[uuid.UUID, int], list[int]] = {}
     taken: set[tuple[uuid.UUID, int]] = set()
+    unowned: set[int] = set()
     if not excerpt_ids:
-        return _Existing(rule, taken)
+        return _Existing(rule, taken, unowned)
     rows = (
         await session.execute(
             select(
@@ -155,6 +168,7 @@ async def _existing(session: AsyncSession, conversation_id: int, passage_ids: li
                 PassageLink.target_issue_id,
                 PassageLink.origin_detail,
                 PassageLink.origin,
+                PassageLink.created_by_id,
             ).where(
                 PassageLink.conversation_id == conversation_id,
                 PassageLink.excerpt_id.in_(excerpt_ids),
@@ -177,7 +191,9 @@ async def _existing(session: AsyncSession, conversation_id: int, passage_ids: li
         taken.add(pair)
         if row.origin == ORIGIN_RULE and row.origin_detail == RULE_ISSUE_KEY:
             rule.setdefault(pair, []).append(int(row.id))
-    return _Existing(rule, taken)
+            if row.created_by_id is None:
+                unowned.add(int(row.id))
+    return _Existing(rule, taken, unowned)
 
 
 async def link_issue_keys(
@@ -242,7 +258,7 @@ async def _sync(
     numbers = {passage_id: number for passage_id, number, _text in batch}
     said = await _said(session, batch)
     existing = await _existing(session, conversation.id, list(numbers))
-    stale = [link_id for pair, link_ids in existing.rule.items() if pair not in said for link_id in link_ids]
+    stale = _stale(existing, said, conversation.project_id)
     removed = await _remove_stale(session, conversation, stale)
     new = {pair: project_id for pair, project_id in said.items() if pair not in existing.taken}
     own = sorted(pair for pair, project_id in new.items() if project_id == conversation.project_id)
@@ -254,6 +270,21 @@ async def _sync(
     }
     added += await _add_other_projects(session, conversation, other, numbers, actor)
     return added, removed
+
+
+def _stale(existing: _Existing, said: Said, project_id: int | None) -> list[int]:
+    """The rule links to remove: their key left the text, or a link made for nobody whose issue left the project.
+
+    A link made for nobody (an own-project key) was never judged on anyone's
+    rights, so it goes once its issue moved to another project; a link made
+    on someone's rights stays while its key is in the text.
+    """
+    return [
+        link_id
+        for pair, link_ids in existing.rule.items()
+        for link_id in link_ids
+        if pair not in said or (said[pair] != project_id and link_id in existing.unowned)
+    ]
 
 
 async def _add_other_projects(
@@ -271,6 +302,8 @@ async def _add_other_projects(
 
     projects = {issue_id: project_id for (_pid, issue_id), project_id in pairs.items()}
     with actor.bound() as user:
+        if not await _still_manages(session, user, conversation):
+            return 0
         allowed = await linkable_issues(session, user, projects)
         wanted = sorted(pair for pair in pairs if pair[1] in allowed)
         if not wanted:
@@ -280,6 +313,20 @@ async def _add_other_projects(
             session, user, conversation.id, [(link_id, issue_id, projects[issue_id]) for link_id, issue_id in made]
         )
     return len(made)
+
+
+async def _still_manages(session: AsyncSession, user: User, conversation: Conversation) -> bool:
+    """Whether *user* (and an agent's person) still holds ``manage_meetings`` where the meeting is, as linking by hand.
+
+    Judged without raising or auditing, under the actor's principal; the
+    caller then links nothing of another project.
+    """
+    project_id = conversation.project_id
+    if project_id is None:
+        return False
+    if not await check_module_permission(session, user, project_id, Permission.MANAGE_MEETINGS):
+        return False
+    return await acting_principal.person_refusal(session, user, Permission.MANAGE_MEETINGS, project_id) is None
 
 
 async def issue_ids_in(session: AsyncSession, project_id: int | None, text: str) -> set[int]:
