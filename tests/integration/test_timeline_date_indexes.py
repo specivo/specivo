@@ -14,8 +14,11 @@ issue of the project. Now each alternative bounds one date column.
   issue of the project (no sequential scan, no index scan without a
   condition, no index on the project alone). ``ANALYZE`` writes the
   statistics in place, so the plan test is ``serial``. The tables the reads
-  touch are analyzed right before the probe, so statistics other tests left
-  behind do not pick the plan, and the probe runs under a statement timeout.
+  touch are analyzed right before the probe and sequential scans are priced
+  out (on a table this small the planner may rightly prefer one; the test asks
+  whether the conditions *can* use the date indexes), so statistics and dead
+  rows other tests left behind do not pick the plan; the probe runs under a
+  statement timeout.
 """
 
 from __future__ import annotations
@@ -178,7 +181,7 @@ async def test_the_timeline_reads_through_the_date_indexes(db_session: AsyncSess
     reads = [(sql, params) for sql, params in dated_reads if "IS NOT NULL" in sql]
     assert len(reads) >= 2
     for sql, params in reads:
-        nodes = await plan_of(db_session, sql, params)
+        nodes = await plan_of(db_session, sql, params, seqscan_off=True)
         used = {node["Index Name"] for node in nodes if "Index Name" in node}
         assert used & _DATE_INDEXES, (used, sql)
         assert not _whole_reads(nodes), (_whole_reads(nodes), sql)

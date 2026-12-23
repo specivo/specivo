@@ -8,7 +8,9 @@ for its column, the ``DBAPIError`` handler answers the 404 an unknown id gets.
   parameter and a real project and issue in the text ones, so the request
   gets as far as the id would. No answer is a 500 (nor an exception out of
   the app); a GET answers as it does for an unknown id that fits
-  (``MAX_DB_INT``), whatever the column (``bigint`` ids are just unknown).
+  (``MAX_DB_INT``), whatever the column (``bigint`` ids are just unknown),
+  or the 404 (a route that answers an unknown id with an empty page), or
+  the 422 of a parameter that declares its own bound.
 - The board lanes, the sprint board and its lanes answer an id beyond
   ``int4`` like an unknown status or sprint (404), and still serve a real one.
 - The edges: values below and above ``int4``, and ``"99999999999.0"`` (which
@@ -94,6 +96,16 @@ def _int_params(route: Any) -> set[str]:
     return {p.alias for p in path_params(route.dependant) if p.field_info.annotation is int}
 
 
+def _own_bound(route: Any, ints: set[str]) -> bool:
+    """Whether one of *route*'s int path parameters declares an upper bound of its own (``Path(le=...)``)."""
+    return any(
+        getattr(m, "le", None) is not None or getattr(m, "lt", None) is not None
+        for p in path_params(route.dependant)
+        if p.alias in ints
+        for m in p.field_info.metadata
+    )
+
+
 def _swept() -> list[tuple[Any, set[str]]]:
     """Every API and web route with an int path parameter (not the sitemaps: their chunks count from 0)."""
     found = []
@@ -123,13 +135,12 @@ def _url(path: str, ints: set[str], w: World, number: str) -> str:
 async def test_no_route_answers_an_id_beyond_int4_with_a_500(admin_client: AsyncClient, world: World) -> None:
     swept = _swept()
     assert len(swept) > 300, "route walk found too few routes; has FastAPI's router layout changed?"
-    cookies = {"access_token": admin_client.state.token}
     failures: list[str] = []
     for route, ints in swept:
         url = _url(route.path, ints, world, BEYOND)
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
             try:
-                resp = await admin_client.request(method, url, cookies=cookies, follow_redirects=False)
+                resp = await admin_client.request(method, url, follow_redirects=False)
             except Exception as exc:  # an exception out of the app is the 500 being looked for
                 failures.append(f"{method} {url}: {type(exc).__name__}: {exc}"[:300])
                 continue
@@ -138,8 +149,11 @@ async def test_no_route_answers_an_id_beyond_int4_with_a_500(admin_client: Async
                 continue
             if method != "GET":
                 continue
-            unknown = await admin_client.get(_url(route.path, ints, world, str(MAX_DB_INT)), cookies=cookies)
-            if resp.status_code != unknown.status_code:
+            unknown = await admin_client.get(_url(route.path, ints, world, str(MAX_DB_INT)))
+            # The unknown id's answer; or the 404 when the route answers an unknown id without a lookup that
+            # fails (a list that is just empty); or the 422 of a parameter that declares its own bound.
+            allowed = {unknown.status_code, 404} | ({422} if _own_bound(route, ints) else set())
+            if resp.status_code not in allowed:
                 failures.append(f"GET {url}: {resp.status_code}, an unknown id answers {unknown.status_code}")
     assert not failures, "\n".join(failures)
 
@@ -196,11 +210,7 @@ async def test_the_largest_id_reaches_the_route(admin_client: AsyncClient, world
 
 
 async def test_a_page_answers_the_error_page(admin_client: AsyncClient, world: World) -> None:
-    resp = await admin_client.get(
-        f"/projects/{KEY}/sprints/{BEYOND}/",
-        cookies={"access_token": admin_client.state.token},
-        headers={"Accept": "text/html"},
-    )
+    resp = await admin_client.get(f"/projects/{KEY}/sprints/{BEYOND}/", headers={"Accept": "text/html"})
     assert resp.status_code == 404
     assert resp.headers["content-type"].startswith("text/html")
 
