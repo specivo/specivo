@@ -48,11 +48,18 @@ What an undo does (:func:`undo`)
       history, so a later undo knows which redactions would have hidden the
       words the row keeps), ``restored_revisions``, ``kept_revisions``,
       ``span_placed``, ``unplaced``), in the ``redact`` row's month (or the
-      month of the redaction that keeps its words). A history row kept
+      month of the redaction that keeps its words). ``restored_revisions``
+      counts only rows that got text back: an original that a purge of
+      another redaction of the lineage had emptied already gives nothing back
+      and is not counted. A history row kept
       hidden for another redaction moves into that redaction's month, with
       its original, so no row points across months. One audit event
       ``meeting_transcript_redaction_undone`` with ids, the counts and
-      ``span_placed``; never text, an offset or a length.
+      ``span_placed``; never text, an offset or a length. Its
+      ``unredact_revision_id`` is the row's id at the time of the undo: a
+      later redaction (or the undo of one) may move the row to another month
+      with a new id, and the audit log is never rewritten. The row stays
+      findable by ``details.redaction_id``.
     - A **purged** redaction cannot be undone: its words are gone (the
       service answers 409 ``redaction_purged`` and changes nothing).
 
@@ -234,10 +241,13 @@ async def _restore_history(
             await _hand_over(session, original, row, keeper)
             kept += 1
             continue
+        # A purge of another redaction of the lineage may have emptied this original already: it then
+        # holds what the row holds, nothing comes back, and the row is not counted as restored.
+        emptied = (row.old_text, row.new_text, row.details) == (original.old_text, original.new_text, original.details)
         row.old_text, row.new_text = original.old_text, original.new_text
         row.details = dict(original.details) if original.details is not None else None
         await session.delete(original)
-        restored += 1
+        restored += 0 if emptied else 1
     # Before the redaction goes: its delete cascades to the originals still pointing at it.
     await session.flush()
     return restored, kept

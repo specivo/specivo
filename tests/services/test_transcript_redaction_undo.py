@@ -64,6 +64,13 @@ FIXED = f"The vault code is {SECRET} and we meet in {ROOM}."
 @pytest.fixture
 async def world(db_session: AsyncSession) -> tuple[Project, User, User, User, Meeting]:
     """Passage 2 said the secret (misheard, then corrected); an admin, a reviewer and a project administrator."""
+    return await build_world(db_session)
+
+
+async def build_world(
+    db_session: AsyncSession, rows: list[tuple[str, int, int, str]] | None = None, **meeting_values: Any
+) -> tuple[Project, User, User, User, Meeting]:
+    """The world of :func:`world`; *rows* replace :data:`ROWS` and *meeting_values* go to the meeting factory."""
     project = ProjectFactory.build(key="TRU", identifier="tru")
     admin = AdminUserFactory.build(login="tru_admin", status="active")
     reviewer = UserFactory.build(login="tru_reviewer", status="active")
@@ -85,11 +92,13 @@ async def world(db_session: AsyncSession) -> tuple[Project, User, User, User, Me
             MemberRole(member_id=members[1].id, role_id=manager_role.id),
         ]
     )
-    meeting = await add_meeting(db_session, project_id=project.id, number=1, author_id=admin.id, title="Vault sync")
+    meeting = await add_meeting(
+        db_session, project_id=project.id, number=1, author_id=admin.id, title="Vault sync", **meeting_values
+    )
     await db_session.commit()
     clear_role_cache(db_session)
     conversation = await conversation_of(db_session, meeting)
-    passages = [{"speaker": s, "start_ms": a, "end_ms": b, "text": t} for s, a, b, t in ROWS]
+    passages = [{"speaker": s, "start_ms": a, "end_ms": b, "text": t} for s, a, b, t in (rows or ROWS)]
     content = json.dumps({"format": "specivo_json", "version": 1, "passages": passages}).encode()
     await _import.import_(db_session, conversation, admin, TranscriptUpload(content=content))
     await db_session.commit()
