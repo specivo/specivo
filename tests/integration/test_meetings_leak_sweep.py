@@ -39,13 +39,6 @@ SOURCES: tuple[LeakSource, ...] = (MEETINGS_SOURCE,)
 #: ``RecursionError`` at teardown (the savepoint chain gets too deep), so the sweep is cut into chunks; each
 #: chunk builds its own canary world.
 CHUNK = 5
-#: Search surfaces per chunk: every reader spends one search of the per-address budget (60 a minute) on each,
-#: so a chunk of more of them runs into 429 wherever the chunk boundaries fall.
-SEARCHES_PER_CHUNK = 2
-
-
-def _is_search(surface: Surface) -> bool:
-    return surface.id.startswith(("search.", "web.search"))
 
 
 @pytest.fixture(autouse=True)
@@ -56,14 +49,8 @@ def _no_search_budget(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _chunks(kind: str) -> list[tuple[Surface, ...]]:
-    chunks: list[list[Surface]] = [[]]
-    for surface in (s for s in SURFACES if s.kind == kind):
-        current = chunks[-1]
-        full = len(current) >= CHUNK or (_is_search(surface) and sum(map(_is_search, current)) >= SEARCHES_PER_CHUNK)
-        if full:
-            chunks.append(current := [])
-        current.append(surface)
-    return [tuple(chunk) for chunk in chunks if chunk]
+    surfaces = tuple(s for s in SURFACES if s.kind == kind)
+    return [surfaces[i : i + CHUNK] for i in range(0, len(surfaces), CHUNK)]
 
 
 def _ids(chunk: tuple[Surface, ...]) -> str:
