@@ -25,14 +25,14 @@
 
 {# Saved filter tabs, shown when the project has saved filters #}
 {% if saved_filters is defined and saved_filters %}
-<div class="filter-tabs" style="margin-bottom:var(--sp-space-lg);">
+<nav class="filter-tabs" aria-label="{{ _('Saved filters') }}" style="margin-bottom:var(--sp-space-lg);">
   {% for sf in saved_filters %}
   <a href="{{ base }}/projects/{{ project.key }}/issues/{{ '?' ~ sf.query_string if sf.query_string else '' }}"
-     class="filter-tab{{ ' active' if sf.active else '' }}">
+     class="filter-tab{{ ' active' if sf.active else '' }}"{% if sf.active %} aria-current="page"{% endif %}>
     {{ sf.name }}
   </a>
   {% endfor %}
-</div>
+</nav>
 {% endif %}
 
 {# Filter bar #}

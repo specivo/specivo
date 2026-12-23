@@ -113,10 +113,6 @@
 .sidebar-field-value input[type="date"] { width: 100%; padding: 5px 8px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); background: var(--sp-bg-input); outline: none; }
 .sidebar-field-value input[type="date"]:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .progress-bar-container { display: flex; align-items: center; gap: var(--sp-space-sm); }
-.progress-slider { flex: 1; -webkit-appearance: none; appearance: none; height: 6px; background: var(--sp-bg-input); border-radius: 3px; outline: none; cursor: pointer; }
-.progress-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--sp-accent); cursor: pointer; border: 2px solid var(--sp-bg-surface); box-shadow: 0 1px 4px rgba(0,0,0,0.15); transition: box-shadow 0.15s; }
-.progress-slider::-webkit-slider-thumb:hover { box-shadow: 0 0 0 4px rgba(196, 154, 60, 0.2); }
-.progress-slider::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--sp-accent); cursor: pointer; border: 2px solid var(--sp-bg-surface); box-shadow: 0 1px 4px rgba(0,0,0,0.15); }
 .progress-label { font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-secondary); min-width: 30px; text-align: right; }
 .watcher-list { display: flex; gap: var(--sp-space-xs); flex-wrap: wrap; }
 .watcher-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--sp-border); border-radius: 12px; font-size: var(--sp-font-size-xs); }

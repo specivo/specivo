@@ -306,10 +306,10 @@ textarea.modal-input { font-family: var(--sp-font-body); }
 }
 .font-toggle button {
   background: none;
-  border: none;
+  border: 1px solid transparent;
   cursor: pointer;
   color: #9b99b0;
-  padding: 4px 6px;
+  padding: 3px 5px;
   border-radius: 4px;
   font-family: var(--sp-font-body);
   font-weight: 600;
@@ -318,3 +318,7 @@ textarea.modal-input { font-family: var(--sp-font-body); }
 }
 .font-toggle button:hover { color: #e8e4f0; }
 .font-toggle button.active { background: rgba(196, 154, 60, 0.2); color: var(--sp-accent); }
+/* Forced colours drop the fill: the chosen size becomes a Highlight block. */
+@media (forced-colors: active) {
+  .font-toggle button.active { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
+}

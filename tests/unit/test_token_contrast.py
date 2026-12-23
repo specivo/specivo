@@ -339,3 +339,27 @@ def test_faded_states_use_the_faded_text_token_not_opacity(path: Path, state: st
     assert rules, f".{state} has no rule in {path.name}"
     assert not [sel for sel, body in rules if _OPACITY.search(body)], f".{state} must not fade with opacity"
     assert any("var(--sp-text-faded)" in body for _, body in rules), f".{state} must use --sp-text-faded"
+
+
+# The bare error page (errors/error.html, body.standalone) sits on the dark sign-in
+# background. Its text is the page's dark text, so the card has to carry a light ground of
+# its own, like .login-card; every text colour on it is checked against that ground.
+_AUTH_CSS = CSS_DIR / "pages" / "auth.css"
+_STANDALONE_ERROR_CARD = ".error-content--standalone .error-card"
+_ERROR_TEXT = [".error-title", ".error-message", ".error-code.e404", ".error-code.e403", ".error-code.e500"]
+
+
+def _token_of(selector: str, prop: str) -> str:
+    token = re.compile(rf"(?<![-\w]){re.escape(prop)}:\s*var\(--([\w-]+)\)")
+    match = next((m for sel, body in _rules(_AUTH_CSS) if sel == selector for m in [token.search(body)] if m), None)
+    assert match, f"{selector} {{ {prop} }} must be a design token in {_AUTH_CSS.name}"
+    return match.group(1)
+
+
+@pytest.mark.parametrize("theme", sorted(THEMES))
+@pytest.mark.parametrize("selector", _ERROR_TEXT)
+def test_standalone_error_page_text_is_legible(theme: str, selector: str) -> None:
+    ground = _token_of(_STANDALONE_ERROR_CARD, "background")
+    colour = _token_of(selector, "color")
+    ratio = contrast_ratio(THEMES[theme], colour, ground)
+    assert ratio >= TEXT, f"{theme}: {selector} --{colour} on the error card --{ground} is {ratio:.2f}:1"

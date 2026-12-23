@@ -401,13 +401,13 @@ async def test_saved_filter_tabs_show_when_filters_exist(client: AsyncClient, wo
     w = world
     assert not w.reader.is_admin
     html = await _page(client, w)
-    assert 'class="filter-tabs"' not in html
+    assert 'class="filter-tabs" aria-label' not in html
 
     db_session.add(SavedFilter(name="My open work", user_id=w.reader.id, project_id=w.project.id, filter_definition={}))
     await db_session.commit()
     html = await _page(client, w)
-    assert 'class="filter-tabs"' in html
-    assert re.search(r'class="filter-tab[^"]*">\s*My open work', html)
+    assert 'class="filter-tabs" aria-label' in html
+    assert re.search(r'class="filter-tab[^"]*"[^>]*>\s*My open work', html)
 
 
 async def test_issue_list_checkboxes_belong_to_the_bulk_date_form(client: AsyncClient, world: World):
@@ -433,7 +433,7 @@ async def test_saved_filter_tabs_link_to_their_filters(client: AsyncClient, worl
     )
     await db_session.commit()
     html = await _page(client, w)
-    m = re.search(r'<a href="([^"]+)"\s+class="filter-tab[^"]*">\s*Release backlog', html)
+    m = re.search(r'<a href="([^"]+)"\s+class="filter-tab[^"]*"[^>]*>\s*Release backlog', html)
     assert m, "saved filter tab missing"
     params = parse_qs(urlsplit(unescape(m.group(1))).query)
     assert params == {
@@ -443,7 +443,7 @@ async def test_saved_filter_tabs_link_to_their_filters(client: AsyncClient, worl
     }
     # Following the tab marks it active.
     html = await _page(client, w, f"assigned_to_id=none&tag_id={w.tag_front.id}&fixed_version_id={w.v_open.id}")
-    assert re.search(r'class="filter-tab active">\s*Release backlog', html)
+    assert re.search(r'class="filter-tab active" aria-current="page">\s*Release backlog', html)
 
 
 async def test_saved_filter_with_the_new_keys_narrows_the_api_list(

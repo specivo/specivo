@@ -62,8 +62,10 @@
 .assignee-picker { position: relative; }
 .assignee-dropdown { display: none; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 6px; width: 200px; background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg); box-shadow: 0 8px 24px rgba(0,0,0,0.12); z-index: 200; overflow: hidden; }
 .assignee-dropdown.open { display: block; }
-.assignee-search { width: 100%; padding: 8px 10px; border: none; border-bottom: 1px solid var(--sp-border); font-family: var(--sp-font-body); font-size: var(--sp-font-size-xs); outline: none; background: var(--sp-bg-input); }
+.assignee-search { width: 100%; padding: 8px 10px; border: none; border-bottom: 1px solid var(--sp-border-control); font-family: var(--sp-font-body); font-size: var(--sp-font-size-xs); outline: none; background: var(--sp-bg-input); }
 .assignee-search::placeholder { color: var(--sp-text-muted); }
+/* Drawn inside: the search sits flush with the dropdown's edges, which clip. */
+.assignee-search:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }
 .assignee-list { max-height: 160px; overflow-y: auto; }
 .assignee-option { display: flex; align-items: center; gap: var(--sp-space-sm); padding: 7px 10px; cursor: pointer; font-size: var(--sp-font-size-xs); transition: background 0.1s; }
 .assignee-option:hover { background: var(--sp-accent-subtle); }
