@@ -37,7 +37,7 @@ from specivo.services.anonymous_access_service import is_anonymous_access_enable
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.user import AdminUserFactory, ServiceAccountFactory
-from tests.integration.on_behalf_rest import refused, send
+from tests.integration.on_behalf_rest import refused, send, send_in_browser
 from tests.integration.on_behalf_writes_world import World, build_world, grant, refusals
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -280,15 +280,21 @@ async def test_an_admin_agent_cannot_be_bound_to_a_non_admin_person(
 ) -> None:
     w = world.w
     loner, dana = w.user("admin_loner").id, w.user("dana").id
-    resp = await send(client, w, "boss", "PUT", f"/admin/users/{loner}/works-for/", json={"works_for_id": dana})
+    resp = await send_in_browser(
+        client, w, "boss", "PUT", f"/admin/users/{loner}/works-for/", json={"works_for_id": dana}
+    )
     assert resp.status_code == 422 and resp.json()["errors"][0]["code"] == "works_for_admin_agent", resp.text
     assert await _works_for(db_session, loner) is None
     boss = w.user("boss").id
-    resp = await send(client, w, "boss", "PUT", f"/admin/users/{loner}/works-for/", json={"works_for_id": boss})
+    resp = await send_in_browser(
+        client, w, "boss", "PUT", f"/admin/users/{loner}/works-for/", json={"works_for_id": boss}
+    )
     _ok(resp)
     assert await _works_for(db_session, loner) == boss
     plain = w.user("loner").id
-    resp = await send(client, w, "boss", "PUT", f"/admin/users/{plain}/works-for/", json={"works_for_id": dana})
+    resp = await send_in_browser(
+        client, w, "boss", "PUT", f"/admin/users/{plain}/works-for/", json={"works_for_id": dana}
+    )
     _ok(resp)
     assert await _works_for(db_session, plain) == dana
 
