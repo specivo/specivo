@@ -206,14 +206,19 @@ When the meeting already has a transcript, the preview asks what to do with it:
 - **Add these passages after it**: the new passages are numbered after the old ones, which stay as
   they are. Use **Shift times by** so their times continue those of the first file.
 
-Two cases ask you to confirm:
+Two cases ask you to confirm, each with its own checkbox. **Import** stays disabled until you tick
+every one the preview shows:
 
 - **Passages of the current transcript are linked.** Issues, pages, decisions or action items point
-  at them. Replacing the transcript removes those links, so the button becomes **Replace anyway**.
-  Adding after it keeps them.
+  at them. Replacing the transcript removes those links: tick **Remove the links to these
+  passages**. Adding after it keeps them, so this one is not asked then.
 - **Parts of this transcript were redacted.** Importing brings the file's text in again, including
-  what was hidden, so the button reads **Import anyway** (see
+  what was hidden: tick **Bring the redacted text back** (see
   [Redacted text](meeting-review.md#redacted-text)).
+
+Ticking one never confirms the other. Through the REST API or an agent the two are separate flags,
+`force_links` and `force_redactions`; an import that lacks one is refused with `409`, and the error
+names the flag it needs (both when both apply).
 
 ![The import dialog asking to replace a linked transcript](../../assets/img/meeting-import-links.webp)
 

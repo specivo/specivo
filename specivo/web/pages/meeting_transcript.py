@@ -9,8 +9,8 @@
   ``HX-Redirect``; else 303): to the speaker mapping screen when labels are
   left unmapped, else back to the meeting. A refusal the person can act on
   (fatal errors, a replace that would remove linked passages, a size limit)
-  answers the report again, with "Replace anyway" (``force``) where it
-  applies.
+  answers the report again, with a confirmation checkbox for each consequence
+  still unconfirmed (``force_links``, ``force_redactions``).
 - ``GET /{n}/speakers/``: the speaker mapping screen; every reader of the
   meeting may see it, only ``manage_meetings`` maps.
 - ``POST /{n}/speakers/{id}/``: map one label (``target``, see

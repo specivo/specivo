@@ -4,7 +4,8 @@ The dialog (``pages/meetings/_import.html``) posts ``multipart/form-data``
 with ``source`` (``file`` or ``paste``), the file in ``file`` or the text in
 ``content``, ``format`` (empty: detect), ``mode`` (``replace``, ``append``),
 ``offset`` (a time added to every passage: seconds, ``m:ss`` or ``h:mm:ss``)
-and ``force``. The body is read with the bound of the REST upload
+and the confirmations ``force_links`` and ``force_redactions`` (checkboxes:
+present when ticked). The body is read with the bound of the REST upload
 (``api.v1.transcript_upload.read_body``: refused with 413 as soon as it
 passes it, 408 when too slow) after the access checks, and the chosen
 transcript may be at most ``MEETING_TRANSCRIPT_MAX_SIZE_MB``.
@@ -27,7 +28,8 @@ from specivo.core.constants import TRANSCRIPT_MAX_TIME_MS, TRANSCRIPT_UPLOAD_OVE
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
 
-_FIELDS = ("csrf_token", "source", "content", "format", "mode", "offset", "force")
+_FIELDS = ("csrf_token", "source", "content", "format", "mode", "offset", "force_links", "force_redactions")
+_TICKED = ("1", "true", "on")
 _UNIT = re.compile(r"\d{1,7}")
 _SECONDS = re.compile(r"\d{1,10}(?:\.\d{1,3})?")
 
@@ -75,7 +77,8 @@ def _options(fields: dict[str, str], offset_ms: int) -> TranscriptOptions:
     values: dict[str, object] = {"mode": fields.get("mode") or "replace", "offset_ms": offset_ms}
     if fields.get("format"):
         values["format"] = fields["format"]
-    values["force"] = fields.get("force") in ("1", "true", "on")
+    values["force_links"] = fields.get("force_links") in _TICKED
+    values["force_redactions"] = fields.get("force_redactions") in _TICKED
     try:
         return TranscriptOptions.model_validate(values)
     except pydantic.ValidationError as exc:
@@ -131,5 +134,6 @@ async def read_import_form(request: Request) -> TranscriptUpload:
         format=options.format,
         mode=options.mode,
         offset_ms=options.offset_ms,
-        force=options.force,
+        force_links=options.force_links,
+        force_redactions=options.force_redactions,
     )

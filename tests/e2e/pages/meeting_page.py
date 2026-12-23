@@ -93,7 +93,8 @@ class ImportDialog:
         self.preview = page.get_by_test_id("import-preview")
         self.report = page.get_by_test_id("import-report")
         self.submit = page.get_by_test_id("import-submit")
-        self.replace_anyway = page.get_by_test_id("import-replace-anyway")
+        self.confirm_links = page.get_by_test_id("import-confirm-links")
+        self.confirm_redactions = page.get_by_test_id("import-confirm-redactions")
 
     def open(self) -> None:
         self.open_button.click()

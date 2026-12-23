@@ -291,7 +291,12 @@ async def test_a_personal_key_records_its_person_and_an_agent_its_person(
             )
         )
     ).scalar_one()
-    assert audit["on_behalf_of"] == author.id and audit["force"] is False and audit["mode"] == "append"
+    assert (
+        audit["on_behalf_of"] == author.id
+        and audit["force_links"] is False
+        and audit["force_redactions"] is False
+        and audit["mode"] == "append"
+    )
     assert "We ship" not in json.dumps(audit) and "Alex" not in json.dumps(audit)
 
 

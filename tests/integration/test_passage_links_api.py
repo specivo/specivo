@@ -501,7 +501,7 @@ async def test_a_linked_passage_cannot_be_deleted_nor_its_transcript_replaced(
     assert resp.status_code == 409 and code(resp) == "transcript_has_links"
     # Appending is fine; replacing with force removes the links with the passages.
     assert (await import_transcript(client, world, number, ("Alex Kim", "More."), mode="append")).status_code == 201
-    forced = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), force="true")
+    forced = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), force_links="true")
     assert forced.status_code == 201, forced.text
     assert await links(client, world, "author", number) == []
     assert await _count_links(db_session) == 0

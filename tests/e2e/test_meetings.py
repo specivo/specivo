@@ -20,6 +20,7 @@ from playwright.sync_api import Page, expect
 from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
 from tests.e2e.pages.meeting_page import ImportDialog, MeetingForm, MeetingList, MeetingPage, SpeakerScreen
+from tests.e2e.test_redaction_purge import _browser_headers
 
 pytestmark = [pytest.mark.e2e]
 
@@ -349,16 +350,70 @@ def test_replacing_a_linked_transcript_asks_first(admin_page: Page, api_client: 
     dialog.choose_file("again.vtt", DIARISED_VTT.encode())
     dialog.run_preview()
     expect(admin_page.get_by_test_id("import-links-warning")).to_be_visible()
-    expect(dialog.submit).to_have_count(0)
-    # Adding after the transcript keeps the links: the plain Import comes back.
+    expect(dialog.confirm_redactions).to_have_count(0)
+    # Import waits for the links to be confirmed.
+    expect(dialog.submit).to_be_disabled()
+    # Adding after the transcript keeps the links: nothing to confirm.
     admin_page.get_by_test_id("import-mode-append").check()
-    expect(admin_page.get_by_test_id("import-submit-append")).to_be_visible()
-    expect(dialog.replace_anyway).to_be_hidden()
+    expect(dialog.confirm_links).to_be_hidden()
+    expect(dialog.submit).to_be_enabled()
     admin_page.get_by_test_id("import-mode-replace").check()
-    dialog.replace_anyway.click()
+    expect(dialog.submit).to_be_disabled()
+    dialog.confirm_links.check()
+    expect(dialog.submit).to_be_enabled()
+    dialog.submit.click()
     expect(admin_page).to_have_url(re.compile(rf"/meetings/{number}/speakers/"))
     assert api_client.get(base + "passages/").json()["total_count"] == 3
     assert api_client.get(base + "passages/").json()["items"][0]["text"] == "Shall we start with the delivery dates?"
+    assert api_client.get(base + "passage-links/").json()["items"] == []
+
+
+def test_links_and_redactions_are_confirmed_one_by_one(
+    admin_page: Page, api_client: httpx.Client, project: str
+) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    number = _new_meeting(api_client, project, "Vendor sync")
+    base = f"/api/v1/projects/{project}/meetings/{number}/"
+    _seed_transcript(api_client, base)
+    issue = create_issue(api_client, project, "Check the vendor contract")
+    linked = api_client.post(base + "passage-links/", json={"target": issue["key"], "parts": [{"from": 1}]})
+    assert linked.status_code == 201, linked.text
+    # Redacting is a person's act at a browser: the page's own session, not the admin's login token.
+    redacted = admin_page.request.post(base + "passages/2/redact/", data={}, headers=_browser_headers(admin_page))
+    assert redacted.status == 200, redacted.text()
+
+    page = MeetingPage(admin_page)
+    page.open(project, number)
+    dialog = ImportDialog(admin_page)
+    dialog.open()
+    dialog.choose_file("again.vtt", DIARISED_VTT.encode())
+    dialog.run_preview()
+    expect(dialog.confirm_links).to_be_visible()
+    expect(dialog.confirm_redactions).to_be_visible()
+    expect(dialog.submit).to_be_disabled()
+    # One confirmation never stands in for the other.
+    dialog.confirm_redactions.check()
+    expect(dialog.submit).to_be_disabled()
+    dialog.confirm_redactions.uncheck()
+    dialog.confirm_links.check()
+    expect(dialog.submit).to_be_disabled()
+    # Adding after it: only the redactions are asked about.
+    admin_page.get_by_test_id("import-mode-append").check()
+    expect(dialog.confirm_links).to_be_hidden()
+    expect(dialog.submit).to_be_disabled()
+    admin_page.get_by_test_id("import-mode-replace").check()
+    dialog.confirm_redactions.check()
+    expect(dialog.submit).to_be_enabled()
+    dialog.submit.click()
+    expect(admin_page).to_have_url(re.compile(rf"/meetings/{number}/speakers/"))
+    texts = [p["text"] for p in api_client.get(base + "passages/").json()["items"]]
+    assert texts == [
+        "Shall we start with the delivery dates?",
+        "The warehouse confirmed Tuesday.",
+        "Then the pallets go out on Wednesday.",
+    ]
+    assert api_client.get(base + "passage-links/").json()["items"] == []
+    tracker.assert_no_errors()
 
 
 def test_the_dialog_works_from_the_keyboard(admin_page: Page, api_client: httpx.Client, project: str) -> None:

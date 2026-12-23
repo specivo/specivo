@@ -31,9 +31,19 @@ class TranscriptOptions(BaseModel):
     offset_ms: int = Field(
         default=0, ge=0, le=TRANSCRIPT_MAX_TIME_MS, description="Added to every passage time (append a second file)"
     )
-    force: bool = Field(
+    force_links: bool = Field(
         default=False,
-        description="Replace even when passages carry links, or import into a redacted transcript (audited)",
+        description=(
+            "Confirms that a replace removes the links, decisions and action items on the current passages "
+            "(else 409 transcript_has_links; audited)"
+        ),
+    )
+    force_redactions: bool = Field(
+        default=False,
+        description=(
+            "Confirms that importing into a transcript with redactions brings the file's text back, "
+            "hidden words too (else 409 transcript_has_redactions; audited)"
+        ),
     )
 
 

@@ -169,7 +169,7 @@ MCP_WRITES: tuple[McpWrite, ...] = (
             "content": "Alex Kim: Agent line.\n",
             "dry_run": False,
             "mode": "append",
-            "force": True,
+            "force_redactions": True,
         },
     ),
     McpWrite(

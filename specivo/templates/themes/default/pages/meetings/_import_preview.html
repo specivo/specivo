@@ -2,8 +2,8 @@
 
    Nothing is stored until Import. A transcript that cannot be imported lists its errors with their
    lines and shows no Import button. With a transcript already on the meeting the person chooses to
-   replace it or add after it; when its passages carry links, replacing needs "Replace anyway"
-   (force). Labels and passage text are plain text, escaped like everything here. #}
+   replace it or add after it. Removing links (a replace of linked passages) and bringing back
+   redacted text each need their own tick (force_links, force_redactions). Labels and passage text are plain text, escaped like everything here. #}
 {% set codes = {
   "not_text": _("Not a text file"),
   "unknown_format": _("Unknown format"),
@@ -123,32 +123,41 @@
   </fieldset>
   {% endif %}
 
+  {# Each consequence of the import has its own confirmation, sent as its own flag; Import stays
+     disabled until every one shown is ticked (transcript-import.js). The links one is shown, and
+     sent, only for a replace. #}
+  {% set confirm_links = preview.has_links and replacing %}
   {% if preview.has_redactions %}
-  <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if preview.force_needed == 'redactions' else 'note' }}" data-testid="import-redactions">
-    <p>{% trans %}Parts of this transcript were redacted. Importing brings the file's text in, including what was hidden.{% endtrans %}</p>
+  <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if 'redactions' in preview.force_needed else 'note' }}" data-testid="import-redactions">
+    <p><strong>{% trans %}Parts of this transcript were redacted{% endtrans %}</strong></p>
+    <p>{% trans %}Importing brings the file's text in, including what was hidden.{% endtrans %}</p>
+    <label class="sp-import-choice sp-import-confirm">
+      <input type="checkbox" name="force_redactions" value="1" data-sp-import-confirm data-testid="import-confirm-redactions">
+      <span>{% trans %}Bring the redacted text back{% endtrans %}</span>
+    </label>
   </div>
   {% endif %}
   {% if preview.has_links %}
-  <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if preview.force_needed == 'links' else 'note' }}" data-sp-import-when="replace" {{ 'hidden' if not replacing }} data-testid="import-links-warning">
+  <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if 'links' in preview.force_needed else 'note' }}" data-sp-import-when="replace" {{ 'hidden' if not replacing }} data-testid="import-links-warning">
     <p><strong>{% trans %}Passages of the current transcript are linked{% endtrans %}</strong></p>
     <p>{% trans %}Issues, pages, decisions or action items point at them. Replacing the transcript removes those links; adding after it keeps them.{% endtrans %}</p>
+    <label class="sp-import-choice sp-import-confirm">
+      <input type="checkbox" name="force_links" value="1" {{ 'disabled' if not replacing }} data-sp-import-confirm data-testid="import-confirm-links">
+      <span>{% trans %}Remove the links to these passages{% endtrans %}</span>
+    </label>
   </div>
   {% endif %}
 
+  {% if preview.has_redactions or preview.has_links %}
+  <p class="form-hint" id="sp-import-confirm-hint" {% if not preview.has_redactions %}data-sp-import-when="replace" {{ 'hidden' if not replacing }}{% endif %} data-testid="import-confirm-hint">{% trans %}Tick each confirmation above to import.{% endtrans %}</p>
+  {% endif %}
   <div class="sp-import-actions">
-    {% set force_all = preview.has_redactions %}
-    {% if preview.has_links %}
-    <button type="button" class="sp-btn sp-btn-primary" data-sp-import-when="append" {{ 'hidden' if replacing }}
+    {# A replace that removes links is destructive: the button says so in its colour (toggled with the mode). #}
+    <button type="button" class="sp-btn {{ 'sp-btn-danger' if confirm_links else 'sp-btn-primary' }}" {{ 'disabled' if preview.has_redactions or confirm_links }}
+            {% if preview.has_redactions or preview.has_links %}aria-describedby="sp-import-confirm-hint"{% endif %}
+            {% if preview.has_links %}data-sp-import-destructive{% endif %}
             hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
-            {% if force_all %}hx-vals='{"force": "1"}'{% endif %} data-testid="import-submit-append">{% if force_all %}{% trans %}Import anyway{% endtrans %}{% else %}{% trans %}Import{% endtrans %}{% endif %}</button>
-    <button type="button" class="sp-btn sp-btn-danger" data-sp-import-when="replace" {{ 'hidden' if not replacing }}
-            hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
-            hx-vals='{"force": "1"}' data-testid="import-replace-anyway">{% trans %}Replace anyway{% endtrans %}</button>
-    {% else %}
-    <button type="button" class="sp-btn sp-btn-primary"
-            hx-post="{{ meeting_url | prefixed }}import/" hx-encoding="multipart/form-data" hx-target="#sp-import-result"
-            {% if force_all %}hx-vals='{"force": "1"}'{% endif %} data-testid="import-submit">{% if force_all %}{% trans %}Import anyway{% endtrans %}{% else %}{% trans %}Import{% endtrans %}{% endif %}</button>
-    {% endif %}
+            data-sp-import-submit data-testid="import-submit">{% trans %}Import{% endtrans %}</button>
   </div>
 {% endif %}
 </div>

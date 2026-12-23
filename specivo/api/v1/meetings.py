@@ -361,7 +361,13 @@ async def import_transcript(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> TranscriptImportOut:
-    """Import a transcript, ``mode`` ``replace`` (409 ``transcript_has_links`` without ``force``) or ``append``."""
+    """Import a transcript, ``mode`` ``replace`` or ``append``.
+
+    409 until every consequence is confirmed: ``force_links`` for a replace of linked passages
+    (``transcript_has_links``), ``force_redactions`` for a transcript with redactions
+    (``transcript_has_redactions``); both missing is ``transcript_needs_confirmation``. The
+    error's ``details.confirmations`` lists each ``code`` with its ``flag``.
+    """
     _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     await conversations.release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)

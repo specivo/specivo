@@ -378,7 +378,7 @@ async def test_replace_is_refused_while_passages_are_linked_unless_forced(
     # Appending touches no linked passage.
     await _import(db_session, meeting, admin, canonical(SECOND), mode="append")
 
-    out = await _import(db_session, meeting, admin, canonical(SECOND), force=True)
+    out = await _import(db_session, meeting, admin, canonical(SECOND), force_links=True)
     assert (out.replaced, out.first_number) == (5, 6)
     await db_session.commit()
     audits = (
@@ -391,8 +391,106 @@ async def test_replace_is_refused_while_passages_are_linked_unless_forced(
             .order_by(SecurityAuditLog.id)
         )
     ).scalars()
-    flags = [(d["mode"], d["force"]) for d in audits]
-    assert flags == [("replace", False), ("append", False), ("replace", True)]
+    flags = [(d["mode"], d["force_links"], d["force_redactions"]) for d in audits]
+    assert flags == [("replace", False, False), ("append", False, False), ("replace", True, False)]
+
+
+@pytest.mark.parametrize(
+    ("flags", "code", "needed"),
+    [
+        ({}, "transcript_needs_confirmation", ["force_redactions", "force_links"]),
+        ({"force_links": True}, "transcript_has_redactions", ["force_redactions"]),
+        ({"force_redactions": True}, "transcript_has_links", ["force_links"]),
+        ({"force_links": True, "force_redactions": True}, None, []),
+    ],
+    ids=["neither", "links-only", "redactions-only", "both"],
+)
+async def test_each_consequence_needs_its_own_flag(
+    db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch, flags: dict, code: str | None, needed: list
+) -> None:
+    """A replace of a linked and redacted transcript: one flag never confirms the other consequence."""
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+
+    async def linked(_session: AsyncSession, conversation_id: int) -> bool:
+        return conversation_id == meeting.conversation_id
+
+    async def redacted(_session: AsyncSession, conversation_id: int) -> bool:
+        return conversation_id == meeting.conversation_id
+
+    monkeypatch.setattr(transcript_service, "_link_checks", [linked])
+    monkeypatch.setattr(transcript_service.transcript_redaction, "has_redactions", redacted)
+
+    if code is None:
+        out = await _import(db_session, meeting, admin, canonical(SECOND), **flags)
+        assert out.replaced == 3
+        return
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(SECOND), **flags)
+    assert (caught.value.status_code, caught.value.code) == (409, code)
+    assert caught.value.details == {
+        "confirmations": [
+            {
+                "code": {"force_links": "transcript_has_links", "force_redactions": "transcript_has_redactions"}[f],
+                "flag": f,
+            }
+            for f in needed
+        ]
+    }
+    for flag in needed:
+        assert f"{flag}=true" in caught.value.message
+    assert [n for n, *_rest in await _passages(db_session, meeting)] == [1, 2, 3]
+
+
+async def test_a_missing_redactions_flag_is_said_before_a_link_the_actor_may_not_remove(
+    db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 409 for a missing confirmation comes first; the forced-clear 403 only once all are confirmed."""
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+
+    async def always(_session: AsyncSession, _conversation_id: int) -> bool:
+        return True
+
+    async def not_removable(_session: AsyncSession, _conversation_id: int, _actor: User) -> None:
+        raise AppError(code="transcript_links_not_removable", message="Not yours", status_code=403)
+
+    monkeypatch.setattr(transcript_service, "_link_checks", [always])
+    monkeypatch.setattr(transcript_service, "_forced_clear_checks", [not_removable])
+    monkeypatch.setattr(transcript_service.transcript_redaction, "has_redactions", always)
+
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(SECOND), force_links=True)
+    assert (caught.value.status_code, caught.value.code) == (409, "transcript_has_redactions")
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(SECOND), force_links=True, force_redactions=True)
+    assert (caught.value.status_code, caught.value.code) == (403, "transcript_links_not_removable")
+    assert [n for n, *_rest in await _passages(db_session, meeting)] == [1, 2, 3]
+
+
+async def test_the_flags_change_nothing_for_a_meeting_without_a_transcript(db_session: AsyncSession, world) -> None:
+    _project, admin, meeting = world
+    out = await _import(db_session, meeting, admin, canonical(FIRST), force_links=True, force_redactions=True)
+    assert (out.replaced, out.imported, out.first_number) == (0, 3, 1)
+
+
+async def test_an_append_needs_no_links_flag_but_still_the_redactions_one(
+    db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+
+    async def always(_session: AsyncSession, _conversation_id: int) -> bool:
+        return True
+
+    monkeypatch.setattr(transcript_service, "_link_checks", [always])
+    monkeypatch.setattr(transcript_service.transcript_redaction, "has_redactions", always)
+
+    with pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(SECOND), mode="append", force_links=True)
+    assert caught.value.code == "transcript_has_redactions"
+    out = await _import(db_session, meeting, admin, canonical(SECOND), mode="append", force_redactions=True)
+    assert out.replaced == 0 and out.passage_count == 5
 
 
 # ---------------------------------------------------------------------------

@@ -110,6 +110,7 @@
 .sp-import-passage-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .sp-import-choice { display: flex; gap: var(--sp-space-sm); align-items: center; min-height: 2rem; cursor: pointer; font-size: var(--sp-font-size-sm); }
+.sp-import-confirm { margin-top: var(--sp-space-xs); font-weight: 600; }
 .sp-import-alert {
   margin: 0 0 var(--sp-space-md); padding: var(--sp-space-sm) var(--sp-space-md);
   border-left: 3px solid var(--sp-warning-border); background: var(--sp-warning-subtle); color: var(--sp-text-primary);
