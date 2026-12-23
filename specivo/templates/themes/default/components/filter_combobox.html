@@ -36,6 +36,8 @@
     {# A capped list (max_items): more matched than are shown. #}
     <li class="sp-ac-empty" role="presentation" x-show="!loading && narrowHint" data-testid="combo-narrow-hint">{% trans %}Type to narrow the list{% endtrans %}</li>
   </ul>
+  {# The same for screen readers: the options alone read as the whole list. #}
+  <span class="sp-visually-hidden" role="status"><span x-show="open && !loading && narrowHint">{% trans %}More matches than shown. Type to narrow the list.{% endtrans %}</span></span>
 {% endmacro %}
 
 {# --- Searchable filter field (filterCombobox Alpine component) ---

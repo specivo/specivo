@@ -42,7 +42,6 @@
 .sp-as-thread-option--on { border-color: var(--sp-accent-strong); color: var(--sp-text-primary); font-weight: 600; }
 /* "Show more" at the end of the thread chips: an action, not a filter value. */
 .sp-as-thread-more { border-style: dashed; color: var(--sp-text-link); }
-.sp-as-thread-more-left { color: var(--sp-text-secondary); }
 .sp-as-steps-note { margin: 0; padding: var(--sp-space-sm) var(--sp-space-lg) 0; }
 
 /* ADR-0005: secondary columns go at the 768px breakpoint, the header stacks. */
@@ -240,6 +239,7 @@
   .sp-as-pager .sp-page-link { height: 44px; }
   .sp-as-pager-size select { min-height: 44px; }
   .sp-agent-activity-more-link { padding-block: 12px; }
+  .sp-as-thread-option { min-height: 44px; }
   .sp-as-filter .sp-filter-chip-clear { position: relative; }
   .sp-as-filter .sp-filter-chip-clear::after { content: ""; position: absolute; inset: -10px; }
 }

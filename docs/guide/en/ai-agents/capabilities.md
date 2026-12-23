@@ -694,7 +694,7 @@ assigns each step to the thread whose reported timeline covers it, within 5 seco
 
 On a parent's page, **In Specivo** has a **Thread** filter (**All**, **Main**, **Unassigned** and each
 subagent), and each step shows its thread. With many subagents the filter shows the first 17, and
-**Show 20 more subagents** adds the next ones; the subagent you picked always stays in the filter. Both appear only when you can see at least one
+**Show 20 of N more subagents** adds the next 20; the subagent you picked always stays in the filter. Both appear only when you can see at least one
 subagent and the reporter sent the threads' timelines; a step of a thread you cannot see shows as **Unassigned**.
 
 ![In Specivo on a parent session's page: the Thread filter, and each step labelled Main, a subagent or Unassigned](../../assets/img/agent-session-threads.webp)

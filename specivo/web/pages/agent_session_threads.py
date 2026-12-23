@@ -58,13 +58,15 @@ class ThreadChips:
 
     #: The chips: All, Main, Unassigned, the shown subagents, and the chosen one when it lies past them.
     options: list[dict[str, Any]]
-    #: The subagent chips shown (the ``threads`` value the row's links keep), 0 when all fit the first batch.
+    #: The subagent chips shown in order (at most the subagents there are); ``threads`` in the links.
     shown: int
     #: Subagents without a chip yet.
     hidden: int
-    #: Chips the next "Show more" adds.
+    #: New chips the next "Show more" adds.
     next_batch: int
-    #: The query of the "Show more" link (the chosen filter kept), empty when every subagent has its chip.
+    #: The steps partial every chip and "Show more" load.
+    partial_url: str
+    #: The query of "Show more" (the chosen filter and the steps' page kept), empty when every subagent has its chip.
     more_query: str = ""
 
     def query(self) -> dict[str, str]:
@@ -76,51 +78,62 @@ def _kept(shown: int) -> dict[str, str]:
     return {"threads": str(shown)} if shown > FIRST_SUBAGENT_CHIPS else {}
 
 
+def _batch_start(shown: int) -> int:
+    """Where the batch that ends at *shown* starts (after whole batches; the last one may be short)."""
+    return FIRST_SUBAGENT_CHIPS + (shown - FIRST_SUBAGENT_CHIPS - 1) // THREAD_BATCH * THREAD_BATCH
+
+
+def _new_in(chosen_at: int, start: int, end: int) -> list[int]:
+    """The positions in ``[start, end)`` that get a new chip: the chosen subagent already has one."""
+    return [n for n in range(start, end) if n != chosen_at]
+
+
 def thread_chips(
     names: dict[str | None, dict[str, Any]],
     chosen: str,
     chosen_value: str,
     partial_url: str,
-    threads: str = "",
-    *,
-    focus: bool = False,
+    chips: ChipsQuery = FIRST_ROW,
+    paging: list[tuple[str, str]] | None = None,
 ) -> ThreadChips:
     """The thread filter's chips for subagents *names* (thread: label), *chosen* the active filter.
 
-    *chosen_value* is the filter as the URL carries it (``""`` for all).
-    *threads* is the ``threads`` query value. With *focus* (the request came
-    from "Show more") the first chip of the batch just loaded takes the focus.
-    Each option's ``query`` is its link's query string.
+    *chosen_value* is the filter as the URL carries it (``""`` for all). With
+    ``chips.focus`` (the request came from "Show more") the first chip the
+    batch added takes the focus. *paging* is the steps' page, which "Show
+    more" keeps (a chip, a new filter, starts at page one). Each option's
+    ``query`` is its link's query string.
     """
     subagents = [(thread, item) for thread, item in names.items() if thread is not None]
-    shown = shown_subagents(threads, len(subagents))
+    total = len(subagents)
+    shown = shown_subagents(chips.threads, total)
+    chosen_at = next((n for n, (thread, _i) in enumerate(subagents) if chosen == thread_filter(thread)), -1)
+    added = _new_in(chosen_at, _batch_start(shown), shown) if chips.focus and shown > FIRST_SUBAGENT_CHIPS else []
+    focus_at = added[0] if added else -1
     options: list[dict[str, Any]] = [
         {"value": "", "kind": "all", "selected": chosen == FILTER_ALL},
         {"value": FILTER_MAIN, "kind": "main", "selected": chosen == FILTER_MAIN},
         {"value": FILTER_UNASSIGNED, "kind": "unassigned", "selected": chosen == FILTER_UNASSIGNED},
     ]
-    # The batch just loaded starts after the whole batches before it (the last one may be short).
-    first_new = -1
-    if focus and shown > FIRST_SUBAGENT_CHIPS:
-        first_new = FIRST_SUBAGENT_CHIPS + (shown - FIRST_SUBAGENT_CHIPS - 1) // THREAD_BATCH * THREAD_BATCH
-    for n, (thread, item) in enumerate(subagents):
-        selected = chosen == thread_filter(thread)
-        if n < shown or selected:
-            options.append({"value": str(item["id"]), **item, "selected": selected, "autofocus": n == first_new})
+    options += [
+        {"value": str(item["id"]), **item, "selected": n == chosen_at, "autofocus": n == focus_at}
+        for n, (_thread, item) in enumerate(subagents)
+        if n < shown or n == chosen_at
+    ]
     kept = _kept(shown)
     for option in options:
-        option["partial_url"] = partial_url
         option["query"] = urlencode({**({"thread": option["value"]} if option["value"] else {}), **kept})
-    hidden = len(subagents) - (len(options) - _FIXED_CHIPS)
+    hidden = total - (len(options) - _FIXED_CHIPS)
     more_query = ""
     if hidden > 0:
         more = {**({"thread": chosen_value} if chosen_value else {}), "threads": str(shown + THREAD_BATCH)}
-        more_query = urlencode({**more, "more": "1"})
+        more_query = urlencode([*more.items(), *(paging or []), ("more", "1")])
     return ThreadChips(
         options=options,
         shown=shown,
         hidden=hidden,
-        next_batch=min(THREAD_BATCH, hidden),
+        next_batch=len(_new_in(chosen_at, shown, min(shown + THREAD_BATCH, total))),
+        partial_url=partial_url,
         more_query=more_query,
     )
 
@@ -131,13 +144,14 @@ def chip_row(
     chosen_value: str,
     partial_url: str,
     chips: ChipsQuery | None,
+    paging: list[tuple[str, str]] | None = None,
 ) -> tuple[ThreadChips | None, str]:
     """The thread filter row (``None`` without *chips*: no row) and the query the steps' pager keeps.
 
     The query holds the chosen filter (*chosen_value*, ``""`` for all) and the
     ``threads`` value of a row longer than the first.
     """
-    row = thread_chips(names, chosen, chosen_value, partial_url, chips.threads, focus=chips.focus) if chips else None
+    row = thread_chips(names, chosen, chosen_value, partial_url, chips, paging) if chips else None
     kept = {**({"thread": chosen_value} if chosen_value else {}), **(row.query() if row else {})}
     return row, urlencode(kept)
 

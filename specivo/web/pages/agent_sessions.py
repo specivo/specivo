@@ -542,7 +542,9 @@ async def timeline_context(
     filter_value = "" if chosen == FILTER_ALL or source.fixed is not None else thread
     # Threads are named only when the reader sees a subagent: otherwise every step is the parent's, unlabelled.
     show_threads = page.timeline and source.fixed is None and len(source.threads) > 1
-    filters, query = chip_row(names, chosen, filter_value, f"{page_url}timeline/", chips if show_threads else None)
+    filters, query = chip_row(
+        names, chosen, filter_value, f"{page_url}timeline/", chips if show_threads else None, paging.params()
+    )
     return {
         "rows": [
             {
@@ -558,8 +560,8 @@ async def timeline_context(
         "total": page.total,
         "pager": pager(page.total, paging, page_url, f"{page_url}timeline/", "", query),
         "show_threads": show_threads,
-        "filters": filters.options if filters else [],
-        "filters_more": filters if filters and filters.hidden else None,
+        # The thread filter row (agent_session_threads.ThreadChips), None without one.
+        "chips": filters,
         "subagent": source.fixed is not None,
         "contested": page.contested if show_threads else 0,
         "no_timeline": not page.timeline and source.fixed is None and page.all_total > 0,
@@ -1103,7 +1105,8 @@ async def agent_session_detail(
             step_source(scope, child_stubs),
             section_paging(page, per_page),
             thread,
-            ChipsQuery(threads, focus=more == "1"),
+            # Only the htmx "Show more" moves the focus: a reloaded or bookmarked page keeps it at the top.
+            ChipsQuery(threads),
         )
     usage = None
     if not (is_subagent or connection_only or not scope.shows_own_work):
