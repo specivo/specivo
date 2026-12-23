@@ -313,6 +313,7 @@ async def series_detail(
             "past_total": page.past_total,
             "speakers": page.speakers,
             "off_rule": off_rule_rows(list(page.off_rule), user.timezone),
+            "off_rule_numbers": {m.number for m in page.off_rule},
             "can_delete": bool(page.off_rule)
             and await check_permission(user, project.id, Permission.DELETE_MEETINGS, db, request),
             "series_url": series_path(project.key, series.id),

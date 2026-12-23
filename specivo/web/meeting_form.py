@@ -31,7 +31,7 @@ from specivo.core.constants import MAX_DB_INT
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import recipient_timezone
-from specivo.schemas.meeting import MeetingCreate, MeetingUpdate, ParticipantIn
+from specivo.schemas.meeting import MEETING_YEARS, MeetingCreate, MeetingUpdate, ParticipantIn
 
 if TYPE_CHECKING:
     from starlette.datastructures import FormData
@@ -220,7 +220,7 @@ def participants(form: MeetingForm) -> list[ParticipantIn]:
 
 
 #: Years a date of the form may have: far ones would overflow when turned into UTC.
-_YEARS = range(1900, 3000)
+_YEARS = MEETING_YEARS
 
 
 def _read_date(value: str) -> date | None:

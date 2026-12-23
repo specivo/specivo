@@ -170,6 +170,8 @@ async def test_notice_on_the_series_page_by_role(client: AsyncClient, world: Wor
         assert f'data-testid="off-rule-meeting" data-number="{number}"' in author.text
         assert f'href="{meetings}{number}/edit/"' in author.text
     assert 'data-testid="off-rule-delete"' not in author.text  # manage_meetings only
+    # The kept meetings are marked where they show among the next meetings, too.
+    assert author.text.count('data-testid="occurrence-off-rule"') == 2
 
     deleter = await get(client, world, "deleter", url)
     assert deleter.text.count('data-testid="off-rule-delete"') == 2
@@ -270,3 +272,19 @@ async def test_delete_refuses_a_meeting_that_fits_or_is_not_of_the_series(client
     assert single.status_code == 201, single.text
     other = await post_form(client, world, "deleter", f"{url}meetings/{single.json()['number']}/delete/", {})
     assert other.status_code == 404
+
+
+async def test_a_meeting_cannot_be_put_in_a_far_year(client: AsyncClient, world: World) -> None:
+    series, (first, _second) = await _world_with_off_rule(client, world)
+    meeting = (await call(client, world, "author", "GET", f"{world.base}{first}/")).json()
+    far = await call(
+        client,
+        world,
+        "author",
+        "PATCH",
+        f"{world.base}{first}/",
+        json={"lock_version": meeting["lock_version"], "starts_at": "9999-12-31T23:00:00", "ends_at": None},
+    )
+    assert far.status_code == 422, far.text
+    # The series and its list still answer, with the meeting flagged as before.
+    assert (await _off_rule(client, world, "author", series["id"]))[0] == first

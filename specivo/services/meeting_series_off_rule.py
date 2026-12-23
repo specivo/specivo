@@ -20,6 +20,11 @@ A meeting of the series is off the rule when all of these hold:
 The rule is the series' rule whether the series is paused or not: pausing
 stops new occurrences, it does not change which times the rule has.
 
+Only meetings up to :data:`HORIZON` ahead are checked (two years): the rule
+is expanded up to the latest of their times, never up to a far date someone
+typed. A series the engine cannot expand there (an overflow) is skipped and
+logged, so it cannot break the page or the list it is on.
+
 Deleting from the series page (:func:`delete_off_rule`) is the meeting delete
 (``MeetingService.delete``, ``delete_meetings``), allowed only for a meeting of
 this series that is still off the rule, has no transcript and no recording,
@@ -28,8 +33,9 @@ checked again under the meeting's row lock.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -37,6 +43,7 @@ from sqlalchemy import select
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import STATUS_SCHEDULED, TRANSCRIPT_NONE, Meeting
+from specivo.schemas.meeting_series import MAX_WINDOW_DAYS
 from specivo.services import meeting_series_rule
 from specivo.services.meeting_access import lock_meeting, meeting_not_found
 from specivo.services.meeting_service import MeetingService
@@ -48,24 +55,40 @@ if TYPE_CHECKING:
     from specivo.models.meeting_series import MeetingSeries
     from specivo.models.user import User
 
+logger = logging.getLogger(__name__)
+
 _meetings = MeetingService()
+#: How far ahead a prepared meeting is checked against the rule; one further away is never flagged,
+#: so a meeting put in a far year cannot make the rule's expansion long (two of the longest windows).
+HORIZON = timedelta(days=2 * MAX_WINDOW_DAYS)
 
 
 def _utc(value: datetime) -> datetime:
     return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def off_rule(holder: meeting_series_rule.RuleHolder, meetings: Sequence[Meeting]) -> list[Meeting]:
+def _instants(meeting: Meeting) -> list[datetime]:
+    """The times a meeting may fit the rule at: the occurrence it was prepared for, and its own start."""
+    return [_utc(at) for at in (meeting.occurrence_at, meeting.starts_at) if at is not None]
+
+
+def off_rule(holder: meeting_series_rule.RuleHolder, meetings: Sequence[Meeting], now: datetime) -> list[Meeting]:
     """The meetings of *meetings* whose occurrence and start are both outside *holder*'s rule, in their order.
 
-    *meetings* are already the candidates (scheduled, future, visible); the rule
-    is expanded once over the span they cover.
+    *meetings* are already the candidates (scheduled, future, visible). Only a
+    meeting whose times all fall before ``now + HORIZON`` is checked; one with a
+    time past it is never flagged, so the rule is expanded at most up to the
+    horizon, however far away a meeting was put. The expansion runs once, over
+    the span of the checked times. ``OverflowError`` / ``ValueError`` from the
+    engine reach the caller.
     """
-    if not meetings:
+    cutoff = _utc(now) + HORIZON
+    checked = [m for m in meetings if all(at <= cutoff for at in _instants(m))]
+    instants = [at for m in checked for at in _instants(m)]
+    if not instants:
         return []
-    instants = [_utc(at) for m in meetings for at in (m.occurrence_at, m.starts_at) if at is not None]
     taken = set(meeting_series_rule.expand(holder, min(instants), max(instants)))
-    return [m for m in meetings if not any(_utc(at) in taken for at in (m.occurrence_at, m.starts_at) if at)]
+    return [m for m in checked if not any(at in taken for at in _instants(m))]
 
 
 async def _candidates(
@@ -81,6 +104,7 @@ async def _candidates(
             Meeting.series_id.in_(ids),
             Meeting.status == STATUS_SCHEDULED,
             Meeting.starts_at > now,
+            Meeting.starts_at <= _utc(now) + HORIZON,
             await visible_meetings_clause(session, reader),
         )
         .order_by(Meeting.starts_at, Meeting.number)
@@ -96,9 +120,26 @@ async def off_rule_meetings(
     session: AsyncSession, series: Sequence[MeetingSeries], reader: User, now: datetime
 ) -> dict[int, list[Meeting]]:
     """The meetings off the rule of each series in *series*, as *reader* sees them (one query for all)."""
-    candidates = await _candidates(session, [s.id for s in series], reader, now)
-    found = {s.id: off_rule(s, candidates.get(s.id, [])) for s in series}
-    return {series_id: meetings for series_id, meetings in found.items() if meetings}
+    return flag_each(series, await _candidates(session, [s.id for s in series], reader, now), now)
+
+
+def flag_each(
+    series: Sequence[MeetingSeries], candidates: dict[int, list[Meeting]], now: datetime
+) -> dict[int, list[Meeting]]:
+    """:func:`off_rule` for each series over its candidates; a series the engine fails on is skipped (logged)."""
+    found: dict[int, list[Meeting]] = {}
+    for one in series:
+        if not (mine := candidates.get(one.id)):
+            continue
+        try:
+            flagged = off_rule(one, mine, now)
+        except OverflowError, ValueError:
+            # One series whose rule the engine cannot expand here must not break a page or a list.
+            logger.warning("meeting_series_off_rule_skipped", extra={"series_id": one.id}, exc_info=True)
+            continue
+        if flagged:
+            found[one.id] = flagged
+    return found
 
 
 def can_delete(meeting: Meeting) -> bool:
@@ -130,6 +171,10 @@ async def delete_off_rule(
     if meeting.series_id != series.id:
         raise meeting_not_found()
     fresh = meeting.status == STATUS_SCHEDULED and _utc(meeting.starts_at) > now
-    if not (fresh and can_delete(meeting) and off_rule(series, [meeting])):
+    try:
+        flagged = fresh and can_delete(meeting) and bool(off_rule(series, [meeting], now))
+    except OverflowError, ValueError:
+        flagged = False
+    if not flagged:
         raise _not_deletable()
     await _meetings.delete(session, meeting, actor)

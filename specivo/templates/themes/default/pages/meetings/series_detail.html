@@ -29,7 +29,7 @@
 </header>
 
 {% if notice == "created" %}<div class="flash flash-success" role="status">{% trans %}Series created.{% endtrans %}</div>
-{% elif notice == "saved" and off_rule %}<div class="flash flash-warning" role="status" data-testid="series-notice-off-rule">{% trans count=off_rule | length %}Changes saved. %(count)s prepared meeting no longer matches the series' schedule.{% pluralize %}Changes saved. %(count)s prepared meetings no longer match the series' schedule.{% endtrans %} <a href="#sp-series-off-rule">{% trans %}Review them{% endtrans %}</a></div>
+{% elif notice == "saved" and off_rule %}<div class="flash flash-warning" role="status" data-testid="series-notice-off-rule"><span>{% trans count=off_rule | length %}Changes saved. %(count)s prepared meeting no longer matches the series' schedule.{% pluralize %}Changes saved. %(count)s prepared meetings no longer match the series' schedule.{% endtrans %} <a href="#sp-series-off-rule">{% trans %}Review them{% endtrans %}</a></span></div>
 {% elif notice == "saved" %}<div class="flash flash-success" role="status">{% trans %}Changes saved.{% endtrans %}</div>
 {% elif notice == "deleted" %}<div class="flash flash-success" role="status" data-testid="series-notice-deleted">{% trans %}The meeting is deleted.{% endtrans %}</div>
 {% elif notice == "cancelled" %}<div class="flash flash-success" role="status" data-testid="series-notice-cancelled">{% trans %}The meeting is cancelled.{% endtrans %}</div>
@@ -39,36 +39,37 @@
 {% elif error == "not_deletable" %}<div class="flash flash-error" role="alert" data-testid="series-error">{% trans %}That meeting cannot be deleted here: it has a transcript or a recording, or it fits the schedule again.{% endtrans %}</div>
 {% elif error == "occurrence" %}<div class="flash flash-error" role="alert" data-testid="series-error">{% trans %}The series has no meeting at that time any more. Choose one from the list.{% endtrans %}</div>{% endif %}
 
+{% if off_rule %}
+<section class="sp-off-rule" id="sp-series-off-rule" aria-labelledby="sp-off-rule-title" data-testid="series-off-rule">
+  <h2 id="sp-off-rule-title" class="sp-off-rule-title">{% trans count=off_rule | length %}%(count)s prepared meeting is off the schedule{% pluralize %}%(count)s prepared meetings are off the schedule{% endtrans %}</h2>
+  <p class="sp-off-rule-lead">{% trans %}The series' schedule no longer has these times. They stay as they are, and the schedule's own meetings are listed beside them. Edit one to move it to a time that fits, or delete it.{% endtrans %}</p>
+  <ul class="sp-off-rule-list">
+    {% for row in off_rule %}
+    <li class="sp-meeting-row sp-off-rule-row" data-testid="off-rule-meeting" data-number="{{ row.number }}">
+      <span class="sp-meeting-tile" aria-hidden="true"><span class="sp-meeting-tile-day">{{ row.tile[0] }}</span><span class="sp-meeting-tile-month">{{ row.tile[1] }}</span></span>
+      <div class="sp-meeting-row-main">
+        <a class="sp-meeting-row-title" href="{{ meetings_url | prefixed }}{{ row.number }}/" data-testid="off-rule-open">{{ row.title }}</a>
+        <div class="sp-meeting-row-meta"><span>{{ row.when.day }}</span> {{ time_range(row.when, "off-rule-when") }}</div>
+      </div>
+      {% if can_manage or (can_delete and row.deletable) %}
+      <div class="sp-occurrence-actions">
+        {% if can_manage %}<a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ meetings_url | prefixed }}{{ row.number }}/edit/" data-testid="off-rule-edit">{% trans %}Edit{% endtrans %}<span class="sp-visually-hidden"> {{ row.title }}, {{ row.when.day }}</span></a>{% endif %}
+        {% if can_delete and row.deletable %}
+        <form method="post" action="{{ series_url | prefixed }}meetings/{{ row.number }}/delete/" class="sp-occurrence-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="sp-btn sp-btn-sm sp-btn-danger" data-testid="off-rule-delete" data-confirm="{% trans title=row.title, day=row.when.day %}Delete the meeting %(title)s of %(day)s? This cannot be undone.{% endtrans %}">{% trans %}Delete{% endtrans %}<span class="sp-visually-hidden"> {{ row.title }}, {{ row.when.day }}</span></button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <div class="sp-meeting-layout">
   <div class="sp-meeting-main">
-    {% if off_rule %}
-    <section class="sp-off-rule" id="sp-series-off-rule" aria-labelledby="sp-off-rule-title" data-testid="series-off-rule">
-      <h2 id="sp-off-rule-title" class="sp-off-rule-title">{% trans count=off_rule | length %}%(count)s prepared meeting is off the schedule{% pluralize %}%(count)s prepared meetings are off the schedule{% endtrans %}</h2>
-      <p class="sp-off-rule-lead">{% trans %}The series' schedule no longer has these times. They stay as they are, and the schedule's own meetings are listed beside them. Edit one to move it to a time that fits, or delete it.{% endtrans %}</p>
-      <ul class="sp-off-rule-list">
-        {% for row in off_rule %}
-        <li class="sp-meeting-row sp-off-rule-row" data-testid="off-rule-meeting" data-number="{{ row.number }}">
-          <span class="sp-meeting-tile" aria-hidden="true"><span class="sp-meeting-tile-day">{{ row.tile[0] }}</span><span class="sp-meeting-tile-month">{{ row.tile[1] }}</span></span>
-          <div class="sp-meeting-row-main">
-            <a class="sp-meeting-row-title" href="{{ meetings_url | prefixed }}{{ row.number }}/" data-testid="off-rule-open">{{ row.title }}</a>
-            <div class="sp-meeting-row-meta"><span>{{ row.when.day }}</span> {{ time_range(row.when, "off-rule-when") }}</div>
-          </div>
-          {% if can_manage or (can_delete and row.deletable) %}
-          <div class="sp-occurrence-actions">
-            {% if can_manage %}<a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ meetings_url | prefixed }}{{ row.number }}/edit/" data-testid="off-rule-edit">{% trans %}Edit{% endtrans %}<span class="sp-visually-hidden"> {{ row.title }}, {{ row.when.day }}</span></a>{% endif %}
-            {% if can_delete and row.deletable %}
-            <form method="post" action="{{ series_url | prefixed }}meetings/{{ row.number }}/delete/" class="sp-occurrence-form">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button type="submit" class="sp-btn sp-btn-sm sp-btn-danger" data-testid="off-rule-delete" data-confirm="{% trans title=row.title, day=row.when.day %}Delete the meeting %(title)s of %(day)s? This cannot be undone.{% endtrans %}">{% trans %}Delete{% endtrans %}<span class="sp-visually-hidden"> {{ row.title }}, {{ row.when.day }}</span></button>
-            </form>
-            {% endif %}
-          </div>
-          {% endif %}
-        </li>
-        {% endfor %}
-      </ul>
-    </section>
-    {% endif %}
     <section class="sp-meeting-section" aria-labelledby="sp-series-next">
       <h2 id="sp-series-next" class="sp-meeting-section-title">{% trans %}Next meetings{% endtrans %}</h2>
       <p class="sp-meeting-lead">{% trans zone=zone %}In your time zone, %(zone)s.{% endtrans %}{% if zone != out.timezone %} {% trans zone=out.timezone %}The series' own time is in brackets (%(zone)s).{% endtrans %}{% endif %}</p>
@@ -88,6 +89,7 @@
           <div class="sp-occurrence-actions">
             {% if row.cancelled %}{{ status_badge("cancelled") }}
             {% elif row.status and not row.hidden %}{{ status_badge(row.status) }}{% endif %}
+            {% if row.meeting_number in off_rule_numbers %}<span class="sp-meeting-badge sp-meeting-badge-unverified" data-testid="occurrence-off-rule">{% trans %}Off the schedule{% endtrans %}</span>{% endif %}
             {% if row.hidden %}<span class="sp-meeting-none" data-testid="occurrence-hidden">{% trans %}Prepared{% endtrans %}</span>{% endif %}
             {% if not row.cancelled and not row.hidden and row.at != agenda_at %}
             <a class="sp-btn sp-btn-sm sp-btn-ghost" href="{{ series_url | prefixed }}?agenda={{ row.at | urlencode }}#sp-series-agenda" data-testid="occurrence-agenda">{% trans %}Agenda{% endtrans %}</a>
