@@ -367,6 +367,9 @@ def test_a_new_notification_shows_the_pill_and_another_window_updates_rows_in_pl
         expect(_item(page, "Live older comment").get_by_test_id("notif-stale-label")).to_be_visible()
         expect(_item(page, "Live older comment")).to_have_css("opacity", "1")
         expect(_item(page, "Live new mention").get_by_test_id("notif-stale-label")).to_be_hidden()
+        expect(page.locator("[aria-live='polite'][x-text='announcement']")).to_have_text(
+            "1 notification no longer in this view", timeout=5000
+        )
         expect(_items(page)).to_have_count(2)
     finally:
         other_context.close()

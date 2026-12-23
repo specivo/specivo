@@ -587,9 +587,6 @@ export function notificationInbox() {
             var added = newRowIds(freshIds, shownIds);
             var before = this.pendingIds.length;
             this.pendingIds = added;
-            if (added.length > before && this.announceEnabled) {
-                this.say(pluralize(added.length, this.i18n.announceNewOne, this.i18n.announceNewOther));
-            }
 
             var byId = new Map();
             fresh.forEach(function (item) { byId.set(idOf(item), item); });
@@ -600,13 +597,17 @@ export function notificationInbox() {
             var lastShared = -1;
             shownIds.forEach(function (id, index) { if (byId.has(id)) lastShared = index; });
             var held = false;
+            var staled = 0;
             var self = this;
             shownItems.forEach(function (item) {
                 if (item.hidden) return;
                 var id = idOf(item);
                 var next = byId.get(id);
                 if (!next) {
-                    if (reachedEnd || shownIds.indexOf(id) < lastShared) item.classList.add('sp-notif-stale');
+                    if ((reachedEnd || shownIds.indexOf(id) < lastShared) && !item.classList.contains('sp-notif-stale')) {
+                        item.classList.add('sp-notif-stale');
+                        staled += 1;
+                    }
                     return;
                 }
                 if (signature(next) === signature(item)) {
@@ -623,6 +624,16 @@ export function notificationInbox() {
                 item.replaceWith(next);
             });
             this._stale = held;
+            this.announceCheck(added.length > before ? added.length : 0, staled);
+        },
+
+        /** One sentence for a live check: new rows and rows gone from the view (two say() calls would cut each other off). */
+        announceCheck(newCount, staleCount) {
+            if (!this.announceEnabled) return;
+            var parts = [];
+            if (newCount) parts.push(pluralize(newCount, this.i18n.announceNewOne, this.i18n.announceNewOther));
+            if (staleCount) parts.push(pluralize(staleCount, this.i18n.announceStaleOne, this.i18n.announceStaleOther));
+            this.say(parts.join('; '));
         },
 
         /** The pill: show the new rows by reloading the first page of this view; focus goes to the first item. */

@@ -66,7 +66,10 @@
 .sp-webhook-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); }
 /* Disabled webhook or repository: faded text plus the "disabled" word in its meta line. */
 .sp-webhook-off .sp-webhook-main,
-.sp-webhook-off :is(.sp-webhook-url, .sp-repo-provider) { color: var(--sp-text-faded); }
+.sp-webhook-off :is(.sp-webhook-url, .sp-repo-provider, .sp-repo-name) { color: var(--sp-text-faded); }
+@media (forced-colors: active) {
+  .sp-webhook-off .sp-webhook-main, .sp-webhook-off :is(.sp-webhook-url, .sp-repo-name) { color: GrayText; }
+}
 .sp-webhook-off-label { font-weight: 600; }
 .sp-webhook-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--sp-space-xs) var(--sp-space-md); }
 .sp-webhook-reveal { margin: var(--sp-space-md) var(--sp-space-lg); }
