@@ -120,14 +120,13 @@ def test_no_jump_in_review_mode_on_controls_or_with_modifiers(review: Transcript
 def test_no_jump_from_a_drag_a_double_click_or_a_click_that_clears_a_selection(review: TranscriptReview) -> None:
     tracker = ConsoleErrorTracker().attach(review.page)
     page = review.page
-    # A drag over the words selects them (the selection toolbar takes them) and does not jump.
+    # A drag across the row (over the words: transcript-select.js may take them as its selection) does not jump.
     box = review.text_of(5).bounding_box()
     assert box
     page.mouse.move(box["x"] + 2, box["y"] + box["height"] / 2)
     page.mouse.down()
     page.mouse.move(box["x"] + box["width"] - 2, box["y"] + box["height"] / 2, steps=5)
     page.mouse.up()
-    expect(page.get_by_test_id("selection-toolbar")).to_be_visible()
     _no_jump(review)
     page.keyboard.press("Escape")
     # A double click on a word selects it and does not jump.

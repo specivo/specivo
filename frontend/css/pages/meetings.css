@@ -288,6 +288,8 @@
 
 .sp-transcript-search { margin-bottom: var(--sp-space-sm); }
 .sp-transcript-search-field { flex: 1 1 16rem; min-width: 0; }
+/* Stacked (.sp-form-row is a column below 640px) the basis would become a 16rem height. */
+@media (max-width: 640px) { .sp-transcript-search-field { flex: 0 0 auto; } }
 .sp-transcript-search-field .filter-input { width: 100%; }
 .sp-transcript-clear { align-self: center; font-size: var(--sp-font-size-sm); }
 .sp-transcript-summary { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
