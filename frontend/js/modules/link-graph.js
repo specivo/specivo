@@ -2,9 +2,10 @@
 
    A graph is a <div data-sp-link-graph> rendered by pages/_link_graph.html:
    the link kind checkboxes, the "Show suggestions" switch, a status line, the
-   drawing area and a list of the same items for keyboard and screen reader
-   users. Its data is the link graph JSON of data-endpoint (an issue, a wiki
-   page or a project); hub nodes (tags, components, versions, sprints,
+   drawing area and two lists for keyboard and screen reader users: the same
+   items, and the same links with their provenance (link-graph-list.js).
+   Its data is the link graph JSON of data-endpoint (an issue, a wiki page
+   or a project); hub nodes (tags, components, versions, sprints,
    assignees, concepts) are expanded through data-expand-endpoint with the hub as root.
 
    - Every request names the checked kinds; changing a checkbox reloads.
@@ -27,6 +28,8 @@
 
 import { init } from '../lib/echarts-graph';
 import { safeNextPath } from '../lib/safe-url';
+import { edgeKindText, fill, isHub, nodeCategory, provenanceLines, provenanceOf, safeHref } from './link-graph-data';
+import { renderLists } from './link-graph-list';
 
 const SELECTOR = '[data-sp-link-graph]';
 /** Nodes at most, over the first read and every hub expansion. */
@@ -43,7 +46,6 @@ const ZOOM_MAX = 4;
 /** Neighbours asked of the server: an item reads two hops, a project one. */
 const LIMITS = { item: 100, project: 200 };
 const HUB_LIMIT = 50;
-const HUB_TYPES = new Set(['tag', 'component', 'metadata', 'version', 'sprint', 'user', 'concept']);
 const THEME_ATTRS = ['class', 'style', 'data-theme', 'data-bs-theme'];
 /** Node shapes other than the circle: hubs are diamonds, meetings rounded squares. */
 const SYMBOLS = { hub: 'diamond', meeting: 'roundRect' };
@@ -57,28 +59,6 @@ let themeWatchers = false;
 // ---------------------------------------------------------------------------
 // Data
 // ---------------------------------------------------------------------------
-
-/** The category of a node: its colour and legend entry. */
-export function nodeCategory(type) {
-    if (['issue', 'wiki_page', 'attachment', 'decision', 'meeting', 'broken'].includes(type)) return type;
-    if (type === 'commit' || type === 'pull_request') return 'development';
-    if (HUB_TYPES.has(type)) return 'hub';
-    return 'development';
-}
-
-export function isHub(node) {
-    return Boolean(node) && HUB_TYPES.has(node.type);
-}
-
-/** A URL the graph may send the reader to: a path on this site (prefixed) or an http(s) URL; else ''. */
-export function safeHref(url) {
-    if (typeof url !== 'string' || !url) return '';
-    if (url.charAt(0) === '/') {
-        const path = safeNextPath(url);
-        return path ? spUrl(path) : '';
-    }
-    return /^https?:\/\/[^\s]+$/i.test(url) ? url : '';
-}
 
 function shorten(text, size) {
     const value = String(text || '');
@@ -107,11 +87,6 @@ function edgeKey(edge) {
     // An edge with an id is its own row: two decision links of different types to one item stay apart.
     if (edge.id) return `id\u0000${edge.id}`;
     return [edge.source, edge.target, edge.kind, edge.via || '', edge.relation_type || '', edge.label || ''].join('\u0000');
-}
-
-/** Fill a message's %(name)s placeholders. */
-export function fill(message, values) {
-    return String(message || '').replace(/%\((\w+)\)s/g, (match, name) => (name in values ? String(values[name]) : match));
 }
 
 /**
@@ -178,40 +153,6 @@ export function mergeGraph(state, data, main = false) {
     if (data.truncated) state.truncated = true;
     if (capped) state.capped = true;
     return capped;
-}
-
-/** The provenance fields the tooltip shows, as plain strings; null when the edge has none. */
-export function provenanceOf(value) {
-    if (!value || typeof value !== 'object') return null;
-    const text = (v) => (typeof v === 'string' ? v : '');
-    const agent = value.agent && typeof value.agent === 'object' ? value.agent : {};
-    return {
-        origin: text(value.origin),
-        detail: text(value.detail),
-        by: text(value.by),
-        agent: text(agent.client) || text(agent.key),
-        onBehalfOf: text(value.on_behalf_of),
-        autonomous: value.autonomous === true,
-        confirmation: text(value.confirmation),
-        confirmedBy: text(value.confirmed_by),
-    };
-}
-
-/** The tooltip lines of an edge's provenance: origin and detail, who, for whom, and the confirmation. */
-export function provenanceLines(text, p) {
-    if (!p || !p.origin) return [];
-    const { msg, origins, confirmations } = text;
-    const lines = [[origins[p.origin] || p.origin, p.detail].filter(Boolean).join(': ')];
-    if (p.agent) lines.push(fill(msg('agent'), { name: p.agent }));
-    else if (p.by) lines.push(fill(msg('by'), { name: p.by }));
-    if (p.autonomous) lines.push(msg('autonomous'));
-    else if (p.onBehalfOf === 'unknown') lines.push(msg('on-behalf-unknown'));
-    else if (p.onBehalfOf) lines.push(fill(msg('on-behalf-of'), { name: p.onBehalfOf }));
-    if (p.confirmation && p.confirmation !== 'explicit') {
-        const state = confirmations[p.confirmation] || p.confirmation;
-        lines.push(p.confirmedBy ? `${state} (${fill(msg('confirmed-by'), { name: p.confirmedBy })})` : state);
-    }
-    return lines;
 }
 
 /** The kinds the checkboxes ask for. */
@@ -285,7 +226,7 @@ export function readTheme(el) {
     const style = getComputedStyle(el);
     return {
         text: cssVar(style, '--sp-text-primary', '#1a1a2e'),
-        muted: cssVar(style, '--sp-text-muted', '#69697a'),
+        muted: cssVar(style, '--sp-text-muted', '#646475'),
         surface: cssVar(style, '--sp-bg-elevated', '#ffffff'),
         border: cssVar(style, '--sp-border', '#e5e3dc'),
         font: cssVar(style, '--sp-font-body', 'system-ui, sans-serif'),
@@ -354,8 +295,7 @@ function edgeTooltip(state, edge) {
     const { msg, kinds } = state.text;
     const box = document.createElement('div');
     box.className = 'sp-graph-tip';
-    const kind = kinds[edge.kind] || edge.kind;
-    box.append(tooltipLine('sp-graph-tip-type', edge.relation_type ? `${kind}: ${edge.relation_type.replace(/_/g, ' ')}` : kind));
+    box.append(tooltipLine('sp-graph-tip-type', edgeKindText(kinds, edge)));
     box.append(tooltipLine('sp-graph-tip-ref', `${edge.source} → ${edge.target}`));
     if (edge.label) box.append(tooltipLine('sp-graph-tip-title', edge.label));
     if (edge.via) box.append(tooltipLine('sp-graph-tip-meta', edge.via));
@@ -534,66 +474,6 @@ function summary(state) {
     return parts.join(' ');
 }
 
-function typeOrder(node, rootRef) {
-    if (node.ref === rootRef) return 0;
-    return { issue: 1, wiki_page: 2 }[node.type] || (isHub(node) ? 4 : 3);
-}
-
-/** The accessible list: every node, as a link (open) or a button (show a hub's items). */
-function renderList(state) {
-    const { msg, types } = state.text;
-    const items = Array.from(state.nodes.values()).sort((a, b) => (
-        typeOrder(a, state.rootRef) - typeOrder(b, state.rootRef) || a.ref.localeCompare(b.ref)
-    ));
-    const rows = items.map((node) => {
-        const li = document.createElement('li');
-        li.className = 'sp-graph-item';
-        const type = document.createElement('span');
-        type.className = `sp-graph-item-type sp-graph-item-type--${nodeCategory(node.type)}`;
-        type.textContent = types[node.type] || node.type;
-        li.append(type);
-        const href = safeHref(node.url);
-        const name = node.type === 'issue' ? `${node.ref} ${node.title}` : (node.title || node.ref);
-        if (href) {
-            const link = document.createElement('a');
-            link.className = 'sp-graph-item-name';
-            link.href = href;
-            if (!href.startsWith('/')) link.rel = 'noopener noreferrer';
-            link.textContent = name;
-            li.append(link);
-        } else {
-            const text = document.createElement('span');
-            text.className = 'sp-graph-item-name';
-            text.textContent = name;
-            li.append(text);
-        }
-        if (isHub(node)) {
-            if (typeof node.degree === 'number') {
-                const degree = document.createElement('span');
-                degree.className = 'sp-graph-item-meta';
-                degree.textContent = fill(msg('degree'), { count: node.degree });
-                li.append(degree);
-            }
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'sp-btn sp-btn-ghost sp-btn-sm';
-            const done = state.expanded.has(node.ref);
-            button.disabled = done || state.capped;
-            button.textContent = done ? msg('expanded') : msg('expand');
-            button.addEventListener('click', () => expandHub(state, node.ref));
-            li.append(button);
-        } else if (node.status) {
-            const status = document.createElement('span');
-            status.className = 'sp-graph-item-meta';
-            status.textContent = node.status;
-            li.append(status);
-        }
-        return li;
-    });
-    state.items.replaceChildren(...rows);
-    if (state.count) state.count.textContent = `(${state.nodes.size})`;
-}
-
 function showResult(state) {
     const empty = !state.edges.size;
     state.el.classList.toggle('sp-graph--empty', empty);
@@ -603,7 +483,7 @@ function showResult(state) {
     } else {
         setStatus(state, summary(state), false);
     }
-    renderList(state);
+    renderLists(state, (ref) => expandHub(state, ref));
     if (!empty) draw(state, true);
 }
 
@@ -745,6 +625,8 @@ export function mountLinkGraph(el) {
         status,
         items,
         count: el.querySelector('[data-graph-count]'),
+        links: el.querySelector('[data-graph-links]'),
+        linkCount: el.querySelector('[data-graph-link-count]'),
         endpoint,
         expandEndpoint,
         scope: el.getAttribute('data-scope') === 'project' ? 'project' : 'item',

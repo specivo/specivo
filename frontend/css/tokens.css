@@ -61,7 +61,7 @@
   /* Text */
   --sp-text-primary: #1a1a2e;
   --sp-text-secondary: #4a4a5a;
-  --sp-text-muted: #69697a;      /* 5.4:1 on surface, 4.6:1 on --sp-bg-input */
+  --sp-text-muted: #646475;      /* 5.8:1 on surface, 5.3:1 on --sp-bg-page, 5.0:1 on --sp-bg-input, 4.7:1 on a lane drop target */
   --sp-text-inverse: #F0F0EE;
   --sp-text-sidebar: #c0bed0;
   --sp-text-sidebar-active: #FFFFFF;

@@ -182,7 +182,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 24rem;
+  max-height: min(24rem, 60vh);
   overflow-y: auto;
 }
 .sp-graph-item {
@@ -221,6 +221,21 @@
 a.sp-graph-item-name { color: var(--sp-text-link); text-decoration: none; }
 a.sp-graph-item-name:hover { text-decoration: underline; }
 .sp-graph-item-meta { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+
+/* "Links in this graph": one row per edge, the kind above its two ends and the provenance lines. */
+.sp-graph-list + .sp-graph-list { margin-top: var(--sp-space-sm); }
+.sp-graph-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--sp-space-xs) var(--sp-space-sm);
+  border-bottom: 1px solid var(--sp-border);
+  font-size: var(--sp-font-size-sm);
+  min-width: 0;
+}
+.sp-graph-link-kind { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); }
+.sp-graph-link-ends { color: var(--sp-text-primary); overflow-wrap: anywhere; }
+.sp-graph-link-meta { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
 
 /* Tooltips are DOM nodes built by the script (text only). */
 .sp-graph-tip { display: flex; flex-direction: column; gap: 2px; max-width: 18rem; white-space: normal; }

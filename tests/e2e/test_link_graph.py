@@ -9,6 +9,7 @@ with the rebuild command, as an operator would after an import.
 """
 
 import os
+import re
 import subprocess
 
 import httpx
@@ -108,6 +109,49 @@ def test_project_graph_draws_and_filters(admin_page: Page, linked: dict) -> None
     # A server that does not know suggestions yet ignores the switch.
     graph.get_by_test_id("project-graph-suggestions").check()
     expect(items.locator("li")).to_have_count(2)
+    tracker.assert_no_errors()
+
+
+@pytest.fixture
+def related(api_client: httpx.Client, linked: dict) -> dict:
+    """The linked project plus a relation a person made over REST, so one link carries a provenance."""
+    resp = api_client.post(
+        f"/api/v1/issues/{linked['source']['key']}/relations/",
+        json={"issue_to_key": linked["target"]["key"], "relation_type": "relates"},
+    )
+    assert resp.status_code in (200, 201), resp.text
+    return linked  # relations are read live: no rebuild needed
+
+
+def test_project_graph_lists_its_links_with_provenance(admin_page: Page, related: dict) -> None:
+    """The "Links in this graph" list shows every edge with its kind, its two ends and who made it, without hovering."""
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/projects/{related['key']}/graph/")
+    graph = admin_page.get_by_test_id("project-graph")
+    expect(graph.locator("[data-graph-status]")).to_contain_text("4 items, 4 links")
+    links = graph.get_by_test_id("project-graph-links")
+    expect(links.locator("li")).to_have_count(4)
+    expect(graph.locator("[data-graph-link-count]")).to_have_text("(4)")
+
+    graph.locator("summary", has_text="Links in this graph").click()
+    expect(links).to_be_visible()
+    plan = f"{related['source']['key']} Plan the release"
+    rotate = f"{related['target']['key']} Rotate the signing keys"
+    relation = links.locator("li", has_text="relation")
+    expect(relation).to_have_count(1)
+    # A "relates" relation is stored lower id first, so its direction is not fixed here: check both ways.
+    # The arrow is hidden from screen readers; they read "from ... to ..." instead.
+    hidden = re.compile(rf"^from ({re.escape(plan)} to {re.escape(rotate)}|{re.escape(rotate)} to {re.escape(plan)})$")
+    expect(relation.locator(".sp-visually-hidden")).to_have_text(hidden)
+    shown = re.compile(rf"^({re.escape(plan)} → {re.escape(rotate)}|{re.escape(rotate)} → {re.escape(plan)})$")
+    expect(relation.locator(".sp-graph-link-ends [aria-hidden=true]")).to_have_text(shown)
+    # The provenance lines of the edge tooltip, as text in the row.
+    expect(relation.locator(".sp-graph-link-meta").first).to_have_text(re.compile(r"^added by (a person|an agent)"))
+    expect(links.locator("li", has_text="wiki link")).to_have_count(2)
+
+    # The list holds no controls, so it takes focus itself and scrolls with the keyboard.
+    links.focus()
+    expect(links).to_be_focused()
     tracker.assert_no_errors()
 
 
