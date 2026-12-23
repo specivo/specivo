@@ -40,6 +40,8 @@
 .sp-as-thread-option:hover { border-color: var(--sp-border-strong); color: var(--sp-text-primary); }
 .sp-as-thread-option:focus-visible { outline: var(--sp-focus-ring); outline-offset: 1px; }
 .sp-as-thread-option--on { border-color: var(--sp-accent-strong); color: var(--sp-text-primary); font-weight: 600; }
+/* "Show more" at the end of the thread chips: an action, not a filter value. */
+.sp-as-thread-more { border-style: dashed; color: var(--sp-text-link); }
 .sp-as-steps-note { margin: 0; padding: var(--sp-space-sm) var(--sp-space-lg) 0; }
 
 /* ADR-0005: secondary columns go at the 768px breakpoint, the header stacks. */
@@ -221,6 +223,10 @@
    and the "Show more" link under a capped list of "On the agent's machine". */
 .sp-as-filter { margin-bottom: var(--sp-space-sm); }
 .sp-as-filter .sp-filter-combo { min-width: 16rem; }
+/* Its suggestions are issues: the key keeps its width, the subject is cut (as in the issue picker). */
+.sp-as-filter .sp-filter-combo-menu { min-width: min(22rem, calc(100vw - 32px)); }
+.sp-as-filter .sp-ac-name { flex: none; font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); }
+.sp-as-filter .sp-ac-suffix { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-agent-activity-more-link { display: inline-block; margin-top: 2px; font-size: var(--sp-font-size-sm); }
 .sp-agent-activity .sp-as-pager { padding: var(--sp-space-sm) 0; }
 @media (max-width: 640px) {
@@ -237,6 +243,7 @@
   .sp-as-pager .sp-page-link { height: 44px; }
   .sp-as-pager-size select { min-height: 44px; }
   .sp-agent-activity-more-link { padding-block: 12px; }
+  .sp-as-thread-option { min-height: 44px; }
   .sp-as-filter .sp-filter-chip-clear { position: relative; }
   .sp-as-filter .sp-filter-chip-clear::after { content: ""; position: absolute; inset: -10px; }
 }

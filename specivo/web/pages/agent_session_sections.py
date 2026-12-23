@@ -34,7 +34,7 @@ _KEY_MAX = 50
 SUGGESTIONS_MAX = 50
 
 #: The query parameters of a session page that a pushed URL keeps (the rest are dropped).
-_PAGE_PARAMS = frozenset({"page", "per_page", "thread"})
+_PAGE_PARAMS = frozenset({"page", "per_page", "thread", "threads"})
 _SECTION_PREFIXES = ("issues_", "subagents_", "usage_", "act_")
 
 
