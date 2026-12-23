@@ -11,9 +11,9 @@ boosted: the calendar body (``#sp-calendar``, named in ``HX-Target``) is
 answered alone, swapped in, and the URL pushed (``HX-Push-Url``, the canonical
 form of the state). Every answer is ``private, no-store``.
 
-A project the reader may not read answers 404, the same as an unknown key; a
-project with issue tracking off shows the empty state. Signed-out visitors go
-to the login page.
+A project the reader may not read answers 404, the same as an unknown key,
+before the assignee filter is looked up; a project with issue tracking off
+shows the empty state. Signed-out visitors go to the login page.
 """
 
 from __future__ import annotations
@@ -31,8 +31,13 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import get_locale, recipient_timezone
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.services.calendar_access import assignee_filter, has_issue_module
-from specivo.services.calendar_model import SCOPE_ME, CalendarResult
+from specivo.services.calendar_access import (
+    AssigneeFilter,
+    assignee_filter,
+    has_issue_module,
+    project_scope,
+)
+from specivo.services.calendar_model import SCOPE_ME, CalendarResult, CalendarScope, ResolvedScope
 from specivo.services.calendar_service import CalendarService, default_kinds
 from specivo.services.week_start import first_weekday
 from specivo.web.calendar_grid import build_month, build_week, wanted_kinds, weekday_names
@@ -155,17 +160,34 @@ def _view_context(user: User, state: CalendarState, period: Period, result: Cale
     return out
 
 
-async def _render(request: Request, db: AsyncSession, user: User, where: _Where) -> Response:
-    state = _state(request, project=where.project is not None)
-    picked = await assignee_filter(db, user, state.assignee)
-    state = replace(state, assignee=picked.text)
-    period = period_of(state, user.timezone, first_weekday(user))
+async def _resolved(db: AsyncSession, user: User, where: _Where) -> ResolvedScope:
+    """The calendar's scope, if *user* may read it (``view_issues`` in a project); else the page's 404."""
+    if where.project is None:
+        return ResolvedScope(CalendarScope(SCOPE_ME), subject=user)
     try:
-        result = await _service.items(
-            db, user, where.scope, period.window(user.timezone), _kinds(state), assignee=picked.person
-        )
+        return await project_scope(db, user, where.project)
     except NotFoundError:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND) from None
+
+
+async def _read(
+    db: AsyncSession, user: User, scope: ResolvedScope, state: CalendarState, period: Period, picked: AssigneeFilter
+) -> CalendarResult:
+    """The items of *state*'s period; none at all when every kind was unticked."""
+    window = period.window(user.timezone)
+    if state.no_kinds:
+        return CalendarService.nothing(user, scope, window)
+    return await _service.items(db, user, scope, window, _kinds(state), assignee=picked.person)
+
+
+async def _render(request: Request, db: AsyncSession, user: User, where: _Where) -> Response:
+    state = _state(request, project=where.project is not None)
+    # Access first: a reader without view_issues gets the 404 before any assignee lookup runs.
+    scope = await _resolved(db, user, where)
+    picked = await assignee_filter(db, user, state.assignee, project=where.project)
+    state = replace(state, assignee=picked.text)
+    period = period_of(state, user.timezone, first_weekday(user))
+    result = await _read(db, user, scope, state, period, picked)
     redirect = _canonical_redirect(request, state, where.path, picked.unknown)
     if redirect is not None:
         return redirect

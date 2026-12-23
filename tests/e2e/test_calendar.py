@@ -141,6 +141,62 @@ def test_filter_by_assignee(admin_page: Page, world: dict) -> None:
     expect(cal.item("Draft the release notes")).to_be_visible()
 
 
+KIND_LABELS = ("Meetings", "Due dates", "Start dates", "Versions", "Sprints", "Recurring tasks")
+
+
+def test_untick_every_kind_shows_nothing_and_says_why(admin_page: Page, world: dict) -> None:
+    cal = CalendarPage(admin_page)
+    cal.open_project(world["key"])
+    for label in KIND_LABELS:
+        cal.kind_box(label).uncheck()
+    cal.apply.click()
+    cal.wait_swapped()
+    expect(admin_page).to_have_url(ends(f"/projects/{world['key']}/calendar/?kinds=none"))
+    expect(admin_page.get_by_test_id("cal-item")).to_have_count(0)
+    expect(cal.empty).to_contain_text("Tick at least one kind")
+    admin_page.reload()
+    expect(cal.empty).to_contain_text("Tick at least one kind")
+    for label in KIND_LABELS:
+        expect(cal.kind_box(label)).not_to_be_checked()
+    cal.kind_box("Due dates").check()
+    cal.apply.click()
+    cal.wait_swapped()
+    expect(admin_page).to_have_url(ends(f"/projects/{world['key']}/calendar/?kinds=issue_due"))
+    expect(cal.item("Draft the release notes")).to_be_visible()
+
+
+def test_back_after_a_filter_change_keeps_the_assignee_chip(admin_page: Page, world: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    cal = CalendarPage(admin_page)
+    key, admin = world["key"], world["admin"]
+    cal.open_project(key, f"?assignee={admin}")
+    chip = admin_page.get_by_test_id("cal-assignee").locator('[data-filter-chip="assignee"]')
+    expect(chip).to_be_visible()
+    for label in KIND_LABELS:
+        if label != "Due dates":
+            cal.kind_box(label).uncheck()
+    cal.apply.click()
+    cal.wait_swapped()
+    expect(admin_page).to_have_url(ends(f"/projects/{key}/calendar/?kinds=issue_due&assignee={admin}"))
+    expect(chip).to_be_visible()
+    versions = admin_page.locator('[data-testid="cal-item"][data-kind="version"]')
+    expect(versions).to_have_count(0)
+
+    admin_page.go_back()
+    expect(admin_page).to_have_url(ends(f"/projects/{key}/calendar/?assignee={admin}"))
+    expect(chip).to_be_visible()
+    expect(cal.kind_box("Versions")).to_be_checked()
+    expect(versions).to_have_count(1)  # versions stay under an assignee filter: they are the project's dates
+    expect(cal.item("Draft the release notes")).to_be_visible()
+    expect(cal.item("Water the plants")).to_have_count(0)
+    # The restored chip still works: clearing it lists everyone's items again.
+    chip.locator(".sp-filter-chip-clear").click()
+    cal.wait_swapped()
+    expect(admin_page).to_have_url(ends(f"/projects/{key}/calendar/"))
+    expect(cal.item("Water the plants")).to_be_visible()
+    tracker.assert_no_errors()
+
+
 def test_open_an_item_and_back_keeps_the_state(admin_page: Page, world: dict) -> None:
     cal = CalendarPage(admin_page)
     cal.open_project(world["key"], "?kinds=issue_due")
