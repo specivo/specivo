@@ -63,6 +63,7 @@ from specivo.web.deps import PROJECT_NOT_FOUND, WebUser, get_templates, readable
 
 router = APIRouter(tags=["web-calendar"], include_in_schema=False)
 _service = CalendarService()
+_grid_service = CalendarService(limit=GRID_MAX_ITEMS)
 
 MY_PATH = "/calendar/"
 
@@ -192,8 +193,8 @@ async def _read(
     window = period.window(user.timezone)
     if state.no_kinds:
         return CalendarService.nothing(user, scope, window)
-    result = await _service.items(db, user, scope, window, _kinds(state), assignee=picked.person)
-    return result.capped(GRID_MAX_ITEMS) if state.view in GRID_VIEWS else result
+    service = _grid_service if state.view in GRID_VIEWS else _service
+    return await service.items(db, user, scope, window, _kinds(state), assignee=picked.person)
 
 
 async def _render(request: Request, db: AsyncSession, user: User, where: _Where) -> Response:

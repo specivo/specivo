@@ -15,7 +15,8 @@ meeting was planned in):
   new time.
 
 **Who sees what.** Meetings go through ``visible_meetings_clause`` and series
-through ``visible_series_clause`` with the reader (the module on, the
+through ``visible_series_clause`` (both built from one lookup of the reader's rights, :func:`scope_clauses`)
+with the reader (the module on, the
 ``view_meetings`` permission, restricted ones only for their participants
 and author, an agent only what its person may open too). Hidden rows are
 filtered in SQL, before any limit, so they are never counted.
@@ -33,15 +34,16 @@ the calendar, the agenda and the feeds agree.
 from __future__ import annotations
 
 import heapq
+import itertools
 import logging
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar
 from zoneinfo import ZoneInfoNotFoundError
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import String, cast, exists, func, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -49,10 +51,10 @@ from specivo.models.meeting import STATUS_CANCELLED, VISIBILITY_PARTICIPANTS, Me
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant
 from specivo.models.project import Project
 from specivo.services import meeting_series_rule
-from specivo.services.calendar_model import MAX_ITEMS, MEETING, CalendarItem, CalendarQuery
+from specivo.services.calendar_model import MEETING, CalendarItem, CalendarQuery, CalendarWindow
 from specivo.services.entity_link_types import meeting_ref, meeting_url
-from specivo.services.meeting_series_access import visible_series_clause
-from specivo.services.meeting_visibility import visible_meetings_clause
+from specivo.services.meeting_series_access import SERIES
+from specivo.services.meeting_visibility import MEETINGS, visible_clauses_for
 
 logger = logging.getLogger(__name__)
 
@@ -96,17 +98,39 @@ def _takes_part_in_series(user_id: int) -> ColumnElement[bool]:
     return exists(select(mine.id).where(mine.series_id == MeetingSeries.id, mine.user_id == user_id))
 
 
-async def scope_meetings(query: CalendarQuery, start: datetime, end: datetime) -> list[tuple[Meeting, str]]:
+@dataclass(frozen=True, slots=True)
+class ScopeClauses:
+    """The reader's visibility predicates over ``meetings`` and ``meeting_series``, built from one lookup."""
+
+    meetings: ColumnElement[bool]
+    series: ColumnElement[bool]
+
+
+async def scope_clauses(query: CalendarQuery) -> ScopeClauses:
+    """The reader's two visibility predicates, from one lookup of their projects and of an agent's person.
+
+    Built for ``query.reader`` alone: pass them to :func:`scope_meetings` and :func:`scope_series` of the same
+    query, never to another reader's.
+    """
+    meetings, series = await visible_clauses_for(query.session, query.reader, (MEETINGS, SERIES))
+    return ScopeClauses(meetings, series)
+
+
+async def scope_meetings(
+    query: CalendarQuery, start: datetime, end: datetime, clauses: ScopeClauses | None = None
+) -> list[tuple[Meeting, str]]:
     """The meetings of *query*'s scope the reader may open that overlap ``[start, end)``, not cancelled.
 
-    With their project keys, earliest first, at most ``MAX_ITEMS + 1``. A
-    meeting without an end counts as an instant.
+    With their project keys, earliest first, at most ``query.limit + 1``. A
+    meeting without an end counts as an instant. *clauses* are the reader's
+    (:func:`scope_clauses`) when the caller built them already.
     """
+    clauses = clauses or await scope_clauses(query)
     stmt = (
         select(Meeting, Project.key)
         .join(Project, Project.id == Meeting.project_id)
         .where(
-            await visible_meetings_clause(query.session, query.reader),
+            clauses.meetings,
             Meeting.status != STATUS_CANCELLED,
             Meeting.starts_at < end,
             func.coalesce(Meeting.ends_at, Meeting.starts_at) >= start,
@@ -120,16 +144,27 @@ async def scope_meetings(query: CalendarQuery, start: datetime, end: datetime) -
     own = _own_restricted(query, Meeting.visibility, Meeting.author_id, _takes_part)
     if own is not None:
         stmt = stmt.where(own)
-    stmt = stmt.order_by(Meeting.starts_at, Meeting.id).limit(MAX_ITEMS + 1)
+    # The service's tie order (project, ref, title, id), byte-wise as Python compares text, so the cut is exact.
+    stmt = stmt.order_by(
+        Meeting.starts_at,
+        Project.key.collate("C"),
+        cast(Meeting.number, String).collate("C"),
+        Meeting.title.collate("C"),
+        Meeting.id,
+    ).limit(query.limit + 1)
     return [(meeting, key) for meeting, key in (await query.session.execute(stmt)).all()]
 
 
-async def scope_series(query: CalendarQuery) -> list[tuple[MeetingSeries, str]]:
-    """The enabled series of *query*'s scope the reader may open, with their project keys, by id."""
+async def scope_series(query: CalendarQuery, clauses: ScopeClauses | None = None) -> list[tuple[MeetingSeries, str]]:
+    """The enabled series of *query*'s scope the reader may open, with their project keys, by id.
+
+    *clauses* are the reader's (:func:`scope_clauses`) when the caller built them already.
+    """
+    clauses = clauses or await scope_clauses(query)
     stmt = (
         select(MeetingSeries, Project.key)
         .join(Project, Project.id == MeetingSeries.project_id)
-        .where(MeetingSeries.enabled.is_(True), await visible_series_clause(query.session, query.reader))
+        .where(MeetingSeries.enabled.is_(True), clauses.series)
     )
     if query.scope.project is not None:
         stmt = stmt.where(MeetingSeries.project_id == query.scope.project.id)
@@ -227,17 +262,27 @@ class MeetingItems:
     kinds: ClassVar[frozenset[str]] = frozenset({MEETING})
 
     async def items(self, query: CalendarQuery) -> list[CalendarItem]:
-        """The earliest ``MAX_ITEMS + 1`` meetings and virtual occurrences that overlap the window."""
+        """The earliest ``query.limit + 1`` meetings and virtual occurrences that overlap the window."""
         window = query.window
         if MEETING not in query.kinds or window.empty:
             return []
-        found = [meeting_item(meeting, key) for meeting, key in await scope_meetings(query, window.since, window.until)]
-        found += await self._virtual(query)
-        return heapq.nsmallest(MAX_ITEMS + 1, found, key=lambda item: (item.start, item.source_id or 0))
+        clauses = await scope_clauses(query)
+        found = [
+            meeting_item(meeting, key)
+            for meeting, key in await scope_meetings(query, window.since, window.until, clauses)
+        ]
+        found += await self._virtual(query, clauses)
+        return heapq.nsmallest(query.limit + 1, found, key=_order)
 
     @staticmethod
-    async def _virtual(query: CalendarQuery) -> list[CalendarItem]:
-        series_rows = await scope_series(query)
+    async def _virtual(query: CalendarQuery, clauses: ScopeClauses) -> list[CalendarItem]:
+        """The virtual occurrences, each series cut after ``query.limit + 1`` of them.
+
+        A series yields its occurrences in date order, so its first ``limit + 1`` hold every one of its that
+        can be among the earliest ``limit + 1`` of the merged answer: the merge stays exact, and a crowded
+        window costs at most ``limit + 1`` items per series, not all of its occurrences.
+        """
+        series_rows = await scope_series(query, clauses)
         if not series_rows:
             return []
         window = query.window
@@ -246,11 +291,27 @@ class MeetingItems:
         taken = await taken_occurrences(query, [series.id for series, _key in series_rows], start, end)
         out: list[CalendarItem] = []
         for series, key in series_rows:
-            duration = timedelta(minutes=series.duration_minutes)
-            held = taken.get(series.id, {})
-            out += [
-                occurrence_item(series, key, at)
-                for at in occurrences(series, start, end)
-                if at not in held and at < window.until and at + duration > window.since
-            ]
+            out += itertools.islice(
+                _series_items(series, key, start, end, window, taken.get(series.id, {})), query.limit + 1
+            )
         return out
+
+
+def _order(item: CalendarItem) -> tuple[date | datetime, str, str, str, int]:
+    """The service's order for items that start together (``calendar_service._sort_key``), so a cut is exact."""
+    return item.start, item.project_key, item.display_ref or "", item.title, item.source_id or 0
+
+
+def _series_items(
+    series: MeetingSeries,
+    key: str,
+    start: datetime,
+    end: datetime,
+    window: CalendarWindow,
+    held: dict[datetime, Taken],
+) -> Iterator[CalendarItem]:
+    """The items of *series*' occurrences in the window, earliest first, built one at a time."""
+    duration = timedelta(minutes=series.duration_minutes)
+    for at in occurrences(series, start, end):
+        if at not in held and at < window.until and at + duration > window.since:
+            yield occurrence_item(series, key, at)

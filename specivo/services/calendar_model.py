@@ -334,6 +334,10 @@ class CalendarQuery:
     #: With ``issue_span`` asked too: an issue that has a span item gets no ``issue_due`` item of its own
     #: (the ICS feeds' span mode), so it costs one item of the cap, not two.
     span_replaces_due: bool = False
+    #: The most items the caller keeps (the agenda: :data:`MAX_ITEMS`; a grid: its own cap). A provider that
+    #: expands without end (meeting series) stops each source after ``limit + 1`` items; the answer is
+    #: ``truncated`` when more than ``limit`` were found.
+    limit: int = MAX_ITEMS
 
 
 class CalendarProvider(Protocol):

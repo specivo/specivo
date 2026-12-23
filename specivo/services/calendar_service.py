@@ -218,7 +218,20 @@ def _sort_key(window: CalendarWindow, item: CalendarItem) -> tuple:
 
 
 class CalendarService:
-    """The calendar items of a scope and window, for a reader (see the module docstring)."""
+    """The calendar items of a scope and window, for a reader (see the module docstring).
+
+    *limit* (1 to ``MAX_ITEMS``) is the most items an answer keeps; ``truncated`` says there were more. A page
+    that shows fewer than the agenda (the grids) builds its service with its own, so a crowded series is not
+    expanded beyond what the page shows.
+    """
+
+    def __init__(self, limit: int | None = None) -> None:
+        self._limit = limit
+
+    @property
+    def limit(self) -> int:
+        """The most items an answer keeps: the service's own, never above ``MAX_ITEMS`` (read when asked)."""
+        return MAX_ITEMS if self._limit is None else max(1, min(self._limit, MAX_ITEMS))
 
     async def items(
         self,
@@ -268,6 +281,7 @@ class CalendarService:
             open_only=open_only,
             span_replaces_due=span_replaces_due,
             assignee_id=await assignee_id(session, reader, resolved, assignee),
+            limit=self.limit,
         )
         found: list[CalendarItem] = []
         for provider in _PROVIDERS:
@@ -278,9 +292,9 @@ class CalendarService:
         return CalendarResult(
             scope=parsed,
             window=frame,
-            items=found[:MAX_ITEMS],
+            items=found[: self.limit],
             overdue=overdue,
-            truncated=len(found) > MAX_ITEMS,
+            truncated=len(found) > self.limit,
             overdue_truncated=more_overdue,
             project_id=getattr(resolved.project, "id", None),
             project_key=getattr(resolved.project, "key", None),
