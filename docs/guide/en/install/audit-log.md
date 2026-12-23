@@ -344,7 +344,8 @@ the address the same way: it is stored only when it matches an account, otherwis
 |---|---|---|
 | `email_change_requested` | the person | `new_email`, `address_in_use` (another account uses it: no link was sent), `resend` |
 | `email_change_failed` | the person | `reason`: a wrong password, a missing fresh sign-in at the identity provider, or a confirmation link that was used, replaced, cancelled, expired, or whose address another account took meanwhile |
-| `email_changed` | the person, or the administrator | `by` (`user` or `admin`), `target_user_id`, `target_login`, `old_email`, `new_email`; a change by the person adds `revoked_sessions` |
+| `email_changed` | the person, or the administrator | `by` (`user` or `admin`), `target_user_id`, `target_login`, `old_email`, `new_email`, `revoked_sessions` and `calendar_feeds_revoked` |
+| `member_change` with `action: "signed_out_everywhere"` | the administrator | `target_user_id`, `target_login`, `sessions_revoked`, `calendar_feeds_revoked`, `email_changes_cancelled`, `password_resets_cancelled` (see [Sign a person out everywhere](configuration.md#sign-a-person-out-everywhere)) |
 
 A confirmation link that matches no request writes nothing. See [Your profile](../getting-started/your-profile.md#changing-your-email-address).
 

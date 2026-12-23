@@ -4,15 +4,20 @@
   ``/api/v1/admin/settings/calendar-feeds/`` and the settings page, audited
   (``calendar_feeds_switch_changed``); the generic settings PATCH refuses it.
 - A person's feeds are revoked wherever their account is recovered or taken
-  away: an administrator's password reset (REST and CLI), "sign out
-  everywhere", a forced password change, expiring legacy passwords,
-  deactivation and an IdP deprovisioning. Each path counts them in its own
-  audit entry (``calendar_feeds_revoked``). A voluntary password change keeps
-  them.
+  away: an administrator's password reset (REST and CLI), the emailed reset,
+  an email address change (confirmed by the person or set by an
+  administrator), "sign out everywhere", a forced password change, expiring
+  legacy passwords, deactivation and an IdP deprovisioning. Each path counts
+  them in its own audit entry (``calendar_feeds_revoked``). A voluntary
+  password change keeps them.
 - An administrator revokes all feeds of another person at once, from a
   signed-in session only (REST and the admin user page); an API key is
   refused, through REST and at the service (what an MCP tool would call).
   Audited with the count, never a token. Other people's feeds stay.
+- An administrator signs a person out everywhere (REST and the admin user
+  page): every session and feed of the person ends in one step, an old
+  session token answers 401, and other people keep theirs. Same refusals as
+  the feed revoke; audited with both counts.
 - No feed outlives a sweep: the sweep locks the owner's row first, and a
   creation, under the same lock, checks again that its session is live and
   the account may hold credentials.
@@ -20,7 +25,10 @@
 
 from __future__ import annotations
 
+import re
+from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient, Response
@@ -29,6 +37,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
 from specivo.core.exceptions import AppError
+from specivo.core.utils import utcnow
+from specivo.models.auth import PasswordResetToken
 from specivo.models.calendar_feed import CalendarFeed
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.sso import SsoProvider
@@ -36,11 +46,13 @@ from specivo.models.user import User
 from specivo.schemas.calendar_feed import CalendarFeedCreate
 from specivo.services import acting_principal
 from specivo.services.api_key_service import ApiKeyService
-from specivo.services.auth_service import AuthService
+from specivo.services.auth_service import AuthService, _hash_token
 from specivo.services.calendar_feed_revocation import admin_revoke_feeds, revoke_all_feeds
 from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY, CalendarFeedService, feeds_enabled
+from specivo.services.email_change_service import EmailChangeService
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.settings_service import SettingsService
+from specivo.services.user_service import UserService
 from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.oidc_mock import OMIT, MockIdP
 from specivo.testing.sso import link_identity
@@ -51,6 +63,8 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 
 SWITCH_URL = "/api/v1/admin/settings/calendar-feeds/"
 NEW_PASSWORD = "Another-Strong-Passw0rd!"
+MAIL_DELAY = "specivo.tasks.notifications.send_notification_email.delay"
+_CONFIRM_TOKEN = re.compile(r"/confirm-email/\?token=([A-Za-z0-9_\-]+)")
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +105,12 @@ async def _sign_in(client: AsyncClient, login: str, password: str = TEST_PASSWOR
 
 def _bearer(credential: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {credential}"}
+
+
+async def _session_answer(client: AsyncClient, access: str) -> int:
+    """The status an API request with *access* sent as the session cookie gets."""
+    client.cookies.clear()
+    return (await client.get("/api/v1/auth/sessions/", headers={"Cookie": f"access_token={access}"})).status_code
 
 
 def _code(resp: Response) -> str:
@@ -388,6 +408,71 @@ class TestRevokedWithTheAccount:
         rows = [r for r in await _rows(db_session, AuditEvent.USER_DEPROVISIONED) if r.details["user_id"] == user.id]
         assert [r.details["calendar_feeds_revoked"] for r in rows] == [2]
 
+    async def test_an_emailed_reset_revokes_the_feeds(self, client: AsyncClient, db_session: AsyncSession) -> None:
+        user = await _person(db_session, "cfa_email_reset")
+        bystander = await _person(db_session, "cfa_email_reset_bystander")
+        tokens = await _feeds(db_session, user)
+        kept = await _feeds(db_session, bystander, 1)
+        raw = "cfa-email-reset-token"
+        db_session.add(
+            PasswordResetToken(user_id=user.id, token_hash=_hash_token(raw), expires_at=utcnow() + timedelta(hours=1))
+        )
+        await db_session.commit()
+
+        resp = await client.post("/api/v1/auth/reset-password/", json={"token": raw, "new_password": NEW_PASSWORD})
+
+        assert resp.status_code == 200, resp.text
+        assert await _answers(client, tokens) == [404, 404]
+        assert await _answers(client, kept) == [200]
+        [done] = [r for r in await _rows(db_session, AuditEvent.PASSWORD_RESET_COMPLETED) if r.user_id == user.id]
+        assert done.details == {"calendar_feeds_revoked": 2, "email_changes_cancelled": 0}
+        rows = [
+            r for r in await _rows(db_session, AuditEvent.SESSIONS_REVOKED) if r.details["reason"] == "password_reset"
+        ]
+        assert [(r.user_id, r.details["calendar_feeds_revoked"]) for r in rows] == [(user.id, 2)]
+
+    async def test_a_confirmed_email_change_revokes_the_feeds(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        user = await _person(db_session, "cfa_email_change")
+        bystander = await _person(db_session, "cfa_email_change_bystander")
+        tokens = await _feeds(db_session, user)
+        kept = await _feeds(db_session, bystander, 1)
+        with patch(MAIL_DELAY) as delay:
+            await EmailChangeService().request_change(
+                db_session, user, new_email="cfa-email-new@example.com", current_password=TEST_PASSWORD, session_id=None
+            )
+        await db_session.commit()
+        match = _CONFIRM_TOKEN.search(delay.call_args.args[3])
+        assert match is not None
+
+        with patch(MAIL_DELAY):
+            resp = await client.post("/api/v1/auth/confirm-email/", json={"token": match.group(1)})
+
+        assert resp.status_code == 200, resp.text
+        assert await _answers(client, tokens) == [404, 404]
+        assert await _answers(client, kept) == [200]
+        [row] = [r for r in await _rows(db_session, AuditEvent.EMAIL_CHANGED) if r.user_id == user.id]
+        assert (row.details["by"], row.details["calendar_feeds_revoked"]) == ("user", 2)
+
+    async def test_an_admin_email_change_revokes_the_feeds(
+        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        target = await _person(db_session, "cfa_admin_email")
+        tokens = await _feeds(db_session, target)
+
+        with patch(MAIL_DELAY):
+            resp = await admin_client.patch(
+                f"/api/v1/admin/users/{target.id}/email/", json={"email": "cfa-admin-email-new@example.com"}
+            )
+
+        assert resp.status_code == 200, resp.text
+        assert await _answers(client, tokens) == [404, 404]
+        [row] = [
+            r for r in await _rows(db_session, AuditEvent.EMAIL_CHANGED) if r.details["target_user_id"] == target.id
+        ]
+        assert (row.details["by"], row.details["calendar_feeds_revoked"]) == ("admin", 2)
+
     async def test_revoking_none_is_zero(self, db_session: AsyncSession) -> None:
         user = await _person(db_session, "cfa_none")
         assert await revoke_all_feeds(db_session, user.id) == 0
@@ -490,6 +575,155 @@ class TestAdminRevoke:
         assert "Calendar feeds revoked." in page.text
         assert "0 active calendar feeds" in page.text
         assert 'data-testid="admin-user-revoke-feeds"' not in page.text
+
+
+# ---------------------------------------------------------------------------
+# An administrator signs a person out everywhere
+# ---------------------------------------------------------------------------
+
+
+def _sign_out_url(user: User) -> str:
+    return f"/api/v1/admin/users/{user.id}/sign-out-everywhere/"
+
+
+class TestAdminSignOutEverywhere:
+    async def test_every_session_and_feed_of_the_person_ends_and_it_is_audited(
+        self, admin_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        target = await _person(db_session, "cfa_out_target")
+        bystander = await _person(db_session, "cfa_out_bystander")
+        tokens = await _feeds(db_session, target)
+        kept = await _feeds(db_session, bystander, 1)
+        sessions = [await _sign_in(client, target.login) for _ in range(2)]
+        other = await _sign_in(client, bystander.login)
+
+        resp = await admin_client.post(_sign_out_url(target))
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {"sessions_revoked": 2, "calendar_feeds_revoked": 2}
+        assert [await _session_answer(client, access) for access in sessions] == [401, 401]
+        assert await _answers(client, tokens) == [404, 404]
+        assert await _session_answer(client, other) == 200
+        assert await _answers(client, kept) == [200]
+        admin = admin_client.state.user  # type: ignore[attr-defined]
+        [row] = [r for r in await _rows(db_session, AuditEvent.MEMBER_CHANGE) if r.resource_id == target.id]
+        assert row.user_id == admin.id and row.resource_type == "user"
+        assert row.details == {
+            "action": "signed_out_everywhere",
+            "target_user_id": target.id,
+            "target_login": target.login,
+            "sessions_revoked": 2,
+            "calendar_feeds_revoked": 2,
+            "email_changes_cancelled": 0,
+            "password_resets_cancelled": 0,
+        }
+        assert all(token not in repr(row.details) for token in [*tokens, *sessions])
+        ended = [r for r in await _rows(db_session, AuditEvent.SESSIONS_REVOKED) if target.id in r.details["user_ids"]]
+        assert [(r.user_id, r.details["reason"], r.details["calendar_feeds_revoked"]) for r in ended] == [
+            (admin.id, "signed_out_everywhere", 2)
+        ]
+
+    async def test_nothing_to_end_is_still_audited(self, admin_client: AsyncClient, db_session: AsyncSession) -> None:
+        target = await _person(db_session, "cfa_out_empty")
+
+        resp = await admin_client.post(_sign_out_url(target))
+
+        assert resp.json() == {"sessions_revoked": 0, "calendar_feeds_revoked": 0}
+        [row] = [r for r in await _rows(db_session, AuditEvent.MEMBER_CHANGE) if r.resource_id == target.id]
+        assert row.details["action"] == "signed_out_everywhere"
+
+    async def test_a_person_who_is_not_an_administrator_is_refused(
+        self, auth_client: AsyncClient, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        target = await _person(db_session, "cfa_out_nonadmin_target")
+        tokens = await _feeds(db_session, target, 1)
+        access = await _sign_in(client, target.login)
+
+        assert (await auth_client.post(_sign_out_url(target))).status_code == 403
+        assert await _session_answer(client, access) == 200
+        assert await _answers(client, tokens) == [200]
+
+    async def test_an_admin_api_key_is_refused(self, client: AsyncClient, db_session: AsyncSession) -> None:
+        admin = await _person(db_session, "cfa_out_key_admin", AdminUserFactory)
+        target = await _person(db_session, "cfa_out_key_target")
+        tokens = await _feeds(db_session, target, 1)
+        access = await _sign_in(client, target.login)
+
+        resp = await client.post(_sign_out_url(target), headers=_bearer(await _admin_key(db_session, admin)))
+
+        assert resp.status_code == 403
+        assert _code(resp) == "api_key_not_allowed"
+        assert await _session_answer(client, access) == 200
+        assert await _answers(client, tokens) == [200]
+
+    async def test_the_service_refuses_a_call_through_a_key_as_an_mcp_tool_would_make(
+        self, db_session: AsyncSession
+    ) -> None:
+        admin = await _person(db_session, "cfa_out_mcp_admin", AdminUserFactory)
+        target = await _person(db_session, "cfa_out_mcp_target")
+        await _feeds(db_session, target, 1)
+        key, _raw = await ApiKeyService().create_key(db_session, admin.id, "mcp")
+
+        with acting_principal.bound(acting_principal.resolve(admin, key)), pytest.raises(AppError) as refused:
+            await UserService().admin_sign_out_everywhere(db_session, target, admin)
+
+        assert (refused.value.status_code, refused.value.code) == (403, "api_key_not_allowed")
+        assert await _active(db_session, target) == 1
+
+    async def test_the_service_refuses_a_person_who_is_not_an_administrator(self, db_session: AsyncSession) -> None:
+        actor = await _person(db_session, "cfa_out_svc_actor")
+        target = await _person(db_session, "cfa_out_svc_target")
+        await _feeds(db_session, target, 1)
+
+        with pytest.raises(AppError) as refused:
+            await UserService().admin_sign_out_everywhere(db_session, target, actor)
+
+        assert refused.value.status_code == 403
+        assert await _active(db_session, target) == 1
+
+    async def test_an_unknown_person_is_404(self, admin_client: AsyncClient) -> None:
+        assert (await admin_client.post("/api/v1/admin/users/2000000000/sign-out-everywhere/")).status_code == 404
+
+    async def test_the_admin_user_page_signs_out_after_a_confirmation(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        browser, admin = await _browser(client, db_session, "cfa_out_page_admin")
+        target = await _person(db_session, "cfa_out_page_target")
+        tokens = await _feeds(db_session, target)
+        access = await _sign_in(client, target.login)
+
+        page = await browser.get(f"/admin/users/{target.id}/")
+        assert page.status_code == 200
+        assert f'action="/admin/users/{target.id}/sign-out-everywhere/"' in page.text
+        assert 'data-testid="admin-user-sign-out-everywhere"' in page.text
+        assert "Sign this person out everywhere?" in page.text  # the data-confirm question
+
+        done = await browser.post(f"/admin/users/{target.id}/sign-out-everywhere/")
+
+        assert done.status_code == 303
+        assert done.headers["location"].endswith("?account=signed_out")
+        assert await _session_answer(client, access) == 401
+        assert await _answers(client, tokens) == [404, 404]
+        page = await browser.get(done.headers["location"])
+        assert "Signed out everywhere." in page.text
+        assert "0 active calendar feeds" in page.text
+        # The administrator's own page offers no button: their own sessions page does that.
+        own = await browser.get(f"/admin/users/{admin.id}/")
+        assert 'data-testid="admin-user-sign-out-everywhere"' not in own.text
+
+    async def test_the_admin_user_page_refuses_a_person_who_is_not_an_administrator(
+        self, client: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        await _person(db_session, "cfa_out_page_member")
+        browser = _Browser(client)
+        await browser.sign_in("cfa_out_page_member")
+        target = await _person(db_session, "cfa_out_page_member_target")
+        tokens = await _feeds(db_session, target, 1)
+
+        resp = await browser.post(f"/admin/users/{target.id}/sign-out-everywhere/")
+
+        assert resp.status_code == 403
+        assert await _answers(client, tokens) == [200]
 
 
 # ---------------------------------------------------------------------------

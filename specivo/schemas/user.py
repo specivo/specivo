@@ -140,3 +140,10 @@ class UserReactivatedOut(UserOut):
     """
 
     inactive_api_keys: int
+
+
+class SignedOutEverywhereOut(BaseModel):
+    """What ``POST /admin/users/{id}/sign-out-everywhere/`` ended."""
+
+    sessions_revoked: int = Field(description="Refresh-token rows deleted: every session of the person")
+    calendar_feeds_revoked: int = Field(description="Active calendar feeds of the person that were revoked")

@@ -179,7 +179,7 @@
   {# --- Account status: deactivate / reactivate (server-rendered; plain forms) --- #}
   <section class="card" style="padding: var(--sp-space-xl); margin-bottom: var(--sp-space-lg); max-width: 720px;" aria-labelledby="sp-account-status-heading">
     <h2 id="sp-account-status-heading" style="font-family: var(--sp-font-display); font-size: var(--sp-font-size-lg); font-weight: 600; margin-bottom: var(--sp-space-xs);">{% trans %}Account status{% endtrans %}</h2>
-    {% if not account_code.startswith("works_for") and account_code != "feeds_revoked" %}
+    {% if not account_code.startswith("works_for") and account_code not in ("feeds_revoked", "signed_out") %}
     {% if account_message %}
     <div class="flash flash-success" role="status" style="margin: var(--sp-space-md) 0;">{{ account_message }}</div>
     {% endif %}
@@ -209,6 +209,24 @@
     {% endif %}
   </section>
 
+  {# --- Sign out everywhere: every session and calendar feed (server-rendered; plain form) --- #}
+  {% if not target_user.is_system and not is_self %}
+  <section class="card sp-card-pad sp-mb-lg" style="max-width: 720px;" aria-labelledby="sp-admin-signout-heading" data-testid="admin-user-sign-out">
+    <h2 id="sp-admin-signout-heading">{% trans %}Sign out everywhere{% endtrans %}</h2>
+    {% if account_code == "signed_out" and account_message %}
+    <div class="flash flash-success sp-mb-md" role="status">{{ account_message }}</div>
+    {% endif %}
+    <p class="sp-text-muted sp-mb-md">
+      {% trans %}Ends every session of this person on every device and revokes all of their calendar feeds. Use it when you suspect the account is compromised. API keys, the password and the account status stay as they are.{% endtrans %}
+    </p>
+    <form method="post" action="{{ base }}/admin/users/{{ target_user.id }}/sign-out-everywhere/">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="sp-btn sp-btn-danger sp-btn-auto" data-testid="admin-user-sign-out-everywhere"
+              data-confirm="{% trans %}Sign this person out everywhere? Every session ends at once and every calendar feed address stops working. This cannot be undone.{% endtrans %}">{% trans %}Sign out everywhere{% endtrans %}</button>
+    </form>
+  </section>
+  {% endif %}
+
   {# --- Calendar feeds: revoke them all (server-rendered; plain form) --- #}
   {% if not target_user.is_system %}
   <section class="card sp-card-pad sp-mb-lg" style="max-width: 720px;" aria-labelledby="sp-admin-feeds-heading" data-testid="admin-user-calendar-feeds">
@@ -219,6 +237,7 @@
     <p class="sp-text-muted sp-mb-md" data-testid="admin-user-calendar-feeds-count">
       {% trans count=calendar_feeds %}This person has {{ count }} active calendar feed.{% pluralize %}This person has {{ count }} active calendar feeds.{% endtrans %}
       {% trans %}A feed address lets anyone who has it read the person's dates without signing in. Revoking stops every address at once; the person can create new feeds afterwards.{% endtrans %}
+      {% trans %}Their sessions stay: this is for a leaked feed address. For a suspected account compromise, use Sign out everywhere.{% endtrans %}
     </p>
     {% if calendar_feeds %}
     <form method="post" action="{{ base }}/admin/users/{{ target_user.id }}/calendar-feeds/revoke/">

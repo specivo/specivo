@@ -111,6 +111,8 @@ async def test_api_changes_a_service_account_address(admin_client: AsyncClient, 
         "target_login": "emsaagent1",
         "old_email": PLACEHOLDER,
         "new_email": "EMSA-Agent1@example.com",
+        "revoked_sessions": 0,
+        "calendar_feeds_revoked": 0,
     }
 
 

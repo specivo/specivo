@@ -37,6 +37,8 @@ The link is valid for 24 hours and works once. When the change is done:
 - every other session of your account is signed out; the browser you confirmed in stays signed in
   if it was signed in to the same account;
 - password reset links sent before the change stop working;
+- your [calendar feeds](calendar-feeds.md#when-feeds-are-revoked-for-you) are revoked: create new
+  ones and subscribe to them again;
 - the change is recorded in the [security audit log](../install/audit-log.md).
 
 ### While a change is pending
@@ -80,8 +82,9 @@ from the provider brings the new address to Specivo.
 An administrator can change any person's address from **Admin → Users →** the user, under
 **Account Details**, or with `PATCH /api/v1/admin/users/{id}/email/` (a signed-in session is
 required; an API key is refused). The new address is used at once and marked verified, without a
-confirmation link. The old and the new address both get a notice, and the change is recorded in the
-audit log.
+confirmation link. The person's sessions end (an administrator changing their own address stays
+signed in in the browser they used) and their [calendar feeds](calendar-feeds.md) are revoked. The
+old and the new address both get a notice, and the change is recorded in the audit log.
 
 This works for [service accounts](../ai-agents/api-keys.md#use-a-dedicated-service-account) too, for
 example to give an agent's account a real team mailbox. Only the reserved system accounts (whose
