@@ -352,7 +352,9 @@ async def test_an_accept_is_refused_once_the_transcript_moved_or_a_cited_passage
     # Citing a redacted passage now is dropped; its words do not travel in a proposal.
     dropped = await _propose(client, world, "agent_for_author", number, {**SUMMARY, "passage_numbers": [2]})
     assert dropped.json()["items"][0]["reason"] == "passage_redacted"
-    imported = await import_transcript(client, world, number, ("Alex Kim", "One more thing."), mode="append")
+    imported = await import_transcript(
+        client, world, number, ("Alex Kim", "One more thing."), mode="append", force_redactions="true"
+    )
     assert imported.status_code == 201, imported.text
     resp = await _browser(client, db_session, world, "author", "POST", _path(world, number, f"{stale_id}/accept/"))
     assert resp.status_code == 409 and resp.json()["errors"][0]["code"] in ("proposal_stale", "proposal_redacted")
