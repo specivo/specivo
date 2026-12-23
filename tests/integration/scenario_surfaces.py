@@ -28,7 +28,7 @@ from specivo.services.auth_service import _make_access_token
 from specivo.services.calendar_feed_service import CalendarFeedService
 from specivo.services.ics_service import feed_host
 from tests.ics_helpers import by_uid, parse
-from tests.integration.calendar_html import Node, cells, daylist_template
+from tests.integration.calendar_html import POPOVER_HEADERS, Node, busy_days, cells, day_list
 from tests.integration.calendar_html import parse as parse_html
 from tests.integration.feed_helpers import fetch, make_feed
 from tests.integration.scenario_world import Dates, Scenario
@@ -181,11 +181,24 @@ async def agenda_page(client: AsyncClient, user: User, sc: Scenario) -> dict[str
 
 
 async def month_html(client: AsyncClient, user: User, sc: Scenario) -> str:
-    return await page_html(client, user, project_calendar_url(sc), view="month", date="2026-12-01")
+    """The December month page, followed by the day list its popover loads for each day with items.
+
+    The page draws each item once (its lanes, or "+N more"); the full list of a day is a request of its own.
+    """
+    url = project_calendar_url(sc)
+    html = await page_html(client, user, url, view="month", date="2026-12-01")
+    lists = []
+    for iso in busy_days(html):
+        resp = await client.get(
+            url, params={"view": "month", "date": iso}, cookies=cookie(user), headers=POPOVER_HEADERS
+        )
+        assert resp.status_code == 200, (iso, resp.status_code)
+        lists.append(resp.text)
+    return "\n".join([html, *lists])
 
 
 def month_dates(html: str, sc: Scenario) -> dict[str, Dates]:
-    """The month grid's day lists (complete, whatever "+N more" hides) as start and due dates.
+    """The month grid's day lists (complete, whatever "+N more" hides; :func:`month_html`) as start and due dates.
 
     The grid draws an issue with both dates as one span listed on each of its days, and an issue with a due date
     only as a due item. A span's first and last listed day are its start and due, except at the grid's own edges,
@@ -195,7 +208,7 @@ def month_dates(html: str, sc: Scenario) -> dict[str, Dates]:
     spans: dict[str, list[date]] = {}
     due_only: dict[str, date] = {}
     for iso in cells(html):
-        listed = daylist_template(html, iso)
+        listed = day_list(html, iso)
         if listed is None:
             continue
         for item in listed.find_all(data_testid="cal-item"):

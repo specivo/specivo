@@ -61,6 +61,10 @@ READY_VIEWS: frozenset[str] = frozenset({VIEW_AGENDA, VIEW_MONTH, VIEW_WEEK})
 #: The views laid out as a grid of days (:mod:`specivo.web.calendar_grid`).
 GRID_VIEWS: frozenset[str] = frozenset({VIEW_MONTH, VIEW_WEEK})
 
+#: The most items a month or week grid reads (the agenda keeps the service's ``MAX_ITEMS``): with every
+#: item drawn once and the lanes capped, this bounds the page. More are cut, and the page says so.
+GRID_MAX_ITEMS = 500
+
 #: The days one page shows, and what "Load more" adds.
 STEP_DAYS = 14
 #: The most days one page shows.

@@ -14,7 +14,7 @@ when its day (or one day of its span) is one of those days.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
@@ -354,6 +354,16 @@ class CalendarResult:
             "truncated": self.truncated,
             "overdue_truncated": self.overdue_truncated,
         }
+
+    def capped(self, limit: int) -> CalendarResult:
+        """This answer with at most *limit* items (the first ones), ``truncated`` when that cut any.
+
+        The pages' month and week grids keep fewer than :data:`MAX_ITEMS`, so a crowded period cannot make a
+        page that is megabytes long; the overdue list is kept as it is.
+        """
+        if len(self.items) <= limit:
+            return self
+        return replace(self, items=self.items[:limit], truncated=True)
 
     def by_day(self) -> list[tuple[date, list[CalendarItem]]]:
         """The items grouped by the day they are listed on, days in order (items keep their order)."""

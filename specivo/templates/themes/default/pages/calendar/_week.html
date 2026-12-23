@@ -1,20 +1,22 @@
 {#- The week: seven day columns with the all-day items in lanes, then the hour grid of timed items.
 
-    week is a WeekGrid (specivo.web.calendar_grid): every lane is shown, bars of sprints and issue
-    spans run across the days. The hour grid is drawn only when the week has timed items (meetings):
+    week is a WeekGrid (specivo.web.calendar_grid): up to twelve lanes, then "+N more", which opens
+    the day's list in a popover (components/calendar-grid.js, loaded when it opens). Without
+    JavaScript "+N more" goes to that day with #sp-cal-dayl, and the day's list (hidden at desktop
+    widths otherwise) shows as the link's target. Bars of sprints and issue spans run across the days. The hour grid is drawn only when the week has timed items (meetings):
     each block is placed by its rows (--sp-cal-row, --sp-cal-rows, half hours from the first hour
     shown) and shares the day's width with the blocks it overlaps (--sp-cal-lane of --sp-cal-lanes).
 
     At 768px and below the week becomes a one-day pager: the selected day's list with Previous day
     and Next day (_daylist.html); the seven columns are hidden.
 -#}
-{% from "pages/calendar/_grid.html" import day_label, grid_slot with context %}
+{% from "pages/calendar/_grid.html" import day_label, grid_slot, more_link, day_popover with context %}
 
-<div data-testid="cal-week">
+<div class="sp-cal-week" x-data="calendarGrid" @keydown="onKey($event)" @click.capture="onClick($event)" @focusout="onFocusOut($event)" data-testid="cal-week">
   <div class="sp-cal-wgrid">
     {% for cell in week.row.days %}
     {% set iso = cell.day.isoformat() %}
-    <section class="sp-cal-wcol{% if cell.day == period.today %} sp-cal-cell-today{% endif %}{% if cell.day == period.selected %} sp-cal-cell-selected{% endif %}" aria-labelledby="sp-cal-wcol-{{ iso }}" data-testid="cal-cell" data-date="{{ iso }}" data-count="{{ cell.count }}">
+    <section class="sp-cal-wcol{% if cell.day == period.today %} sp-cal-cell-today{% endif %}{% if cell.day == period.selected %} sp-cal-cell-selected{% endif %}" aria-labelledby="sp-cal-wcol-{{ iso }}" data-testid="cal-cell" data-date="{{ iso }}" data-count="{{ cell.count }}" data-sp-cal-day="{{ iso }}" data-title="{{ cell.day | localdate('yEEEEMMMMd') }}">
       <h3 class="sp-cal-wcol-h" id="sp-cal-wcol-{{ iso }}">
         <span aria-hidden="true">{{ weekdays[loop.index0].short }}</span>
         <span class="sp-cal-wcol-num" aria-hidden="true">{{ cell.day | localdate('d') }}</span>
@@ -25,9 +27,11 @@
         {% for slot in cell.slots %}{{ grid_slot(slot) }}{% endfor %}
       </ul>
       {% endif %}
+      {% if cell.more %}{{ more_link(cell, state.url(page_path, start=cell.day), '#sp-cal-dayl') }}{% endif %}
     </section>
     {% endfor %}
   </div>
+  {{ day_popover() }}
 
   {% if week.timed %}
   <div class="sp-cal-hours" style="--sp-cal-slots: {{ week.slots }}" data-testid="cal-hours">

@@ -23,6 +23,7 @@ from specivo.services.week_start import (
 )
 from specivo.web.calendar_grid import (
     MONTH_LANES,
+    WEEK_LANES,
     build_month,
     build_week,
     grid_items,
@@ -193,6 +194,28 @@ def test_a_hidden_lane_of_a_span_counts_in_more_on_each_of_its_days() -> None:
     bar = item("Late bar", date(2026, 12, 9), date(2026, 12, 9), kind=SPRINT)
     rows = build_month([*singles, bar], UTC, day, MONDAY)
     assert cell(rows, day).more == 1
+
+
+def test_many_overlapping_spans_draw_a_bounded_number_of_bars() -> None:
+    # 2,000 spans over the whole grid: each cell draws its capped lanes, the rest is "+N more".
+    first, last = date(2026, 11, 30), date(2027, 1, 3)
+    spans = [item(f"Span {n}", first, last, kind=SPRINT, source_id=n) for n in range(2000)]
+    rows = build_month(spans, UTC, date(2026, 12, 15), MONDAY)
+    month_cells = [c for row in rows for c in row.days]
+    assert all(len(c.slots) == MONTH_LANES and c.more == 2000 - MONTH_LANES for c in month_cells)
+    week = build_week(spans, UTC, date(2026, 12, 15), MONDAY)
+    assert all(len(c.slots) == WEEK_LANES == 12 and c.more == 2000 - WEEK_LANES for c in week.row.days)
+    assert all(c.count == 2000 for c in week.row.days)
+
+
+def test_a_week_column_counts_the_lanes_it_hides_as_more() -> None:
+    day = date(2026, 12, 10)
+    items = [item(f"Item {n}", day) for n in range(WEEK_LANES + 2)]
+    found = next(c for c in build_week(items, UTC, day, MONDAY).row.days if c.day == day)
+    assert len(found.slots) == WEEK_LANES and found.more == 2
+    assert [s.item.title for s in found.slots] == [f"Item {n}" for n in range(WEEK_LANES)]
+    # A short week keeps only the lanes it uses.
+    assert len(build_week(items[:2], UTC, day, MONDAY).row.days[0].slots) == 2
 
 
 def test_month_marks_days_of_other_months() -> None:

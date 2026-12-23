@@ -4,8 +4,9 @@ A project with dated issues assigned to the admin (relative to the server's
 today, in UTC, the admin's zone): navigate the periods with htmx, filter by
 kind and by assignee, open an item and come back with Back to the same view,
 and the same links with JavaScript off. The grids: switch views keeping the
-date, open "+N more", move through the month with the keyboard, open an
-item from a bar. The admin writes English: weeks start on Sunday.
+date, open "+N more" (its day list is loaded when the popover opens) in the
+month and the week, move through the month with the keyboard, open an item
+from a bar. The admin writes English: weeks start on Sunday.
 """
 
 from __future__ import annotations
@@ -22,6 +23,11 @@ from tests.e2e.e2e_helpers import ConsoleErrorTracker
 from tests.e2e.pages.calendar_page import CalendarGrid, CalendarPage, join_as_developer
 
 pytestmark = [pytest.mark.e2e]
+
+
+def popover_request(url: str, headers: dict[str, str], day: str) -> bool:
+    """Whether a request is the day popover's: *day*'s URL, answered with the day's list alone."""
+    return f"date={day}" in url and headers.get("hx-target") == "sp-cal-pop-body"
 
 
 def ends(path: str) -> re.Pattern[str]:
@@ -291,7 +297,10 @@ def test_more_opens_the_days_list_in_a_popover(admin_page: Page, busy: dict) -> 
     cal.open_project(busy["key"], f"?view=month&date={day}")
     expect(grid.cell(day).get_by_test_id("cal-bar")).to_have_count(3)
     expect(grid.more(day)).to_have_text(re.compile(r"^\+2 more"))
-    grid.more(day).click()
+    # The page holds no copy of the day's list: the popover asks for it when it opens.
+    expect(admin_page.get_by_test_id("cal-month").locator("template")).to_have_count(0)
+    with admin_page.expect_request(lambda r: popover_request(r.url, r.headers, day)):
+        grid.more(day).click()
     expect(grid.popover).to_be_visible()
     for title in busy["busy_titles"]:
         expect(grid.popover.get_by_test_id("cal-item").filter(has_text=title)).to_be_visible()
@@ -374,5 +383,64 @@ def test_month_without_javascript_selects_a_day(browser: Browser, e2e_server: st
         expect(page).to_have_url(ends(f"/projects/{world['key']}/calendar/?view=month&date={day.isoformat()}"))
         expect(grid.daylist).to_have_attribute("data-date", day.isoformat())
         expect(grid.daylist.get_by_test_id("cal-item").filter(has_text="Draft the release notes")).to_be_visible()
+    finally:
+        context.close()
+
+
+@pytest.fixture
+def crowded(api_client: httpx.Client, world: dict) -> dict:
+    """Fourteen issues due on one day of the admin's, ten days from today: more than a week column's twelve lanes."""
+    day = world["today"] + timedelta(days=10)
+    admin = api_client.get("/api/v1/users/autocomplete/", params={"q": "e2e_admin"}).json()[0]
+    titles = [f"Crowded errand {n}" for n in range(14)]
+    for title in titles:
+        create_issue(api_client, world["key"], title, due_date=day.isoformat(), assigned_to_id=admin["id"])
+    return {**world, "crowded_day": day, "crowded_titles": titles}
+
+
+def test_week_more_opens_the_days_list_in_a_popover(admin_page: Page, crowded: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    cal, grid = CalendarPage(admin_page), CalendarGrid(admin_page)
+    day = crowded["crowded_day"].isoformat()
+    query = f"?view=week&date={day}&kinds=issue_due"
+    cal.open_project(crowded["key"], query)
+    expect(grid.cell(day).get_by_test_id("cal-bar")).to_have_count(12)
+    more = grid.more(day)
+    expect(more).to_have_text(re.compile(r"^\+2 more"))
+    more.focus()
+    admin_page.keyboard.press("Enter")
+    expect(grid.popover).to_be_visible()
+    expect(admin_page.locator("#sp-cal-pop-h")).to_be_focused()
+    expect(more).to_have_attribute("aria-expanded", "true")
+    expect(grid.popover.get_by_test_id("cal-item")).to_have_count(14)
+    for title in crowded["crowded_titles"]:
+        expect(grid.popover.get_by_test_id("cal-item").filter(has_text=title)).to_be_visible()
+    expect(admin_page).to_have_url(ends(f"/projects/{crowded['key']}/calendar/{query}"))
+    # Escape closes it and gives the focus back to "+N more".
+    admin_page.keyboard.press("Escape")
+    expect(grid.popover).to_be_hidden()
+    expect(more).to_be_focused()
+    expect(more).to_have_attribute("aria-expanded", "false")
+    tracker.assert_no_errors()
+
+
+def test_week_more_without_javascript_shows_the_days_list(
+    browser: Browser, e2e_server: str, _admin_auth, crowded: dict
+) -> None:
+    _, cookies = _admin_auth
+    context = browser.new_context(base_url=e2e_server, java_script_enabled=False)
+    context.add_cookies(cookies)
+    page = context.new_page()
+    try:
+        cal, grid = CalendarPage(page), CalendarGrid(page)
+        day = crowded["crowded_day"].isoformat()
+        cal.open_project(crowded["key"], f"?view=week&date={day}&kinds=issue_due")
+        expect(grid.daylist).to_be_hidden()
+        grid.more(day).click()
+        expect(page).to_have_url(
+            ends(f"/projects/{crowded['key']}/calendar/?view=week&date={day}&kinds=issue_due#sp-cal-dayl")
+        )
+        expect(grid.daylist).to_be_visible()
+        expect(grid.daylist.get_by_test_id("cal-item")).to_have_count(14)
     finally:
         context.close()

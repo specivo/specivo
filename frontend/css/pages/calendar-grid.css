@@ -21,7 +21,7 @@
 
 /* ---- Month ------------------------------------------------------------------------------- */
 
-.sp-cal-month { position: relative; }
+.sp-cal-month, .sp-cal-week { position: relative; }
 .sp-cal-grid {
   border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg);
   background: var(--sp-bg-surface); overflow: clip;
@@ -137,6 +137,8 @@
 .sp-cal-pop-close:focus-visible { outline: 2px solid var(--sp-text-primary); }
 .sp-cal-pop-close svg { width: 18px; height: 18px; }
 .sp-cal-pop .sp-cal-item { grid-template-columns: 5.5rem minmax(0, 1fr); }
+/* While the day's list loads, or when it could not be. */
+.sp-cal-pop-note { margin: var(--sp-space-sm) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 
 /* The selected day under the grid (month) and the one-day pager (week on phones). */
 .sp-cal-dayl {
@@ -211,6 +213,9 @@
 .sp-cal-block-link:focus-visible { outline: 2px solid var(--sp-text-primary); outline-offset: -2px; }
 
 .sp-cal-dayl-week { display: none; }
+/* Without JavaScript, "+N more" of a week column goes to its day with #sp-cal-dayl: the list shows there. */
+.sp-cal-dayl-week:target { display: block; }
+.sp-cal-wcol .sp-cal-more-link { display: inline-block; }
 
 /* ---- Narrow, tablet, phone --------------------------------------------------------------- */
 
