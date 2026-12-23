@@ -18,7 +18,14 @@ import jsonschema
 import pytest
 
 from specivo.conversations.schemas.transcript import TranscriptPreviewOut
-from specivo.conversations.transcripts import ParseResult, SpeakerCount, parse, parse_speech_transcript
+from specivo.conversations.transcripts import (
+    INFO_CODES,
+    IssueCode,
+    ParseResult,
+    SpeakerCount,
+    parse,
+    parse_speech_transcript,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -70,7 +77,7 @@ def test_service_warnings_and_models_are_in_the_report() -> None:
     assert [(w.code, w.message, w.path) for w in result.warnings] == [
         (
             "speech_warning",
-            "word_timings_unavailable (alignment, th, 1 segments): "
+            "word_timings_unavailable (alignment, th, segments: 1): "
             "No alignment model is installed for th; these segments have no word timings.",
             "$.warnings[0]",
         ),
@@ -233,7 +240,7 @@ def test_service_text_is_cleaned_and_bounded() -> None:
     result = _parse(_doc(warnings=warnings, stages=[]))
 
     speech = [w for w in result.warnings if w.code == "speech_warning"]
-    assert len(speech) == 50
+    assert len(speech) == 20
     assert speech[0].message.startswith("wx: line one xxx")
     assert len(speech[0].message) <= 4 + 300
     assert speech[0].message.endswith("…")
@@ -328,3 +335,64 @@ def test_parse_speech_transcript_takes_the_loaded_document() -> None:
     assert refused.format == "speech-transcript"
     assert _issues(refused.errors) == [("unsupported_version", "$.version")]
     assert _issues(parse_speech_transcript(["not", "an", "object"]).errors) == [("invalid_structure", "$")]
+
+
+def test_the_info_codes_are_the_model_entries() -> None:
+    assert frozenset({IssueCode.SPEECH_MODEL.value}) == INFO_CODES
+
+
+@pytest.mark.parametrize("version", [-(10**4000), 10**4000, -1, 0])
+def test_an_odd_version_number_gives_a_short_message(version: int) -> None:
+    result = _parse(_doc(version=version))
+
+    assert _issues(result.errors) == [("unsupported_version", "$.version")]
+    assert len(result.errors[0].message) < 200
+
+
+def test_a_wrong_format_and_version_are_both_reported() -> None:
+    result = _parse(_doc(format="other", version=2), format="speech-transcript")
+
+    assert _issues(result.errors) == [("invalid_structure", "$.format"), ("unsupported_version", "$.version")]
+
+
+def test_a_label_of_invisible_characters_falls_back_to_the_id() -> None:
+    document = _doc(warnings=[], stages=[])
+    document["speakers"][0]["label"] = " \u200b "
+
+    result = _parse(document)
+
+    assert [p.speaker for p in result.passages] == ["S1", "Speaker 2", "S1", "Speaker 2"]
+
+
+def test_two_speakers_with_one_label_stay_apart() -> None:
+    document = _doc(warnings=[], stages=[])
+    document["speakers"][1]["label"] = "Speaker 1"
+
+    result = _parse(document)
+
+    assert result.ok
+    assert result.speakers == (SpeakerCount("Speaker 1", 2), SpeakerCount("Speaker 1 (S2)", 2))
+    assert _issues(result.warnings) == [("speech_warning", "$.speakers[1]")]
+
+
+@pytest.mark.parametrize("key", ["start_ms", "end_ms"])
+def test_a_null_time_is_invalid_structure(key: str) -> None:
+    document = _doc()
+    document["segments"][2][key] = None
+
+    result = _parse(document)
+
+    assert _issues(result.errors) == [("invalid_structure", f"$.segments[2].{key}")]
+    assert "missing or null" in result.errors[0].message
+
+
+def test_service_entries_leave_room_for_the_parser_warnings() -> None:
+    segments = [{"start_ms": 0, "end_ms": 10**12, "speaker": None, "text": f"Line {i}."} for i in range(300)]
+    stages = [{"stage": "recognition", "status": "ok", "model": f"model-{i}"} for i in range(80)]
+    warnings = [{"code": "language_uncertain", "message": "Unsure."}] * 80
+    result = _parse(_doc(speakers=[], segments=segments, stages=stages, warnings=warnings, complete=False))
+
+    listed = [w.code for w in result.warnings]
+    assert listed.count("speech_warning") + listed.count("speech_model") == 41
+    assert listed.count("bad_timestamp") == 200 - 41
+    assert result.warning_counts["bad_timestamp"] == 300

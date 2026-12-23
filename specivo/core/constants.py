@@ -380,6 +380,8 @@ TRANSCRIPT_MAX_NAME_PREFIX_CHARS = 80
 TRANSCRIPT_MAX_TIME_MS = 2_147_483_647
 # Warnings and errors kept in a parse report; the counts per code cover all of them.
 TRANSCRIPT_MAX_REPORTED_ISSUES = 200
+# Report codes that inform without warning (the models a speech service ran): listed, not counted as warnings.
+TRANSCRIPT_INFO_CODES = frozenset({"speech_model"})
 
 # Transcript preview and import (conversations/services/transcript_service).
 # Passages a preview returns; fatal errors a 422 ``transcript_invalid`` lists.

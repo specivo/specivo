@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from specivo.core.constants import TRANSCRIPT_MAX_PASSAGES, TRANSCRIPT_MAX_REPORTED_ISSUES
+from specivo.core.constants import TRANSCRIPT_INFO_CODES, TRANSCRIPT_MAX_PASSAGES, TRANSCRIPT_MAX_REPORTED_ISSUES
 
 
 class IssueCode(StrEnum):
@@ -62,7 +62,7 @@ FATAL_CODES = frozenset(
 )
 
 # Report entries that inform without warning: listed with the warnings, not counted as ones.
-INFO_CODES = frozenset({IssueCode.SPEECH_MODEL})
+INFO_CODES = TRANSCRIPT_INFO_CODES
 
 
 @dataclass(frozen=True, slots=True)

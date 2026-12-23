@@ -32,7 +32,7 @@ async def world(db_session: AsyncSession) -> World:
 
 def _group(html: str, code: str) -> list[str]:
     """The lines listed under the warning group *code* of the preview."""
-    group = re.search(rf'data-testid="import-warning" data-code="{code}">(.*?)</li>\s*</ul>', html, re.S)
+    group = re.search(rf'data-testid="import-warning" data-code="{code}">(.*?</li>)\s*</ul>', html, re.S)
     assert group is not None, html
     return re.findall(r'data-testid="import-warning-line">([^<]*)</span> ([^<]*)</li>', group.group(1))
 
@@ -55,7 +55,7 @@ async def test_preview_shows_speakers_service_warnings_and_models(
     assert warning == [
         (
             "$.warnings[0]",
-            "word_timings_unavailable (alignment, th, 1 segments): "
+            "word_timings_unavailable (alignment, th, segments: 1): "
             "No alignment model is installed for th; these segments have no word timings.",
         )
     ]

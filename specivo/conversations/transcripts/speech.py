@@ -7,7 +7,9 @@
 
 * Each segment becomes a passage: ``speaker`` (an id of ``speakers``, or null)
   is shown as that speaker's ``label``; ``start_ms``, ``end_ms`` and ``text``
-  are taken as they are. Every other field (words, confidence, language) is
+  are taken as they are. A blank label falls back to the id; a label two
+  speakers share becomes ``Speaker 1 (S2)`` for the second (``speech_warning``),
+  so their passages never merge. Every other field (words, confidence, language) is
   ignored, as are fields this parser does not know.
 * The transcript's ``warnings`` become ``speech_warning`` entries of the report
   (``word_timings_unavailable: No alignment model ...``), and a partial
@@ -23,6 +25,7 @@
 
 from __future__ import annotations
 
+from itertools import islice
 from typing import Any
 
 from specivo.conversations.transcripts.jsonfields import list_field, optional_ms, optional_text, required_text
@@ -32,9 +35,10 @@ from specivo.conversations.transcripts.text import normalize
 FORMAT_NAME = "speech-transcript"
 VERSION = 1
 
-# Entries taken from the service's ``warnings`` and ``stages``: a hostile file
-# cannot crowd the parser's own warnings out of the bounded report.
-_MAX_SERVICE_ENTRIES = 50
+# Entries taken from each of the service's ``warnings`` and ``stages``: with the
+# partial-transcript warning at most 41 of the report's listed issues, so a
+# hostile file cannot crowd the parser's own warnings out.
+_MAX_SERVICE_ENTRIES = 20
 # Longest service message, warning code and model id kept, in characters.
 _MAX_MESSAGE_CHARS = 300
 _MAX_NAME_CHARS = 80
@@ -54,11 +58,13 @@ def _check_header(data: dict[str, Any], report: Report) -> None:
     if type(version) is not int:
         report.error(IssueCode.INVALID_STRUCTURE, None, '"version" must be an integer.', "$.version")
     elif version != VERSION:
-        raise fatal(
+        named = f"version {version}" if 0 <= version <= 10**6 else "an unknown version"
+        report.error(
             IssueCode.UNSUPPORTED_VERSION,
-            f"This is version {min(version, 10**6)} of the Specivo Speech transcript format; "
+            None,
+            f"This is {named} of the Specivo Speech transcript format; "
             f"Specivo reads version {VERSION}. Export the transcript as version {VERSION}, or as WebVTT.",
-            path="$.version",
+            "$.version",
         )
     report.raise_errors()
 
@@ -67,8 +73,20 @@ def _clip(value: Any, limit: int) -> str:
     """A string field of the service, cleaned up and cut; '' for anything else."""
     if not isinstance(value, str):
         return ""
-    text = normalize(value)
+    # Cut before the clean-up: a huge string costs no more than a short one.
+    text = normalize(value[: limit * 4])
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _unique_label(label: str, speaker_id: str, taken: set[str], path: str, report: Report) -> str:
+    """*label*, or ``label (id)`` when another speaker has it already, so two voices never merge."""
+    if label not in taken:
+        return label
+    unique = f"{label} ({speaker_id[:40]})"
+    report.warn(
+        IssueCode.SPEECH_WARNING, None, f'Two speakers are labelled "{label[:80]}"; this one is "{unique}".', path
+    )
+    return unique
 
 
 def _speaker_labels(data: dict[str, Any], report: Report) -> dict[str, str]:
@@ -76,16 +94,18 @@ def _speaker_labels(data: dict[str, Any], report: Report) -> dict[str, str]:
     if data.get("speakers") is None:
         return {}
     labels: dict[str, str] = {}
+    taken: set[str] = set()
     for index, speaker in enumerate(list_field(data, "speakers", report)):
         path = f"$.speakers[{index}]"
         if not isinstance(speaker, dict):
             report.error(IssueCode.INVALID_STRUCTURE, None, "A speaker must be an object.", path)
             continue
         speaker_id = required_text(speaker, "id", path, report)
-        label = required_text(speaker, "label", path, report)
+        label = normalize(required_text(speaker, "label", path, report)) or normalize(speaker_id)
         if speaker_id in labels:
             report.error(IssueCode.INVALID_STRUCTURE, None, f'The speaker id "{speaker_id[:40]}" repeats.', path)
-        labels[speaker_id] = label.strip() or speaker_id
+        labels[speaker_id] = _unique_label(label, speaker_id, taken, path, report)
+        taken.add(labels[speaker_id])
     return labels
 
 
@@ -106,7 +126,7 @@ def _speaker(segment: dict[str, Any], labels: dict[str, str], path: str, report:
 
 def _required_ms(segment: dict[str, Any], key: str, path: str, report: Report) -> int | None:
     if segment.get(key) is None:
-        report.error(IssueCode.INVALID_STRUCTURE, None, f'"{key}" is missing.', f"{path}.{key}")
+        report.error(IssueCode.INVALID_STRUCTURE, None, f'"{key}" is missing or null.', f"{path}.{key}")
         return None
     return optional_ms(segment, key, path, report)
 
@@ -143,7 +163,7 @@ def _warning_text(warning: dict[str, Any]) -> str:
     ]
     segments = warning.get("segments")
     if type(segments) is int and segments >= 0:
-        context.append(f"{segments} segments")
+        context.append(f"segments: {segments}")
     head = f"{code} ({', '.join(c for c in context if c)})" if any(context) else code
     message = _clip(warning.get("message"), _MAX_MESSAGE_CHARS)
     return f"{head}: {message}" if message else head
@@ -166,11 +186,10 @@ def _stage_models(stage: dict[str, Any]) -> str:
     """``model``, or ``models`` as ``th model-a, en model-b``; '' when the stage names none."""
     models = stage.get("models")
     if isinstance(models, dict):
-        pairs = [
-            f"{_clip(language, _MAX_NAME_CHARS)} {_clip(model, _MAX_NAME_CHARS)}"
-            for language, model in list(models.items())[:_MAX_STAGE_MODELS]
-            if _clip(model, _MAX_NAME_CHARS)
-        ]
+        named = (
+            (_clip(language, _MAX_NAME_CHARS), _clip(model, _MAX_NAME_CHARS)) for language, model in models.items()
+        )
+        pairs = [f"{language} {model}".strip() for language, model in islice(named, _MAX_STAGE_MODELS) if model]
         if pairs:
             return ", ".join(pairs)
     return _clip(stage.get("model"), _MAX_NAME_CHARS)
@@ -203,9 +222,10 @@ def parse_speech(data: Any, report: Report) -> list[RawCue]:
     if not isinstance(data, dict):
         raise fatal(IssueCode.INVALID_STRUCTURE, "Expected a JSON object at the top level.", path="$")
     _check_header(data, report)
+    # The service's entries first: they are bounded, the parser's own warnings are not.
+    _report_warnings(data, report)
+    _report_models(data, report)
     labels = _speaker_labels(data, report)
     cues = _segments(data, labels, report)
     report.raise_errors()
-    _report_warnings(data, report)
-    _report_models(data, report)
     return cues

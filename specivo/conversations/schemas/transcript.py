@@ -13,8 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from specivo.conversations.transcripts import INFO_CODES
-from specivo.core.constants import TRANSCRIPT_MAX_TIME_MS
+from specivo.core.constants import TRANSCRIPT_INFO_CODES, TRANSCRIPT_MAX_TIME_MS
 
 TranscriptFormat = Literal["vtt", "srt", "whisperx_json", "plain", "specivo_json", "speech-transcript"]
 ImportMode = Literal["replace", "append"]
@@ -95,7 +94,7 @@ class TranscriptPreviewOut(BaseModel):
     @property
     def warning_total(self) -> int:
         """The warnings by count, without the entries that only inform (the models a speech service ran)."""
-        return sum(count for code, count in self.warning_counts.items() if code not in INFO_CODES)
+        return sum(count for code, count in self.warning_counts.items() if code not in TRANSCRIPT_INFO_CODES)
 
 
 class TranscriptImportOut(BaseModel):
