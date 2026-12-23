@@ -26,6 +26,7 @@ from specivo.conversations.transcripts import (
     parse,
     parse_speech_transcript,
 )
+from specivo.conversations.transcripts.speech import MAX_UNLISTED_SPEAKERS
 
 pytestmark = pytest.mark.unit
 
@@ -453,3 +454,28 @@ def test_service_entries_leave_room_for_the_parser_warnings() -> None:
     assert listed.count("speech_warning") + listed.count("speech_model") == 41
     assert listed.count("bad_timestamp") == 200 - 41
     assert result.warning_counts["bad_timestamp"] == 300
+
+
+def test_many_unlisted_ids_sharing_a_base_get_distinct_labels() -> None:
+    # Each id cleans to "S1" (the invisible characters go), so every one needs a number.
+    ids = ["S1"] + ["S1" + "\u200b" * i for i in range(1, MAX_UNLISTED_SPEAKERS)]
+    segments = [{"start_ms": i, "end_ms": i + 1, "speaker": sid, "text": "Hello."} for i, sid in enumerate(ids)]
+
+    result = _parse(_doc(speakers=[{"id": "X", "label": "Speaker S1 (3)"}], segments=segments, warnings=[], stages=[]))
+
+    assert result.ok, result.errors
+    labels = [p.speaker for p in result.passages]
+    assert len(set(labels)) == MAX_UNLISTED_SPEAKERS
+    assert labels[:4] == ["Speaker S1", "Speaker S1 (2)", "Speaker S1 (4)", "Speaker S1 (5)"]
+    assert "Speaker S1 (3)" not in labels
+
+
+def test_too_many_unlisted_ids_is_invalid_structure() -> None:
+    segments = [
+        {"start_ms": i, "end_ms": i + 1, "speaker": f"X{i}", "text": "Hello."} for i in range(MAX_UNLISTED_SPEAKERS + 1)
+    ]
+
+    result = _parse(_doc(speakers=[], segments=segments, warnings=[], stages=[]))
+
+    assert _issues(result.errors) == [("invalid_structure", f"$.segments[{MAX_UNLISTED_SPEAKERS}].speaker")]
+    assert result.passages == ()

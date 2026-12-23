@@ -48,6 +48,8 @@ _MAX_MESSAGE_CHARS = 300
 _MAX_NAME_CHARS = 80
 # Per-language models listed for one stage.
 _MAX_STAGE_MODELS = 10
+# Distinct speaker ids segments may use without ``speakers`` listing them; more is a broken file.
+MAX_UNLISTED_SPEAKERS = 500
 
 
 def is_speech_transcript(data: Any) -> bool:
@@ -129,6 +131,8 @@ class _SpeakerMap:
     labels: dict[str, str]
     taken: set[str] = field(init=False)
     unlisted: dict[str, _Unlisted] = field(default_factory=dict)
+    # Per stand-in base, the next number to try, so collisions cost linear work in total.
+    next_number: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.taken = set(self.labels.values())
@@ -139,6 +143,12 @@ class _SpeakerMap:
             return label
         entry = self.unlisted.get(speaker_id)
         if entry is None:
+            if len(self.unlisted) >= MAX_UNLISTED_SPEAKERS:
+                raise fatal(
+                    IssueCode.INVALID_STRUCTURE,
+                    f'More than {MAX_UNLISTED_SPEAKERS} speaker ids of the segments are not in "speakers".',
+                    path=f"{path}.speaker",
+                )
             entry = _Unlisted(self._stand_in(speaker_id), path)
             self.unlisted[speaker_id] = entry
         entry.segments += 1
@@ -148,12 +158,13 @@ class _SpeakerMap:
         clean = normalize(speaker_id[: _MAX_NAME_CHARS * 4])[:_MAX_NAME_CHARS].rstrip()
         if not clean:
             return ""
-        label = f"Speaker {clean}"
         # Never the label of a listed speaker (or of another stand-in): two voices must not merge.
-        number = 1
+        number = self.next_number.get(clean, 1)
+        label = f"Speaker {clean}" if number == 1 else f"Speaker {clean} ({number})"
         while label in self.taken:
             number += 1
             label = f"Speaker {clean} ({number})"
+        self.next_number[clean] = number + 1
         self.taken.add(label)
         return label
 
