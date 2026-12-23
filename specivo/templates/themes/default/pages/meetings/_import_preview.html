@@ -135,10 +135,15 @@
   <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if 'redactions' in preview.force_needed else 'note' }}" data-testid="import-redactions">
     <p><strong>{% trans %}Parts of this transcript were redacted{% endtrans %}</strong></p>
     <p>{% trans %}Importing brings the file's text in, including what was hidden.{% endtrans %}</p>
+    {% if preview.redactions_forbidden %}
+    {# The import service refuses anyone else (403): no confirmation and no Import button to offer. #}
+    <p data-testid="import-redactions-forbidden">{% trans %}Only an instance administrator signed in in a browser can import over a redacted transcript.{% endtrans %}</p>
+    {% else %}
     <label class="sp-import-choice sp-import-confirm">
       <input type="checkbox" name="force_redactions" value="1" data-sp-import-confirm data-testid="import-confirm-redactions">
       <span>{% trans %}Bring the redacted text back{% endtrans %}</span>
     </label>
+    {% endif %}
   </div>
   {% endif %}
   {% if preview.has_links %}
@@ -152,6 +157,7 @@
   </div>
   {% endif %}
 
+  {% if not preview.redactions_forbidden %}
   {% if preview.has_redactions or preview.has_links %}
   <p class="form-hint" id="sp-import-confirm-hint" {% if not preview.has_redactions %}data-sp-import-when="replace" {{ 'hidden' if not replacing }}{% endif %} data-testid="import-confirm-hint">{% trans %}Tick each confirmation above to import.{% endtrans %}</p>
   {% endif %}
@@ -163,5 +169,6 @@
             hx-post="{{ (import_url or meeting_url ~ 'import/') | prefixed }}" hx-encoding="multipart/form-data" hx-target="{{ result_target or '#sp-import-result' }}"
             data-sp-import-submit data-testid="import-submit">{% trans %}Import{% endtrans %}</button>
   </div>
+  {% endif %}
 {% endif %}
 </div>

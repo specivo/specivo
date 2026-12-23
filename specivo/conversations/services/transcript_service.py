@@ -38,6 +38,18 @@ Import
     - A meeting with redactions takes an import only with ``force_redactions``
       (409 ``transcript_has_redactions``): the file would bring the hidden
       words back (:mod:`specivo.conversations.services.transcript_redaction`).
+    - The flag is a confirmation, not a right: an import into a meeting with
+      redactions brings back what they hid, which is what undoing a redaction
+      does, so it needs the undo right as well
+      (``redaction_undo.can_undo``: an instance administrator in a browser
+      session). Anyone else (a meeting manager, any API key or agent, a login
+      token sent as Bearer, MCP) gets 403 ``transcript_redactions_forbidden``
+      whatever the flags, checked under the locks after the confirmation
+      (so the 409 above is unchanged) and before anything is written; the
+      refusal is audited (``transcript_import_refused``: codes and flags,
+      no text). This holds for an append too: the file appended may hold
+      the very words a redaction hid (the original file, or the speech
+      service's transcript of the recording), and nothing tells them apart.
     - The two flags confirm different consequences, so neither implies the
       other. Both are checked under the locks before anything is written; a
       refusal lists every consequence still unconfirmed in
@@ -100,7 +112,13 @@ from specivo.conversations import ports
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import ACTION_IMPORT, Passage, Speaker, normalize_label
-from specivo.conversations.policy import EVENT_TRANSCRIPT_IMPORTED, ConversationPolicy, TranscriptOwner, policy_for
+from specivo.conversations.policy import (
+    EVENT_TRANSCRIPT_IMPORT_REFUSED,
+    EVENT_TRANSCRIPT_IMPORTED,
+    ConversationPolicy,
+    TranscriptOwner,
+    policy_for,
+)
 from specivo.conversations.schemas.transcript import (
     ImportMode,
     ParsedPassageOut,
@@ -110,7 +128,13 @@ from specivo.conversations.schemas.transcript import (
     TranscriptImportOut,
     TranscriptPreviewOut,
 )
-from specivo.conversations.services import passage_hooks, passage_revisions, transcript_parsing, transcript_redaction
+from specivo.conversations.services import (
+    passage_hooks,
+    passage_revisions,
+    redaction_undo,
+    transcript_parsing,
+    transcript_redaction,
+)
 from specivo.conversations.services.conversation_service import take_numbers
 from specivo.conversations.services.speaker_service import SpeakerService, speaker_names
 from specivo.conversations.transcripts import ParsedPassage, ParseIssue, ParseResult
@@ -133,6 +157,7 @@ CODE_HAS_LINKS = "transcript_has_links"
 CODE_TOO_LONG = "transcript_too_long"
 CODE_HAS_REDACTIONS = "transcript_has_redactions"
 CODE_NEEDS_CONFIRMATION = "transcript_needs_confirmation"
+CODE_REDACTIONS_FORBIDDEN = "transcript_redactions_forbidden"
 #: The option that confirms each consequence an import is refused for until it is confirmed.
 FLAG_LINKS = "force_links"
 FLAG_REDACTIONS = "force_redactions"
@@ -225,6 +250,40 @@ def _needs_confirmation(consequences: _Consequences, upload: TranscriptUpload) -
         status_code=409,
         details=details,
     )
+
+
+def _redactions_forbidden() -> AppError:
+    """403 ``transcript_redactions_forbidden``: only who may undo a redaction may import over one."""
+    return AppError(
+        code=CODE_REDACTIONS_FORBIDDEN,
+        message=_(
+            "Parts of this transcript were redacted. Importing over it brings the hidden words back, "
+            "which only an instance administrator signed in in a browser may do; API keys, agents and "
+            "login tokens cannot."
+        ),
+        status_code=403,
+    )
+
+
+async def _check_may_restore(
+    session: AsyncSession,
+    policy: ConversationPolicy,
+    owner: TranscriptOwner,
+    actor: User,
+    consequences: _Consequences,
+    upload: TranscriptUpload,
+) -> None:
+    """Refuse (403, audited) an import over redactions by anyone who may not undo a redaction; see the module."""
+    if not consequences.redactions or redaction_undo.can_undo(actor):
+        return
+    details = {
+        "code": CODE_REDACTIONS_FORBIDDEN,
+        "mode": upload.mode,
+        "force_links": upload.force_links,
+        "force_redactions": upload.force_redactions,
+    }
+    await policy.audit_refusal(session, owner, actor, EVENT_TRANSCRIPT_IMPORT_REFUSED, details)
+    raise _redactions_forbidden()
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,6 +444,7 @@ class TranscriptService:
         refusal = _needs_confirmation(consequences, upload)
         if refusal is not None:
             raise refusal
+        await _check_may_restore(session, policy, owner, actor, consequences, upload)
         async with session.begin_nested():
             replaced = await self._clear(session, conversation, consequences, actor)
             await self._check_room(session, conversation, policy, upload, len(result.passages))

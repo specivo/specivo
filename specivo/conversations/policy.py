@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
 #: Generic names of the audit events a passage service writes; each policy maps them to its own event.
 EVENT_TRANSCRIPT_IMPORTED = "transcript_imported"
+EVENT_TRANSCRIPT_IMPORT_REFUSED = "transcript_import_refused"
 EVENT_TRANSCRIPT_VERIFIED = "transcript_verified"
 EVENT_TRANSCRIPT_UNVERIFIED = "transcript_unverified"
 EVENT_TRANSCRIPT_REDACTED = "transcript_redacted"
@@ -129,6 +130,21 @@ class ConversationPolicy(Protocol):
         details: dict[str, Any],
     ) -> None:
         """Write the owner's audit event for the generic *event*; *details* never hold text."""
+        ...
+
+    async def audit_refusal(
+        self,
+        session: AsyncSession,
+        owner: TranscriptOwner,
+        actor: User,
+        event: str,
+        details: dict[str, Any],
+    ) -> None:
+        """Audit a refused attempt (generic *event*), throttled, never in the caller's transaction.
+
+        The refusal rolls the caller's transaction back, so the row is written
+        after the response or in a session of its own; *details* hold codes, never text.
+        """
         ...
 
     async def announce(self, session: AsyncSession, owner: TranscriptOwner, actor: User, fields: list[str]) -> None:

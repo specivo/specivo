@@ -19,7 +19,10 @@ While the meeting has redactions, only someone who may see past them
 ``manage_project``) is shown or may import a waiting transcript, checked again
 after the import under the meeting's lock; :func:`drop_redacted` (the sweep)
 drops a waiting transcript once its meeting is redacted, and none is kept for
-a meeting that already has redactions when the result comes back.
+a meeting that already has redactions when the result comes back. Importing
+it into a meeting with redactions also needs the right to undo a redaction
+(an instance administrator in a browser), as any import does: the import
+service refuses anyone else (403 ``transcript_redactions_forbidden``).
 """
 
 from __future__ import annotations

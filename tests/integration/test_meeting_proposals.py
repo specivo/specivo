@@ -29,7 +29,7 @@ from specivo.testing.browser_client import cookie_headers, open_browser_session
 from tests.factories.issue import IssueFactory
 from tests.integration.meeting_outcomes_world import CUES, SECRET, build_outcomes_world, meeting
 from tests.integration.meeting_world import World, add_issue, call
-from tests.integration.passage_link_helpers import import_transcript
+from tests.integration.passage_link_helpers import import_transcript, vtt
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -352,8 +352,11 @@ async def test_an_accept_is_refused_once_the_transcript_moved_or_a_cited_passage
     # Citing a redacted passage now is dropped; its words do not travel in a proposal.
     dropped = await _propose(client, world, "agent_for_author", number, {**SUMMARY, "passage_numbers": [2]})
     assert dropped.json()["items"][0]["reason"] == "passage_redacted"
-    imported = await import_transcript(
-        client, world, number, ("Alex Kim", "One more thing."), mode="append", force_redactions="true"
+    # Only the instance administrator in a browser may import over a redaction.
+    files = {"file": ("call.vtt", vtt(("Alex Kim", "One more thing.")), "text/vtt")}
+    data = {"mode": "append", "force_redactions": "true"}
+    imported = await _browser(
+        client, db_session, world, "admin", "POST", f"{world.base}{number}/transcript/", files=files, data=data
     )
     assert imported.status_code == 201, imported.text
     resp = await _browser(client, db_session, world, "author", "POST", _path(world, number, f"{stale_id}/accept/"))

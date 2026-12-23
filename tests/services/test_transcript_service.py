@@ -11,6 +11,7 @@ statements; warnings are stored as counts.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import time
@@ -22,6 +23,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.conversation import KIND_MEETING
 from specivo.conversations.models.passage import Passage, PassageRevision, Speaker
 from specivo.conversations.policy import policy_for
 from specivo.conversations.services import transcript_parsing, transcript_service
@@ -33,6 +35,7 @@ from specivo.models.project import EnabledModule, Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
+from specivo.services import acting_principal
 from specivo.services.meeting_conversation import conversation_of
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.meeting import add_meeting
@@ -422,7 +425,9 @@ async def test_each_consequence_needs_its_own_flag(
     monkeypatch.setattr(transcript_service.transcript_redaction, "has_redactions", redacted)
 
     if code is None:
-        out = await _import(db_session, meeting, admin, canonical(SECOND), **flags)
+        # Going ahead over redactions takes an administrator in a browser (the undo right).
+        with acting_principal.signed_in(admin.id):
+            out = await _import(db_session, meeting, admin, canonical(SECOND), **flags)
         assert out.replaced == 3
         return
     with pytest.raises(AppError) as caught:
@@ -462,7 +467,7 @@ async def test_a_missing_redactions_flag_is_said_before_a_link_the_actor_may_not
     with pytest.raises(AppError) as caught:
         await _import(db_session, meeting, admin, canonical(SECOND), force_links=True)
     assert (caught.value.status_code, caught.value.code) == (409, "transcript_has_redactions")
-    with pytest.raises(AppError) as caught:
+    with acting_principal.signed_in(admin.id), pytest.raises(AppError) as caught:
         await _import(db_session, meeting, admin, canonical(SECOND), force_links=True, force_redactions=True)
     assert (caught.value.status_code, caught.value.code) == (403, "transcript_links_not_removable")
     assert [n for n, *_rest in await _passages(db_session, meeting)] == [1, 2, 3]
@@ -489,8 +494,49 @@ async def test_an_append_needs_no_links_flag_but_still_the_redactions_one(
     with pytest.raises(AppError) as caught:
         await _import(db_session, meeting, admin, canonical(SECOND), mode="append", force_links=True)
     assert caught.value.code == "transcript_has_redactions"
-    out = await _import(db_session, meeting, admin, canonical(SECOND), mode="append", force_redactions=True)
+    with acting_principal.signed_in(admin.id):
+        out = await _import(db_session, meeting, admin, canonical(SECOND), mode="append", force_redactions=True)
     assert out.replaced == 0 and out.passage_count == 5
+
+
+@pytest.mark.parametrize("mode", ["replace", "append"])
+@pytest.mark.parametrize("session", ["none", "login-token"])
+async def test_an_import_over_redactions_needs_the_undo_right(
+    db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch, mode: str, session: str
+) -> None:
+    """Confirmed or not, an administrator outside a browser session may not import over redactions."""
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+
+    async def always(_session: AsyncSession, _conversation_id: int) -> bool:
+        return True
+
+    refusals: list[tuple[str, dict[str, Any]]] = []
+
+    async def audit_refusal(_self: Any, _session: AsyncSession, _owner: Any, _actor: User, event: str, details: dict):
+        refusals.append((event, details))
+
+    monkeypatch.setattr(transcript_service.transcript_redaction, "has_redactions", always)
+    monkeypatch.setattr(type(policy_for(KIND_MEETING)), "audit_refusal", audit_refusal)
+    flags = {"mode": mode, "force_links": True, "force_redactions": True}
+
+    with pytest.raises(AppError) as unconfirmed:
+        await _import(db_session, meeting, admin, canonical(SECOND), mode=mode)
+    assert unconfirmed.value.status_code == 409 and refusals == []
+    with contextlib.ExitStack() as stack:
+        if session == "login-token":
+            stack.enter_context(acting_principal.signed_in(admin.id, by_token=True))
+        with pytest.raises(AppError) as caught:
+            await _import(db_session, meeting, admin, canonical(SECOND), **flags)
+
+    assert (caught.value.status_code, caught.value.code) == (403, "transcript_redactions_forbidden")
+    assert refusals == [
+        (
+            "transcript_import_refused",
+            {"code": "transcript_redactions_forbidden", **flags},
+        )
+    ]
+    assert [n for n, *_rest in await _passages(db_session, meeting)] == [1, 2, 3]
 
 
 # ---------------------------------------------------------------------------

@@ -227,6 +227,8 @@ MCP_WRITES: tuple[McpWrite, ...] = (
             "mode": "append",
             "force_redactions": True,
         },
+        # The canary transcript has redactions: only an instance administrator in a browser imports over them.
+        allowed_refused=True,
     ),
     McpWrite(
         "meeting_speakers.map",

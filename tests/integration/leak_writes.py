@@ -448,6 +448,9 @@ WRITES: tuple[WriteCase, ...] = (
         "POST",
         "/api/v1/projects/{}/meetings/{}/transcript/",
         _req_with("POST", lambda cw: f"{_base(cw)}/transcript/", _transcript_body),
+        ok=(403,),
+        writes=False,
+        note="the transcript has redactions: only an instance administrator in a browser imports over them",
     ),
     WriteCase(
         "passage.edit",

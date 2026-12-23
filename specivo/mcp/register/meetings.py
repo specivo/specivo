@@ -435,7 +435,8 @@ async def specivo_import_transcript(
         Field(
             description=(
                 "Confirm that importing into a transcript with redactions brings the file's text back, "
-                "hidden words too (audited)."
+                "hidden words too (audited). Not enough over MCP: importing over redactions needs an "
+                "instance administrator in the browser."
             )
         ),
     ] = False,
@@ -457,7 +458,10 @@ async def specivo_import_transcript(
     force_redactions for a transcript with redactions, whose hidden words the
     file brings back. Without the one needed the import is refused and the
     error names the flag (both when both apply). They replace the old single
-    force flag. A file the parser cannot read
+    force flag. A flag is a confirmation, not a right: importing over a
+    transcript with redactions needs an instance administrator in the
+    browser, so over MCP it is always refused (transcript_redactions_forbidden),
+    whatever the flags. A file the parser cannot read
     returns its errors with line numbers as the answer, and nothing is stored.
     After an import, speaker labels are matched to people where the name is
     unambiguous; map the rest with specivo_meeting_speakers. An agent acting

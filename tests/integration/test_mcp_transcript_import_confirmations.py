@@ -4,7 +4,10 @@ The consequences are simulated (a link check that always finds links, a
 meeting that always has redactions); the REST tests use real links and
 redactions. What is checked here is the tool's wiring: each flag reaches the
 service on its own, a refusal names the flags it needs, and the tool's audit
-row records both.
+row records both. No MCP caller may import over redactions (only an
+instance administrator in a browser may): with every flag set the tool is
+refused (``transcript_redactions_forbidden``) and the refusal audited; the
+tests of a stored import stand the undo right in (``may_undo``).
 """
 
 from __future__ import annotations
@@ -93,6 +96,39 @@ async def test_a_refusal_names_the_flags_still_needed(
     assert await passage_count(db_session, world, 1) == 3
 
 
+@pytest.fixture
+def may_undo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the caller undo redactions, as only an administrator in a browser may (never over MCP)."""
+    monkeypatch.setattr(transcript_service.redaction_undo, "can_undo", lambda _actor: True)
+
+
+@pytest.mark.parametrize("who", ["author", "admin", "agent_for_author"])
+@pytest.mark.parametrize("mode", ["replace", "append"])
+async def test_no_mcp_caller_imports_over_redactions_whatever_the_flags(
+    db_session: AsyncSession, world: World, who: str, mode: str
+) -> None:
+    message = await refused_fresh(
+        db_session,
+        world,
+        who,
+        specivo_import_transcript,
+        ref=REF,
+        content=plain_transcript(2, extra={1: "The vault code is 4417."}),
+        mode=mode,
+        force_links=True,
+        force_redactions=True,
+        dry_run=False,
+    )
+
+    assert "instance administrator" in message, message
+    assert await passage_count(db_session, world, 1) == 3
+    rows = await audit_rows(db_session, world.user(who).id, "meeting_transcript_import_refused")
+    assert [r.details["code"] for r in rows] == ["transcript_redactions_forbidden"]
+    assert (rows[0].details["mode"], rows[0].details["force_redactions"]) == (mode, True)
+    assert "4417" not in str(rows[0].details)
+
+
+@pytest.mark.usefixtures("may_undo")
 async def test_both_flags_import_and_the_tool_audit_records_them(db_session: AsyncSession, world: World) -> None:
     out = await _import(world, force_links=True, force_redactions=True)
 
@@ -105,6 +141,7 @@ async def test_both_flags_import_and_the_tool_audit_records_them(db_session: Asy
     assert (stored[-1].details["force_links"], stored[-1].details["force_redactions"]) == (True, True)
 
 
+@pytest.mark.usefixtures("may_undo")
 async def test_an_append_needs_only_the_redactions_flag(db_session: AsyncSession, world: World) -> None:
     out = await call(
         world,

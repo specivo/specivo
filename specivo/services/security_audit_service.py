@@ -144,6 +144,12 @@ class AuditEvent(StrEnum):
     MEETING_SERIES_UPDATED = "meeting_series_updated"
     MEETING_SERIES_DELETED = "meeting_series_deleted"
     MEETING_TRANSCRIPT_IMPORTED = "meeting_transcript_imported"
+    # A transcript import into a meeting with redactions refused because the principal may not undo a
+    # redaction (only an instance administrator in a browser may; ``transcript_redactions_forbidden``):
+    # ``number``, ``code``, ``mode``, the flags sent (``force_links``, ``force_redactions``), ``api_key_id``
+    # and ``on_behalf_of`` / ``autonomous``; never the file, its name or any text. Throttled per actor,
+    # key, meeting and code (``audit_throttle``).
+    MEETING_TRANSCRIPT_IMPORT_REFUSED = "meeting_transcript_import_refused"
     MEETING_SPEAKER_MAPPED = "meeting_speaker_mapped"
     # A transcript was marked verified, or stopped being so (``reason``: ``request`` or ``edited``).
     MEETING_TRANSCRIPT_VERIFIED = "meeting_transcript_verified"
@@ -732,6 +738,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.ACCESS_GRANTED,
             AuditEvent.ACCESS_DENIED,
             AuditEvent.RECURRING_AUTHOR_REFUSED,
+            AuditEvent.MEETING_TRANSCRIPT_IMPORT_REFUSED,
             AuditEvent.RESOURCE_ACCESS,
             AuditEvent.SEARCH_QUERY,
             AuditEvent.MEMBER_CHANGE,
