@@ -173,4 +173,10 @@ class SpeechImportIn(BaseModel):
 
     mode: ImportMode = Field(default="replace", description="replace the transcript, or append after it.")
     force_links: bool = Field(default=False, description="Confirms that a replace removes linked passages' links.")
-    force_redactions: bool = Field(default=False, description="Confirms that the import brings redacted text back.")
+    force_redactions: bool = Field(
+        default=False,
+        description=(
+            "Confirms that the import brings redacted text back. Only an instance administrator in a browser "
+            "may import over redactions (else 403 transcript_redactions_forbidden)."
+        ),
+    )

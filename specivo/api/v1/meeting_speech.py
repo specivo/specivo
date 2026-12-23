@@ -170,7 +170,11 @@ async def speech_import(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> TranscriptImportOut:
-    """Import the job's waiting transcript (replace or append); see the module docstring."""
+    """Import the job's waiting transcript (replace or append); see the module docstring.
+
+    Into a meeting with redactions only an instance administrator in a browser may import
+    (403 ``transcript_redactions_forbidden`` for anyone else, after the 409 confirmations).
+    """
     _project, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     job = await pending_imports.pending_job(db, meeting, job_id, current_user)
     upload = pending_imports.upload_of(

@@ -51,6 +51,7 @@ from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
 from specivo.conversations.models.passage import REDACTED_PLACEHOLDER
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
+    EVENT_TRANSCRIPT_IMPORT_REFUSED,
     EVENT_TRANSCRIPT_IMPORTED,
     EVENT_TRANSCRIPT_REDACTED,
     EVENT_TRANSCRIPT_REDACTION_PURGED,
@@ -168,6 +169,7 @@ from specivo.conversations.services.transcript_redaction import list_for_reader 
 from specivo.conversations.services.transcript_review import CODE_HAS_LINKS as PASSAGE_HAS_LINKS
 from specivo.conversations.services.transcript_review import TranscriptReviewService
 from specivo.conversations.services.transcript_service import (
+    CODE_REDACTIONS_FORBIDDEN,
     PassageFilters,
     TranscriptService,
     TranscriptUpload,
@@ -189,6 +191,8 @@ __all__ = [
     "ACCESS_MEMBERS",
     "ACCESS_PROJECT",
     "EVENT_SPEAKER_MAPPED",
+    "CODE_REDACTIONS_FORBIDDEN",
+    "EVENT_TRANSCRIPT_IMPORT_REFUSED",
     "EVENT_TRANSCRIPT_IMPORTED",
     "EVENT_TRANSCRIPT_REDACTED",
     "EVENT_TRANSCRIPT_REDACTION_PURGED",

@@ -4,6 +4,9 @@ A replace that removes linked passages needs ``force_links``; an import into
 a transcript with redactions needs ``force_redactions``. Neither flag stands
 in for the other, every 409 names the flags still missing in
 ``details.confirmations``, and the old single ``force`` is refused by name.
+An import that goes ahead over redactions is made by the instance
+administrator in a browser, the only one who may
+(``test_transcript_import_redaction_right``).
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from specivo.models.meeting import Meeting
 from specivo.models.passage_link import PassageLink
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.testing.conftest_base import only_own_audit_rows
+from tests.integration.browser_session import browser_headers
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
 from tests.integration.passage_link_helpers import import_transcript, link, session_headers, vtt
 
@@ -51,6 +55,13 @@ async def _meeting(client: AsyncClient, world: World, *, linked: bool, redacted:
         resp = await client.post(f"{world.base}{number}/passages/2/redact/", json={}, headers=headers)
         assert resp.status_code == 200, resp.text
     return number
+
+
+async def _as_admin(client: AsyncClient, world: World, number: int, *cues: tuple[str, str], **data: str) -> Response:
+    """An import by the instance administrator signed in in a browser: who may import over redactions."""
+    headers = await browser_headers(client, world.user("admin").login)
+    files = {"file": ("call.vtt", vtt(*cues), "text/vtt")}
+    return await client.post(f"{world.base}{number}/transcript/", files=files, data=data, headers=headers)
 
 
 def _error(resp: Response) -> dict:
@@ -103,7 +114,7 @@ async def test_both_flags_replace_a_linked_redacted_transcript_and_the_audit_row
 ) -> None:
     number = await _meeting(client, world, linked=True, redacted=True, db=db_session)
 
-    resp = await import_transcript(client, world, number, NEW, force_links="true", force_redactions="true")
+    resp = await _as_admin(client, world, number, NEW, force_links="true", force_redactions="true")
 
     assert resp.status_code == 201, resp.text
     assert await _texts(client, world, number) == ["A fresh first line."]
@@ -143,7 +154,8 @@ async def test_the_one_flag_a_replace_needs_is_enough(
         assert wrong.status_code == 409, wrong.text
         assert _error(wrong)["details"]["confirmations"] == [LINKS if linked else REDACTIONS]
 
-    resp = await import_transcript(client, world, number, NEW, **flags)
+    importer = _as_admin if redacted else import_transcript
+    resp = await importer(client, world, number, NEW, **flags)
     assert resp.status_code == 201, resp.text
     assert await _texts(client, world, number) == ["A fresh first line."]
 
@@ -156,7 +168,7 @@ async def test_an_append_keeps_the_links_and_needs_only_the_redactions_flag(
     refused = await import_transcript(client, world, number, NEW, mode="append", force_links="true")
     assert refused.status_code == 409 and _error(refused)["code"] == "transcript_has_redactions", refused.text
 
-    resp = await import_transcript(client, world, number, NEW, mode="append", force_redactions="true")
+    resp = await _as_admin(client, world, number, NEW, mode="append", force_redactions="true")
     assert resp.status_code == 201, resp.text
     assert await _link_count(db_session, world, number) == 1
 
@@ -187,5 +199,6 @@ async def test_json_takes_the_two_flags_too(client: AsyncClient, world: World, d
     refused = await call(client, world, "author", "POST", path, json=body)
     assert refused.status_code == 409 and _error(refused)["code"] == "transcript_has_redactions", refused.text
 
-    done = await call(client, world, "author", "POST", path, json={**body, "force_redactions": True})
+    headers = await browser_headers(client, world.user("admin").login)
+    done = await client.post(path, json={**body, "force_redactions": True}, headers=headers)
     assert done.status_code == 201, done.text

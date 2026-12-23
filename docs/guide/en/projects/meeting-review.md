@@ -169,7 +169,8 @@ Only an instance administrator can undo a redaction (see
 [Undoing a redaction](#undoing-a-redaction)). A redaction is made through the REST API from a signed-in session
 (`POST /api/v1/projects/ACME/meetings/12/passages/34/redact/`), by someone who may review the
 transcript; API keys cannot redact. Importing the transcript again into a meeting with redactions
-brings the file's text back, so the import dialog asks first (see
+brings the file's text back, so the import dialog asks first, and only an instance administrator
+signed in in a browser may do it, as for an undo (see
 [A meeting that already has a transcript](meetings.md#a-meeting-that-already-has-a-transcript)).
 
 ### Undoing a redaction

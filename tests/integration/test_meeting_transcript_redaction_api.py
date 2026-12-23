@@ -292,7 +292,9 @@ async def test_a_number_merged_into_a_live_passage_points_at_it(client: AsyncCli
     assert resp.json()["errors"][0]["details"]["into"] == 2
 
 
-async def test_an_import_into_a_redacted_meeting_needs_force_redactions(client: AsyncClient, world: World) -> None:
+async def test_an_import_into_a_redacted_meeting_needs_force_redactions_and_the_undo_right(
+    client: AsyncClient, world: World
+) -> None:
     number = await _meeting_with_history(client, world)
     resp = await _redact(client, world, number, 2, await _session(client, world, "author"))
     assert resp.status_code == 200, resp.text
@@ -303,6 +305,9 @@ async def test_an_import_into_a_redacted_meeting_needs_force_redactions(client: 
     resp = await call(
         client, world, "author", "POST", path, files=files, data={"mode": "append", "force_redactions": "true"}
     )
+    assert resp.status_code == 403 and _code(resp) == "transcript_redactions_forbidden"
+    data = {"mode": "append", "force_redactions": "true"}
+    resp = await client.post(path, files=files, data=data, headers=await _session(client, world, "admin"))
     assert resp.status_code == 201, resp.text
 
 

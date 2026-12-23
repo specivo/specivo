@@ -238,11 +238,18 @@ every one the preview shows:
   passages**. Adding after it keeps them, so this one is not asked then.
 - **Parts of this transcript were redacted.** Importing brings the file's text in again, including
   what was hidden: tick **Bring the redacted text back** (see
-  [Redacted text](meeting-review.md#redacted-text)).
+  [Redacted text](meeting-review.md#redacted-text)). That works like undoing the redaction, so only
+  an instance administrator signed in in a browser can do it; anyone else sees why and no **Import**
+  button, whether replacing or adding after it.
 
 Ticking one never confirms the other. Through the REST API or an agent the two are separate flags,
 `force_links` and `force_redactions`; an import that lacks one is refused with `409`, and the error
-names the flag it needs (both when both apply).
+names the flag it needs (both when both apply). A flag is a confirmation, not a right: an import
+into a meeting with redactions through an API key, an agent or a login token is refused with `403`
+(`transcript_redactions_forbidden`) whatever the flags say, and the refused attempt is recorded in the
+security audit log (`meeting_transcript_import_refused`). A meeting keeps counting as redacted after a
+replace and after a purge, until each redaction is undone, so every later import into it stays with the
+administrator.
 
 ![The import dialog asking to replace a linked transcript](../../assets/img/meeting-import-links.webp)
 

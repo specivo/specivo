@@ -42,7 +42,8 @@ class TranscriptOptions(BaseModel):
         default=False,
         description=(
             "Confirms that importing into a transcript with redactions brings the file's text back, "
-            "hidden words too (else 409 transcript_has_redactions; audited)"
+            "hidden words too (else 409 transcript_has_redactions; audited). Only an instance administrator "
+            "in a browser may import over redactions: anyone else gets 403 transcript_redactions_forbidden"
         ),
     )
 

@@ -19,7 +19,9 @@ conversation with the meeting.
 - the time of a passage: the meeting's start plus ``start_ms``;
 - audit events ``meeting_transcript_*`` and ``meeting_speaker_mapped``
   (resource ``meeting``, its number, never text), and ``meeting.updated``
-  for its readers;
+  for its readers; a refused attempt (``meeting_transcript_import_refused``)
+  goes through ``audit_throttle`` (one row a minute per actor, key, meeting
+  and code), outside the transaction its refusal rolls back;
 - the transcript status on the meeting row (:class:`~specivo.conversations.policy.TranscriptOwner`);
 - the roster for speaker matching, adding a mapped speaker as a participant,
   and pruning external people a restricted meeting no longer names.
@@ -54,6 +56,7 @@ from specivo.models.meeting_series import MeetingSeries
 from specivo.models.passage_link import PassageLink
 from specivo.models.user import User
 from specivo.services import (
+    audit_throttle,
     conversation_references,  # noqa: F401  (registers the delete listeners)
     domain_events,
 )
@@ -65,9 +68,12 @@ if TYPE_CHECKING:
     from fastapi import Request
 
 _audit = SecurityAuditService()
+#: The throttle of refused attempts (``audit_refusal``): one row a minute per key, kept per process without Valkey.
+_REFUSAL_POLICY = audit_throttle.Policy(local_fallback=True)
 
 _EVENTS: dict[str, AuditEvent] = {
     conversations.EVENT_TRANSCRIPT_IMPORTED: AuditEvent.MEETING_TRANSCRIPT_IMPORTED,
+    conversations.EVENT_TRANSCRIPT_IMPORT_REFUSED: AuditEvent.MEETING_TRANSCRIPT_IMPORT_REFUSED,
     conversations.EVENT_TRANSCRIPT_VERIFIED: AuditEvent.MEETING_TRANSCRIPT_VERIFIED,
     conversations.EVENT_TRANSCRIPT_UNVERIFIED: AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED,
     conversations.EVENT_TRANSCRIPT_REDACTED: AuditEvent.MEETING_TRANSCRIPT_REDACTED,
@@ -235,6 +241,36 @@ class MeetingPolicy:
         await _audit.log_event(
             session,
             _EVENTS[event],
+            user_id=actor.id,
+            resource_type="meeting",
+            resource_id=meeting.id,
+            project_id=meeting.project_id,
+            details=payload,
+        )
+
+    async def audit_refusal(
+        self,
+        session: AsyncSession,
+        owner: conversations.TranscriptOwner,
+        actor: User,
+        event: str,
+        details: dict[str, Any],
+    ) -> None:
+        from specivo.services import acting_principal
+        from specivo.services.meeting_service import principal_details
+
+        meeting = _meeting(owner)
+        principal = acting_principal.principal_for(actor.id)
+        key_id = principal.api_key_id if principal is not None else None
+        audit_event = _EVENTS[event]
+        payload: dict[str, Any] = {"number": meeting.number, "api_key_id": key_id, **details}
+        payload.update(principal_details(actor))
+        await audit_throttle.write(
+            session,
+            f"{audit_event}:{meeting.id}:{actor.id}:{key_id or '-'}:{details.get('code', '-')}",
+            audit_event,
+            # Anyone who manages meetings can repeat it at will: throttled in this process while Valkey is down.
+            policy=_REFUSAL_POLICY,
             user_id=actor.id,
             resource_type="meeting",
             resource_id=meeting.id,

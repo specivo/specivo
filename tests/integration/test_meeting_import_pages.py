@@ -20,7 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.passage import Passage, Speaker
 from specivo.models.meeting import ExternalParticipant, Meeting
-from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting
+from specivo.models.security_audit import SecurityAuditLog
+from tests.integration.browser_session import browser_headers
+from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting, forget_audit_throttle
 from tests.integration.passage_link_helpers import link
 from tests.integration.test_meeting_pages import cookies, get
 
@@ -78,6 +80,19 @@ async def post(
         files=files,
         cookies={**cookies(world.user(who)), "csrf_token": csrf},
         headers={"x-csrf-token": csrf, "hx-request": "true"},
+        follow_redirects=False,
+    )
+
+
+async def admin_post(client: AsyncClient, world: World, url: str, content: bytes, **data: str) -> Response:
+    """A post of the dialog by the instance administrator signed in in a browser (session with its binding)."""
+    headers = await browser_headers(client, world.user("admin").login)
+    client.cookies.clear()
+    return await client.post(
+        url,
+        data={"csrf_token": headers["x-csrf-token"], "source": "file", **data},
+        files={"file": ("call.vtt", content, "application/octet-stream")},
+        headers={**headers, "hx-request": "true"},
         follow_redirects=False,
     )
 
@@ -597,21 +612,82 @@ async def test_a_redacted_transcript_is_said_before_import_in_either_mode(client
     assert (await import_file(client, world, number, "call.vtt", GOOD_VTT.encode())).status_code == 204
     redacted = await _redact(client, world, number, 1, await _session(client, world, "author"))
     assert redacted.status_code == 200, redacted.text
+    url = page_url(world, number)
 
     for mode in ("replace", "append"):
-        preview = await preview_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode=mode)
+        preview = await admin_post(client, world, url + "import/preview/", GOOD_VTT.encode(), mode=mode)
         # Said up front, with its own checkbox; Import waits for it.
         assert 'data-testid="import-redactions"' in preview.text
         assert 'name="force_redactions" value="1" data-sp-import-confirm' in preview.text
         assert 'data-testid="import-confirm-links"' not in preview.text
+        assert 'data-testid="import-redactions-forbidden"' not in preview.text
         assert _submit_disabled(preview.text)
 
     # The links flag does not confirm the redactions; their own flag does.
-    refused = await import_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode="append", force_links="1")
+    refused = await admin_post(client, world, url + "import/", GOOD_VTT.encode(), mode="append", force_links="1")
     assert refused.status_code == 200, refused.text
     assert 'role="alert" data-testid="import-redactions"' in refused.text
-    done = await import_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode="append", force_redactions="1")
+    done = await admin_post(client, world, url + "import/", GOOD_VTT.encode(), mode="append", force_redactions="1")
     assert done.status_code == 204, done.text
+
+
+async def test_a_manager_is_told_only_an_administrator_imports_over_redactions(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    from tests.integration.test_meeting_transcript_redaction_api import _redact, _session
+
+    number = (await create_meeting(client, world))["number"]
+    assert (await import_file(client, world, number, "call.vtt", GOOD_VTT.encode())).status_code == 204
+    redacted = await _redact(client, world, number, 1, await _session(client, world, "author"))
+    assert redacted.status_code == 200, redacted.text
+    before = await stored(db_session, number, world)
+    await forget_audit_throttle()
+
+    for mode in ("replace", "append"):
+        preview = await preview_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode=mode)
+        assert 'data-testid="import-redactions-forbidden"' in preview.text
+        assert 'data-testid="import-confirm-redactions"' not in preview.text
+        assert 'data-testid="import-submit"' not in preview.text
+
+        # Posting the flags anyway (a hand-made form) is refused too, said in the dialog, and nothing is stored.
+        sent = {"mode": mode, "force_links": "1", "force_redactions": "1"}
+        refused = await import_file(client, world, number, "call.vtt", GOOD_VTT.encode(), **sent)
+        assert refused.status_code == 200, refused.text
+        assert 'data-testid="import-redactions-forbidden"' in refused.text
+        assert 'data-testid="import-submit"' not in refused.text
+        assert await stored(db_session, number, world) == before
+    texts = await call(client, world, "author", "GET", f"{world.base}{number}/passages/")
+    assert [p["text"] for p in texts.json()["items"]][0] == "[redacted]"
+    rows = await db_session.scalars(
+        select(SecurityAuditLog.details).where(
+            SecurityAuditLog.event_type == "meeting_transcript_import_refused",
+            SecurityAuditLog.user_id == world.user("author").id,
+        )
+    )
+    assert [d["code"] for d in rows] == ["transcript_redactions_forbidden"]  # one a minute per actor and meeting
+
+
+async def test_a_redaction_made_after_the_preview_is_said_on_import(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    from tests.integration.test_meeting_transcript_redaction_api import _redact, _session
+
+    number = (await create_meeting(client, world))["number"]
+    assert (await import_file(client, world, number, "call.vtt", GOOD_VTT.encode())).status_code == 204
+    preview = await preview_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode="append")
+    assert 'data-testid="import-submit"' in preview.text
+    assert 'data-testid="import-redactions"' not in preview.text
+    redacted = await _redact(client, world, number, 2, await _session(client, world, "author"))
+    assert redacted.status_code == 200, redacted.text
+    before = await stored(db_session, number, world)
+
+    refused = await import_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode="append")
+
+    assert refused.status_code == 200, refused.text
+    assert 'role="alert" data-testid="import-redactions"' in refused.text
+    assert 'data-testid="import-redactions-forbidden"' in refused.text
+    assert 'data-testid="import-submit"' not in refused.text
+    assert await stored(db_session, number, world) == before
 
 
 async def test_a_linked_and_redacted_transcript_asks_for_both_confirmations(
@@ -625,8 +701,9 @@ async def test_a_linked_and_redacted_transcript_asks_for_both_confirmations(
     assert (await link(client, world, "author", number, 1, f"{world.project.key}-1")).status_code == 201
     redacted = await _redact(client, world, number, 3, await _session(client, world, "author"))
     assert redacted.status_code == 200, redacted.text
+    url = page_url(world, number)
 
-    preview = await preview_file(client, world, number, "call.vtt", BROKEN_VTT.encode())
+    preview = await admin_post(client, world, url + "import/preview/", BROKEN_VTT.encode())
     assert 'data-testid="import-confirm-links"' in preview.text
     assert 'data-testid="import-confirm-redactions"' in preview.text
     assert _submit_disabled(preview.text)
@@ -637,16 +714,14 @@ async def test_a_linked_and_redacted_transcript_asks_for_both_confirmations(
         ({"force_links": "1"}, ("redactions",)),
         ({"force_redactions": "1"}, ("links",)),
     ):
-        refused = await import_file(client, world, number, "call.vtt", BROKEN_VTT.encode(), **sent)
+        refused = await admin_post(client, world, url + "import/", BROKEN_VTT.encode(), **sent)
         assert refused.status_code == 200, refused.text
         assert ('role="alert" data-sp-import-when="replace"' in refused.text) == ("links" in alerts), sent
         assert ('role="alert" data-testid="import-redactions"' in refused.text) == ("redactions" in alerts), sent
     texts = await call(client, world, "author", "GET", f"{world.base}{number}/passages/")
     assert [p["text"] for p in texts.json()["items"]][0] == "Shall we start with the delivery dates?"
 
-    both = await import_file(
-        client, world, number, "call.vtt", BROKEN_VTT.encode(), force_links="1", force_redactions="1"
-    )
+    both = await admin_post(client, world, url + "import/", BROKEN_VTT.encode(), force_links="1", force_redactions="1")
     assert both.status_code == 204, both.text
     texts = await call(client, world, "author", "GET", f"{world.base}{number}/passages/")
     assert [p["text"] for p in texts.json()["items"]][0] == "Shall we start?"
