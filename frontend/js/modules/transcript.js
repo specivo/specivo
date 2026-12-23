@@ -11,7 +11,8 @@
    - A click anywhere else on a passage row does the same, without scrolling the row: not in review
      mode, not on a link, button or other control inside the row (PASSAGE_CONTROLS), not with Shift,
      Ctrl, Cmd or Alt held (those select passages), and not while text is selected or when the click
-     ends a drag over the words or clears a selection (the selection toolbar keeps working).
+     ends a drag or clears a selection (the selection toolbar keeps working). It waits ROW_JUMP_DELAY
+     for a second click: a double click selects a word and does not jump.
    - The search form fetches the matching passages into the list instead of reloading the page;
      "Show in the transcript" on a match loads the whole transcript up to it and goes there.
    - The next page loads through one function, loadNextPage(): when the "load more" item scrolls into
@@ -244,16 +245,10 @@ function playFrom(box, item) {
     const player = document.querySelector('[data-sp-transcript-player]');
     const seek = item && item.getAttribute('data-seek');
     if (!player || seek === null || seek === undefined) return;
-    const go = () => {
-        player.currentTime = Number(seek);
-        const playing = player.play();
-        if (playing && playing.catch) {
-            playing.catch(() => {
-                const status = box.querySelector('[data-sp-transcript-status]');
-                if (status) status.textContent = box.getAttribute('data-press-play') || '';
-            });
-        }
-    };
+    const go = () => seekAndPlay(player, seek, () => {
+        const status = box.querySelector('[data-sp-transcript-status]');
+        if (status) status.textContent = box.getAttribute('data-press-play') || '';
+    });
     if (player.readyState >= 1) go();
     else player.addEventListener('loadedmetadata', go, { once: true });
 }
@@ -263,12 +258,13 @@ function playerFor(box) {
         || document.querySelector('[data-sp-transcript-player]');
 }
 
-/* Seek *player* to *seek* seconds (a data-seek value) and play; nothing without either. */
-function seekAndPlay(player, seek) {
+/* Seek *player* to *seek* seconds (a data-seek value) and play; nothing without either. *refused* runs
+   when the browser does not let the page start playing. */
+function seekAndPlay(player, seek, refused = () => {}) {
     if (!player || seek === null || seek === undefined) return;
     player.currentTime = Number(seek);
     const playing = player.play();
-    if (playing && playing.catch) playing.catch(() => {});
+    if (playing && playing.catch) playing.catch(refused);
 }
 
 /** Whether a click on a passage time was handled (it was one). */
@@ -289,8 +285,29 @@ function textSelected() {
     return Boolean(selection && !selection.isCollapsed);
 }
 
-/** Whether a press started while text was selected: its click clears that selection, it does not jump. */
-const press = { onSelection: false };
+/** How far (px) the pointer may move between press and release for a click that is not a drag. */
+const DRAG_PX = 4;
+/** How long (ms) a row click waits for a second click (a double click selects a word, it does not jump). */
+const ROW_JUMP_DELAY = 250;
+
+/** The last press in the transcript: where it started, whether text was selected then (its click clears
+    that selection, it does not jump), and the row jump waiting for a possible second click. */
+const press = { x: 0, y: 0, onSelection: false, timer: 0 };
+
+function onPress(event) {
+    press.x = event.clientX;
+    press.y = event.clientY;
+    press.onSelection = textSelected();
+}
+
+/* Whether this click ends a press that cannot jump: it started on a selection or dragged (over the words:
+   transcript-select.js may turn the words into its own selection before the click). A click without a
+   press (detail 0: a script, assistive technology) never counts as one. */
+function pressedAway(event) {
+    if (event.detail === 0) return false;
+    const moved = Math.abs(event.clientX - press.x) > DRAG_PX || Math.abs(event.clientY - press.y) > DRAG_PX;
+    return press.onSelection || moved;
+}
 
 /* A click that is not a plain jump to its row: see the module docstring. */
 function notARowJump(event, box) {
@@ -300,18 +317,23 @@ function notARowJump(event, box) {
     return Boolean(event.target.closest(PASSAGE_CONTROLS));
 }
 
-/* A click on a passage row plays the recording from that passage. */
+/* A click on a passage row plays the recording from that passage, once no second click (a double click
+   on a word) has come and no text is selected. */
 function onRowClick(event, box) {
-    const onSelection = press.onSelection;
+    window.clearTimeout(press.timer);
+    const away = pressedAway(event);
     press.onSelection = false;
-    if (onSelection || notARowJump(event, box)) return;
+    if (away || notARowJump(event, box)) return;
     const item = event.target.closest('.sp-transcript-passage[data-seek]');
     const player = playerFor(box);
     if (!item || !box.contains(item) || !player) return;
-    window.history.replaceState(null, '', `#${item.id}`);
-    // The row is where the reader clicked: it is marked and focused, not scrolled.
-    markCurrent(item, { scroll: null });
-    seekAndPlay(player, item.getAttribute('data-seek'));
+    press.timer = window.setTimeout(() => {
+        if (textSelected() || !item.isConnected || box.classList.contains('sp-transcript-reviewing')) return;
+        window.history.replaceState(null, '', `#${item.id}`);
+        // The row is where the reader clicked: it is marked and focused, not scrolled.
+        markCurrent(item, { scroll: null });
+        seekAndPlay(player, item.getAttribute('data-seek'));
+    }, ROW_JUMP_DELAY);
 }
 
 async function search(box, form) {
@@ -373,7 +395,8 @@ export function initTranscript() {
         }
         if (!onTimeClick(event, box)) onRowClick(event, box);
     });
-    box.addEventListener('pointerdown', () => { press.onSelection = textSelected(); });
+    box.addEventListener('pointerdown', onPress);
+    box.addEventListener('pointercancel', () => { press.onSelection = false; });
     const form = box.querySelector('[data-sp-transcript-search]');
     if (form) {
         form.addEventListener('submit', (event) => {
