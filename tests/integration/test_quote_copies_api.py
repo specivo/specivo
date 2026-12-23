@@ -306,7 +306,7 @@ async def test_a_replaced_transcript_makes_its_copies_unknown_and_any_redaction_
 ) -> None:
     number = await _meeting(client, world)
     made = await _issue(client, world, number, [{"from": 2}], copy_quote=True)
-    forced = await import_transcript(client, world, number, ("Alex Kim", "A new first line."), force="true")
+    forced = await import_transcript(client, world, number, ("Alex Kim", "A new first line."), force_links="true")
     assert forced.status_code == 201, forced.text
     [row] = await _copies(db_session, made["issue_id"])
     assert row.quote_copy == "unknown" and row.link_id is None  # the link went with the passages

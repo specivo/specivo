@@ -80,7 +80,8 @@ class TranscriptIn:
     format: str | None = None
     mode: str = "replace"
     offset_ms: int = 0
-    force: bool = False
+    force_links: bool = False
+    force_redactions: bool = False
     filename: str | None = None
     dry_run: bool = True
 
@@ -243,9 +244,14 @@ def _upload(data: TranscriptIn) -> conversations.TranscriptUpload:
             message=f"content is larger than {limit // 1024} KiB; import larger files through the REST API",
             field="content",
         )
-    options = validated(
-        TranscriptOptions, {"format": data.format, "mode": data.mode, "offset_ms": data.offset_ms, "force": data.force}
-    )
+    values = {
+        "format": data.format,
+        "mode": data.mode,
+        "offset_ms": data.offset_ms,
+        "force_links": data.force_links,
+        "force_redactions": data.force_redactions,
+    }
+    options = validated(TranscriptOptions, values)
     filename = one_line(data.filename.strip())[:255] if data.filename and data.filename.strip() else None
     return conversations.TranscriptUpload(
         content=raw,
@@ -253,7 +259,8 @@ def _upload(data: TranscriptIn) -> conversations.TranscriptUpload:
         format=options.format,
         mode=options.mode,
         offset_ms=options.offset_ms,
-        force=options.force,
+        force_links=options.force_links,
+        force_redactions=options.force_redactions,
     )
 
 
@@ -283,7 +290,13 @@ async def _import_transcript(session: AsyncSession, user: User, ref: str, data: 
         user,
         AuditEvent.RESOURCE_ACCESS,
         "import_transcript",
-        {**details, "mode": upload.mode, **principal_details(user)},
+        {
+            **details,
+            "mode": upload.mode,
+            "force_links": upload.force_links,
+            "force_redactions": upload.force_redactions,
+            **principal_details(user),
+        },
         project_id=project.id,
     )
     return "\n".join(lines)

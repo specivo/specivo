@@ -7,7 +7,9 @@
    - Preview posts the form with htmx and puts the report under the fields. Changing the file,
      the text, the format or the offset clears the report, so Import (a button of the report)
      always imports what was previewed. The report's own choice (replace or add after) shows the
-     matching button: "Replace anyway" when replacing would remove linked passages.
+     warnings that apply to it. Each consequence shown (removing links on a replace, bringing back
+     redacted text) has its own checkbox, sent as its own flag; Import stays disabled until every
+     shown one is ticked. A hidden one (links, when adding after) is disabled, so it is not sent.
    - The server answers a refusal the person can act on with a report too (any status); a
      stored import answers HX-Redirect. After a swap the report's heading takes the focus.
    - On opening, the title takes the focus; closing gives it back to the button (modal.js).
@@ -49,12 +51,24 @@ function showSource(dialog, source) {
     });
 }
 
+/** Import is enabled only when every confirmation that applies is ticked; one that does not is not sent. */
+function syncConfirmations(dialog) {
+    let missing = false;
+    dialog.querySelectorAll('[data-sp-import-confirm]').forEach((box) => {
+        const applies = !box.closest('[hidden]');
+        box.disabled = !applies;
+        if (applies && !box.checked) missing = true;
+    });
+    dialog.querySelectorAll('[data-sp-import-submit]').forEach((button) => { button.disabled = missing; });
+}
+
 function showMode(dialog) {
     const chosen = dialog.querySelector('[data-sp-import-mode]:checked');
     const mode = chosen ? chosen.value : 'replace';
     dialog.querySelectorAll('[data-sp-import-when]').forEach((el) => {
         el.hidden = el.getAttribute('data-sp-import-when') !== mode;
     });
+    syncConfirmations(dialog);
 }
 
 function initImportDialog(dialog) {
@@ -69,6 +83,8 @@ function initImportDialog(dialog) {
             clearReport(dialog);
         } else if (target.matches('[data-sp-import-mode]')) {
             showMode(dialog);
+        } else if (target.matches('[data-sp-import-confirm]')) {
+            syncConfirmations(dialog);
         } else if (target.closest('.sp-import-source, .sp-import-options')) {
             clearReport(dialog);
         }

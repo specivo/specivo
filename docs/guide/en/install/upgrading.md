@@ -268,6 +268,20 @@ action item. A decision whose passages were deleted before the upgrade
 lost its excerpt and is not listed. In the REST response, `quote_copies` gets a `decisions` list and
 every entry a `kind` (`issue` or `decision`); `hidden_count` counts both. No action is needed.
 
+### Transcript import: two confirmations instead of `force`
+
+The transcript import no longer takes `force`. Two flags confirm its two consequences, and neither
+implies the other: `force_links` lets a replace remove the links, decisions and action items on the
+current passages, and `force_redactions` lets an import into a transcript with redactions bring the
+file's text back, hidden words included. This applies to the REST upload
+(`POST /api/v1/projects/{key}/meetings/{n}/transcript/`, as form or JSON fields) and to the MCP
+tool `specivo_import_transcript`. An import without a flag it needs answers `409`
+`transcript_has_links` or `transcript_has_redactions`, or `transcript_needs_confirmation` when both
+are missing; `details.confirmations` lists each `code` with the `flag` that confirms it. A REST
+request that still sends `force` is refused with `422` (field `force`). The audit event
+`meeting_transcript_imported` records `force_links` and `force_redactions` instead of `force`.
+Update scripts and agents that send `force`; nothing else needs doing.
+
 ### Three avatar colours are a little darker (migration `0200`)
 
 Initials on `#5B8C5A`, `#B85C4A` and `#6B7B8D` stayed below 4.5:1 contrast, so the default avatar

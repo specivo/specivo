@@ -556,7 +556,7 @@ count is lost if its worker stops first; that is logged as a warning.
 | `meeting_passage_rule_links_added` | the person or agent whose transcript import or passage edit made the issue-key rule run | `number` (the meeting's) and `conversation_id` (its transcript's), and `links`: each link the rule made to an issue of another project, with its `id`, `issue_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous`. Keys the rule could not link are never named |
 
 While a passage is linked to an issue or a wiki page, it cannot be deleted, and its transcript
-cannot be replaced without `force`. A link whose target is out of reach, a wiki
+cannot be replaced without `force_links`. A link whose target is out of reach, a wiki
 page in the trash or an item of a project whose module is switched off, does not block either:
 nobody can remove it by hand, so the delete or the replace removes it with the passages. Because
 the page can be restored or the module switched back on, each such removal is recorded here, with

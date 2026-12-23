@@ -390,7 +390,8 @@ async def specivo_update_meeting(  # noqa: PLR0913
         "format": "Detected when omitted.",
         "mode": "replace (default) or append.",
         "offset_ms": "Added to every time (for append).",
-        "force": "Replace despite links or redactions.",
+        "force_links": "Confirm a replace removes links.",
+        "force_redactions": "Confirm redacted text comes back.",
         "filename": "Helps detect the format.",
         "dry_run": "true: report only (default).",
     },
@@ -417,9 +418,23 @@ async def specivo_import_transcript(
     offset_ms: Annotated[
         int, Field(description="Milliseconds added to every passage time, e.g. for a second recording appended.", ge=0)
     ] = 0,
-    force: Annotated[
+    force_links: Annotated[
         bool,
-        Field(description="Replace even when passages carry links, or import into a redacted transcript (audited)."),
+        Field(
+            description=(
+                "Confirm that a replace removes the links, decisions and action items on the current passages "
+                "(audited)."
+            )
+        ),
+    ] = False,
+    force_redactions: Annotated[
+        bool,
+        Field(
+            description=(
+                "Confirm that importing into a transcript with redactions brings the file's text back, "
+                "hidden words too (audited)."
+            )
+        ),
     ] = False,
     filename: Annotated[str | None, Field(description="The file's name, which helps detect the format.")] = None,
     dry_run: Annotated[
@@ -433,15 +448,20 @@ async def specivo_import_transcript(
     back (format, passages, speaker labels with counts, warnings with their
     line numbers, the first passages); nothing is stored. With dry_run=false
     it is imported: replace (the default) replaces the transcript and gives
-    the new passages new numbers, refused while passages carry links unless
-    force; append adds after the last passage. A file the parser cannot read
+    the new passages new numbers; append adds after the last passage. Two
+    flags confirm two different consequences, and neither implies the other:
+    force_links for a replace that removes links on the current passages,
+    force_redactions for a transcript with redactions, whose hidden words the
+    file brings back. Without the one needed the import is refused and the
+    error names the flag (both when both apply). They replace the old single
+    force flag. A file the parser cannot read
     returns its errors with line numbers as the answer, and nothing is stored.
     After an import, speaker labels are matched to people where the name is
     unambiguous; map the rest with specivo_meeting_speakers. An agent acting
     for a person needs that person to hold manage_meetings and open the
     meeting. Audited.
     """
-    data = TranscriptIn(content, format, mode, offset_ms, force, filename, dry_run)
+    data = TranscriptIn(content, format, mode, offset_ms, force_links, force_redactions, filename, dry_run)
     async with _get_session_and_user() as (session, user):
         return await _import_transcript(session, user, ref, data)
 

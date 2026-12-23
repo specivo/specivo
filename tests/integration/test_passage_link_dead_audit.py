@@ -265,7 +265,7 @@ async def test_a_forced_replace_audits_only_the_dead_links(
     dropped = await _trashed_page(db_session, world, client, number, 2)
     assert (await link(client, world, "manager", number, 3, _key(world, "Open"))).status_code == 201
 
-    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="manager", force="true")
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="manager", force_links="true")
     assert resp.status_code == 201, resp.text
 
     (row,) = await _events(db_session)
@@ -307,7 +307,7 @@ async def test_a_replace_that_removes_no_dead_link_writes_no_event(
     number = await _meeting(client, world)
     assert (await link(client, world, "manager", number, 3, _key(world, "Open"))).status_code == 201
 
-    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="manager", force="true")
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="manager", force_links="true")
     assert resp.status_code == 201, resp.text
     resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced again."), who="manager")
     assert resp.status_code == 201, resp.text

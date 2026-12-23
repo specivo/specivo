@@ -180,7 +180,7 @@ async def _participants_body(client: AsyncClient, cw: CanaryWorld) -> dict:
 
 async def _transcript_body(client: AsyncClient, cw: CanaryWorld) -> dict:
     files = {"file": ("more.vtt", vtt(("Alex Kim", "One more line.")), "text/vtt")}
-    return {"files": files, "data": {"mode": "append", "force": "true"}}
+    return {"files": files, "data": {"mode": "append", "force_redactions": "true"}}
 
 
 async def _preview_body(client: AsyncClient, cw: CanaryWorld) -> dict:

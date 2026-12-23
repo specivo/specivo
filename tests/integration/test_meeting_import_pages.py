@@ -108,6 +108,20 @@ async def import_file(
     )
 
 
+def _checkbox(html: str, consequence: str) -> str:
+    """The attributes of the confirmation checkbox of *consequence* between ``type`` and its test id."""
+    found = re.search(rf'<input type="checkbox" (.*?) data-testid="import-confirm-{consequence}">', html)
+    assert found is not None, html
+    return found.group(1)
+
+
+def _submit_disabled(html: str) -> bool:
+    """Whether the report's Import button starts disabled (until every confirmation shown is ticked)."""
+    found = re.search(r'<button type="button" class="sp-btn sp-btn-primary" (disabled)?', html)
+    assert found is not None, html
+    return found.group(1) is not None
+
+
 async def stored(db: AsyncSession, meeting_number: int, world: World) -> tuple[int, int, str]:
     """The meeting's passages, speaker rows and transcript status, read from the database."""
     meeting = await db.scalar(
@@ -217,7 +231,7 @@ async def test_a_fatal_file_lists_its_errors_and_offers_no_import(
     error = re.search(rf'data-testid="import-error" data-code="{code}"><span class="sp-import-where">([^<]*)<', html)
     assert error is not None, html
     assert error.group(1) == line
-    for control in ("import-submit", "import-replace-anyway", "import-submit-append"):
+    for control in ("import-submit", "import-confirm-links", "import-confirm-redactions"):
         assert f'data-testid="{control}"' not in html
     assert await stored(db_session, meeting["number"], world) == (0, 0, "none")
 
@@ -301,18 +315,24 @@ async def test_replacing_a_linked_transcript_needs_the_confirmation(
     preview = await preview_file(client, world, number, "call.vtt", BROKEN_VTT.encode())
     assert 'data-testid="import-mode"' in preview.text
     assert 'data-testid="import-links-warning"' in preview.text
-    assert 'data-testid="import-replace-anyway"' in preview.text
-    assert 'hx-vals=\'{"force": "1"}\'' in preview.text
+    assert "disabled" not in _checkbox(preview.text, "links")
+    assert 'data-testid="import-confirm-redactions"' not in preview.text
+    assert _submit_disabled(preview.text)
+    # Added after it, the links stay: that preview asks nothing and sends no links flag.
+    appended = await preview_file(client, world, number, "call.vtt", BROKEN_VTT.encode(), mode="append")
+    assert "disabled" in _checkbox(appended.text, "links") and not _submit_disabled(appended.text)
 
-    # Without force the replace is refused and the report asks again; nothing changed.
-    refused = await import_file(client, world, number, "call.vtt", BROKEN_VTT.encode(), mode="replace")
-    assert refused.status_code == 200, refused.text
-    assert 'data-testid="import-replace-anyway"' in refused.text
-    assert 'role="alert" data-sp-import-when="replace"' in refused.text
+    # Without its confirmation the replace is refused and the report asks again; nothing changed.
+    # The other flag does not stand in for it.
+    for wrong in ({}, {"force_redactions": "1"}):
+        refused = await import_file(client, world, number, "call.vtt", BROKEN_VTT.encode(), mode="replace", **wrong)
+        assert refused.status_code == 200, refused.text
+        assert 'data-testid="import-confirm-links"' in refused.text
+        assert 'role="alert" data-sp-import-when="replace"' in refused.text
     texts = await call(client, world, "author", "GET", f"{world.base}{number}/passages/")
     assert [p["text"] for p in texts.json()["items"]][0] == "Shall we start with the delivery dates?"
 
-    forced = await import_file(client, world, number, "call.vtt", BROKEN_VTT.encode(), mode="replace", force="1")
+    forced = await import_file(client, world, number, "call.vtt", BROKEN_VTT.encode(), mode="replace", force_links="1")
     assert forced.status_code == 204, forced.text
     texts = await call(client, world, "author", "GET", f"{world.base}{number}/passages/")
     assert [p["text"] for p in texts.json()["items"]][0] == "Shall we start?"
@@ -578,9 +598,56 @@ async def test_a_redacted_transcript_is_said_before_import_in_either_mode(client
 
     for mode in ("replace", "append"):
         preview = await preview_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode=mode)
-        # Said up front, and the one Import button carries the confirmation it names.
+        # Said up front, with its own checkbox; Import waits for it.
         assert 'data-testid="import-redactions"' in preview.text
-        assert re.search(r'hx-vals=\'\{"force": "1"\}\' data-testid="import-submit">Import anyway<', preview.text)
+        assert 'name="force_redactions" value="1" data-sp-import-confirm' in preview.text
+        assert 'data-testid="import-confirm-links"' not in preview.text
+        assert _submit_disabled(preview.text)
+
+    # The links flag does not confirm the redactions; their own flag does.
+    refused = await import_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode="append", force_links="1")
+    assert refused.status_code == 200, refused.text
+    assert 'role="alert" data-testid="import-redactions"' in refused.text
+    done = await import_file(client, world, number, "call.vtt", GOOD_VTT.encode(), mode="append", force_redactions="1")
+    assert done.status_code == 204, done.text
+
+
+async def test_a_linked_and_redacted_transcript_asks_for_both_confirmations(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    from tests.integration.test_meeting_transcript_redaction_api import _redact, _session
+
+    await add_issue(db_session, world, "budget")
+    number = (await create_meeting(client, world))["number"]
+    assert (await import_file(client, world, number, "call.vtt", GOOD_VTT.encode())).status_code == 204
+    assert (await link(client, world, "author", number, 1, f"{world.project.key}-1")).status_code == 201
+    redacted = await _redact(client, world, number, 3, await _session(client, world, "author"))
+    assert redacted.status_code == 200, redacted.text
+
+    preview = await preview_file(client, world, number, "call.vtt", BROKEN_VTT.encode())
+    assert 'data-testid="import-confirm-links"' in preview.text
+    assert 'data-testid="import-confirm-redactions"' in preview.text
+    assert _submit_disabled(preview.text)
+
+    # Neither, or one of the two: refused, and the report marks what is still to confirm.
+    for sent, alerts in (
+        ({}, ("links", "redactions")),
+        ({"force_links": "1"}, ("redactions",)),
+        ({"force_redactions": "1"}, ("links",)),
+    ):
+        refused = await import_file(client, world, number, "call.vtt", BROKEN_VTT.encode(), **sent)
+        assert refused.status_code == 200, refused.text
+        assert ('role="alert" data-sp-import-when="replace"' in refused.text) == ("links" in alerts), sent
+        assert ('role="alert" data-testid="import-redactions"' in refused.text) == ("redactions" in alerts), sent
+    texts = await call(client, world, "author", "GET", f"{world.base}{number}/passages/")
+    assert [p["text"] for p in texts.json()["items"]][0] == "Shall we start with the delivery dates?"
+
+    both = await import_file(
+        client, world, number, "call.vtt", BROKEN_VTT.encode(), force_links="1", force_redactions="1"
+    )
+    assert both.status_code == 204, both.text
+    texts = await call(client, world, "author", "GET", f"{world.base}{number}/passages/")
+    assert [p["text"] for p in texts.json()["items"]][0] == "Shall we start?"
 
 
 async def test_pasted_text_over_a_mebibyte_is_accepted(client: AsyncClient, world: World) -> None:
