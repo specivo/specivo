@@ -14,12 +14,12 @@ meeting was planned in):
   listed twice, a cancelled one never, and one moved elsewhere only at its
   new time.
 
-**Who sees what.** Meetings go through ``visible_meetings_clause`` and series
-through ``visible_series_clause`` (both built from one lookup of the reader's rights, :func:`scope_clauses`)
-with the reader (the module on, the
-``view_meetings`` permission, restricted ones only for their participants
-and author, an agent only what its person may open too). Hidden rows are
-filtered in SQL, before any limit, so they are never counted.
+**Who sees what.** Meetings and series are read by one rule (``meeting_visibility``:
+the module on, the ``view_meetings`` permission, restricted ones only for their
+participants and author, an agent only what its person may open too). Both
+predicates come from one lookup of the reader's rights
+(``visible_clauses_for``, via :func:`scope_clauses`). Hidden rows are filtered in
+SQL, before any limit, so they are never counted.
 
 **Scopes.** ``project:KEY``: every meeting and series of the project the
 reader may open (narrowed to one person's by ``assignee``: those they take
@@ -276,11 +276,12 @@ class MeetingItems:
 
     @staticmethod
     async def _virtual(query: CalendarQuery, clauses: ScopeClauses) -> list[CalendarItem]:
-        """The virtual occurrences, each series cut after ``query.limit + 1`` of them.
+        """The virtual occurrences, each series cut after ``query.limit + 1`` items built.
 
         A series yields its occurrences in date order, so its first ``limit + 1`` hold every one of its that
         can be among the earliest ``limit + 1`` of the merged answer: the merge stays exact, and a crowded
-        window costs at most ``limit + 1`` items per series, not all of its occurrences.
+        window builds at most ``limit + 1`` items per series. (The rule engine still lists a series' instants
+        for the window, at most a few hundred datetimes; only the items are bounded.)
         """
         series_rows = await scope_series(query, clauses)
         if not series_rows:

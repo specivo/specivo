@@ -230,7 +230,7 @@ class CalendarService:
 
     @property
     def limit(self) -> int:
-        """The most items an answer keeps: the service's own, never above ``MAX_ITEMS`` (read when asked)."""
+        """The most items an answer keeps: the service's own, at least 1 and never above the current ``MAX_ITEMS``."""
         return MAX_ITEMS if self._limit is None else max(1, min(self._limit, MAX_ITEMS))
 
     async def items(

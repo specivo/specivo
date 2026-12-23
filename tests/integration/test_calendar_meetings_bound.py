@@ -86,7 +86,7 @@ async def test_a_crowded_year_builds_a_bounded_number_of_occurrences(
     assert len(capped.items) == 10 and capped.truncated is True
 
     built = 0
-    full = await _read(db_session, world)
+    await _read(db_session, world)
     assert built > 5 * (10 + 1)  # without the cap the same read builds every occurrence of the year
 
 
@@ -97,13 +97,14 @@ async def test_the_capped_answer_is_exactly_the_head_of_the_uncapped_one(
     # A real meeting between occurrences takes part in the merge too.
     await meeting(client, world, title="One off", starts_at="2026-12-05T21:30:00", ends_at="2026-12-05T22:00:00")
 
-    # Meetings that start together: the cut falls between them in the service's order (ref, then title).
+    # Meetings that start together: limits that cut inside the group are taken from its position.
     for title in ("Same time B", "Same time A", "Same time C"):
         await meeting(client, world, title=title, starts_at="2026-12-06T09:00:00", ends_at="2026-12-06T09:30:00")
 
     full = await _read(db_session, world)
     assert full.truncated is False
-    for limit in (1, 7, 40):
+    first_tie = next(i for i, item in enumerate(full.items) if item.title.startswith("Same time"))
+    for limit in (1, 7, 40, first_tie + 1, first_tie + 2, first_tie + 3):
         capped = await _read(db_session, world, limit=limit)
         assert _keys(capped) == _keys(full)[:limit]
         assert [i.title for i in capped.items] == [i.title for i in full.items][:limit]
@@ -163,21 +164,22 @@ async def test_the_shared_clauses_belong_to_their_reader(
 async def test_a_cut_between_meetings_that_start_together_follows_the_service_order(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    # Created as B, A, C: equal starts are ordered by ref (the number), not by title, so B comes first.
-    for title in ("B", "A", "C"):
-        await meeting(client, world, title=title, starts_at="2026-12-06T09:00:00", ends_at="2026-12-06T09:30:00")
-    # Ten meetings in all: the 10th ref sorts before the 9th as text, as the service compares refs.
-    for number in range(7):
-        await meeting(
+    # Twelve meetings at one instant, created in reverse title order: ids and numbers rise while titles fall.
+    # The service orders ties by ref as text ("10" before "2"), so the SQL order must do the same.
+    refs = []
+    for number in range(12):
+        made = await meeting(
             client,
             world,
-            title=f"Later {number}",
-            starts_at=f"2026-12-07T0{number}:00:00",
-            ends_at=f"2026-12-07T0{number}:30:00",
+            title=f"Tie {11 - number:02d}",
+            starts_at="2026-12-06T09:00:00",
+            ends_at="2026-12-06T09:30:00",
         )
+        refs.append(made["ref"])
+    await meeting(client, world, title="Later", starts_at="2026-12-07T09:00:00", ends_at="2026-12-07T09:30:00")
 
     full = await _read(db_session, world)
-    assert [item.title for item in full.items[:3]] == ["B", "A", "C"]
-    for limit in range(1, 11):
+    assert [item.ref for item in full.items[:12]] == sorted(refs)
+    for limit in range(1, 14):
         capped = await _read(db_session, world, limit=limit)
-        assert [item.title for item in capped.items] == [item.title for item in full.items][:limit]
+        assert [item.ref for item in capped.items] == [item.ref for item in full.items][:limit]
