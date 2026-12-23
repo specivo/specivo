@@ -482,7 +482,7 @@ async def _render_detail(
         # The Summary tab's count of open proposals; that tab's own context counts them as it lists them.
         "proposals_open": await open_count(db, meeting, user) if manage and ask.tab != "summary" else 0,
         # A speech transcript waiting for an import (meetings that already had passages).
-        "speech_pending": await pending_imports.latest_pending(db, meeting) if manage else None,
+        "speech_pending": await pending_imports.latest_pending(db, meeting, user) if manage else None,
         "can_reprobe": is_global_admin(user) and can_reprobe(meeting),
         "version_name": await _version_name(db, project, user, meeting.fixed_version_id),
         "sprint_name": await _sprint_name(db, project, meeting.sprint_id),

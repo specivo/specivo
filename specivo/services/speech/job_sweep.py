@@ -7,7 +7,8 @@
 2. **Clean-up at the service** still due after a job ended
    (``job_cleanup.clean``).
 3. **Pending imports** past their seven days are dropped
-   (``pending_imports.expire``).
+   (``pending_imports.expire``), and those of meetings redacted since
+   (``pending_imports.drop_redacted``).
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ async def lost_uploads(session: AsyncSession, now: datetime) -> list[int]:
 async def sweep(session: AsyncSession, now: datetime) -> SweepReport:
     """One run (see the module docstring)."""
     report = SweepReport()
-    report.expired = await pending_imports.expire(session, now)
+    report.expired = await pending_imports.expire(session, now) + await pending_imports.drop_redacted(session)
     lost = await lost_uploads(session, now)
     due = await job_cleanup.due_ids(session)
     await session.commit()

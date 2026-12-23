@@ -33,6 +33,7 @@ from specivo.models.speech_job import SpeechJob
 from specivo.services import domain_events
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import lock_meeting
+from specivo.services.meeting_media_access import download_only
 from specivo.services.meeting_media_limits import check_stored
 from specivo.services.meeting_media_service import media_stored
 from specivo.services.meeting_media_store import adopt_file, remove_kept_original
@@ -116,6 +117,8 @@ async def store(session: AsyncSession, job: SpeechJob, meeting: Meeting, receive
     await lock_meeting(session, meeting)
     if meeting.media_attachment_id is None or meeting.media_attachment_id != job.attachment_id:
         return False
+    if download_only(meeting):
+        return False  # the original became download only meanwhile: it is never set aside for a copy
     await check_stored(session, meeting, received.filesize, AttachmentService.upload_dir())
     original_id = meeting.media_attachment_id
     copy = await adopt_file(session, meeting, received, author)

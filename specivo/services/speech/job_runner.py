@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -55,6 +56,7 @@ from specivo.models.speech_job import (
 )
 from specivo.services import meeting_notifications
 from specivo.services.attachment_service import AttachmentService
+from specivo.services.meeting_media_access import download_only
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.speech.client import SpeechClient, SpeechError
 from specivo.services.speech.connection import get_connection, make_client, read_api_key
@@ -64,6 +66,8 @@ from specivo.services.speech.project_settings import settings_of
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+    from specivo.models.speech_connection import SpeechConnection
 
 logger = logging.getLogger(__name__)
 
@@ -160,32 +164,45 @@ async def fail(session: AsyncSession, job: SpeechJob, code: str, message: str) -
 # ---------------------------------------------------------------------------
 
 
-async def _send_refusal(session: AsyncSession, job: SpeechJob) -> tuple[str, str] | None:
-    """Why a queued job may no longer go (the switches checked again at the last moment), or None."""
-    connection = await get_connection(session)
-    project = await session.get(Project, job.project_id)
-    meeting = await session.get(Meeting, job.meeting_id)
+Refusal = tuple[str, str]
+
+
+def _switch_refusal(connection: SpeechConnection | None, project: Project | None) -> Refusal | None:
     if connection is None or not connection.enabled or connection.api_key_encrypted is None:
         return "speech_not_available", _("No speech service is connected to this instance.")
-    if project is None or meeting is None or not settings_of(project).enabled:
+    if project is None or not settings_of(project).enabled:
         return "speech_not_enabled", _("This project does not send recordings to the speech service.")
-    settings = settings_of(project)
-    remote = remote_allowed(connection.capabilities)
-    if remote and not settings.allow_remote_vendors:
+    if remote_allowed(connection.capabilities) and not settings_of(project).allow_remote_vendors:
         return "remote_not_allowed", _("The speech service may use remote vendors, which this project does not allow.")
-    if job.attachment_id is None or job.attachment_id != meeting.media_attachment_id:
+    return None
+
+
+async def _meeting_refusal(session: AsyncSession, job: SpeechJob, meeting: Meeting | None) -> Refusal | None:
+    if meeting is None or job.attachment_id is None or job.attachment_id != meeting.media_attachment_id:
         return "no_recording", _("The recording changed or was deleted before it was sent.")
     if await conversations.has_redactions(session, meeting.conversation_id):
         return "redacted_meeting", _("Parts of this meeting's transcript were redacted before it was sent.")
+    if download_only(meeting):
+        return "media_download_only", _("The recording could not be checked safely, so it is not sent anywhere.")
     if meeting.visibility == VISIBILITY_PARTICIPANTS and (job.automatic or not job.confirmed_restricted):
         return "restricted_meeting", _("The meeting was restricted before its recording was sent.")
-    if job.kind != KIND_CONVERT:
-        # The processing policy as the settings say now, not at the submit.
-        job.options = {
-            **(job.options or {}),
-            "processing": "any" if remote and settings.allow_remote_vendors else "local",
-        }
     return None
+
+
+async def _send_refusal(session: AsyncSession, job: SpeechJob) -> Refusal | None:
+    """Why a queued job may no longer go (the switches checked again at the last moment), or None.
+
+    When it may, the processing policy sent becomes the one the settings give now.
+    """
+    connection = await get_connection(session)
+    project = await session.get(Project, job.project_id)
+    refused = _switch_refusal(connection, project)
+    if refused is None:
+        refused = await _meeting_refusal(session, job, await session.get(Meeting, job.meeting_id))
+    if refused is None and connection is not None and project is not None and job.kind != KIND_CONVERT:
+        remote = remote_allowed(connection.capabilities) and settings_of(project).allow_remote_vendors
+        job.options = {**(job.options or {}), "processing": "any" if remote else "local"}
+    return refused
 
 
 async def _chunks(path: Path) -> AsyncIterator[bytes]:
@@ -250,39 +267,58 @@ async def _fail_by_id(session: AsyncSession, job_id: int, code: str, message: st
     await session.commit()
 
 
-async def send(session: AsyncSession, job_id: int) -> bool:
-    """Upload a queued job's recording and create its job at the service; whether it was sent now."""
-    job = await session.get(SpeechJob, job_id, populate_existing=True)
-    if job is None or job.status != STATUS_QUEUED or job.service_job_id is not None:
-        await session.commit()
-        return False
+@dataclass(slots=True)
+class _Ready:
+    base_url: str
+    api_key: str
+    attachment: Attachment
+
+
+async def _ready(session: AsyncSession, job: SpeechJob) -> _Ready | Refusal:
+    """What the upload needs, or why the job may not go."""
     refused = await _send_refusal(session, job)
+    if refused is not None:
+        return refused
     connection = await get_connection(session)
     attachment = await session.get(Attachment, job.attachment_id) if job.attachment_id else None
     try:
         api_key = read_api_key(connection) if connection is not None else None
     except secret_box.SecretUnreadableError:
         api_key = None
-    if refused is None and (api_key is None or attachment is None or connection is None):
-        refused = ("speech_not_available", _("The speech service's key cannot be read."))
-    if refused is not None or connection is None or api_key is None or attachment is None:
-        code, message = refused or ("speech_not_available", "")
-        await _fail_by_id(session, job_id, code, message)
-        return False
-    base_url = connection.base_url
-    await session.commit()  # nothing stays open during the upload
-    async with make_client(base_url, api_key) as client:
+    if connection is None or api_key is None or attachment is None:
+        return "speech_not_available", _("The speech service's key cannot be read.")
+    return _Ready(connection.base_url, api_key, attachment)
+
+
+async def _transfer(session: AsyncSession, job: SpeechJob, ready: _Ready) -> dict[str, Any] | Refusal:
+    """Upload the recording (unless it already went) and create the job; the service's job, or the failure."""
+    async with make_client(ready.base_url, ready.api_key) as client:
         try:
-            file_id = job.service_file_id or await _upload(client, job, attachment)
+            file_id = job.service_file_id or await _upload(client, job, ready.attachment)
         except (SpeechError, OSError, ValueError) as exc:
-            await _fail_by_id(session, job_id, _error_code(exc), str(exc))
-            return False
-        await _keep(session, job_id, service_file_id=file_id)
+            return _error_code(exc), str(exc)
+        await _keep(session, job.id, service_file_id=file_id)
         try:
-            created = await _create_job(client, job, file_id)
+            return await _create_job(client, job, file_id)
         except (SpeechError, ValueError) as exc:
-            await _fail_by_id(session, job_id, _error_code(exc), str(exc))
-            return False
+            return _error_code(exc), str(exc)
+
+
+async def send(session: AsyncSession, job_id: int) -> bool:
+    """Upload a queued job's recording and create its job at the service; whether it was sent now."""
+    job = await session.get(SpeechJob, job_id, populate_existing=True)
+    if job is None or job.status != STATUS_QUEUED or job.service_job_id is not None:
+        await session.commit()
+        return False
+    ready = await _ready(session, job)
+    if isinstance(ready, tuple):
+        await _fail_by_id(session, job_id, *ready)
+        return False
+    await session.commit()  # nothing stays open during the upload
+    created = await _transfer(session, job, ready)
+    if isinstance(created, tuple):
+        await _fail_by_id(session, job_id, *created)
+        return False
     service_job_id = created.get("id")
     if not isinstance(service_job_id, str):
         await _fail_by_id(session, job_id, "bad_response", "The service did not name the job")

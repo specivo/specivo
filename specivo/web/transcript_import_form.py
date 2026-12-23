@@ -137,3 +137,24 @@ async def read_import_form(request: Request) -> TranscriptUpload:
         force_links=options.force_links,
         force_redactions=options.force_redactions,
     )
+
+
+#: The form of a speech transcript waiting for an import: the mode and the two confirmations only.
+_CHOICE_FIELDS = ("mode", "force_links", "force_redactions")
+CHOICE_BODY_BYTES = 4 * 1024
+
+
+async def read_import_choice(request: Request) -> tuple[str, bool, bool]:
+    """The mode and confirmations of the speech import dialog: a few KB at most, no file (413, 422 otherwise)."""
+    body = await read_body(request, CHOICE_BODY_BYTES)
+    parser = MultiPartParser(request.headers, _once(body), max_files=0, max_fields=len(_CHOICE_FIELDS) + 2)
+    try:
+        form = await parser.parse()
+    except MultiPartException as exc:
+        raise ValidationError(_("The form is not valid."), field="mode") from exc
+    try:
+        values = {name: _text(form.get(name)) for name in _CHOICE_FIELDS}
+    finally:
+        await form.close()
+    mode = "append" if values["mode"] == "append" else "replace"
+    return mode, values["force_links"] == "1", values["force_redactions"] == "1"

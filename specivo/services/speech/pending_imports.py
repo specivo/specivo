@@ -12,6 +12,14 @@ conditional update, so of two imports at once only the first stays (the
 second finds the job taken and is rolled back, 409 ``speech_import_done``).
 :func:`expire` (beat task ``expire_speech_imports``) drops what nobody took in
 time: the content goes, the job's result becomes ``expired``.
+
+**Redactions.** The service's transcript holds the words a redaction hides.
+While the meeting has redactions, only someone who may see past them
+(``conversations.can_see_redacted``: a person in a browser with
+``manage_project``) is shown or may import a waiting transcript, checked again
+after the import under the meeting's lock; :func:`drop_redacted` (the sweep)
+drops a waiting transcript once its meeting is redacted, and none is kept for
+a meeting that already has redactions when the result comes back.
 """
 
 from __future__ import annotations
@@ -48,8 +56,19 @@ def _not_pending() -> AppError:
     )
 
 
-async def pending_job(session: AsyncSession, meeting: Meeting, job_id: int) -> SpeechJob:
-    """The meeting's job *job_id* with a transcript waiting, unexpired; 404 otherwise."""
+async def _redaction_refusal(session: AsyncSession, meeting: Meeting, actor: User) -> bool:
+    """Whether the meeting's transcript has redactions *actor* may not see past (its text would come back)."""
+    if not await conversations.has_redactions(session, meeting.conversation_id):
+        return False
+    return not await conversations.can_see_redacted(session, actor, meeting.project_id)
+
+
+async def pending_job(session: AsyncSession, meeting: Meeting, job_id: int, actor: User) -> SpeechJob:
+    """The meeting's job *job_id* with a transcript waiting, unexpired; 404 otherwise.
+
+    404 too while the meeting has redactions *actor* may not see past: the
+    service's transcript holds the words they hide.
+    """
     job = await session.scalar(
         select(SpeechJob)
         .where(SpeechJob.id == job_id, SpeechJob.meeting_id == meeting.id, SpeechJob.result == RESULT_PENDING)
@@ -57,12 +76,14 @@ async def pending_job(session: AsyncSession, meeting: Meeting, job_id: int) -> S
     )
     if job is None or job.pending_content is None or (job.pending_expires_at and job.pending_expires_at <= utcnow()):
         raise _not_pending()
+    if await _redaction_refusal(session, meeting, actor):
+        raise _not_pending()
     return job
 
 
-async def latest_pending(session: AsyncSession, meeting: Meeting) -> SpeechJob | None:
-    """The meeting's newest job with a transcript waiting, or None (what the meeting page offers)."""
-    return await session.scalar(
+async def latest_pending(session: AsyncSession, meeting: Meeting, actor: User) -> SpeechJob | None:
+    """The meeting's newest job with a transcript waiting that *actor* may preview, or None (the meeting page)."""
+    job = await session.scalar(
         select(SpeechJob)
         .where(
             SpeechJob.meeting_id == meeting.id,
@@ -72,6 +93,9 @@ async def latest_pending(session: AsyncSession, meeting: Meeting) -> SpeechJob |
         .order_by(SpeechJob.id.desc())
         .limit(1)
     )
+    if job is None or await _redaction_refusal(session, meeting, actor):
+        return None
+    return job
 
 
 def upload_of(
@@ -88,11 +112,21 @@ def upload_of(
     )
 
 
-async def mark_imported(session: AsyncSession, job: SpeechJob, meeting: Meeting, mode: str, imported: int) -> None:
-    """Take the job's transcript as imported, or 409 ``speech_import_done`` when another import took it first."""
+async def mark_imported(
+    session: AsyncSession, job: SpeechJob, meeting: Meeting, actor: User, mode: str, imported: int
+) -> None:
+    """Take the job's transcript as imported, or 409 ``speech_import_done`` when another import took it first.
+
+    Runs after the import, under the meeting's lock it took: a redaction made
+    since the preview, which *actor* may not see past, refuses it (404) and the
+    caller's rollback undoes the import.
+    """
+    if await _redaction_refusal(session, meeting, actor):
+        raise _not_pending()
+    job_id = job.id
     taken = await session.execute(
         update(SpeechJob)
-        .where(SpeechJob.id == job.id, SpeechJob.result == RESULT_PENDING)
+        .where(SpeechJob.id == job_id, SpeechJob.result == RESULT_PENDING)
         .values(result=RESULT_IMPORTED, pending_content=None, pending_expires_at=None, imported_at=utcnow())
         .returning(SpeechJob.id)
     )
@@ -114,7 +148,7 @@ async def apply(
     """Import the waiting transcript of *job* (the caller ran ``transcript_access.authorize``); see the module."""
     conversation = await conversations.get(session, meeting.conversation_id)
     done = await conversations.TranscriptService().import_(session, conversation, actor, upload, request)
-    await mark_imported(session, job, meeting, upload.mode, done.imported)
+    await mark_imported(session, job, meeting, actor, upload.mode, done.imported)
     return done
 
 
@@ -127,3 +161,28 @@ async def expire(session: AsyncSession, now: datetime | None = None) -> int:
         .returning(SpeechJob.id)
     )
     return len(result.scalars().all())
+
+
+async def drop_redacted(session: AsyncSession) -> int:
+    """Drop the waiting transcripts of meetings redacted (or purged) since they came back; how many.
+
+    The service's transcript holds what a redaction hid: once the meeting has
+    one, the transcript is not kept. The caller commits.
+    """
+    from specivo.models.meeting import Meeting as MeetingModel
+
+    rows = await session.execute(
+        select(SpeechJob.id, MeetingModel.conversation_id)
+        .join(MeetingModel, MeetingModel.id == SpeechJob.meeting_id)
+        .where(SpeechJob.result == RESULT_PENDING)
+    )
+    dropped = [
+        job_id for job_id, conversation_id in rows.all() if await conversations.has_redactions(session, conversation_id)
+    ]
+    if dropped:
+        await session.execute(
+            update(SpeechJob)
+            .where(SpeechJob.id.in_(dropped), SpeechJob.result == RESULT_PENDING)
+            .values(result=RESULT_EXPIRED, pending_content=None, pending_expires_at=None)
+        )
+    return len(dropped)

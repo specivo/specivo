@@ -49,7 +49,7 @@ from specivo.services.speech import pending_imports
 from specivo.web.deps import ProjectForReader, WebUser, get_templates, redirect_to
 from specivo.web.meeting_form import MAX_DB_INT
 from specivo.web.meeting_view import clock, import_limits, plays, seek_of, speaker_hue
-from specivo.web.transcript_import_form import read_import_form
+from specivo.web.transcript_import_form import read_import_choice, read_import_form
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -157,10 +157,10 @@ async def import_transcript(
 # ---------------------------------------------------------------------------
 
 
-async def _speech_upload(request: Request) -> tuple[str, bool, bool]:
-    form = await request.form()
-    mode = "append" if form.get("mode") == "append" else "replace"
-    return mode, form.get("force_links") == "1", form.get("force_redactions") == "1"
+async def _speech_choice(request: Request, db: AsyncSession) -> tuple[str, bool, bool]:
+    """The dialog's choices, read with no pooled connection held (a few KB at most)."""
+    await conversations.release_connection(db)
+    return await read_import_choice(request)
 
 
 @router.post("/projects/{project_key}/meetings/{number}/speech/{job_id}/preview/", response_class=HTMLResponse)
@@ -174,8 +174,8 @@ async def speech_import_preview(
 ) -> Response:
     """Show what importing the speech service's waiting transcript would store; nothing is stored."""
     project, meeting = await transcript_access.authorize(db, project.key, number, user, request)
-    job = await pending_imports.pending_job(db, meeting, job_id)
-    mode, _links, _redactions = await _speech_upload(request)
+    mode, _links, _redactions = await _speech_choice(request, db)
+    job = await pending_imports.pending_job(db, meeting, job_id, user)
     preview = await _imports.preview(db, meeting, user, pending_imports.upload_of(job, mode))
     return _preview_response(request, project, meeting, preview, mode, job_id)
 
@@ -191,13 +191,13 @@ async def speech_import(
 ) -> Response:
     """Import the waiting speech transcript (replace or append); then the speakers or the meeting."""
     project, meeting = await transcript_access.authorize(db, project.key, number, user, request)
-    job = await pending_imports.pending_job(db, meeting, job_id)
-    mode, force_links, force_redactions = await _speech_upload(request)
+    mode, force_links, force_redactions = await _speech_choice(request, db)
+    job = await pending_imports.pending_job(db, meeting, job_id, user)
     upload = pending_imports.upload_of(job, mode, force_links=force_links, force_redactions=force_redactions)
     outcome = await _imports.import_(db, meeting, user, upload, request)
     if not isinstance(outcome, ImportDone):
         return _preview_response(request, project, meeting, outcome, mode, job_id)
-    await pending_imports.mark_imported(db, job, meeting, mode, outcome.result.imported)
+    await pending_imports.mark_imported(db, job, meeting, user, mode, outcome.result.imported)
     await db.commit()
     url = _meeting_url(project, meeting)
     return _go(request, url + ("speakers/?notice=imported" if outcome.unmapped else "?notice=imported"))

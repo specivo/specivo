@@ -12,7 +12,8 @@ that fails is the answer; nothing is sent then:
 4. **A recording** uploaded to the meeting (409 ``no_recording``; a link to a
    recording elsewhere is never fetched).
 5. **No redactions:** the recording still holds the words a redaction hid
-   (409 ``redacted_meeting``).
+   (409 ``redacted_meeting``); nor a recording kept download only because its
+   probe crashed ffprobe (409 ``media_download_only``): it is not sent anywhere.
 6. **Restricted meetings** (participants only): never automatic; by hand only
    for a user participant (for an agent: the person it works for) or an
    instance administrator (403 ``restricted_meeting``), and only with
@@ -67,6 +68,7 @@ from specivo.schemas.speech_jobs import SpeechProjectSettings
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.meeting_access import guard, recheck_under_lock
+from specivo.services.meeting_media_access import download_only
 from specivo.services.meeting_service import principal_details
 from specivo.services.permission_service import Permission
 from specivo.services.provenance import stamp
@@ -95,6 +97,7 @@ CODE_REDACTED = "redacted_meeting"
 CODE_RESTRICTED = "restricted_meeting"
 CODE_CONFIRM = "confirmation_required"
 CODE_OPEN = "speech_job_open"
+CODE_DOWNLOAD_ONLY = "media_download_only"
 
 PROCESSING_LOCAL = "local"
 PROCESSING_REMOTE = "remote_allowed"
@@ -186,6 +189,9 @@ async def _media_refusal(session: AsyncSession, meeting: Meeting) -> tuple[Attac
     if await conversations.has_redactions(session, meeting.conversation_id):
         message = _("Parts of this meeting's transcript were redacted; its recording still holds them.")
         return attachment, _refused(CODE_REDACTED, message)
+    if download_only(meeting):
+        message = _("The recording could not be checked safely, so it is not sent anywhere.")
+        return attachment, _refused(CODE_DOWNLOAD_ONLY, message)
     return attachment, None
 
 

@@ -176,6 +176,11 @@ async def _take_transcription(
     if meeting is None:
         await session.commit()
         return "meeting_gone"
+    if await conversations.has_redactions(session, meeting.conversation_id):
+        # The service's transcript holds the words a redaction hides: it is not kept for anyone.
+        await _finish(session, job, meeting, RESULT_DISCARDED, "speech_transcript")
+        await session.commit()
+        return RESULT_DISCARDED
     imported = await _import_directly(session, job, meeting, content)
     if imported is None:
         job = await _relock(session, job_id) or job
@@ -271,6 +276,7 @@ async def _store_copy(session: AsyncSession, job_id: int, output: str, received:
 
 async def _store_as_requester(session: AsyncSession, job: SpeechJob, meeting: Meeting, received: ReceivedMedia) -> bool:
     """Whether the copy was stored; a refusal of access drops it (False), any other refusal raises."""
+    job_id = job.id  # a rollback below expires the row
     async with as_requester(session, job) as requester:
         if requester is None:
             return False
@@ -281,6 +287,6 @@ async def _store_as_requester(session: AsyncSession, job: SpeechJob, meeting: Me
             if exc.status_code not in (401, 403, 404):
                 raise
             await session.rollback()
-            logger.info("Speech job %d: playback copy dropped (%s)", job.id, exc.code)
+            logger.info("Speech job %d: playback copy dropped (%s)", job_id, exc.code)
             return False
         return await playback_copy.store(session, job, meeting, received, requester)

@@ -151,7 +151,7 @@ async def speech_import_preview(
 ) -> TranscriptPreviewOut:
     """What importing the job's waiting transcript would store; stores nothing."""
     _project, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
-    job = await pending_imports.pending_job(db, meeting, job_id)
+    job = await pending_imports.pending_job(db, meeting, job_id, current_user)
     return await TranscriptService().preview(db, pending_imports.upload_of(job))
 
 
@@ -167,7 +167,7 @@ async def speech_import(
 ) -> TranscriptImportOut:
     """Import the job's waiting transcript (replace or append); see the module docstring."""
     _project, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
-    job = await pending_imports.pending_job(db, meeting, job_id)
+    job = await pending_imports.pending_job(db, meeting, job_id, current_user)
     upload = pending_imports.upload_of(
         job, body.mode, force_links=body.force_links, force_redactions=body.force_redactions
     )
