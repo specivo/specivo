@@ -29,8 +29,8 @@ detail ``issue_key``, type ``discussed``) equal what its passage texts say now:
   nothing is audited or logged about it. A run with no actor (a job queued
   before the actor was carried, a system import) links the own project only.
   Such a link records its maker (``created_by_id``, the key and the person
-  acted for), and the run writes one security audit row naming the links it
-  made (``passage_link_audit.audit_rule_links_added``); own-project links stay
+  acted for), and the run writes a security audit row naming the links it
+  made (one per batch of passages it reads) (``passage_link_audit.audit_rule_links_added``); own-project links stay
   the rule's own (the task's principal, autonomous).
   Who may see the issue is decided when a link is read: a meeting reader
   sees a link only to an issue they may see, and a reader of the issue sees

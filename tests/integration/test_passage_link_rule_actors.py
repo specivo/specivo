@@ -78,8 +78,8 @@ async def _meeting(client: AsyncClient, w: World, text: str, who: str = "author"
 
 async def _rule_links(db: AsyncSession) -> dict[int, PassageLink]:
     """The rule's links by target issue."""
-    db.expire_all()
-    rows = (await db.execute(select(PassageLink).where(PassageLink.origin == "rule"))).scalars()
+    stmt = select(PassageLink).where(PassageLink.origin == "rule").execution_options(populate_existing=True)
+    rows = (await db.execute(stmt)).scalars()
     return {int(row.target_issue_id or 0): row for row in rows}
 
 
@@ -104,8 +104,8 @@ async def test_an_editor_without_access_to_the_other_project_links_only_the_own_
 ) -> None:
     foreign = await _foreign(db_session, world, 1)
     home = await add_issue(db_session, world, "Home")
-    before = await _audit_count(db_session)
     await _meeting(client, world, f"{world.other.key}-1 and {world.project.key}-{home.sequence_number} are done.")
+    before = await _audit_count(db_session)
     assert await rules.run(db_session) == [(1, 0)]
     found = await _rule_links(db_session)
     assert set(found) == {home.id}
@@ -165,8 +165,8 @@ async def test_an_agent_links_only_when_its_person_may_edit_the_issue_too(
 ) -> None:
     foreign = await _foreign(db_session, world, 1)
     await _grant(db_session, world, "agent_for_author")  # the agent may; its person, the author, may not
-    before = await _audit_count(db_session)
     await _meeting(client, world, f"{world.other.key}-1 needs a test.", who="agent_for_author")
+    before = await _audit_count(db_session)
     assert await rules.run(db_session) == [(0, 0)]
     assert await _rule_links(db_session) == {}
     assert await _audit_count(db_session) == before  # no refusal row either: it names nothing
@@ -371,3 +371,34 @@ async def test_a_key_that_moves_into_the_read_window_after_an_edit_is_not_the_ed
     await _edit(client, world, "author", number, f"{filler.replace('AAA-1 ', '', 1)} {world.other.key}-1")
     assert await rules.run(db_session) == [(0, 0)]
     assert foreign.id not in await _rule_links(db_session)
+
+
+async def test_a_key_revoked_before_the_run_links_the_own_project_only(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    from specivo.models.auth import ApiKey
+
+    await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    await _meeting(client, world, f"{world.other.key}-1 is next.")
+    [run] = rules.runs
+    assert run.actor is not None and run.actor.api_key_id is not None
+    key = await db_session.get(ApiKey, run.actor.api_key_id)
+    assert key is not None
+    key.is_active = False
+    await db_session.commit()
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_an_agent_reassigned_before_the_run_links_the_own_project_only(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    await _foreign(db_session, world, 1)
+    await _grant(db_session, world, "author")
+    await _grant(db_session, world, "agent_for_author")
+    await _meeting(client, world, f"{world.other.key}-1 is next.", who="agent_for_author")
+    world.user("agent_for_author").works_for_id = world.user("deleter").id
+    await db_session.commit()
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}

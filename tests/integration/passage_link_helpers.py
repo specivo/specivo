@@ -9,6 +9,8 @@ keys of other projects on the actor's rights).
 
 from __future__ import annotations
 
+import json
+import uuid
 from typing import Any
 
 import pytest
@@ -22,6 +24,7 @@ from specivo.conversations.models.passage import Passage
 from specivo.models.passage_link import LINK_DISCUSSED, PassageLink
 from specivo.models.provenance import ORIGIN_RULE
 from specivo.services import acting_principal, passage_link_hooks
+from specivo.services.passage_link_actor import RuleActor
 from specivo.services.passage_link_rules import link_conversation
 from tests.integration.browser_session import browser_headers
 from tests.integration.meeting_world import World, call
@@ -205,6 +208,11 @@ class RuleRuns:
         results = []
         with acting_principal.autonomous():
             for run in merged:
-                results.append(await link_conversation(db, run.conversation_id, run.passage_ids, run.actor, run.grants))
+                # Through the task's JSON arguments, decoded as ``tasks.meetings.link_passages`` decodes them.
+                args = json.loads(json.dumps(passage_link_hooks._task_args(run)))
+                actor = RuleActor.from_json(args[2]) if len(args) > 2 else None
+                grants = passage_link_hooks.grants_from_json(args[3]) if len(args) > 3 else ()
+                passage_ids = [uuid.UUID(pid) for pid in args[1]] if len(args) > 1 and args[1] is not None else None
+                results.append(await link_conversation(db, args[0], passage_ids, actor, grants))
         await db.commit()
         return results

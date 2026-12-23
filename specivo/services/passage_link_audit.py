@@ -26,8 +26,8 @@ tell them that hidden or dead targets exist.
 :func:`audit_rule_links_added` writes ``meeting_passage_rule_links_added``:
 the links the issue-key rule made to issues of other projects than the
 meeting's, on the rights of the person or agent whose change queued the run
-(``passage_link_rules``), one row per meeting and run (one more per
-:data:`LINKS_PER_ROW` links). It names only links that were made: a key the
+(``passage_link_rules``), one row per meeting and scan batch of a run
+(500 passages; one more per :data:`LINKS_PER_ROW` links). It names only links that were made: a key the
 actor could not link is never named anywhere.
 
 The links are told apart only once the delete or the replace is allowed:
