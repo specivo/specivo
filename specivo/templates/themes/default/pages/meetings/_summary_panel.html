@@ -1,0 +1,27 @@
+{# The Summary and outcomes tab's panel (meeting_proposal_view.summary_panel_context): the proposals to review
+   (manage_meetings only), the summary, the agenda, the decisions and the action items. The meeting page includes
+   it; the proposals' htmx partials (web/partials/meeting_proposals.py) answer it whole and it swaps itself
+   (#sp-summary-panel, outerHTML), with the tab's count as an out-of-band swap. Open proposals come first, as the
+   work to do; without any, the section moves under the outcomes. #}
+{% set proposals_first = show_proposals and review.groups %}
+<div class="sp-summary-panel" id="sp-summary-panel" data-testid="summary-panel">
+  {% if proposals_first %}{% include "pages/meetings/_proposals.html" %}{% endif %}
+
+  <h2 class="sp-meeting-panel-title">{% trans %}Summary{% endtrans %}</h2>
+  {% if out.summary %}
+  <div class="sp-meeting-summary" data-testid="meeting-summary">{{ out.summary }}</div>
+  {% if review.summary %}<p class="sp-outcome-meta sp-outcome-provenance" data-testid="summary-provenance">{{ proposal_label(review.summary.provenance) }}</p>{% endif %}
+  {% else %}
+  <p class="sp-meeting-none">{% trans %}No summary yet.{% endtrans %}</p>
+  {% endif %}
+  <h2 class="sp-meeting-panel-title">{% trans %}Agenda{% endtrans %}</h2>
+  {% if out.agenda %}
+  <div class="wiki-content" data-testid="meeting-agenda">{{ out.agenda | markdown }}</div>
+  {% else %}
+  <p class="sp-meeting-none">{% trans %}No agenda.{% endtrans %}</p>
+  {% endif %}
+  {% include "pages/meetings/_outcomes.html" %}
+
+  {% if show_proposals and not proposals_first %}{% include "pages/meetings/_proposals.html" %}{% endif %}
+</div>
+{% if panel_swap and show_proposals %}{% include "pages/meetings/_proposals_count.html" %}{% endif %}

@@ -55,6 +55,7 @@ from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_media_reprobe import can_reprobe
 from specivo.services.meeting_pages import HISTORY_PAGE_SIZE, PERIOD_DAYS, ListQuery, MeetingPageService
+from specivo.services.meeting_proposal_review import open_count
 from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission
@@ -73,6 +74,7 @@ from specivo.web.meeting_form import (
     to_update,
 )
 from specivo.web.meeting_pages_base import TIMEZONES, can_manage, default_zone, nav, render, save
+from specivo.web.meeting_proposal_view import proposals_context
 from specivo.web.meeting_selection import markers_context, selection_context
 from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
 from specivo.web.pagination import LIST_PAGING, Paging, first_page, fixed_page_params
@@ -328,7 +330,10 @@ async def _tab_context(
             **await markers_context(db, meeting, user),
         }
     if ask.tab == "summary":
-        return await markers_context(db, meeting, user)
+        return {
+            **await markers_context(db, meeting, user),
+            **await proposals_context(db, meeting, user, manage=manage),
+        }
     if ask.tab == "history":
         revisions, total = await _pages.history(
             db, meeting, user, ask.passage, offset=ask.paging.offset, limit=ask.paging.limit
@@ -391,6 +396,8 @@ async def _render_detail(
         "link_error": link_form[0],
         "link_value": link_form[1],
         "can_manage": manage,
+        # The Summary tab's count of open proposals; that tab's own context counts them as it lists them.
+        "proposals_open": await open_count(db, meeting, user) if manage and ask.tab != "summary" else 0,
         "can_reprobe": is_global_admin(user) and can_reprobe(meeting),
         "version_name": await _version_name(db, project, user, meeting.fixed_version_id),
         "sprint_name": await _sprint_name(db, project, meeting.sprint_id),

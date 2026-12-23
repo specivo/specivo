@@ -122,7 +122,9 @@ The page has four tabs:
 
 - **Transcript**: the player, the transcript and its tools. See below.
 - **Summary and outcomes**: the summary, the agenda, and the decisions and action items taken from the
-  meeting (see [Citing meeting passages](meeting-passages.md#summary-and-outcomes)).
+  meeting (see [Citing meeting passages](meeting-passages.md#summary-and-outcomes)). For people who
+  manage meetings it also holds the proposals to review, and the tab shows how many are open (see
+  [Reviewing proposals](#reviewing-proposals)).
 - **Links**: the issues and wiki pages the meeting is attached to. Type an issue key (`ACME-12`), a
   few words of an issue's subject, or a page as `wiki:ACME/page-name`, and select **Attach**.
   **Detach** removes one. Attaching or detaching also needs the right to edit that issue or page.
@@ -316,6 +318,63 @@ next meetings, without the cancelled ones.
   taken into account.
 - A restricted meeting reaches a feed only when the feed's owner takes part in it or created it.
   This applies to administrators too.
+
+## Reviewing proposals
+
+An AI agent connected over MCP can read a transcript and **propose** what the meeting produced: a
+summary, decisions, action items, and links from passages to issues and pages. Each proposal names the
+passages it comes from. A proposal changes nothing until a person accepts it.
+
+People who manage meetings find the proposals at the top of the **Summary and outcomes** tab, under
+**Proposals to review**, grouped by kind. The tab's label shows how many are open. Each proposal shows:
+
+- its text: the summary, the decision's title, statement and reason, the action item with its assignee
+  and due date, or the issue or page a link points to;
+- its source passages, as small `p12` links. Selecting one opens the transcript at that passage and
+  plays the recording from there (when the meeting has one). A quote, when the agent sent one, is shown
+  under the text;
+- who proposed it, for example "Proposed by claude-code on behalf of alex".
+
+For each one you can:
+
+- **Accept**: the summary becomes the meeting's summary, a decision is recorded from its passages, an
+  action item is added, or the link is made. It joins the lists below and says who proposed it and who
+  accepted it ("..., accepted by priya").
+- **Edit and accept**: opens a form with the proposal's fields. Change what you need and select
+  **Accept**; the edited version is stored, and the proposal keeps what was first proposed. For an
+  action item, **Also create an issue from it** creates the issue in the same step.
+- **Reject**: the proposal leaves the list. Rejected proposals stay under **Rejected**, which you can
+  open below the list.
+
+**Accept all**, next to the decisions, action items or links (when more than one can be accepted),
+accepts every proposal of that kind on the page after you confirm. Proposals that arrived after you
+opened the page stay open, so you only accept what you have seen. The summary has no **Accept all**:
+there is one summary per meeting.
+
+A proposal cannot be accepted when its passages changed after it was proposed (a new transcript was
+imported, or a cited passage was deleted), or when a cited passage was redacted since. It says so and
+offers **Reject** only; ask the agent to propose it again. When something else stops an accept (another
+person decided it first, or the issue a link points to is gone), the reason is shown next to the
+proposal and nothing is changed.
+
+Everything happens on the page without reloading it, and it works from the keyboard: after each
+action the focus moves to the message that says what happened.
+
+People who can open the meeting but do not manage meetings see the accepted summary, decisions and
+action items, with who proposed and accepted them, and no proposals.
+
+### Where proposals come from
+
+Proposals come from an agent connected over [MCP](../ai-agents/index.md) with the `meetings` toolset.
+The agent reads the meeting and its transcript and sends its proposals with the
+`specivo_meeting_proposals` tool (`op="propose"`), or through
+`POST /api/v1/projects/{key}/meetings/{n}/proposals/`. Every cited passage must exist and a quote must
+be copied exactly from those passages; anything else is dropped and reported back to the agent. An
+agent acting for a person can propose only where that person manages meetings and may open the meeting.
+
+An agent can also list proposals, and accept or reject them, but only when the project allows agents to
+confirm (**Let agents confirm links** in the project settings), and never a proposal it made itself.
+Specivo itself does not run a model to propose for a meeting in this version.
 
 ## Meetings and AI agents
 

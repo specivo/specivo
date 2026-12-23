@@ -53,6 +53,7 @@ KIND_ACTION_ITEM = "action_item"
 class DecisionCite:
     """A decision taken from the meeting, as the transcript and the outcomes tab show it."""
 
+    id: int
     number: int
     title: str
     status: str
@@ -145,6 +146,7 @@ async def meeting_decisions(session: AsyncSession, meeting: Meeting, reader: Use
 def _decision_cite(decision: Decision, key: str, ref: conversations.ExcerptRef | None) -> DecisionCite:
     first = ref.parts[0].number if ref is not None and ref.parts else None
     return DecisionCite(
+        id=decision.id,
         number=decision.number,
         title=decision.title,
         status=decision.status,

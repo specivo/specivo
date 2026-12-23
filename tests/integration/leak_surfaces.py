@@ -12,8 +12,8 @@ Meetings REST: ``meetings.list``, ``meetings.list.participant``, ``meetings.deta
 ``meetings.media.download``, ``attachments.detail``, ``attachments.download``, ``attachments.thumbnail``.
 Series: ``series.list``, ``series.detail``, ``series.agenda``, ``series.occurrences``, ``series.speakers``.
 Meeting pages: ``web.meetings.list``, ``web.meetings.detail``, ``web.meetings.transcript``,
-``web.meetings.speakers``, ``web.meetings.speaker_people``, ``web.meetings.edit``, ``web.series.list``,
-``web.series.detail``, ``web.series.edit``, ``web.series.topics``.
+``web.meetings.summary_panel``, ``web.meetings.speakers``, ``web.meetings.speaker_people``, ``web.meetings.edit``,
+``web.series.list``, ``web.series.detail``, ``web.series.edit``, ``web.series.topics``.
 Quotes on other items: ``quotes.issue``, ``quotes.wiki``, ``web.quotes.issue``, ``web.quotes.wiki``,
 ``web.issue_page``, ``web.wiki_page``, ``web.issue_page.decisions`` (its "Decisions" block).
 Link graph, context pack, people: ``links.issue``, ``links.graph``, ``links.meeting_root``, ``links.project``,
@@ -162,6 +162,14 @@ SURFACES: tuple[Surface, ...] = (
     Surface("web.meetings.detail", "web", "/projects/{key}/meetings/{n}/", shows=("title", "location"), missing=True),
     Surface(
         "web.meetings.transcript", "web", "/projects/{key}/meetings/{n}/transcript/", shows=("passage",), missing=True
+    ),
+    Surface(
+        "web.meetings.summary_panel",
+        "web",
+        "/projects/{key}/meetings/{n}/summary-panel/",
+        shows=("action",),
+        missing=True,
+        note="the Summary and outcomes panel the proposals' review redraws; proposals for manage_meetings only",
     ),
     Surface("web.meetings.speakers", "web", "/projects/{key}/meetings/{n}/speakers/", shows=("speaker",), missing=True),
     Surface(

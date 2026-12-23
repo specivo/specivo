@@ -1,0 +1,35 @@
+{# The "Create issue" dialog of the outcomes' action items and its config (transcript-select.js, initOutcomes).
+   Outside the Summary and outcomes panel, which htmx redraws: the script holds on to this dialog. Rendered
+   whenever the reader may create the issue, so an action item accepted from a proposal gets the button too. #}
+{% if can_manage and actions.issue %}
+<div hidden data-sp-outcomes-config data-api="{{ meeting_api_url }}"
+     data-i18n='{{ {"failed": _("That did not work. Try again."), "created": _("Issue %(ref)s created."), "needText": _("This field is required.")} | tojson }}'></div>
+<dialog class="sp-import-dialog sp-select-dialog" id="sp-item-issue" aria-labelledby="sp-item-issue-title" data-sp-item-issue-dialog data-testid="item-issue-dialog">
+  <form class="sp-import-form" novalidate data-sp-item-issue-form>
+    <header class="sp-import-header">
+      <h2 class="sp-import-title" id="sp-item-issue-title" tabindex="-1">{% trans %}Create an issue from the action item{% endtrans %}</h2>
+      <button type="button" class="sp-import-close" data-close-modal="sp-item-issue" aria-label="{{ _('Close') }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+    <div class="sp-import-body">
+      <div class="form-group">
+        <label class="form-label" for="sp-item-issue-tracker">{% trans %}Tracker{% endtrans %}</label>
+        <select id="sp-item-issue-tracker" name="tracker_id" class="form-input" data-testid="item-issue-tracker">
+          {% for t in trackers %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="sp-item-issue-subject">{% trans %}Subject{% endtrans %}</label>
+        <input type="text" id="sp-item-issue-subject" name="subject" class="form-input" maxlength="255" required data-testid="item-issue-subject">
+        <p class="form-hint">{% trans %}The issue gets the item's assignee and due date.{% endtrans %}</p>
+      </div>
+    </div>
+    <p class="form-error sp-select-error" id="sp-item-issue-error" role="alert" hidden data-sp-select-error data-testid="item-issue-error"></p>
+    <footer class="sp-import-footer">
+      <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-item-issue">{% trans %}Cancel{% endtrans %}</button>
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="item-issue-submit">{% trans %}Create issue{% endtrans %}</button>
+    </footer>
+  </form>
+</dialog>
+{% endif %}
