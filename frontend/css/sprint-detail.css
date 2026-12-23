@@ -158,7 +158,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  box-shadow: 0 0 0 3px var(--sp-bg);
+  box-shadow: 0 0 0 3px var(--sp-bg-page);
 }
 .sp-sprint-issue-group-label {
   font-family: var(--sp-font-display);
@@ -286,7 +286,7 @@
   gap: 2px;
   padding: 3px;
   margin-bottom: var(--sp-space-md);
-  background: var(--sp-bg-subtle, rgba(0, 0, 0, 0.03));
+  background: var(--sp-bg-page);
   border: 1px solid var(--sp-border);
   border-radius: var(--sp-border-radius-lg);
 }

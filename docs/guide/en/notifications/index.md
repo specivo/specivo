@@ -93,8 +93,9 @@ project filters, not just what is on the screen.
 ### New notifications while you look
 
 When new notifications arrive, the list does not move. A button **N new notifications** appears under
-the header. Click it to load them at the top. The page also works without JavaScript, with the same
-tabs, filters and **Load more**.
+the header. Click it to load them at the top. A notification you mark done or that is merged in
+another tab stays where it is, in grey, and says **No longer in this view**. It is gone the next time
+the page loads. The page also works without JavaScript, with the same tabs, filters and **Load more**.
 
 ## Who is notified, and why
 

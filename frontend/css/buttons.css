@@ -2,7 +2,7 @@
    BUTTONS
    ============================================================ */
 .sp-row-hover { border-bottom: 1px solid var(--sp-border); transition: background 0.1s; }
-.sp-row-hover:hover { background: var(--sp-bg-hover); }
+.sp-row-hover:hover { background: var(--sp-bg-input); }
 
 .sp-btn {
   display: inline-flex;

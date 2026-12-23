@@ -8,7 +8,8 @@
  * data-sp-swap-focus with tabindex="-1", which a screen reader then reads (the Context panel marks
  * the heading of the section "Show more" grew); without one, to the block itself. The glossary's
  * concept page does the same for its aliases (focus back on the alias field), its mentions
- * (Reject), its merge panel and the concept itself (Promote, Merge).
+ * (Reject), its merge panel and the concept itself (Promote, Merge). When the request fails, focus
+ * goes back to the pressed button.
  */
 
 const BLOCKS = '.sp-backlinks-block, .sp-suggestions, .sp-context-panel, '
@@ -16,10 +17,25 @@ const BLOCKS = '.sp-backlinks-block, .sp-suggestions, .sp-context-panel, '
 
 export function initSwapFocus() {
     let scope = null;
+    let pressed = null;
     document.addEventListener('htmx:beforeRequest', (event) => {
         const elt = event.detail && event.detail.elt;
         const block = elt && elt.closest ? elt.closest(BLOCKS) : null;
         scope = block && elt.tagName === 'FORM' ? block.parentElement : null;
+        // Still the pressed button here: hx-disabled-elt disables it after this event.
+        pressed = scope ? document.activeElement : null;
+    });
+    // A failed request (network error, 4xx/5xx) swaps nothing and htmx enables the buttons
+    // again: give focus back to the button that was pressed, which lost it when disabled.
+    document.addEventListener('htmx:afterRequest', (event) => {
+        if (!scope || (event.detail && event.detail.successful)) return;
+        scope = null;
+        const button = pressed;
+        pressed = null;
+        if (button && button.isConnected && !button.disabled
+            && (document.activeElement === document.body || document.activeElement === button)) {
+            button.focus();
+        }
     });
     document.addEventListener('htmx:afterSettle', () => {
         if (!scope) return;

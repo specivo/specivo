@@ -2,7 +2,7 @@
    SPRINT BOARD
    ============================================================ */
 .board-container { display: flex; gap: var(--sp-space-lg); overflow-x: auto; padding-bottom: var(--sp-space-lg); }
-.board-column { min-width: 260px; max-width: 300px; flex-shrink: 0; background: var(--sp-bg-secondary, #f5f4f0); border-radius: var(--sp-border-radius); padding: var(--sp-space-sm); }
+.board-column { min-width: 260px; max-width: 300px; flex-shrink: 0; background: var(--sp-bg-page); border-radius: var(--sp-border-radius); padding: var(--sp-space-sm); }
 .board-column-header { font-weight: 600; font-size: var(--sp-font-size-sm); padding: var(--sp-space-sm); margin-bottom: var(--sp-space-sm); display: flex; justify-content: space-between; align-items: center; }
 .board-card { display: block; background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); padding: var(--sp-space-sm) var(--sp-space-md); margin-bottom: var(--sp-space-sm); transition: box-shadow 0.15s; }
 .board-card:hover { box-shadow: var(--sp-shadow-sm, 0 1px 3px rgba(0,0,0,0.08)); }

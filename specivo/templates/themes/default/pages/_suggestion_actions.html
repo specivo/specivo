@@ -4,12 +4,14 @@
    closest *target* (".sp-suggestions" or ".sp-context-panel") with the answer. *extra* is a dict of hidden fields:
    the panel sends view=context and its budget, so the panel comes back. row: ref and both_issues. *described_by*
    is the id of the item's title, so each Accept and Dismiss in a list names its item to a screen reader. The CSRF
-   token is added by modules/csrf.js to every htmx request. #}
+   token is added by modules/csrf.js to every htmx request. Both buttons are disabled while the request runs
+   (hx-disabled-elt), so a double press sends one request. #}
 {% macro suggestion_actions(row, root_ref, target, field_id, extra={}, described_by=none) %}
 <form class="sp-form-row sp-suggestions-actions"
       hx-post="{{ base }}/partials/link-suggestions/"
       hx-target="closest {{ target }}"
-      hx-swap="outerHTML">
+      hx-swap="outerHTML"
+      hx-disabled-elt="find button[value=accept], find button[value=dismiss]">
   <input type="hidden" name="ref" value="{{ root_ref }}">
   <input type="hidden" name="other_ref" value="{{ row.ref }}">
   {% for name, value in extra.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}

@@ -62,6 +62,11 @@
   --sp-text-primary: #1a1a2e;
   --sp-text-secondary: #4a4a5a;
   --sp-text-muted: #646475;      /* 5.8:1 on surface, 5.3:1 on --sp-bg-page, 5.0:1 on --sp-bg-input, 4.7:1 on a lane drop target */
+  /* Text of an item shown faded for its state (archived project, disabled webhook,
+     excluded AI usage entry, stale notification). Faded items change their text colour
+     to this token and name the state in words; they never use opacity, which takes
+     muted text below 4.5:1. */
+  --sp-text-faded: var(--sp-text-muted);
   --sp-text-inverse: #F0F0EE;
   --sp-text-sidebar: #c0bed0;
   --sp-text-sidebar-active: #FFFFFF;
@@ -113,7 +118,7 @@
      item kinds (text and the start cap of a ribbon), and the ribbon tints. */
   --sp-cal-late-panel: #fdf6f5; --sp-cal-late-edge: #b42318;
   --sp-cal-today-bg: #f4e6c4; --sp-cal-today-text: #5c420c; --sp-cal-today-num: #8a6514;
-  --sp-cal-off-text: #69697a;
+  --sp-cal-off-text: var(--sp-text-muted);
   --sp-cal-due: #b42318; --sp-cal-start: #1d4ed8; --sp-cal-version: #6d28d9; --sp-cal-sprint: #8a6514; --sp-cal-recurring: #0e7490;
   --sp-cal-meeting: #9a3412; --sp-cal-meeting-tint: #fbeee6;
   --sp-cal-due-tint: #fbeceb; --sp-cal-start-tint: #e9effc; --sp-cal-version-tint: #f1ebfc;

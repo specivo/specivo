@@ -37,7 +37,7 @@
     <div>
       <label style="{{ lbl }}">{% trans %}Progress{% endtrans %}</label>
       <div style="display:flex;align-items:center;gap:var(--sp-space-sm);">
-        <div style="flex:1;background: var(--sp-bg-muted, #e5e7eb); border-radius: var(--sp-radius-sm); height: 8px; overflow: hidden;">
+        <div style="flex:1;background: var(--sp-bg-input); border-radius: 4px; height: 8px; overflow: hidden;">
           <div style="background: var(--sp-accent); height: 100%; width: {{ issue.done_ratio }}%;"></div>
         </div>
         <span style="font-size: var(--sp-font-size-xs);">{{ issue.done_ratio }}%</span>
@@ -243,7 +243,7 @@
     <div>
       <label style="{{ lbl }}">{% trans %}Progress{% endtrans %}</label>
       <div style="display:flex;align-items:center;gap:var(--sp-space-sm);">
-        <div style="flex:1;background: var(--sp-bg-muted, #e5e7eb); border-radius: var(--sp-radius-sm); height: 8px; overflow: hidden;">
+        <div style="flex:1;background: var(--sp-bg-input); border-radius: 4px; height: 8px; overflow: hidden;">
           <div style="background: var(--sp-accent); height: 100%; width: {{ issue.done_ratio }}%; transition: width 0.3s;"></div>
         </div>
         <select style="width: auto; padding: var(--sp-space-xs); border-radius: var(--sp-border-radius); border:1px solid var(--sp-border-control); font-size: var(--sp-font-size-xs); background: var(--sp-bg-surface); color: var(--sp-text-primary);"
