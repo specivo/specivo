@@ -89,6 +89,13 @@ and **End** go to the start and end of the week, **Page Up** and **Page Down** m
 bars. A day shows up to twelve items, then **+N more**, which opens the whole day in a small window,
 as in the month. **Previous** and **Next** move by a week.
 
+When the week has meetings, an hour grid under the days shows them as blocks from their start to
+their end, labelled with the hours in your language's clock (**9 AM** in English, **09** in Thai or
+French). A block shows its start and end time where it is wide enough, and a 30-minute meeting keeps
+its time and title on one line. Meetings that overlap share the day's width; when more than three
+overlap, three are shown and **+N** next to them opens the whole day. A day's heading also opens the
+day's list when it has items.
+
 On a phone or a tablet the week shows one day at a time: **Previous day** and **Next day** move
 through it.
 
