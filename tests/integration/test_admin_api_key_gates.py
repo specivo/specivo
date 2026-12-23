@@ -217,6 +217,9 @@ SESSION_ONLY_ROUTES: list[tuple[str, str, str]] = [
     ("specivo.api.v1.admin.users", "POST", "/admin/users/{user_id}/hermes-receivers/"),
     # Who an agent works for decides what an administrator agent may do.
     ("specivo.api.v1.admin.users", "PUT", "/admin/users/{user_id}/works-for/"),
+    # Ending another person's sessions and feeds is incident response by a person, not a key.
+    ("specivo.api.v1.admin.users", "POST", "/admin/users/{user_id}/calendar-feeds/revoke/"),
+    ("specivo.api.v1.admin.users", "POST", "/admin/users/{user_id}/sign-out-everywhere/"),
     ("specivo.api.v1.admin.credentials", "POST", "/admin/credentials/issue/"),
     ("specivo.api.v1.admin.credentials", "POST", "/admin/external-systems/{system_id}/reactivate/"),
     ("specivo.api.v1.admin.sso", "POST", "/admin/sso/providers/"),

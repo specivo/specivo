@@ -58,7 +58,6 @@ async def create_feed(
 ) -> CalendarFeedCreated:
     """Create a feed; ``url`` is in this answer only. Browser session only."""
     feed, key, token = await _service.create(db, current_user, body, request)
-    await db.refresh(feed)
     return _created(feed, key, token)
 
 

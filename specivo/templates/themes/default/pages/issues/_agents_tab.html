@@ -41,7 +41,7 @@
   </div>
 
   {% if state.has_children %}
-  <nav class="sp-drill-tabs sp-agent-scope" aria-label="{{ _('Sessions to show') }}" data-testid="agents-scope">
+  <nav class="sp-drill-tabs" aria-label="{{ _('Sessions to show') }}" data-testid="agents-scope">
     {% call tab_link(sub_links.on, cls="sp-drill-tab" ~ (" active" if state.sub else ""), current=state.sub, testid="agents-sub-on") %}{% trans %}With sub-issues{% endtrans %}{% endcall %}
     {% call tab_link(sub_links.off, cls="sp-drill-tab" ~ ("" if state.sub else " active"), current=not state.sub, testid="agents-sub-off") %}{% trans %}This issue only{% endtrans %}{% endcall %}
   </nav>

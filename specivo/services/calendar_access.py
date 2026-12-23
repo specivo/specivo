@@ -97,11 +97,24 @@ async def _readable_project(session: AsyncSession, reader: User, key: str) -> Pr
         project = await ProjectService().get_readable_by_key(session, wanted, reader)
     except NotFoundError:
         raise project_not_found(key) from None
+    await _require_view_issues(session, reader, project, key)
+    return project
+
+
+async def _require_view_issues(session: AsyncSession, reader: User, project: Project, key: str) -> None:
     if not await check_permission(reader, project.id, Permission.VIEW_ISSUES, session):
         if reader.is_anonymous:
             raise AnonymousAccessDeniedError()
         raise project_not_found(key)
-    return project
+
+
+async def project_scope(session: AsyncSession, reader: User, project: Project) -> ResolvedScope:
+    """The ``project:KEY`` scope of *project*, which *reader* already reaches: needs ``view_issues`` there.
+
+    For a page that has loaded the project; the answers are those of :func:`resolve_scope`.
+    """
+    await _require_view_issues(session, reader, project, project.key)
+    return ResolvedScope(CalendarScope(SCOPE_PROJECT, project.key), project=project)
 
 
 async def _listed_user(session: AsyncSession, reader: User, login: str, *, active_only: bool = True) -> User:
@@ -142,8 +155,16 @@ class AssigneeFilter:
     unknown: str = ""
 
 
-async def assignee_filter(session: AsyncSession, reader: User, text: str) -> AssigneeFilter:
-    """Resolve a page's assignee filter: ``me`` is the reader, a login one of the people *reader* may list."""
+async def assignee_filter(
+    session: AsyncSession, reader: User, text: str, *, project: Project | None = None
+) -> AssigneeFilter:
+    """Resolve a page's assignee filter: ``me`` is the reader, a login one of the people *reader* may list.
+
+    With *project*, a deactivated person counts only while they are the assignee of an issue there that
+    *reader* can see (:func:`holds_readable_issue`; open or closed, dated or not), so the chip offers what the
+    assignee autocomplete would, plus the people whose issues *reader* can still filter. Anyone else reads as
+    an unknown login.
+    """
     wanted = text.strip()
     if not wanted:
         return AssigneeFilter()
@@ -153,7 +174,20 @@ async def assignee_filter(session: AsyncSession, reader: User, text: str) -> Ass
         person = await listed_assignee(session, reader, wanted)
     except NotFoundError:
         return AssigneeFilter(unknown=wanted)
+    inactive = person.status != "active"
+    if project is not None and inactive and not await holds_readable_issue(session, reader, person, project.id):
+        return AssigneeFilter(unknown=wanted)
     return AssigneeFilter(person.login, person)
+
+
+async def holds_readable_issue(session: AsyncSession, reader: User, person: User, project_id: int) -> bool:
+    """Whether *person* is the assignee of an issue in the project that *reader* may see on a calendar.
+
+    Only issues *reader* sees count, so the answer tells nothing about private issues of others.
+    """
+    readable = await readable_issues_clause(session, reader)
+    held = select(Issue.id).where(Issue.project_id == project_id, Issue.assigned_to_id == person.id, readable)
+    return bool(await session.scalar(select(exists(held))))
 
 
 async def has_issue_module(session: AsyncSession, project_id: int) -> bool:

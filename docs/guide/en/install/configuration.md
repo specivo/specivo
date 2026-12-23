@@ -1240,16 +1240,37 @@ curl -X POST https://specivo.example.com/api/v1/admin/users/42/calendar-feeds/re
 The answer says how many feeds were revoked (`{"revoked": 2}`). An API key gets 403
 `api_key_not_allowed`, and there is no MCP tool for it. The revoke is recorded in the audit log as
 `calendar_feeds_revoked`, with the count and never an address. Other people's feeds are not
-touched; the person can create new feeds afterwards.
+touched; the person can create new feeds afterwards. The person's sessions stay.
+
+### Sign a person out everywhere
+
+Which button to use: **Revoke all calendar feeds** when only a feed address got out; **Sign out
+everywhere** when you suspect someone else is using the account. The second ends every session of
+the person on every device and revokes all of their calendar feeds in one step. Open
+**Administration**, **Users**, the person, select **Sign out everywhere** in its card, then
+confirm. Or, from a signed-in session:
+
+```bash
+curl -X POST https://specivo.example.com/api/v1/admin/users/42/sign-out-everywhere/ \
+  -H "Authorization: Bearer $ADMIN_SESSION_TOKEN"
+```
+
+The answer gives both counts (`{"sessions_revoked": 3, "calendar_feeds_revoked": 2}`). A pending
+email address change and unused password reset links of the person stop working too. API keys, the
+password and the account status are not changed: reset the password or deactivate the account as
+well if you need to. To sign yourself out everywhere, use your own sessions page instead. An API key gets 403 `api_key_not_allowed`, and there is no MCP tool for it.
+It is recorded in the audit log as `member_change` with the action `signed_out_everywhere` and both
+counts.
 
 Specivo also revokes a person's feeds on its own wherever it ends their other credentials: an
 administrator's password reset (in the admin pages, the API or `make reset-password`),
-expiring legacy passwords, the person's forced password change, "sign out everywhere"
-(`POST /api/v1/auth/logout-all/`), deactivating the account, and an identity provider removing the
-person (SCIM, or back-channel logout set to deprovision). Each of these records the number of
-revoked feeds as `calendar_feeds_revoked` in its own audit entry. Reactivating an account does not
-bring its feeds back: any it still had are revoked then. A person's own password change, and a
-reset through the email link, keep their feeds.
+expiring legacy passwords, the person's forced password change, a reset through the "forgot
+password" email link, a change of the person's email address (confirmed by the person, or set by an
+administrator), "sign out everywhere" (the person's own, `POST /api/v1/auth/logout-all/`, or an
+administrator's), deactivating the account, and an identity provider removing the person (SCIM, or
+back-channel logout set to deprovision). Each of these records the number of revoked feeds as
+`calendar_feeds_revoked` in its own audit entry. Reactivating an account does not bring its feeds
+back: any it still had are revoked then. A person's own password change keeps their feeds.
 
 ### Feed addresses in proxy logs
 

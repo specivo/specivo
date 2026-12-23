@@ -226,8 +226,10 @@ of `nginx/default.conf`, set the new setting instead (see [Meeting recordings](c
 change is audited. The generic `PATCH /api/v1/admin/settings/` refuses the key with 422
 `setting_managed_elsewhere`: update scripts that set it there. The current value carries over.
 Feeds are now also revoked by an administrator's password reset, a forced password change,
-expiring legacy passwords, "sign out everywhere", deactivation and an identity provider's
-deprovisioning, and an administrator can revoke all feeds of one person (see
+a reset through the "forgot password" email link, an email address change, expiring legacy
+passwords, "sign out everywhere", deactivation and an identity provider's deprovisioning. An
+administrator can revoke all feeds of one person, or sign a person out everywhere (every session
+and feed, `POST /api/v1/admin/users/{id}/sign-out-everywhere/`; see
 [Calendar feeds](configuration.md#calendar-feeds)). Feeds of accounts deactivated before the upgrade
 answer 404 as before, and are revoked when such an account is reactivated. No action is needed.
 
@@ -242,6 +244,18 @@ feeds, and connecting an SSO account or signing in again there to change your em
 token is refused there with 403 `api_key_not_allowed`, whether it is sent as
 `Authorization: Bearer` or as the session cookie. Browser sessions from before the upgrade are
 refused there too: sign in again once.
+
+### Redactions list the issues that hold copied words (migration `0179`)
+
+An issue created from meeting passages now records that it holds, or may hold, the passages' words,
+and redacting a passage lists the issues that still hold them (see
+[Issues that hold a copy of the words](../projects/meeting-review.md#issues-that-hold-a-copy-of-the-words)).
+In a meeting with a redaction, new issues get the link to the passages, never the words. Earlier
+versions did not record whether the quote was copied, so migration `0179` (new table
+`passage_quote_copies`) marks every issue created from passages before the upgrade as "may hold the
+words": every redaction of that meeting lists them. An issue whose link to the passages was removed
+before the upgrade has no record and is not listed; if you redact such a meeting, check those issues
+yourself. No action is needed otherwise.
 
 ## Upgrading to 0.20.0
 

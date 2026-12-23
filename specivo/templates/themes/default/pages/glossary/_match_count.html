@@ -2,7 +2,7 @@
 {% if error %}
 <span class="sp-glossary-count-error" data-testid="glossary-count-error">{{ error }}</span>
 {% elif count is not none %}
-<span class="sp-glossary-count-result" data-testid="glossary-count-result" data-issues="{{ count.issues }}" data-pages="{{ count.wiki_pages }}">
+<span data-testid="glossary-count-result" data-issues="{{ count.issues }}" data-pages="{{ count.wiki_pages }}">
 {% if count.total == 0 %}
 {% trans term=term %}“%(term)s” matches no issue or wiki page you can see yet.{% endtrans %}
 {% else %}

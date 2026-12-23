@@ -5,7 +5,7 @@
   words the hidden-people hint for a series.
 #}
 {% from "components/filter_combobox.html" import pick_combobox %}
-  <fieldset class="form-group sp-fieldset-plain sp-meeting-people"
+  <fieldset class="form-group sp-fieldset-plain"
             x-data="meetingParticipants"
             @sp-meeting-member-pick="addMember($event.detail)"
             @sp-meeting-guest-pick="addGuest($event.detail)"
@@ -49,7 +49,7 @@
         {{ pick_combobox("sp-mf-guest", _("Guests"), _("Search guests"), base ~ "/api/v1/projects/" ~ project.key ~ "/external-participants/", "guest", "sp-meeting-guest-pick", testid="meeting-add-guest") }}
       </div>
       {% if allow_new_guest %}
-      <div class="sp-meeting-people-field sp-meeting-people-new">
+      <div class="sp-meeting-people-field">
         <label class="form-hint" for="sp-mf-new-guest">{% trans %}Or add a new guest by name{% endtrans %}</label>
         <div class="sp-meeting-people-new-row">
           <input id="sp-mf-new-guest" class="form-input" maxlength="200" x-model="newName" @keydown.enter.prevent="addName()" data-testid="meeting-new-guest" autocomplete="off">

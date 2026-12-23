@@ -162,7 +162,7 @@
       <div class="sp-modal-body">
         <div class="form-group">
           <label class="form-label">{% trans %}Slug{% endtrans %}</label>
-          <input class="form-input mono" :class="{ error: slugError }" type="text" x-model="form.slug" @input="slugError = ''" :readonly="editingPreset && editingPreset.is_builtin" :style="editingPreset && editingPreset.is_builtin ? 'opacity:0.6;cursor:not-allowed' : ''" placeholder="{{ _('e.g. my-custom-fields') }}">
+          <input class="form-input mono" :aria-invalid="slugError ? 'true' : 'false'" type="text" x-model="form.slug" @input="slugError = ''" :readonly="editingPreset && editingPreset.is_builtin" :style="editingPreset && editingPreset.is_builtin ? 'opacity:0.6;cursor:not-allowed' : ''" placeholder="{{ _('e.g. my-custom-fields') }}">
           <template x-if="slugError">
             <div class="form-error">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
@@ -175,7 +175,7 @@
         </div>
         <div class="form-group">
           <label class="form-label">{% trans %}Name{% endtrans %}</label>
-          <input class="form-input" :class="{ error: nameError }" type="text" x-model="form.name" @input="nameError = ''" placeholder="{{ _('e.g. My Custom Fields') }}">
+          <input class="form-input" :aria-invalid="nameError ? 'true' : 'false'" type="text" x-model="form.name" @input="nameError = ''" placeholder="{{ _('e.g. My Custom Fields') }}">
           <template x-if="nameError">
             <div class="form-error">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
@@ -194,7 +194,7 @@
         </div>
         <div class="form-group">
           <label class="form-label">{% trans %}Schema Definition (JSON){% endtrans %}</label>
-          <textarea class="form-input mono" :class="{ error: schemaError }" rows="12" x-model="form.schema_definition_raw" @blur="validateSchema()" placeholder='{"type": "object", "properties": {"field_name": {"type": "string"}}}'></textarea>
+          <textarea class="form-input mono" :aria-invalid="schemaError ? 'true' : 'false'" rows="12" x-model="form.schema_definition_raw" @blur="validateSchema()" placeholder='{"type": "object", "properties": {"field_name": {"type": "string"}}}'></textarea>
           <template x-if="schemaError">
             <div class="form-error">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>

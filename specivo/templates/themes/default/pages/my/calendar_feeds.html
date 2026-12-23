@@ -157,7 +157,7 @@
 
     <div class="form-group">
       <label class="form-label" for="calfeed-name">{% trans %}Name{% endtrans %}</label>
-      <input id="calfeed-name" name="name" class="form-input sp-calfeed-name-input" type="text" required
+      <input id="calfeed-name" name="name" class="form-input" type="text" required
              maxlength="{{ name_max }}" value="{{ form.name }}" autocomplete="off"
              aria-describedby="{% if errors.name %}calfeed-name-error {% endif %}calfeed-name-hint"
              {% if errors.name %}aria-invalid="true"{% endif %}>

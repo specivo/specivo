@@ -251,6 +251,8 @@ class CalendarFeedService:
         )
         session.add(feed)
         await session.flush()
+        # ``created_at`` is a server default: read it back so the caller can serialise the row.
+        await session.refresh(feed)
         await self._audit(session, AuditEvent.CALENDAR_FEED_CREATED, feed, request)
         return feed, project.key if project is not None else None, token
 

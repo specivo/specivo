@@ -224,8 +224,8 @@ class CalendarService:
         self,
         session: AsyncSession,
         reader: User,
-        scope: str | CalendarScope | None = None,
-        window: TimeWindow | None = None,
+        scope: str | CalendarScope | ResolvedScope | None = None,
+        window: TimeWindow | CalendarWindow | None = None,
         kinds: Iterable[str] | str | None = None,
         *,
         now: datetime | None = None,
@@ -243,11 +243,21 @@ class CalendarService:
         scope to one person (see the module docstring). *span_replaces_due*
         lists an issue that has both dates once, as its ``issue_span`` item
         (:attr:`~specivo.services.calendar_model.CalendarQuery.span_replaces_due`).
+
+        A caller that has already resolved the scope (a :class:`ResolvedScope`
+        for *reader*) or the window (a :class:`CalendarWindow`, then *now* and
+        *max_days* are not read) passes them as they are, and they are not
+        looked up again: the ICS feeds resolve both once for the items and
+        their other events.
         """
-        parsed = parse_scope(scope)
+        parsed = scope.scope if isinstance(scope, ResolvedScope) else parse_scope(scope)
         wanted = parse_kinds(kinds)
-        frame = calendar_window(window, reader.timezone, now, max_days=max_days)
-        resolved = await resolve_scope(session, reader, parsed)
+        frame = (
+            window
+            if isinstance(window, CalendarWindow)
+            else calendar_window(window, reader.timezone, now, max_days=max_days)
+        )
+        resolved = scope if isinstance(scope, ResolvedScope) else await resolve_scope(session, reader, parsed)
         query = CalendarQuery(
             session=session,
             reader=reader,
@@ -273,4 +283,18 @@ class CalendarService:
             overdue_truncated=more_overdue,
             project_id=getattr(resolved.project, "id", None),
             project_key=getattr(resolved.project, "key", None),
+        )
+
+    @staticmethod
+    def nothing(reader: User, scope: ResolvedScope, window: TimeWindow) -> CalendarResult:
+        """The answer of a read that asks for no kinds (a page whose filter unticks them all): no items, no overdue.
+
+        *scope* is resolved already, so the reader's access to it was checked; *window* is checked as for
+        :meth:`items`.
+        """
+        return CalendarResult(
+            scope=scope.scope,
+            window=calendar_window(window, reader.timezone),
+            project_id=getattr(scope.project, "id", None),
+            project_key=getattr(scope.project, "key", None),
         )

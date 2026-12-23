@@ -576,7 +576,7 @@ function renderList(state) {
             }
             const button = document.createElement('button');
             button.type = 'button';
-            button.className = 'sp-btn sp-btn-ghost sp-btn-sm sp-graph-item-expand';
+            button.className = 'sp-btn sp-btn-ghost sp-btn-sm';
             const done = state.expanded.has(node.ref);
             button.disabled = done || state.capped;
             button.textContent = done ? msg('expanded') : msg('expand');

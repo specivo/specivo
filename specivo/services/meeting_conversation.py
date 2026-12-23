@@ -119,17 +119,20 @@ async def sync_access(session: AsyncSession, meeting: Meeting) -> None:
 
 
 async def delete_transcript(session: AsyncSession, conversation_id: int) -> None:
-    """Delete a meeting's transcript: its passage links (core), then its conversation and all of ``conv`` in it.
+    """Delete a meeting's transcript: its passage links and quote copies (core), then its conversation and ``conv``.
 
     The caller holds the meeting's row lock; the conversation's is taken here, before the links go, so a
     rule run that holds it finishes first and leaves no link behind.
     """
+    from specivo.services import quote_copies
+
     await conversations.lock(session, await conversations.get(session, conversation_id))
     await session.execute(
         delete(PassageLink)
         .where(PassageLink.conversation_id == conversation_id)
         .execution_options(synchronize_session=False)
     )
+    await quote_copies.delete_for_conversations(session, [conversation_id])
     await conversations.delete_conversation(session, conversation_id)
 
 
@@ -148,6 +151,8 @@ async def delete_project_transcripts(session: AsyncSession, project_id: int) -> 
     await session.execute(
         select(Meeting.id).where(Meeting.project_id == project_id).order_by(Meeting.id).with_for_update()
     )
+    from specivo.services import quote_copies
+
     ids = await conversations.lock_project(session, project_id)
     if ids:
         await session.execute(
@@ -155,6 +160,8 @@ async def delete_project_transcripts(session: AsyncSession, project_id: int) -> 
             .where(id_in(PassageLink.conversation_id, ids))
             .execution_options(synchronize_session=False)
         )
+        # Issues of other projects may hold copies of these meetings' words; with the transcripts gone, so are they.
+        await quote_copies.delete_for_conversations(session, ids)
     await conversations.purge_project(session, project_id)
 
 

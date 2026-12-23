@@ -12,7 +12,7 @@
   <div class="sp-meeting-row-main">
     <a class="sp-meeting-row-title" href="{{ base }}/projects/{{ project.key }}/meetings/{{ m.number }}/">{{ m.title }}</a>
     <div class="sp-meeting-row-meta">
-      <span class="sp-meeting-day">{{ row.when.day }}</span>
+      <span>{{ row.when.day }}</span>
       {{ time_range(row.when, "meeting-row-when") }}
       {% if m.location %}<span class="sp-meeting-location">{{ m.location }}</span>{% endif %}
     </div>
@@ -32,7 +32,7 @@
   {"label": _("Meetings")}
 ]) }}
 
-<div class="page-header sp-meeting-header">
+<div class="page-header">
   <div>
     <h1>{% trans %}Meetings{% endtrans %}</h1>
     <p class="sp-meeting-lead">{% trans zone=zone %}Times are shown in your time zone, %(zone)s.{% endtrans %}</p>

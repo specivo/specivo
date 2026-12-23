@@ -44,7 +44,7 @@ from tests.factories.user import AdminUserFactory, UserFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
-_BELL = re.compile(r'<div class="dropdown sp-notif-bell"[^>]*>.*?</button>', re.S)
+_BELL = re.compile(r'<div class="sp-notif-bell"[^>]*>.*?</button>', re.S)
 _BADGE = re.compile(r'<span class="sp-notif-badge"([^>]*)>([^<]*)</span>')
 _LABEL = re.compile(r'aria-label="([^"]*)"\s+:aria-label="buttonLabel"')
 
@@ -183,7 +183,7 @@ async def test_the_bell_is_component_markup_without_inline_style_or_script(
     await _rows(db_session, world.reader, world.issues[1], 1)
     resp = await client.get("/projects/", cookies=_cookies(world.reader))
 
-    start = resp.text.index('<div class="dropdown sp-notif-bell"')
+    start = resp.text.index('<div class="sp-notif-bell"')
     end = resp.text.index('<span class="sp-visually-hidden" aria-live="polite"', start)
     bell = resp.text[start:end]
     assert 'x-data="notificationBell"' in bell

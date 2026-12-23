@@ -58,7 +58,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
-    <div class="sp-cal-pop-body" x-ref="popBody"></div>
+    <div x-ref="popBody"></div>
   </div>
   {% for row in month_rows %}{% for cell in row.days %}{% if cell.items %}
   <template data-sp-cal-daylist="{{ cell.day.isoformat() }}" data-title="{{ cell.day | localdate('yEEEEMMMMd') }}">{{ day_items(cell, show_project) }}</template>

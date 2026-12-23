@@ -108,9 +108,11 @@ Specivo revokes all of your feeds at once, as it ends your other sign-ins and ke
 
 - you use **sign out everywhere**;
 - you set a new password because you had to (an administrator set your password, or the old one
-  expired); changing your password because you want to, or resetting it with an email link,
-  keeps your feeds;
-- an administrator resets your password, revokes your feeds, or deactivates your account;
+  expired), or you reset it with the "forgot password" email link; changing your password because
+  you want to keeps your feeds;
+- your email address changes (you confirm a new one, or an administrator sets it);
+- an administrator resets your password, revokes your feeds, signs you out everywhere, or
+  deactivates your account;
 - your organisation's identity provider removes your account.
 
 Their addresses stop working at once. Create new feeds and subscribe to them again; reactivating an

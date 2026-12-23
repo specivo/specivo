@@ -158,6 +158,15 @@ class SsoSession:
     absolute_expires_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class PasswordResetDone:
+    """What :meth:`AuthService.reset_password_with_token` did, for the endpoint's audit entry."""
+
+    user_id: int
+    calendar_feeds_revoked: int
+    email_changes_cancelled: int = 0
+
+
 #: ``secret_box`` purpose of ``RefreshToken.id_token_encrypted``.
 ID_TOKEN_PURPOSE = "sso-id-token"  # noqa: S105
 
@@ -811,16 +820,21 @@ class AuthService:
         session: AsyncSession,
         token: str,
         new_password: str,
-    ) -> int:
+    ) -> PasswordResetDone:
         """Reset a user's password using a valid reset token.
 
-        Returns the user_id of the user whose password was reset.
-        Raises ``AppError`` if the token is invalid, expired, or already used.
+        A reset is the compromise-recovery path: every session and calendar feed of the account
+        ends, and so does a pending email-change link (feeds first, under the account's row lock,
+        as in ``calendar_feed_revocation``); the counts go into the ``SESSIONS_REVOKED`` entry.
+        Returns who was reset and what ended. Raises ``AppError`` if the token is invalid, expired, or already used.
         """
+        from specivo.services.account_recovery_links import invalidate_email_changes
+        from specivo.services.calendar_feed_revocation import revoke_all_feeds
+
         token_hash = _hash_token(token)
 
-        # Find token record
-        stmt = select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+        # Find token record, locked: two requests with one link cannot both pass the used_at check.
+        stmt = select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash).with_for_update()
         result = await session.execute(stmt)
         record = result.scalar_one_or_none()
 
@@ -860,6 +874,11 @@ class AuthService:
                 status_code=400,
             )
 
+        # Feeds first: the sweep locks the account's row, so no feed is created meanwhile. Then a
+        # pending email-change link: started before the reset, it could still move the account.
+        feeds = await revoke_all_feeds(session, user.id)
+        email_changes = await invalidate_email_changes(session, user.id)
+
         # Update password
         user.password_hash = hash_password(new_password)
         user.password_changed_at = utcnow()
@@ -879,10 +898,16 @@ class AuthService:
 
         # A reset is the compromise-recovery path: every session that existed
         # before it ends now, access tokens included.
-        await _sessions.revoke_user_sessions(session, user.id, reason="password_reset", actor_id=user.id)
+        await _sessions.revoke_user_sessions(
+            session,
+            user.id,
+            reason="password_reset",
+            actor_id=user.id,
+            audit_details={"calendar_feeds_revoked": feeds, "email_changes_cancelled": email_changes},
+        )
 
         await session.flush()
-        return user.id
+        return PasswordResetDone(user_id=user.id, calendar_feeds_revoked=feeds, email_changes_cancelled=email_changes)
 
     # ------------------------------------------------------------------
     # Self-service password change
@@ -906,8 +931,9 @@ class AuthService:
         the current one; ``AppError`` (422) when the new password fails the
         password policy.
 
-        The caller is responsible for revoking the user's other sessions and
-        for writing the audit trail.
+        A pending email-change link and unused password-reset links end with
+        the old password. The caller is responsible for revoking the user's
+        other sessions and for writing the audit trail.
         """
         # Accounts without a password (service accounts authenticate by API
         # key, SSO-only users through their identity provider) have nothing to
@@ -947,6 +973,16 @@ class AuthService:
                 status_code=400,
                 field="new_password",
             )
+
+        # A new password ends what was started under the old one: a pending
+        # email-change link and unused reset links, under the owner's row lock
+        # (the lock the feed sweep takes, so the forced path keeps its order).
+        from specivo.services.account_recovery_links import invalidate_email_changes, invalidate_password_resets
+        from specivo.services.calendar_feed_revocation import lock_owner
+
+        await lock_owner(session, user.id)
+        await invalidate_email_changes(session, user.id)
+        await invalidate_password_resets(session, user.id)
 
         # The current password verified. If it was stored under a legacy or
         # outdated hash, record that it is being upgraded — here by the new

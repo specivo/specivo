@@ -25,7 +25,7 @@
   <p class="sp-tl-notice" role="status" data-testid="tl-dropped-filters">{% trans %}Some filters in the address could not be used, so they were left out.{% endtrans %}</p>
   {% endif %}
   {% if timeline and timeline.truncated %}
-  <p class="sp-tl-notice sp-tl-truncated" role="status" data-testid="tl-truncated">{% trans count=rows | length %}Only the {{ count }} issues nearest today are shown. Narrow the filters to see the others.{% endtrans %}</p>
+  <p class="sp-tl-notice" role="status" data-testid="tl-truncated">{% trans count=rows | length %}Only the {{ count }} issues nearest today are shown. Narrow the filters to see the others.{% endtrans %}</p>
   {% endif %}
 
   {% if module_off %}

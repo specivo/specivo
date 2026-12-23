@@ -395,7 +395,7 @@ async def reset_password(
     validate_password_policy(body.new_password)
 
     try:
-        user_id = await _service.reset_password_with_token(
+        done = await _service.reset_password_with_token(
             session=db,
             token=body.token,
             new_password=body.new_password,
@@ -415,14 +415,16 @@ async def reset_password(
         raise
 
     # Audit: log the successful reset
-    async with best_effort_audit(db, "password_reset_completed", user_id=user_id):
+    async with best_effort_audit(db, "password_reset_completed", user_id=done.user_id):
         from specivo.services.security_audit_service import SecurityAuditService
 
         audit = SecurityAuditService()
         await audit.log_password_reset_completed(
             session=db,
-            user_id=user_id,
+            user_id=done.user_id,
             request=request,
+            calendar_feeds_revoked=done.calendar_feeds_revoked,
+            email_changes_cancelled=done.email_changes_cancelled,
         )
 
     return {"detail": "Password has been reset successfully."}

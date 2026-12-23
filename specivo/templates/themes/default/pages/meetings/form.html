@@ -72,7 +72,7 @@
     {{ field_error("location") }}
   </div>
 
-  <fieldset class="form-group sp-fieldset-plain sp-meeting-visibility">
+  <fieldset class="form-group sp-fieldset-plain">
     <legend class="form-label">{% trans %}Who can open it{% endtrans %}</legend>
     <label class="sp-meeting-choice">
       <input type="radio" name="visibility" value="project" {{ 'checked' if form.visibility != 'participants' else '' }}>
@@ -123,7 +123,7 @@
 
   <div class="form-group">
     <label class="form-label" for="sp-mf-agenda-text">{% trans %}Agenda (optional){% endtrans %}</label>
-    <div class="sp-meeting-agenda"
+    <div
          x-data='markdownEditor({ initial: {{ form.agenda | tojson }}, previewUrl: "{{ base }}/api/v1/markdown/preview/", i18n: {{ markdown_editor_i18n() }} })'>
       <textarea id="sp-mf-agenda-text" name="agenda" x-ref="textarea" class="form-input" rows="8">{{ form.agenda }}</textarea>
     </div>

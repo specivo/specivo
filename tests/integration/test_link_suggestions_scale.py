@@ -7,7 +7,9 @@ whole project's neighbours are computed the way the sweep does
 (``vectors.entity_neighbours``): the issues through the index (the plan of the
 statement is checked, with no planner setting changed), the pages exactly. For
 a fixed sample of items the indexed top ``SIMILAR_LINKS_TOP_K`` are compared
-with the exact ranking's, allowing ties at the cut.
+with the exact ranking's, allowing ties at the cut. The same model also has
+vectors in many small projects, so the average project size is much smaller
+than the large project being ranked.
 
 Vectors have 16 dimensions, to keep the test quick; the bound and the recall
 hold the same way for real models (384 dimensions and more), whose timings
@@ -58,6 +60,8 @@ DIMS = 16
 CLUSTER = 12
 ISSUES = 30_000
 PAGES = 600
+SMALL_PROJECTS = 200
+SMALL_PROJECT_ISSUES = 5
 NOISE = 0.03
 SAMPLE = 200
 #: Entity ids far past any other test's.
@@ -107,6 +111,36 @@ async def _seed(db: AsyncSession, model_id: int, project_id: int) -> None:
         )
 
 
+async def _seed_small_projects(db: AsyncSession, model_id: int) -> None:
+    """Give the model a skewed distribution of vectors across projects."""
+    await db.execute(
+        text("""
+            WITH small_projects AS (
+                INSERT INTO projects (name, identifier, key, path)
+                SELECT 'Small project ' || g, 'scale-small-' || g, 'SGSMALL' || g, CAST('small' || g AS ltree)
+                FROM generate_series(1, :projects) g
+                RETURNING id
+            ), sources AS (
+                INSERT INTO search_sources (source_type, entity_id, project_id)
+                SELECT 'issue', CAST(:first AS bigint) - row_number() OVER (), id
+                FROM small_projects CROSS JOIN generate_series(1, :issues_per_project)
+                RETURNING id, entity_id, source_type, project_id
+            )
+            INSERT INTO entity_vectors (search_source_id, model_id, project_id, source_type, vector)
+            SELECT sources.id, :model, sources.project_id, sources.source_type, CAST(v.vec AS halfvec)
+            FROM sources JOIN unnest(CAST(:vecs AS text[])) WITH ORDINALITY AS v(vec, n)
+            ON sources.entity_id = :first - v.n
+        """),
+        {
+            "first": FIRST_ENTITY,
+            "model": model_id,
+            "projects": SMALL_PROJECTS,
+            "issues_per_project": SMALL_PROJECT_ISSUES,
+            "vecs": _clustered(random.Random(20261219), SMALL_PROJECTS * SMALL_PROJECT_ISSUES),
+        },
+    )
+
+
 def _top(rows, k: int) -> dict[tuple[str, int, str], list[tuple[int, float]]]:
     """Each (item, kind)'s best *k* neighbours, as ``(id, score)``, best first."""
     out: dict[tuple[str, int, str], list[tuple[int, float]]] = {}
@@ -131,6 +165,7 @@ async def test_a_project_of_30000_items_is_ranked_through_the_index_with_the_exa
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = db_session
+    await db.execute(text("SET LOCAL statement_timeout = '60s'"))
     project = ProjectFactory.build(
         key="SGSCALE", identifier="sg-scale", is_public=False, modules=("issue_tracking", "wiki")
     )
@@ -138,6 +173,7 @@ async def test_a_project_of_30000_items_is_ranked_through_the_index_with_the_exa
     await db.flush()
     model = await add_model(db, name="sg-scale", provider="mock", model_name=f"scale-{DIMS}", dimensions=DIMS)
     await _seed(db, model.id, project.id)
+    await _seed_small_projects(db, model.id)
     await rebuild_hnsw_index(db, model, vectors.ENTITIES)
     assert ISSUES > SIMILAR_LINKS_INDEX_ABOVE >= PAGES
 
@@ -147,7 +183,7 @@ async def test_a_project_of_30000_items_is_ranked_through_the_index_with_the_exa
     async def spy(statement, params=None, *args, **kwargs):
         sql = getattr(statement, "text", "")
         if "halfvec(" in sql and "ev2.vector" in sql:
-            seen.append((sql, dict(params or {})))
+            seen.append((statement, dict(params or {})))
         return await original(statement, params, *args, **kwargs)
 
     monkeypatch.setattr(db, "execute", spy)
@@ -166,9 +202,11 @@ async def test_a_project_of_30000_items_is_ranked_through_the_index_with_the_exa
     logger.warning("Neighbours of %d items through the index: %.1f s", ISSUES + PAGES, took)
     assert took < MAX_SECONDS
     assert len(seen) == 1, "the issues are ranked by one indexed statement"
-    sql, params = seen[0]
-    assert params["kind_types"] == ["issue"]
-    plan = json.dumps((await original(text("EXPLAIN (FORMAT JSON) " + sql), params)).scalar_one())
+    statement, params = seen[0]
+    assert (params["kind_project"], params["kind_type"]) == (project.id, "issue")
+    explain = text("EXPLAIN (FORMAT JSON) " + statement.text)
+    explain = explain.bindparams(*statement.compile().literal_execute_params)
+    plan = json.dumps((await original(explain, params)).scalar_one())
     assert index_name(model, vectors.ENTITIES) in plan, plan
     tops = _top(whole, CANDIDATES)
     assert len(tops) == 2 * (ISSUES + PAGES), "every item has neighbours of both kinds"

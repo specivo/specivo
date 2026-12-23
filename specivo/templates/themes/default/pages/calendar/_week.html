@@ -10,13 +10,13 @@
 -#}
 {% from "pages/calendar/_grid.html" import day_label, grid_slot with context %}
 
-<div class="sp-cal-week" data-testid="cal-week">
-  <div class="sp-cal-wgrid{% if week.timed %} sp-cal-wgrid-timed{% endif %}">
+<div data-testid="cal-week">
+  <div class="sp-cal-wgrid">
     {% for cell in week.row.days %}
     {% set iso = cell.day.isoformat() %}
     <section class="sp-cal-wcol{% if cell.day == period.today %} sp-cal-cell-today{% endif %}{% if cell.day == period.selected %} sp-cal-cell-selected{% endif %}" aria-labelledby="sp-cal-wcol-{{ iso }}" data-testid="cal-cell" data-date="{{ iso }}" data-count="{{ cell.count }}">
       <h3 class="sp-cal-wcol-h" id="sp-cal-wcol-{{ iso }}">
-        <span class="sp-cal-wcol-wd" aria-hidden="true">{{ weekdays[loop.index0].short }}</span>
+        <span aria-hidden="true">{{ weekdays[loop.index0].short }}</span>
         <span class="sp-cal-wcol-num" aria-hidden="true">{{ cell.day | localdate('d') }}</span>
         <span class="sp-visually-hidden">{{ day_label(cell.day, cell.count, period.today) }}</span>
       </h3>
@@ -41,7 +41,7 @@
       <li class="sp-cal-block sp-cal-kind-{{ item.kind | replace('_', '-') }}" style="--sp-cal-row: {{ block.row }}; --sp-cal-rows: {{ block.rows }}; --sp-cal-lane: {{ block.lane }}; --sp-cal-lanes: {{ block.lanes }}" data-testid="cal-block" data-kind="{{ item.kind }}">
         <a class="sp-cal-block-link" href="{{ item.url | prefixed }}" hx-boost="false">
           <time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>
-          <span class="sp-cal-block-title">{{ item.title }}</span>
+          <span>{{ item.title }}</span>
         </a>
       </li>
       {% endfor %}

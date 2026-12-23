@@ -5,11 +5,15 @@ A feed URL is a long-lived read credential, so it ends where a person's other cr
 - :func:`revoke_all_feeds` is called by every path that takes a person's access away or recovers
   an account: deactivation, the SCIM wipe of an unproven account, an IdP deprovisioning, an
   administrator's password reset (REST and CLI), expiring legacy passwords, a forced password
-  change and "sign out everywhere". It writes no audit row of its own: each path puts the count
-  in its own entry (``calendar_feeds_revoked``), as it does for sessions and API keys.
+  change, the emailed "forgot password" reset, an email address change (by the person or an
+  administrator), the person's own "sign out everywhere" and an administrator's "sign out
+  everywhere" for them. It writes no audit row of its own: each path puts the count in its own
+  entry (``calendar_feeds_revoked``), as it does for sessions and API keys.
 - :func:`admin_revoke_feeds` is an administrator revoking another person's feeds, all of them,
   from a browser session (an API key, REST or MCP, or a login token gets 403 ``api_key_not_allowed``). It is
-  audited as ``calendar_feeds_revoked`` with the count, never a token.
+  audited as ``calendar_feeds_revoked`` with the count, never a token. The sessions stay: it is
+  the answer to a leaked feed URL, where "sign out everywhere" answers a compromised account.
+- :func:`ensure_admin_session` is the check both administrator actions share.
 
 A revoked feed's URL answers 404 from the next request on, like a feed its owner revoked.
 
@@ -101,6 +105,19 @@ async def count_active_feeds(session: AsyncSession, user_id: int) -> int:
     )
 
 
+def ensure_admin_session(actor: User, refusal: str) -> None:
+    """Refuse *actor* unless it is an instance administrator acting from a browser session.
+
+    403 for anyone who is not an administrator, 403 ``api_key_not_allowed`` (with *refusal* as the
+    message) for a call through an API key, REST or MCP, or a login token
+    (``specivo.services.browser_session``). The routes check the session already; this keeps any
+    other caller of the service to the same rule.
+    """
+    if not is_global_admin(actor):
+        raise PermissionDeniedError("Admin access required")
+    require_browser_session(actor.id, refusal, in_request=False)
+
+
 async def admin_revoke_feeds(session: AsyncSession, target: User, actor: User, request: Request | None = None) -> int:
     """Revoke every feed of *target* as administrator *actor*; returns the count. Always audited.
 
@@ -109,11 +126,7 @@ async def admin_revoke_feeds(session: AsyncSession, target: User, actor: User, r
     browser session only (``specivo.services.browser_session``), and this check keeps any
     other caller to the same rule.
     """
-    if not is_global_admin(actor):
-        raise PermissionDeniedError("Admin access required")
-    require_browser_session(
-        actor.id, _("Revoking another person's calendar feeds needs a signed-in browser session."), in_request=False
-    )
+    ensure_admin_session(actor, _("Revoking another person's calendar feeds needs a signed-in browser session."))
     count = await revoke_all_feeds(session, target.id)
     await SecurityAuditService().log_event(
         session,

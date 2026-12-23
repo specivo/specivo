@@ -16,7 +16,7 @@
   {% if item.status %}<span class="sp-agenda-status" data-testid="agenda-status">{{ item.status }}</span>{% endif %}
 </li>
 {% endmacro %}
-<div class="sp-agenda" id="sp-agenda" data-testid="agenda">
+<div id="sp-agenda" data-testid="agenda">
   {% if agenda is none %}
   <p class="sp-meeting-none" data-testid="agenda-none">{% trans %}No next meeting: the series has ended or is paused.{% endtrans %}</p>
   {% else %}
@@ -58,7 +58,7 @@
 
   {% if agenda.agenda_text and agenda_notes | default(true) %}
   <h3 class="sp-agenda-title">{% trans %}Notes{% endtrans %}</h3>
-  <div class="wiki-content sp-meeting-agenda-view" data-testid="agenda-text">{{ agenda.agenda_text | markdown }}</div>
+  <div class="wiki-content" data-testid="agenda-text">{{ agenda.agenda_text | markdown }}</div>
   {% endif %}
   {% endif %}
 </div>

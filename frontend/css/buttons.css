@@ -46,7 +46,11 @@
 .sp-btn-sm { display: inline-flex; align-items: center; justify-content: center; min-height: var(--sp-control-height-sm); padding: 2px 10px; border-radius: 4px; font-size: var(--sp-font-size-xs); line-height: 1.5; }
 .sp-btn-sm:not(.sp-btn-primary):not(.sp-btn-success):not(.sp-btn-danger):not(.sp-btn-ghost) { border: 1px solid var(--sp-border); background: var(--sp-bg-surface); color: var(--sp-text-secondary); }
 .sp-btn-sm:not(.sp-btn-primary):not(.sp-btn-success):not(.sp-btn-danger):not(.sp-btn-ghost):hover { background: var(--sp-bg-input); border-color: var(--sp-border-strong); }
-.sp-btn-sm.danger { color: var(--sp-danger-text); border-color: var(--sp-danger-border); }
-.sp-btn-sm.danger:hover { background: var(--sp-danger-subtle); }
-.sp-btn-sm.warning { color: var(--sp-warning-text); border-color: var(--sp-warning-border); }
-.sp-btn-sm.warning:hover { background: var(--sp-warning-subtle); }
+/* Tinted small buttons. They repeat the neutral rule's :not() chain to outrank
+   it (five classes); with plain .sp-btn-sm.danger the neutral grey won. */
+.sp-btn-sm.danger:not(.sp-btn-primary):not(.sp-btn-success):not(.sp-btn-danger):not(.sp-btn-ghost) { color: var(--sp-danger-text); border-color: var(--sp-danger-border); }
+.sp-btn-sm.danger:not(.sp-btn-primary):not(.sp-btn-success):not(.sp-btn-danger):not(.sp-btn-ghost):hover { background: var(--sp-danger-subtle); border-color: var(--sp-danger-border); }
+.sp-btn-sm.success:not(.sp-btn-primary):not(.sp-btn-success):not(.sp-btn-danger):not(.sp-btn-ghost) { color: var(--sp-success-text); border-color: var(--sp-success-border); }
+.sp-btn-sm.success:not(.sp-btn-primary):not(.sp-btn-success):not(.sp-btn-danger):not(.sp-btn-ghost):hover { background: var(--sp-success-subtle); border-color: var(--sp-success-border); }
+.sp-btn-sm.warning:not(.sp-btn-primary):not(.sp-btn-success):not(.sp-btn-danger):not(.sp-btn-ghost) { color: var(--sp-warning-text); border-color: var(--sp-warning-border); }
+.sp-btn-sm.warning:not(.sp-btn-primary):not(.sp-btn-success):not(.sp-btn-danger):not(.sp-btn-ghost):hover { background: var(--sp-warning-subtle); border-color: var(--sp-warning-border); }

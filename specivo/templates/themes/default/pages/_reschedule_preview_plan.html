@@ -34,12 +34,12 @@
     {{ _('Moves with its parent') }}
   {%- elif m.because_issue -%}
     {% set key = m.because_issue %}{% trans %}Follows {{ key }}{% endtrans %}
-    {%- if m.delay %}<span class="sp-rsp-delay">, {% set gap = m.delay %}{% trans count=gap %}{{ count }} day gap{% pluralize %}{{ count }} days gap{% endtrans %}</span>{% endif -%}
+    {%- if m.delay %}<span>, {% set gap = m.delay %}{% trans count=gap %}{{ count }} day gap{% pluralize %}{{ count }} days gap{% endtrans %}</span>{% endif -%}
   {%- else -%}
     {{ _('Follows a preceding issue') }}
   {%- endif -%}
 {%- endmacro %}
-<div class="sp-rsp-plan" data-sp-rsp-plan
+<div data-sp-rsp-plan
      data-plan-token="{{ plan.plan_token }}"
      data-applicable="{{ 'true' if plan.applicable else 'false' }}"
      data-simple="{{ 'true' if simple else 'false' }}"
@@ -74,7 +74,7 @@
     </thead>
     <tbody role="rowgroup">
       {% for m in plan.moves %}
-      <tr role="row" data-issue="{{ m.issue }}" class="{{ 'sp-rsp-requested' if m.because == 'requested' else 'sp-rsp-follower' }}">
+      <tr role="row" data-issue="{{ m.issue }}"{% if m.because != 'requested' %} class="sp-rsp-follower"{% endif %}>
         <th scope="row" role="rowheader" class="sp-rsp-issue">
           <span class="sp-rsp-key">{{ m.issue }}</span>
           <span class="sp-rsp-subject">{{ m.subject }}</span>

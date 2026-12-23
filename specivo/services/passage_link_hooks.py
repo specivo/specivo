@@ -29,7 +29,12 @@ left here:
 - **replace import**: refused with 409 ``transcript_has_links`` while the
   conversation holds a held link to a live target
   (:func:`conversation_has_links`); with ``force`` the excerpts go and their
-  links with them, after ``passage_link_guards.refuse_forced_clear``.
+  links with them, after ``passage_link_guards.refuse_forced_clear``; the
+  quotes copied into issues stay recorded, as ``unknown``. Every import (replace
+  or append, also into an empty transcript, ``_after_import``) and every passage
+  delete (a delete, the second passage of a merge, :meth:`PassageLinkHooks.on_delete`)
+  turns the conversation's copies, or those naming the passage, ``unknown``;
+  :meth:`PassageLinkHooks.on_clear` does it too, before the passages go.
 - **The issue-key rule's links** each have their own excerpt of one whole
   passage. A split leaves it on the first part; :meth:`PassageLinkHooks.on_split`
   moves it to the second part when only that still says the key (also a
@@ -158,10 +163,17 @@ class PassageLinkHooks:
         return None
 
     async def on_delete(self, session: AsyncSession, passage_ids: Sequence[uuid.UUID], actor: User) -> None:  # noqa: ARG002
-        return None
+        """Passages go (a delete, the second passage of a merge): the copies naming them become ``unknown``."""
+        from specivo.services import quote_copies
+
+        passages = await conversations.passages_by_ids(session, passage_ids)
+        await quote_copies.forget_numbers_of(session, passages.values())
 
     async def on_clear(self, session: AsyncSession, conversation_id: int, actor: User) -> None:  # noqa: ARG002
-        return None
+        """A replace import: the copies of the old transcript's words may now hold any passage (``unknown``)."""
+        from specivo.services import quote_copies
+
+        await quote_copies.forget_numbers(session, conversation_id)
 
 
 async def _rule_links_on(session: AsyncSession, passage_id: uuid.UUID) -> list[PassageLink]:
@@ -306,6 +318,10 @@ async def _after_change(
 
 
 async def _after_import(session: AsyncSession, conversation_id: int) -> None:
+    from specivo.services import quote_copies
+
+    # Any import (replace or append) may bring words under numbers a copy named, or other numbers.
+    await quote_copies.forget_numbers(session, conversation_id)
     _pending.append(session, (conversation_id, None))
 
 

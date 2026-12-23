@@ -1796,8 +1796,11 @@ class SecurityAuditService:
         session: AsyncSession,
         user_id: int,
         request: Request | None = None,
+        *,
+        calendar_feeds_revoked: int = 0,
+        email_changes_cancelled: int = 0,
     ) -> SecurityAuditLog:
-        """Log a successful password reset. Core feature — always persisted."""
+        """Log a successful password reset, with the feeds and email-change links it ended. Always persisted."""
         info = self.request_info(request)
         return await self._persist(
             session,
@@ -1806,7 +1809,10 @@ class SecurityAuditService:
             ip_address=info["ip_address"],
             request_id=info["request_id"],
             user_agent=info["user_agent"],
-            details={},
+            details={
+                "calendar_feeds_revoked": calendar_feeds_revoked,
+                "email_changes_cancelled": email_changes_cancelled,
+            },
         )
 
     async def log_password_reset_failed(
