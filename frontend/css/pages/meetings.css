@@ -216,6 +216,33 @@
   box-shadow: inset 0 0 0 1px var(--sp-accent-strong);
 }
 
+/* The player's key, under its sticky box: what the passages' marks mean while it plays, and the row hint
+   (hidden in review mode). Each mark is a miniature of a passage's play button in that state (see
+   "Played, now playing, upcoming"). It sits in the player's bottom margin, so it reads as the player's foot. */
+.sp-player-key {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-space-lg);
+  margin: calc(var(--sp-space-sm) - var(--sp-space-lg)) 0 var(--sp-space-lg); padding: 0 var(--sp-space-md);
+  font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary);
+}
+.sp-player-key[hidden] { display: none; }
+.sp-player-legend { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-md); margin: 0; padding: 0; list-style: none; }
+.sp-player-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.sp-player-mark {
+  display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 1.6rem; height: 1rem;
+  padding: 0 4px; border: 1px solid var(--sp-border-strong); border-radius: 999px; background: var(--sp-bg-surface);
+  color: var(--sp-text-link);
+}
+.sp-player-mark svg { width: 8px; height: 8px; flex: none; }
+.sp-player-mark-played { border-color: var(--sp-border); color: var(--sp-text-faded); }
+.sp-player-mark-played .sp-player-mark-check { width: 10px; height: 10px; }
+.sp-player-mark-current { border-color: var(--sp-accent-strong); background: var(--sp-accent); color: var(--sp-accent-text); }
+.sp-player-hint { margin: 0 0 0 auto; }
+.sp-player-hint[hidden] { display: none; }
+@media (max-width: 640px) {
+  .sp-player-key { padding: 0 var(--sp-space-xs); }
+  .sp-player-hint { margin-left: 0; }
+}
+
 /* Review mode (transcript-review.js): the tools of each passage, the editor, messages, the shortcut list. */
 .sp-review-message { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 .sp-review-message:empty { margin: 0; }
@@ -264,6 +291,8 @@
 
 .sp-transcript-search { margin-bottom: var(--sp-space-sm); }
 .sp-transcript-search-field { flex: 1 1 16rem; min-width: 0; }
+/* Stacked (.sp-form-row is a column below 640px) the basis would become a 16rem height. */
+@media (max-width: 640px) { .sp-transcript-search-field { flex: 0 0 auto; } }
 .sp-transcript-search-field .filter-input { width: 100%; }
 .sp-transcript-clear { align-self: center; font-size: var(--sp-font-size-sm); }
 .sp-transcript-summary { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
@@ -320,6 +349,51 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .sp-transcript-current { transition: background-color 0.6s ease-out; }
+}
+
+/* ---- The play button, a click on the row, played / now playing / upcoming (transcript.js, transcript-player.js) ----
+   With a recording the passage's time is its play button. While a passage holds the playback position
+   (.sp-transcript-now), the ones before it are played (faded text, a check on the button), it is playing
+   now (a filled button with a dark edge, besides the current passage's highlight above while the two
+   coincide) and the ones after it are upcoming (plain). Shape and fill tell them apart, not the colour
+   alone; in forced colours the check and the fill take system colours (end of this block). */
+.sp-transcript-play {
+  --sp-played-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+  display: inline-flex; align-items: center; gap: 4px; min-height: 1.75rem; margin: 2px 0; padding: 0 var(--sp-space-sm) 0 6px;
+  border: 1px solid var(--sp-border-strong); border-radius: 999px; background: var(--sp-bg-surface);
+  line-height: 1; white-space: nowrap;
+}
+.sp-transcript-play:hover { text-decoration: none; border-color: var(--sp-accent-strong); background: var(--sp-accent-subtle); }
+.sp-transcript-play:focus-visible { border-radius: 999px; }
+.sp-transcript-play-icon { width: 10px; height: 10px; flex: none; }
+.sp-transcript-now .sp-transcript-play { border-color: var(--sp-accent-strong); background: var(--sp-accent); color: var(--sp-accent-text); }
+.sp-transcript-now .sp-transcript-play:hover { background: var(--sp-accent-hover); }
+.sp-transcript-list:has(> .sp-transcript-now) > .sp-transcript-passage:not(.sp-transcript-now, .sp-transcript-now ~ *) .sp-transcript-text {
+  color: var(--sp-text-faded);
+}
+.sp-transcript-list:has(> .sp-transcript-now) > .sp-transcript-passage:not(.sp-transcript-now, .sp-transcript-now ~ *) .sp-transcript-play {
+  border-color: var(--sp-border); color: var(--sp-text-faded);
+}
+.sp-transcript-list:has(> .sp-transcript-now) > .sp-transcript-passage:not(.sp-transcript-now, .sp-transcript-now ~ *) .sp-transcript-play:hover {
+  border-color: var(--sp-accent-strong);
+}
+.sp-transcript-list:has(> .sp-transcript-now) > .sp-transcript-passage:not(.sp-transcript-now, .sp-transcript-now ~ *) .sp-transcript-play::after {
+  content: ""; width: 11px; height: 11px; flex: none; background: currentColor;
+  -webkit-mask: var(--sp-played-check) center / contain no-repeat; mask: var(--sp-played-check) center / contain no-repeat;
+}
+/* Outside review mode a click on the row plays from it. */
+.sp-transcript[data-sp-playable]:not(.sp-transcript-reviewing) .sp-transcript-passage[data-seek],
+.sp-transcript[data-sp-playable]:not(.sp-transcript-reviewing) .sp-transcript-passage[data-seek] .sp-transcript-text { cursor: pointer; }
+@media (hover: hover) {
+  .sp-transcript[data-sp-playable]:not(.sp-transcript-reviewing) .sp-transcript-passage[data-seek]:hover:not(.sp-transcript-current, .sp-transcript-selected) {
+    background: var(--sp-bg-page);
+  }
+}
+@media (forced-colors: active) {
+  .sp-transcript-play::after { forced-color-adjust: none; background: CanvasText; }
+  .sp-transcript-now .sp-transcript-play, .sp-player-mark-current {
+    forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText;
+  }
 }
 .sp-transcript-more { padding: var(--sp-space-lg) 0; text-align: center; border-left: 0; }
 .sp-transcript-empty { margin-top: var(--sp-space-sm); }

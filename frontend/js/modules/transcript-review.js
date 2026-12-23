@@ -545,6 +545,8 @@ function setReviewing(on) {
     state.reviewing = on;
     toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
     state.box.classList.toggle('sp-transcript-reviewing', on);
+    // A click on a row does not jump in review mode (transcript.js), so its hint goes.
+    document.querySelectorAll('[data-sp-row-hint]').forEach((hint) => { hint.hidden = on; });
     if (!on) {
         closeEditor(false);
         closeMenus();

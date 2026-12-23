@@ -351,8 +351,12 @@ async def test_times_seek_with_the_media_offset(client: AsyncClient, db_session:
     # The second passage is the same speaker's turn: the name is kept for screen readers only.
     second = re.search(r'<li id="p2".*?</li>', html, re.S)
     assert second and "sp-transcript-speaker sp-visually-hidden" in second.group(0)
-    # No recording: no player.
+    # No recording: no player, so no play buttons, no key of the playback marks and no row hint.
     assert 'data-testid="meeting-player"' not in html
+    assert "sp-transcript-play" not in html
+    assert 'data-testid="player-key"' not in html
+    assert "data-sp-playable" not in html
+    assert 'aria-label="Passage at 1:05"' in first.group(0)
 
 
 async def test_states_without_transcript_and_cancelled(

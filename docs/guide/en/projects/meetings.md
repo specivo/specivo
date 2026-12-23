@@ -300,9 +300,24 @@ With a recording, a player sits at the top of the **Transcript** tab, with a bar
 - **Follow playback**: the passage being played is highlighted, and with this on it is also scrolled
   into view.
 
-Selecting a passage's time plays the recording from there. When passage times are shifted to match
-the recording, the player says so. A recording the browser cannot play gets a **Download it** link
-instead. A recording that made the file checker (ffprobe) crash is never played, for anyone: the page
+Each passage has a play button with its time (**Play from 0:14**): it plays the recording from that
+passage. Selecting or tapping anywhere else on a passage row does the same, as the hint under the
+player says (**Click a row to jump**), except in review mode, on a link or button inside the row, with
+Shift, Ctrl, Cmd or Alt (Option) held (those select passages), and while you are selecting words: a
+drag or a double click selects them and does not jump.
+
+While the recording plays, the passages show where you are, and the key under the player explains the
+marks:
+
+- **Played**: the passages before the one playing; their text is faded and their play button has a
+  check mark;
+- **Now playing**: the passage at the playback position, with a filled play button;
+- **Upcoming**: the passages after it, as they normally look.
+
+The page scrolls as usual; the player stays at the top of the window while you read on.
+
+When passage times are shifted to match the recording, the player says so. A recording the browser
+cannot play gets a **Download it** link instead. A recording that made the file checker (ffprobe) crash is never played, for anyone: the page
 says "The recording could not be checked safely, so it can only be downloaded." and offers
 **Download it**. A recording kept elsewhere can be linked as the meeting's recording URL (through
 the API); the details panel then shows **Open recording**.
