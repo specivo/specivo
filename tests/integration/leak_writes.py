@@ -40,6 +40,7 @@ from specivo.models.decision import Decision, DecisionDecider, DecisionLink
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
 from specivo.models.meeting_action_item import MeetingActionItem
+from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.meeting_series import (
     MeetingSeries,
     MeetingSeriesParticipant,
@@ -94,6 +95,7 @@ async def fingerprint(db: AsyncSession, cw: CanaryWorld) -> dict[str, Any]:
         MeetingLink,
         PassageLink,
         MeetingActionItem,
+        MeetingProposal,
         Decision,
         ExternalParticipant,
         Attachment,
@@ -268,6 +270,23 @@ async def _item_delete(client: AsyncClient, cw: CanaryWorld, who: str) -> Respon
     items = await _json(client, cw, "author", f"{_base(cw)}/action-items/")
     last = (items["items"] if isinstance(items, dict) else items)[-1]["id"]
     return await _item_request("DELETE", f"{last}/", client, cw, who)
+
+
+async def _proposal_request(suffix: str, client: AsyncClient, cw: CanaryWorld, who: str, **kw: Any) -> Response:
+    return await call(client, cw.world, who, "POST", f"{_base(cw)}/proposals/{suffix}", **kw)
+
+
+async def _proposal_create(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
+    item = {"kind": "action_item", "payload": {"text": "Agent proposal"}, "passage_numbers": [3]}
+    return await _proposal_request("", client, cw, who, json={"items": [item]})
+
+
+async def _proposal_accept(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
+    return await _proposal_request(f"{cw.proposal_id}/accept/", client, cw, who)
+
+
+async def _proposal_reject(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
+    return await _proposal_request(f"{cw.proposal_id}/reject/", client, cw, who)
 
 
 async def _decision_from_meeting(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
@@ -498,6 +517,25 @@ WRITES: tuple[WriteCase, ...] = (
         _item_delete,
         depends=("action_item.create",),
     ),
+    WriteCase("proposal.create", "POST", "/api/v1/projects/{}/meetings/{}/proposals/", _proposal_create),
+    WriteCase(
+        "proposal.accept",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/proposals/{}/accept/",
+        _proposal_accept,
+        ok=(403,),
+        writes=False,
+        note="agent_accept_not_allowed: the project has ai_agent_confirm off",
+    ),
+    WriteCase(
+        "proposal.reject",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/proposals/{}/reject/",
+        _proposal_reject,
+        ok=(403,),
+        writes=False,
+        note="agent_accept_not_allowed: the project has ai_agent_confirm off",
+    ),
     WriteCase("decision.from_meeting", "POST", "/api/v1/projects/{}/meetings/{}/decisions/", _decision_from_meeting),
     WriteCase(
         "decision.from_ref",
@@ -631,7 +669,7 @@ _ORDER = (
     "meeting.update", "meeting.participants", "meeting.link.create", "meeting.link.delete", "transcript.import",
     "passage.edit", "speaker.map", "verify.set", "verify.clear", "media.upload", "media.delete",
     "finding.dismiss", "action_item.create", "action_item.update", "action_item.issue", "action_item.delete",
-    "decision.from_meeting",
+    "proposal.create", "proposal.accept", "proposal.reject", "decision.from_meeting",
     "decision.from_ref", "decision.update", "excerpt.create", "excerpt.update", "excerpt.delete", "excerpt.issue",
     "passage_link.create", "passage_link.confirm", "passage_link.reject", "passage_link.delete", "guest.update",
     "guest.delete", "series.occurrence", "meeting.create.outside", "meeting.create.inside", "passage.redact",

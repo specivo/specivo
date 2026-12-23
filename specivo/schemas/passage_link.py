@@ -140,6 +140,11 @@ class PassageRedactOut(TranscriptChangeOut):
     """The result of a redaction: the passage now, and the issues that still hold a copy of its words."""
 
     quote_copies: QuoteCopiesOut = Field(default_factory=QuoteCopiesOut)
+    #: Meeting proposals citing the passage (or its lineage) whose quote and text were cleared.
+    proposals_cleared: int = 0
+    #: What accepting those proposals made that may still hold the words (``summary``, ``action_item:<id>``);
+    #: a summary still equal to the accepted text was replaced by the placeholder.
+    proposal_results: list[str] = Field(default_factory=list)
 
 
 class QuotePassageOut(BaseModel):

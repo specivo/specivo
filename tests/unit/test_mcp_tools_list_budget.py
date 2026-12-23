@@ -28,7 +28,7 @@ pytestmark = pytest.mark.unit
 #: Characters of the tools/list JSON for the default connection (core).
 CORE_BUDGET = 36_500
 #: Characters of the tools/list JSON with ?toolsets=all.
-ALL_BUDGET = 88_500
+ALL_BUDGET = 89_650
 
 
 async def _listed(toolsets: frozenset[str] | None) -> list[dict[str, Any]]:

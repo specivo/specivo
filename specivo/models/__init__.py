@@ -40,6 +40,7 @@ from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tr
 from specivo.models.maintenance_job import MaintenanceJob
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
 from specivo.models.meeting_action_item import MeetingActionItem
+from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.meeting_series import (
     MeetingSeries,
     MeetingSeriesParticipant,
@@ -94,6 +95,7 @@ from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
 __all__ = [
     "KnowledgeFindingDismissal",
     "MeetingActionItem",
+    "MeetingProposal",
     "AgentGroup",
     "AgentGroupMembership",
     "AgentSession",

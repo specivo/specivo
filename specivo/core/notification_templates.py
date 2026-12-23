@@ -219,6 +219,8 @@ MEETING_FIELD_LABELS: dict[str, LazyString] = {
     "agenda": _l("Agenda"),
     "notes": _l("Notes"),
     "participants": _l("Participants"),
+    "summary": _l("Summary"),
+    "proposals": _l("Proposals"),
 }
 
 #: The one-event sentence of each kind.
