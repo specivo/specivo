@@ -56,9 +56,11 @@ async def specivo_who_knows(
     is an error (``people_edges_off``). Only what you may see counts.
 
     Returns JSON ``people``: ``user`` (``user:<login>``, readable with
-    ``specivo_get_links``), ``login``, ``name``, ``active``, ``score`` and
-    ``evidence`` (``ref`` and ``kinds`` per item), plus the ``kinds`` that
-    counted and how many ``items`` were looked at.
+    ``specivo_get_links``), ``login``, ``name``, ``active`` (null when you
+    may not list every user), ``score`` and ``evidence`` (``ref`` and
+    ``kinds`` per item), plus the ``kinds`` that counted, how many ``items``
+    were looked at and ``truncated`` (an item had more people than one read
+    takes).
     """
     async with _get_session_and_user() as (session, user):
         return await _who_knows(session, user, project_key, ref, query, limit, include_assignee)
