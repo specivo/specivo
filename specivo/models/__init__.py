@@ -78,6 +78,7 @@ from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.search_impression import SearchImpression
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.setting import Setting
+from specivo.models.speech_connection import SpeechConnection
 from specivo.models.sprint import Sprint
 from specivo.models.sso import SsoGroupMapping, SsoProvider, UserIdentity
 from specivo.models.tag import Tag, TagLink
@@ -195,6 +196,7 @@ __all__ = [
     "Project",
     "Role",
     "Setting",
+    "SpeechConnection",
     "Sprint",
     "SsoGroupMapping",
     "SsoProvider",

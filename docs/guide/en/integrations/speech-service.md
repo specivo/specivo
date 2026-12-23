@@ -1,0 +1,112 @@
+# Speech service connection
+
+Specivo can be connected to a [Specivo Speech](https://github.com/specivo/specivo-speech)
+service, which converts meeting recordings and turns them into transcripts. Specivo itself does
+no media processing: the service does, on your own hardware or with the remote vendors its
+operator allows. This page covers the connection only. Nothing is sent to the service until a
+later feature uses the connection, and then only for projects that opt in.
+
+Without a connection Specivo works as before: you upload text transcripts and keep the original
+recording.
+
+The connection is set through the admin REST API for now; an administration page follows. Only
+global administrators can read or change it. A project-limited API key is refused, and so is an
+administrator agent working for a person who is not an administrator.
+
+## What you need
+
+- The service's base URL, for example `https://speech.example.com`. Use `https`. Plain `http`
+  is accepted only for a host on your own network (a private or loopback address), for example
+  `http://10.0.0.5:8100`. Leave out `/v1`; Specivo adds it.
+- An API key for the service (`ssk_...`), made by its operator. Ask for the scopes `batch` and
+  `read`, plus `webhooks` if you use webhook mode (below).
+- For webhook mode: `APP_URL` set to the public address of Specivo (see
+  [Configuration](../install/configuration.md#public-address-app_url)), reachable from the
+  service.
+
+## Save the connection
+
+```sh
+printf 'Authorization: Bearer %s\n' "$SPECIVO_ADMIN_KEY" | curl -s -H @- \
+  -X PATCH -H "Content-Type: application/json" \
+  -d '{"base_url": "https://speech.example.com", "api_key": "ssk_...", "enabled": true}' \
+  "$SPECIVO_URL/api/v1/admin/speech/connection/"
+```
+
+Specivo checks the connection before it saves it: it asks the service for its capabilities
+(`GET /v1/capabilities`) with the key.
+
+- If the check succeeds, the connection is saved and the answer shows the capabilities:
+  models, languages, features and limits.
+- If it fails while you switch the connection on (`"enabled": true`), nothing is saved. The
+  answer is `422` with the code `speech_check_failed` and the service's own error in
+  `details.service` (for example `unauthorized` for a wrong key, `insufficient_scope` for a key
+  without the needed scopes, or `unreachable`).
+- If it fails while the connection stays off, the settings are saved, off, and the error is
+  shown as the last check.
+
+Fields you leave out keep their value. `"api_key": ""` removes the key, which you can only do
+while the connection is off.
+
+The key is write-only. No answer, page or log shows it; the answers say only `has_api_key`.
+Specivo stores it encrypted with a key derived from `SECRET_KEY`. If you change `SECRET_KEY`,
+enter the key again (and register the webhook again).
+
+A key is never sent to another server than the one it was entered for. When you change the
+URL's scheme, host or port, send the key again in the same request.
+
+## How results come back
+
+`receiver_mode` decides how Specivo learns that a job has ended:
+
+| Mode | How it works | When to use it |
+|---|---|---|
+| `webhook` | Specivo registers its receiver at the service (`{APP_URL}/api/v1/integrations/speech/webhook/`, events `job.succeeded`, `job.failed`, `job.cancelled`) when the connection is switched on. The service posts a signed event when a job ends. | The default when `APP_URL` is a public address. |
+| `poll` | Nothing is registered. Specivo reads the jobs it still considers open. | The service cannot reach Specivo (a firewall, no public address). The default otherwise. |
+
+Polling also runs in webhook mode, as a fallback for an event that never came: every two minutes
+for a new job, slowing down to every 30 minutes for a job open for two hours or longer. A job with
+no result after 24 hours is given up as failed (`timed_out`).
+
+The receiver accepts an event only with a valid signature (Standard Webhooks, the secret the
+service gave when Specivo registered it), a timestamp within five minutes of the server clock,
+and an id it has not handled in the last 24 hours. Anything else is refused and recorded in the
+[audit log](../install/audit-log.md) as `speech_webhook_rejected`.
+
+Switching to `poll` deletes the endpoint at the service. Registering the webhook again makes a
+new endpoint with a new signing secret and deletes the old one, which is how you rotate the
+secret:
+
+```sh
+printf 'Authorization: Bearer %s\n' "$SPECIVO_ADMIN_KEY" | curl -s -H @- -X POST \
+  "$SPECIVO_URL/api/v1/admin/speech/connection/webhook/"
+```
+
+If you give the connection a key of another tenant of the same service, register the webhook
+again so that its events come to Specivo.
+
+## Read and check the connection
+
+| Request | What it does |
+|---|---|
+| `GET /api/v1/admin/speech/connection/` | The connection: URL, mode, whether it is on, whether a key and a webhook secret are stored, the receiver's URL, when it last received and refused an event, the last capabilities and the last check |
+| `PATCH /api/v1/admin/speech/connection/` | Save it (above) |
+| `POST /api/v1/admin/speech/connection/check/` | Check it again now; the result is in `last_check`, and a good check replaces the capabilities |
+| `POST /api/v1/admin/speech/connection/webhook/` | Register the webhook again (webhook mode only) |
+
+`enabled` is the master switch. Turned off, no new jobs start; jobs already sent still finish
+or time out, and their results are still received.
+
+Each save and each registration is recorded in the audit log as `speech_connection_changed`, with
+what changed but never the key or the secret.
+
+## Settings
+
+| Variable | Purpose / default |
+|---|---|
+| `SPEECH_WEBHOOK_MAX_BODY_BYTES` | Largest event body the receiver accepts; larger ones are answered 413. Default `262144` (256 KB). |
+| `SPEECH_WEBHOOK_RATE_LIMIT_PER_MINUTE` | Events per minute one client address may send before Specivo answers 429. Default `600`. |
+| `SPEECH_REQUEST_TIMEOUT_SECONDS` | How long Specivo waits for an answer of the service. Default `30`. |
+| `SPEECH_TRANSFER_TIMEOUT_SECONDS` | How long an upload or a download to or from the service may wait for data. Default `600`. |
+
+The polling fallback runs in `celery-worker`, started by `celery-beat` (task `poll-speech-jobs`).
