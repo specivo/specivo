@@ -177,7 +177,6 @@ async def speakers_page(
             "user": user,
             "active_project": project,
             "active_page": "meetings",
-            "meetings_nav": True,
             "rows": rows,
             "total": total,
             "unmapped": sum(1 for row in rows if row.unmapped),

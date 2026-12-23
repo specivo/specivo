@@ -316,6 +316,22 @@ async def test_module_answers_are_read_once_and_follow_the_sessions_own_changes(
     assert await projects_with_module(db_session, ids, "wiki") == set()
 
 
+async def test_one_read_answers_every_module_of_a_project(db_session):
+    # The sidebar asks about meetings on a page that asked about issue tracking already: no second read.
+    on = await _project(db_session, "MPCAALL", modules=("issue_tracking", "meetings"))
+    bare = await _project(db_session, "MPCANONE")
+    with recorded_statements(db_session) as statements:
+        assert await is_module_enabled(db_session, on.id, "issue_tracking")
+        assert await is_module_enabled(db_session, on.id, "meetings")
+        assert not await is_module_enabled(db_session, on.id, "wiki")
+        assert await projects_with_module(db_session, [on.id], "meetings") == {on.id}
+    assert len(statements) == 1, statements
+    with recorded_statements(db_session) as statements:
+        assert not await is_module_enabled(db_session, bare.id, "wiki")
+        assert await projects_with_module(db_session, [on.id, bare.id], "issue_tracking") == {on.id}
+    assert len(statements) == 1, statements
+
+
 async def test_a_module_switched_off_and_committed_is_off_at_the_next_read(db_session):
     project = await _project(db_session, "MPCAOFFC", modules=("issue_tracking", "wiki"))
     assert await projects_with_module(db_session, [project.id], "wiki") == {project.id}

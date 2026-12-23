@@ -74,6 +74,7 @@ from specivo.web.live_issue import live_issue_config
 from specivo.web.pages.ai_issue_usage import can_open_ai_usage
 from specivo.web.pages.issue_agents import can_view_agents
 from specivo.web.pagination import LIST_PAGING, Paging
+from specivo.web.project_navigation import load_project_navigation
 from specivo.web.thread_tree import build_thread_tree
 
 if TYPE_CHECKING:
@@ -673,6 +674,7 @@ async def issue_detail(
     project, issue = resolved
     if redirect := _retired_ref_redirect(request, issue_ref, issue):
         return redirect
+    await load_project_navigation(request, db, user, project)
     await search_impressions.record_open(
         db,
         user,

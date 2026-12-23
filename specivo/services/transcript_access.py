@@ -46,6 +46,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import acting_principal, request_credentials
 from specivo.services.api_key_scope import activate_api_key_scope
+from specivo.services.enabled_module_cache import clear_module_cache
 from specivo.services.meeting_access import guard, meeting_not_found, require_access
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission, clear_role_cache
@@ -72,7 +73,9 @@ async def _refresh_credentials(session: AsyncSession, actor: User, request: Requ
 
 
 async def _check(session: AsyncSession, project: Project, number: int, actor: User, request: Request | None) -> Meeting:
+    # Fresh roles and module answers: a module switched off since ``authorize`` refuses the recheck.
     clear_role_cache(session)
+    clear_module_cache(session)
     await _refresh_credentials(session, actor, request)
     await _projects.require_project_access(session, project, actor)
     await require_access(session, actor, project, request=request)

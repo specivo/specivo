@@ -38,7 +38,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant
 from specivo.services import acting_principal
 from specivo.services.meeting_visibility import ReadShape, own_rights_clause, visible_clause_for
-from specivo.services.permission_service import Permission, check_permission
+from specivo.services.permission_service import Permission, check_permission, clear_role_cache
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -121,6 +121,8 @@ async def recheck_under_lock(session: AsyncSession, actor: User, permission: Per
     not found"), audited as that 404 is when only an agent's person lost it.
     """
     await lock_series(session, series)
+    # Fresh roles and module answers: a role or the module taken away since the route's check refuses too.
+    clear_role_cache(session)
     await _require_opens(session, actor, permission, series)
 
 
