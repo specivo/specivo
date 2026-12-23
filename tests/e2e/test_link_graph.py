@@ -120,8 +120,7 @@ def related(api_client: httpx.Client, linked: dict) -> dict:
         json={"issue_to_key": linked["target"]["key"], "relation_type": "relates"},
     )
     assert resp.status_code in (200, 201), resp.text
-    _rebuild(linked["key"])
-    return linked
+    return linked  # relations are read live: no rebuild needed
 
 
 def test_project_graph_lists_its_links_with_provenance(admin_page: Page, related: dict) -> None:
@@ -136,16 +135,16 @@ def test_project_graph_lists_its_links_with_provenance(admin_page: Page, related
 
     graph.locator("summary", has_text="Links in this graph").click()
     expect(links).to_be_visible()
-    source, target = related["source"], related["target"]
+    plan = f"{related['source']['key']} Plan the release"
+    rotate = f"{related['target']['key']} Rotate the signing keys"
     relation = links.locator("li", has_text="relation")
     expect(relation).to_have_count(1)
+    # A "relates" relation is stored lower id first, so its direction is not fixed here: check both ways.
     # The arrow is hidden from screen readers; they read "from ... to ..." instead.
-    expect(relation.locator(".sp-visually-hidden")).to_have_text(
-        f"from {source['key']} Plan the release to {target['key']} Rotate the signing keys"
-    )
-    expect(relation.locator(".sp-graph-link-ends [aria-hidden=true]")).to_have_text(
-        f"{source['key']} Plan the release → {target['key']} Rotate the signing keys"
-    )
+    hidden = re.compile(rf"^from ({re.escape(plan)} to {re.escape(rotate)}|{re.escape(rotate)} to {re.escape(plan)})$")
+    expect(relation.locator(".sp-visually-hidden")).to_have_text(hidden)
+    shown = re.compile(rf"^({re.escape(plan)} → {re.escape(rotate)}|{re.escape(rotate)} → {re.escape(plan)})$")
+    expect(relation.locator(".sp-graph-link-ends [aria-hidden=true]")).to_have_text(shown)
     # The provenance lines of the edge tooltip, as text in the row.
     expect(relation.locator(".sp-graph-link-meta").first).to_have_text(re.compile(r"^added by (a person|an agent)"))
     expect(links.locator("li", has_text="wiki link")).to_have_count(2)

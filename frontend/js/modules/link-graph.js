@@ -226,7 +226,7 @@ export function readTheme(el) {
     const style = getComputedStyle(el);
     return {
         text: cssVar(style, '--sp-text-primary', '#1a1a2e'),
-        muted: cssVar(style, '--sp-text-muted', '#69697a'),
+        muted: cssVar(style, '--sp-text-muted', '#646475'),
         surface: cssVar(style, '--sp-bg-elevated', '#ffffff'),
         border: cssVar(style, '--sp-border', '#e5e3dc'),
         font: cssVar(style, '--sp-font-body', 'system-ui, sans-serif'),

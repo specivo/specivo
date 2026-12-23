@@ -97,6 +97,8 @@ function renderLinks(state) {
         || a.kind.localeCompare(b.kind)
     ));
     state.links.replaceChildren(...edges.map((edge) => linkRow(state, edge)));
+    // A focus stop only while there is something to scroll through.
+    state.links.tabIndex = edges.length ? 0 : -1;
     if (state.linkCount) state.linkCount.textContent = `(${state.edges.size})`;
 }
 

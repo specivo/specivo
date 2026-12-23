@@ -43,6 +43,7 @@ PAIRS: list[tuple[str, str, float, str]] = [
     ("sp-text-muted", "sp-bg-input", TEXT, "muted text in blockquotes, error details"),
     ("sp-text-muted", "sp-accent-subtle", TEXT, "muted text in selected rows"),
     ("sp-text-muted", "sp-accent-muted", TEXT, "muted text in highlighted rows and tinted fills"),
+    ("sp-text-muted", "sp-accent-subtle@sp-bg-input", TEXT, "kanban lane footer while a card is dragged over it"),
     ("sp-text-muted", "sp-bg-elevated", TEXT, "muted text on cards, menus and tooltips (kanban, graph, timeline)"),
     ("sp-text-muted", "sp-info-subtle", TEXT, "muted text inside info panels"),
     ("sp-text-muted", "sp-warning-subtle", TEXT, "muted text inside warning panels"),
