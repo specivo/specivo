@@ -14,13 +14,16 @@ target the reader may not see is left out, people the reader may not list are
     accepted outcomes and no proposals.
 
 :func:`accept_all`
-    Accepts every open proposal of one kind the reader sees (decisions, action
-    items or links; a summary is one text, so there is no "all" of it), each in
-    its own savepoint through ``meeting_proposal_accept.accept``, so each one
-    is checked as a single accept is. A proposal the transcript has since
-    outrun (``numbers_unknown``) is skipped; one that is refused (a redacted
-    passage, a target gone, a permission) is reported with its message and
-    the others go on.
+    Accepts the open proposals of one kind (decisions, action items or links;
+    a summary is one text, so there is no "all" of it) that the reader was
+    shown: the page sends their ids, and a proposal that arrived after the page
+    was drawn is left open and counted (``newer``), so an agent cannot slip one
+    into a bulk accept. Each is accepted in its own savepoint through
+    ``meeting_proposal_accept.accept``, so each one is checked as a single
+    accept is. A proposal the transcript has since outrun
+    (``numbers_unknown``) is skipped; one that is refused (a redacted passage,
+    a target gone, a permission) is reported with its message and the others
+    go on.
 """
 
 from __future__ import annotations
@@ -44,6 +47,8 @@ from specivo.services import meeting_proposal_accept, meeting_proposal_reads
 from specivo.services.meeting_proposal_service import MeetingProposalService
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.meeting import Meeting
@@ -135,20 +140,28 @@ async def open_count(session: AsyncSession, meeting: Meeting, reader: User) -> i
 
 @dataclass(slots=True)
 class BulkOutcome:
-    """What "Accept all" did: how many it accepted, and the message of each one refused, by proposal id."""
+    """What "Accept all" did: how many it accepted, skipped (stale) or left as new, and each refusal by proposal id."""
 
     accepted: int = 0
     skipped: int = 0
+    #: Open proposals of the kind the reader was not shown (proposed after the page was drawn): left open.
+    newer: int = 0
     refused: dict[int, str] = field(default_factory=dict)
 
 
-async def accept_all(session: AsyncSession, meeting: Meeting, kind: str, actor: User) -> BulkOutcome:
-    """Accept every open proposal of *kind* on *meeting* that *actor* sees; see the module docstring."""
+async def accept_all(
+    session: AsyncSession, meeting: Meeting, kind: str, actor: User, shown: Collection[int]
+) -> BulkOutcome:
+    """Accept the open proposals of *kind* on *meeting* among *shown* (the ids the page listed); see above."""
     if kind not in BULK_KINDS:
         raise ValidationError(_("Only decisions, action items and links can be accepted all at once"), field="kind")
+    wanted = set(shown)
     rows = await _proposals.for_meeting(session, meeting, STATUS_PROPOSED)
     outcome = BulkOutcome()
     for proposal in await meeting_proposal_reads.readable(session, actor, [p for p in rows if p.kind == kind]):
+        if proposal.id not in wanted:
+            outcome.newer += 1
+            continue
         if proposal.numbers_unknown:
             outcome.skipped += 1
             continue

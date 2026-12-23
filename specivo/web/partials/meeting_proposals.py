@@ -9,8 +9,9 @@ which swaps itself in place, plus the tab's open count (an out-of-band swap):
   ``mode=edit``, with the form's fields (only the changed ones are sent as
   edits) and for an action item ``create_issue`` with ``tracker_id``.
 - ``POST .../proposals/{id}/reject/``: reject it.
-- ``POST .../proposals/accept-all/`` (``kind``): accept every open proposal
-  of a kind (``meeting_proposal_review.accept_all``).
+- ``POST .../proposals/accept-all/`` (``kind``, ``ids``): accept the open
+  proposals of a kind that the page listed (``meeting_proposal_review.accept_all``);
+  one proposed after the page was drawn stays open.
 
 Access is the meeting page's (``meeting_lookup.find_meeting``: 404 for a
 meeting the reader may not open); the writes need ``manage_meetings`` (403)
@@ -18,7 +19,9 @@ and go through the same services as the REST routes, so every rule of
 ``meeting_proposal_accept`` applies. A refusal (409 ``proposal_stale``,
 ``proposal_redacted``, ``already_decided``, 422 for a field, 404 for a
 proposal gone) is shown next to the proposal, in a panel answered with 200,
-and the savepoint leaves nothing of the attempt behind.
+and the savepoint leaves nothing of the attempt behind. Before that panel is
+drawn the meeting is found again with the role cache dropped, so a reader who
+lost the meeting meanwhile gets 404, not its panel.
 """
 
 from __future__ import annotations
@@ -38,10 +41,11 @@ from specivo.models.issue import Issue
 from specivo.models.meeting_proposal import KIND_ACTION_ITEM, KIND_DECISION, KIND_LINK, KIND_SUMMARY
 from specivo.services import meeting_proposal_accept, meeting_proposal_reads
 from specivo.services.meeting_lookup import find_meeting
+from specivo.services.meeting_proposal_payloads import OPEN_PROPOSALS_MAX
 from specivo.services.meeting_proposal_review import BULK_KINDS, BulkOutcome, accept_all
 from specivo.services.meeting_proposal_service import get_proposal
 from specivo.services.meeting_service import MeetingService
-from specivo.services.permission_service import Permission
+from specivo.services.permission_service import Permission, clear_role_cache
 from specivo.web.deps import ProjectForReader, WebUser
 from specivo.web.meeting_pages_base import can_manage, render
 from specivo.web.meeting_proposal_view import (
@@ -87,6 +91,18 @@ def _gone() -> str:
 def _refusal(exc: AppError) -> str:
     """A refusal of the services in the reader's words."""
     return _gone() if isinstance(exc, NotFoundError) else exc.message
+
+
+async def _recheck(request: Request, db: AsyncSession, user: User, project: Project, number: int) -> Meeting:
+    """The meeting found again after a refusal, with the role cache dropped: a reader who lost it meanwhile gets 404.
+
+    The permission answers live in the session's role cache (``permission_service``); nothing is kept on the
+    request, so clearing that cache makes ``find_meeting`` read the memberships and the meeting afresh.
+    """
+    clear_role_cache(db)
+    _project, meeting = await find_meeting(db, project.key, number, user, Permission.MANAGE_MEETINGS, request=request)
+    await db.refresh(meeting)
+    return meeting
 
 
 async def _panel(
@@ -182,13 +198,13 @@ async def accept_partial(
         if str(form.get("mode") or "") == "edit":
             accepted, edit = await _accept_from_form(db, meeting, proposal, user, form)
             if accepted is None:
-                await db.refresh(meeting)
+                meeting = await _recheck(request, db, user, project, number)
                 return await _panel(request, db, user, project, meeting, edit=edit)
         else:
             async with db.begin_nested():
                 accepted = await meeting_proposal_accept.accept(db, meeting, proposal_id, user)
     except AppError as exc:
-        await db.refresh(meeting)
+        meeting = await _recheck(request, db, user, project, number)
         return await _panel(request, db, user, project, meeting, errors={proposal_id: _refusal(exc)})
     done = _accepted_message(accepted.kind, await _issue_ref(db, accepted.result_issue_id))
     await db.refresh(meeting)
@@ -210,7 +226,7 @@ async def reject_partial(
         async with db.begin_nested():
             await meeting_proposal_accept.reject(db, meeting, proposal_id, user)
     except AppError as exc:
-        await db.refresh(meeting)
+        meeting = await _recheck(request, db, user, project, number)
         return await _panel(request, db, user, project, meeting, errors={proposal_id: _refusal(exc)})
     done = _("Proposal rejected. It is listed under Rejected.")
     return await _panel(request, db, user, project, meeting, done=done)
@@ -226,12 +242,22 @@ async def accept_all_partial(
 ) -> Response:
     """Accept every open proposal of one kind; the ones refused keep their place with the reason."""
     project, meeting = await find_meeting(db, project.key, number, user, Permission.MANAGE_MEETINGS, request=request)
-    kind = str((await request.form()).get("kind") or "")
+    form = await request.form()
+    kind = str(form.get("kind") or "")
     if kind not in BULK_KINDS:
         raise ValidationError(_("Only decisions, action items and links can be accepted all at once"), field="kind")
-    outcome = await accept_all(db, meeting, kind, user)
-    await db.refresh(meeting)
+    outcome = await accept_all(db, meeting, kind, user, _shown_ids(form.getlist("ids")))
+    if outcome.refused:
+        meeting = await _recheck(request, db, user, project, number)
+    else:
+        await db.refresh(meeting)
     return await _panel(request, db, user, project, meeting, errors=outcome.refused, done=_bulk_message(outcome))
+
+
+def _shown_ids(raw: list[Any]) -> set[int]:
+    """The proposal ids the page's "Accept all" form listed; anything else is ignored."""
+    ids = {str(value).strip() for value in raw[: OPEN_PROPOSALS_MAX + 1]}
+    return {int(v) for v in ids if v.isascii() and v.isdigit() and 0 < int(v) <= MAX_DB_INT}
 
 
 def _bulk_message(outcome: BulkOutcome) -> str:
@@ -246,6 +272,15 @@ def _bulk_message(outcome: BulkOutcome) -> str:
                 refused,
             )
             % {"n": refused}
+        )
+    if outcome.newer:
+        parts.append(
+            ngettext(
+                "%(n)d new since the page was loaded: left open for you to review.",
+                "%(n)d new since the page was loaded: left open for you to review.",
+                outcome.newer,
+            )
+            % {"n": outcome.newer}
         )
     if outcome.skipped:
         parts.append(

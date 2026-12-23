@@ -358,17 +358,23 @@ async def test_accept_all_takes_every_acceptable_one_of_the_kind(
     html = (await _summary(client, db_session, world, "author", number)).text
     assert 'data-testid="proposals-accept-all-action_item"' in html
     assert "Accept all 2 proposed action items?" in html  # the confirm dialog's question
+    shown = re.findall(r'name="ids" value="(\d+)"', html)
+    assert sorted(int(n) for n in shown) == sorted([first, second])
+    # An agent proposes one more after the page was drawn: the bulk accept leaves it open.
+    (late,) = await _propose(client, world, number, {**SECOND_ACTION, "payload": {"text": "Draft the FAQ"}})
     resp = await _as(
         client, db_session, world, "author", "POST", page_url(world, number) + "proposals/accept-all/",
-        data={"kind": "action_item"},
+        data={"kind": "action_item", "ids": shown},
     )  # fmt: skip
     assert resp.status_code == 200
     assert "2 proposals accepted." in resp.text
-    assert _open_ids(resp.text) == [decision_id]
+    assert "1 new since the page was loaded" in resp.text
+    assert sorted(_open_ids(resp.text)) == sorted([decision_id, late])
     for proposal_id in (first, second):
         row = await _row(db_session, proposal_id)
         assert row.status == "accepted" and row.result_action_item_id is not None
     assert (await _row(db_session, decision_id)).status == "proposed"
+    assert (await _row(db_session, late)).status == "proposed"
 
     summary = await _as(
         client, db_session, world, "author", "POST", page_url(world, number) + "proposals/accept-all/",
@@ -434,3 +440,37 @@ async def test_an_accepted_summary_says_who_proposed_and_accepted_it(
     assert 'data-testid="meeting-summary">The team chose the hosted export.<' in resp.text
     label = re.search(r'data-testid="summary-provenance">([^<]+)<', resp.text)
     assert label is not None and label.group(1).endswith(f"accepted by {world.user('author').login}")
+
+
+async def test_after_a_refusal_the_meeting_is_found_again_before_the_panel_is_drawn(
+    client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused review checks access again (role cache dropped): a reader who lost the meeting gets 404."""
+    from specivo.core.exceptions import NotFoundError
+    from specivo.web.partials import meeting_proposals as partial
+
+    number = await meeting(client, world, restricted=False)
+    (decision_id,) = await _propose(client, world, number, DECISION)
+    path = page_url(world, number) + f"proposals/{decision_id}/"
+    assert (await _as(client, db_session, world, "author", "POST", path + "reject/")).status_code == 200
+
+    real_find = partial.find_meeting
+    calls: list[str] = []
+    cleared: list[bool] = []
+
+    async def find_then_lose(*args: Any, **kwargs: Any):
+        calls.append("find")
+        if len(calls) > 1:  # access was withdrawn while the refused write ran
+            raise NotFoundError("Meeting not found")
+        return await real_find(*args, **kwargs)
+
+    real_clear = partial.clear_role_cache
+    monkeypatch.setattr(partial, "find_meeting", find_then_lose)
+    monkeypatch.setattr(partial, "clear_role_cache", lambda db: (cleared.append(True), real_clear(db)))
+    for suffix in ("accept/", "reject/"):
+        calls.clear()
+        resp = await _as(client, db_session, world, "author", "POST", path + suffix)
+        assert resp.status_code == 404, (suffix, resp.status_code)
+        assert "Hosted export first" not in resp.text
+        assert len(calls) == 2
+    assert cleared

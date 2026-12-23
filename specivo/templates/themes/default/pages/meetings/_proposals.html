@@ -189,6 +189,8 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
       }[group.kind] % {"n": group.acceptable} %}
       <form hx-post="{{ (proposals_url ~ 'accept-all/') | prefixed }}" hx-confirm="{{ confirm }}" {{ swap() }}>
         <input type="hidden" name="kind" value="{{ group.kind }}">
+        {# Only what the page shows is accepted: a proposal that arrives after it was drawn stays open. #}
+        {% for p in group.items if can_accept_proposal(p) %}<input type="hidden" name="ids" value="{{ p.id }}">{% endfor %}
         <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="proposals-accept-all-{{ group.kind }}">{% trans %}Accept all{% endtrans %}<span class="sp-visually-hidden"> {{ kind_titles[group.kind] | lower }}</span></button>
       </form>
       {% endif %}
