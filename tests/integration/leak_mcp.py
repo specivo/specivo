@@ -213,7 +213,7 @@ MCP_WRITES: tuple[McpWrite, ...] = (
     McpWrite(
         "meeting_speech.transcribe",
         "specivo_meeting_speech",
-        lambda cw: {"ref": _ref(cw), "op": "transcribe", "confirm_restricted": True},
+        lambda cw: {"ref": _ref(cw), "op": "transcribe"},
         allowed_refused=True,
     ),
     McpWrite("update_meeting", "specivo_update_meeting", lambda cw: {"ref": _ref(cw), "notes": "Changed by an agent"}),

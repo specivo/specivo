@@ -224,9 +224,9 @@ async def _restricted_refusal(
     if not is_global_admin(actor) and not await is_participant(session, meeting.id, _person_id(actor)):
         message = _("Only a participant may send the recording of a restricted meeting.")
         return _refused(CODE_RESTRICTED, message, 403)
-    if confirm and actor.is_service_account:
-        # An agent may start the job for its person, but the confirmation is the person's own.
-        message = _("Only a person can confirm sending a restricted meeting's recording, not an agent.")
+    if actor.is_service_account or acting_principal.through_key_or_token(actor.id):
+        # The confirmation is a person's, in the browser: no agent, API key or login token gives it.
+        message = _("A person signed in to the browser must confirm sending a restricted meeting's recording.")
         return _refused(CODE_PERSON_CONFIRMATION, message, 403)
     if confirm:
         return None

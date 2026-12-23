@@ -1,9 +1,12 @@
 """The sweep of the meeting speech jobs (beat ``sweep-speech-jobs``, every ten minutes).
 
-1. **Lost uploads.** A job still ``queued`` with no service job 35 minutes
-   after its submit lost its ``send_speech_job`` message (a broker down at
-   the commit): it is queued again. The upload and the job carry idempotency
-   keys, so a send that was only slow makes no second copy.
+1. **Lost uploads.** A job still ``queued`` with no service job, whose send's
+   claim (``next_send_at``) ran out or that no send claimed 35 minutes after
+   its submit, lost its ``send_speech_job`` message (a broker down at the
+   commit, a worker killed): it is queued again. A recording still being
+   probed is skipped (its send keeps its own chain of tries). A send that
+   finds another's claim stops, so a job has one chain; the upload and the
+   job carry idempotency keys besides.
 2. **Clean-up at the service** still due after a job ended
    (``job_cleanup.clean``).
 3. **Jobs of deleted meetings** (the row outlives its meeting): an open one
@@ -17,20 +20,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
+from specivo.models.meeting import Meeting
 from specivo.models.speech_job import OPEN_STATUSES, RESULT_EXPIRED, RESULT_PENDING, STATUS_QUEUED, SpeechJob
 from specivo.services.speech import job_cleanup, job_runner, pending_imports
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-#: A queued job not yet at the service after this long is sent again: longer than the send task's
-#: hard time limit (31 minutes), so an upload that is only slow is never sent a second time alongside.
-RESEND_AFTER = timedelta(minutes=35)
+#: A queued job never claimed by a send is sent again this long after its submit (the send's own claim,
+#: ``next_send_at``, decides otherwise).
+RESEND_AFTER = job_runner.SEND_CLAIM
 RESEND_PER_RUN = 50
 ORPHANS_PER_RUN = 200
 
@@ -48,12 +52,17 @@ class SweepReport:
 
 
 async def lost_uploads(session: AsyncSession, now: datetime) -> list[int]:
+    """Queued jobs whose send died or never came: not claimed (or their claim ran out), recording checked."""
+    due = func.coalesce(SpeechJob.next_send_at, SpeechJob.submitted_at + RESEND_AFTER) <= now
     rows = await session.scalars(
         select(SpeechJob.id)
+        .join(Meeting, Meeting.id == SpeechJob.meeting_id)
         .where(
             SpeechJob.status == STATUS_QUEUED,
             SpeechJob.service_job_id.is_(None),
-            SpeechJob.submitted_at <= now - RESEND_AFTER,
+            due,
+            # A recording still being probed has its own chain of tries (``job_runner.send``).
+            Meeting.media_probe_status.is_distinct_from("pending"),
         )
         .order_by(SpeechJob.submitted_at)
         .limit(RESEND_PER_RUN)

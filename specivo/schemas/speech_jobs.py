@@ -97,8 +97,8 @@ class SpeechSubmitIn(BaseModel):
     confirm_restricted: bool = Field(
         default=False,
         description=(
-            "Needed for a restricted meeting: confirms that its recording goes to the service named in the "
-            "refusal's details (service_host, processing)."
+            "Needed for a restricted meeting, from a browser session only: confirms that its recording goes to "
+            "the service named in the refusal's details (service_host, processing)."
         ),
     )
 

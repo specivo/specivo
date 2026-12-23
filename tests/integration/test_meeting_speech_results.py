@@ -48,6 +48,7 @@ from tests.integration.speech_jobs_world import (
     sent_job,
     settle,
     submit,
+    submit_in_browser,
     take,
     upload_dir,
 )
@@ -75,8 +76,10 @@ async def _started(
     await connect(db)
     await opt_in(db, world.project, **settings)
     number = await meeting_with_recording(client, db, world, transcript=transcript, participants=participants)
-    body: dict[str, Any] = {"confirm_restricted": True} if participants else {}
-    resp = await submit(client, world, who, number, kind, **body)
+    if participants:
+        resp = await submit_in_browser(client, world, who, number, kind, confirm_restricted=True)
+    else:
+        resp = await submit(client, world, who, number, kind)
     assert resp.status_code == 202, resp.text
     return number, await sent_job(db, resp.json()["id"])
 
@@ -517,6 +520,8 @@ async def test_a_recording_still_being_checked_waits_before_it_is_sent(
     assert later == [([job_id], job_runner.PROBE_WAIT_SECONDS)] and fake_speech.uploads == []
     meeting = await meeting_of(db_session, world, number)
     meeting.media_probe_status = "unavailable"
+    job = await _job(db_session, job_id)
+    job.next_send_at = None  # the queued try comes back
     await db_session.commit()
     assert not await job_runner.send(db_session, job_id)
     job = await _job(db_session, job_id)
@@ -611,3 +616,87 @@ async def test_two_clean_ups_at_once_record_each_receipt_once(
         await job_cleanup._record(db_session, job.id, what, "")
     job = await _job(db_session, job.id)
     assert sorted(entry["what"] for entry in job.deletion_receipts or []) == ["file", "job"]
+
+
+async def test_an_end_adopted_by_a_failed_row_still_cleans_the_service(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+) -> None:
+    _number, job = await _started(client, db_session, world)
+    service_job = job.service_job_id
+    assert service_job is not None
+    # The row failed (its clean-up done) before the send recorded the service's id.
+    job.service_job_id = None
+    await job_runner.fail(db_session, job, "upload_failed", "")
+    job.cleanup_status, job.cleanup_attempts = "failed", 20
+    await db_session.commit()
+    message = ended(fake_speech, service_job)
+    message["data"]["job"]["client_ref"] = job.client_ref
+    assert await take(db_session, world, message) == "already_final"
+    job = await _job(db_session, job.id)
+    assert (job.status, job.service_job_id, job.cleanup_status) == ("failed", service_job, "done")
+    assert service_job not in fake_speech.jobs
+
+
+async def test_a_late_send_of_an_ended_row_with_the_same_id_makes_its_clean_up_due(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+) -> None:
+    _number, job = await _started(client, db_session, world)
+    assert job.service_job_id is not None
+    await job_runner.fail(db_session, job, "cancelled", "")
+    job.cleanup_status = "done"  # as if a clean-up ran before the service knew the job
+    await db_session.commit()
+    assert not await job_runner._keep_sent(db_session, job.id, job.service_job_id, "running")
+    job = await _job(db_session, job.id)
+    assert (job.status, job.cleanup_status) == ("cancelled", "pending")
+
+
+async def test_one_chain_of_sends_per_job(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    later: list[tuple[list[int], int | None]] = []
+    monkeypatch.setattr(job_runner, "queue_send", lambda ids, countdown=None: later.append((list(ids), countdown)))
+    await connect(db_session)
+    await opt_in(db_session, world.project)
+    number = await meeting_with_recording(client, db_session, world, probed=False)
+    job_id = (await submit(client, world, "author", number)).json()["id"]
+    later.clear()
+
+    # Waiting for the probe: one try queued; a second message and the sweep do not add another.
+    assert not await job_runner.send(db_session, job_id)
+    assert not await job_runner.send(db_session, job_id)
+    job = await _job(db_session, job_id)
+    assert later == [([job_id], job_runner.PROBE_WAIT_SECONDS)]
+    assert await job_sweep.lost_uploads(db_session, job.submitted_at + timedelta(hours=2)) == []
+
+    # Probed; a send holds the job: nobody else starts until its claim runs out.
+    meeting = await meeting_of(db_session, world, number)
+    meeting.media_probe_status = "ok"
+    job = await _job(db_session, job_id)
+    claimed = job_runner.utcnow()
+    job.next_send_at = claimed + job_runner.SEND_CLAIM
+    await db_session.commit()
+    assert not await job_runner.send(db_session, job_id) and fake_speech.uploads == []
+    assert await job_sweep.lost_uploads(db_session, claimed + timedelta(minutes=10)) == []
+    assert await job_sweep.lost_uploads(db_session, claimed + timedelta(minutes=36)) == [job_id]
+    # Its claim ran out (the send died): the next send takes the job and sends it once.
+    job = await _job(db_session, job_id)
+    job.next_send_at = claimed - timedelta(seconds=1)
+    await db_session.commit()
+    assert await job_runner.send(db_session, job_id)
+    assert len(fake_speech.uploads) == 1
+    assert (await _job(db_session, job_id)).next_send_at is None

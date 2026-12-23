@@ -193,6 +193,8 @@ class SpeechJob(Base, TimestampMixin, ProvenanceMixin):
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The send's claim on a queued job: no other send starts before this time (one chain of sends per job).
+    next_send_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     @property
     def is_open(self) -> bool:

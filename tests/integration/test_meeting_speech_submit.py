@@ -27,6 +27,7 @@ from specivo.services.speech import meeting_jobs
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.fixtures.speech_service import CAPABILITIES, FakeSpeechService
 from tests.fixtures.speech_service import fake_speech as fake_speech  # the fixture, re-exported for pytest
+from tests.integration.browser_session import token_headers
 from tests.integration.meeting_world import World, build_world, call
 from tests.integration.speech_jobs_world import (
     connect,
@@ -36,6 +37,7 @@ from tests.integration.speech_jobs_world import (
     opt_in,
     sends,
     submit,
+    submit_in_browser,
     upload_dir,
 )
 
@@ -200,7 +202,7 @@ async def test_a_reader_without_manage_meetings_cannot_start(
 # ---------------------------------------------------------------------------
 
 
-async def test_a_restricted_meeting_needs_a_participant_and_a_confirmation(
+async def test_a_restricted_meeting_needs_a_participant_and_a_persons_confirmation(
     client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path, sends: list[int]
 ) -> None:
     await connect(db_session)
@@ -208,28 +210,52 @@ async def test_a_restricted_meeting_needs_a_participant_and_a_confirmation(
     participants = ("author", "participant", "agent_for_author")
     number = await meeting_with_recording(client, db_session, world, participants=participants)
 
-    unconfirmed = await submit(client, world, "author", number)
+    unconfirmed = await submit_in_browser(client, world, "author", number)
     assert unconfirmed.status_code == 409, unconfirmed.text
     error = unconfirmed.json()["errors"][0]
     assert error["code"] == "confirmation_required"
     assert error["details"] == {"service_host": "speech.example.test", "processing": "local"}
 
-    non_participant = await submit(client, world, "manager", number, confirm_restricted=True)
+    non_participant = await submit_in_browser(client, world, "manager", number, confirm_restricted=True)
     assert non_participant.status_code in (403, 404), non_participant.text
     if non_participant.status_code == 403:
         assert non_participant.json()["errors"][0]["code"] in ("restricted_meeting", "forbidden")
-    assert sends == []
 
-    # An agent for a participant (both on the meeting) may not give the confirmation in its person's place.
+    # The confirmation is a person's, in the browser: not an agent's, not an API key's, not a login token's.
     by_agent = await submit(client, world, "agent_for_author", number, confirm_restricted=True)
-    assert by_agent.status_code == 403, by_agent.text
-    assert by_agent.json()["errors"][0]["code"] == "person_confirmation_required"
-    assert sends == []
+    by_key = await submit(client, world, "author", number, confirm_restricted=True)
+    token = await token_headers(client, world.user("author").login)
+    by_token = await client.post(
+        f"{world.base}{number}/speech/transcribe/", json={"confirm_restricted": True}, headers=token
+    )
+    for refused in (by_agent, by_key, by_token):
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["errors"][0]["code"] == "person_confirmation_required"
+    assert sends == [] and await jobs_of(db_session, world, number) == []
 
-    confirmed = await submit(client, world, "author", number, confirm_restricted=True)
+    confirmed = await submit_in_browser(client, world, "author", number, confirm_restricted=True)
     assert confirmed.status_code == 202, confirmed.text
     [job] = await jobs_of(db_session, world, number)
     assert job.confirmed_restricted is True and job.automatic is False
+
+
+async def test_the_mcp_tool_never_sends_a_restricted_meeting(
+    client: AsyncClient, db_session: AsyncSession, world: World, upload_dir: Path, sends: list[int]
+) -> None:
+    from specivo.core.exceptions import AppError
+    from specivo.mcp.tools.meeting_speech import _meeting_speech
+
+    await connect(db_session)
+    await opt_in(db_session, world.project)
+    number = await meeting_with_recording(client, db_session, world, participants=("author", "agent_for_author"))
+    agent = world.user("agent_for_author")
+    ref = f"meeting:{world.project.key}/{number}"
+    status = await _meeting_speech(db_session, agent, ref, "status")
+    assert "a person must send it from the browser" in status
+    with pytest.raises(AppError) as refused:
+        await _meeting_speech(db_session, agent, ref, "transcribe")
+    assert refused.value.code == "person_confirmation_required"
+    assert sends == []
 
 
 async def test_auto_transcribe_never_sends_a_restricted_meeting(

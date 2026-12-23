@@ -120,6 +120,7 @@ def _jobs_up() -> None:
         sa.Column("deletion_receipts", JSONB(), nullable=True),
         sa.Column("submitted_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("next_send_at", sa.DateTime(timezone=True), nullable=True),
         *_provenance_columns(),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
