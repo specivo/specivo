@@ -320,5 +320,5 @@ textarea.modal-input { font-family: var(--sp-font-body); }
 .font-toggle button.active { background: rgba(196, 154, 60, 0.2); color: var(--sp-accent); }
 /* Forced colours drop the fill: the chosen size becomes a Highlight block. */
 @media (forced-colors: active) {
-  .font-toggle button.active { border-color: Highlight; background: Highlight; color: HighlightText; }
+  .font-toggle button.active { forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText; }
 }

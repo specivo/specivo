@@ -66,7 +66,7 @@
 .sp-roles-switch input:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 /* Forced colours remove the track fill: draw the track's edge and thumb, Highlight when on. */
 @media (forced-colors: active) {
-  .sp-roles-switch input { border-color: CanvasText; }
+  .sp-roles-switch input { forced-color-adjust: none; border-color: CanvasText; background: Canvas; }
   .sp-roles-switch input::after { background: CanvasText; }
   .sp-roles-switch input:checked { border-color: Highlight; background: Highlight; }
   .sp-roles-switch input:checked::after { background: HighlightText; }

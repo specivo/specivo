@@ -153,7 +153,7 @@
 .sp-meta-check.checked .check-icon svg { color: white; }
 /* Forced colours: a checked option gets a Highlight edge and a filled box, not only a tint. */
 @media (forced-colors: active) {
-  .sp-meta-check.checked { border-color: Highlight; color: Highlight; }
+  .sp-meta-check.checked { forced-color-adjust: none; border-color: Highlight; background: Canvas; color: Highlight; }
   .sp-meta-check.checked .check-icon { background: Highlight; border-color: Highlight; }
   .sp-meta-check.checked .check-icon svg { color: HighlightText; }
 }
