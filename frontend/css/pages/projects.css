@@ -6,7 +6,8 @@
 .project-card:hover { box-shadow: var(--sp-shadow-md); }
 /* Archived: set back on the page colour with faded text, and named by the "Archived" pill
    (never opacity: --sp-text-faded in tokens.css). */
-.project-card-archived { background: var(--sp-bg-page); color: var(--sp-text-faded); }
+.card.project-card-archived { background: var(--sp-bg-page); color: var(--sp-text-faded); }
+.project-card-archived .project-card-members .avatar-sm { border-color: var(--sp-bg-page); }
 .project-card-archived :is(.project-card-desc, .project-stats-breakdown strong) { color: var(--sp-text-faded); }
 .project-card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-space-sm); }
 .project-card-name { font-weight: 600; font-size: var(--sp-font-size-md); display: flex; align-items: center; gap: var(--sp-space-sm); }

@@ -9,12 +9,15 @@ from each page file without duplicating assertion logic.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import textwrap
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+import asyncpg
 import httpx
 from playwright.sync_api import Locator, Page, expect
 
@@ -185,11 +188,6 @@ def open_relations_tab(page: Page, ref: str) -> Locator:
 
 def db_value(sql: str, *args: object) -> object:
     """Run one SQL statement against the E2E database and return the first column of its first row."""
-    import asyncio
-    from concurrent.futures import ThreadPoolExecutor
-
-    import asyncpg
-
     url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
 
     async def _run() -> object:

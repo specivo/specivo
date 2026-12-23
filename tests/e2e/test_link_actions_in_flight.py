@@ -3,8 +3,11 @@
 Accept and Dismiss on a suggested link ("Possibly related") and Confirm and Reject
 on an unconfirmed concept (the Links block) post with htmx and swap the block. The
 buttons are disabled while the request runs, so a second press, or a double click,
-does not post the decision again. The request is held by the test until it has
-checked the buttons, then let through.
+does not post the decision again. htmx alone would queue a second submit of the
+same form behind the first and replay it when the first fails; the disabled
+buttons are what keeps it from being sent at all. The request is held by the test
+until it has checked the buttons, then let through, and every POST is counted to
+the end, after the swap.
 
 The suggestion and the concept mention are written straight in the database, the
 way a suggestion sweep and an extraction run store them: the browser suite has no
@@ -24,27 +27,34 @@ pytestmark = [pytest.mark.e2e]
 
 
 class HeldPosts:
-    """Counts the POSTs to one partial and holds them until ``release()``."""
+    """Counts the POSTs to one partial; holds them until ``release()``, then lets them through."""
 
     def __init__(self, page: Page, path: str) -> None:
         self.page = page
         self.pattern = f"**{path}"
         self.posts: list[Request] = []
         self.held: list[Route] = []
+        self.released = False
         page.route(self.pattern, self._hold)
 
     def _hold(self, route: Route) -> None:
-        if route.request.method == "POST":
-            self.posts.append(route.request)
-            self.held.append(route)
-        else:
+        if route.request.method != "POST":
             route.continue_()
+            return
+        self.posts.append(route.request)
+        if self.released:
+            route.continue_()
+        else:
+            self.held.append(route)
 
     def release(self) -> None:
-        self.page.unroute(self.pattern)
+        self.released = True
         for route in self.held:
             route.continue_()
         self.held.clear()
+
+    def stop(self) -> None:
+        self.page.unroute(self.pattern)
 
 
 def _htmx_idle(page: Page) -> None:
@@ -59,7 +69,8 @@ def _double_press(page: Page, button: Locator, *others: Locator, path: str) -> H
     _htmx_idle(page)
     posts = HeldPosts(page, path)
     button.dblclick()
-    page.wait_for_timeout(300)  # time for a second request to start, if one would
+    # The two waits are windows for a request that must not start, not synchronisation.
+    page.wait_for_timeout(300)
     assert len(posts.posts) == 1, [r.post_data for r in posts.posts]
     expect(button).to_be_disabled()
     for other in others:
@@ -69,6 +80,9 @@ def _double_press(page: Page, button: Locator, *others: Locator, path: str) -> H
     assert len(posts.posts) == 1, [r.post_data for r in posts.posts]
     posts.release()
     _htmx_idle(page)
+    page.wait_for_timeout(300)
+    assert len(posts.posts) == 1, [r.post_data for r in posts.posts]  # nothing replayed after the swap
+    posts.stop()
     return posts
 
 

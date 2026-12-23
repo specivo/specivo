@@ -42,14 +42,13 @@
           {% if row.confidence %}<span class="sp-suggestions-score sp-backlinks-score" title="{{ _('Confidence of the model, from 0 to 1') }}"><span class="sp-visually-hidden">{{ _('Confidence of the model, from 0 to 1:') }} </span>{{ row.confidence }}</span>{% endif %}
           {% if row.origin %}<span class="sp-backlinks-origin" data-testid="link-origin">{{ row.origin }}</span>{% endif %}
           {% if row.can_confirm or row.can_reject %}
-          {# The buttons shown are disabled while the request runs, so a double press sends one
-             request. Each "find" names a button that is rendered: htmx expects every one to match. #}
-          {% set busy = (["find button[value=confirm]"] if row.can_confirm else []) + (["find button[value=reject]"] if row.can_reject else []) %}
+          {# The buttons are disabled while the request runs, so a double press sends one request.
+             A "find" that matches nothing (Confirm after a confirm) is skipped by htmx. #}
           <form class="sp-backlinks-review"
                 hx-post="{{ base }}/partials/links/review/"
                 hx-target="closest .sp-backlinks-block"
                 hx-swap="outerHTML"
-                hx-disabled-elt="{{ busy | join(', ') }}">
+                hx-disabled-elt="find button[value=confirm], find button[value=reject]">
             <input type="hidden" name="ref" value="{{ root_ref }}">
             <input type="hidden" name="edge" value="{{ row.edge }}">
             {% if row.can_confirm %}<button type="submit" name="op" value="confirm" class="sp-btn sp-btn-sm sp-btn-primary" data-testid="link-confirm" aria-label="{{ _('Confirm the concept %(name)s') | format(name=row.name) }}">{% trans %}Confirm{% endtrans %}</button>{% endif %}
