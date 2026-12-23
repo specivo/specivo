@@ -161,12 +161,13 @@ async def test_the_table_lists_the_endpoints_rows_in_its_order(
     launch = row_html(html, issues["launch"].display_key)
     assert '<time datetime="2026-12-20">' in launch and "None" in launch
     # Group headings: versions by date, then the rows without one.
-    headings = re.findall(r'<th scope="rowgroup" colspan="\d+">([^<]+)</th>', html)
+    headings = re.findall(r'<th scope="rowgroup" role="rowheader" colspan="\d+">([^<]+)</th>', html)
     assert headings == ["1.9", "2.0", "No version"]
     # The issue without dates is unscheduled, never a row.
     assert issues["loose"].display_key not in refs
     assert re.search(rf'id="sp-tl-unscheduled".*{issues["loose"].display_key}', html, re.S)
-    assert '<th scope="col">Key</th>' in html and '<th scope="col">Markers</th>' in html
+    assert '<th scope="col" role="columnheader">Key</th>' in html
+    assert '<th scope="col" role="columnheader">Markers</th>' in html
 
 
 async def test_the_chart_element_carries_the_endpoint_with_the_same_filters(
@@ -210,7 +211,7 @@ async def test_the_table_says_what_the_chart_draws(
 
     tiles = row_html(html, issues["tiles"].display_key)
     assert f"Follows {issues['found'].display_key}, delay: 2 days" in tiles
-    assert re.search(r"<td>\w[^<]*</td>\s*<td>0%</td>", tiles)
+    assert re.search(r'<td [^>]*data-label="Status">\w[^<]*</td>\s*<td [^>]*data-label="Done">0%</td>', tiles)
     assert f"Sub-issue of {issues['roof'].display_key}:" in tiles
     # The broken link is said once, as broken, not as a kept one too.
     assert "Follows" not in row_html(html, issues["walls"].display_key)
@@ -266,7 +267,10 @@ async def test_grouping_by_assignee_reorders_and_htmx_gets_the_body(
     assert sorted(by_assignee) == sorted(by_version) and by_assignee != by_version
     # Alex's group comes first, the unassigned rows last.
     assert by_assignee[0] == issues["walls"].display_key
-    assert re.findall(r'<th scope="rowgroup" colspan="\d+">([^<]+)</th>', html) == ["Alex Tan", "Unassigned"]
+    assert re.findall(r'<th scope="rowgroup" role="rowheader" colspan="\d+">([^<]+)</th>', html) == [
+        "Alex Tan",
+        "Unassigned",
+    ]
 
 
 async def test_grouping_none_has_no_headings(client: AsyncClient, tw: TimelineWorld, issues) -> None:
@@ -288,6 +292,92 @@ async def test_filters_narrow_the_rows_and_show_chips(
     unassigned = (await get(client, tw.alex, page_url(tw, f"assignee=none&status=open&{DECEMBER}"))).text
     assert issues["walls"].display_key not in table_refs(unassigned)
     assert issues["found"].display_key in table_refs(unassigned)
+
+
+async def test_toolbar_groups_the_zoom_and_offers_the_pan_buttons(
+    client: AsyncClient, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+
+    # The zoom presets change the view, not the page: a labelled group, not a navigation landmark.
+    zooms = re.search(
+        r'<div class="sp-tl-switch" role="group" aria-label="Zoom" data-testid="tl-zooms">(.*?)</div>', html, re.S
+    )
+    assert zooms, "the zoom presets are a role=group"
+    assert '<nav class="sp-tl-switch" aria-label="Zoom"' not in html
+    assert re.search(r'<a [^>]*aria-current="true" data-tl-zoom="week">Weeks</a>', zooms.group(1))
+    # The pan buttons: real buttons, hidden until the chart is drawn (they need it), with the words for
+    # the live region on the chart element.
+    pan = re.search(
+        r'<div class="sp-tl-switch sp-tl-pan" role="group" aria-label="([^"]+)" data-tl-pan data-testid="tl-pan" '
+        r"hidden>(.*?)</div>",
+        html,
+        re.S,
+    )
+    assert pan and pan.group(1) == "Move along the time axis"
+    buttons = re.findall(
+        r'<button type="button" class="sp-tl-seg" data-tl-pan-to="(\w+)"[^>]*>(.*?)</button>', pan.group(2), re.S
+    )
+    assert [(move, re.sub(r"<[^>]+>", "", label)) for move, label in buttons] == [
+        ("earlier", "Earlier"),
+        ("today", "Today"),
+        ("later", "Later"),
+    ]
+    assert 'data-msg-window="Shown: %(start)s to %(end)s"' in html
+    assert 'data-msg-pan-start="Already at the start of the timeline."' in html
+    assert 'data-msg-pan-end="Already at the end of the timeline."' in html
+
+
+async def test_no_pan_buttons_without_a_chart(client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld) -> None:
+    await dated(db_session, tw, "Write the FAQ", None, None)
+
+    html = (await get(client, tw.alex, page_url(tw))).text
+
+    assert 'data-testid="tl-empty"' in html and "data-tl-pan" not in html
+    assert 'data-testid="tl-zooms"' in html
+
+
+async def test_filter_fields_have_visible_labels_until_a_chip_is_shown(
+    client: AsyncClient, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+    for name, label in (("version", "Version"), ("sprint", "Sprint"), ("assignee", "Assignee")):
+        ident = f"sp-tl-{name}-filter"
+        # A click on the label focuses the text field of the combobox.
+        assert f'<label class="filter-label" for="{ident}">{label}</label>' in html, name
+        assert re.search(
+            rf'<div class="sp-filter-combo"\s+data-filter-combo="{name}".*?<input type="text"\s+id="{ident}" ',
+            html,
+            re.S,
+        ), name
+
+    chosen = (await get(client, tw.alex, page_url(tw, f"version={tw.v19.id}&assignee=me&{DECEMBER}"))).text
+    # A chosen value is a chip with no text field: its name stays a plain span, and no label points nowhere.
+    for name, label in (("version", "Version"), ("assignee", "Assignee")):
+        assert f'for="sp-tl-{name}-filter"' not in chosen, name
+        assert f'id="sp-tl-{name}-filter"' not in chosen, name
+        assert f'<span class="filter-label" aria-hidden="true">{label}</span>' in chosen, name
+    assert '<label class="filter-label" for="sp-tl-sprint-filter">Sprint</label>' in chosen
+
+
+async def test_table_cells_carry_their_column_names_for_the_stacked_layout(
+    client: AsyncClient, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    row = row_html((await get(client, tw.alex, page_url(tw, DECEMBER))).text, issues["found"].display_key)
+
+    assert re.findall(r'<td class="sp-tl-cell" role="cell" data-label="(\w+)">', row) == [
+        "Start",
+        "Due",
+        "Status",
+        "Done",
+    ]
+    # Explicit roles: the stacked layout changes the display of the table's parts, and some browsers then
+    # drop its semantics; the roles keep every cell under its column header.
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+    assert '<table class="sp-table sp-tl-table" role="table"' in html
+    assert re.search(r'<thead role="rowgroup">\s*<tr role="row">\s*<th scope="col" role="columnheader">Key</th>', html)
+    assert '<th scope="row" role="rowheader">' in row and row.count('role="cell"') == 7
+    assert 'role="rowheader" colspan=' in html  # the group headings
 
 
 async def test_unusable_filters_are_dropped_with_a_notice(client: AsyncClient, tw: TimelineWorld, issues) -> None:

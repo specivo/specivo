@@ -30,6 +30,8 @@ class TimelinePage:
         self.table = page.get_by_test_id("tl-table")
         self.groups = page.get_by_test_id("tl-groups")
         self.zooms = page.get_by_test_id("tl-zooms")
+        self.pan = page.get_by_test_id("tl-pan")
+        self.live = page.get_by_test_id("tl-live")
         self.canvas = page.locator("[data-tl-canvas]")
 
     def open(self, key: str, query: str = "") -> None:
@@ -73,20 +75,26 @@ class TimelinePage:
     def zoom_link(self, label: str) -> Locator:
         return self.zooms.get_by_role("link", name=label, exact=True)
 
+    def pan_button(self, label: str) -> Locator:
+        """A pan button of the toolbar: Earlier, Today or Later."""
+        return self.pan.get_by_role("button", name=label, exact=True)
+
     def view(self) -> dict[str, float] | None:
         """The chart's visible span, as the controller an extension gets reports it."""
-        return self.page.evaluate(
-            "() => { let v = null; window.spTimeline.onTimeline((c) => { v = c.view(); }); return v; }"
-        )
+        return self.page.evaluate("() => { const c = window.spTimeline.controllers()[0]; return c ? c.view() : null; }")
 
     def zoom_window(self) -> list[float]:
         """The dataZoom window [start, end] in milliseconds (what a redraw keeps)."""
         return self.page.evaluate(
             "() => { const z = document.querySelector('[data-sp-timeline]');"
-            " let w = null; window.spTimeline.onTimeline((c) => {"
-            " if (c.el === z) { const d = c.state.chart.getOption().dataZoom[0]; w = [d.startValue, d.endValue]; } });"
-            " return w; }"
+            " const c = window.spTimeline.controllers().find((x) => x.el === z);"
+            " if (!c || !c.state.chart) return null;"
+            " const d = c.state.chart.getOption().dataZoom[0]; return [d.startValue, d.endValue]; }"
         )
+
+    def today_ms(self) -> float:
+        """The chart's today (the start of the day, in the reader's time zone, as UTC milliseconds)."""
+        return self.page.evaluate("() => window.spTimeline.controllers()[0].state.model.todayMs")
 
     def tooltip(self) -> Locator:
         return self.page.locator(".sp-tl-tip").last
