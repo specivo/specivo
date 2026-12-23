@@ -139,9 +139,19 @@ class ReadableProjects:
 
     @classmethod
     def gated(cls, *permissions: Permission) -> ReadableProjects:
-        """An administrator's: the projects with the module of one of *permissions* on, within the key's limit."""
-        modules = {permission_module(str(permission)) for permission in permissions}
-        return cls(modules=tuple(sorted(m for m in modules if m is not None)))
+        """An administrator's: the projects with the module of one of *permissions* on, within the key's limit.
+
+        Every permission must depend on a module: one that does not would be
+        granted by ``projects_granting`` without a gate, which this rule
+        cannot express, so it is refused rather than silently dropped.
+        """
+        modules: set[str] = set()
+        for permission in permissions:
+            module = permission_module(str(permission))
+            if module is None:
+                raise ValueError(f"Permission {permission} depends on no project module")
+            modules.add(module)
+        return cls(modules=tuple(sorted(modules)))
 
     @property
     def empty(self) -> bool:

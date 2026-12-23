@@ -31,6 +31,7 @@ from specivo.services.entity_link_query import find_path
 from specivo.services.entity_link_service import EntityLinkService, resolve_root
 from specivo.services.permission_service import Permission, clear_role_cache
 from specivo.services.search_service import SearchService
+from tests.factories.user import ServiceAccountFactory
 from tests.integration.decision_world import World, build_world, call, record
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -131,6 +132,10 @@ async def test_an_administrator_loses_decisions_only_with_both_modules_off(
     # The page is gone with the wiki: only the issue ends are left.
     graph = await _links(db, admin, _one(w), kinds=DECISION_KINDS)
     assert {e.target for e in graph.edges} == {w.ref("open")}
+    # The gate is in the SQL: the page's link takes no place under the cap.
+    capped = await _links(db, admin, _one(w), kinds=["decision_link"], limit=1)
+    assert _edges(capped) == {(_one(w), "decision_link", w.ref("open"), "implemented_by")}
+    assert capped.truncated is False
 
     await _switch_off(db, w.project, "issue_tracking")
     assert await _graph_sees(db, admin, w) is False
@@ -196,6 +201,11 @@ async def test_an_administrator_behind_a_limited_key_reads_only_its_projects(
     assert resp.status_code == 200, resp.text
     assert [(e["target"], e["label"]) for e in resp.json()["edges"]] == [(w.ref("other"), "implemented_by")]
     assert w.ref("open") not in resp.text
+    # The key limit is in the SQL: the link into ``<P>`` takes no place under the cap.
+    resp = await client.get(LINKS, params={"ref": other, "kinds": "decision_link", "limit": 1}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert [(e["target"], e["label"]) for e in resp.json()["edges"]] == [(w.ref("other"), "implemented_by")]
+    assert resp.json()["truncated"] is False
     for outside in (_one(w), f"decision:{w.prefix}H/1", w.ref("open")):
         resp = await client.get(LINKS, params={"ref": outside}, headers=headers)
         assert resp.status_code == 404, (outside, resp.text)
@@ -234,8 +244,54 @@ async def test_a_key_limited_to_nothing_reads_no_decision(db_session: AsyncSessi
     admin = w.user("admin")
     root = await resolve_root(db, admin, w.ref("open"))
     with bound_scope(ProjectScope(frozenset())):
-        graph = await _service.get_links(db, admin, root, kinds=DECISION_KINDS)
+        graph = await _service.get_links(db, admin, root, kinds=DECISION_KINDS, limit=1)
     assert graph.edges == []
+    # Nothing was read at all: an unfiltered read would have hit the cap.
+    assert graph.truncated is False
+
+
+async def test_a_limited_administrator_reads_its_projects_decisions_through_the_cap(
+    db_session: AsyncSession, spread: World
+) -> None:
+    """Behind a key limited to ``<P>B``, the link into ``<P>`` neither shows nor fills the cap."""
+    db, w = db_session, spread
+    admin = w.user("admin")
+    other = f"decision:{w.prefix}B/1"
+    root = await resolve_root(db, admin, other)
+    with bound_scope(ProjectScope(frozenset({w.other.id}))):
+        graph = await _service.get_links(db, admin, root, kinds=["decision_link"], limit=1)
+    assert _edges(graph) == {(other, "decision_link", w.ref("other"), "implemented_by")}
+    assert graph.truncated is False
+
+
+async def test_an_administrator_agent_for_a_non_administrator_has_no_admin_reads(
+    client: AsyncClient, db_session: AsyncSession, spread: World
+) -> None:
+    """Its admin rights are held back: it reads with its own roles (none here), on the graph and in search."""
+    db, w = db_session, spread
+    service = ApiKeyService()
+    keys: dict[str, str] = {}
+    for name, works_for in (("held", w.user("reader").id), ("free", None)):
+        agent = ServiceAccountFactory.build(
+            login=f"dgg_admin_agent_{name}",
+            display_name=f"DGG admin agent {name}",
+            status="active",
+            is_admin=True,
+            works_for_id=works_for,
+        )
+        db.add(agent)
+        await db.flush()
+        _key, keys[name] = await service.create_key(db, agent.id, f"dgg-admin-agent-{name}", check_scope_access=False)
+    await db.commit()
+    hidden = f"decision:{w.prefix}H/1"
+    params = {"q": QUERY, "scope": "decisions", "mode": "keyword"}
+    for name, sees in (("free", True), ("held", False)):
+        headers = {"Authorization": f"Bearer {keys[name]}"}
+        resp = await client.get(LINKS, params={"ref": hidden, "kinds": "decision_link"}, headers=headers)
+        assert resp.status_code == (200 if sees else 404), (name, resp.text)
+        resp = await client.get("/api/v1/search/", params=params, headers=headers)
+        assert resp.status_code == 200, (name, resp.text)
+        assert (hidden in [i["title"] for i in resp.json()["items"]]) is sees, name
 
 
 # -- trashed pages and a wiki switched off -----------------------------------------------------
@@ -251,7 +307,8 @@ async def test_a_link_to_a_trashed_page_is_left_out(db_session: AsyncSession, de
     assert w.page is not None
     w.page.deleted_at = datetime.now(UTC)
     await db.flush()
-    graph = await _links(db, user, _one(w), kinds=["decision_link"])
+    # Under a cap of one: the trashed page's link takes no place under it.
+    graph = await _links(db, user, _one(w), kinds=["decision_link"], limit=1)
     assert _edges(graph) == {(_one(w), "decision_link", w.ref("open"), "implemented_by")}
     assert w.page_ref not in {n.ref for n in graph.nodes}
     assert graph.truncated is False
