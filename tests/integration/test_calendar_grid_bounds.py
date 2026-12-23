@@ -88,6 +88,8 @@ async def test_a_grid_of_overlapping_spans_stays_small(
     popover = await get(client, cw.alex, project_url(cw, f"view={view}&date=2026-12-20&kinds={LOAD}"), POPOVER_HEADERS)
     assert popover.status_code == 200 and len(popover.content) < MAX_BYTES
     assert len(item_refs(parse(popover.text))) == GRID_MAX_ITEMS
+    # The popover's answer has no banner of its own around it: it says the cut itself.
+    assert parse(popover.text).find_all(data_testid="cal-daylist-truncated")
 
 
 async def test_the_agenda_keeps_the_services_cap(client: AsyncClient, cw: CalendarWorld) -> None:
