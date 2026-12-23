@@ -67,7 +67,9 @@ with a pager. Each row shows the date, the time, the location and badges: **Rest
 
 Times are shown in your own time zone (your profile setting), and the page says which. When a
 meeting was planned in another zone, its own time follows in brackets, for example
-"03:00–04:00 UTC (10:00–11:00 Asia/Bangkok)".
+"03:00–04:00 UTC (10:00–11:00 Asia/Bangkok)". A meeting that ends on a later day than it starts, in
+your zone or in its own, names the day it ends: "10:00 – Fri, Dec 11, 16:00". The calendar does the
+same.
 
 Filters:
 
