@@ -392,7 +392,7 @@ def crowded(api_client: httpx.Client, world: dict) -> dict:
     """Fourteen issues due on one day of the admin's, ten days from today: more than a week column's twelve lanes."""
     day = world["today"] + timedelta(days=10)
     admin = api_client.get("/api/v1/users/autocomplete/", params={"q": "e2e_admin"}).json()[0]
-    titles = [f"Crowded errand {n}" for n in range(14)]
+    titles = [f"Crowded errand {n:02d}" for n in range(14)]
     for title in titles:
         create_issue(api_client, world["key"], title, due_date=day.isoformat(), assigned_to_id=admin["id"])
     return {**world, "crowded_day": day, "crowded_titles": titles}
