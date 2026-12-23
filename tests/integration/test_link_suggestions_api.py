@@ -144,6 +144,8 @@ async def test_issue_page_lists_suggestions_with_actions_for_those_allowed(clien
     assert resp.status_code == 200, resp.text
     assert "Near page" in resp.text and "Twin" in resp.text and SCORE in resp.text
     assert "Accept" not in resp.text  # the reader may not link anything
+    # The score is named for screen readers too, not only by the hover title.
+    assert '<span class="sp-visually-hidden">Similarity of the content, from 0 to 1: </span>' + SCORE in resp.text
 
     await add_permission(db_session, world.reader, world.home, "manage_issue_relations")
     resp = await client.get(f"/partials/issues/{root.display_key}/suggestions/", cookies=cookies)

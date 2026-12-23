@@ -123,6 +123,7 @@
      data-msg-expanded="{{ _('Items shown') }}"
      data-msg-open="{{ _('Open') }}"
      data-msg-suggested="{{ _('Suggested, not a stored link') }}"
+     data-msg-link-ends="{{ _('from %(source)s to %(target)s') }}"
      data-msg-hint-hub="{{ _('Click to show its items') }}"
      data-msg-hint-open="{{ _('Click to open') }}">
   <div class="sp-graph-controls">
@@ -148,7 +149,7 @@
   <p class="sp-graph-status" data-graph-status role="status" aria-live="polite">{% trans %}Loading the graph…{% endtrans %}</p>
   <div class="sp-graph-stage">
     <div class="sp-graph-canvas" data-graph-canvas role="img"
-         aria-label="{{ _('Link graph of the project. The list below the graph holds the same items.') if scope == 'project' else _('Link graph: this item and what it links to. The list below the graph holds the same items.') }}"></div>
+         aria-label="{{ _('Link graph of the project. The lists below the graph hold the same items and links.') if scope == 'project' else _('Link graph: this item and what it links to. The lists below the graph hold the same items and links.') }}"></div>
     <div class="sp-graph-zoom" role="group" aria-label="{{ _('Zoom') }}" data-testid="{{ testid }}-zoom">
       <button type="button" class="sp-graph-zoom-btn" data-graph-zoom="in" title="{{ _('Zoom in') }}" aria-label="{{ _('Zoom in') }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -172,6 +173,13 @@
   <details class="sp-graph-list">
     <summary>{% trans %}Items in this graph{% endtrans %} <span class="sp-graph-list-count" data-graph-count></span></summary>
     <ul class="sp-graph-items" data-graph-items data-testid="{{ testid }}-items"></ul>
+  </details>
+
+  {# Every link with its kind and provenance: what the drawing shows only in the edge tooltip on hover.
+     The list holds no controls, so it takes focus itself to be scrolled with the keyboard. #}
+  <details class="sp-graph-list">
+    <summary>{% trans %}Links in this graph{% endtrans %} <span class="sp-graph-list-count" data-graph-link-count></span></summary>
+    <ul class="sp-graph-items sp-graph-links" data-graph-links data-testid="{{ testid }}-links" tabindex="0" aria-label="{{ _('Links in this graph') }}"></ul>
   </details>
 </div>
 {% endmacro %}
