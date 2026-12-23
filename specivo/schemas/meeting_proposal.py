@@ -96,6 +96,8 @@ class ProposalOut(BaseModel):
     decided_payload: dict[str, Any] | None = None
     passage_numbers: list[int]
     quote: str | None = None
+    #: A cited passage was redacted: the quote is withheld and the text fields read as the placeholder.
+    redacted: bool = False
     provenance: ProposalProvenanceOut
     result: ProposalResultOut | None = None
     created_at: datetime

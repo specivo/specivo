@@ -4,8 +4,14 @@ The caller found the meeting for the reader (``meeting_lookup.find_meeting``),
 so the reader may open it: a meeting they may not open has no proposals for
 them (404 before this runs). Here:
 
-- a **link** proposal whose target the reader (or the person an agent acts
+- a **link** proposal naming a target (as proposed, or as accepted after
+  an edit) that the reader (or the person an agent acts
   for) cannot see is left out: its payload names the target;
+- a proposal citing a passage a **redaction** hid (or one split from or
+  merged with it) shows no quote and placeholder text
+  (``meeting_proposal_redaction``);
+- an action item's **assignee** login is shown only when every viewer may
+  list that user (``a person`` otherwise);
 - **people** (who proposed, for whom, who decided) are named only when every
   viewer may list them (``link_provenance``: ``a person`` otherwise); an API
   key's label only to its owner or an administrator;
@@ -18,9 +24,13 @@ from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import func, select
+
+from specivo.models.meeting import Meeting
 from specivo.models.meeting_proposal import KIND_LINK, STATUS_ACCEPTED, STATUS_PROPOSED, STATUS_REJECTED
+from specivo.models.user import User as UserModel
 from specivo.schemas.meeting_proposal import ProposalOut, ProposalProvenanceOut, ProposalResultOut
-from specivo.services import link_provenance, provenance
+from specivo.services import link_provenance, meeting_proposal_redaction, nameable_users, provenance
 from specivo.services.meeting_proposal_service import target_visible
 
 if TYPE_CHECKING:
@@ -94,28 +104,71 @@ def _result_out(proposal: MeetingProposal) -> ProposalResultOut | None:
     )
 
 
+def _targets(proposal: MeetingProposal) -> set[str]:
+    """Every target a link proposal names: as proposed and, when edited at the accept, as accepted."""
+    if proposal.kind != KIND_LINK:
+        return set()
+    found = {str(proposal.payload.get("target", ""))}
+    if proposal.decided_payload is not None:
+        found.add(str(proposal.decided_payload.get("target", "")))
+    return found
+
+
 async def readable(session: AsyncSession, reader: User, proposals: Sequence[MeetingProposal]) -> list[MeetingProposal]:
-    """*proposals* without the link proposals whose target *reader* (and an agent's person) may not see."""
-    targets = {str(p.payload.get("target", "")) for p in proposals if p.kind == KIND_LINK}
+    """*proposals* without the link proposals naming a target *reader* (and an agent's person) may not see."""
+    targets = set().union(*(_targets(p) for p in proposals)) if proposals else set()
     seen = {target: await target_visible(session, reader, target) for target in sorted(targets)}
-    return [p for p in proposals if p.kind != KIND_LINK or seen.get(str(p.payload.get("target", "")), False)]
+    return [p for p in proposals if all(seen.get(target, False) for target in _targets(p))]
+
+
+def _logins(payload: dict[str, Any] | None) -> set[str]:
+    login = (payload or {}).get("assignee")
+    return {str(login).lower()} if login else set()
+
+
+async def _assignee_names(session: AsyncSession, reader: User, proposals: Sequence[MeetingProposal]) -> dict[str, str]:
+    """``lower(login) -> login`` for the assignees the reader (and an agent's person) may list; others are absent."""
+    wanted: set[str] = set()
+    for proposal in proposals:
+        wanted |= _logins(proposal.payload) | _logins(proposal.decided_payload)
+    if not wanted:
+        return {}
+    rows = await session.execute(select(UserModel.id, UserModel.login).where(func.lower(UserModel.login).in_(wanted)))
+    ids = {int(uid): str(login) for uid, login in rows.all()}
+    listed = await nameable_users.listable_by_viewers(session, reader, ids)
+    return {ids[uid].lower(): ids[uid] for uid in listed}
+
+
+def _shown_payload(payload: dict[str, Any] | None, names: dict[str, str], *, masked: bool) -> dict[str, Any] | None:
+    """*payload* as the reader sees it: text masked after a redaction, an assignee they may not list hidden."""
+    if payload is None:
+        return None
+    out = (meeting_proposal_redaction.masked_payload(payload) if masked else None) or dict(payload)
+    login = out.get("assignee")
+    if login:
+        out["assignee"] = names.get(str(login).lower(), link_provenance.HIDDEN_PERSON)
+    return out
 
 
 async def proposals_out(session: AsyncSession, reader: User, proposals: Sequence[MeetingProposal]) -> list[ProposalOut]:
-    """The read shape of *proposals* (of a meeting *reader* may open) for *reader*, in their order."""
+    """The read shape of *proposals* (of one meeting *reader* may open) for *reader*, in their order."""
     shown = await readable(session, reader, proposals)
     if not shown:
         return []
+    conversation_id = await session.scalar(select(Meeting.conversation_id).where(Meeting.id == shown[0].meeting_id))
+    masked = await meeting_proposal_redaction.masked_ids(session, int(conversation_id or 0), shown)
+    names = await _assignee_names(session, reader, shown)
     shapes = await link_provenance.shapes_for(session, reader, [_as_provenance_row(p) for p in shown])
     return [
         ProposalOut(
             id=p.id,
             kind=p.kind,
             status=p.status,
-            payload=dict(p.payload),
-            decided_payload=dict(p.decided_payload) if p.decided_payload is not None else None,
+            payload=_shown_payload(p.payload, names, masked=p.id in masked) or {},
+            decided_payload=_shown_payload(p.decided_payload, names, masked=p.id in masked),
             passage_numbers=list(p.passage_numbers),
-            quote=p.quote,
+            quote=None if p.id in masked else p.quote,
+            redacted=p.id in masked,
             provenance=_provenance_out(p, shape),
             result=_result_out(p),
             created_at=p.created_at,

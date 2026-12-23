@@ -41,7 +41,9 @@ Two other paths carry the meeting's words into other items, both recorded
 A redaction goes through at once, never refused because of a copy, and
 nothing in the issues or decisions is changed: the redaction's answer lists
 the issues and the decisions that still hold a copy of the words
-(:func:`copies_for`), so whoever redacts can edit them by hand. A copy counts when one of its passage numbers is in
+(:func:`copies_for`), and how many meeting proposals citing those passages
+had their quote and text cleared (``meeting_proposal_redaction.scrub``), so
+whoever redacts can edit them by hand. A copy counts when one of its passage numbers is in
 the *lineage* of a redacted number (that number and every number a split or
 a merge joined to it, transitively, ``conversations.passage_lineage``): the
 words of a copied passage that was later split, or merged into another, are
@@ -80,6 +82,7 @@ from specivo.core.sql_ids import id_in
 from specivo.models.passage_link import PassageLink
 from specivo.models.passage_quote_copy import QUOTE_COPIED, QUOTE_COPY_UNKNOWN, PassageQuoteCopy
 from specivo.schemas.passage_link import PassageRedactOut, QuoteCopiesOut, QuoteCopyItemOut
+from specivo.services import meeting_proposal_redaction
 from specivo.services.entity_link_types import DECISION, ISSUE
 from specivo.services.meeting_link_service import describe_items, visible_items
 
@@ -317,7 +320,8 @@ async def redact(
     conversation = await conversations.get(session, meeting.conversation_id)
     change = await _review.redact(session, conversation, number, data, actor)
     copies = await copies_for(session, conversation, [number], actor)
-    return PassageRedactOut(**dict(change), quote_copies=copies)
+    cleared = await meeting_proposal_redaction.scrub(session, meeting, [number])
+    return PassageRedactOut(**dict(change), quote_copies=copies, proposals_cleared=cleared)
 
 
 async def copies_of_redactions(session: AsyncSession, meeting: Meeting, reader: User) -> QuoteCopiesOut:

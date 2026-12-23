@@ -297,6 +297,17 @@ def _record_decision(proposal: MeetingProposal, actor: User, status: str, confir
     proposal.decided_channel_unknown = confirmed.confirmed_channel_unknown
 
 
+async def _targets_visible(session: AsyncSession, actor: User, proposal: MeetingProposal) -> bool:
+    """Whether *actor* (and an agent's person) may see every target the link proposal names, edited ones too."""
+    if proposal.kind != KIND_LINK:
+        return True
+    payloads_named = [proposal.payload, *([proposal.decided_payload] if proposal.decided_payload else [])]
+    for named in payloads_named:
+        if not await target_visible(session, actor, str(named.get("target", ""))):
+            return False
+    return True
+
+
 async def _begin(
     session: AsyncSession, meeting: Meeting, proposal_id: int, actor: User, *, accepting: bool
 ) -> MeetingProposal:
@@ -304,7 +315,7 @@ async def _begin(
     await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)
     await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, meeting)
     proposal = await get_proposal(session, meeting, proposal_id)
-    if proposal.kind == KIND_LINK and not await target_visible(session, actor, str(proposal.payload.get("target"))):
+    if not await _targets_visible(session, actor, proposal):
         # A link proposal names its target: to someone who may not see it, it does not exist.
         raise proposal_not_found()
     await _require_may_decide(session, meeting, proposal, actor, accepting=accepting)
@@ -324,6 +335,9 @@ async def accept(
         payload = payloads.merged_payload(proposal.kind, proposal.payload, options.edits)
     except payloads.PayloadError as exc:
         raise _invalid(exc) from None
+    if proposal.kind == KIND_LINK and not await target_visible(session, actor, str(payload["target"])):
+        # An edited target is checked like a proposed one: every viewer must see it (and it must exist).
+        raise ValidationError(_("The link target was not found"), field="edits.target")
     confirmed = confirmation_stamp(actor)
     made = await _HANDLERS[proposal.kind](session, meeting, proposal, payload, actor, options, confirmed)
     edited = payload != proposal.payload
