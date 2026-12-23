@@ -9,9 +9,10 @@ in, see [Transcribe or convert with the speech service](../projects/meetings.md#
 Without a connection Specivo works as before: you upload text transcripts and keep the original
 recording.
 
-The connection is set through the admin REST API for now; an administration page follows. Only
-global administrators can read or change it. A project-limited API key is refused, and so is an
-administrator agent working for a person who is not an administrator.
+Global administrators set the connection on the page **Administration → Speech service**
+(`/admin/integrations/speech/`), or through the admin REST API (below). Nobody else can read or
+change it. Through the API, a project-limited key is refused, and so is an administrator agent
+working for a person who is not an administrator.
 
 ## What you need
 
@@ -29,7 +30,32 @@ administrator agent working for a person who is not an administrator.
   [Configuration](../install/configuration.md#public-address-app_url)), reachable from the
   service.
 
-## Save the connection
+## The administration page
+
+**Administration → Speech service** has four parts:
+
+- **Connection**: the base URL, the API key, how results come back (webhook or polling) and
+  **Connection on**. **Save** checks the connection with the service first, as the API does
+  (below). A problem shows next to its field (a URL Specivo does not connect to, a key it
+  needs again) or at the top of the page with the service's own error (for example
+  `unauthorized` for a wrong key).
+  The key field is always empty: the stored key is never shown, not even to administrators. Its
+  placeholder says whether one is stored. Leave it empty to keep the stored key, type a new one
+  to replace it, or tick **Remove the stored key** (only while the connection is off).
+- **Last check**: whether the last check passed, and when; **Test connection** checks again now.
+  Below it, what the service reported it can do: its processing policy (on its own hardware
+  only, or remote vendors allowed), its models and where they run, its languages, whether it can
+  tell speakers apart, and the largest recording it takes.
+- **Webhook**: the receiver's address, whether it is registered at the service, when it last
+  received an event and when it last refused one (with a link to the audit log).
+  **Register again** (webhook mode only) rotates the signing secret, see below.
+- **Jobs**: every job of the instance, newest first, filtered by status and project: when it was
+  sent, the project and meeting, the kind, the status and what came back, the size and length
+  of the recording, the service's error code and who asked. It never shows transcript text or
+  warnings. A restricted meeting shows its reference and status only; its title is shown only
+  to an administrator who takes part in it.
+
+## Save the connection through the API
 
 ```sh
 printf 'Authorization: Bearer %s\n' "$SPECIVO_ADMIN_KEY" | curl -s -H @- \

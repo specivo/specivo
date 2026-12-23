@@ -164,8 +164,14 @@ async def is_participant(session: AsyncSession, meeting_id: int, user_id: int) -
     return bool(await session.scalar(query))
 
 
-def _usable(connection: SpeechConnection | None) -> bool:
+def usable(connection: SpeechConnection | None) -> bool:
+    """Whether the instance connection is on, with a key: the first switch of every job."""
     return connection is not None and connection.enabled and connection.api_key_encrypted is not None
+
+
+async def switched_on(session: AsyncSession, project: Project) -> bool:
+    """Whether the instance connection and the project's setting are both on (the first two checks of a job)."""
+    return (await _switches(session, project))[2] is None
 
 
 async def _switches(
@@ -173,7 +179,7 @@ async def _switches(
 ) -> tuple[SpeechConnection | None, SpeechProjectSettings, AppError | None]:
     connection = await get_connection(session)
     settings = settings_of(project)
-    if not _usable(connection):
+    if not usable(connection):
         return connection, settings, _refused(CODE_NOT_AVAILABLE, _("No speech service is connected to this instance."))
     if not settings.enabled:
         return (

@@ -199,9 +199,11 @@
       {% include "pages/meetings/_media_reprobe.html" %}
       {% if out.author %}<dt>{% trans %}Created by{% endtrans %}</dt><dd>{{ out.author.name }}</dd>{% endif %}
     </dl>
+    {% include "pages/meetings/_speech_panel.html" %}
+    {#- Outside the panel, which swaps itself: says once how speech jobs ended (filled by the last poll). #}
+    <p class="sp-visually-hidden" id="sp-speech-live" role="status" aria-atomic="true" data-testid="speech-live"></p>
   </aside>
 </div>
 {% if tab == "summary" %}{% include "pages/meetings/_outcomes_dialog.html" %}{% endif %}
 {% if can_manage %}{% include "pages/meetings/_import.html" %}{% endif %}
-{% if can_manage and speech_pending %}{% include "pages/meetings/_speech_pending.html" %}{% endif %}
 {% endblock %}

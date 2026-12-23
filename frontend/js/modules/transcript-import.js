@@ -14,7 +14,8 @@
      stored import answers HX-Redirect. After a swap the report's heading takes the focus.
    - On opening, the title takes the focus; closing gives it back to the button (modal.js).
    - The dialog of a speech transcript waiting for an import (_speech_pending.html) works the same
-     way, without the file fields: its form sends only the mode and the confirmations.
+     way, without the file fields: its form sends only the mode and the confirmations. It lives in
+     the speech panel, which htmx swaps, so dialogs that arrive with a swap are set up too.
 
    Recording control: Upload sends the chosen file to the media API with a progress bar; a file
    over the limit is refused before anything is sent, and the server's refusal is shown in place
@@ -83,6 +84,8 @@ function showMode(dialog) {
 }
 
 function initImportDialog(dialog) {
+    if (dialog.spImportReady) return;
+    dialog.spImportReady = true;
     dialog.addEventListener('sp:modal-open', () => {
         const title = dialog.querySelector('[data-sp-import-title]');
         if (title) title.focus();
@@ -251,6 +254,10 @@ function initSpeakerPlay() {
 export function initTranscriptImport() {
     // The transcript import dialog, and the one of a speech transcript waiting for an import.
     document.querySelectorAll('[data-sp-import-dialog]').forEach(initImportDialog);
+    // The speech panel brings the second one with htmx when a transcript comes back while the page is open.
+    document.addEventListener('htmx:afterSettle', () => {
+        document.querySelectorAll('[data-sp-import-dialog]').forEach(initImportDialog);
+    });
     document.querySelectorAll('[data-sp-media]').forEach(createMediaControl);
     const speakerPlayer = document.querySelector('[data-sp-speaker-player]');
     if (speakerPlayer) {

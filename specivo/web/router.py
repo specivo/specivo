@@ -11,6 +11,7 @@ from specivo.web.pages.admin_exchange_rates import router as admin_exchange_rate
 from specivo.web.pages.admin_meeting_media import router as admin_meeting_media_pages
 from specivo.web.pages.admin_roles import router as admin_role_pages
 from specivo.web.pages.admin_settings import router as admin_settings_pages
+from specivo.web.pages.admin_speech import router as admin_speech_pages
 from specivo.web.pages.admin_sso import router as admin_sso_pages
 from specivo.web.pages.agent_sessions import router as agent_session_pages
 from specivo.web.pages.ai_billing_accounts import router as ai_billing_account_pages
@@ -36,6 +37,7 @@ from specivo.web.pages.issues import router as issue_pages
 from specivo.web.pages.issues import short_router as issue_short_pages
 from specivo.web.pages.knowledge_health import router as knowledge_health_pages
 from specivo.web.pages.meeting_series import router as meeting_series_pages
+from specivo.web.pages.meeting_speech import router as meeting_speech_pages
 from specivo.web.pages.meeting_transcript import router as meeting_transcript_pages
 from specivo.web.pages.meetings import router as meeting_pages
 from specivo.web.pages.notifications import router as notification_pages
@@ -76,6 +78,7 @@ web_router.include_router(calendar_pages)
 web_router.include_router(timeline_pages)
 web_router.include_router(meeting_pages)
 web_router.include_router(meeting_transcript_pages)
+web_router.include_router(meeting_speech_pages)
 web_router.include_router(meeting_partials)
 web_router.include_router(meeting_proposal_partials)
 web_router.include_router(meeting_quote_partials)
@@ -115,6 +118,7 @@ web_router.include_router(admin_role_pages)
 web_router.include_router(admin_sso_pages)
 web_router.include_router(admin_exchange_rate_pages)
 web_router.include_router(admin_meeting_media_pages)
+web_router.include_router(admin_speech_pages)
 web_router.include_router(admin_ai_model_price_pages)
 web_router.include_router(ai_subscription_pages)
 web_router.include_router(ai_company_plan_pages)

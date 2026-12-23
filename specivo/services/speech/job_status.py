@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS
-from specivo.models.speech_job import KIND_CONVERT, KIND_TRANSCRIBE, SpeechJob
+from specivo.models.speech_job import KIND_CONVERT, KIND_TRANSCRIBE, RESULT_IMPORTED, SpeechJob
 from specivo.schemas.speech_jobs import SpeechAvailabilityOut, SpeechJobOut, SpeechStatusOut
 from specivo.services.speech import meeting_jobs
 from specivo.services.speech.connection import get_connection, service_host
@@ -75,19 +75,30 @@ async def job_of(session: AsyncSession, meeting: Meeting, job_id: int) -> Speech
     return await session.scalar(select(SpeechJob).where(SpeechJob.id == job_id, SpeechJob.meeting_id == meeting.id))
 
 
+async def kind_refusals(
+    session: AsyncSession, project: Project, meeting: Meeting, actor: User
+) -> dict[str, str | None]:
+    """Per kind (transcribe, convert), the code of the first refusal (confirmation aside), or None when it may start.
+
+    The submit's own checks (``meeting_jobs.refusal``), without the person's
+    ``manage_meetings``: the meeting page offers the actions only to people who
+    hold it, and the start checks it again.
+    """
+    refusals: dict[str, str | None] = {}
+    for kind in (KIND_TRANSCRIBE, KIND_CONVERT):
+        _plan, error = await meeting_jobs.refusal(session, project, meeting, actor, kind, confirm=True)
+        refusals[kind] = error.code if error is not None else None
+    return refusals
+
+
 async def availability(session: AsyncSession, project: Project, meeting: Meeting, actor: User) -> SpeechAvailabilityOut:
     """Whether a transcription and a conversion may start now (confirmation aside); see the module."""
     connection = await get_connection(session)
-    answers: dict[str, bool] = {}
-    reason: str | None = None
-    for kind in (KIND_TRANSCRIBE, KIND_CONVERT):
-        _plan, error = await meeting_jobs.refusal(session, project, meeting, actor, kind, confirm=True)
-        answers[kind] = error is None
-        if error is not None and reason is None and error.code != meeting_jobs.CODE_OPEN:
-            reason = error.code
+    refusals = await kind_refusals(session, project, meeting, actor)
+    reason = next((code for code in refusals.values() if code is not None and code != meeting_jobs.CODE_OPEN), None)
     return SpeechAvailabilityOut(
-        transcribe=answers[KIND_TRANSCRIBE],
-        convert=answers[KIND_CONVERT],
+        transcribe=refusals[KIND_TRANSCRIBE] is None,
+        convert=refusals[KIND_CONVERT] is None,
         reason=reason,
         service_host=service_host(connection.base_url) if connection is not None and connection.base_url else None,
         processing=meeting_jobs.processing_of(connection),
@@ -100,3 +111,20 @@ async def status(session: AsyncSession, project: Project, meeting: Meeting, acto
         availability=await availability(session, project, meeting, actor),
         jobs=[job_out(job) for job in await jobs_of(session, meeting)],
     )
+
+
+def latest_by_kind(jobs: list[SpeechJob]) -> dict[str, SpeechJob]:
+    """The newest job of each kind among *jobs* (newest first, as :func:`jobs_of` gives them)."""
+    latest: dict[str, SpeechJob] = {}
+    for job in jobs:
+        latest.setdefault(job.kind, job)
+    return latest
+
+
+def transcript_maker(jobs: list[SpeechJob]) -> SpeechJob | None:
+    """The job whose transcript the meeting holds now: the newest transcription imported, or None.
+
+    "How was this transcript made" on the meeting page reads its provenance
+    (origin, who asked and for whom), the models the service named and its warnings.
+    """
+    return next((job for job in jobs if job.kind == KIND_TRANSCRIBE and job.result == RESULT_IMPORTED), None)

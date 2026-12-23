@@ -1,0 +1,118 @@
+{# The speech service panel of the meeting page (specivo.web.speech_view, specivo.web.pages.meeting_speech).
+
+   Every reader sees the newest job of each kind and "How was this transcript made"; people who
+   manage meetings also get Transcribe and Convert, or the reason the service would refuse them,
+   next to the action. The status part (_speech_jobs.html) polls while a job is open; when it finds
+   none open it sends sp-speech-ended and this panel loads itself once more. Starting a job posts
+   with htmx and swaps the panel; a restricted meeting asks first in a dialog naming the host and
+   the processing policy. #}
+{% if speech.shown %}
+<section class="sp-speech" id="sp-speech-panel" aria-labelledby="sp-speech-title" data-testid="meeting-speech"
+         hx-get="{{ speech.url | prefixed }}" hx-trigger="sp-speech-ended from:body" hx-swap="outerHTML">
+  <h2 class="sp-speech-title" id="sp-speech-title">{% trans %}Speech service{% endtrans %}</h2>
+
+  {% include "pages/meetings/_speech_jobs.html" %}
+
+  {% if speech.error %}
+  <p class="sp-speech-error" role="alert" tabindex="-1" data-sp-swap-focus data-testid="speech-error">{{ speech.error }}</p>
+  {% elif speech.notice %}
+  <p class="sp-speech-notice" role="status" tabindex="-1" data-sp-swap-focus data-testid="speech-notice">{{ speech.notice }}</p>
+  {% endif %}
+
+  {% if speech.actions %}
+  <ul class="sp-speech-actions" data-testid="speech-actions">
+    {% for action in speech.actions %}
+    <li class="sp-speech-action" data-testid="speech-action-{{ action.kind }}">
+      {% if action.refusal %}
+      <span class="sp-speech-action-name">{{ action.label }}</span>
+      <p class="sp-speech-refusal" data-testid="speech-refusal-{{ action.kind }}" data-code="{{ action.refusal }}">{{ action.message }}</p>
+      {% elif speech.restricted %}
+      <button type="button" class="sp-btn sp-btn-ghost sp-speech-start" data-open-modal="sp-speech-confirm-{{ action.kind }}"
+              aria-describedby="sp-speech-hint-{{ action.kind }}" data-testid="speech-start-{{ action.kind }}">{{ action.label }}</button>
+      <p class="sp-speech-hint" id="sp-speech-hint-{{ action.kind }}">{{ action.hint }} {% trans %}You confirm first: this meeting is restricted.{% endtrans %}</p>
+      {% else %}
+      <form method="post" action="{{ speech.url | prefixed }}{{ action.kind }}/"
+            hx-post="{{ speech.url | prefixed }}{{ action.kind }}/" hx-target="#sp-speech-panel" hx-swap="outerHTML">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sp-btn sp-btn-ghost sp-speech-start" aria-describedby="sp-speech-hint-{{ action.kind }}"
+                data-testid="speech-start-{{ action.kind }}">{{ action.label }}</button>
+      </form>
+      <p class="sp-speech-hint" id="sp-speech-hint-{{ action.kind }}">{{ action.hint }}</p>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if speech.made %}
+  {% set made = speech.made %}
+  <details class="sp-speech-made" data-testid="speech-made">
+    <summary>{% trans %}How was this transcript made{% endtrans %}</summary>
+    <dl class="sp-speech-made-facts">
+      <dt>{% trans %}Made by{% endtrans %}</dt>
+      <dd>{% if made.job.finished_at %}{% trans when=made.job.finished_at | localdt(user.timezone, 'yMMMd') %}The speech service, %(when)s{% endtrans %}{% else %}{% trans %}The speech service{% endtrans %}{% endif %}</dd>
+      <dt>{% trans %}Asked by{% endtrans %}</dt>
+      <dd data-testid="speech-made-requester">
+        {%- if made.job.automatic -%}
+        {% trans who=made.requester or _('someone') %}Started on its own when %(who)s uploaded the recording{% endtrans %}
+        {%- elif made.on_behalf_of -%}
+        {% trans agent=made.requester or _('an agent'), person=made.on_behalf_of %}%(agent)s, for %(person)s{% endtrans %}
+        {%- else -%}
+        {{ made.requester or _('someone') }} ({{ made.origin }})
+        {%- endif -%}
+      </dd>
+      {% if made.job.models %}
+      <dt>{% trans %}Models{% endtrans %}</dt>
+      <dd data-testid="speech-made-models">{{ made.job.models | join("; ") }}</dd>
+      {% endif %}
+      {% set opts = made.job.options or {} %}
+      {% if opts.language %}
+      <dt>{% trans %}Language{% endtrans %}</dt>
+      <dd>{% if opts.language == "auto" %}{% trans %}Detected{% endtrans %}{% elif opts.language is string %}{{ opts.language }}{% else %}{{ opts.language | join(", ") }}{% endif %}</dd>
+      {% endif %}
+      {% if made.job.warnings and speech.manage %}
+      <dt>{% trans %}Warnings{% endtrans %}</dt>
+      <dd><ul class="sp-speech-warnings">{% for w in made.job.warnings %}<li>{{ w }}</li>{% endfor %}</ul></dd>
+      {% endif %}
+    </dl>
+    <p class="sp-speech-hint">{% trans %}Each passage's history says it came from this transcription. Speaker names were not sent; the service labels speakers itself.{% endtrans %}</p>
+  </details>
+  {% endif %}
+
+  {% if speech.restricted %}
+  {% for action in speech.actions if not action.refusal %}
+  <dialog class="sp-import-dialog sp-speech-confirm" id="sp-speech-confirm-{{ action.kind }}" aria-labelledby="sp-speech-confirm-{{ action.kind }}-title" data-testid="speech-confirm-{{ action.kind }}">
+    <form class="sp-import-form" method="post" action="{{ speech.url | prefixed }}{{ action.kind }}/"
+          hx-post="{{ speech.url | prefixed }}{{ action.kind }}/" hx-target="#sp-speech-panel" hx-swap="outerHTML">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="confirm_restricted" value="1">
+      <header class="sp-import-header">
+        <h2 class="sp-import-title" id="sp-speech-confirm-{{ action.kind }}-title">{% trans %}Send a restricted meeting's recording?{% endtrans %}</h2>
+        <button type="button" class="sp-import-close" data-close-modal="sp-speech-confirm-{{ action.kind }}" aria-label="{{ _('Close') }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </header>
+      <div class="sp-import-body">
+        <p>{% trans %}Only the participants of this meeting can open it. Its recording will leave this instance:{% endtrans %}</p>
+        <dl class="sp-speech-made-facts">
+          <dt>{% trans %}Sent to{% endtrans %}</dt>
+          <dd><code data-testid="speech-confirm-host">{{ speech.host }}</code></dd>
+          <dt>{% trans %}Processing{% endtrans %}</dt>
+          <dd data-testid="speech-confirm-processing">{{ speech.processing }}</dd>
+        </dl>
+        <p class="sp-speech-hint">{% trans %}Only the recording goes, under a generic file name: no title, participants or speaker names. The service deletes it after the job.{% endtrans %}</p>
+      </div>
+      <footer class="sp-import-footer">
+        <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-speech-confirm-{{ action.kind }}">{% trans %}Cancel{% endtrans %}</button>
+        <button type="submit" class="sp-btn sp-btn-primary" data-testid="speech-confirm-send-{{ action.kind }}">{% trans %}Send the recording{% endtrans %}</button>
+      </footer>
+    </form>
+  </dialog>
+  {% endfor %}
+  {% endif %}
+
+  {% if speech_pending %}{% include "pages/meetings/_speech_pending.html" %}{% endif %}
+</section>
+{% else %}
+<div id="sp-speech-panel" hidden data-testid="meeting-speech-off"></div>
+{% endif %}

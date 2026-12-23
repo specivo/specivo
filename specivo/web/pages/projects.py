@@ -584,6 +584,16 @@ async def _settings_instance_switches(db: AsyncSession, project: Project, user: 
     }
 
 
+async def _settings_speech(db: AsyncSession, project: Project) -> dict[str, Any]:
+    """The Meetings tab's speech service section: only with the meetings module and an instance connection on."""
+    from specivo.services.permission_service import is_module_enabled
+    from specivo.services.speech.project_settings import page_state
+
+    if not await is_module_enabled(db, project.id, "meetings"):
+        return {"speech_settings": None}
+    return {"speech_settings": await page_state(db, project)}
+
+
 async def _concept_extraction_status(db: AsyncSession, project: Project, user: User) -> dict[str, Any]:
     """The concept extraction card's data, JSON-safe (the last run as UTC text)."""
     from specivo.services.concept_extraction import project_status
@@ -620,6 +630,7 @@ async def project_settings(
     search = await _settings_search(db, project, user)
     integrations = await _settings_integrations(db, project, user)
     switches = await _settings_instance_switches(db, project, user)
+    speech = await _settings_speech(db, project)
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -642,6 +653,7 @@ async def project_settings(
             "computed_metadata": computed_values(project.settings),
             **switches,
             **integrations,
+            **speech,
         },
     )
 
