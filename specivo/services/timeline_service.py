@@ -304,14 +304,20 @@ def _id_or_none(value: str | None, name: str) -> int | str | None:
         return None
     if text == NONE:
         return NONE
-    if is_id(text):
-        return int(text)
+    if (wanted := parse_id(text)) is not None:
+        return wanted
     raise ValidationError(f"{name} is an id or 'none'", field=name)
 
 
-def is_id(text: str) -> bool:
-    """*text* is an int4 id: ASCII digits only, at most :data:`MAX_ID` (``"²".isdigit()`` is true; ``int`` fails)."""
-    return text.isascii() and text.isdigit() and len(text) <= 10 and int(text) <= MAX_ID
+def parse_id(text: str) -> int | None:
+    """*text* as an int4 id: ASCII digits only, at most :data:`MAX_ID`; else None.
+
+    The one id check of the timeline (its endpoint, its page and the page's URL state).
+    ASCII only, since ``"²".isdigit()`` is true and ``int("²")`` fails.
+    """
+    if text.isascii() and text.isdigit() and len(text) <= 10 and (value := int(text)) <= MAX_ID:
+        return value
+    return None
 
 
 def version_not_found(version_id: int) -> NotFoundError:
@@ -356,9 +362,10 @@ def _window_days(window: TimeWindow, reader: User) -> Days:
 def _key_of(ref: str) -> tuple[str, int] | None:
     """The project key and number of an issue key (``ACME-12``: ``("ACME", 12)``); None for anything else."""
     prefix, _sep, number = ref.strip().rpartition("-")
-    if not prefix or len(prefix) > 128 or not is_id(number):
+    wanted = parse_id(number)
+    if not prefix or len(prefix) > 128 or wanted is None:
         return None
-    return prefix.upper(), int(number)
+    return prefix.upper(), wanted
 
 
 @dataclass(frozen=True, slots=True)

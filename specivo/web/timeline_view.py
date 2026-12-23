@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 
 from specivo.core.time_window import MAX_BOUND_CHARS
 from specivo.services.timeline_layout import DEFAULT_GROUPING, GROUPINGS
-from specivo.services.timeline_service import NONE, STATUS_ALL, STATUS_CLOSED, STATUS_OPEN, Dependency
+from specivo.services.timeline_service import NONE, STATUS_ALL, STATUS_CLOSED, STATUS_OPEN, Dependency, parse_id
 
 ZOOM_DAY, ZOOM_WEEK, ZOOM_MONTH = "day", "week", "month"
 #: The zoom presets, in the toolbar's order.
@@ -32,8 +32,7 @@ ZOOMS = (ZOOM_DAY, ZOOM_WEEK, ZOOM_MONTH)
 DEFAULT_ZOOM = ZOOM_WEEK
 #: The status choices of the filter, in its order (the endpoint takes ids and names too).
 STATUS_CHOICES = (STATUS_ALL, STATUS_OPEN, STATUS_CLOSED)
-#: The longest id or login read from the URL (the endpoint's own limits).
-_MAX_ID_CHARS = 20
+#: The longest login read from the URL (the endpoint's own limit).
 _MAX_LOGIN_CHARS = 200
 #: The filters, in the order a URL names them.
 FILTERS = ("version", "sprint", "assignee", "status", "since", "until")
@@ -92,11 +91,12 @@ def _choice(value: str, allowed: Iterable[str], default: str) -> str:
 
 
 def _id_or_none(value: str) -> str:
-    """An id or ``none``; anything else is dropped (the endpoint would refuse it)."""
+    """An id (:func:`parse_id`, in its canonical form) or ``none``; anything else is dropped (no filter)."""
     text = value.strip().lower()
-    if text == NONE or (text.isascii() and text.isdigit() and len(text) <= _MAX_ID_CHARS):
+    if text == NONE:
         return text
-    return ""
+    wanted = parse_id(text)
+    return str(wanted) if wanted is not None else ""
 
 
 def _bound(value: str) -> str:

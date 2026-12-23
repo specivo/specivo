@@ -9,7 +9,10 @@ endpoint, whose URL the chart element carries (``data-endpoint``) with the
 same grouping and filters, so the table and the chart hold the same rows.
 
 The state lives in the URL (:mod:`specivo.web.timeline_view`). The grouping
-links and the filter form work without JavaScript; with htmx they are boosted:
+links and the filter form work without JavaScript; a form submitted that way
+is redirected (303) to the canonical URL of its state, unless the page dropped
+a filter and says so. With htmx they are boosted
+(:mod:`specivo.web.htmx_body`):
 the page body (``#sp-timeline``, named in ``HX-Target``) is answered alone,
 swapped in, and the URL pushed (``HX-Push-Url``). Every answer is
 ``private, no-store``.
@@ -39,7 +42,6 @@ from fastapi.responses import HTMLResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.app_url import prefixed
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -56,11 +58,12 @@ from specivo.services.timeline_service import (
     Timeline,
     TimelineFilters,
     TimelineService,
-    is_id,
+    parse_id,
     version_filter,
 )
 from specivo.services.version_service import VersionService
 from specivo.web.deps import PROJECT_NOT_FOUND, WebUser, get_templates, readable_project
+from specivo.web.htmx_body import canonical_redirect, finish, wants_body
 from specivo.web.pages.issues import person_chip
 from specivo.web.timeline_view import (
     STATUS_CHOICES,
@@ -76,8 +79,6 @@ _service = TimelineService()
 
 #: The id of the element the page's own htmx requests target (``_body.html``).
 BODY_ID = "sp-timeline"
-#: Every answer: the table lists private titles, so no shared cache keeps it; the body and the page differ.
-_HEADERS = {"Cache-Control": "private, no-store", "Vary": "HX-Request, HX-Target, HX-History-Restore-Request"}
 #: A login as the notice may repeat it: login characters only, and short.
 _LOGIN_LIKE = re.compile(r"[A-Za-z0-9._@+-]{1,64}")
 
@@ -90,16 +91,6 @@ DROPPED_FILTERS = "filters"
 def page_path(key: str) -> str:
     """The timeline page of project *key*."""
     return f"/projects/{key}/timeline/"
-
-
-def _wants_body(request: Request) -> bool:
-    """An htmx navigation inside the page (it targets the page body): answer the body alone."""
-    headers = request.headers
-    return (
-        headers.get("HX-Request") == "true"
-        and headers.get("HX-Target") == BODY_ID
-        and not headers.get("HX-History-Restore-Request")
-    )
 
 
 @dataclass(slots=True)
@@ -210,15 +201,21 @@ def _echoable(login: str | None) -> str:
     return login if login and _LOGIN_LIKE.fullmatch(login) else ""
 
 
-def _id(value: str) -> int | None:
-    """*value* as an id when it is one (ASCII digits within ``int4``); else None."""
-    return int(value) if is_id(value) else None
+def _canonical_redirect(request: Request, read: _Read, path: str) -> Response | None:
+    """Without htmx, send a URL that names the state in another form (a plain form submit) to its canonical form.
+
+    So reloading and sharing give the same address as the links do. Not when the page dropped a filter: its
+    notice says what was dropped (and, for an assignee, what was typed), which the canonical URL would lose.
+    """
+    if read.dropped:
+        return None
+    return canonical_redirect(request, read.state.pairs(), read.state.url(path))
 
 
 async def _version_label(db: AsyncSession, user: User, project: Project, value: str) -> str:
     if value == NONE:
         return _("No version")
-    version_id = _id(value)
+    version_id = parse_id(value)
     version = await VersionService().get_visible(db, project, user, version_id) if version_id else None
     return version.name if version else _("Unknown version")
 
@@ -226,7 +223,7 @@ async def _version_label(db: AsyncSession, user: User, project: Project, value: 
 async def _sprint_label(db: AsyncSession, project: Project, value: str) -> str:
     if value == NONE:
         return _("No sprint")
-    sprint_id = _id(value)
+    sprint_id = parse_id(value)
     stmt = select(Sprint.name).where(Sprint.id == sprint_id, Sprint.project_id == project.id)
     name = await db.scalar(stmt) if sprint_id else None
     return name or _("Unknown sprint")
@@ -297,15 +294,16 @@ async def project_timeline(
     """A project's timeline: its dated issues as bars and milestones on a time axis, and the same rows as a table."""
     project = await readable_project(db, user, key)
     read = await _read(db, user, project, parse_state(request.query_params))
+    path = page_path(project.key)
+    redirect = _canonical_redirect(request, read, path)
+    if redirect is not None:
+        return redirect
     chips = await _chips(db, user, project, read)
     context = _context(user, project, read, chips, await _can_reschedule(db, user, project, read))
-    body_only = _wants_body(request)
+    body_only = wants_body(request, BODY_ID)
     template = "pages/timeline/_body.html" if body_only else "pages/timeline/index.html"
     response = get_templates().TemplateResponse(request, template, context=context)
-    response.headers.update(_HEADERS)
-    if body_only:
-        response.headers["HX-Push-Url"] = prefixed(read.state.url(page_path(project.key)))
-    return response
+    return finish(response, read.state.url(path) if body_only else None)
 
 
 @router.get("/projects/{key}/timeline/dates/{ref}/", response_class=HTMLResponse)
