@@ -165,7 +165,8 @@ async def test_the_table_lists_the_endpoints_rows_in_its_order(
     # The issue without dates is unscheduled, never a row.
     assert issues["loose"].display_key not in refs
     assert re.search(rf'id="sp-tl-unscheduled".*{issues["loose"].display_key}', html, re.S)
-    assert '<th scope="col">Key</th>' in html and '<th scope="col">Markers</th>' in html
+    assert '<th scope="col" role="columnheader">Key</th>' in html
+    assert '<th scope="col" role="columnheader">Markers</th>' in html
 
 
 async def test_the_chart_element_carries_the_endpoint_with_the_same_filters(
