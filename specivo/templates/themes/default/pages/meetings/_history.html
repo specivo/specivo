@@ -1,13 +1,20 @@
-{# The History tab: the latest changes to the transcript, newest first (`revisions`: HistoryRows from
-   services.meeting_history), optionally those of one passage number (`history_passage`). Each row says who
+{# The History tab: the changes to the transcript, newest first, one page of them (`revisions`: HistoryRows from
+   services.meeting_history; `revisions_total` in all, `history_paging` the page), optionally those of one
+   passage number (`history_passage`). The pager's links are real URLs (`history_query` keeps the tab and the
+   passage filter); with htmx they swap only this panel (hx-select) and push the URL. The panel stays out
+   of htmx's history cache (hx-history="false"): it may hold redacted text. Each row says who
    made the change and, for an agent, whom it acted for; an edit shows a word diff of the text. All text is
    plain text, printed escaped. A redaction's row offers "Purge text permanently" to a signed-in administrator
    (`can_purge`) and "Undo redaction" to a signed-in instance administrator (`can_undo`); the confirm dialogs
    below post them (redaction-actions.js). To whoever may review the transcript, a note lists the issues and
    decisions made from it that hold or may hold words a redaction hid (`quote_copies`: services.quote_copies; the
    items they may not see only as a count). #}
+{% from "components/macros.html" import pagination %}
 {% set actions = {"edit_text": _("Edited the text"), "change_speaker": _("Changed the speaker"), "split": _("Split a passage"), "merge": _("Merged passages"), "delete": _("Deleted a passage"), "import": _("Imported the transcript"), "verify": _("Marked it verified"), "unverify": _("Took the verified mark back"), "redact": _("Hid part of a passage"), "unredact": _("Undid a redaction")} %}
-<h2 class="sp-meeting-panel-title">{% if history_passage %}{% trans number=history_passage %}Changes to passage %(number)s{% endtrans %}{% else %}{% trans %}Transcript history{% endtrans %}{% endif %}</h2>
+<div id="sp-meeting-history-panel" hx-target="this" hx-select="#sp-meeting-history-panel" hx-swap="outerHTML show:top"
+     hx-history="false" data-testid="history-panel">
+<h2 class="sp-meeting-panel-title" tabindex="-1" data-sp-history-heading>{% if history_passage %}{% trans number=history_passage %}Changes to passage %(number)s{% endtrans %}{% else %}{% trans %}Transcript history{% endtrans %}{% endif %}
+  {%- if history_paging.page > 1 and not history_paging.past_end(revisions_total) %}<span class="sp-visually-hidden">, {% trans page=history_paging.page, pages=history_paging.last_page(revisions_total) %}page %(page)s of %(pages)s{% endtrans %}</span>{% endif %}</h2>
 <form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-history-filter" data-testid="history-filter">
   <input type="hidden" name="tab" value="history">
   <div class="sp-form-field">
@@ -150,7 +157,12 @@
   </form>
 </dialog>
 {% endif %}
-{% if revisions_total > revisions | length %}<p class="form-hint">{% trans shown=revisions | length, total=revisions_total %}The latest %(shown)s of %(total)s changes.{% endtrans %}</p>{% endif %}
-{% else %}
+{% elif not history_paging.past_end(revisions_total) %}
 <p class="sp-meeting-none" data-testid="meeting-history-empty">{% if history_passage %}{% trans %}No changes to this passage.{% endtrans %}{% else %}{% trans %}No changes to the transcript yet.{% endtrans %}{% endif %}</p>
 {% endif %}
+{% if revisions_total > history_paging.per_page or history_paging.past_end(revisions_total) %}
+<div class="sp-history-pager" hx-boost="true" data-testid="history-pager">
+  {{ pagination(revisions_total, history_paging, meeting_url, history_query) }}
+</div>
+{% endif %}
+</div>

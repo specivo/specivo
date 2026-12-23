@@ -11,11 +11,18 @@
    "undone_hidden" or "undone_purged" when an undo could not put the words back into the passage) and the focus on the redaction's row
    (#history-redaction-<id>); a refusal stays in the dialog, in its alert line, and the focus goes
    back to the confirm button. The REST routes check who may act themselves; texts are set with
-   textContent. */
+   textContent.
+
+   The tab's pager swaps the tab in place (htmx, #sp-meeting-history-panel), dialogs included: the
+   new page's dialogs are wired after the swap, each once, and the focus moves to the tab's heading,
+   since the pager link that had it is gone (the heading names the page past the first). An error
+   answer to a pager link loads that URL as a whole page instead. */
 
 import { apiErrorMessage } from '../lib/api-error';
 
 const ROW_PREFIX = 'history-redaction-';
+const PANEL_ID = 'sp-meeting-history-panel';
+const BOUND = 'data-sp-redaction-bound';
 const ACTIONS = new Set(['undo', 'purge']);
 
 function messages(dialog) {
@@ -83,13 +90,20 @@ function focusRedactionRow() {
     const hash = window.location.hash.slice(1);
     if (!hash.startsWith(ROW_PREFIX)) return;
     const row = document.getElementById(hash);
-    if (row) row.focus();
+    if (row) {
+        row.focus();
+        return;
+    }
+    // The undo added a row above it and pushed it to the next page: the heading, not the page body.
+    const heading = document.querySelector('#' + PANEL_ID + ' [data-sp-history-heading]');
+    if (heading) heading.focus();
 }
 
 function initDialog(dialog) {
     const action = dialog.getAttribute('data-sp-redaction-dialog') || '';
     const form = dialog.querySelector('[data-sp-redaction-form]');
-    if (!ACTIONS.has(action) || !form) return;
+    if (!ACTIONS.has(action) || !form || dialog.hasAttribute(BOUND)) return;
+    dialog.setAttribute(BOUND, '');
     const error = dialog.querySelector('[data-sp-redaction-error]');
     const status = dialog.querySelector('[data-sp-redaction-busy]');
     const target = dialog.querySelector('[data-sp-redaction-target-text]');
@@ -145,7 +159,38 @@ function initDialog(dialog) {
     });
 }
 
+function initDialogs() {
+    document.querySelectorAll('[data-sp-redaction-dialog]').forEach(initDialog);
+}
+
+/** A pager answer that is not a page (rate limit, timeout, no access): load it as a page instead of
+    swapping the panel with whatever the error sent, which holds no panel and would empty the tab. */
+function beforePage(event) {
+    const detail = event.detail || {};
+    const target = detail.target;
+    if (!target || target.id !== PANEL_ID || !detail.xhr) return;
+    const status = detail.xhr.status;
+    if (status >= 200 && status < 300) return;
+    detail.shouldSwap = false;
+    const elt = detail.requestConfig && detail.requestConfig.elt;
+    const path = detail.pathInfo || {};
+    const link = (elt && elt.href) || path.finalRequestPath || path.requestPath;
+    if (link) window.location.assign(link);
+}
+
+/** After the pager swapped the History tab: wire its dialogs and put the focus on its heading. */
+function afterPage(event) {
+    const target = event.detail && event.detail.target;
+    if (!target || target.id !== PANEL_ID) return;
+    initDialogs();
+    const panel = document.getElementById(PANEL_ID);
+    const heading = panel && panel.querySelector('[data-sp-history-heading]');
+    if (heading) heading.focus({ preventScroll: true });
+}
+
 export function initRedactionActions() {
     focusRedactionRow();
-    document.querySelectorAll('[data-sp-redaction-dialog]').forEach(initDialog);
+    initDialogs();
+    document.addEventListener('htmx:beforeSwap', beforePage);
+    document.addEventListener('htmx:afterSettle', afterPage);
 }
