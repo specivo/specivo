@@ -118,12 +118,18 @@ class PassageLinkHooks(Protocol):
         ...
 
 
-#: Derived data follows a change: ``(session, conversation_id, changed passage ids, removed passage ids, actor)``.
-#: *actor* made the change (derived data that acts on someone's rights acts on theirs).
-Reindex = Callable[[AsyncSession, int, Sequence[uuid.UUID], Sequence[uuid.UUID], "User"], Awaitable[None]]
+#: Texts *actor* wrote in a change: ``(passage id, old text, new text)``; an imported passage has ``""`` as old text.
+#: Only an edit of a passage's text and an import write words; a split, merge, speaker change, redaction
+#: or undo of one moves or restores words someone else wrote and passes none.
+Written = Sequence[tuple[uuid.UUID, str, str]]
 
-#: Derived data follows an import: ``(session, conversation_id, actor)``; *actor* imported.
-Imported = Callable[[AsyncSession, int, "User"], Awaitable[None]]
+#: Derived data follows a change: ``(session, conversation_id, changed ids, removed ids, actor, written)``.
+#: *actor* made the change (derived data that acts on someone's rights acts on theirs, for the words they wrote).
+Reindex = Callable[[AsyncSession, int, Sequence[uuid.UUID], Sequence[uuid.UUID], "User", Written], Awaitable[None]]
+
+#: Derived data follows an import: ``(session, conversation_id, actor, written)``; *actor* imported the
+#: passages of *written*.
+Imported = Callable[[AsyncSession, int, "User", Written], Awaitable[None]]
 
 _link_hooks: list[PassageLinkHooks] = []
 _reindex: list[Reindex] = []
@@ -230,12 +236,13 @@ async def reindex(
     changed: Sequence[uuid.UUID],
     removed: Sequence[uuid.UUID],
     actor: User,
+    written: Written = (),
 ) -> None:
     await excerpt_hooks.settle(session, conversation_id)
     for hook in _registered(_reindex):
-        await hook(session, conversation_id, changed, removed, actor)
+        await hook(session, conversation_id, changed, removed, actor, written)
 
 
-async def imported(session: AsyncSession, conversation_id: int, actor: User) -> None:
+async def imported(session: AsyncSession, conversation_id: int, actor: User, written: Written) -> None:
     for hook in _registered(_imported):
-        await hook(session, conversation_id, actor)
+        await hook(session, conversation_id, actor, written)

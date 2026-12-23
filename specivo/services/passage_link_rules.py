@@ -15,7 +15,11 @@ detail ``issue_key``, type ``discussed``) equal what its passage texts say now:
   no issue makes nothing.
 - **Whose rights.** An issue of the meeting's own project links for nobody
   in particular. An issue of **another project** links only on the rights
-  of whoever made the change that queued the run (``passage_link_actor``):
+  of whoever made the change that queued the run (``passage_link_actor``),
+  and only when they wrote that key: in a passage they imported, or added
+  by their edit of its text (``RuleRun.grants``; a split, merge, speaker
+  change, redaction or undo writes nothing, so it links no such key, and a
+  key someone else wrote never links on a later editor's rights):
   they, and for an agent the person it acts for, must see the issue and hold
   ``edit_issues`` on it, as for linking it by hand
   (``meeting_link_service.linkable_issues``), within their key's project
@@ -92,6 +96,27 @@ def keys_in(text: str) -> list[str]:
     return sorted(find_issue_ref_candidates(text))[:MAX_KEYS_PER_PASSAGE]
 
 
+#: Keys an actor wrote, at most this many per run: the rest may link only if they name the own project.
+MAX_GRANTED_KEYS = 2000
+
+
+def introduced_keys(written: Sequence[tuple[uuid.UUID, str, str]]) -> tuple[tuple[uuid.UUID, tuple[str, ...]], ...]:
+    """The keys each ``(passage id, old text, new text)`` of *written* adds, by passage (a run's grants).
+
+    At most :data:`MAX_GRANTED_KEYS` in all; passages that add none are left out.
+    """
+    out: list[tuple[uuid.UUID, tuple[str, ...]]] = []
+    room = MAX_GRANTED_KEYS
+    for passage_id, old_text, new_text in written:
+        added = sorted(set(keys_in(new_text)) - set(keys_in(old_text)))[:room]
+        if added:
+            out.append((passage_id, tuple(added)))
+            room -= len(added)
+        if room <= 0:
+            break
+    return tuple(sorted(out))
+
+
 #: One passage the rule reads: its id, number and text.
 Read = tuple[uuid.UUID, int, str]
 
@@ -158,10 +183,12 @@ async def link_issue_keys(
     conversation: Conversation,
     passage_ids: Sequence[uuid.UUID] | None = None,
     actor: BoundActor | None = None,
+    granted: frozenset[tuple[uuid.UUID, int]] = frozenset(),
 ) -> tuple[int, int]:
     """Make the rule links (of *passage_ids* only, when given) match the text; ``(added, removed)``.
 
-    *actor*: whose rights keys of other projects link on (none: the own project only).
+    *actor*: whose rights keys of other projects link on (none: the own project only), and only
+    those of *granted* (``(passage id, issue id)`` of the keys the actor wrote, :func:`granted_pairs`).
     Reads the passages in batches of :data:`_SCAN_BATCH`, so a long transcript
     is never held in memory at once.
     """
@@ -173,7 +200,7 @@ async def link_issue_keys(
         )
         if not batch:
             return added, removed
-        more_added, more_removed = await _sync(session, conversation, batch, actor)
+        more_added, more_removed = await _sync(session, conversation, batch, actor, granted)
         added, removed, last = added + more_added, removed + more_removed, batch[-1][0]
 
 
@@ -194,8 +221,20 @@ async def _said(session: AsyncSession, batch: list[Read]) -> Said:
     }
 
 
+async def granted_pairs(
+    session: AsyncSession, grants: Sequence[tuple[uuid.UUID, Sequence[str]]]
+) -> frozenset[tuple[uuid.UUID, int]]:
+    """``(passage id, issue id)`` of the keys of *grants* that name an issue (as the rule resolves them)."""
+    ids = await resolve_issue_keys(session, {key for _pid, keys in grants for key in keys})
+    return frozenset((pid, ids[key]) for pid, keys in grants for key in keys if key in ids)
+
+
 async def _sync(
-    session: AsyncSession, conversation: Conversation, batch: list[Read], actor: BoundActor | None
+    session: AsyncSession,
+    conversation: Conversation,
+    batch: list[Read],
+    actor: BoundActor | None,
+    granted: frozenset[tuple[uuid.UUID, int]],
 ) -> tuple[int, int]:
     """The rule for one batch of ``(passage id, number, text)``."""
     numbers = {passage_id: number for passage_id, number, _text in batch}
@@ -206,7 +245,11 @@ async def _sync(
     new = {pair: project_id for pair, project_id in said.items() if pair not in existing.taken}
     own = sorted(pair for pair, project_id in new.items() if project_id == conversation.project_id)
     added = len(await _add(session, conversation, own, numbers, stamp(None, ORIGIN_RULE, RULE_ISSUE_KEY)))
-    other = {pair: project_id for pair, project_id in new.items() if project_id != conversation.project_id}
+    other = {
+        pair: project_id
+        for pair, project_id in new.items()
+        if project_id != conversation.project_id and pair in granted
+    }
     added += await _add_other_projects(session, conversation, other, numbers, actor)
     return added, removed
 
@@ -315,11 +358,14 @@ async def link_conversation(
     conversation_id: int,
     passage_ids: Sequence[uuid.UUID] | None = None,
     actor: RuleActor | None = None,
+    grants: Sequence[tuple[uuid.UUID, Sequence[str]]] = (),
 ) -> tuple[int, int] | None:
     """Run the rule for one conversation (its *passage_ids*, or all) under the owner's and its row locks.
 
     *actor*: who made the change that queued the run, judged afresh under the
-    locks (``passage_link_actor.resolve``). None when the conversation or its
+    locks (``passage_link_actor.resolve``); *grants*: the keys they wrote, by
+    passage (``passage_link_hooks.RuleRun.grants``), the only keys of other
+    projects the run may link. None when the conversation or its
     owner is gone. The owner's lock comes first, as for every writer, so the
     run queues with link writes, edits and deletes.
     """
@@ -329,7 +375,9 @@ async def link_conversation(
         conversation = await conversations.lock(session, conversation)
     except NotFoundError:
         return None
-    result = await link_issue_keys(session, conversation, passage_ids, await resolve(session, actor))
+    bound = await resolve(session, actor) if grants else None
+    granted = await granted_pairs(session, grants) if bound is not None else frozenset()
+    result = await link_issue_keys(session, conversation, passage_ids, bound, granted)
     # Glossary terms said in the same passages (``glossary_passages``), under the same locks.
     from specivo.services.glossary_passages import match_conversation
 

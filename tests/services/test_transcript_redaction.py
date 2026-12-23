@@ -224,7 +224,7 @@ async def test_redaction_keeps_a_verified_transcript_verified_and_calls_the_hook
             calls.append(("redact", passage_id, start, end, length))
 
     async def reindex(
-        session: AsyncSession, meeting_id: int, changed: Sequence[int], removed: Sequence[int], _actor: object
+        session: AsyncSession, meeting_id: int, changed: Sequence[int], removed: Sequence[int], *_rest: object
     ) -> None:
         # The index re-reads the passage: by now it holds only the placeholder.
         texts = (await session.execute(select(Passage.text).where(Passage.id.in_(changed)))).scalars().all()

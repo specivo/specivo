@@ -256,11 +256,15 @@ class TranscriptReviewService:
         action: str,
         changed: Sequence[uuid.UUID],
         removed: Sequence[uuid.UUID] = (),
+        written: passage_hooks.Written = (),
     ) -> None:
-        """After a change: unverify a verified transcript, re-index (*removed*: passage ids gone), announce."""
+        """After a change: unverify a verified transcript, re-index (*removed*: passage ids gone), announce.
+
+        *written*: the texts *actor* wrote (a text edit), ``passage_hooks.Written``.
+        """
         await passage_revisions.unverify_after_change(session, write.conversation, write.owner, actor, action)
         await self._flush(session)
-        await passage_hooks.reindex(session, write.conversation.id, list(changed), list(removed), actor)
+        await passage_hooks.reindex(session, write.conversation.id, list(changed), list(removed), actor, written)
         await write.policy.announce(session, write.owner, actor, ["transcript"])
 
     async def _out(
@@ -330,9 +334,11 @@ class TranscriptReviewService:
         passage.speaker_id = new_speaker
         if actions:
             await self._flush(session)
+            written: list[tuple[uuid.UUID, str, str]] = []
             if "edit_text" in actions:
                 await passage_hooks.on_edit(session, passage.id, old_text, passage.text)
-            await self._finish(session, write, actor, actions[-1], [passage.id])
+                written.append((passage.id, old_text, passage.text))
+            await self._finish(session, write, actor, actions[-1], [passage.id], written=written)
         return await self._out(session, write, actor, [number])
 
     async def _speaker(self, session: AsyncSession, conversation: Conversation, data: PassageEditIn) -> int | None:

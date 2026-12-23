@@ -205,6 +205,6 @@ class RuleRuns:
         results = []
         with acting_principal.autonomous():
             for run in merged:
-                results.append(await link_conversation(db, run.conversation_id, run.passage_ids, run.actor))
+                results.append(await link_conversation(db, run.conversation_id, run.passage_ids, run.actor, run.grants))
         await db.commit()
         return results

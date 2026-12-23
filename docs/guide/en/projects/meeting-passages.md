@@ -98,14 +98,16 @@ rule, and you can confirm or reject it. When the key leaves the passage's text, 
 unless someone confirmed or rejected it.
 
 A key of the meeting's own project always links. A key of an issue in another project links only on
-the rights of whoever imported the transcript or edited the passage: they must see that issue and be
-allowed to edit it, just as when they link it by hand. For an agent, the person it works for must be
+the rights of whoever wrote it, by importing the transcript or by adding the key in an edit of the
+passage's text: they must see that issue and be allowed to edit it, just as when they link it by hand.
+Splitting, merging, changing the speaker, or redacting a passage writes no words, so it links no such
+key, and a key someone else wrote is never linked on the rights of whoever edits the passage later. For an agent, the person it works for must be
 allowed too, and an API key limited to some projects links nothing outside them. A key that does not
 qualify makes no link, and nothing tells anyone it was there. A link made this way names its maker,
 and the audit log records it.
 
 A link stays as long as its key stays in the text, even when someone with fewer rights edits the
-passage later. A new key that person adds is judged on their own rights.
+passage later. A key that person adds is judged on their own rights.
 
 ### When the transcript changes
 

@@ -253,12 +253,106 @@ async def test_a_second_editor_keeps_the_first_editors_link_and_is_judged_alone_
     assert found[first.id].created_by_id == world.user("author").id
     assert second.id not in found
 
-    # The author's edit is judged on the author's rights: the second key links now.
-    await _edit(client, world, "author", number, f"{world.other.key}-1 first, then {world.other.key}-2!")
+    # The author's edit links the key the author adds, on the author's rights; the deleter's key,
+    # which the author only kept, does not link on them.
+    third = await _foreign(db_session, world, 3, "Third")
+    key = world.other.key
+    await _edit(client, world, "author", number, f"{key}-1 first, then {key}-2 and {key}-3.")
+    [run] = rules.runs
+    assert [keys for _pid, keys in run.grants] == [(f"{key}-3",)]
     assert await rules.run(db_session) == [(1, 0)]
-    assert set(await _rule_links(db_session)) == {first.id, second.id}
+    assert set(await _rule_links(db_session)) == {first.id, third.id}
 
     # A key removed from the text removes its link, whoever edits.
-    await _edit(client, world, "deleter", number, f"Only {world.other.key}-2 now.")
+    await _edit(client, world, "deleter", number, f"Only {key}-2 and {key}-3 now.")
     assert await rules.run(db_session) == [(0, 1)]
-    assert set(await _rule_links(db_session)) == {second.id}
+    assert set(await _rule_links(db_session)) == {third.id}
+
+
+# ---------------------------------------------------------------------------
+# A key someone else wrote never links on a later actor's rights
+# ---------------------------------------------------------------------------
+
+
+async def _written_by_deleter(client: AsyncClient, w: World, db: AsyncSession, rules: RuleRuns) -> tuple[int, Issue]:
+    """A meeting whose first passage holds ``<P>B-1``, imported by the deleter, who may not link it."""
+    foreign = await _foreign(db, w, 1)
+    await _grant(db, w, "author")
+    number = await _meeting(client, w, f"{w.other.key}-1 is the plan.", who="deleter")
+    assert await rules.run(db) == [(0, 0)]
+    return number, foreign
+
+
+async def test_another_editors_edit_of_a_different_passage_does_not_link_the_key(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    number, _foreign_issue = await _written_by_deleter(client, world, db_session, rules)
+    lock = (await passages(client, world, number))[2]["lock_version"]
+    body = {"lock_version": lock, "text": "Agreed, with notes."}
+    resp = await call(client, world, "author", "PATCH", f"{world.base}{number}/passages/2/", json=body)
+    assert resp.status_code == 200, resp.text
+    rules.queue_all(await _conversation(db_session))  # even a run over the whole meeting
+    await rules.run(db_session)
+    assert await _rule_links(db_session) == {}
+
+
+async def test_an_edit_that_keeps_someone_elses_key_does_not_link_it(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    number, _foreign_issue = await _written_by_deleter(client, world, db_session, rules)
+    await _edit(client, world, "author", number, f"{world.other.key}-1 is the plan, roughly.")
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_a_speaker_change_does_not_link_the_key(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    number, _foreign_issue = await _written_by_deleter(client, world, db_session, rules)
+    lock = (await passages(client, world, number))[1]["lock_version"]
+    body = {"lock_version": lock, "speaker": "Priya Nair"}
+    resp = await call(client, world, "author", "PATCH", f"{world.base}{number}/passages/1/", json=body)
+    assert resp.status_code == 200, resp.text
+    assert rules.runs and all(run.grants == () for run in rules.runs)
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_a_merge_does_not_link_the_key(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    number, _foreign_issue = await _written_by_deleter(client, world, db_session, rules)
+    url = f"{world.base}{number}/passages/1/merge/"
+    resp = await call(client, world, "author", "POST", url, json={"force": True})
+    assert resp.status_code == 200, resp.text
+    assert await rules.run(db_session) == [(0, 0)]
+    assert await _rule_links(db_session) == {}
+
+
+async def test_an_append_import_links_only_keys_of_its_own_passages(
+    client: AsyncClient, world: World, db_session: AsyncSession, rules: RuleRuns
+) -> None:
+    number, first = await _written_by_deleter(client, world, db_session, rules)
+    second = await _foreign(db_session, world, 2, "Second")
+    cues = (("Alex Kim", f"Next is {world.other.key}-2, and {world.other.key}-1 again."),)
+    resp = await import_transcript(client, world, number, *cues, mode="append")
+    assert resp.status_code == 201, resp.text
+    assert await rules.run(db_session) == [(2, 0)]
+    found = await _rule_links(db_session)
+    assert set(found) == {first.id, second.id}
+    # Both links sit on the appended passage (3); the deleter's passage 1 stays unlinked.
+    numbers = {issue_id: await _passage_number(db_session, link) for issue_id, link in found.items()}
+    assert numbers == {first.id: 3, second.id: 3}
+
+
+async def _conversation(db: AsyncSession) -> int:
+    from specivo.models.meeting import Meeting
+
+    return int(await db.scalar(select(func.max(Meeting.conversation_id))) or 0)
+
+
+async def _passage_number(db: AsyncSession, link: PassageLink) -> int:
+    from specivo.conversations import api as conversations
+
+    excerpt = (await conversations.excerpts_by_ids(db, {link.excerpt_id}))[link.excerpt_id]
+    return int(excerpt.parts[0].number)

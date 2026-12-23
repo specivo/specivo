@@ -79,10 +79,11 @@ escapes it.
 
 from __future__ import annotations
 
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import Request
 from sqlalchemy import Select, delete, func, insert, select
@@ -345,14 +346,14 @@ class TranscriptService:
             replaced = await self._clear(session, conversation, upload, actor)
             await self._check_room(session, conversation, policy, upload, len(result.passages))
             verified = owner.transcript_status == passage_revisions.STATUS_VERIFIED
-            first_number = await self._store(session, conversation, policy, owner, result, upload)
+            first_number, written = await self._store(session, conversation, policy, owner, result, upload)
             auto_mapped = await _speakers.auto_match(session, conversation, actor, owner)
             await self._record(session, conversation, policy, owner, actor, result, upload, replaced, first_number)
             if verified:
                 await passage_revisions.set_unverified(
                     session, conversation, owner, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
                 )
-            await passage_hooks.imported(session, conversation.id, actor)
+            await passage_hooks.imported(session, conversation.id, actor, written)
         await policy.confirm_after_write(session, owner, actor)
         details = {**_import_details(result, upload, replaced), "auto_mapped": auto_mapped}
         await policy.audit(session, owner, actor, EVENT_TRANSCRIPT_IMPORTED, details)
@@ -408,8 +409,11 @@ class TranscriptService:
         owner: TranscriptOwner,
         result: ParseResult,
         upload: TranscriptUpload,
-    ) -> int:
-        """Insert the speakers and passages and move the owner on; the first new passage number."""
+    ) -> tuple[int, list[tuple[uuid.UUID, str, str]]]:
+        """Insert the speakers and passages and move the owner on.
+
+        The first new passage number, and the new passages as ``passage_hooks.Written`` (no old text).
+        """
         speakers = await self._speaker_ids(session, conversation, (s.label for s in result.speakers))
         start_position = 0 if upload.mode == MODE_REPLACE else await self._last_position(session, conversation)
         first_number = await take_numbers(session, conversation, len(result.passages))
@@ -447,7 +451,7 @@ class TranscriptService:
             counts if upload.mode == MODE_REPLACE else _merged_counts(owner.transcript_warning_counts, counts)
         )
         await session.flush()
-        return first_number
+        return first_number, [(cast("uuid.UUID", row["id"]), "", cast("str", row["text"])) for row in rows]
 
     async def _speaker_ids(
         self, session: AsyncSession, conversation: Conversation, labels: Iterable[str]
