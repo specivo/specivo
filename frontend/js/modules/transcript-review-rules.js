@@ -1,6 +1,7 @@
 /* The pure rules of the transcript player and review mode: no DOM writes, no requests.
 
-   - timedPassages / passageAt: which passage the recording is in at a time (follow mode).
+   - timedPassages / passageAt: which passage the recording is in at a time (follow mode);
+     needsNextPage: whether that passage may be on a page not loaded yet.
    - targetKind / shortcutFor: which keyboard shortcut a key press means, and that the plain keys
      (Space, arrows, Enter, ?) never fire while the reader types in a field; the Ctrl ones and Esc do.
    - codePoints: a textarea's cursor (UTF-16 units) as the code point offset a split sends.
@@ -53,6 +54,19 @@ export function passageAt(timed, seconds) {
         if (last.end !== null && seconds >= last.end) return -1;
     }
     return found;
+}
+
+/**
+ * Whether the passage played at *seconds* may be on a later page than the loaded *timed* passages: the
+ * time is at or past the start of the last one (the transcript runs in time order, so a later page starts
+ * no earlier). False when no loaded passage has a time: a transcript without times is not paged through.
+ * @param {TimedPassage[]} timed the loaded passages, sorted by start (timedPassages)
+ * @param {number} seconds
+ * @returns {boolean}
+ */
+export function needsNextPage(timed, seconds) {
+    if (!timed.length) return false;
+    return seconds >= timed[timed.length - 1].start;
 }
 
 const TEXT_INPUTS = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date',
@@ -148,5 +162,5 @@ export function fill(message, values) {
 }
 
 if (typeof window !== 'undefined') {
-    window.spTranscriptReview = { timedPassages, passageAt, targetKind, shortcutFor, codePoints, clockText, fill };
+    window.spTranscriptReview = { timedPassages, passageAt, needsNextPage, targetKind, shortcutFor, codePoints, clockText, fill };
 }

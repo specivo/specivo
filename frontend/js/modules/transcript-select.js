@@ -921,8 +921,9 @@ export function initTranscriptSelect() {
             closeMenu();
         }
     });
-    // New passages (load more, a redraw) keep the selection's marks.
+    // New passages (the next page, a redraw) keep the selection's marks.
     document.body.addEventListener('htmx:afterSettle', () => paint());
+    state.list.addEventListener('sp:transcript-loaded', () => paint());
     bindDialogs();
     paint();
 }
