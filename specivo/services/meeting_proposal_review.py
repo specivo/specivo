@@ -16,7 +16,7 @@ target the reader may not see is left out, people the reader may not list are
 :func:`accept_all`
     Accepts the open proposals of one kind (decisions, action items or links;
     a summary is one text, so there is no "all" of it) that the reader was
-    shown: the page sends their ids, and a proposal that arrived after the page
+    shown: the page sends the ids of every open one it lists, and a proposal that arrived after the page
     was drawn is left open and counted (``newer``), so an agent cannot slip one
     into a bulk accept. Each is accepted in its own savepoint through
     ``meeting_proposal_accept.accept``, so each one is checked as a single
@@ -103,12 +103,15 @@ def _accepted_summary(accepted: list[ProposalOut], meeting: Meeting) -> Proposal
     summaries = [p for p in accepted if p.kind == KIND_SUMMARY and p.decided_at is not None]
     if not summaries:
         return None
-    return max(summaries, key=lambda p: (p.decided_at, p.id))
+    latest = max(summaries, key=lambda p: (p.decided_at, p.id))
+    # A summary rewritten by hand since is the writer's own: the label would name the wrong author.
+    text = (latest.decided_payload or latest.payload).get("text")
+    return latest if text == meeting.summary else None
 
 
-async def review_for(session: AsyncSession, meeting: Meeting, reader: User) -> ProposalReview:
-    """The proposals of *meeting* as *reader* (who holds ``manage_meetings``) reviews them."""
-    rows = await _proposals.for_meeting(session, meeting)
+async def review_for(session: AsyncSession, meeting: Meeting, reader: User, *, manage: bool = True) -> ProposalReview:
+    """The proposals of *meeting* as *reader* reviews them; without *manage*, only the accepted ones (the labels)."""
+    rows = await _proposals.for_meeting(session, meeting, None if manage else STATUS_ACCEPTED)
     shown = await meeting_proposal_reads.proposals_out(session, reader, rows)
     review = ProposalReview()
     open_by_kind: dict[str, list[ProposalOut]] = {kind: [] for kind in KINDS}
@@ -159,11 +162,11 @@ async def accept_all(
     rows = await _proposals.for_meeting(session, meeting, STATUS_PROPOSED)
     outcome = BulkOutcome()
     for proposal in await meeting_proposal_reads.readable(session, actor, [p for p in rows if p.kind == kind]):
-        if proposal.id not in wanted:
-            outcome.newer += 1
-            continue
         if proposal.numbers_unknown:
             outcome.skipped += 1
+            continue
+        if proposal.id not in wanted:
+            outcome.newer += 1
             continue
         proposal_id = proposal.id
         try:

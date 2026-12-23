@@ -104,7 +104,7 @@ def test_a_source_passage_link_jumps_to_the_passage_and_plays_from_it(
     expect(admin_page.get_by_text("Propose with AI")).to_have_count(0)
 
     source = item.get_by_test_id("proposal-source")
-    expect(source).to_have_accessible_name("Play from passage p12")
+    expect(source).to_have_accessible_name("p12, play from passage 12")
     source.click()
     expect(admin_page).to_have_url(re.compile(rf"/meetings/{meeting}/#p12$"))
     expect(admin_page.locator("#p12")).to_have_class(re.compile(r"\bsp-transcript-current\b"))

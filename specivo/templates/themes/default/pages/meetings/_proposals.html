@@ -12,7 +12,9 @@
 {% set proposals_url = meeting_url ~ "proposals/" %}
 {% set link_type_labels = {"discussed": _("The passages discuss it"), "action_for": _("The passages ask for work on it")} %}
 {% set first_error = (proposal_errors.keys() | list | first) if proposal_errors else none %}
-{% set focus_on = "edit" if proposal_edit else ("done" if proposals_done else ("stray" if proposal_stray_errors else ("error" if first_error else ("item" if proposal_focus else "")))) %}
+{% set focus_on = "edit" if proposal_edit else ("done" if proposals_done else ("stray" if proposal_stray_errors else ("error" if first_error else ("item" if proposal_focus else ("heading" if proposal_focus_heading else ""))))) %}
+{# The element that takes focus after a swap is read by the screen reader then; it carries no role="alert"
+   (that would read it twice). An error that does not take focus keeps role="alert". #}
 
 {% macro swap() -%}
 hx-target="#sp-summary-panel" hx-swap="outerHTML" hx-disabled-elt="find button"
@@ -30,7 +32,7 @@ hx-target="#sp-summary-panel" hx-swap="outerHTML" hx-disabled-elt="find button"
 <p class="sp-proposal-title" data-testid="proposal-text">{{ payload.text }}</p>
 {% if payload.assignee or payload.due_date %}
 <p class="sp-proposal-facts">
-  {% if payload.assignee %}<span>{% trans who=(_("a person") if payload.assignee == "a person" else payload.assignee) %}For %(who)s{% endtrans %}</span>{% endif %}
+  {% if payload.assignee %}<span>{% trans who=(_("a person") if payload.assignee == hidden_person else payload.assignee) %}For %(who)s{% endtrans %}</span>{% endif %}
   {% if payload.due_date %}<span>{% trans day=payload.due_date %}Due %(day)s{% endtrans %}</span>{% endif %}
 </p>
 {% endif %}
@@ -44,9 +46,8 @@ hx-target="#sp-summary-panel" hx-swap="outerHTML" hx-disabled-elt="find button"
 <span class="sp-proposal-sources">
   {% for n in p.passage_numbers %}
   <a class="sp-proposal-source" href="{{ (meeting_url ~ ('?play=1' if has_player else '') ~ '#p' ~ n) | prefixed }}" data-testid="proposal-source">
-    {%- if has_player %}<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg><span class="sp-visually-hidden">{% trans %}Play from passage{% endtrans %} </span>
-    {%- else %}<span class="sp-visually-hidden">{% trans %}Go to passage{% endtrans %} </span>{% endif -%}
-    <span aria-hidden="true">p</span>{{ n }}</a>
+    {%- if has_player %}<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg>{% endif -%}
+    p{{ n }}<span class="sp-visually-hidden">, {% if has_player %}{% trans n=n %}play from passage %(n)s{% endtrans %}{% else %}{% trans n=n %}go to passage %(n)s{% endtrans %}{% endif %}</span></a>
   {% endfor %}
 </span>
 {% endmacro %}
@@ -62,7 +63,7 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
       aria-labelledby="{{ base_id }}-form-title" data-testid="proposal-edit-form">
   <input type="hidden" name="mode" value="edit">
   <p class="sp-proposal-form-title" id="{{ base_id }}-form-title">{% trans %}Edit, then accept{% endtrans %}</p>
-  {% if edit.error %}<p class="form-error" id="{{ base_id }}-error" role="alert" tabindex="-1"{% if focus_on == "edit" %} data-sp-swap-focus{% endif %} data-testid="proposal-error">{{ edit.error }}</p>{% endif %}
+  {% if edit.error %}<p class="form-error" id="{{ base_id }}-error" tabindex="-1"{% if focus_on == "edit" %} data-sp-swap-focus{% else %} role="alert"{% endif %} data-testid="proposal-error">{{ edit.error }}</p>{% endif %}
   {% set focus_field = focus_on == "edit" and not edit.error %}
   {% if p.kind == "summary" %}
   <div class="form-group">
@@ -133,7 +134,7 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
 {% set acceptable = can_accept_proposal(p) %}
 {% set edit = proposal_edit if proposal_edit and proposal_edit.proposal_id == p.id else none %}
 {% set error = proposal_errors.get(p.id) %}
-{% set title_text = (p.payload.title or p.payload.text or p.payload.target or "") | truncate(60) %}
+{% set title_text = _("the summary") if p.kind == "summary" else ((p.payload.title or p.payload.text or p.payload.target or "") | truncate(60)) %}
 <li class="sp-proposal{% if not acceptable %} sp-proposal-blocked{% endif %}{% if edit %} sp-proposal-editing{% endif %}" id="sp-proposal-{{ p.id }}" data-testid="proposal" data-proposal-id="{{ p.id }}" data-kind="{{ p.kind }}">
   <div class="sp-proposal-body">
     {{ content(p) }}
@@ -147,7 +148,7 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
     {% elif p.redacted %}
     <p class="sp-proposal-note" data-testid="proposal-redacted">{% trans %}A passage it cites was redacted since, so its words are hidden here. It cannot be accepted: reject it.{% endtrans %}</p>
     {% endif %}
-    {% if error %}<p class="form-error sp-proposal-error" id="sp-proposal-{{ p.id }}-error" role="alert" tabindex="-1"{% if focus_on == "error" and first_error == p.id %} data-sp-swap-focus{% endif %} data-testid="proposal-error">{{ error }}</p>{% endif %}
+    {% if error %}<p class="form-error sp-proposal-error" id="sp-proposal-{{ p.id }}-error" tabindex="-1"{% if focus_on == "error" and first_error == p.id %} data-sp-swap-focus{% else %} role="alert"{% endif %} data-testid="proposal-error">{{ error }}</p>{% endif %}
   </div>
   {% if edit %}
   {{ edit_form(p, edit) }}
@@ -155,15 +156,15 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
   <div class="sp-proposal-actions" role="group" aria-label="{% trans what=title_text %}Review: %(what)s{% endtrans %}">
     {% if acceptable %}
     <form hx-post="{{ (proposals_url ~ p.id ~ '/accept/') | prefixed }}" {{ swap() }}>
-      <button type="submit" class="sp-btn sp-btn-sm sp-btn-primary" data-testid="proposal-accept">{% trans %}Accept{% endtrans %}</button>
+      <button type="submit" class="sp-btn sp-btn-sm sp-btn-primary" data-testid="proposal-accept">{% trans %}Accept{% endtrans %}<span class="sp-visually-hidden">: {{ title_text }}</span></button>
     </form>
     <form hx-get="{{ panel_url }}" {{ swap() }}>
       <input type="hidden" name="edit" value="{{ p.id }}">
-      <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost"{% if focus_on == "item" and proposal_focus == p.id %} tabindex="0" data-sp-swap-focus{% endif %} data-testid="proposal-edit">{% trans %}Edit and accept{% endtrans %}</button>
+      <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost"{% if focus_on == "item" and proposal_focus == p.id %} tabindex="0" data-sp-swap-focus{% endif %} data-testid="proposal-edit">{% trans %}Edit and accept{% endtrans %}<span class="sp-visually-hidden">: {{ title_text }}</span></button>
     </form>
     {% endif %}
     <form hx-post="{{ (proposals_url ~ p.id ~ '/reject/') | prefixed }}" {{ swap() }}>
-      <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="proposal-reject">{% trans %}Reject{% endtrans %}</button>
+      <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="proposal-reject">{% trans %}Reject{% endtrans %}<span class="sp-visually-hidden">: {{ title_text }}</span></button>
     </form>
   </div>
   {% endif %}
@@ -171,12 +172,12 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
 {% endmacro %}
 
 <section class="sp-proposals" aria-labelledby="sp-proposals-title" data-testid="meeting-proposals">
-  <h2 class="sp-meeting-panel-title sp-proposals-title" id="sp-proposals-title">
+  <h2 class="sp-meeting-panel-title sp-proposals-title" id="sp-proposals-title"{% if focus_on == "heading" %} tabindex="-1" data-sp-swap-focus{% endif %}>
     {% trans %}Proposals to review{% endtrans %}{% if review.open_count %} <span class="sp-meeting-count" data-testid="proposals-open-count">{{ review.open_count }}</span>{% endif %}
   </h2>
-  <p class="sp-proposals-message{% if not proposals_done %} sp-proposals-message-empty{% endif %}" role="status" tabindex="-1"{% if focus_on == "done" %} data-sp-swap-focus{% endif %} data-testid="proposals-message">{{ proposals_done }}</p>
+  <p class="sp-proposals-message{% if not proposals_done %} sp-proposals-message-empty{% endif %}" tabindex="-1"{% if focus_on == "done" %} data-sp-swap-focus{% endif %} data-testid="proposals-message">{{ proposals_done }}</p>
   {% for message in proposal_stray_errors %}
-  <p class="form-error sp-proposal-error" role="alert" tabindex="-1"{% if focus_on == "stray" and loop.first %} data-sp-swap-focus{% endif %} data-testid="proposals-error">{{ message }}</p>
+  <p class="form-error sp-proposal-error" tabindex="-1"{% if focus_on == "stray" and loop.first %} data-sp-swap-focus{% else %} role="alert"{% endif %} data-testid="proposals-error">{{ message }}</p>
   {% endfor %}
   {% if review.groups %}
   <p class="sp-proposals-intro">{% trans %}Nothing changes until you accept. An accepted item joins the lists below with who proposed and who accepted it.{% endtrans %}</p>
@@ -193,7 +194,7 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
       <form hx-post="{{ (proposals_url ~ 'accept-all/') | prefixed }}" hx-confirm="{{ confirm }}" {{ swap() }}>
         <input type="hidden" name="kind" value="{{ group.kind }}">
         {# Only what the page shows is accepted: a proposal that arrives after it was drawn stays open. #}
-        {% for p in group.items if can_accept_proposal(p) %}<input type="hidden" name="ids" value="{{ p.id }}">{% endfor %}
+        {% for p in group.items %}<input type="hidden" name="ids" value="{{ p.id }}">{% endfor %}
         <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="proposals-accept-all-{{ group.kind }}">{% trans %}Accept all{% endtrans %}<span class="sp-visually-hidden"> {{ kind_titles[group.kind] | lower }}</span></button>
       </form>
       {% endif %}

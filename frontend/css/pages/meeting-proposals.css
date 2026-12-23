@@ -49,8 +49,8 @@
 /* A source passage: a chip that jumps to the passage and plays from it. 24px tall at least (WCAG 2.5.8). */
 .sp-proposal-source {
   display: inline-flex; align-items: center; gap: 3px; min-height: 24px; padding: 0 8px;
-  border: 1px solid var(--sp-border); border-radius: 999px; background: var(--sp-bg-page);
-  color: var(--sp-text-primary); font-variant-numeric: tabular-nums; text-decoration: none;
+  border: 1px solid var(--sp-text-muted); border-radius: 999px; background: var(--sp-bg-page);
+  color: var(--sp-text-link); font-variant-numeric: tabular-nums; text-decoration: none;
 }
 .sp-proposal-source:hover { border-color: var(--sp-border-strong); text-decoration: underline; }
 .sp-proposal-source svg { width: 10px; height: 10px; flex: none; }

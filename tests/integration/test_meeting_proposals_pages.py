@@ -146,7 +146,7 @@ async def test_a_manager_sees_the_proposals_by_kind_with_their_passages_and_who_
     assert html.index('data-testid="meeting-proposals"') < html.index('data-testid="meeting-decisions-empty"')
     # Each source passage links to the passage on the transcript tab (no recording: no play).
     assert f'href="/projects/{world.project.key}/meetings/{number}/#p2"' in html
-    assert "Go to passage" in html
+    assert "go to passage" in html
     assert 'data-testid="proposal-quote">hosted export for the first release<' in html
     author = world.user("author").login
     assert f"on behalf of {author}" in html
@@ -182,6 +182,12 @@ async def test_a_viewer_sees_accepted_outcomes_and_no_proposals(
     )
     assert refused.status_code == 403
     assert (await _row(db_session, _ids[0])).status == "proposed"
+    # Nor open its form: no form and none of its words.
+    form = await _as(
+        client, db_session, world, "participant", "GET", page_url(world, number) + f"summary-panel/?edit={_ids[0]}"
+    )
+    assert form.status_code == 200
+    assert 'data-testid="proposal-edit-form"' not in form.text and "Book the review call" not in form.text
 
 
 async def test_a_non_participant_gets_404_for_the_tab_and_the_partials(
@@ -390,6 +396,36 @@ async def test_accept_all_takes_every_acceptable_one_of_the_kind(
     assert summary.status_code == 422
 
 
+async def test_accept_all_leaves_stale_ones_and_ignores_ids_it_did_not_list(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    number = await meeting(client, world, restricted=False)
+    first, second, stale, decision_id = await _propose(
+        client, world, number, ACTION, SECOND_ACTION, {**ACTION, "payload": {"text": "Draft the FAQ"}}, DECISION
+    )
+    row = await _row(db_session, stale)
+    row.numbers_unknown = True
+    await db_session.commit()
+    other = await meeting(client, world, restricted=False)
+    (elsewhere,) = await _propose(client, world, other, ACTION)
+    html = (await _summary(client, db_session, world, "author", number)).text
+    shown = re.findall(r'name="ids" value="(\d+)"', html)
+    assert sorted(int(n) for n in shown) == sorted([first, second, stale])
+    # Forged extras: a decision, another meeting's proposal, junk. None of them is accepted.
+    forged = [*shown, str(decision_id), str(elsewhere), "abc", "-3", "99999999999"]
+    resp = await _as(
+        client, db_session, world, "author", "POST", page_url(world, number) + "proposals/accept-all/",
+        data={"kind": "action_item", "ids": forged},
+    )  # fmt: skip
+    assert resp.status_code == 200
+    assert "2 proposals accepted." in resp.text
+    assert "1 left open: the transcript changed since it was proposed." in resp.text
+    assert "new since the page was loaded" not in resp.text
+    assert (await _row(db_session, stale)).status == "proposed"
+    assert (await _row(db_session, decision_id)).status == "proposed"
+    assert (await _row(db_session, elsewhere)).status == "proposed"
+
+
 # ---------------------------------------------------------------------------
 # States and refusals
 # ---------------------------------------------------------------------------
@@ -447,6 +483,42 @@ async def test_an_accepted_summary_says_who_proposed_and_accepted_it(
     assert 'data-testid="meeting-summary">The team chose the hosted export.<' in resp.text
     label = re.search(r'data-testid="summary-provenance">([^<]+)<', resp.text)
     assert label is not None and label.group(1).endswith(f"accepted by {world.user('author').login}")
+
+
+async def test_a_summary_rewritten_by_hand_loses_the_proposal_label(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    number = await meeting(client, world, restricted=False)
+    (summary_id,) = await _propose(client, world, number, SUMMARY)
+    path = page_url(world, number) + f"proposals/{summary_id}/accept/"
+    assert (await _as(client, db_session, world, "author", "POST", path)).status_code == 200
+    m = await _meeting_row(db_session, world, number)
+    m.summary = "The team wrote its own summary."
+    await db_session.commit()
+    html = (await _summary(client, db_session, world, "author", number)).text
+    assert "The team wrote its own summary." in html
+    assert 'data-testid="summary-provenance"' not in html
+
+
+async def test_editing_a_proposal_that_cannot_be_accepted_shows_why_instead_of_a_form(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    number = await meeting(client, world, restricted=False)
+    stale, decided = await _propose(client, world, number, DECISION, ACTION)
+    row = await _row(db_session, stale)
+    row.numbers_unknown = True
+    await db_session.commit()
+    base = page_url(world, number)
+    rejected = await _as(client, db_session, world, "author", "POST", base + f"proposals/{decided}/reject/")
+    assert rejected.status_code == 200
+    for pid, says in ((stale, "cannot be accepted as it is"), (decided, "no longer available")):
+        resp = await _as(client, db_session, world, "author", "GET", base + f"summary-panel/?edit={pid}")
+        assert resp.status_code == 200
+        assert 'data-testid="proposal-edit-form"' not in resp.text
+        assert says in resp.text, pid
+    # Cancel after the proposal went: focus goes to the section's heading, not to a missing button.
+    cancel = await _as(client, db_session, world, "author", "GET", base + f"summary-panel/?focus={decided}")
+    assert re.search(r'id="sp-proposals-title" tabindex="-1" data-sp-swap-focus', cancel.text)
 
 
 async def test_after_a_refusal_the_meeting_is_found_again_before_the_panel_is_drawn(

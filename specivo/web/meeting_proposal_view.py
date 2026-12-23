@@ -241,9 +241,17 @@ async def proposals_context(
 
     *focus* is the proposal whose "Edit and accept" button takes focus (after Cancel closed its form).
     """
-    review = await review_for(db, meeting, user)
-    errors = errors or {}
+    review = await review_for(db, meeting, user, manage=manage)
+    errors = dict(errors or {})
     open_ids = {p.id for group in review.groups for p in group.items}
+    acceptable_ids = {p.id for group in review.groups for p in group.items if can_accept(p)}
+    if edit is not None and edit.proposal_id not in acceptable_ids:
+        # Its form cannot be shown (decided meanwhile, or blocked): its refusal is shown instead.
+        errors.setdefault(edit.proposal_id, edit.error or "")
+        edit = None
+    errors = {pid: message for pid, message in errors.items() if message}
+    # Cancel gives focus back to the proposal's Edit button; with none left to focus, to the section's heading.
+    focus_heading = focus is not None and focus not in acceptable_ids
     return {
         "review": review,
         # A refusal of a proposal no longer listed as open (decided meanwhile, or gone) is shown above the list.
@@ -262,7 +270,9 @@ async def proposals_context(
         "proposal_edit": edit,
         "proposal_errors": {pid: message for pid, message in errors.items() if pid in open_ids},
         "proposals_done": done,
-        "proposal_focus": focus,
+        "proposal_focus": None if focus_heading else focus,
+        "proposal_focus_heading": focus_heading,
+        "hidden_person": link_provenance.HIDDEN_PERSON,
     }
 
 

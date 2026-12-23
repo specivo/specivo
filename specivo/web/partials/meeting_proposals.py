@@ -38,11 +38,11 @@ from specivo.core.exceptions import AppError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import ngettext
 from specivo.models.issue import Issue
-from specivo.models.meeting_proposal import KIND_ACTION_ITEM, KIND_DECISION, KIND_LINK, KIND_SUMMARY
+from specivo.models.meeting_proposal import KIND_ACTION_ITEM, KIND_DECISION, KIND_LINK, KIND_SUMMARY, STATUS_PROPOSED
 from specivo.services import meeting_proposal_accept, meeting_proposal_reads
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_proposal_payloads import OPEN_PROPOSALS_MAX
-from specivo.services.meeting_proposal_review import BULK_KINDS, BulkOutcome, accept_all
+from specivo.services.meeting_proposal_review import BulkOutcome, accept_all, can_accept
 from specivo.services.meeting_proposal_service import get_proposal, proposal_not_found
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission, clear_role_cache
@@ -145,10 +145,12 @@ async def summary_panel(
         except NotFoundError:
             proposal = None
         shown = await meeting_proposal_reads.proposals_out(db, user, [proposal]) if proposal is not None else []
-        if shown:
-            state["edit"] = EditState(proposal_id=edit, values=form_values(shown[0]))
-        else:
+        if not shown or shown[0].status != STATUS_PROPOSED:
             state["errors"] = {edit: _gone()}
+        elif not can_accept(shown[0]):
+            state["errors"] = {edit: _("This proposal cannot be accepted as it is: see the note next to it.")}
+        else:
+            state["edit"] = EditState(proposal_id=edit, values=form_values(shown[0]))
     return await _panel(request, db, user, project, meeting, **state)
 
 
@@ -172,6 +174,10 @@ async def _accept_from_form(
             accepted = await meeting_proposal_accept.accept(db, meeting, proposal.id, user, options)
     except ValidationError as exc:
         state.error, state.error_field = exc.message, _field_name(exc)
+        return None, state
+    except AppError as exc:
+        # Stale, redacted, decided meanwhile: what was typed stays in the form, with the reason.
+        state.error = _refusal(exc)
         return None, state
     return accepted, None
 
@@ -245,8 +251,6 @@ async def accept_all_partial(
     project, meeting = await find_meeting(db, project.key, number, user, Permission.MANAGE_MEETINGS, request=request)
     form = await request.form()
     kind = str(form.get("kind") or "")
-    if kind not in BULK_KINDS:
-        raise ValidationError(_("Only decisions, action items and links can be accepted all at once"), field="kind")
     outcome = await accept_all(db, meeting, kind, user, _shown_ids(form.getlist("ids")))
     if outcome.refused:
         meeting = await _recheck(request, db, user, project, number)
