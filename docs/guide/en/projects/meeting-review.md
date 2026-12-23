@@ -88,7 +88,8 @@ same. The keys for selecting passages are on
 
 ## The History tab
 
-The **History** tab lists the latest changes to the transcript, newest first: who made each change
+The **History** tab lists every change to the transcript, newest first, 50 a page (the pager below
+the list leads to the older ones): who made each change
 ("for NAME" when an agent acted for a person), when, and what it was: an import, an edit of the text,
 a change of speaker, a split, a merge, a delete, or a verification.
 
@@ -97,7 +98,8 @@ a change of speaker, a split, a merge, a delete, or a verification.
 - A split shows the second part; a merge shows the text after it.
 
 To follow one passage, type its number in **Passage number** and select **Show its changes** (or use
-**History** on the passage in review mode). **All changes** shows everything again.
+**History** on the passage in review mode). Its changes page the same way, and the pager keeps the
+passage. **All changes** shows everything again.
 
 ![The History tab with a word diff](../../assets/img/meeting-history.webp)
 
