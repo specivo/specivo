@@ -39,6 +39,10 @@ EXEMPT: dict[tuple[str, str], str] = {
     ("pages/meeting-import.css", ".sp-import-report-title:focus"): "tabindex=-1 heading; focus moves there from script",
     ("pages/projects.css", ".sp-repo-env-list:focus"): "tabindex=-1 list; focus moves there from script",
     ("pages/ai-spend-drill.css", ".sp-drill-open:focus-visible"): "ring on .sp-drill-row.is-link:focus-within",
+    (
+        "page-notice.css",
+        ".sp-focus-landing:focus",
+    ): "tabindex=-1 heading; focus moves there from script when the notice is closed",
 }
 
 _RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")

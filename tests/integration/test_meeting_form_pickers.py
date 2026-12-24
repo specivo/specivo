@@ -18,6 +18,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.i18n import activate, deactivate, gettext
 from specivo.models.meeting import Meeting
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
@@ -117,6 +118,15 @@ async def test_sprint_candidates_leave_out_completed_and_other_projects(
     assert await names(client, world, "author", "sprints", "?q=%25") == []
 
 
+def th(message: str) -> str:
+    """The Thai catalogue's text for ``message``: the author of these meetings reads in Thai."""
+    activate("th")
+    try:
+        return gettext(message)
+    finally:
+        deactivate()
+
+
 async def test_a_meetings_own_closed_version_and_completed_sprint_are_offered_on_its_form(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
@@ -137,12 +147,13 @@ async def test_a_meetings_own_closed_version_and_completed_sprint_are_offered_on
     assert f'name="fixed_version_id" value="{version.id}"' in form.text
     assert f'name="sprint_id" value="{sprint.id}"' in form.text
     assert f"meeting-form/versions/{own}" in form.text
-    assert 'aria-label="Clear the version"' in form.text and 'aria-label="Clear the sprint"' in form.text
-    # The notes (status, dates) are in the reader's language (th): match the names only.
-    assert 'id="sp-mf-version-current" x-text="description()">Chosen: 1.0, ' in form.text
-    assert 'id="sp-mf-sprint-current" x-text="description()">Chosen: Sprint 6, ' in form.text
+    assert f'aria-label="{th("Clear the version")}"' in form.text
+    assert f'aria-label="{th("Clear the sprint")}"' in form.text
+    # The notes (status, dates) are in the reader's language (th) too: match the names only.
+    assert f'id="sp-mf-version-current" x-text="description()">{th("Chosen:")} 1.0, ' in form.text
+    assert f'id="sp-mf-sprint-current" x-text="description()">{th("Chosen:")} Sprint 6, ' in form.text
     new = (await get(client, world, "author", list_url(world) + "new/")).text
-    assert 'id="sp-mf-version-current" x-text="description()">Nothing chosen</span>' in new
+    assert f'id="sp-mf-version-current" x-text="description()">{th("Nothing chosen")}</span>' in new
 
     # Saving the form as it is keeps both.
     body = [
