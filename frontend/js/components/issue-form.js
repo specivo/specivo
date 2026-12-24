@@ -1,4 +1,5 @@
-import {dateChange, requestReschedule} from '../lib/reschedule';
+import {keepPageNotice} from '../lib/page-notice';
+import {dateChange, requestReschedule, savedNotice} from '../lib/reschedule';
 
 /* Scripts written without spaces between words (Han, Hiragana, Katakana,
    Thai, Lao, Myanmar, Khmer): a few characters already make a title. */
@@ -62,6 +63,9 @@ function formContext(initial) {
         staleText: initial.staleText || '',
         staleNotice: '',
         saveError: '',
+        // Confirmation for the issue page after a cascade was applied. Only then: without a cascade
+        // the dates are saved with the other fields, as any edit, and the page shows them.
+        _datesNotice: '',
         saveFailedText: initial.saveFailedText || ''
     };
 }
@@ -387,6 +391,8 @@ export function issueForm(initial) {
                 var result = await requestReschedule(field, {changes: [change], allowOnly: true, skipWhenSimple: true});
                 if (result.action === 'cancelled') return false;
                 if (result.action !== 'applied') return true;
+                /* The issue page confirms the moves once the edit is saved (lib/page-notice.js). */
+                this._datesNotice = savedNotice(result);
                 if (change.start_date) delete payload.start_date;
                 if (change.due_date) delete payload.due_date;
                 this.savedStart = this.start_date;
@@ -400,6 +406,7 @@ export function issueForm(initial) {
             async _submitEdit(payload, tagNames) {
                 this.staleNotice = '';
                 this.saveError = '';
+                this._datesNotice = '';
                 if (!(await this._rescheduleBeforeEdit(payload))) return;
                 payload.lock_version = this.lockVersion;
                 var res = await spFetch('/api/v1/issues/' + this.displayKey + '/', {
@@ -408,11 +415,13 @@ export function issueForm(initial) {
                     body: JSON.stringify(payload)
                 });
                 if (!res.ok) {
+                    /* An applied cascade is written even when the rest of the edit is refused: say so. */
+                    var done = this._datesNotice ? this._datesNotice + ' ' : '';
                     if (res.status === 409) {
-                        this.staleNotice = this.staleText;
+                        this.staleNotice = done + this.staleText;
                     } else {
                         var body = await res.json().catch(function () { return {}; });
-                        this.saveError = body.errors?.[0]?.message || this.saveFailedText;
+                        this.saveError = done + (body.errors?.[0]?.message || this.saveFailedText);
                     }
                     return;
                 }
@@ -420,7 +429,10 @@ export function issueForm(initial) {
                 var updated = await res.json();
                 await this._uploadFiles(updated.id, updated.journal_id);
                 await sendBestEffort(spUrl('/api/v1/issues/' + this.displayKey + '/tags/'), 'PUT', {names: tagNames});
-                window.location.href = spUrl('/issue/' + this.displayKey + '/');
+                /* Kept for the issue page's path: if the server redirects it (a changed key), the note is dropped. */
+                var target = spUrl('/issue/' + this.displayKey + '/');
+                keepPageNotice(this._datesNotice, target);
+                window.location.href = target;
             },
 
             async _submitCreate(payload, tagNames, continueCreating) {

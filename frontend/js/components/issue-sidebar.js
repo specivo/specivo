@@ -1,4 +1,5 @@
-import {dateChange, requestReschedule} from '../lib/reschedule';
+import {keepPageNotice, reloadWithNotice} from '../lib/page-notice';
+import {dateChange, requestReschedule, savedNotice} from '../lib/reschedule';
 
 /* The sidebar's date edit: each date input that differs from the page's value
    ({start_date, due_date}, a cleared date as null); null when nothing changed. */
@@ -78,8 +79,10 @@ export function issueSidebar(initial) {
                 var due = this.$refs.dueDate;
                 var edit = editedDates(start, due);
                 if (!edit || this._datesPending) return;
+                /* What the reloaded page confirms (lib/page-notice.js); without a plan, plain "Dates saved." */
+                var fallback = this.$refs.dateLive ? this.$refs.dateLive.getAttribute('data-saved') : '';
                 if (clearsDate(edit)) {
-                    await this.updateFields(edit);
+                    await this.updateFields(edit, fallback);
                     return;
                 }
                 this._datesPending = true;
@@ -87,9 +90,9 @@ export function issueSidebar(initial) {
                 var result = await requestReschedule(source, {changes: [change], allowOnly: true, skipWhenSimple: true});
                 this._datesPending = false;
                 if (result.action === 'applied') {
-                    window.location.reload();
+                    reloadWithNotice(savedNotice(result));
                 } else if (result.action === 'only' || result.action === 'simple') {
-                    await this.updateFields(edit);
+                    await this.updateFields(edit, savedNotice(result, fallback));
                 } else {
                     start.value = start.defaultValue;
                     due.value = due.defaultValue;
@@ -126,8 +129,9 @@ export function issueSidebar(initial) {
                 await this.updateFields(values);
             },
 
-            /* Save *values* ({field: value}) in one PATCH; the page reloads once saved. */
-            async updateFields(values) {
+            /* Save *values* ({field: value}) in one PATCH; the page reloads once saved,
+               and confirms the save with *notice* when one is given. */
+            async updateFields(values, notice) {
                 this.updating = true;
                 var payload = Object.assign({lock_version: this.lockVersion}, values);
                 try {
@@ -140,6 +144,7 @@ export function issueSidebar(initial) {
                         if (initial.docsHint && Object.hasOwn(values, 'status_id')) {
                             this.rememberDocsHint(await res.json());
                         }
+                        keepPageNotice(notice);
                         window.location.reload();
                     }
                 } catch (_e) {

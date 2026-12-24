@@ -6754,6 +6754,20 @@ msgstr[0] "Применить к %(count)s задаче"
 msgstr[1] "Применить к %(count)s задачам"
 msgstr[2] "Применить к %(count)s задачам"
 
+#: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:47
+#: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:48
+#, python-format
+msgid "Dates saved: %(count)s issue moved."
+msgid_plural "Dates saved: %(count)s issues moved."
+msgstr[0] "Даты сохранены: перенесена %(count)s задача."
+msgstr[1] "Даты сохранены: перенесены %(count)s задачи."
+msgstr[2] "Даты сохранены: перенесено %(count)s задач."
+
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:301
+#: specivo/web/issue_schedule.py:154
+msgid "Dates saved."
+msgstr "Даты сохранены."
+
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:51
 msgid "Nothing will move: the change would have to move issues you cannot change."
 msgstr ""

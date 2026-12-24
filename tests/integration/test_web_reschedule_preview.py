@@ -151,6 +151,9 @@ class TestPlanPartial:
         assert attr(html, "data-applicable") == "true"
         assert attr(html, "data-simple") == "false"
         assert attr(html, "data-apply-label") == "Apply to 3 issues"
+        # What the reloaded page confirms: the whole cascade, or only the requested issue.
+        assert attr(html, "data-saved-all") == "Dates saved: 3 issues moved."
+        assert attr(html, "data-saved-only") == "Dates saved: 1 issue moved."
         assert attr(html, "data-plan-token")
         assert "This change also moves 2 other issues." in text(html)
 
@@ -177,6 +180,7 @@ class TestPlanPartial:
         assert resp.status_code == 200
         assert attr(resp.text, "data-simple") == "true"
         assert attr(resp.text, "data-apply-label") == "Apply to 1 issue"
+        assert attr(resp.text, "data-saved-only") == "Dates saved: 1 issue moved."
         assert "No other issue moves." in text(resp.text)
 
     async def test_two_changes_with_a_shared_successor_move_it_once(self, client: AsyncClient, db_session, cast):
@@ -197,6 +201,8 @@ class TestPlanPartial:
         assert keys.count(roof.display_key) == 1
         assert set(keys) == {left.display_key, right.display_key, roof.display_key}
         roof_text = text(rows(resp.text)[roof.display_key])
+        assert attr(resp.text, "data-saved-all") == "Dates saved: 3 issues moved."
+        assert attr(resp.text, "data-saved-only") == "Dates saved: 2 issues moved."
         assert format_date(dec(10), locale="en") in roof_text and format_date(dec(12), locale="en") in roof_text
 
     @pytest.mark.parametrize("due", ["2026-12-05", "2026-12-07"])
@@ -265,6 +271,8 @@ class TestPlanPartial:
         b_html = rows(resp.text)[b.display_key]
         assert format_date(dec(9), locale="th") in b_html
         assert format_date(dec(9), locale="en") not in b_html
+        # The confirmation after the reload is in the reader's language too.
+        assert attr(resp.text, "data-saved-all") == "บันทึกวันที่แล้ว: ย้าย 3 งาน"
 
     async def test_a_viewer_is_refused_and_nothing_is_rendered(self, client: AsyncClient, db_session, cast):
         a, _b, _c = await chain(db_session, cast)

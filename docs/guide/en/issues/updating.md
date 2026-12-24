@@ -78,7 +78,8 @@ with the number of selected issues; it goes away again when nothing is ticked. E
 date**, a **Due date** or both (a blank date is kept), and press **Change dates**. The same preview
 dialog shows every issue that would move, the selected ones and their followers; an issue that
 follows two of the selected ones moves once. When nothing else would move, the dates are saved at
-once. **Change only the selected issues** saves the dates and leaves the followers alone.
+once. **Change only the selected issues** saves the dates and leaves the followers alone. After the
+save the list reloads and says how many issues moved.
 
 !!! note "Comments vs field edits"
     To discuss the work or post an update, add a [comment](comments.md). To record progress on the

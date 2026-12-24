@@ -10,7 +10,8 @@
    The root's data attributes drive the dialog's buttons: the plan token
    applies exactly this plan, "applicable" is false while anything blocks it,
    and "simple" says the change moves nothing else (the page then saves
-   without asking). #}
+   without asking). "saved-all" and "saved-only" are the confirmation the
+   page shows after it reloads (applied, or only the requested issues). #}
 {% macro date_cell(old, new) -%}
   {%- if old == new -%}
     <span class="sp-rsp-same">{{ new | localdate if new else _('No date') }}</span>
@@ -44,6 +45,8 @@
      data-applicable="{{ 'true' if plan.applicable else 'false' }}"
      data-simple="{{ 'true' if simple else 'false' }}"
      data-apply-label="{% trans count=move_count %}Apply to {{ count }} issue{% pluralize %}Apply to {{ count }} issues{% endtrans %}"
+     data-saved-all="{% trans count=move_count %}Dates saved: {{ count }} issue moved.{% pluralize %}Dates saved: {{ count }} issues moved.{% endtrans %}"
+     data-saved-only="{% trans count=requested_count %}Dates saved: {{ count }} issue moved.{% pluralize %}Dates saved: {{ count }} issues moved.{% endtrans %}"
      data-testid="reschedule-plan">
 
   <p class="sp-rsp-summary" id="sp-rsp-summary">

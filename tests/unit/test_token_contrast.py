@@ -123,6 +123,8 @@ PAIRS: list[tuple[str, str, float, str]] = [
     ("sp-accent-strong", "sp-bg-surface", NON_TEXT, "checked checkbox, switch on"),
     ("#FFFFFF", "sp-accent-strong", NON_TEXT, "check mark on a checked box"),
     ("sp-accent-text", "sp-accent", NON_TEXT, "icon on an accent fill"),
+    ("sp-success-text", "sp-bg-surface", NON_TEXT, "page notice edge and check mark (page-notice.css)"),
+    ("sp-success-text", "sp-bg-page", NON_TEXT, "page notice edge against the page"),
 ]
 
 _DECL = re.compile(r"--([\w-]+)\s*:\s*([^;]+);")
