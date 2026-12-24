@@ -132,6 +132,10 @@ def test_cancel_changes_nothing_and_restores_the_field(
     dialog.expect_closed()
     expect(dialog.due_input).to_have_value("2026-12-05")
     assert _dates(api_client, chain.a) == ("2026-12-01", "2026-12-05")
+    # Nothing was saved, so nothing is kept to confirm.
+    dialog.page.reload()
+    dialog.page.wait_for_function("() => window.Alpine !== undefined")
+    dialog.expect_no_notice()
     assert _dates(api_client, chain.b) == ("2026-12-06", "2026-12-10")
 
 
@@ -366,11 +370,16 @@ def test_the_confirmation_is_read_out_once_and_dismiss_keeps_the_focus_on_the_pa
     expect(dialog.notice_live).to_have_attribute("aria-live", "polite")
     expect(dialog.notice_text).to_have_attribute("aria-hidden", "true")
     expect(dialog.notice_close).to_have_accessible_name("Dismiss")
+    expect(page.get_by_role("group", name="Dates saved: 2 issues moved.")).to_be_visible()
 
     dialog.notice_close.focus()
     page.keyboard.press("Enter")
     dialog.expect_no_notice()
-    expect(page.locator("main")).to_be_focused()
+    # The focus lands on the page heading, for that once (no tabindex left behind).
+    heading = page.locator("main h1").first
+    expect(heading).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(heading).not_to_have_attribute("tabindex", "-1")
 
     # Shown once: a second reload has nothing to confirm.
     page.reload()
@@ -407,6 +416,23 @@ def test_a_note_kept_for_another_page_or_too_long_ago_is_dropped(dialog: Resched
     page.reload()
     page.wait_for_function("() => window.Alpine !== undefined")
     dialog.expect_no_notice()
+    assert page.evaluate("() => sessionStorage.getItem('sp-page-notice')") is None
+
+
+def test_a_failed_bulk_save_keeps_no_confirmation(dialog: ReschedulePreview, api_client: httpx.Client) -> None:
+    project = create_project(api_client, prefix="RSF")["key"]
+    first = create_issue(api_client, project, "Left wing", start_date="2026-12-01", due_date="2026-12-04")["key"]
+    roof = create_issue(api_client, project, "Roof", start_date="2026-12-05", due_date="2026-12-08")["key"]
+    _precedes(api_client, first, roof)
+    page = dialog.page
+    page.route("**/api/v1/issues/bulk-update/", lambda route: route.fulfill(status=500, body="{}"))
+    dialog.open_list(project)
+    dialog.select(first)
+    dialog.bulk_dates(due="2026-12-09")
+    dialog.expect_open()
+    dialog.only.click()
+    expect(page.get_by_test_id("bulk-dates-error")).to_contain_text("Some dates could not be saved.")
+    assert page.evaluate("() => sessionStorage.getItem('sp-page-notice')") is None
 
 
 # ---------------------------------------------------------------------------

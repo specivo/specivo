@@ -63,7 +63,9 @@ function formContext(initial) {
         staleText: initial.staleText || '',
         staleNotice: '',
         saveError: '',
-        _datesNotice: '',     // confirmation for the issue page after a cascade was applied
+        // Confirmation for the issue page after a cascade was applied. Only then: without a cascade
+        // the dates are saved with the other fields, as any edit, and the page shows them.
+        _datesNotice: '',
         saveFailedText: initial.saveFailedText || ''
     };
 }
@@ -413,11 +415,13 @@ export function issueForm(initial) {
                     body: JSON.stringify(payload)
                 });
                 if (!res.ok) {
+                    /* An applied cascade is written even when the rest of the edit is refused: say so. */
+                    var done = this._datesNotice ? this._datesNotice + ' ' : '';
                     if (res.status === 409) {
-                        this.staleNotice = this.staleText;
+                        this.staleNotice = done + this.staleText;
                     } else {
                         var body = await res.json().catch(function () { return {}; });
-                        this.saveError = body.errors?.[0]?.message || this.saveFailedText;
+                        this.saveError = done + (body.errors?.[0]?.message || this.saveFailedText);
                     }
                     return;
                 }
@@ -425,6 +429,7 @@ export function issueForm(initial) {
                 var updated = await res.json();
                 await this._uploadFiles(updated.id, updated.journal_id);
                 await sendBestEffort(spUrl('/api/v1/issues/' + this.displayKey + '/tags/'), 'PUT', {names: tagNames});
+                /* Kept for the issue page's path: if the server redirects it (a changed key), the note is dropped. */
                 var target = spUrl('/issue/' + this.displayKey + '/');
                 keepPageNotice(this._datesNotice, target);
                 window.location.href = target;

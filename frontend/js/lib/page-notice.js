@@ -14,6 +14,18 @@ var KEY = 'sp-page-notice';
 /* How long a kept note stays valid: enough for a slow reload, not for a later visit. */
 export var MAX_AGE_MS = 60000;
 
+/* A message said after a reload waits this long past `load`: before that, screen readers are still
+   reading the new page (NVDA's say-all, JAWS building its buffer, VoiceOver's "page loaded") and
+   drop or cut a polite update. live-issue.js uses the same delay for its own reload message. */
+export var AFTER_RELOAD_SAY_DELAY_MS = 1000;
+
+/** Run *fn* once the page has loaded and AFTER_RELOAD_SAY_DELAY_MS more have passed. */
+export function afterReloadSay(fn) {
+    var later = function () { window.setTimeout(fn, AFTER_RELOAD_SAY_DELAY_MS); };
+    if (document.readyState === 'complete') later();
+    else window.addEventListener('load', later, {once: true});
+}
+
 function pathOf(url) {
     try {
         return new URL(url || window.location.href, window.location.href).pathname;

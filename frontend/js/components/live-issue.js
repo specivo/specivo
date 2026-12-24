@@ -64,6 +64,7 @@ import { readI18n } from './header-timer';
 import { normaliseTopic } from '../lib/realtime';
 import { plural } from '../lib/plural';
 import { askConfirm } from '../modules/confirm-dialog';
+import { afterReloadSay } from '../lib/page-notice';
 
 /** `changed` entries that are history entries only: no field the page shows changed. */
 var HISTORY_ONLY = ['attachment', 'relation'];
@@ -73,8 +74,6 @@ export var CHECK_DEBOUNCE_MS = 500;
 export var RELOADED_KEY = 'sp-live-issue-reloaded';
 /** A reload mark older than this is left over from a reload that never showed the page: ignored. */
 export var RELOADED_MAX_AGE_MS = 30000;
-/** After the reload, the confirmation waits this long past `load`, so screen readers finish the page first. */
-var RELOADED_SAY_DELAY_MS = 1000;
 /** Input types that never hold anything the reader typed. */
 var SKIPPED_TYPES = ['hidden', 'submit', 'button', 'reset', 'image'];
 /** Server refusals of the subscription that mean the reader may no longer see the issue. */
@@ -586,11 +585,7 @@ export function liveIssue() {
             }
             // Said once the page has loaded and a moment more, so the heading is read first.
             var self = this;
-            var later = function () {
-                setTimeout(function () { if (!self._liveDestroyed) self.say(self.liveI18n.reloaded || ''); }, RELOADED_SAY_DELAY_MS);
-            };
-            if (document.readyState === 'complete') later();
-            else window.addEventListener('load', later, {once: true});
+            afterReloadSay(function () { if (!self._liveDestroyed) self.say(self.liveI18n.reloaded || ''); });
         },
 
         // -- announcements ---------------------------------------------------

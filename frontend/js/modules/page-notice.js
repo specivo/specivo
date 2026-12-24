@@ -2,17 +2,16 @@
    kept before it reloaded (lib/page-notice.js), such as "Dates saved: 3 issues moved."
 
    Two parts, so the message is seen at once and heard once:
-   - the box (icon, text, Dismiss) is shown as soon as the page runs its scripts; its text is
-     aria-hidden, since screen readers get the same words from the region below;
+   - the box (icon, text, Dismiss) is shown as soon as the page runs its scripts. Its text is
+     aria-hidden, since screen readers get the same words from the region below; the box is a
+     group named by that region, so touching it (VoiceOver on iOS, NVDA mouse tracking) reads
+     the message;
    - a polite live region, in the page from the start (a region added or shown together with
-     its text is often not announced), gets the text a moment after load, once the screen
-     reader has started on the new page. It keeps the text, so it can be read again in
-     browse mode, until the box is dismissed.
-   Dismissing puts the focus on the main content, not on the page top. */
-import {takePageNotice} from '../lib/page-notice';
-
-/* Wait before writing into the region: right at load some screen readers drop the update. */
-export var ANNOUNCE_DELAY_MS = 400;
+     its text is often not announced), gets the text once the page has loaded and a moment
+     more (afterReloadSay), when the screen reader has read the new page. It keeps the text,
+     so it can be found again in browse mode, until the box is dismissed.
+   Dismissing puts the focus on the page heading (else <main>), not on the page top. */
+import {afterReloadSay, takePageNotice} from '../lib/page-notice';
 
 function parts(root) {
     return {
@@ -23,6 +22,19 @@ function parts(root) {
     };
 }
 
+/* Focus *el* for this once: the tabindex goes again when it loses focus. */
+function focusOnce(el) {
+    if (!el.hasAttribute('tabindex')) {
+        el.setAttribute('tabindex', '-1');
+        el.classList.add('sp-focus-landing');
+        el.addEventListener('blur', function () {
+            el.removeAttribute('tabindex');
+            el.classList.remove('sp-focus-landing');
+        }, {once: true});
+    }
+    el.focus({preventScroll: true});
+}
+
 function dismiss(root) {
     var p = parts(root);
     var hadFocus = root.contains(document.activeElement);
@@ -31,20 +43,20 @@ function dismiss(root) {
     p.live.textContent = '';
     if (!hadFocus) return;
     var main = root.closest('main') || document.querySelector('main');
-    if (!main) return;
-    if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
-    main.focus({preventScroll: true});
+    var target = (main && main.querySelector('h1')) || main;
+    if (target) focusOnce(target);
 }
 
-/** Show *text* in the notice *root*, and read it out after *delay* ms. */
-export function showPageNotice(root, text, delay) {
+/** Show *text* in the notice *root* now, and read it out through *later* (default: afterReloadSay). */
+export function showPageNotice(root, text, later) {
     if (!root || !text) return;
     var p = parts(root);
     p.text.textContent = text;
     p.box.hidden = false;
-    /* Cleared first, so the same text twice in a row is read again. */
     p.live.textContent = '';
-    window.setTimeout(function () { p.live.textContent = text; }, delay === undefined ? ANNOUNCE_DELAY_MS : delay);
+    (later || afterReloadSay)(function () {
+        if (!p.box.hidden) p.live.textContent = text;
+    });
 }
 
 export function initPageNotice() {

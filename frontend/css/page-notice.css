@@ -62,8 +62,9 @@
 .sp-page-notice-close:hover { color: var(--sp-text-primary); background: var(--sp-bg-input); }
 .sp-page-notice-close:focus-visible { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 
-/* Dismissing moves the focus to <main> (tabindex -1): it is a landing point, not a control. */
-main[tabindex="-1"]:focus { outline: none; }
+/* Dismissing moves the focus to the page heading (or <main>) for that once: a landing point,
+   not a control, so it shows no ring (modules/page-notice.js adds and removes the class). */
+.sp-focus-landing:focus { outline: none; }
 
 @keyframes sp-page-notice-in {
     from { opacity: 0; transform: translateY(-4px); }

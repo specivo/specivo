@@ -61,11 +61,11 @@
          modules/page-notice.js. The live region is always in the page, so the text put
          in it is announced; the box is what sighted readers see. #}
       <div class="sp-page-notice" data-sp-page-notice data-testid="page-notice">
-        {# aria-live without role="status": the region is on every page, and a page's own status
-           line (get_by_role("status") in tests, landmarks lists in screen readers) stays the only one. #}
+        {# aria-live without role="status": the region is on every page, so a page's own status
+           line stays the only element with that role. #}
         <p class="sp-visually-hidden" id="sp-page-notice-live" aria-live="polite" aria-atomic="true"
            data-sp-page-notice-live data-testid="page-notice-live"></p>
-        <div class="sp-page-notice-box" data-sp-page-notice-box hidden>
+        <div class="sp-page-notice-box" role="group" aria-labelledby="sp-page-notice-live" data-sp-page-notice-box hidden>
           <svg class="sp-page-notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6L9 17l-5-5"/></svg>
           <p class="sp-page-notice-text" aria-hidden="true" data-sp-page-notice-text data-testid="page-notice-text"></p>
           <button type="button" class="sp-page-notice-close" data-sp-page-notice-close data-testid="page-notice-close"
