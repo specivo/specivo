@@ -33,7 +33,7 @@
 {% macro time_range(w, testid="meeting-when") %}
 <span class="sp-meeting-when" data-testid="{{ testid }}">
   {% if w.end_at %}
-  <span class="sp-meeting-range"><time datetime="{{ w.iso }}">{{ w.start }}</time> &ndash; <time class="sp-meeting-end-day" datetime="{{ w.end_iso }}" data-testid="{{ testid }}-end-day">{{ w.end_at }}</time></span>
+  <span><time datetime="{{ w.iso }}">{{ w.start }}</time> &ndash; <time class="sp-meeting-end-day" datetime="{{ w.end_iso }}" data-testid="{{ testid }}-end-day">{{ w.end_at }}</time></span>
   {% else %}
   <time datetime="{{ w.iso }}">{{ w.start }}{% if w.end %}&ndash;{{ w.end }}{% endif %}</time>
   {% endif %}

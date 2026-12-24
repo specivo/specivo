@@ -23,7 +23,7 @@ hx-target="#sp-summary-panel" hx-swap="outerHTML" hx-disabled-elt="find button"
 {% macro content(p) %}
 {% set payload = p.payload %}
 {% if p.kind == "summary" %}
-<div class="sp-proposal-text sp-proposal-summary" data-testid="proposal-text">{{ payload.text }}</div>
+<div class="sp-proposal-text" data-testid="proposal-text">{{ payload.text }}</div>
 {% elif p.kind == "decision" %}
 <p class="sp-proposal-title" data-testid="proposal-text">{{ payload.title }}</p>
 <p class="sp-proposal-text">{{ payload.statement }}</p>
@@ -141,7 +141,7 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
     {% if p.quote %}<blockquote class="sp-proposal-quote" data-testid="proposal-quote">{{ p.quote }}</blockquote>{% endif %}
     <p class="sp-proposal-meta">
       {{ sources(p) }}
-      <span class="sp-proposal-by" data-testid="proposal-provenance">{{ proposal_label(p.provenance) }}</span>
+      <span data-testid="proposal-provenance">{{ proposal_label(p.provenance) }}</span>
     </p>
     {% if p.numbers_unknown %}
     <p class="sp-proposal-note" data-testid="proposal-stale">{% trans %}The transcript changed since this was proposed, so its passages may no longer say this. It cannot be accepted: reject it, or ask the agent to propose it again.{% endtrans %}</p>
@@ -217,7 +217,7 @@ id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.er
         <div class="sp-proposal-body">
           <p class="sp-proposal-kind">{{ kind_titles[p.kind] }}</p>
           {{ content(p) }}
-          <p class="sp-proposal-meta">{{ sources(p) }}<span class="sp-proposal-by" data-testid="proposal-provenance">{{ proposal_label(p.provenance) }}</span></p>
+          <p class="sp-proposal-meta">{{ sources(p) }}<span data-testid="proposal-provenance">{{ proposal_label(p.provenance) }}</span></p>
         </div>
       </li>
       {% endfor %}

@@ -6,7 +6,7 @@
    offers "Review and import", which opens the import dialog (_speech_pending.html).
    The list is swapped on every poll, so it is no live region itself: the answer that finds the
    jobs ended fills the page's own live region (#sp-speech-live, outside the panel) once, out of band. #}
-<div class="sp-speech-jobs" data-testid="speech-jobs"
+<div data-testid="speech-jobs"
      {%- if speech.polling %} hx-get="{{ speech.url | prefixed }}?part=jobs" hx-trigger="every {{ speech_poll_seconds }}s" hx-swap="outerHTML" data-sp-speech-polling data-sp-speech-stale="{{ _('The status could not be updated. Reload the page to see it.') }}"{% endif %}>
   {% if speech.latest %}
   <ul class="sp-speech-job-list">
