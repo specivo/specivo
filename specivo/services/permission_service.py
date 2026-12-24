@@ -88,11 +88,12 @@ from enum import StrEnum
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import and_, event, false, or_, select
+from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.session_hooks import session_hook
 from specivo.core.sql_ids import id_in, id_not_in
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import PROJECT_STATUS_ACTIVE, Project
@@ -284,7 +285,7 @@ def clear_role_cache(session: AsyncSession) -> None:
     clear_project_key_cache(session)
 
 
-@event.listens_for(Session, "after_soft_rollback")
+@session_hook("after_soft_rollback")
 def _forget_roles_on_rollback(session: Session, _previous_transaction: Any) -> None:
     """A rolled-back transaction or savepoint may have added the memberships the cache holds."""
     session.info.pop(_ROLE_CACHE_KEY, None)

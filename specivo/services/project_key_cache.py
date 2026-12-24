@@ -27,6 +27,7 @@ from sqlalchemy import event, inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
 
+from specivo.core.session_hooks import session_hook
 from specivo.models.project import Project, ProjectKeyAlias
 from specivo.services.session_cache_events import pending_change, statement_may_write
 
@@ -66,7 +67,7 @@ def clear_project_key_cache(session: AsyncSession | Session) -> None:
     session.info.pop(_CACHE_KEY, None)
 
 
-@event.listens_for(Session, "after_flush")
+@session_hook("after_flush")
 def _after_flush(session: Session, _flush_context: Any) -> None:
     if _pending_key_change(session):
         clear_project_key_cache(session)
@@ -79,6 +80,6 @@ def _on_execute(state: ORMExecuteState) -> None:
         clear_project_key_cache(state.session)
 
 
-@event.listens_for(Session, "after_soft_rollback")
+@session_hook("after_soft_rollback")
 def _after_soft_rollback(session: Session, _previous_transaction: SessionTransaction) -> None:
     clear_project_key_cache(session)

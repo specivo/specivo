@@ -371,7 +371,7 @@ async def test_a_read_with_writes_keeps_its_connection(
     state: dict[str, object], released: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Committing early must never write, nor start after-commit work before the request is done."""
-    monkeypatch.setattr(after_commit, "_queue_keys", ["queued-work"])
+    monkeypatch.setattr(after_commit, "_queues", [SimpleNamespace(key="queued-work")])
     session = _read_session(**state)
     with request_class(RequestClass.READ):
         assert await query_embedding_relay.release_read_connection(session) is released  # type: ignore[arg-type]

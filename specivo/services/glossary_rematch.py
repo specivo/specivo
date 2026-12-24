@@ -24,11 +24,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from specivo.core.error_text import describe_error
+from specivo.core.session_hooks import session_hook
 from specivo.models.concept import EntityConcept
 from specivo.services.glossary_matching import (
     BATCH_SIZE,
@@ -82,7 +83,7 @@ def queue_rematch(session: AsyncSession | Session, project_id: int) -> None:
     pending.add(int(project_id))
 
 
-@event.listens_for(Session, "after_commit")
+@session_hook("after_commit")
 def _after_commit(session: Session) -> None:
     if session.in_nested_transaction():
         return
@@ -91,7 +92,7 @@ def _after_commit(session: Session) -> None:
         dispatch_rematch(project_id)
 
 
-@event.listens_for(Session, "after_soft_rollback")
+@session_hook("after_soft_rollback")
 def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
     if previous_transaction.parent is None:
         session.info.pop(_PENDING_KEY, None)

@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
 from sqlalchemy.sql.selectable import ScalarSelect
 
+from specivo.core.session_hooks import session_hook
 from specivo.core.sql_ids import id_in
 from specivo.models.project import EnabledModule, Project
 from specivo.services.session_cache_events import pending_change, statement_may_write, statement_target
@@ -125,7 +126,7 @@ def _forget_after_write(session: Session) -> None:
     session.info[_WROTE_KEY] = True
 
 
-@event.listens_for(Session, "after_flush")
+@session_hook("after_flush")
 def _after_flush(session: Session, _flush_context: Any) -> None:
     # A deleted project takes its enabled_modules rows with it, by a database cascade.
     deleted_project = any(isinstance(obj, Project) for obj in session.deleted)
@@ -148,14 +149,14 @@ def _on_execute(state: ORMExecuteState) -> None:
         _forget_after_write(state.session)
 
 
-@event.listens_for(Session, "after_commit")
+@session_hook("after_commit")
 def _after_commit(session: Session) -> None:
     # Only a transaction that wrote a module (or might have) starts the next one over.
     if session.info.pop(_WROTE_KEY, False):
         clear_module_cache(session)
 
 
-@event.listens_for(Session, "after_soft_rollback")
+@session_hook("after_soft_rollback")
 def _after_soft_rollback(session: Session, previous_transaction: SessionTransaction) -> None:
     clear_module_cache(session)
     if previous_transaction.parent is None:

@@ -58,10 +58,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from specivo.core.session_hooks import session_hook
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.meeting import Meeting
@@ -549,7 +549,7 @@ def _announce(session: AsyncSession, journal: Journal, payload: dict[str, Any] |
     session.info.setdefault(_ANNOUNCED_KEY, {})[journal.id] = payload
 
 
-@sa_event.listens_for(Session, "after_transaction_end")
+@session_hook("after_transaction_end")
 def _forget_announced(session: Session, transaction: Any) -> None:
     # The set only guards one transaction: a later one may add files to an
     # entry announced earlier, and that is news again.
