@@ -66,10 +66,11 @@ async def test_a_project_feed_resolves_its_scope_once(
     now = await _count(db_session, build)
     assert calls == [scope]
 
-    # The second resolve of the legacy path finds the roles the first one cached: count one like it.
+    # The second resolve of the legacy path finds the roles and the project the first one cached
+    # (``project_key_cache``): count one like it. It may cost no statement at all, so the saving the
+    # build makes is whatever this costs, and the call counts below are what pins "once".
     await _count(db_session, lambda: real_resolve(db_session, cw.alex, scope))
     second_resolve = await _count(db_session, lambda: real_resolve(db_session, cw.alex, scope), cold=False)
-    assert second_resolve >= 1
 
     real_items = calendar_service.CalendarService.items
 

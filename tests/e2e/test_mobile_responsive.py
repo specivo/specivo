@@ -507,6 +507,10 @@ class TestResponsiveCalendar:
     """The calendar pages (agenda): toolbar, filters and items fit every viewport, nothing scrolls sideways."""
 
     LONG_TITLE = "Prepare the quarterly infrastructure capacity review with the hosting provider and finance"
+    #: Days from today the issue is due. The admin's "My calendar" also holds the issues other E2E tests leave
+    #: behind (the calendar tests pile them up on days 1, 2, 3, 6, 9, 10 and 14 to 16), and the week grid shows
+    #: twelve items a day before "+N more", so this day is one no other test uses.
+    DUE_IN_DAYS = 5
 
     @pytest.fixture(autouse=True)
     def _dated(self, api_client, responsive_project: str) -> None:
@@ -533,7 +537,7 @@ class TestResponsiveCalendar:
             api_client,
             responsive_project,
             self.LONG_TITLE,
-            due_date=(today + timedelta(days=2)).isoformat(),
+            due_date=(today + timedelta(days=self.DUE_IN_DAYS)).isoformat(),
             assigned_to_id=admin["id"],
             fixed_version_id=version.json()["id"],
         )
@@ -562,7 +566,7 @@ class TestResponsiveCalendar:
     def _due_day() -> str:
         from datetime import UTC, datetime, timedelta
 
-        return (datetime.now(UTC).date() + timedelta(days=2)).isoformat()
+        return (datetime.now(UTC).date() + timedelta(days=TestResponsiveCalendar.DUE_IN_DAYS)).isoformat()
 
     @pytest.mark.parametrize("path", ["/calendar/", f"/projects/{RESPONSIVE_PROJECT_KEY}/calendar/"])
     def test_month_fits(self, responsive_page: Page, viewport_size: dict, path: str):

@@ -46,6 +46,8 @@ SUGGESTION_ENDPOINTS = frozenset(
         "/admin/audit-log/event-types/",
         "/projects/{project_key}/meetings/{number}/speakers/people/",
         "/projects/{project_key}/meeting-series/topics/",
+        "/projects/{project_key}/meeting-form/versions/",
+        "/projects/{project_key}/meeting-form/sprints/",
         "/partials/links/targets/",
     }
 )
