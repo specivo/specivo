@@ -3,6 +3,72 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
+## [0.21.0] - 2026-12-24
+
+### Added
+- Added a Specivo Speech service connection: an administrator page with an encrypted key, a capabilities check, a webhook receiver and polling as a fallback
+- Added speech jobs for meetings: a project opts in, then sends a recording for a transcript or a playback copy, with the job's status and "how was this made" on the meeting page, in REST and in MCP
+- Added importing Specivo Speech transcripts (`speech-transcript` version 1); speaker ids that are not listed become labels to map
+- Added meeting proposals: agents propose a summary, decisions, action items and links that cite their passages, and people accept, edit or reject them on the **Summary and outcomes** tab
+- Added a play button and click-to-jump on every transcript passage, with played, current and upcoming marks; follow mode and the arrow keys load the next page of passages
+- Added undoing a transcript redaction, for instance administrators in a browser
+- Added the issues and decisions that hold, or may hold, a passage's words to the redaction dialog
+- Added linking issue keys of other projects by rule, on the rights of whoever wrote the transcript, and a note when an edit dropped a quote's span
+- Added paging through all changes on the meeting History tab
+- Added a version and sprint search and an end date for meetings longer than a day on the meeting form
+- Added a notice on the series page for prepared meetings that fall off a changed series rule, with Edit and Delete
+- Added series speaker memory over REST and MCP (`specivo_series_speakers`)
+- Added recording storage quotas per project, an upload cap per user and across the instance, and a free-space check
+- Added probing recordings again whose metadata check failed, gave up or was unavailable
+- Added an end time, short blocks and 12-hour labels to the calendar's week hour grid
+- Added pan buttons and a stacked table on narrow screens to the timeline
+- Added refs for versions, sprints and recurring patterns to agenda items
+- Added a confirmation after a date save reloads the page ("Dates saved: 3 issues moved."), read out by screen readers
+- Added an administrator "sign out everywhere" for a person, and revoking a person's calendar feeds
+- Added translations of the 0.21.0 strings in Spanish, French, Russian, Thai and Simplified Chinese, and the Simplified Chinese guide for 0.21.0
+
+### Changed
+- Changed the transcript import to take two confirmations, `force_links` and `force_redactions`, instead of `force`; a request that still sends `force` is refused with `422`
+- Changed importing into a meeting with redactions to need an instance administrator signed in in a browser; API keys, agents and login tokens get `403` `transcript_redactions_forbidden`
+- Changed `calendar_feeds_enabled` to change only through `PATCH /api/v1/admin/settings/calendar-feeds/` or the Calendar feeds card; the generic settings route refuses it with `422` `setting_managed_elsewhere`
+- Changed calendar feeds to be revoked by password resets and changes, an email change, "sign out everywhere", deactivation and deprovisioning
+- Changed session-only actions to refuse a login token sent as the session cookie; sign in again once after the upgrade
+- Changed the bundled nginx to read `TRUSTED_PROXIES` and `TRUSTED_PROXY_HOPS`, and `/health/` to check the client's address
+- Changed `celery-media` to run ffprobe under `prlimit`, Landlock and seccomp; a self-managed media worker needs ffprobe 6.0 or later, `prlimit` and libseccomp
+- Changed the instance-wide recording upload cap to Specivo, counted after sign-in (`MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL`, default 20); the nginx cap becomes a backstop of 200
+- Changed recording uploads to need a minimum rate over a sliding window and to end at an absolute deadline
+- Changed re-uploads of bytes that crashed ffprobe to stay download only
+- Changed the REST `quote_copies` of a redaction to list decisions too, with a `kind` per entry
+- Changed timeline rows to carry their own assignee and version, and the timeline to say when it used the default window
+- Changed the issue page to show one live notice for changes by others, and a field change to reload the whole page
+- Changed the issue list's bulk date toolbar to show only with a selection
+- Changed three default avatar colours to darker shades that hold 4.5:1 with their initials
+
+### Fixed
+- Fixed ICS feeds to stay fresh for cached and recurring events
+- Fixed the calendar to render each item once and cap the week's lanes
+- Fixed the Meetings sidebar entry to show on every project page
+- Fixed single user preference keys to be written atomically
+- Fixed contrast of muted text, faded rows and the tinted small buttons, and focus rings in forced colours
+- Fixed the issue tabs to expose the open tab to assistive technology
+- Fixed the agent session page's issue pickers and thread filter
+- Fixed meeting series recurrence phrases to read as whole phrases in every language
+- Fixed CSS classes that no stylesheet defined
+
+### Security
+- Bounded the CSRF form scan to the first 64 KiB of a body
+- Refused request paths with control characters before any route matcher
+- Rechecked a revoked browser session, the SSO key policy and a key's IP allowlist before storing a long upload
+- Capped open recording streams and downloads per user, and keyed the nginx recording and MCP limits on the real client
+- Bounded integer path ids, refused an unreadable timeline version filter, and tied a resolved scope to its reader
+- Hid the inactive member marker in MCP `list_members` from readers who cannot list every user
+- Bound session-only actions to the browser that signed in
+
+### Internal
+- 10 migrations (`0177` to `0180`, `0200`, `0201`, `0203` to `0205`); `0177` builds an index concurrently, the others are small
+- Registered SQLAlchemy session listeners once, through one hook registry
+- Refreshed the bundled AI model prices
+
 ## [0.20.0] - 2026-12-22
 
 ### Added
