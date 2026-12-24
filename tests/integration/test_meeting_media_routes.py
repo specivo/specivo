@@ -558,9 +558,13 @@ async def test_while_valkey_is_down_one_byte_downloads_write_one_row_per_worker(
 
 @pytest.mark.usefixtures("behind_proxy")
 async def test_rotating_addresses_cannot_flood_played_rows(
-    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
+    client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from specivo.services import audit_address_cap
+    from specivo.services import audit_address_cap, meeting_media_files
+
+    # The cap counts per UTC hour: pin the hour, so a run that crosses one does not open a second window.
+    hour = meeting_media_files._hour()
+    monkeypatch.setattr(meeting_media_files, "_hour", lambda: hour)
 
     number, _ = await _meeting_with_upload(client, world)
     meeting = await _row(db_session, world, number)
