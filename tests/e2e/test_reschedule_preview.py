@@ -82,10 +82,12 @@ def test_due_change_lists_the_successor_and_apply_moves_both(
 
     dialog.apply_and_reload()
 
+    dialog.expect_notice("Dates saved: 2 issues moved.")
     assert _dates(api_client, chain.a) == ("2026-12-01", "2026-12-08")
     assert _dates(api_client, chain.c) == ("2026-12-20", "2026-12-22")
-    # The successor's own page: both dates and a history entry.
+    # The successor's own page: both dates and a history entry, and no confirmation (it was shown once).
     dialog.open_issue(chain.b)
+    dialog.expect_no_notice()
     expect(dialog.start_input).to_have_value("2026-12-09")
     expect(dialog.due_input).to_have_value("2026-12-13")
     expect(dialog.page.locator("body")).to_contain_text(f"Rescheduled: follows {chain.a}")
@@ -102,6 +104,7 @@ def test_change_only_this_issue_leaves_the_successor_in_conflict(
     with dialog.page.expect_navigation():
         dialog.only.click()
 
+    dialog.expect_notice("Dates saved: 1 issue moved.")
     assert _dates(api_client, chain.a) == ("2026-12-01", "2026-12-08")
     assert _dates(api_client, chain.b) == ("2026-12-06", "2026-12-10")
     dialog.open_issue(chain.b)
@@ -115,6 +118,7 @@ def test_an_issue_without_successors_saves_without_the_dialog(
     with dialog.page.expect_navigation():
         dialog.change_due("2026-12-23")
     dialog.expect_closed()
+    dialog.expect_notice("Dates saved: 1 issue moved.")
     assert _dates(api_client, chain.c) == ("2026-12-20", "2026-12-23")
 
 
@@ -226,6 +230,7 @@ def test_fix_dates_from_the_conflict_notice(dialog: ReschedulePreview, chain: Ch
     expect(dialog.start_cell(chain.b)).to_contain_text("Dec 9, 2026")
     expect(dialog.due_cell(chain.b)).to_contain_text("Dec 13, 2026")
     dialog.apply_and_reload()
+    dialog.expect_notice("Dates saved: 1 issue moved.")
     assert _dates(api_client, chain.b) == ("2026-12-09", "2026-12-13")
     dialog.open_issue(chain.b)
     expect(dialog.conflict).to_have_count(0)
@@ -249,6 +254,8 @@ def test_the_edit_form_applies_the_cascade_and_saves_the_other_fields(
     expect(dialog.due_cell(chain.b)).to_contain_text("Dec 13, 2026")
     dialog.apply.click()
     page.wait_for_url(f"**/issue/{chain.a}/")
+    # The issue page the form goes to confirms the cascade.
+    dialog.expect_notice("Dates saved: 2 issues moved.")
     assert _dates(api_client, chain.a) == ("2026-12-01", "2026-12-08")
     assert _dates(api_client, chain.b) == ("2026-12-09", "2026-12-13")
     assert api_client.get(f"/api/v1/issues/{chain.a}/").json()["subject"] == "Lay the deep foundation"
@@ -305,6 +312,7 @@ def test_bulk_change_only_the_selected_issues_leaves_the_successor(
     with dialog.page.expect_navigation():
         dialog.only.click()
 
+    dialog.expect_notice("Dates saved: 2 issues moved.")
     assert _dates(api_client, left) == ("2026-12-01", "2026-12-09")
     assert _dates(api_client, right) == ("2026-12-01", "2026-12-09")
     assert _dates(api_client, roof) == ("2026-12-06", "2026-12-08")
@@ -331,11 +339,74 @@ def test_bulk_two_issues_with_a_shared_successor_move_it_once(
     expect(dialog.only).to_have_text("Change only the selected issues")
     dialog.apply_and_reload()
 
+    dialog.expect_notice("Dates saved: 3 issues moved.")
     assert _dates(api_client, left) == ("2026-12-01", "2026-12-09")
     assert _dates(api_client, right) == ("2026-12-01", "2026-12-09")
     dialog.open_issue(roof)
     expect(dialog.start_input).to_have_value("2026-12-10")
     expect(dialog.due_input).to_have_value("2026-12-12")
+
+
+# ---------------------------------------------------------------------------
+# The confirmation after the reload (page notice)
+# ---------------------------------------------------------------------------
+
+
+def test_the_confirmation_is_read_out_once_and_dismiss_keeps_the_focus_on_the_page(
+    dialog: ReschedulePreview, chain: Chain
+) -> None:
+    page = dialog.page
+    dialog.open_issue(chain.a)
+    dialog.change_due("2026-12-08")
+    dialog.expect_open()
+    dialog.apply_and_reload()
+
+    dialog.expect_notice("Dates saved: 2 issues moved.")
+    # A polite live region that was in the page before its text; the visible copy is not read twice.
+    expect(dialog.notice_live).to_have_attribute("aria-live", "polite")
+    expect(dialog.notice_text).to_have_attribute("aria-hidden", "true")
+    expect(dialog.notice_close).to_have_accessible_name("Dismiss")
+
+    dialog.notice_close.focus()
+    page.keyboard.press("Enter")
+    dialog.expect_no_notice()
+    expect(page.locator("main")).to_be_focused()
+
+    # Shown once: a second reload has nothing to confirm.
+    page.reload()
+    page.wait_for_function("() => window.Alpine !== undefined")
+    dialog.expect_no_notice()
+
+
+def test_clearing_a_sidebar_date_confirms_the_save(
+    dialog: ReschedulePreview, chain: Chain, api_client: httpx.Client
+) -> None:
+    dialog.open_issue(chain.c)
+    with dialog.page.expect_navigation():
+        dialog.change_due("")
+    dialog.expect_notice("Dates saved.")
+    assert _dates(api_client, chain.c) == ("2026-12-20", None)
+
+
+def test_a_note_kept_for_another_page_or_too_long_ago_is_dropped(dialog: ReschedulePreview, chain: Chain) -> None:
+    page = dialog.page
+    dialog.open_issue(chain.a)
+    page.evaluate(
+        """() => sessionStorage.setItem('sp-page-notice',
+             JSON.stringify({path: '/projects/', text: 'Elsewhere', at: Date.now()}))"""
+    )
+    page.reload()
+    page.wait_for_function("() => window.Alpine !== undefined")
+    dialog.expect_no_notice()
+    assert page.evaluate("() => sessionStorage.getItem('sp-page-notice')") is None
+
+    page.evaluate(
+        """() => sessionStorage.setItem('sp-page-notice',
+             JSON.stringify({path: location.pathname, text: 'Stale', at: Date.now() - 120000}))"""
+    )
+    page.reload()
+    page.wait_for_function("() => window.Alpine !== undefined")
+    dialog.expect_no_notice()
 
 
 # ---------------------------------------------------------------------------

@@ -298,7 +298,8 @@
              style="{{ sel }}"
              @blur="commitDates($event)" @keydown.enter="commitDates($event)">
       <p class="sp-visually-hidden" role="status" x-ref="dateLive" data-testid="issue-date-live"
-         data-reverted="{{ _('The dates were not changed.') }}"></p>
+         data-reverted="{{ _('The dates were not changed.') }}"
+         data-saved="{{ _('Dates saved.') }}"></p>
       {% else %}
       <span style="font-size: var(--sp-font-size-sm);" data-testid="issue-due-date-text">{{ issue.due_date | localdate if issue.due_date else '—' }}</span>
       {% endif %}

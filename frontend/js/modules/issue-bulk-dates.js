@@ -6,10 +6,12 @@
    through the reschedule preview dialog: when nothing else moves it applies
    at once, otherwise the person sees the plan. "Change only the selected
    issues" writes the dates with the bulk update API and leaves the
-   followers alone. The page reloads after a change. */
+   followers alone. The page reloads after a change and says what was saved
+   ("Dates saved: N issues moved.", modules/page-notice.js). */
 import {readI18n} from '../components/header-timer';
 import {plural} from '../lib/plural';
-import {dateChange, requestReschedule} from '../lib/reschedule';
+import {reloadWithNotice} from '../lib/page-notice';
+import {dateChange, requestReschedule, savedNotice} from '../lib/reschedule';
 
 /* The row checkboxes of *form* (the issue table's, tied to it by form=""). */
 function rowBoxes(form) {
@@ -95,16 +97,18 @@ async function submit(form, i18n) {
     var button = form.querySelector('[type="submit"]');
     var changes = boxes.map(function (box) { return dateChange(box.value, startDate, dueDate); });
     var result = await requestReschedule(button, {changes: changes, allowOnly: true, applyWhenSimple: true});
-    if (result.action === 'applied') { window.location.reload(); return; }
+    /* The reloaded page confirms the save (lib/page-notice.js). */
+    var notice = savedNotice(result, i18n.saved);
+    if (result.action === 'applied') { reloadWithNotice(notice); return; }
     if (result.action !== 'only' && result.action !== 'simple') return;
-    if (await saveOnly(boxes, startDate, dueDate)) { window.location.reload(); return; }
+    if (await saveOnly(boxes, startDate, dueDate)) { reloadWithNotice(notice); return; }
     showError(form, i18n.failed);
 }
 
 export function initIssueBulkDates() {
     var form = document.querySelector('[data-sp-bulk-dates]');
     if (!form) return;
-    var i18n = readI18n(form, {selected: {}, none: '', where: '', pickIssue: '', pickDate: '', failed: ''});
+    var i18n = readI18n(form, {selected: {}, none: '', where: '', pickIssue: '', pickDate: '', failed: '', saved: ''});
     var state = {count: 0};
     form.addEventListener('submit', function (e) {
         e.preventDefault();

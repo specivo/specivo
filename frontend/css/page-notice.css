@@ -1,0 +1,81 @@
+/* ============================================================
+   Page notice — the one-shot confirmation after a save that
+   reloads the page ("Dates saved: 3 issues moved.").
+
+   Markup in base.html ([data-sp-page-notice]), driven by
+   frontend/js/modules/page-notice.js. The wrapper holds an
+   always-present live region (visually hidden) and the box, which
+   stays [hidden] until there is a message. The box follows the
+   page banner pattern (.sp-anon-banner): a white strip with a
+   coloured left edge, here the success green with a check mark.
+   ============================================================ */
+
+.sp-page-notice-box {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-space-sm);
+    margin-bottom: var(--sp-space-lg);
+    padding: var(--sp-space-xs) var(--sp-space-xs) var(--sp-space-xs) var(--sp-space-md);
+    border: 1px solid var(--sp-border);
+    border-left: 3px solid var(--sp-success-text);
+    border-radius: var(--sp-border-radius);
+    background: var(--sp-bg-surface);
+    color: var(--sp-text-primary);
+    font-size: var(--sp-font-size-sm);
+    animation: sp-page-notice-in 160ms ease-out;
+}
+
+.sp-page-notice-box[hidden] { display: none; }
+
+.sp-page-notice-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--sp-success-text);
+}
+
+.sp-page-notice-text {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: var(--sp-space-xs) 0;
+    overflow-wrap: anywhere;
+}
+
+/* 2rem square: a comfortable target (WCAG 2.5.8) that keeps the strip slim. */
+.sp-page-notice-close {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sp-border-radius);
+    background: none;
+    color: var(--sp-text-secondary);
+    cursor: pointer;
+}
+
+.sp-page-notice-close svg { width: 16px; height: 16px; }
+.sp-page-notice-close:hover { color: var(--sp-text-primary); background: var(--sp-bg-input); }
+.sp-page-notice-close:focus-visible { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+
+/* Dismissing moves the focus to <main> (tabindex -1): it is a landing point, not a control. */
+main[tabindex="-1"]:focus { outline: none; }
+
+@keyframes sp-page-notice-in {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sp-page-notice-box { animation: none; }
+}
+
+/* Forced colours drop the fill and the green edge: keep a visible outline. */
+@media (forced-colors: active) {
+    .sp-page-notice-box { border-color: CanvasText; }
+    .sp-page-notice-icon { color: CanvasText; }
+}

@@ -32,6 +32,7 @@ import { initLinkGraphLoader } from './modules/link-graph-loader';
 import { initBoardLanes } from './modules/board-lanes';
 import { initBoardDnd } from './modules/board-dnd';
 import { initReschedulePreview } from './modules/reschedule-preview';
+import { initPageNotice } from './modules/page-notice';
 import { initIssueBulkDates } from './modules/issue-bulk-dates';
 import { initCalendarNav } from './modules/calendar-nav';
 import { initTranscript } from './modules/transcript';
@@ -67,6 +68,7 @@ document.addEventListener('DOMContentLoaded', function () {
     initBoardLanes();
     initBoardDnd();
     initReschedulePreview();
+    initPageNotice();
     initIssueBulkDates();
     initCalendarNav();
     initTranscript();

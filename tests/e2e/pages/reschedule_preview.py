@@ -32,6 +32,10 @@ class ReschedulePreview:
         self.bulk_live = page.get_by_test_id("bulk-dates-live")
         # Edit form
         self.stale = page.get_by_test_id("issue-form-stale")
+        # The page notice after a reload (base.html, modules/page-notice.js)
+        self.notice_live = page.get_by_test_id("page-notice-live")
+        self.notice_text = page.get_by_test_id("page-notice-text")
+        self.notice_close = page.get_by_test_id("page-notice-close")
 
     # --- the issue page ------------------------------------------------
 
@@ -75,6 +79,18 @@ class ReschedulePreview:
         """Apply, and wait for the page's own reload that follows a successful apply."""
         with self.page.expect_navigation():
             self.apply_and_wait()
+
+    # --- the confirmation after the reload ------------------------------
+
+    def expect_notice(self, text: str) -> None:
+        """The reloaded page shows *text* and reads it out from its polite live region."""
+        expect(self.notice_text).to_be_visible()
+        expect(self.notice_text).to_have_text(text)
+        expect(self.notice_live).to_have_text(text)
+
+    def expect_no_notice(self) -> None:
+        expect(self.notice_text).to_be_hidden()
+        expect(self.notice_live).to_have_text("")
 
     # --- the edit form -------------------------------------------------
 

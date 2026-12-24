@@ -56,6 +56,24 @@
         <a class="sp-anon-banner-action" href="{{ sign_in_url() }}">{% trans %}Sign in{% endtrans %}</a>
       </div>
       {% endif %}
+      {# One-shot confirmation after a save that reloads the page ("Dates saved: 3 issues
+         moved."), kept in sessionStorage by lib/page-notice.js and shown once by
+         modules/page-notice.js. The live region is always in the page, so the text put
+         in it is announced; the box is what sighted readers see. #}
+      <div class="sp-page-notice" data-sp-page-notice data-testid="page-notice">
+        {# aria-live without role="status": the region is on every page, and a page's own status
+           line (get_by_role("status") in tests, landmarks lists in screen readers) stays the only one. #}
+        <p class="sp-visually-hidden" id="sp-page-notice-live" aria-live="polite" aria-atomic="true"
+           data-sp-page-notice-live data-testid="page-notice-live"></p>
+        <div class="sp-page-notice-box" data-sp-page-notice-box hidden>
+          <svg class="sp-page-notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6L9 17l-5-5"/></svg>
+          <p class="sp-page-notice-text" aria-hidden="true" data-sp-page-notice-text data-testid="page-notice-text"></p>
+          <button type="button" class="sp-page-notice-close" data-sp-page-notice-close data-testid="page-notice-close"
+                  aria-label="{{ _('Dismiss') }}" aria-describedby="sp-page-notice-live">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
       {% block content %}{% endblock %}
       <footer class="app-footer">
         {% trans %}Powered by{% endtrans %} <a href="https://specivo.io/" target="_blank">Specivo</a>{% if debug %} <span style="color:var(--sp-text-muted);font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);">v{{ app_version }}{% if git_commit %} <span style="opacity:0.6">{{ git_commit }}</span>{% endif %}</span>{% endif %}

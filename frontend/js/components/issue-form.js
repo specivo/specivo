@@ -1,4 +1,5 @@
-import {dateChange, requestReschedule} from '../lib/reschedule';
+import {keepPageNotice} from '../lib/page-notice';
+import {dateChange, requestReschedule, savedNotice} from '../lib/reschedule';
 
 /* Scripts written without spaces between words (Han, Hiragana, Katakana,
    Thai, Lao, Myanmar, Khmer): a few characters already make a title. */
@@ -62,6 +63,7 @@ function formContext(initial) {
         staleText: initial.staleText || '',
         staleNotice: '',
         saveError: '',
+        _datesNotice: '',     // confirmation for the issue page after a cascade was applied
         saveFailedText: initial.saveFailedText || ''
     };
 }
@@ -387,6 +389,8 @@ export function issueForm(initial) {
                 var result = await requestReschedule(field, {changes: [change], allowOnly: true, skipWhenSimple: true});
                 if (result.action === 'cancelled') return false;
                 if (result.action !== 'applied') return true;
+                /* The issue page confirms the moves once the edit is saved (lib/page-notice.js). */
+                this._datesNotice = savedNotice(result);
                 if (change.start_date) delete payload.start_date;
                 if (change.due_date) delete payload.due_date;
                 this.savedStart = this.start_date;
@@ -400,6 +404,7 @@ export function issueForm(initial) {
             async _submitEdit(payload, tagNames) {
                 this.staleNotice = '';
                 this.saveError = '';
+                this._datesNotice = '';
                 if (!(await this._rescheduleBeforeEdit(payload))) return;
                 payload.lock_version = this.lockVersion;
                 var res = await spFetch('/api/v1/issues/' + this.displayKey + '/', {
@@ -420,7 +425,9 @@ export function issueForm(initial) {
                 var updated = await res.json();
                 await this._uploadFiles(updated.id, updated.journal_id);
                 await sendBestEffort(spUrl('/api/v1/issues/' + this.displayKey + '/tags/'), 'PUT', {names: tagNames});
-                window.location.href = spUrl('/issue/' + this.displayKey + '/');
+                var target = spUrl('/issue/' + this.displayKey + '/');
+                keepPageNotice(this._datesNotice, target);
+                window.location.href = target;
             },
 
             async _submitCreate(payload, tagNames, continueCreating) {

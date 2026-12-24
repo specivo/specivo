@@ -23,7 +23,8 @@
    The answer is `sp:reschedule-result` on the same element, detail
    {action, mode, plan}: 'applied' (the plan was written), 'only' (the
    person chose to change only the requested issues: the page saves them
-   itself), 'simple' (see skipWhenSimple), 'changed' (see above, nothing was
+   itself; lib/reschedule.js savedNotice() gives the confirmation to show
+   after the reload), 'simple' (see skipWhenSimple), 'changed' (see above, nothing was
    written) or 'cancelled'. Focus returns to
    the element. Once Apply was pressed the dialog cannot be cancelled until
    the server answers, so 'applied' always reaches the page; a request sent
@@ -44,7 +45,8 @@
    apply answers plan_changed, leaving "change only" and cancel. */
 import {apiErrorMessage} from '../lib/api-error';
 import {readI18n} from '../components/header-timer';
-import {REQUEST_EVENT, RESULT_EVENT} from '../lib/reschedule';
+import {reloadWithNotice} from '../lib/page-notice';
+import {REQUEST_EVENT, RESULT_EVENT, savedNotice} from '../lib/reschedule';
 
 /* The server's answer to a change naming a lock_version the issue no longer has. */
 var STALE_ISSUE = 'conflict_lock_version';
@@ -151,7 +153,9 @@ function createDialog(dialog) {
             token: root.getAttribute('data-plan-token') || '',
             applicable: root.getAttribute('data-applicable') === 'true',
             simple: root.getAttribute('data-simple') === 'true',
-            applyLabel: root.getAttribute('data-apply-label') || i18n.applyLabel
+            applyLabel: root.getAttribute('data-apply-label') || i18n.applyLabel,
+            savedAll: root.getAttribute('data-saved-all') || '',
+            savedOnly: root.getAttribute('data-saved-only') || ''
         };
     }
 
@@ -399,7 +403,7 @@ export function initReschedulePreview() {
         if (!button) return;
         e.preventDefault();
         button.addEventListener(RESULT_EVENT, function (ev) {
-            if (ev.detail && ev.detail.action === 'applied') window.location.reload();
+            if (ev.detail && ev.detail.action === 'applied') reloadWithNotice(savedNotice(ev.detail));
         }, {once: true});
         button.dispatchEvent(new CustomEvent(REQUEST_EVENT, {bubbles: true, detail: parseTrigger(button)}));
     });
