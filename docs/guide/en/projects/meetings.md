@@ -323,10 +323,12 @@ With a recording, a player sits at the top of the **Transcript** tab, with a bar
   into view.
 
 Each passage has a play button with its time (**Play from 0:14**): it plays the recording from that
-passage. Selecting or tapping anywhere else on a passage row does the same, as the hint under the
-player says (**Click a row to jump**), except in review mode, on a link or button inside the row, with
-Shift, Ctrl, Cmd or Alt (Option) held (those select passages), and while you are selecting words: a
-drag or a double click selects them and does not jump.
+passage. A plain click or tap anywhere else on a passage row does the same, as the hint under the
+player says (**Click a row to jump**); a click also selects the passage (see
+[Selecting passages](meeting-passages.md#selecting-passages)). The row does not jump in review mode,
+on a link or button inside the row, with Shift, Ctrl, Cmd or Alt (Option) held (Shift+click and
+Ctrl+click or Cmd+click select passages without moving the player), and while you are selecting
+words: a drag or a double click selects them and does not jump.
 
 While the recording plays, the passages show where you are, and the key under the player explains the
 marks:
@@ -459,8 +461,10 @@ An AI agent connected over MCP can read a transcript and **propose** what the me
 summary, decisions, action items, and links from passages to issues and pages. Each proposal names the
 passages it comes from. A proposal changes nothing until a person accepts it.
 
-People who manage meetings find the proposals at the top of the **Summary and outcomes** tab, under
-**Proposals to review**, grouped by kind. The tab's label shows how many are open. Each proposal shows:
+People who manage meetings find the proposals on the **Summary and outcomes** tab, under
+**Proposals to review**, grouped by kind. While some are open, the section is at the top of the tab;
+with none open, it sits below the decisions and action items. The tab's label shows how many are
+open. Each proposal shows:
 
 - its text: the summary, the decision's title, statement and reason, the action item with its assignee
   and due date, or the issue or page a link points to;
@@ -468,6 +472,8 @@ People who manage meetings find the proposals at the top of the **Summary and ou
   plays the recording from there (when the meeting has one). A quote, when the agent sent one, is shown
   under the text;
 - who proposed it, for example "Proposed by claude-code on behalf of alex".
+
+![Proposals to review: a summary, a decision, an action item and a link, each with its source passages](../../assets/img/meeting-proposals.webp)
 
 For each one you can:
 

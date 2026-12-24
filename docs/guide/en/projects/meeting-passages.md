@@ -32,6 +32,9 @@ On the meeting's **Transcript** tab:
 - **Click** a passage to select it. **Shift+click** another to select everything in between.
 - **Ctrl+click** (**Cmd+click** on a Mac) adds another range of the same meeting. So does **Add to
   selection** on the toolbar: then select the next passages.
+- On a meeting with a recording, a plain click also plays the recording from that passage (see
+  [The player](meetings.md#the-player)). Shift+click and Ctrl+click (Cmd+click) select without
+  moving the player.
 - **Drag** over words to select part of a passage.
 - With the keyboard, **Shift+↑** and **Shift+↓** extend the selection, and **Esc** clears it.
 - On a touch screen, use the passage's menu button: **Select this passage**, **Add to selection**,

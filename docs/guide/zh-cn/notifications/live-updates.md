@@ -31,7 +31,7 @@ description: 了解 Specivo 中哪些内容会自动更新（铃铛、通知页�
 
 ## 在工作项页面上 {#on-an-issue-page}
 
-![显示新更新胶囊提示和横幅的工作项页面](../../assets/img/issue-live.webp)
+![显示新更新胶囊提示的工作项页面](../../assets/img/issue-live.webp)
 
 其他人在你打开的工作项上发表评论或添加历史记录条目时：
 
