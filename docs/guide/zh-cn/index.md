@@ -50,6 +50,7 @@ description: Specivo 是自托管的项目追踪、团队维基和 AI 安全自�
 | 编写和组织文档 | [维基与知识库](wiki/index.md) |
 | 把 GitHub、GitLab、Gitea 或 Forgejo 的提交和 Pull Request 关联到工作项 | [代码仓库集成](integrations/repositories.md) |
 | 在工作项或维基页面变更时通知其他系统 | [出站 Webhook](integrations/webhooks.md) |
+| 为录制文件和转录文本连接 Specivo Speech 服务 | [语音服务连接](integrations/speech-service.md) |
 | 接入 Claude Code、Codex 或其他 AI 客户端 | [AI 智能体与 MCP](ai-agents/index.md) |
 | 按人员、项目和功能查看团队的 AI 支出 | [AI 使用](projects/ai-usage.md)、[AI 支出报表](projects/ai-spend-reports.md) |
 | 安装或自托管 Specivo | [安装 Specivo](install/index.md) |

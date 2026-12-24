@@ -60,12 +60,18 @@ docker compose up -d
 | `CORS_ORIGINS` | 允许携带已登录用户的 cookie 调用 API 的其他浏览器来源，例如 `["https://tools.example.com"]`。默认为空：Specivo 自己的页面不需要在这里登记。只列出你信任的来源。 |
 | `AUDIT_LOG_RETENTION_MONTHS` | [安全审计日志](audit-log.md)在当前月份之前保留的完整月数；更早的月份每天清除一次。默认 `12`。`0` 表示全部保留。 |
 | `MEETING_MEDIA_MAX_SIZE_MB` | 一场会议可保存的音频或视频录制文件的最大体积，单位 MB。默认 `500`，最大 `2000`。超出的上传会被拒绝并返回 `413`，磁盘上不留任何内容。其他附件仍受各自的 50 MB 限制。如果 Specivo 前面有你自己的代理，它对媒体路由的请求体限制至少要有这么大，见[会议录制文件](#meeting-recordings)。录制文件保留多久是项目设置，即 `meeting_media_retention_days`。 |
+| `MEETING_MEDIA_PROJECT_QUOTA_GB` | 一个项目所有会议的录制文件总大小，单位 GB。默认 `20`；`0` 表示不设配额。会超出配额的上传会被拒绝并返回 `413`（`media_quota_exceeded`）。参见[会议录制文件](#meeting-recordings)。 |
+| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` | 一个用户可同时进行的录制文件上传数。默认 `2`；`0` 表示不限。再多一个会被拒绝并返回 `429`（`media_uploads_busy`）。代表某人工作的智能体计入此人的名额。 |
+| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` | 整个实例可同时进行的录制文件上传数，只在上传者已登录且有权上传后才计入。默认 `20`；`0` 表示不限。再多一个会被拒绝并返回 `429`（`media_uploads_busy`）和 `Retry-After: 30`。参见[会议录制文件](#meeting-recordings)。 |
+| `MEETING_MEDIA_MAX_STREAMS_PER_USER` | 一个用户可同时打开的录制文件播放和下载响应数。默认 `10`；`0` 表示不限。再多一个会被拒绝并返回 `429`（`media_streams_busy`）和 `Retry-After: 5`。代表某人工作的智能体计入此人的名额。参见[会议录制文件](#meeting-recordings)。 |
+| `MEETING_MEDIA_MIN_FREE_GB` | 上传录制文件后附件卷至少要保留的可用空间，单位 GB。默认 `2`；`0` 关闭这项检查。会使剩余空间低于该值的上传会被拒绝并返回 `507`（`insufficient_storage`）。 |
 | `FFPROBE_PATH` | 用于读取[录制文件元数据](#recording-metadata)的 ffprobe 可执行文件。默认：`PATH` 中的 `ffprobe`（媒体镜像已内置）。路径不存在时，元数据功能关闭。 |
 | `FFPROBE_TIMEOUT_SECONDS` | 一次探测最长可运行的秒数，超时即被终止。默认 `30`。 |
 | `MEDIA_TOOL_MEMORY_MB` | 一次 ffprobe 运行可使用的地址空间，单位 MiB。默认 `1024`。 |
 | `MEDIA_VALKEY_PASSWORD` | `specivo-media` 的密码，它是隔离的媒体 worker 所用的 Valkey 用户。必填；`make configure` 会生成它。见[录制文件元数据](#recording-metadata)。 |
 | `MEDIA_QUEUE` | 媒体工具任务使用的 Celery 队列。默认 `media`，由 `celery-media` 读取。对于自行管理、已安装 ffprobe 的 worker，设为 `celery` 并且 `MEDIA_ALLOW_UNISOLATED=true` 时，探测任务会路由到 `celery-worker`。 |
 | `MEDIA_ALLOW_UNISOLATED` | 允许隔离媒体 worker 以外的 worker 运行 ffprobe。默认 `false`。 |
+| `MEDIA_ALLOW_UNSANDBOXED` | 在无法启用沙箱的主机上，允许 ffprobe 不经沙箱（Landlock、seccomp、prlimit）运行。默认 `false`；仅用于开发机。参见[录制文件元数据](#recording-metadata)。 |
 | `ATTACHMENT_FILE_SWEEP` | 每晚的附件清理（02:40 UTC）如何处理附件目录中没有任何附件记录指向、且已存在超过一天的文件：`delete` 把它们移到附件目录内的 `.sweep-trash/<YYYY-MM-DD>/`；`dry_run` 只在日志中记录每个文件（路径、大小、修改时间），不做任何改动；`off` 不处理。默认 `delete`。所属工作项（Issue）、页面、评论或会议已不存在的记录，在任何模式下都会被删除；它们的文件随之失去对应记录，和其他文件一样走这套清理流程。附件目录必须只属于一个 Specivo 实例：绝不要让两个实例共用它。见[附件清理回收站](#attachment-sweep-trash)。 |
 | `ATTACHMENT_SWEEP_TRASH_DAYS` | 清理回收站中每个日期文件夹保留的天数，到期后由清理任务永久删除。默认 `14`。`0` 表示在同一次运行中直接删除文件，无法找回。只有在 `delete` 模式下，并且当晚的清理没有被保护机制拦下时，才会清除旧文件夹。 |
 | `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT` / `ATTACHMENT_FILE_SWEEP_MIN_FILES` / `ATTACHMENT_FILE_SWEEP_MAX_FILES` | 这项清理的保护机制。出现以下任一情况时，它不移动任何文件，并记录一条带有各项数量的 `ERROR` 日志：数据库中没有任何附件记录；磁盘上没有任何文件与记录匹配；将被移走的文件超过 `MAX_FILES` 个（默认 `1000`）；或者将被移走的文件超过 `MIN_FILES` 个（默认 `25`），且占附件文件总数的比例超过 `MAX_SHARE_PERCENT`（默认 `10`；缩略图不计入）。它能拦住数据库为空、连错数据库以及大范围不一致的情况，但拦不住小范围的不一致，例如用几天前的转储恢复的数据库：这种情况下保护你的是回收站。在 `dry_run` 模式下，日志会列出这些文件（最多 2000 行），然后说明保护机制是否会拦下这次运行。 |
@@ -718,6 +724,8 @@ Specivo 在以下场合使用客户端的 IP 地址：按地址的限流（登�
 
 ### 内置服务栈 {#the-bundled-stack}
 
+内置 nginx 在启动时读取同样的两项设置（它的入口脚本把它们写进配置，值无效时 nginx 会给出提示并停止）。随后它从 `X-Forwarded-For` 中取客户端地址，用于自己的访问日志，以及录制文件和 MCP 的连接数限制（参见[会议录制文件](#meeting-recordings)）。它对 `TRUSTED_PROXY_HOPS` 的处理并不是计数：nginx 从右往左跳过 `TRUSTED_PROXIES` 中的地址，取第一个它不信任的地址。只要客户端与 Specivo 之间的每一层代理都列在 `TRUSTED_PROXIES` 中，结果就与应用一致。所以外层代理也要列进去（参见[nginx 前面还有一层代理](#another-proxy-in-front-of-nginx)）。受此影响的只有连接数限制和 nginx 日志；应用自己的规则见上文。
+
 `docker-compose.yml` 把 nginx 和 api 放在它们专用的网络 `proxy`（`10.213.47.0/29`）上，nginx 使用固定地址 `10.213.47.2`，并设置 `TRUSTED_PROXIES=["10.213.47.2/32"]`。Docker 自动分配的地址（例如 api 的地址）只从 `10.213.47.4/30` 中取，所以绝不会与 nginx 的地址冲突。这个网络上没有其他东西，api 不发布任何端口，nginx 会追加它看到的地址，所以无需改动就能正常工作。如果这个网段在你的主机上已被占用（`docker compose up` 报 "Pool overlaps" 失败），在 `.env` 中另选一个。三项要一起改，并让 nginx 的地址位于子网之内、地址范围之外：
 
 ```bash
@@ -736,12 +744,19 @@ SPECIVO_NGINX_IP=10.99.0.2
 ```bash
 # .env
 TRUSTED_PROXY_HOPS=2
+# The outer proxy's address as the bundled nginx sees it. On the same host that is the
+# gateway of the proxy network, 10.213.47.4 with the default subnet.
+TRUSTED_PROXIES=["10.213.47.2/32","10.213.47.4/32"]
 ```
+
+只有在其他任何东西都无法直接访问已发布端口时，信任网关才是安全的：把端口绑定到回环地址（见下文），或用防火墙限制它。否则直接连接的客户端可以为连接数限制自行指定地址。
 
 - **主机上的 nginx**（例如持有证书并转发到 `127.0.0.1:9933` 的那个）：`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` 会追加客户端的地址。内置 nginx 随后追加 Docker 连接它时使用的地址，即 `proxy` 网络的网关（默认子网下为 `10.213.47.4`）。如果想让外层代理丢弃客户端发来的头，就用 `$remote_addr` 代替 `$proxy_add_x_forwarded_for`。
 - **Caddy**：`reverse_proxy` 把 `X-Forwarded-For` 设为客户端的地址，并且不会传递客户端发来的头，除非你配置了 Caddy 自己的 `trusted_proxies`。
 - **Traefik**：追加客户端的地址。入口点上的 `forwardedHeaders.insecure` 要保持关闭，这样客户端发来的头就不会被当成 Traefik 写的而原样传下去。
 - **Cloudflare**：追加访客的地址。这时 nginx 必须只接受来自 Cloudflare 的连接（用防火墙把发布的端口限制为 Cloudflare 的地址段），因为绕过 Cloudflare 的请求可以在多出来的那个条目中写入任何内容。
+
+**Docker 的用户态代理**。Docker 通过用户态代理转发已发布的端口时，连接是从 `proxy` 网络的网关（默认子网下为 `10.213.47.4`）到达 nginx 的，而不是从客户端。这样一来，对 nginx 和应用而言所有客户端都是同一个地址：按地址的限制和审计日志都无法区分客户端。可以按下文的方法用审计日志检查。在 Linux 上，在 `/etc/docker/daemon.json` 中关闭用户态代理（`{"userland-proxy": false}`，然后重启 Docker），让连接保留客户端的地址。如果你的 Docker 主机做不到这一点，就在前面保留一层外层代理，并按上文进行设置。
 
 `TRUSTED_PROXY_HOPS=1` 而又存在外层代理时，每个客户端显示的都是外层代理的地址。外层代理与 Specivo 在同一台主机上时，这个地址就是 `proxy` 网络的网关，默认子网下为 `10.213.47.4`。**如果审计日志、会话列表或“上次登录”的地址只显示这一个地址，你就需要设置 `TRUSTED_PROXY_HOPS=2`**。这种状态本身是安全的，但所有人共用一个限流桶，API 密钥的 IP 允许列表无法区分客户端，审计日志也无法显示请求来自哪里。而跳数大于实际代理层数时，客户端就能自行指定地址。请准确计数。
 
@@ -766,15 +781,47 @@ TRUSTED_PROXIES=["192.0.2.10/32"]
 
 ## 日历订阅 {#calendar-feeds}
 
-用户可以通过一个保密的订阅地址，在日历应用中订阅自己在 Specivo 中的日期（见[日历订阅](../getting-started/calendar-feeds.md)）。订阅功能默认开启。要在整个实例范围内关闭它，以管理员身份把实例设置 `calendar_feeds_enabled` 设为 `false`：
+用户可以通过一个保密的订阅地址，在日历应用中订阅自己在 Specivo 中的日期（见[日历订阅](../getting-started/calendar-feeds.md)）。订阅功能默认开启。
+
+### 关闭或开启订阅 {#turn-feeds-off-or-on}
+
+要在整个实例范围内关闭订阅，打开 **管理** 下的 **设置**，在 **日历订阅** 卡片中选择 **关闭** 并确认。也可以以管理员身份调用 API：
 
 ```bash
-curl -X PATCH https://specivo.example.com/api/v1/admin/settings/ \
+curl -X PATCH https://specivo.example.com/api/v1/admin/settings/calendar-feeds/ \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
-  -d '{"calendar_feeds_enabled": "false"}'
+  -d '{"enabled": false}'
 ```
 
-该设置为 `false` 期间，每个订阅地址都返回 404，任何人都不能创建订阅或为订阅更换地址；用户仍然可以列出和撤销自己的订阅。把它改回 `true`（或用 `null` 清除）即可重新开启：已有的地址恢复可用。
+关闭期间，每个订阅地址都返回 404，任何人都不能创建订阅或为订阅更换地址；用户仍然可以列出和吊销自己的订阅。重新开启（**开启**，或 `{"enabled": true}`）后，已有的地址恢复可用。对同一地址发送 `GET` 可以查看订阅是否开启。
+
+每次变更都会以 `calendar_feeds_switch_changed` 记入[审计日志](audit-log.md)，包含新旧状态和有效订阅的数量。关闭订阅也可以使用管理员的 API 密钥，便于事件响应自动化；开启则需要管理员登录操作，因为它会让所有已有地址重新生效。通用的 `PATCH /api/v1/admin/settings/` 不再修改 `calendar_feeds_enabled`：它返回 422 `setting_managed_elsewhere`，并指明这个接口。
+
+### 吊销某人的订阅 {#revoke-a-persons-feeds}
+
+要在不停用账户的情况下让某个人的所有订阅地址失效（手机丢了，或订阅地址被贴到了不该出现的地方），打开 **管理** 下的 **用户**，选择此人，在 **日历订阅** 卡片中选择 **吊销全部日历订阅** 并确认。也可以在已登录的会话中调用：
+
+```bash
+curl -X POST https://specivo.example.com/api/v1/admin/users/42/calendar-feeds/revoke/ \
+  -H "Authorization: Bearer $ADMIN_SESSION_TOKEN"
+```
+
+响应会给出吊销的订阅数量（`{"revoked": 2}`）。API 密钥会收到 403 `api_key_not_allowed`，也没有对应的 MCP 工具。这次吊销以 `calendar_feeds_revoked` 记入审计日志，包含数量，但绝不包含地址。其他人的订阅不受影响；此人之后可以新建订阅。此人的会话保持不变。
+
+### 让某人在所有设备上退出登录 {#sign-a-person-out-everywhere}
+
+该用哪个按钮：只有订阅地址泄露时，用 **吊销全部日历订阅**；怀疑有别人在使用这个账户时，用 **在所有设备上退出登录**。后者会一步结束此人在所有设备上的全部会话，并吊销其全部日历订阅。打开 **管理** 下的 **用户**，选择此人，在对应卡片中选择 **在所有设备上退出登录** 并确认。也可以在已登录的会话中调用：
+
+```bash
+curl -X POST https://specivo.example.com/api/v1/admin/users/42/sign-out-everywhere/ \
+  -H "Authorization: Bearer $ADMIN_SESSION_TOKEN"
+```
+
+响应会给出两个数量（`{"sessions_revoked": 3, "calendar_feeds_revoked": 2}`）。此人待确认的邮箱地址变更和未使用的密码重置链接也会失效。API 密钥、密码和账户状态不会改变：如有需要，再另外重置密码或停用账户。要让自己在所有设备上退出登录，请改用你自己的会话页面。API 密钥会收到 403 `api_key_not_allowed`，也没有对应的 MCP 工具。这一操作以 `member_change` 记入审计日志，动作为 `signed_out_everywhere`，并带有两个数量。
+
+只要 Specivo 结束某人的其他凭据，它就会自动吊销此人的订阅：管理员重置密码（在管理页面、API 或 `make reset-password` 中）、旧式密码到期、此人被迫修改密码、通过“忘记密码”邮件链接重置密码、此人的邮箱地址变更（由此人确认，或由管理员设置）、“在所有设备上退出登录”（此人自己操作、`POST /api/v1/auth/logout-all/`，或管理员操作）、停用账户，以及身份提供商删除此人（SCIM，或设为取消配置的后端通道注销）。每种情况都会在各自的审计记录中以 `calendar_feeds_revoked` 记下被吊销的订阅数。重新激活账户不会恢复其订阅：届时仍保留的订阅都会被吊销。此人主动修改自己的密码不会影响订阅。
+
+### 代理日志中的订阅地址 {#feed-addresses-in-proxy-logs}
 
 订阅的密钥是其 URL 路径的一部分（`/calendar/feeds/<token>.ics`，位于 `STEALTH_PREFIX` 之后）。内置 nginx 和 Specivo 自己的日志会把它截断到前 8 个字符。你放在 Specivo 前面的代理则会记录完整路径，除非你另行配置。对 nginx 而言，在访问日志中截断令牌，并把该路径的错误日志级别限制为严重错误：
 
@@ -832,9 +879,19 @@ MCP 响应是流式传输的。内置 nginx 已经为此配置好。如果 Speci
 
 - **内置 nginx** 只对上传路由 `/api/v1/projects/<key>/meetings/<n>/media/`（如果设置了 `STEALTH_PREFIX`，则位于它之后）把 50 MB 的请求体限制提高到固定的 2 GB 上限。它在请求体到达的同时就把它传给 Specivo，不缓冲到磁盘。Specivo 在读取请求体之前先检查调用者，并自行执行 `MEETING_MEDIA_MAX_SIZE_MB`（最大 `2000`），所以只需要在 `.env` 中修改这项限制。
 - **Specivo 前面你自己的代理**（主机上的 nginx、Caddy、Traefik、负载均衡器或 CDN）必须在该路由上接受大小为 `MEETING_MEDIA_MAX_SIZE_MB` 再加 1 MB 的请求体。nginx：在针对该路由（或整个 server）的 `location` 中设置 `client_max_body_size 501m;`。Caddy 和 Traefik 默认没有请求体限制。许多 CDN 把上传限制在 100 MB；在这类 CDN 后面，要把 `MEETING_MEDIA_MAX_SIZE_MB` 设得更低。超过代理限制的上传会被代理用它自己的 `413` 页面拒绝。
+- **播放和下载连接**（`.../media/stream/` 和 `.../media/download/`）按客户端地址限制：同时最多 20 个，超出返回 `429`。这里的地址是客户端的地址，由上面的代理设置决定；IPv6 客户端按 /64 网络计算，所以一台有很多地址的主机只有一份名额。整个实例同时最多可以有 200 个播放或下载连接。内置 nginx 会放弃 60 秒不读取数据的客户端（这是它的默认值，在这些路由上显式设置；每次写入都会重新计时，所以持续进行的慢速读取不会被切断）。
+- **上传连接**（`.../media/`）在内置 nginx 中同样有限制：每个客户端地址同时最多 4 个（与播放一样计算，IPv6 按 /64），这样同一地址后面的第二个人也有余地；整个实例最多 200 个；再多一个返回 `429`。只计上传，删除录制文件不计。nginx 在 Specivo 检查发送者身份之前就开始计数，所以这 200 个只是兜底：真正起作用的实例级上限是下文的 `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL`（默认 20），由 Specivo 在认证之后计数。下文的每用户上传上限也同样适用。与播放一样，在 nginx 不信任的你自己的代理之后（参见[代理之后的客户端地址](#client-addresses-behind-a-proxy)），所有客户端共用一个地址，整个实例同时只能有 4 个上传。如果 Specivo 在请求体到达之前就拒绝了上传，nginx 会停止转发请求体，在发出响应后关闭连接，并在最多 10 秒内丢弃客户端仍在发送的数据（`lingering_time`，在该路由上设置）；在此之前该连接仍计入限制。不使用内置 nginx 时，Specivo 的拒绝响应带有 `Connection: close`，Specivo 发出响应后就关闭连接，而不是读完剩下的请求体。如果你自己的代理以流式方式把请求体转发给 Specivo，它也会就此停止；如果它先缓冲整个请求体（nginx 的默认行为，`proxy_request_buffering on`），则已经接收完了。
+- **每用户的播放和下载**：`MEETING_MEDIA_MAX_STREAMS_PER_USER`（默认 10，`0` 关闭）限制一个用户同时打开的播放和下载响应数，不论来自哪些地址，这样一个账户就无法独占实例的 200 个连接。请求从被接受时开始计数，直到最后一个字节发出、请求失败或客户端离开；播放器的每个范围请求只在打开期间计数，`HEAD` 请求不计。再多一个会收到 `429`，代码为 `media_streams_busy`，并带有 `Retry-After: 5` 头，不写入审计日志。API 客户端应等待这么久再重试。会议页面和发言人页面上的播放器会自行重试：5 秒后重试，最多三次，播放器下方会显示一条简短提示；最后一次失败后，提示会说明其他标签页或应用中打开的录制文件太多，**重试** 按钮可以重新开始。通过 API 密钥的请求计入密钥所代表的人：此人自己的密钥，或为此人工作的智能体，都共用此人的名额，所以一个人的浏览器标签页、API 密钥和智能体加起来最多只能占这么多；不为任何人工作的智能体有自己的名额。计数保存在 Valkey 中；连不上 Valkey 时允许播放，并记录一条警告。
+  响应无法靠慢速读取来占住名额。下载在前 60 秒过后，如果最近 60 秒内每秒发送不足 8 KiB，就会被结束。播放只计算 Specivo 等待播放器读取的时间，因为浏览器会预先读取，然后在播完已缓存的内容之前停止读取，而暂停的播放器什么都不读：一次等待持续 2 分钟（播放器停止读取），或者在 60 秒这样的等待中播放器每秒读取不足 8 KiB 时（播放器自上次暂停以来已读取至少 480 KiB 后，30 秒或更长的等待算作暂停，而不是慢速读取），播放响应就会被结束。无论速度多快，两者都在 6 小时后结束。Specivo 会重置连接，丢弃仍在排队等待读取的内容。内置 nginx 在把已经从 Specivo 收到的内容（最多几 MB）转发完之后关闭自己这一端：停止读取的客户端会被 nginx 的 60 秒发送超时断开，涓流式读取的客户端也只能多保持这么一会儿连接。Specivo 会立即释放名额，并在 `INFO` 级别记录两行：`Ended a file response`，附带原因（`too_slow`、`stalled` 或 `too_long`），以及 `Reset the connection of an answer cut on purpose`。这两行都无需告警。其他任何未完成的响应也以同样方式重置，uvicorn 仍会在 `ERROR` 级别记录（`ASGI callable returned without completing response.`）。审计日志中不写入任何内容。以这种方式被断开连接的浏览器播放器，在需要更多数据时会用范围请求重新获取，并从停止处继续，播放不会中断；下载管理器也一样。短的范围请求从不受影响。内置 nginx 还会关闭读取方暂停了 60 秒的连接。重置需要镜像中 uvicorn 的选项 `--http specivo.core.http_protocol:AbortingHttpToolsProtocol`；如果你自己运行 uvicorn 而不带这个选项，连接要等读取方取走排队的内容后才会关闭。
+- **单个文件之外的限制**，每项都可以用 `0` 关闭，并且都在录制文件保存之前拒绝，磁盘上不留任何内容：
+    - `MEETING_MEDIA_PROJECT_QUOTA_GB`（默认 20）限制一个项目所有会议的录制文件总量，包括上传者无法打开的会议。会超出配额的上传会收到 `413`，代码为 `media_quota_exceeded`（单个文件超过 `MEETING_MEDIA_MAX_SIZE_MB` 时仍为 `media_too_large`）。替换会议的录制文件时，旧文件按已释放计算。调低配额不会删除任何内容，只会拒绝新的上传。
+    - `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS`（默认 2）限制一个用户同时进行的录制文件上传数：再多一个会收到 `429` `media_uploads_busy`，并带有 `Retry-After` 头。代表某人工作的智能体计入此人的名额，所以此人自己的密钥、浏览器和智能体共用这两个上传名额。计数保存在 Valkey 中；连不上 Valkey 时允许上传，并记录一条警告。
+    - `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL`（默认 20）限制整个实例同时进行的录制文件上传数。上传只有在通过认证、被允许上传到该会议并且没有超出其用户自己的上限之后才占用名额，所以没有有效凭据的请求永远不会占用名额。再多一个会收到同样的 `429` `media_uploads_busy`，并带有 `Retry-After: 30`；与上面一样，连不上 Valkey 时允许上传。内置 nginx 还把上传限制为每个客户端地址 4 个打开的连接、整个实例 200 个；这 200 个是在登录之前计数的兜底，所以这项设置要保持在 200 以下。你自己放在 Specivo 前面的代理也可以有自己的上限，同样要高于这一项。
+    - `MEETING_MEDIA_MIN_FREE_GB`（默认 2）让附件目录所在的卷保留这么多可用空间。Specivo 在上传前检查一次，按客户端声明的大小计算（没有声明时按允许的最大上传 `MEETING_MEDIA_MAX_SIZE_MB` 计算），之后每写入 1 MB 检查一次，文件全部到达后再检查一次：会使剩余空间低于该值的上传会收到 `507` `insufficient_storage`，已写入的部分文件会被删除。附件与 PostgreSQL 共用一个卷时，要把它设得远高于零，这样磁盘写满也不会让数据库停下来。这里的大小按二进制计算：1 GB 为 1024³ 字节。
+- **上传速度**：上传在第一分钟之后，每 60 秒内必须至少带来 8 KiB/s 的数据，最多可暂停 60 秒，并且必须在按 256 KiB/s 传完其大小所需的时间内结束（大小按声明值计算，没有声明时按 `MEETING_MEDIA_MAX_SIZE_MB` 计算），但至少总有 10 分钟：默认 500 MB 时约为 33 分钟。更慢的上传会收到 `408` `request_timeout`，已写入的部分文件会被删除，其上传名额也会释放。崩溃的 worker 遗留的部分文件，在大约 2 小时 45 分钟未被改动后，会由一个每小时运行的作业删除。该作业用自己的时钟比较文件的修改时间：API 和媒体 worker 运行在不同主机上并共用附件卷时，要保持它们的时钟同步（NTP）。
 - **播放和下载**有各自的路由：`/api/v1/projects/<key>/meetings/<n>/media/stream/` 通过 HTTP 范围请求播放录制文件，所以可以跳到任意位置；`.../media/download/` 用于下载。凡是可以打开该会议的人都能使用这两个路由，访问会记入[审计日志](audit-log.md#meeting-recordings)。通用的附件路由（`/api/v1/attachments/<id>/...`）绝不会提供录制文件。内置 nginx 原样传递 `Range`，不缓冲也不缓存，并且在这两个路由上每个客户端地址最多允许 20 个打开的连接（超出返回 `429`）。代理默认会传递 `Range` 头；不要去掉它，也不要缓存这些响应。nginx 按与它建立连接的地址统计连接数：在你自己的代理之后，或者由 Docker 的用户态代理发布 nginx 端口时，所有客户端共用一个地址；如果有很多人同时播放录制文件，就调高 `nginx/default.conf` 中的 `limit_conn`。
 - **保留期**：项目经理可以设置 `meeting_media_retention_days`（项目设置，`PATCH /api/v1/projects/<key>/`）。worker 每天一次，删除该项目中举行时间（以结束时间为准，没有则以开始时间为准）早于这个天数的会议的录制文件。转录文本会保留。`0`（默认）表示保留录制文件。如果录制文件上传到一场本身已超过保留期的会议，它会在下一次运行时被删除。
-- **客户端**：通过浏览器会话上传录制文件时要发送 `X-CSRF-Token` 头，Specivo 自己的页面就是这样做的；`csrf_token` 表单字段只在不超过附件大小限制的表单中才会被读取。使用 API 密钥时两者都不需要。
+- **客户端**：通过浏览器会话上传录制文件时要发送 `X-CSRF-Token` 头，Specivo 自己的页面就是这样做的；没有这个头时，上传会立即被拒绝并返回 `403`，Specivo 也绝不会在请求体中查找 `csrf_token` 表单字段。使用 API 密钥时两者都不需要。
 
 ### 录制文件元数据（ffprobe） {#recording-metadata}
 
@@ -850,15 +907,24 @@ MCP 响应是流式传输的。内置 nginx 已经为此配置好。如果 Speci
     - worker 进程不可转储，所以 ffprobe 虽然以同一用户运行，也无法通过 `/proc` 读取它的环境变量（Valkey 密码）或内存。在无法设置这一点的环境中，worker 不会启动，任何工具都不会运行；
     - worker 进程自身一次只处理一个任务（`--pool=solo`），它是容器的 PID 1：被劫持的 ffprobe 既杀不掉它，也无法让它停止；ffprobe 遗留的任何进程，即使在其进程组之外，也会在运行结束后被杀掉。
 
-    每次 ffprobe 运行还有自己的限制：`FFPROBE_TIMEOUT_SECONDS` 秒的实际耗时（超时后其进程组被杀掉）、CPU 秒数、`MEDIA_TOOL_MEMORY_MB` 的内存、1 MiB 的输出、只能访问本地文件、只启用允许的媒体类型对应的解复用器（不支持会打开其他文件的播放列表或 concat 列表），以及干净的环境变量。离开 worker 的只有固定的失败代码，绝不包含 ffprobe 自己的消息；它返回的元数据中没有自由文本：流类型、容器、编解码器和 profile 名称都来自固定列表，版本号符合一个简短的模式，其余都是有界的数值。任何其他形式的结果，主 worker 一律拒绝。
+    每次 ffprobe 运行还有自己的限制，在启动前用 `prlimit` 设置：`FFPROBE_TIMEOUT_SECONDS` 秒的实际耗时（超时后其进程组被杀掉）、CPU 秒数、`MEDIA_TOOL_MEMORY_MB` 的内存、1 MiB 的输出、64 个打开的文件，并且不生成 core dump。它只启用允许的媒体类型对应的解复用器（不支持会打开其他文件的播放列表或 concat 列表），并使用干净的环境变量。离开 worker 的只有固定的失败代码，绝不包含 ffprobe 自己的消息；它返回的元数据中没有自由文本：流类型、容器、编解码器和 profile 名称都来自固定列表，版本号符合一个简短的模式，其余都是有界的数值。任何其他形式的结果，主 worker 一律拒绝。
 
-    **剩余风险**：worker 能以只读方式看到所有录制文件，而不只是它正在探测的那一个。通过解码器漏洞被劫持的 worker 可以读取其他会议的录制文件，而它唯一的出口是所探测录制文件的元数据，该会议的读者能看到这些元数据。由于没有自由文本，每次探测能通过数值（时长、码率、大小、时间）带出的信息大约只有一千比特（约 170 字节），而每次上传只探测一次。只把所探测的那个文件交给 worker，是计划中的改进。
+    **沙箱**：ffprobe 运行在由内核强制执行的沙箱中，解码器漏洞无法关闭它：
+
+    - worker 打开录制文件，把已打开的文件交给 ffprobe；ffprobe 不接收任何文件名；
+    - **Landlock** 只允许 ffprobe 按路径打开它的系统库（`/usr` 之类）和它自己的可执行文件：打不开其他录制文件，也打不开 `/proc` 或 `/tmp`。它不能以写入方式打开任何文件，也不能创建、重命名或删除文件；它唯一能写的输出，是 worker 交给它的标准输出和标准错误；
+    - **seccomp** 拒绝套接字、`ptrace`、读写其他进程的内存、`io_uring`、以写入方式打开任何文件、修改文件的大小、权限、所有者、时间或扩展属性、向 ffprobe 自身以外的任何进程发送信号、监视目录（`inotify`、`fanotify`），以及 ffprobe 从不需要的内核接口（匿名内存文件、密钥环、BPF、`userfaultfd`、性能计数器、命名空间和挂载）。
+
+    这需要启用了 Landlock 的 Linux 5.13 或更高版本（2022 年以来的大多数发行版；用 `cat /sys/kernel/security/lsm` 检查其中是否有 `landlock`）、seccomp 配置允许 Landlock 调用的容器运行时（当前的 Docker 版本都允许；不允许时 worker 的启动日志行会说明），以及能读取已打开文件的 ffprobe 6.0 或更高版本（`-media` 镜像带有 FFmpeg 7.1、`prlimit` 和 libseccomp）。`docker compose logs celery-media` 中的启动日志行还会写明内核的 Landlock 版本：从版本 3（Linux 6.2）起 Landlock 自己就会拒绝截断文件，从版本 4（6.7）起拒绝 TCP，从版本 6（6.12）起拒绝向沙箱外发送信号；在更旧的内核上，这三项都由 seccomp 负责。缺少任何一部分时，什么都不会运行：worker 在启动时记录 "ffprobe cannot be sandboxed here (…)"，元数据显示为 **不可用**，并带有 `sandbox_unavailable`；与其他可能自行消失的失败一样，它会被重试（见下文的 **重试**）。`MEDIA_ALLOW_UNSANDBOXED=true` 允许 ffprobe 在无法启用沙箱的主机上不经沙箱运行；它只用于开发机（macOS），绝不能用于服务器，Linux 上的 `celery-media` worker 会忽略它。
+
+    **剩余风险**：ffprobe 只能通过已打开的文件看到它正在探测的那个录制文件，但 `celery-media` worker 进程本身仍以只读方式挂载着所有录制文件。沙箱内的解码器漏洞无法访问它们。被探测文件自身的元数据能带出的内容与以前相同：数值（时长、码率、大小、时间），每次探测大约一千比特，只有该文件所属会议的读者能看到，而他们本来就可以下载这个录制文件。
 - **`MEDIA_VALKEY_PASSWORD`**：由 `make configure` 生成。内置 Valkey 每次启动时都用它创建 `specivo-media` 用户；在 `.env` 中设置之前，Compose 会报 "MEDIA_VALKEY_PASSWORD is not set" 并停止。
 - **自己的 Valkey**：`REDIS_URL` 指向服务栈之外的服务器时，要按 `docker-compose.yml` 中的规则（`user specivo-media` 那一行）在该服务器上创建这个用户，设置 `MEDIA_REDIS_URL=redis://specivo-media:<password>@<host>:6379/0`，并在 `docker-compose.override.yml` 中把 `celery-media` 接入一个能访问该服务器的网络。
 - **不使用 Docker**：从发行版安装 FFmpeg（`apt install ffmpeg`、`dnf install ffmpeg`、`brew install ffmpeg`），或者设置 `FFPROBE_PATH`。最好的做法是为媒体队列单独运行一个 worker：以无特权用户运行，访问不到你的数据库和互联网；环境变量中只有 `REDIS_URL`（对应一个类似 `specivo-media` 的 Valkey 用户）、`SPECIVO_MEDIA_WORKER=1` 和上面那些变量；对录制文件目录（`MEDIA_INPUT_DIR`，默认 `data/attachments/meeting-media`）有读取权限；启动命令为 `celery -A specivo.tasks worker --queues=media --pool=solo --without-gossip --without-mingle --without-heartbeat`。小规模部署也可以改在主 worker 中运行探测：设置 `MEDIA_QUEUE=celery` 和 `MEDIA_ALLOW_UNISOLATED=true`，并用 `-media` 镜像运行 `celery-worker`（使用 Docker 时，只有这个镜像包含 ffprobe）。这样不需要 ACL 用户，但 ffprobe 会与你的数据库凭据和密钥运行在一起；没有设置 `MEDIA_ALLOW_UNISOLATED` 时，该 worker 会拒绝执行，元数据显示为 **不可用**。
 - **没有 ffprobe**（未安装，或 `FFPROBE_PATH` 指向不存在的位置）：录制文件照常上传和播放；它们的元数据为 **不可用**，不会删除任何内容。
 - **检查**：管理控制台有一张 **媒体元数据** 卡片，显示媒体 worker 上报的 ffprobe 版本（它在启动时和每小时上报一次；上报结果三小时后过期）；如果 worker 没有找到 ffprobe，或者没有任何 worker 上报过，卡片上会有相应说明。`docker compose logs celery-media` 会显示同样的一行（"Media tools: ffprobe ..."）。只有在有媒体 worker 上报过的情况下，探测任务才会入队，这样它们就不会堆积在一个没人读取的队列里：在此之前，录制文件一直处于等待中状态。
 - **重试**：一个每小时运行的作业会把丢失的探测（消息代理或 worker 曾经宕机）以及因可能自行消失的原因而失败的探测（文件缺失、超时、没有 ffprobe）在六小时后重新入队，最多尝试五次；之后录制文件显示为 `failed`，并带有 `gave_up`。升级之前保存的录制文件也由同一个作业探测。
+- **重新探测**：修复了原因之后（安装了 ffprobe、修好了挂载、启动了媒体 worker），已放弃的录制文件和发现 ffprobe 不可用的录制文件不会自动重新探测。这时管理控制台上的 **媒体元数据** 卡片会显示它们的数量和一个 **重新探测** 按钮；在主机上也可以运行 `make reprobe-media`（在运行中的 `api` 容器内：`docker compose exec api python -m specivo.cli.reprobe_media`；`--count` 只统计数量）。两者都会选取所有 `failed: gave_up` 和所有 `unavailable` 的录制文件，绝不包括其他失败（也不包括曾使 ffprobe 崩溃的录制文件），重置其尝试次数并把探测排入队列：立即排入 100 个，之后每小时运行的作业每小时最多排入 100 个，并有自己的重试，所以积压很多时需要几个小时。已经处于等待中的录制文件不受影响。对单场会议，管理员可以在会议详情中（**元数据**）看到录制文件的元数据状态；状态为失败或不可用时（不论原因，包括 `unreadable` 和 `ffprobe_crashed`）会显示 **重新探测**。如果 ffprobe 再次发现文件无法读取，上传的文件会被删除，与上传时一样。曾使 ffprobe 崩溃的录制文件在探测成功之前一直仅限下载；探测成功后，它又能在页面内播放，审计日志会记录 `meeting_media_download_only_lifted`。管理 API 提供同样的操作（`POST /api/v1/admin/meeting-media/reprobe/`、`POST /api/v1/admin/meeting-media/{meeting_id}/reprobe/`）。每个请求都以 `meeting_media_reprobe_requested` 记入审计。
 
 ### 无法读取的上传文件会被删除 {#rejected-recordings}
 
@@ -870,7 +936,7 @@ MCP 响应是流式传输的。内置 nginx 已经为此配置好。如果 Speci
 
 这次删除会以 `meeting_media_rejected` 记入审计，包含会议、文件 id、原因，以及 Specivo 自己对文件开头若干字节的检查结果（`main_side`：这些字节看起来同样不像可接受的媒体类型时为 `agree`，看起来像时为 `disagree`）。这项检查只作记录，不会推翻判定结果。文件名绝不会写入日志。要替换文件，重新上传即可（必要时先转换格式）。
 
-除此之外，没有其他情况会删除上传的文件：没有 ffprobe 或媒体 worker、超时、ffprobe 因触及限制被杀掉或崩溃、无法打开文件（权限问题），或者以任何其他方式失败但并未判定数据无效时，文件都会保留并可以播放。可能自行消失的失败会重试；崩溃不会重试，这样一个专门用来让解析器崩溃的文件就不会被一遍又一遍地解析。让 ffprobe 崩溃的文件会保留，但对任何人（包括管理员）都永远不会播放：它只能被下载（类型为 `application/octet-stream`），会议页面会说明原因。
+除此之外，没有其他情况会删除上传的文件：没有 ffprobe 或媒体 worker、超时、ffprobe 因触及限制被杀掉或崩溃、无法打开文件（权限问题），或者以任何其他方式失败但并未判定数据无效时，文件都会保留并可以播放。可能自行消失的失败会重试；崩溃不会重试，这样一个专门用来让解析器崩溃的文件就不会被一遍又一遍地解析。让 ffprobe 崩溃的文件会保留，但对任何人（包括管理员）都永远不会播放：它只能被下载（类型为 `application/octet-stream`），会议页面会说明原因。再次上传相同的字节（按 SHA-256 比较）时，不论上传到哪个项目的哪场会议，从上传起就仅限下载，不等它自己的探测运行。上传者看到的是通常的提示，看不到另一个文件的任何细节（它的项目、会议或上传者），不过在探测运行之前就仅限下载的录制文件，确实表明相同的字节曾在实例的某处让 ffprobe 崩溃。审计日志会记录 `meeting_media_download_only_inherited`。这项检查要求原文件仍然存在：原文件被删除或替换后，相同的字节在自己的探测等待期间又可以播放。与所有仅限下载的录制文件一样，这个副本只有在对它的探测成功后才能再次在页面内播放。
 
 **已接受的风险**：判定来自媒体 worker，而它解析的是不可信的文件。通过解码器漏洞被劫持的媒体 worker，可以把交给它的录制文件（新上传的文件和失败探测的重试）说成无法读取，从而让它们被删除。**数量异常**会让这种情况显现出来：整个实例一小时内出现超过 10 次拒绝时，会记录一条警告，管理控制台的 **媒体元数据** 卡片会显示 "Unusual number of rejected recordings"（被拒绝的录制文件数量异常）。请保留数据目录的备份。
 
@@ -977,6 +1043,11 @@ REALTIME_ENABLED=false
 | `GIT_HOOK_UNKNOWN_RATE_LIMIT_PER_MINUTE` | 一个客户端地址每分钟可以向不匹配任何集成的 hook URL 发送的请求数，或者签名错误的请求数。默认 `30`。 |
 | `HERMES_EVENT_MAX_BODY_BYTES` | [Hermes 接收器](../ai-agents/hermes-events.md)接受的最大事件请求体；更大的返回 413。默认 `1048576`（1 MB），最小 `1024`。 |
 | `HERMES_EVENT_RATE_LIMIT_PER_MINUTE` | 一个客户端地址每分钟可发送的 Hermes 事件数，超出后 Specivo 返回 429。默认 `600`。 |
+| `SPEECH_WEBHOOK_MAX_BODY_BYTES` | [语音服务](../integrations/speech-service.md)接收端接受的最大事件请求体；更大的请求返回 413。默认 `262144`（256 KB），至少 `1024`。 |
+| `SPEECH_WEBHOOK_RATE_LIMIT_PER_MINUTE` | 一个客户端地址每分钟可发送的语音服务事件数，超出后 Specivo 返回 429。默认 `600`。 |
+| `SPEECH_REQUEST_TIMEOUT_SECONDS` | Specivo 等待语音服务响应的秒数。默认 `30`。 |
+| `SPEECH_TRANSFER_TIMEOUT_SECONDS` | 向语音服务上传或从语音服务下载时等待数据的秒数。默认 `600`。 |
+| `SPEECH_ALLOW_LOOPBACK` | 允许使用回环地址（`127.0.0.1`、`::1`）上的语音服务。默认 `false`：在容器内，回环地址就是 Specivo 自己。用于开发时在容器之外运行的实例。 |
 | `AI_USAGE_INGEST_RATE_LIMIT_PER_MINUTE` | 一个账户每分钟可以向 [AI 使用接收 API](../ai-agents/reporting-ai-usage.md) 发送的批次数，超出后 Specivo 返回 429。默认 `60`。 |
 | `WEBHOOK_TIMEOUT` | 外发 webhook 在请求的每个步骤（连接、发送、读取响应）上可花费的秒数。默认 `30`；一次完整的尝试总会在 60 秒后被中断。 |
 
