@@ -47,6 +47,10 @@ gap**, **Moves with its parent**). Each follower keeps its duration and its dela
 
 A change that moves no other issue saves straight away, without the dialog.
 
+Once the dates are saved the page reloads and says what changed at the top, for example **Dates
+saved: 3 issues moved.** Screen readers read the same message out. Close it with the **×** button;
+it is shown only once.
+
 The cascade is all or nothing. If it would have to move an issue you can't edit, the dialog lists that
 issue under **Blocked** with the reason, and **Apply** stays disabled.
 
