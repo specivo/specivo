@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 from specivo.core.i18n import gettext as _
+from specivo.core.i18n import pgettext
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS
 from specivo.models.speech_job import (
     KIND_CONVERT,
@@ -246,7 +247,7 @@ def _actions(refusals: dict[str, str | None]) -> list[Action]:
     actions = []
     for kind, label, hint in (
         (KIND_TRANSCRIBE, _("Transcribe"), _("Send the recording for a transcript.")),
-        (KIND_CONVERT, _("Convert"), _("Make a playback copy every browser plays.")),
+        (KIND_CONVERT, pgettext("speech job", "Convert"), _("Make a playback copy every browser plays.")),
     ):
         code = refusals.get(kind)
         if code == meeting_jobs.CODE_OPEN:

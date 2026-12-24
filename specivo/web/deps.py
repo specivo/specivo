@@ -383,10 +383,10 @@ def get_templates(theme: str = "default") -> Jinja2Templates:  # noqa: C901, PLR
     templates.env.loader = ChoiceLoader(loaders)
 
     # i18n: install gettext callables for {% trans %} support
-    from specivo.core.i18n import gettext, ngettext
+    from specivo.core.i18n import gettext, ngettext, pgettext
 
     templates.env.add_extension("jinja2.ext.i18n")
-    templates.env.install_gettext_callables(gettext, ngettext)  # type: ignore[attr-defined]  # added by the i18n extension
+    templates.env.install_gettext_callables(gettext, ngettext, pgettext=pgettext)  # type: ignore[attr-defined]  # added by the i18n extension
     # The active request locale, for <html lang> (read by the frontend's
     # Intl date formatting) and anything else that needs the language code.
     from specivo.core.i18n import get_locale

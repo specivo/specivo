@@ -111,6 +111,33 @@ def test_expected_native_translations():
             deactivate()
 
 
+def test_context_keeps_same_english_words_apart():
+    """A msgctxt gives a word its own translation where it sits."""
+    from specivo.core.i18n import activate, deactivate, gettext, pgettext
+
+    activate("zh")
+    try:
+        assert pgettext("speech job", "Convert") == "转换"
+        assert gettext("Convert") == "换算"
+        assert pgettext("transcript player", "Upcoming") == "即将播放"
+        assert gettext("Upcoming") == "即将举行"
+    finally:
+        deactivate()
+
+
+def test_templates_can_call_pgettext():
+    """The template environment has pgettext for msgctxt entries."""
+    from specivo.core.i18n import activate, deactivate
+    from specivo.web.deps import get_templates
+
+    activate("zh")
+    try:
+        rendered = get_templates().env.from_string('{{ pgettext("transcript player", "Upcoming") }}').render()
+    finally:
+        deactivate()
+    assert rendered == "即将播放"
+
+
 def _catalog_files() -> list:
     from pathlib import Path
 
