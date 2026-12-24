@@ -96,6 +96,9 @@ _DESTRUCTIVE = (
     "specivo_complete_sprint",
     # Removes an untouched issue already generated for the skipped occurrence.
     "specivo_skip_recurrence_occurrence",
+    # Ops list, forget: forget deletes a remembered speaker label (a later hand mapping remembers it anew);
+    # forgetting it again finds nothing.
+    "specivo_series_speakers",
 )
 
 # Writes that leave the same state when repeated with the same arguments.
@@ -146,6 +149,9 @@ _ADDITIVE = (
     # Ops link, unlink, create_issue, decision, action_item: a repeated link answers "already
     # linked", but create_issue adds an issue every time. An unlinked link can be made again.
     "specivo_link_passage",
+    # Ops list, propose, accept, reject: propose adds proposals every time; accept creates an object
+    # once (a repeat is already_decided); nothing is deleted.
+    "specivo_meeting_proposals",
     "specivo_add_comment",
     "specivo_append_wiki",
     # dry_run=false moves issues by a plan; a repeat finds the dates changed and is refused (plan_changed).
@@ -176,8 +182,11 @@ _ADDITIVE = (
 # A transcript import (dry_run=false) adds passages; mode='replace' deletes the transcript it replaces.
 # Ops edit, split, merge, delete: a split adds a passage each time, and delete and merge
 # remove one (its text stays only in the transcript's history).
+# Ops status, transcribe, convert: each start sends the recording again; a conversion with
+# replace_original deletes the original recording once its copy is stored.
 _ADDITIVE_AND_DESTRUCTIVE = (
     "specivo_import_transcript",
+    "specivo_meeting_speech",
     "specivo_edit_passage",
     "specivo_ai_subscriptions",
     "specivo_ai_reimbursement_claims",

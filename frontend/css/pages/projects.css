@@ -4,7 +4,11 @@
 .project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: var(--sp-space-lg); }
 .project-card { padding: var(--sp-space-xl); border-left: 3px solid transparent; transition: border-color 0.15s, box-shadow 0.15s; cursor: pointer; }
 .project-card:hover { box-shadow: var(--sp-shadow-md); }
-.project-card-archived { opacity: 0.7; }
+/* Archived: set back on the page colour with faded text, and named by the "Archived" pill
+   (never opacity: --sp-text-faded in tokens.css). */
+.card.project-card-archived { background: var(--sp-bg-page); color: var(--sp-text-faded); }
+.project-card-archived .project-card-members .avatar-sm { border-color: var(--sp-bg-page); }
+.project-card-archived :is(.project-card-desc, .project-stats-breakdown strong) { color: var(--sp-text-faded); }
 .project-card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-space-sm); }
 .project-card-name { font-weight: 600; font-size: var(--sp-font-size-md); display: flex; align-items: center; gap: var(--sp-space-sm); }
 .project-card-key { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); background: var(--sp-bg-input); padding: 2px 6px; border-radius: 3px; }
@@ -61,7 +65,13 @@
 .sp-webhook-url { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); overflow-wrap: anywhere; }
 .sp-webhook-meta { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-top: 2px; }
 .sp-webhook-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); }
-.sp-webhook-off .sp-webhook-main { opacity: 0.6; }
+/* Disabled webhook or repository: faded text plus the "disabled" word in its meta line. */
+.sp-webhook-off .sp-webhook-main,
+.sp-webhook-off :is(.sp-webhook-url, .sp-repo-provider, .sp-repo-name) { color: var(--sp-text-faded); }
+@media (forced-colors: active) {
+  .sp-webhook-off .sp-webhook-main, .sp-webhook-off :is(.sp-webhook-url, .sp-repo-name) { color: GrayText; }
+}
+.sp-webhook-off-label { font-weight: 600; }
 .sp-webhook-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--sp-space-xs) var(--sp-space-md); }
 .sp-webhook-reveal { margin: var(--sp-space-md) var(--sp-space-lg); }
 .sp-webhook-secret { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm); }
@@ -84,7 +94,7 @@
 .sp-webhook-status-failed::before { background: var(--sp-danger); }
 
 /* Project settings — Repositories tab (list and log layout shared with the Webhooks tab) */
-.sp-repo-provider { display: inline-flex; padding: 1px 8px; border-radius: 10px; font-size: var(--sp-font-size-xs); font-weight: 500; background: var(--sp-bg-muted); border: 1px solid var(--sp-border); color: var(--sp-text-secondary); margin-right: var(--sp-space-xs); }
+.sp-repo-provider { display: inline-flex; padding: 1px 8px; border-radius: 10px; font-size: var(--sp-font-size-xs); font-weight: 500; background: var(--sp-bg-input); border: 1px solid var(--sp-border); color: var(--sp-text-secondary); margin-right: var(--sp-space-xs); }
 .sp-repo-name { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); overflow-wrap: anywhere; }
 .sp-repo-setup { margin-top: var(--sp-space-sm); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
 .sp-repo-setup ol { margin: var(--sp-space-xs) 0 0; padding-left: 1.25rem; }
@@ -92,7 +102,7 @@
 .sp-repo-field { margin-top: var(--sp-space-sm); }
 .sp-repo-field-label { font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-muted); margin-bottom: 2px; }
 .sp-repo-detail { font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow-wrap: anywhere; max-width: 420px; }
-.sp-repo-status { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; font-size: var(--sp-font-size-xs); font-weight: 500; white-space: nowrap; background: var(--sp-bg-muted); color: var(--sp-text-secondary); }
+.sp-repo-status { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; font-size: var(--sp-font-size-xs); font-weight: 500; white-space: nowrap; background: var(--sp-bg-input); color: var(--sp-text-secondary); }
 .sp-repo-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .sp-repo-status-accepted { background: var(--sp-info-subtle); color: var(--sp-info); }
 .sp-repo-status-processed { background: var(--sp-success-subtle); color: var(--sp-success-text); }

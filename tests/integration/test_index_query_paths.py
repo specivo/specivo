@@ -127,12 +127,18 @@ async def issue_world(db_session: AsyncSession) -> SimpleNamespace:
 
 
 async def test_the_journals_and_issues_of_a_project_use_the_covering_indexes(db_session, issue_world) -> None:
+    await db_session.execute(text("SET LOCAL statement_timeout = '60s'"))
     world = issue_world
     sql = f"SELECT * FROM journals WHERE issue_id = {world.issue_id} ORDER BY sequence"
     assert "uq_journals_issue_sequence" in await _indexes_used(db_session, sql, "journals")
     sql = f"SELECT * FROM journals WHERE project_id = {world.project.id} ORDER BY created_at DESC LIMIT 50"
     assert "idx_journals_project_created" in await _indexes_used(db_session, sql, "journals")
+    # Both indexes lead with project_id. The ID index also covers the unordered projection.
     sql = f"SELECT id FROM issues WHERE project_id = {world.project.id}"
+    used = await _indexes_used(db_session, sql, "issues")
+    assert used & {"ix_issues_project_id_id", "ix_issues_project_created"}, used
+
+    sql = f"SELECT id FROM issues WHERE project_id = {world.project.id} ORDER BY created_at DESC LIMIT 20"
     assert "ix_issues_project_created" in await _indexes_used(db_session, sql, "issues")
     sql = f"SELECT id FROM issues WHERE project_key = '{world.project.key}' AND sequence_number = 42"
     assert "uq_issue_display_key" in await _indexes_used(db_session, sql, "issues")

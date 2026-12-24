@@ -40,6 +40,7 @@ from specivo.models.decision import Decision, DecisionDecider, DecisionLink
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
 from specivo.models.meeting_action_item import MeetingActionItem
+from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.meeting_series import (
     MeetingSeries,
     MeetingSeriesParticipant,
@@ -94,6 +95,7 @@ async def fingerprint(db: AsyncSession, cw: CanaryWorld) -> dict[str, Any]:
         MeetingLink,
         PassageLink,
         MeetingActionItem,
+        MeetingProposal,
         Decision,
         ExternalParticipant,
         Attachment,
@@ -180,7 +182,7 @@ async def _participants_body(client: AsyncClient, cw: CanaryWorld) -> dict:
 
 async def _transcript_body(client: AsyncClient, cw: CanaryWorld) -> dict:
     files = {"file": ("more.vtt", vtt(("Alex Kim", "One more line.")), "text/vtt")}
-    return {"files": files, "data": {"mode": "append", "force": "true"}}
+    return {"files": files, "data": {"mode": "append", "force_redactions": "true"}}
 
 
 async def _preview_body(client: AsyncClient, cw: CanaryWorld) -> dict:
@@ -270,6 +272,23 @@ async def _item_delete(client: AsyncClient, cw: CanaryWorld, who: str) -> Respon
     return await _item_request("DELETE", f"{last}/", client, cw, who)
 
 
+async def _proposal_request(suffix: str, client: AsyncClient, cw: CanaryWorld, who: str, **kw: Any) -> Response:
+    return await call(client, cw.world, who, "POST", f"{_base(cw)}/proposals/{suffix}", **kw)
+
+
+async def _proposal_create(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
+    item = {"kind": "action_item", "payload": {"text": "Agent proposal"}, "passage_numbers": [3]}
+    return await _proposal_request("", client, cw, who, json={"items": [item]})
+
+
+async def _proposal_accept(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
+    return await _proposal_request(f"{cw.proposal_id}/accept/", client, cw, who)
+
+
+async def _proposal_reject(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
+    return await _proposal_request(f"{cw.proposal_id}/reject/", client, cw, who)
+
+
 async def _decision_from_meeting(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
     return await call(
         client, cw.world, who, "POST", f"{_base(cw)}/decisions/",
@@ -334,6 +353,13 @@ async def _occurrence(client: AsyncClient, cw: CanaryWorld, who: str) -> Respons
 async def _purge(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
     redactions = (await _json(client, cw, "author", f"{_base(cw)}/redactions/"))["items"]
     return await call(client, cw.world, who, "POST", f"{_base(cw)}/redactions/{redactions[0]['id']}/purge/")
+
+
+async def _undo(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
+    redactions = (await _json(client, cw, "author", f"{_base(cw)}/redactions/"))["items"]
+    return await call(
+        client, cw.world, who, "POST", f"{_base(cw)}/redactions/{redactions[0]['id']}/undo/", json={"confirm": True}
+    )
 
 
 async def _split(client: AsyncClient, cw: CanaryWorld, who: str) -> Response:
@@ -422,6 +448,9 @@ WRITES: tuple[WriteCase, ...] = (
         "POST",
         "/api/v1/projects/{}/meetings/{}/transcript/",
         _req_with("POST", lambda cw: f"{_base(cw)}/transcript/", _transcript_body),
+        ok=(403,),
+        writes=False,
+        note="the transcript has redactions: only an instance administrator in a browser imports over them",
     ),
     WriteCase(
         "passage.edit",
@@ -451,6 +480,15 @@ WRITES: tuple[WriteCase, ...] = (
         note="administrators only",
     ),
     WriteCase(
+        "redaction.undo",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/redactions/{}/undo/",
+        _undo,
+        ok=(401, 403, 404),
+        writes=False,
+        note="instance administrators in a browser only: every key is refused",
+    ),
+    WriteCase(
         "verify.set",
         "POST",
         "/api/v1/projects/{}/meetings/{}/verify/",
@@ -472,6 +510,33 @@ WRITES: tuple[WriteCase, ...] = (
     WriteCase(
         "media.delete", "DELETE", "/api/v1/projects/{}/meetings/{}/media/", _media_delete, depends=("media.upload",)
     ),
+    WriteCase(
+        "speech.transcribe",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/speech/transcribe/",
+        _req("POST", lambda cw: f"{_base(cw)}/speech/transcribe/", json={"confirm_restricted": True}),
+        ok=(409,),
+        writes=False,
+        note="the canary world has no speech connection: speech_not_available after every access check",
+    ),
+    WriteCase(
+        "speech.convert",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/speech/convert/",
+        _req("POST", lambda cw: f"{_base(cw)}/speech/convert/", json={"confirm_restricted": True}),
+        ok=(409,),
+        writes=False,
+        note="the canary world has no speech connection: speech_not_available after every access check",
+    ),
+    WriteCase(
+        "speech.import",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/speech/jobs/{}/import/",
+        _req("POST", lambda cw: f"{_base(cw)}/speech/jobs/1/import/", json={"mode": "append"}),
+        ok=(404,),
+        writes=False,
+        note="no transcript waits in the canary world; test_meeting_speech_results imports one by visibility",
+    ),
     WriteCase("action_item.create", "POST", "/api/v1/projects/{}/meetings/{}/action-items/", _item_create),
     WriteCase("action_item.update", "PATCH", "/api/v1/projects/{}/meetings/{}/action-items/{}/", _item_patch),
     WriteCase("action_item.issue", "POST", "/api/v1/projects/{}/meetings/{}/action-items/{}/issue/", _item_issue),
@@ -481,6 +546,25 @@ WRITES: tuple[WriteCase, ...] = (
         "/api/v1/projects/{}/meetings/{}/action-items/{}/",
         _item_delete,
         depends=("action_item.create",),
+    ),
+    WriteCase("proposal.create", "POST", "/api/v1/projects/{}/meetings/{}/proposals/", _proposal_create),
+    WriteCase(
+        "proposal.accept",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/proposals/{}/accept/",
+        _proposal_accept,
+        ok=(403,),
+        writes=False,
+        note="agent_accept_not_allowed: the project has ai_agent_confirm off",
+    ),
+    WriteCase(
+        "proposal.reject",
+        "POST",
+        "/api/v1/projects/{}/meetings/{}/proposals/{}/reject/",
+        _proposal_reject,
+        ok=(403,),
+        writes=False,
+        note="agent_accept_not_allowed: the project has ai_agent_confirm off",
     ),
     WriteCase("decision.from_meeting", "POST", "/api/v1/projects/{}/meetings/{}/decisions/", _decision_from_meeting),
     WriteCase(
@@ -614,18 +698,47 @@ MISSING = 999_999
 _ORDER = (
     "meeting.update", "meeting.participants", "meeting.link.create", "meeting.link.delete", "transcript.import",
     "passage.edit", "speaker.map", "verify.set", "verify.clear", "media.upload", "media.delete",
+    "speech.transcribe", "speech.convert", "speech.import",
     "finding.dismiss", "action_item.create", "action_item.update", "action_item.issue", "action_item.delete",
-    "decision.from_meeting",
+    "proposal.create", "proposal.accept", "proposal.reject", "decision.from_meeting",
     "decision.from_ref", "decision.update", "excerpt.create", "excerpt.update", "excerpt.delete", "excerpt.issue",
     "passage_link.create", "passage_link.confirm", "passage_link.reject", "passage_link.delete", "guest.update",
     "guest.delete", "series.occurrence", "meeting.create.outside", "meeting.create.inside", "passage.redact",
-    "redaction.purge", "passage.split", "passage.merge", "passage.delete", "meeting.delete",
+    "redaction.purge", "redaction.undo", "passage.split", "passage.merge", "passage.delete", "meeting.delete",
 )  # fmt: skip
 WRITES = tuple(sorted(WRITES, key=lambda case: _ORDER.index(case.id)))
 
 #: Write routes of the area that are not meeting writes, or have no agent path, with the reason.
 EXEMPT_WRITES: dict[tuple[str, str], str] = {
+    (
+        "POST",
+        "/api/v1/admin/meeting-media/reprobe/",
+    ): "administrators only; resets probe states and queues probes, returns counts only",
+    (
+        "POST",
+        "/api/v1/admin/meeting-media/{}/reprobe/",
+    ): "administrators only; resets one recording's probe state, returns counts only",
     ("POST", "/api/v1/admin/links/rebuild/"): "administrators only; queues a rebuild of derived graph rows",
+    (
+        "PATCH",
+        "/api/v1/admin/speech/connection/",
+    ): "global administrators only; saves the speech service connection, no meeting data in or out",
+    (
+        "POST",
+        "/api/v1/admin/speech/connection/check/",
+    ): "global administrators only; asks the speech service for its capabilities",
+    (
+        "POST",
+        "/api/v1/admin/speech/connection/webhook/",
+    ): "global administrators only; registers the speech webhook endpoint again",
+    (
+        "POST",
+        "/api/v1/integrations/speech/webhook/",
+    ): "the speech service's signed receiver: no session or key, answers 204 or an error with no content",
+    (
+        "POST",
+        "/api/v1/integrations/speech/webhook",
+    ): "the same receiver without the trailing slash (the service follows no redirects)",
     (
         "POST",
         "/api/v1/projects/{project_key}/links/rebuild/",
@@ -671,6 +784,10 @@ EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/projects/{}/meeting-series/"): "creates a project-visible series: nothing restricted to bind",
     ("PATCH", "/api/v1/projects/{}/meeting-series/{}/"): "a project-visible series",
     ("DELETE", "/api/v1/projects/{}/meeting-series/{}/"): "a project-visible series",
+    (
+        "DELETE",
+        "/api/v1/projects/{}/meeting-series/{}/speakers/{}/",
+    ): "forgets a label of a project-visible series; a restricted meeting leaves no memory (series.speakers)",
     (
         "POST",
         "/api/v1/projects/{}/decisions/{}/links/",

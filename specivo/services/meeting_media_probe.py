@@ -53,23 +53,26 @@ across the instance log a warning and show on the admin dashboard
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import Select, and_, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.core.after_commit import AfterCommitQueue
-from specivo.core.constants import MEETING_MEDIA_SUBDIR
-from specivo.models.attachment import Attachment
+from specivo.core.constants import MEDIA_PROBE_KEPT_DOWNLOAD_ONLY, MEETING_MEDIA_SUBDIR
+from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.meeting import Meeting
 from specivo.schemas.media_probe import ProbeResult
 from specivo.services import domain_events
 from specivo.services.media_probe import playability
+from specivo.services.meeting_media_access import DOWNLOAD_ONLY_ERRORS
 from specivo.services.meeting_media_jobs import attempts, queue_each, since
 
 logger = logging.getLogger(__name__)
@@ -80,6 +83,8 @@ _PENDING_KEY = "meeting_media_probe:pending"
 PROBE_EXPIRES_SECONDS = 3000
 #: Attempts in all before a recording's probe is given up.
 MAX_ATTEMPTS = 5
+#: Probes the hourly sweep queues at most per run; an administrator's "probe again" queues as many at once.
+SWEEP_BATCH = 100
 #: A probe queued this long ago without a result is queued again.
 RETRY_PENDING_AFTER = timedelta(minutes=10)
 #: A probe that failed for a reason that may pass is tried again after this long.
@@ -94,6 +99,7 @@ RETRYABLE: tuple[str, ...] = (
     "ffprobe_not_found",
     "ffprobe_not_runnable",
     "not_isolated",
+    "sandbox_unavailable",
     "probe_error",
     "no_result",
 )
@@ -136,6 +142,12 @@ def _queue_committed(items: list[tuple[int, int]]) -> None:
 _pending: AfterCommitQueue[tuple[int, int]] = AfterCommitQueue(_PENDING_KEY, _queue_committed)
 
 
+def queue_on_commit(session: AsyncSession, items: Iterable[tuple[int, int]]) -> None:
+    """Queue the probe of each ``(meeting_id, attachment_id)`` once the session's transaction commits."""
+    for item in items:
+        _pending.append(session, item)
+
+
 def pending_probes(session: AsyncSession) -> list[tuple[int, int]]:
     """The probes the session's transaction will queue when it commits (tests)."""
     return _pending.pending(session)
@@ -147,6 +159,83 @@ def _attempts() -> ColumnElement[int]:
 
 def _since(field: str) -> ColumnElement[datetime]:
     return since(Meeting.media_probe, field)
+
+
+def _state(*pairs: Any) -> ColumnElement[Any]:
+    """A new probe state from *pairs* (``jsonb_build_object``), keeping the current one's download-only mark.
+
+    The mark (``MEDIA_PROBE_KEPT_DOWNLOAD_ONLY``) is set when a recording whose
+    probe crashed ffprobe is probed again (``meeting_media_reprobe``); it
+    survives every state but a stored result.
+    """
+    kept = Meeting.media_probe[MEDIA_PROBE_KEPT_DOWNLOAD_ONLY]
+    return func.jsonb_strip_nulls(func.jsonb_build_object(*pairs, MEDIA_PROBE_KEPT_DOWNLOAD_ONLY, kept))
+
+
+def kept_download_only() -> ColumnElement[bool]:
+    """Whether the probe state carries the download-only mark (``MEDIA_PROBE_KEPT_DOWNLOAD_ONLY: true``), as SQL."""
+    return func.coalesce(Meeting.media_probe.contains({MEDIA_PROBE_KEPT_DOWNLOAD_ONLY: True}), False)
+
+
+@dataclass(frozen=True)
+class CrashedCopy:
+    """A recording on the instance with the same bytes as a new upload, served download only (:func:`crashed_copy`)."""
+
+    meeting_id: int
+    attachment_id: int
+
+
+def _crashed_or_kept() -> ColumnElement[bool]:
+    """A recording whose probe crashed ffprobe, or one kept download only while it is probed again, as SQL.
+
+    The same rule as ``meeting_media_access.download_only``.
+    """
+    code = func.split_part(Meeting.media_probe["error"].astext, ":", 1)
+    return or_(
+        and_(Meeting.media_probe_status == "failed", code.in_(tuple(DOWNLOAD_ONLY_ERRORS))),
+        and_(Meeting.media_probe_status.in_((PENDING, "failed", "unavailable")), kept_download_only()),
+    )
+
+
+def crashed_copy_statement(content_hash: str) -> Select[int, int]:
+    """The lookup of :func:`crashed_copy`: ``(meeting_id, attachment_id)``, the oldest match first."""
+    return (
+        select(Meeting.id, Attachment.id)
+        .join(Meeting, Meeting.media_attachment_id == Attachment.id)
+        .where(
+            Attachment.container_type == literal(MEETING_CONTAINER, literal_execute=True),
+            Attachment.content_hash == content_hash,
+            _crashed_or_kept(),
+        )
+        .order_by(Attachment.id)
+        .limit(1)
+    )
+
+
+async def crashed_copy(session: AsyncSession, content_hash: str) -> CrashedCopy | None:
+    """A recording anywhere on the instance with *content_hash* that is served download only; else None.
+
+    A file that crashed ffprobe once stays suspect when the same bytes come
+    back, in any meeting of any project: the new copy is kept download only
+    from the start (:func:`keep_download_only`), not played inline while its
+    own probe is pending. One indexed lookup
+    (``ix_attachments_meeting_content_hash``; the container type is inlined
+    so the partial index applies to a prepared statement too).
+    """
+    if not content_hash:
+        return None
+    row = (await session.execute(crashed_copy_statement(content_hash))).first()
+    return None if row is None else CrashedCopy(int(row[0]), int(row[1]))
+
+
+def keep_download_only(meeting: Meeting) -> None:
+    """Set the download-only mark on the meeting's pending probe state; it is lifted only by a probe that succeeds.
+
+    Only on a recording just stored (:func:`schedule` made it ``pending``).
+    """
+    if meeting.media_attachment_id is None or meeting.media_probe_status != PENDING:
+        raise ValueError("the download-only mark goes on a stored recording whose probe is pending")
+    meeting.media_probe = {**(meeting.media_probe or {}), MEDIA_PROBE_KEPT_DOWNLOAD_ONLY: True}
 
 
 def _holds(meeting_id: int, attachment_id: int) -> ColumnElement[bool]:
@@ -176,7 +265,7 @@ async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, now:
             .values(
                 media_probe_status="failed",
                 media_playable="unknown",
-                media_probe={"error": "outside_media_dir", "attempts": 0, "at": now.isoformat()},
+                media_probe=_state("error", "outside_media_dir", "attempts", 0, "at", now.isoformat()),
             )
             .execution_options(synchronize_session=False)
         )
@@ -188,7 +277,7 @@ async def claim(session: AsyncSession, meeting_id: int, attachment_id: int, now:
             media_probe_status=PENDING,
             media_duration_ms=None,
             media_playable=None,
-            media_probe=func.jsonb_build_object("attempts", _attempts() + 1, "queued_at", now.isoformat()),
+            media_probe=_state("attempts", _attempts() + 1, "queued_at", now.isoformat()),
         )
         .execution_options(synchronize_session=False)
     )
@@ -217,7 +306,7 @@ def _validated(raw: Any) -> ProbeResult:
         return ProbeResult(status="failed", error="invalid_result")
 
 
-def _stored_values(result: ProbeResult, attempts: int, now: datetime) -> dict[str, Any]:
+def _stored_values(result: ProbeResult, attempts: int, now: datetime, kept: bool) -> dict[str, Any]:
     if result.status == "ok" and result.probe is not None:
         return {
             "media_probe_status": "ok",
@@ -225,10 +314,13 @@ def _stored_values(result: ProbeResult, attempts: int, now: datetime) -> dict[st
             "media_probe": result.probe.model_dump(mode="json"),
             "media_playable": playability(result.probe)[0],
         }
+    state: dict[str, Any] = {"error": result.error or "unknown", "attempts": attempts, "at": now.isoformat()}
+    if kept:
+        state[MEDIA_PROBE_KEPT_DOWNLOAD_ONLY] = True
     return {
         "media_probe_status": result.status,
         "media_duration_ms": None,
-        "media_probe": {"error": result.error or "unknown", "attempts": attempts, "at": now.isoformat()},
+        "media_probe": state,
         "media_playable": "unknown",
     }
 
@@ -248,14 +340,20 @@ async def apply_result(
     :func:`rejected` verdict discards the upload (see the module docstring).
     The caller commits.
     """
-    attempts = await session.scalar(
-        select(_attempts()).where(_holds(meeting_id, attachment_id), Meeting.media_probe_status == PENDING)
-    )
-    if attempts is None:
+    row = (
+        await session.execute(
+            select(_attempts(), kept_download_only()).where(
+                _holds(meeting_id, attachment_id), Meeting.media_probe_status == PENDING
+            )
+        )
+    ).first()
+    if row is None:
         return None
+    attempts, kept = row
     result = _validated(raw)
-    values = _stored_values(result, int(attempts), now)
     discard = rejected(result)
+    # A discarded upload leaves no file to keep download only.
+    values = _stored_values(result, int(attempts), now, bool(kept) and not discard)
     if discard:
         values.update(
             media_attachment_id=None,
@@ -277,8 +375,38 @@ async def apply_result(
     if meeting is not None:
         if discard:
             await _discard(session, meeting, attachment_id, str(result.error), now)
+            restore_original(session, meeting)
+        elif kept and result.status == "ok":
+            await _audit_download_only_lifted(session, meeting, attachment_id)
+        if not discard and result.status == "ok":
+            from specivo.services.speech import playback_copy
+
+            await playback_copy.drop_replaced_original(session, meeting)
         await domain_events.meeting_media_changed(session, meeting, None)
     return result
+
+
+async def _audit_download_only_lifted(session: AsyncSession, meeting: Meeting, attachment_id: int) -> None:
+    """Audit ``meeting_media_download_only_lifted``: a recording kept download only probed fine and plays again.
+
+    Kept download only: it crashed ffprobe and was probed again, or it has
+    the bytes of one that did (:func:`crashed_copy`).
+
+    The verdict comes from the media worker, which is not trusted; the row
+    makes the lifted restriction visible.
+    """
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED,
+        user_id=None,
+        resource_type="meeting",
+        resource_id=meeting.id,
+        project_id=meeting.project_id,
+        details={"number": meeting.number, "attachment_id": attachment_id},
+    )
+    logger.warning("Meeting media: the recording of meeting %d probed fine and plays inline again", meeting.id)
 
 
 #: Rejections across the instance within the window past which the media worker looks suspect.
@@ -296,6 +424,23 @@ def _main_side_check(path: Path, declared: str | None) -> str:
     except OSError:
         return "missing"
     return "disagree" if sniff(head, declared) is not None else "agree"
+
+
+def restore_original(session: AsyncSession, meeting: Meeting) -> bool:
+    """A rejected playback copy gives way to the original kept next to it: the original is the recording again.
+
+    It is probed again (its metadata went with the copy's). False when no
+    original was kept.
+    """
+    original = meeting.media_original_attachment_id
+    if original is None or meeting.media_attachment_id is not None:
+        return False
+    meeting.media_attachment_id = original
+    meeting.media_original_attachment_id = None
+    meeting.media_deleted_at = None
+    meeting.media_deleted_by_id = None
+    schedule(session, meeting)
+    return True
 
 
 async def _discard(session: AsyncSession, meeting: Meeting, attachment_id: int, code: str, now: datetime) -> None:
@@ -403,7 +548,7 @@ async def give_up(session: AsyncSession, now: datetime) -> int:
         .values(
             media_probe_status="failed",
             media_playable="unknown",
-            media_probe=func.jsonb_build_object("error", "gave_up", "attempts", _attempts(), "at", now.isoformat()),
+            media_probe=_state("error", "gave_up", "attempts", _attempts(), "at", now.isoformat()),
         )
         .execution_options(synchronize_session=False)
     )

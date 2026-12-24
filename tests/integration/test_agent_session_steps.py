@@ -252,8 +252,10 @@ async def test_the_parent_page_labels_each_step_with_its_thread(client: AsyncCli
     html = await _get(client, f"{sw.base}{sw.main.id}/", sw.tw.manager)
     assert 'data-testid="as-thread-filter"' in html
     options = [o.split('data-thread="')[1].split('"')[0] for o in html.split('data-testid="as-thread-option"')[1:]]
-    assert options[:2] == ["all", "main"] and options[-1] == "unassigned"
-    assert set(options[2:-1]) == {str(r.id) for r in sw.subs.values()}
+    assert options[:3] == ["all", "main", "unassigned"]
+    assert set(options[3:]) == {str(r.id) for r in sw.subs.values()}
+    # Three subagents fit the first row: no "Show more".
+    assert 'data-testid="as-thread-more"' not in html
     assert sorted(_kinds(html)) == sorted(
         ["main", "subagent", "subagent", "subagent", "unassigned", "subagent", "subagent"]
     )
@@ -272,6 +274,15 @@ async def test_the_thread_filter_lists_one_threads_steps(client: AsyncClient, sw
     # The full page takes the same filter.
     page = await _get(client, f"{sw.base}{sw.main.id}/", sw.tw.manager, thread=str(sw.subs["s2"].id))
     assert len(_rows(page)) == 2
+
+
+async def test_the_chosen_subagent_chip_is_marked(client: AsyncClient, sw: StepsWorld) -> None:
+    s1 = str(sw.subs["s1"].id)
+    html = await _get(client, f"{sw.base}{sw.main.id}/timeline/", sw.tw.manager, thread=s1)
+    chip = html.split(f'data-thread="{s1}"')[0].rsplit("<a ", 1)[1]
+    assert "sp-as-thread-option--on" in chip and 'aria-current="true"' in chip
+    all_chip = html.split('data-thread="all"')[0].rsplit("<a ", 1)[1]
+    assert "aria-current" not in all_chip
 
 
 async def test_page_lists_and_stored_counts_agree(client: AsyncClient, sw: StepsWorld) -> None:

@@ -83,7 +83,7 @@
   </div>
 
   <div class="sp-section-label">{% trans %}Repeats{% endtrans %}</div>
-  <div class="sp-series-rule" data-testid="series-rule-controls">
+  <div data-testid="series-rule-controls">
     {{ recurrence_controls("sp-sf", post=true, with_end=true, errors=errors) }}
   </div>
   <div class="form-group">
@@ -101,7 +101,7 @@
     {{ field_error("location") }}
   </div>
 
-  <fieldset class="form-group sp-fieldset-plain sp-meeting-visibility">
+  <fieldset class="form-group sp-fieldset-plain">
     <legend class="form-label">{% trans %}Who can open it{% endtrans %}</legend>
     <label class="sp-meeting-choice">
       <input type="radio" name="visibility" value="project" {{ 'checked' if form.visibility != 'participants' else '' }}>
@@ -119,7 +119,7 @@
   {% set allow_new_guest = false %}
   {% include "pages/meetings/_participants_field.html" %}
 
-  <fieldset class="form-group sp-fieldset-plain sp-series-topics"
+  <fieldset class="form-group sp-fieldset-plain"
             x-data="meetingSeriesTopics"
             @sp-series-topic-pick="add($event.detail)"
             data-testid="series-topics"
@@ -144,6 +144,9 @@
         </li>
       </template>
     </ul>
+    {% if form.hidden_topics %}
+    <p class="form-hint" data-testid="series-hidden-topics">{% trans count=form.hidden_topics %}%(count)s topic you cannot see stays on the series.{% pluralize %}%(count)s topics you cannot see stay on the series.{% endtrans %}</p>
+    {% endif %}
     <p class="sp-visually-hidden" role="status" aria-live="polite" x-text="announcement"></p>
     <div class="sp-meeting-people-field">
       <label class="form-hint" for="sp-sf-topic">{% trans %}Add an issue{% endtrans %}</label>

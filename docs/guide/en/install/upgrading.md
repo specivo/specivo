@@ -180,6 +180,153 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 After that there is no way back except your backup.
 
+## Upgrading to 0.21.0
+
+### The bundled nginx reads the proxy settings
+
+The bundled nginx now reads `TRUSTED_PROXIES` and `TRUSTED_PROXY_HOPS` from `.env` too, to take the
+client's address from `X-Forwarded-For` (see [Client addresses behind a proxy](configuration.md#client-addresses-behind-a-proxy)).
+If your outer proxy is in front of nginx, list it in `TRUSTED_PROXIES` as well.
+The `/health/` route now checks the client's address, so an uptime monitor that reaches it through an
+outer proxy is refused with `403` unless its address is allowed (see the proxy settings above).
+
+### ffprobe runs in a sandbox
+
+`celery-media` now runs each ffprobe under `prlimit`, Landlock and seccomp, and hands it only the
+recording it probes (see [Recording metadata](configuration.md#recording-metadata)). No action is
+needed with the bundled `-media` image on Linux 5.13 or later with Landlock enabled. A
+self-managed media worker needs ffprobe 6.0 or later, `prlimit` (util-linux) and libseccomp. After
+the upgrade, `docker compose logs celery-media` should show "ffprobe runs sandboxed". If it says "ffprobe
+cannot be sandboxed here", probes are refused (`sandbox_unavailable`) until the host is updated;
+recordings still upload and play, and are probed again by the usual retries (up to five,
+six hours apart).
+
+### Re-uploaded files that crashed ffprobe stay download only (migration `0177`)
+
+An upload with the same bytes as a recording whose probe crashed ffprobe, or that is kept download
+only, is now download only from the start, in any project (see [Unreadable uploads are deleted](configuration.md#rejected-recordings)).
+Migration `0177` adds a partial index on the content hash of meeting recordings, built
+concurrently; no action is needed.
+
+### Concurrent recording uploads are capped by Specivo, after sign-in
+
+The instance-wide cap on recording uploads running at once moved from the bundled nginx into
+Specivo: `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` (default 20, `0` turns it off) counts only
+uploads that are authenticated and allowed, so requests without valid credentials can no longer
+take every upload slot. One upload more gets `429` `media_uploads_busy` with `Retry-After: 30`.
+The per-user cap, `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS`, now counts an agent's uploads against
+the person it acts for, as playback already did. The bundled nginx's instance-wide upload cap goes
+from 20 to 200 and stays as a backstop. No action is needed; if you raised nginx's cap in a copy
+of `nginx/default.conf`, set the new setting instead (see [Meeting recordings](configuration.md#meeting-recordings)).
+
+### Calendar feeds: their own switch, and revoked with the account's credentials
+
+`calendar_feeds_enabled` now changes only through `PATCH /api/v1/admin/settings/calendar-feeds/`
+(`{"enabled": false}`) or the **Calendar feeds** card in **Administration**, **Settings**; every
+change is audited. The generic `PATCH /api/v1/admin/settings/` refuses the key with 422
+`setting_managed_elsewhere`: update scripts that set it there. The current value carries over.
+Feeds are now also revoked by an administrator's password reset, a forced password change,
+a reset through the "forgot password" email link, an email address change, expiring legacy
+passwords, "sign out everywhere", deactivation and an identity provider's deprovisioning. An
+administrator can revoke all feeds of one person, or sign a person out everywhere (every session
+and feed, `POST /api/v1/admin/users/{id}/sign-out-everywhere/`; see
+[Calendar feeds](configuration.md#calendar-feeds)). Feeds of accounts deactivated before the upgrade
+answer 404 as before, and are revoked when such an account is reactivated. No action is needed.
+
+### Session-only actions need a fresh sign-in
+
+Actions reserved to a person in the browser now need the browser's own session. These are the
+session-only administration actions (SSO settings, password resets, accounts created with a
+password, unlocking and reactivating accounts, keys and Hermes receiver secrets for other users,
+turning calendar feeds on, revoking a person's feeds), redacting, purging and undoing transcript
+text, reading redacted text, confirming links as a person, creating or rotating your calendar
+feeds, and connecting an SSO account or signing in again there to change your email. A login
+token is refused there with 403 `api_key_not_allowed`, whether it is sent as
+`Authorization: Bearer` or as the session cookie. Browser sessions from before the upgrade are
+refused there too: sign in again once.
+
+### Redactions list the issues that hold copied words (migration `0179`)
+
+An issue created from meeting passages now records that it holds, or may hold, the passages' words,
+and redacting a passage lists the issues that still hold them (see
+[Issues and decisions that hold a copy of the words](../projects/meeting-review.md#issues-and-decisions-that-hold-a-copy-of-the-words)).
+In a meeting with a redaction, new issues get the link to the passages, never the words. Earlier
+versions did not record whether the quote was copied, so migration `0179` (new table
+`passage_quote_copies`) marks every issue created from passages before the upgrade as "may hold the
+words": every redaction of that meeting lists them. An issue whose link to the passages was removed
+before the upgrade has no record and is not listed; if you redact such a meeting, check those issues
+yourself. No action is needed otherwise.
+
+### Redactions also list decisions and issues made from action items (migration `0180`)
+
+A redaction now also lists the decisions whose source is a selection or a passage of the meeting,
+and the issues made from the meeting's action items (see
+[Issues and decisions that hold a copy of the words](../projects/meeting-review.md#issues-and-decisions-that-hold-a-copy-of-the-words)).
+Migration `0180` adds `decision_id` to `passage_quote_copies` and records, as "may hold the words",
+every existing decision with an excerpt of a meeting as its source and every issue made from an
+action item. A decision whose passages were deleted before the upgrade
+lost its excerpt and is not listed. In the REST response, `quote_copies` gets a `decisions` list and
+every entry a `kind` (`issue` or `decision`); `hidden_count` counts both. No action is needed.
+
+### Transcript import: two confirmations instead of `force`
+
+The transcript import no longer takes `force`. Two flags confirm its two consequences, and neither
+implies the other: `force_links` lets a replace remove the links, decisions and action items on the
+current passages, and `force_redactions` lets an import into a transcript with redactions bring the
+file's text back, hidden words included. This applies to the REST upload
+(`POST /api/v1/projects/{key}/meetings/{n}/transcript/`, as form or JSON fields) and to the MCP
+tool `specivo_import_transcript`. An import without a flag it needs answers `409`
+`transcript_has_links` or `transcript_has_redactions`, or `transcript_needs_confirmation` when both
+are missing; `details.confirmations` lists each `code` with the `flag` that confirms it. A REST
+request that still sends `force` is refused with `422` (field `force`). The audit event
+`meeting_transcript_imported` records `force_links` and `force_redactions` instead of `force`.
+Update scripts and agents that send `force`; nothing else needs doing.
+
+### Three avatar colours are a little darker (migration `0200`)
+
+Initials on `#5B8C5A`, `#B85C4A` and `#6B7B8D` stayed below 4.5:1 contrast, so the default avatar
+palette now has `#4F7D4E`, `#B65947` and `#5F6F80` instead. Migration `0200` replaces the old
+values in the `avatar_color_palette` setting and in each person's chosen avatar colour; other
+colours stay. No action is needed.
+
+### Remembered speakers keep the label as first heard (migration `0201`)
+
+A meeting series now stores each remembered speaker label as it was first written ("Team Lead"), next to
+the lower-case form matching uses. Migration `0201` adds the column and fills it with the lower-case
+label for the speakers remembered before the upgrade: their original case cannot be recovered. To show
+one as written, forget it on the series page and map it again. Series answers (REST) gain
+`hidden_topics`, the number of standing topics the caller cannot see. No action is needed.
+
+### Speech jobs for meetings (migration `0205`)
+
+Projects can send meeting recordings to a connected speech service for a transcript or a playback
+copy (see [Transcribe or convert with the speech service](../projects/meetings.md#transcribe-or-convert-with-the-speech-service)).
+Migration `0205` adds the table `speech_jobs` and the nullable column
+`meetings.media_original_attachment_id`; existing meetings keep their recording. Every project starts
+with the `speech` setting off, so nothing is sent until a project opts in. A connection in webhook
+mode with a key without the `webhooks` scope is now saved and polls instead of being refused. No
+action is needed.
+
+### Importing into a transcript with redactions needs an administrator in the browser
+
+An import into a meeting with redactions, whether it replaces the transcript or adds after it, now
+needs an instance administrator signed in in a browser, as undoing a redaction does. An API key, an
+agent or a login token gets `403` `transcript_redactions_forbidden` whatever the flags say, and the
+refused attempt is recorded in the security audit log as `meeting_transcript_import_refused` (see
+[Importing a transcript](../projects/meetings.md#importing-a-transcript)). A meeting stays redacted after a
+replace or a purge until each redaction is undone. Scripts and agents that import into such meetings
+need a person to do it instead; nothing else needs doing.
+
+### Speech service connection, meeting proposals and undoing redactions (migrations `0178`, `0203`, `0204`)
+
+Migration `0203` adds the empty table `speech_connection`; an instance without a speech service
+behaves as before (see [Speech service connection](../integrations/speech-service.md)). Migration
+`0204` adds the table `meeting_proposals` and four columns on `meetings` that record who wrote a
+summary through an accepted proposal: agents propose a summary, decisions, action items and links,
+and people accept them on the **Summary and outcomes** tab (see
+[Reviewing proposals](../projects/meetings.md#reviewing-proposals)). Migration `0178` lets the
+transcript history record an administrator's undo of a redaction. No action is needed.
+
 ## Upgrading to 0.20.0
 
 After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.

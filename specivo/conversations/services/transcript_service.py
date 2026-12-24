@@ -30,14 +30,32 @@ Import
       decision or an action item that blocks it (the checks registered with
       :func:`register_link_check`: passage links,
       :mod:`specivo.services.passage_link_hooks`), unless
-      ``force`` is set, which the audit row records; the links go with the
+      ``force_links`` is set, which the audit row records; the links go with the
       passages (``passage_hooks.on_clear``: no foreign key crosses the schemas).
     - ``append`` adds the passages after the last one; a meeting holds at
       most the policy's passage cap (``TRANSCRIPT_MAX_MEETING_PASSAGES``; 422
       ``transcript_too_long``).
-    - A meeting with redactions takes an import only with ``force`` (409
-      ``transcript_has_redactions``): the file would bring the hidden words
-      back (:mod:`specivo.conversations.services.transcript_redaction`).
+    - A meeting with redactions takes an import only with ``force_redactions``
+      (409 ``transcript_has_redactions``): the file would bring the hidden
+      words back (:mod:`specivo.conversations.services.transcript_redaction`).
+    - The flag is a confirmation, not a right: an import into a meeting with
+      redactions brings back what they hid, which is what undoing a redaction
+      does, so it needs the undo right as well
+      (``redaction_undo.can_undo``: an instance administrator in a browser
+      session). Anyone else (a meeting manager, any API key or agent, a login
+      token sent as Bearer, MCP) gets 403 ``transcript_redactions_forbidden``
+      whatever the flags, checked under the locks after the confirmation
+      (so the 409 above is unchanged) and before anything is written; the
+      refusal is audited (``transcript_import_refused``: codes and flags,
+      no text). This holds for an append too: the file appended may hold
+      the very words a redaction hid (the original file, or the speech
+      service's transcript of the recording), and nothing tells them apart.
+    - The two flags confirm different consequences, so neither implies the
+      other. Both are checked under the locks before anything is written; a
+      refusal lists every consequence still unconfirmed in
+      ``details["confirmations"]`` (``code`` and the ``flag`` that confirms
+      it). One left keeps its own code; both give 409
+      ``transcript_needs_confirmation``.
     - ``offset_ms`` is added to every time in both modes (an append of the
       second half of a recording).
 
@@ -64,7 +82,7 @@ Import
     are stored (a replace resets them, an append adds to them), one
     ``passage_revisions`` row of action ``import`` records who imported, and
     on whose behalf, and an audit event ``meeting_transcript_imported`` is
-    written (number, mode, counts, ``force`` and how many labels were matched
+    written (number, mode, counts, ``force_links``, ``force_redactions`` and how many labels were matched
     automatically; never text or labels).
 
 An agent acting for a person (a service account whose key works for
@@ -79,10 +97,11 @@ escapes it.
 
 from __future__ import annotations
 
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import Request
 from sqlalchemy import Select, delete, func, insert, select
@@ -93,7 +112,13 @@ from specivo.conversations import ports
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.passage import ACTION_IMPORT, Passage, Speaker, normalize_label
-from specivo.conversations.policy import EVENT_TRANSCRIPT_IMPORTED, ConversationPolicy, TranscriptOwner, policy_for
+from specivo.conversations.policy import (
+    EVENT_TRANSCRIPT_IMPORT_REFUSED,
+    EVENT_TRANSCRIPT_IMPORTED,
+    ConversationPolicy,
+    TranscriptOwner,
+    policy_for,
+)
 from specivo.conversations.schemas.transcript import (
     ImportMode,
     ParsedPassageOut,
@@ -103,7 +128,13 @@ from specivo.conversations.schemas.transcript import (
     TranscriptImportOut,
     TranscriptPreviewOut,
 )
-from specivo.conversations.services import passage_hooks, passage_revisions, transcript_parsing, transcript_redaction
+from specivo.conversations.services import (
+    passage_hooks,
+    passage_revisions,
+    redaction_undo,
+    transcript_parsing,
+    transcript_redaction,
+)
 from specivo.conversations.services.conversation_service import take_numbers
 from specivo.conversations.services.speaker_service import SpeakerService, speaker_names
 from specivo.conversations.transcripts import ParsedPassage, ParseIssue, ParseResult
@@ -125,6 +156,11 @@ CODE_INVALID = "transcript_invalid"
 CODE_HAS_LINKS = "transcript_has_links"
 CODE_TOO_LONG = "transcript_too_long"
 CODE_HAS_REDACTIONS = "transcript_has_redactions"
+CODE_NEEDS_CONFIRMATION = "transcript_needs_confirmation"
+CODE_REDACTIONS_FORBIDDEN = "transcript_redactions_forbidden"
+#: The option that confirms each consequence an import is refused for until it is confirmed.
+FLAG_LINKS = "force_links"
+FLAG_REDACTIONS = "force_redactions"
 
 #: What an import makes of the owner: held, with an imported transcript.
 OWNER_STATUS_HELD = "held"
@@ -140,7 +176,7 @@ _speakers = SpeakerService()
 
 
 def register_link_check(check: LinkCheck) -> None:
-    """Make a replace without ``force`` refuse while *check* finds something linked to the meeting's passages.
+    """Make a replace without ``force_links`` refuse while *check* finds something linked to the meeting's passages.
 
     The passage link, decision and action item services register theirs; until
     they exist nothing is linked and a replace always goes ahead.
@@ -178,7 +214,76 @@ class TranscriptUpload:
     format: str | None = None
     mode: ImportMode = MODE_REPLACE
     offset_ms: int = 0
-    force: bool = False
+    #: Confirms that a replace removes the links, decisions and action items on the old passages.
+    force_links: bool = False
+    #: Confirms that the import brings back text that was redacted from the transcript.
+    force_redactions: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Consequences:
+    """What an import would do beyond storing the file: how many passages a replace removes, and why to ask."""
+
+    existing: int = 0
+    links: bool = False
+    redactions: bool = False
+
+
+def _needs_confirmation(consequences: _Consequences, upload: TranscriptUpload) -> AppError | None:
+    """The 409 for the consequences *upload* has not confirmed, naming the flag of each; None when all are."""
+    pending: list[tuple[str, str, str]] = []
+    if consequences.redactions and not upload.force_redactions:
+        message = _("Parts of this transcript were redacted; importing brings the file's text back, hidden words too.")
+        pending.append((CODE_HAS_REDACTIONS, FLAG_REDACTIONS, message))
+    if consequences.links and not upload.force_links:
+        message = _("Passages of this transcript are linked; replacing it removes those links.")
+        pending.append((CODE_HAS_LINKS, FLAG_LINKS, message))
+    if not pending:
+        return None
+    flags = " ".join(f"{flag}=true" for _code, flag, _message in pending)
+    details = {"confirmations": [{"code": code, "flag": flag} for code, flag, _message in pending]}
+    code = pending[0][0] if len(pending) == 1 else CODE_NEEDS_CONFIRMATION
+    reasons = " ".join(m for _code, _flag, m in pending)
+    return AppError(
+        code=code,
+        message=_("%(reasons)s Import again with %(flags)s to go ahead.") % {"reasons": reasons, "flags": flags},
+        status_code=409,
+        details=details,
+    )
+
+
+def _redactions_forbidden() -> AppError:
+    """403 ``transcript_redactions_forbidden``: only who may undo a redaction may import over one."""
+    return AppError(
+        code=CODE_REDACTIONS_FORBIDDEN,
+        message=_(
+            "Parts of this transcript were redacted. Importing over it brings the hidden words back, "
+            "which only an instance administrator signed in in a browser may do; API keys, agents and "
+            "login tokens cannot."
+        ),
+        status_code=403,
+    )
+
+
+async def _check_may_restore(
+    session: AsyncSession,
+    policy: ConversationPolicy,
+    owner: TranscriptOwner,
+    actor: User,
+    consequences: _Consequences,
+    upload: TranscriptUpload,
+) -> None:
+    """Refuse (403, audited) an import over redactions by anyone who may not undo a redaction; see the module."""
+    if not consequences.redactions or redaction_undo.can_undo(actor):
+        return
+    details = {
+        "code": CODE_REDACTIONS_FORBIDDEN,
+        "mode": upload.mode,
+        "force_links": upload.force_links,
+        "force_redactions": upload.force_redactions,
+    }
+    await policy.audit_refusal(session, owner, actor, EVENT_TRANSCRIPT_IMPORT_REFUSED, details)
+    raise _redactions_forbidden()
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,24 +440,23 @@ class TranscriptService:
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
         owner = await policy.begin_import(session, conversation, actor, request)
-        if not upload.force and await transcript_redaction.has_redactions(session, conversation.id):
-            raise AppError(
-                code=CODE_HAS_REDACTIONS,
-                message=_("Parts of this transcript were redacted; import with force to bring the file's text in."),
-                status_code=409,
-            )
+        consequences = await self._consequences(session, conversation, upload)
+        refusal = _needs_confirmation(consequences, upload)
+        if refusal is not None:
+            raise refusal
+        await _check_may_restore(session, policy, owner, actor, consequences, upload)
         async with session.begin_nested():
-            replaced = await self._clear(session, conversation, upload, actor)
+            replaced = await self._clear(session, conversation, consequences, actor)
             await self._check_room(session, conversation, policy, upload, len(result.passages))
             verified = owner.transcript_status == passage_revisions.STATUS_VERIFIED
-            first_number = await self._store(session, conversation, policy, owner, result, upload)
+            first_number, written = await self._store(session, conversation, policy, owner, result, upload)
             auto_mapped = await _speakers.auto_match(session, conversation, actor, owner)
             await self._record(session, conversation, policy, owner, actor, result, upload, replaced, first_number)
             if verified:
                 await passage_revisions.set_unverified(
                     session, conversation, owner, actor, passage_revisions.REASON_EDITED, after=ACTION_IMPORT
                 )
-            await passage_hooks.imported(session, conversation.id)
+            await passage_hooks.imported(session, conversation.id, actor, written)
         await policy.confirm_after_write(session, owner, actor)
         details = {**_import_details(result, upload, replaced), "auto_mapped": auto_mapped}
         await policy.audit(session, owner, actor, EVENT_TRANSCRIPT_IMPORTED, details)
@@ -372,26 +476,30 @@ class TranscriptService:
             meeting_lock_version=owner.lock_version,
         )
 
-    async def _clear(
-        self, session: AsyncSession, conversation: Conversation, upload: TranscriptUpload, actor: User
-    ) -> int:
-        """For a replace: refuse while passages carry blocking links (unless forced), then delete them and their links.
-
-        A forced replace first runs the registered forced-clear checks, which
-        refuse it when a link it would remove is one the actor may not remove.
-        """
+    async def _consequences(
+        self, session: AsyncSession, conversation: Conversation, upload: TranscriptUpload
+    ) -> _Consequences:
+        """What the import would remove (a replace) and whether it needs a confirmation; read under the locks."""
+        redactions = await transcript_redaction.has_redactions(session, conversation.id)
         if upload.mode != MODE_REPLACE:
-            return 0
+            return _Consequences(redactions=redactions)
         existing = await self.count(session, conversation)
+        links = existing > 0 and await transcript_has_links(session, conversation.id)
+        return _Consequences(existing=existing, links=links, redactions=redactions)
+
+    async def _clear(
+        self, session: AsyncSession, conversation: Conversation, consequences: _Consequences, actor: User
+    ) -> int:
+        """For a replace: delete the passages and their links (the caller checked ``force_links``).
+
+        A replace that removes links first runs the registered forced-clear
+        checks, which refuse it when a link it would remove is one the actor
+        may not remove.
+        """
+        existing = consequences.existing
         if existing == 0:
             return 0
-        if await transcript_has_links(session, conversation.id):
-            if not upload.force:
-                raise AppError(
-                    code=CODE_HAS_LINKS,
-                    message=_("Passages of this transcript are linked; replace it with force to remove them anyway."),
-                    status_code=409,
-                )
+        if consequences.links:
             for check in _forced_clear_checks:
                 await check(session, conversation.id, actor)
         await passage_hooks.on_clear(session, conversation.id, actor)
@@ -408,8 +516,11 @@ class TranscriptService:
         owner: TranscriptOwner,
         result: ParseResult,
         upload: TranscriptUpload,
-    ) -> int:
-        """Insert the speakers and passages and move the owner on; the first new passage number."""
+    ) -> tuple[int, list[tuple[uuid.UUID, str, str]]]:
+        """Insert the speakers and passages and move the owner on.
+
+        The first new passage number, and the new passages as ``passage_hooks.Written`` (no old text).
+        """
         speakers = await self._speaker_ids(session, conversation, (s.label for s in result.speakers))
         start_position = 0 if upload.mode == MODE_REPLACE else await self._last_position(session, conversation)
         first_number = await take_numbers(session, conversation, len(result.passages))
@@ -447,7 +558,7 @@ class TranscriptService:
             counts if upload.mode == MODE_REPLACE else _merged_counts(owner.transcript_warning_counts, counts)
         )
         await session.flush()
-        return first_number
+        return first_number, [(cast("uuid.UUID", row["id"]), "", cast("str", row["text"])) for row in rows]
 
     async def _speaker_ids(
         self, session: AsyncSession, conversation: Conversation, labels: Iterable[str]
@@ -613,5 +724,6 @@ def _import_details(result: ParseResult, upload: TranscriptUpload, replaced: int
         "imported": len(result.passages),
         "replaced": replaced,
         "offset_ms": upload.offset_ms,
-        "force": upload.force,
+        "force_links": upload.force_links,
+        "force_redactions": upload.force_redactions,
     }

@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from specivo.core.constants import MEETING_MEDIA_MAX_SIZE_MB_CEILING
 from specivo.core.postgres_support import GUIDE_DATABASE_TLS_URL
 
 
@@ -408,7 +409,19 @@ class Settings(BaseSettings):
     # ``media_too_large`` above it). Separate from ATTACHMENT_MAX_SIZE_MB; the
     # bundled nginx passes the media route through unbuffered under a fixed 2g
     # ceiling and lets the app enforce this limit (``nginx/default.conf``).
-    meeting_media_max_size_mb: int = Field(default=500, ge=1, le=2000)
+    meeting_media_max_size_mb: int = Field(default=500, ge=1, le=MEETING_MEDIA_MAX_SIZE_MB_CEILING)
+    # Bounds beyond one file (``services/meeting_media_limits.py``), each 0 to turn it off:
+    # the recordings of all meetings of one project together (413 ``media_quota_exceeded``),
+    # media uploads one user runs at the same time (429 ``media_uploads_busy``), media uploads
+    # the whole instance runs at the same time (the same 429; the bundled nginx's cap of 200
+    # is a backstop above it), stream and download responses one user has open (429
+    # ``media_streams_busy``), and the free space the attachments volume keeps after an
+    # upload (507 ``insufficient_storage``).
+    meeting_media_project_quota_gb: int = Field(default=20, ge=0)
+    meeting_media_max_concurrent_uploads: int = Field(default=2, ge=0)
+    meeting_media_max_concurrent_uploads_total: int = Field(default=20, ge=0)
+    meeting_media_max_streams_per_user: int = Field(default=10, ge=0)
+    meeting_media_min_free_gb: int = Field(default=2, ge=0)
 
     # Avatar photos
     avatar_upload_dir: str = "data/avatars"
@@ -620,6 +633,19 @@ class Settings(BaseSettings):
     # address. Hermes treats 413 and 429 as final, so an event over either is lost.
     hermes_event_max_body_bytes: int = Field(default=1024 * 1024, ge=1024)
     hermes_event_rate_limit_per_minute: int = Field(default=600, ge=1)
+
+    # Specivo Speech (``specivo.services.speech``). The webhook receiver
+    # (``/api/v1/integrations/speech/webhook/``): the largest body accepted (an
+    # event carries a job resource, no content) and requests per minute per
+    # client address. The client: the read timeout of an ordinary call, and of
+    # an upload or a download (a recording can take minutes to stream).
+    # Loopback service addresses are refused unless allowed (a host-run
+    # development instance; in the containers loopback is Specivo itself).
+    speech_webhook_max_body_bytes: int = Field(default=256 * 1024, ge=1024)
+    speech_webhook_rate_limit_per_minute: int = Field(default=600, ge=1)
+    speech_request_timeout_seconds: float = Field(default=30.0, gt=0)
+    speech_transfer_timeout_seconds: float = Field(default=600.0, gt=0)
+    speech_allow_loopback: bool = False
 
     # SCIM provisioning (``/scim/v2/{provider_slug}/``): the largest request
     # body, requests per minute per provider (and per client address for

@@ -143,6 +143,64 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 删除之后，除了你的备份，就没有别的退路了。
 
+## 升级到 0.21.0 {#upgrading-to-0210}
+
+### 内置 nginx 读取代理设置 {#the-bundled-nginx-reads-the-proxy-settings}
+
+内置 nginx 现在也会从 `.env` 中读取 `TRUSTED_PROXIES` 和 `TRUSTED_PROXY_HOPS`，用来从 `X-Forwarded-For` 中取客户端地址（参见[代理之后的客户端地址](configuration.md#client-addresses-behind-a-proxy)）。如果 nginx 前面有外层代理，也要把它列入 `TRUSTED_PROXIES`。`/health/` 路由现在会检查客户端地址，所以经由外层代理访问它的可用性监控会收到 `403`，除非它的地址被允许（参见上面的代理设置）。
+
+### ffprobe 在沙箱中运行 {#ffprobe-runs-in-a-sandbox}
+
+`celery-media` 现在在 `prlimit`、Landlock 和 seccomp 之下运行每个 ffprobe，并且只把它要探测的录制文件交给它（参见[录制文件元数据](configuration.md#recording-metadata)）。在启用了 Landlock 的 Linux 5.13 或更高版本上使用内置 `-media` 镜像时，无需任何操作。自行管理的媒体 worker 需要 ffprobe 6.0 或更高版本、`prlimit`（util-linux）和 libseccomp。升级后，`docker compose logs celery-media` 应显示 "ffprobe runs sandboxed"。如果显示 "ffprobe cannot be sandboxed here"，在主机更新之前探测都会被拒绝（`sandbox_unavailable`）；录制文件仍然可以上传和播放，并会按通常的重试再次探测（最多五次，间隔六小时）。
+
+### 重新上传曾使 ffprobe 崩溃的文件仍然仅限下载（迁移 `0177`） {#re-uploaded-files-that-crashed-ffprobe-stay-download-only-migration-0177}
+
+如果上传的文件与某个曾使 ffprobe 崩溃、或被设为仅限下载的录制文件字节相同，它现在从一开始就仅限下载，不论在哪个项目中（参见[无法读取的上传文件会被删除](configuration.md#rejected-recordings)）。迁移 `0177` 为会议录制文件的内容哈希并发创建一个部分索引；无需任何操作。
+
+### 同时上传的录制文件数由 Specivo 在登录后限制 {#concurrent-recording-uploads-are-capped-by-specivo-after-sign-in}
+
+实例级的同时上传录制文件上限从内置 nginx 移到了 Specivo 中：`MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL`（默认 20，`0` 关闭）只统计已通过认证且被允许的上传，所以没有有效凭据的请求再也无法占满所有上传名额。再多一个上传会收到 `429` `media_uploads_busy`，并带有 `Retry-After: 30`。每用户上限 `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` 现在把智能体的上传计入它所代表的人，与播放的做法一致。内置 nginx 的实例级上传上限从 20 提高到 200，作为兜底保留。无需任何操作；如果你在 `nginx/default.conf` 的副本中调高过 nginx 的上限，请改为设置这项新设置（参见[会议录制文件](configuration.md#meeting-recordings)）。
+
+### 日历订阅：独立的开关，并随账户凭据一起吊销 {#calendar-feeds-their-own-switch-and-revoked-with-the-accounts-credentials}
+
+`calendar_feeds_enabled` 现在只能通过 `PATCH /api/v1/admin/settings/calendar-feeds/`（`{"enabled": false}`）或 **管理** 下 **设置** 中的 **日历订阅** 卡片修改；每次修改都会记入审计。通用的 `PATCH /api/v1/admin/settings/` 会以 422 `setting_managed_elsewhere` 拒绝这个键：请更新在那里设置它的脚本。当前的值会保留。现在以下情况也会吊销订阅：管理员重置密码、被迫修改密码、通过“忘记密码”邮件链接重置密码、邮箱地址变更、旧式密码到期、“在所有设备上退出登录”、停用账户，以及身份提供商取消配置。管理员可以吊销某个人的全部订阅，或者让某个人在所有设备上退出登录（所有会话和订阅，`POST /api/v1/admin/users/{id}/sign-out-everywhere/`；参见[日历订阅](configuration.md#calendar-feeds)）。升级前已停用的账户，其订阅仍和以前一样返回 404，并会在账户重新激活时被吊销。无需任何操作。
+
+### 仅限会话的操作需要重新登录 {#session-only-actions-need-a-fresh-sign-in}
+
+只允许本人在浏览器中执行的操作，现在需要浏览器自己的会话。这些操作包括：仅限会话的管理操作（SSO 设置、重置密码、用密码创建账户、解锁和重新激活账户、为其他用户管理密钥和 Hermes 接收端密钥、开启日历订阅、吊销某人的订阅），遮蔽、清除和撤销转录文本，读取已遮蔽的文本，以本人身份确认链接，创建或轮换你的日历订阅，以及连接 SSO 账户或在那里重新登录以修改你的邮箱。登录令牌在这些地方会被拒绝并返回 403 `api_key_not_allowed`，不论它是作为 `Authorization: Bearer` 还是作为会话 cookie 发送。升级前的浏览器会话在这些地方也会被拒绝：重新登录一次即可。
+
+### 遮蔽会列出含有复制文字的工作项（迁移 `0179`） {#redactions-list-the-issues-that-hold-copied-words-migration-0179}
+
+从会议段落创建的工作项现在会记录它含有（或可能含有）这些段落的文字，遮蔽某个段落时会列出仍含有这些文字的工作项（参见[含有文字副本的工作项和决策](../projects/meeting-review.md#issues-and-decisions-that-hold-a-copy-of-the-words)）。在有遮蔽的会议中，新工作项只会得到指向段落的链接，绝不会得到文字本身。早期版本不记录引用是否被复制，所以迁移 `0179`（新表 `passage_quote_copies`）把升级前从段落创建的每个工作项都标记为“可能含有这些文字”：该会议的每次遮蔽都会列出它们。如果某个工作项指向段落的链接在升级前就被移除了，它就没有记录，也不会被列出；遮蔽这样的会议时，请自行检查这些工作项。除此之外无需任何操作。
+
+### 遮蔽也会列出决策和由行动项创建的工作项（迁移 `0180`） {#redactions-also-list-decisions-and-issues-made-from-action-items-migration-0180}
+
+遮蔽现在还会列出来源为该会议的某个选区或段落的决策，以及由该会议的行动项创建的工作项（参见[含有文字副本的工作项和决策](../projects/meeting-review.md#issues-and-decisions-that-hold-a-copy-of-the-words)）。迁移 `0180` 为 `passage_quote_copies` 添加 `decision_id`，并把所有以会议摘录为来源的现有决策和所有由行动项创建的工作项记录为“可能含有这些文字”。如果某个决策的段落在升级前已被删除，它已失去摘录，不会被列出。在 REST 响应中，`quote_copies` 新增一个 `decisions` 列表，每个条目新增 `kind`（`issue` 或 `decision`）；`hidden_count` 对两者都计数。无需任何操作。
+
+### 转录文本导入：用两个确认代替 `force` {#transcript-import-two-confirmations-instead-of-force}
+
+转录文本导入不再接受 `force`。两个标志分别确认导入的两种后果，彼此互不包含：`force_links` 允许替换操作移除当前段落上的链接、决策和行动项，`force_redactions` 允许向有遮蔽的转录文本导入时恢复文件中的文字，包括被隐藏的文字。这适用于 REST 上传（`POST /api/v1/projects/{key}/meetings/{n}/transcript/`，作为表单或 JSON 字段）和 MCP 工具 `specivo_import_transcript`。缺少所需标志的导入会返回 `409` `transcript_has_links` 或 `transcript_has_redactions`，两者都缺少时返回 `transcript_needs_confirmation`；`details.confirmations` 列出每个 `code` 及确认它的 `flag`。仍然发送 `force` 的 REST 请求会被拒绝并返回 `422`（字段 `force`）。审计事件 `meeting_transcript_imported` 记录 `force_links` 和 `force_redactions`，而不是 `force`。请更新发送 `force` 的脚本和智能体；其他无需任何操作。
+
+### 三种头像颜色稍微加深（迁移 `0200`） {#three-avatar-colours-are-a-little-darker-migration-0200}
+
+`#5B8C5A`、`#B85C4A` 和 `#6B7B8D` 上的姓名首字母对比度低于 4.5:1，所以默认头像调色板现在改用 `#4F7D4E`、`#B65947` 和 `#5F6F80`。迁移 `0200` 替换 `avatar_color_palette` 设置中以及每个人所选头像颜色中的旧值；其他颜色不变。无需任何操作。
+
+### 已记住的发言人保留首次出现时的写法（迁移 `0201`） {#remembered-speakers-keep-the-label-as-first-heard-migration-0201}
+
+会议系列现在按首次写出时的样子（“Team Lead”）保存每个已记住的发言人标签，同时保留匹配所用的小写形式。迁移 `0201` 添加这一列，并为升级前已记住的发言人填入小写标签：它们原来的大小写已无法恢复。要按原样显示某个标签，在系列页面上忘记它，然后重新映射。系列的 REST 响应新增 `hidden_topics`，即调用者看不到的固定议题数量。无需任何操作。
+
+### 会议的语音任务（迁移 `0205`） {#speech-jobs-for-meetings-migration-0205}
+
+项目可以把会议录制文件发送给已连接的语音服务，以获取转录文本或播放用副本（参见[用语音服务转录或转换](../projects/meetings.md#transcribe-or-convert-with-the-speech-service)）。迁移 `0205` 添加表 `speech_jobs` 和可为空的列 `meetings.media_original_attachment_id`；现有会议保留它们的录制文件。每个项目的 `speech` 设置一开始都是关闭的，所以在项目主动开启之前不会发送任何内容。处于 Webhook 模式、但密钥没有 `webhooks` 权限范围的连接，现在会被保存并改用轮询，而不是被拒绝。无需任何操作。
+
+### 向含有遮蔽的转录稿导入需要管理员在浏览器中操作 {#importing-into-a-transcript-with-redactions-needs-an-administrator-in-the-browser}
+
+向含有遮蔽的会议导入转录稿，无论是替换还是追加，现在都需要实例管理员在浏览器中登录后操作，与撤销遮蔽相同。通过 API 密钥、智能体或登录令牌导入时，不论带了哪些标志，都会得到 `403` `transcript_redactions_forbidden`，被拒绝的尝试会以 `meeting_transcript_import_refused` 记入安全审计日志（参见[导入转录稿](../projects/meetings.md#importing-a-transcript)）。替换或清除之后，会议仍算作含有遮蔽，直到每处遮蔽都被撤销。向这类会议导入的脚本和智能体需要改由人来操作；除此之外无需任何操作。
+
+### 语音服务连接、会议提议和撤销遮蔽（迁移 `0178`、`0203`、`0204`） {#speech-service-connection-meeting-proposals-and-undoing-redactions-migrations-0178-0203-0204}
+
+迁移 `0203` 添加空表 `speech_connection`；没有语音服务的实例行为不变（参见[语音服务连接](../integrations/speech-service.md)）。迁移 `0204` 添加表 `meeting_proposals`，并在 `meetings` 上添加四列，记录谁通过已接受的提议写了摘要：智能体提议摘要、决策、行动项和链接，由人在**摘要与成果**标签页上接受（参见[审阅提议](../projects/meetings.md#reviewing-proposals)）。迁移 `0178` 让转录稿历史可以记录管理员撤销遮蔽。无需任何操作。
+
 ## 升级到 0.20.0 {#upgrading-to-0200}
 
 迁移后，每晚的链接建议任务会为使用关键词建议的项目中的现有内容建立关键词档案。

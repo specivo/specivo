@@ -35,7 +35,10 @@ Tag, component, metadata, version, sprint, user and concept nodes are hubs: one 
 may join hundreds of items. A hub is expanded (its members listed) only when
 it is the root of the read, or when its edge kind is asked for explicitly.
 Otherwise it is a leaf that carries ``degree``: how many items the reader may
-see point at it, and nothing about the rest.
+see point at it, and nothing about the rest. With ``as_of``, a tag, component,
+metadata, version, sprint or user degree counts only the items created by then
+(``TimeWindow.created_clause``); member reads also filter by when the tag or
+field was set, which a degree does not.
 
 Visibility
 ----------
@@ -45,7 +48,8 @@ Visibility
 - A user is visible to a signed-in reader whose user directory lists them,
   and, for an agent, whose person's does (``entity_link_people.listable_people``);
   the anonymous user is never shown people. A user who can no longer sign in has
-  ``status: "inactive"``: their history stays in the graph.
+  ``status: "inactive"``, for a reader who may list every user
+  (``entity_link_people.shows_status``): their history stays in the graph.
 - A concept is visible to a reader who may see a source that mentions it
   (``entity_link_concepts``), never because of its project alone.
 - Members of a hub are filtered like every other node, in SQL, so a degree
@@ -86,7 +90,6 @@ from specivo.services.entity_link_people import (
     PEOPLE_KINDS,
     PeopleReader,
     decide_people,
-    describe_people,
 )
 from specivo.services.entity_link_source import wiki_created_at
 
@@ -575,15 +578,23 @@ class HubReader:
     async def _field_degrees(
         self, by_type: dict[str, list[Any]], clause: ColumnElement[bool] | None, counts: dict[NodeKey, int]
     ) -> None:
-        """Degrees of the versions, sprints, components and metadata values: issues whose row points at them."""
+        """Degrees of the versions, sprints, components and metadata values: issues whose row points at them.
+
+        With ``as_of``, only the issues created by then count (``created_clause``).
+        """
+        created = self.window.created_clause(Issue.created_at)
         for node_type, column in ((NODE_VERSION, Issue.fixed_version_id), (NODE_SPRINT, Issue.sprint_id)):
             if by_type[node_type]:
-                grouped = select(column, func.count()).where(id_in(column, by_type[node_type])).group_by(column)
+                grouped = (
+                    select(column, func.count()).where(id_in(column, by_type[node_type]), created).group_by(column)
+                )
                 for hub_id, count in await self.session.execute(grouped if clause is None else grouped.where(clause)):
                     counts[(node_type, hub_id)] = count
         for node_type in (NODE_COMPONENT, NODE_METADATA):
             for node_id in by_type[node_type]:
-                total = select(func.count()).select_from(Issue).where(self._member_condition((node_type, node_id)))
+                total = (
+                    select(func.count()).select_from(Issue).where(self._member_condition((node_type, node_id)), created)
+                )
                 counts[(node_type, node_id)] = (
                     await self.session.scalar(total if clause is None else total.where(clause))
                 ) or 0
@@ -599,7 +610,7 @@ class HubReader:
         stmt = (
             select(TagLink.tag_id, func.count())
             .join(Issue, Issue.id == TagLink.issue_id)
-            .where(id_in(TagLink.tag_id, tag_ids))
+            .where(id_in(TagLink.tag_id, tag_ids), self.window.created_clause(Issue.created_at))
             .group_by(TagLink.tag_id)
         )
         for tag_id, count in await self.session.execute(stmt if clause is None else stmt.where(clause)):
@@ -609,7 +620,11 @@ class HubReader:
             for tag_id, count in await self.session.execute(
                 select(TagLink.tag_id, func.count())
                 .join(WikiPage, WikiPage.id == TagLink.wiki_page_id)
-                .where(id_in(TagLink.tag_id, readable), WikiPage.deleted_at.is_(None))
+                .where(
+                    id_in(TagLink.tag_id, readable),
+                    WikiPage.deleted_at.is_(None),
+                    self.window.created_clause(wiki_created_at()),
+                )
                 .group_by(TagLink.tag_id)
             ):
                 counts[(NODE_TAG, tag_id)] += count
@@ -643,7 +658,7 @@ class HubReader:
                     out[(node_type, hub_id)] = LinkNode(
                         f"{node_type}:{key}/{name}", node_type, name, status, f"/projects/{key}/{path}/{hub_id}/", key
                     )
-        out.update(await describe_people(self.session, by_type[NODE_USER]))
+        out.update(await self.people.describe(by_type[NODE_USER]))
         for node_type in (NODE_COMPONENT, NODE_METADATA):
             for node_id in by_type[node_type]:
                 out[(node_type, node_id)] = _metadata_link_node(node_type, node_id, keys[node_id[0]])

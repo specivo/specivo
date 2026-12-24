@@ -75,7 +75,35 @@ MCP_READS: tuple[McpRead, ...] = (
         echoes_ref=True,
     ),
     McpRead(
+        "meeting_proposals.list",
+        "specivo_meeting_proposals",
+        lambda cw: {"ref": _ref(cw), "op": "list"},
+        ("proposal",),
+        echoes_ref=True,
+    ),
+    McpRead(
+        "show_meeting.proposals",
+        "specivo_show_meeting",
+        lambda cw: {"ref": _ref(cw), "include": ["proposals"]},
+        ("proposal",),
+        echoes_ref=True,
+    ),
+    McpRead(
         "meeting_speakers.list", "specivo_meeting_speakers", lambda cw: {"ref": _ref(cw)}, ("speaker",), echoes_ref=True
+    ),
+    McpRead(
+        "meeting_speech.status",
+        "specivo_meeting_speech",
+        lambda cw: {"ref": _ref(cw), "op": "status"},
+        ("lit:Can start",),
+        echoes_ref=True,
+    ),
+    # op='forget' writes only on the project-visible series (its REST twin is exempt in leak_writes).
+    McpRead(
+        "series_speakers.list",
+        "specivo_series_speakers",
+        lambda cw: {"project_key": cw.key, "series_id": cw.series_id},
+        ("lit:Remembered speakers of series",),
     ),
     McpRead("decisions.list", "specivo_decisions", lambda cw: {"project_key": cw.key, "op": "list"}, ("open",)),
     McpRead(
@@ -160,6 +188,34 @@ MCP_READS: tuple[McpRead, ...] = (
 )
 
 MCP_WRITES: tuple[McpWrite, ...] = (
+    McpWrite(
+        "meeting_proposals.propose",
+        "specivo_meeting_proposals",
+        lambda cw: {
+            "ref": _ref(cw),
+            "op": "propose",
+            "items": [{"kind": "action_item", "payload": {"text": "Agent proposal"}, "passage_numbers": [3]}],
+        },
+    ),
+    McpWrite(
+        "meeting_proposals.accept",
+        "specivo_meeting_proposals",
+        lambda cw: {"ref": _ref(cw), "op": "accept", "proposal_id": cw.proposal_id},
+        allowed_refused=True,
+    ),
+    McpWrite(
+        "meeting_proposals.reject",
+        "specivo_meeting_proposals",
+        lambda cw: {"ref": _ref(cw), "op": "reject", "proposal_id": cw.proposal_id},
+        allowed_refused=True,
+    ),
+    # No speech connection in the canary world: the allowed agent passes every access check, then the switch refuses.
+    McpWrite(
+        "meeting_speech.transcribe",
+        "specivo_meeting_speech",
+        lambda cw: {"ref": _ref(cw), "op": "transcribe"},
+        allowed_refused=True,
+    ),
     McpWrite("update_meeting", "specivo_update_meeting", lambda cw: {"ref": _ref(cw), "notes": "Changed by an agent"}),
     McpWrite(
         "import_transcript",
@@ -169,8 +225,10 @@ MCP_WRITES: tuple[McpWrite, ...] = (
             "content": "Alex Kim: Agent line.\n",
             "dry_run": False,
             "mode": "append",
-            "force": True,
+            "force_redactions": True,
         },
+        # The canary transcript has redactions: only an instance administrator in a browser imports over them.
+        allowed_refused=True,
     ),
     McpWrite(
         "meeting_speakers.map",

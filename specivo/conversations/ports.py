@@ -98,6 +98,14 @@ class ProjectAccess(Protocol):
         """Whether *actor* is a person signed in with a browser session (not a login token, a key or a task)."""
         ...
 
+    def is_instance_admin(self, actor: User) -> bool:
+        """Whether *actor* holds instance-wide administrator rights in this call.
+
+        Not through a project-limited key, and not an administrator's agent
+        acting for a person who is no administrator.
+        """
+        ...
+
     async def viewers(self, session: AsyncSession, actor: User) -> list[User]:
         """*actor*, and the person an agent acts for: both must be able to see what a write names."""
         ...

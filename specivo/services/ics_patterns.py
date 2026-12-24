@@ -9,7 +9,10 @@ would see their issues). For each:
   one all-day event ``pattern-<id>@<host>`` from the first occurrence that is
   neither past, skipped nor generated, with ``RRULE`` and ``EXDATE``
   (:func:`~specivo.services.ics_rrule.export_rule`); the dates are the
-  occurrences' days in the pattern's time zone;
+  occurrences' days in the pattern's time zone. Its ``DTSTART``, ``EXDATE``
+  and ``UNTIL`` move as occurrences pass or are generated, without an edit
+  of the pattern, so ``DTSTAMP`` and ``SEQUENCE`` move with the first day
+  too (:func:`rrule_stamp`);
 - otherwise (working-day adjustment, flexible anchor, a raw rule outside the
   subset) one all-day event per occurrence of the next 180 days from
   ``expand_occurrences``, ``pattern-<id>-<YYYYMMDD>@<host>``.
@@ -23,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import suppress
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from icalendar import Event
@@ -39,8 +42,17 @@ from specivo.services.calendar_recurring import (
     pattern_url,
     visible_patterns,
 )
+from specivo.services.ics_events import (
+    FALLBACK_DAYS,
+    FEED_RECURRING,
+    FeedContext,
+    FeedKind,
+    all_day,
+    clean_text,
+    new_event,
+    register_feed_kind,
+)
 from specivo.services.ics_rrule import UnsupportedRuleError, export_rule, fallback_reason
-from specivo.services.ics_service import FALLBACK_DAYS, FeedContext, all_day, clean_text, new_event
 from specivo.services.recurrence import RecurrenceSpec, expand_macros, expand_occurrences
 from specivo.services.recurrence.macros import has_macros
 from specivo.services.recurring_pattern_service import RecurringPatternService
@@ -64,8 +76,9 @@ async def pattern_events(query: CalendarQuery, ctx: FeedContext) -> list[tuple[d
         spec = _patterns.build_spec(pattern)
         try:
             out += _events(pattern, project, spec, ctx, skips.get(pattern.id, set()), taken.get(pattern.id, set()))
-        except ValueError:
-            # An incoherent stored rule shows nothing rather than breaking the whole feed.
+        except ValueError, OverflowError:
+            # An incoherent stored rule (or a date at the edge of the calendar) shows nothing rather than
+            # breaking the whole feed.
             logger.warning("Calendar feed: pattern %s has a rule that cannot be expanded", pattern.id)
     return out
 
@@ -99,7 +112,8 @@ def _rrule_event(
     first, excluded = export.dates()
     subject = pattern.template_subject
     title = pattern.name if has_macros(subject) else subject
-    event = _event(ctx.uid("pattern", pattern.id), pattern, project, title)
+    changed, sequence = rrule_stamp(pattern.updated_at, pattern.lock_version, first)
+    event = _event(ctx.uid("pattern", pattern.id), pattern, project, title, changed=changed, sequence=sequence)
     all_day(event, first)
     event.add("rrule", export.rrule)
     if excluded:
@@ -130,9 +144,63 @@ def _single_events(
     return out
 
 
-def _event(uid: str, pattern: RecurringPattern, project: Project, title: str) -> Event:
+#: The day ``SEQUENCE`` counts days from (any fixed day before every feed: it only has to never change).
+SEQUENCE_EPOCH = date(2020, 1, 1)
+#: How much one edit (one ``lock_version``) weighs in ``SEQUENCE``: more days than *first* can move back
+#: (it lies between now and the feed's end, a year and a day ahead), so an edit always raises it.
+EDIT_WEIGHT = 1000
+
+
+def rrule_stamp(updated_at: datetime | None, lock_version: int, first: date) -> tuple[datetime, int]:
+    """``DTSTAMP`` and ``SEQUENCE`` of a pattern's ``RRULE`` event whose first exported day is *first*.
+
+    The event's ``DTSTART``, ``EXDATE`` and ``UNTIL`` change when the first
+    occurrence not yet past or generated moves on, with no edit of the pattern;
+    a client that keeps the copy with the higher ``SEQUENCE`` (or, at equal
+    ones, the later ``DTSTAMP``) would keep the stale one. So both follow
+    *first* too, and stay the same while it does (the body stays byte-stable):
+
+    - ``DTSTAMP`` = the later of the pattern's last change and *first* at
+      00:00 UTC;
+    - ``SEQUENCE`` = ``lock_version`` x :data:`EDIT_WEIGHT` + the days from
+      :data:`SEQUENCE_EPOCH` to *first*. As time passes *first* only moves
+      later, so the day count only grows. An edit raises ``lock_version`` by
+      one, which outweighs any move of *first* back (an edit that moves the
+      anchor, say): *first* always lies in the feed's window, from now to a
+      year and a day ahead, so it can move back fewer than ``EDIT_WEIGHT``
+      days.
+
+    Not covered: a change that touches no pattern row and moves *first*
+    earlier (a skip removed, a generated issue deleted) can lower the day count
+    without an edit to outweigh it; and a skip of a later occurrence adds an
+    ``EXDATE`` with the same ``SEQUENCE``. Skips are separate rows, so the
+    pattern's ``lock_version`` and ``updated_at`` do not see them.
+    """
+    changed = datetime.combine(first, time.min, UTC)
+    if updated_at is not None:
+        changed = max(changed, updated_at.astimezone(UTC))
+    return changed, max(0, lock_version) * EDIT_WEIGHT + max(0, (first - SEQUENCE_EPOCH).days)
+
+
+def _event(
+    uid: str,
+    pattern: RecurringPattern,
+    project: Project,
+    title: str,
+    *,
+    changed: datetime | None = None,
+    sequence: int | None = None,
+) -> Event:
     url = absolute_url(pattern_url(project.key, pattern.id))
-    event = new_event(uid, f"{project.key} {title}", pattern.updated_at, pattern.lock_version)
+    event = new_event(
+        uid,
+        f"{project.key} {title}",
+        changed or pattern.updated_at,
+        pattern.lock_version if sequence is None else sequence,
+    )
     event.add("description", clean_text(_("Recurring task") + "\n" + url))
     event.add("url", url)
     return event
+
+
+register_feed_kind(FeedKind(FEED_RECURRING, frozenset(), pattern_events))

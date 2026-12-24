@@ -19,7 +19,8 @@ from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.credential_broker_service import CredentialBrokerService
 from specivo.testing.conftest_base import _create_test_app, _make_test_get_db
-from tests.factories.user import TEST_PASSWORD, AdminUserFactory
+from tests.factories.user import AdminUserFactory
+from tests.integration.browser_session import browser_headers
 
 broker = CredentialBrokerService()
 
@@ -71,9 +72,8 @@ async def client_for(
             await db.flush()
             client.headers["Authorization"] = f"Bearer {raw}"
         elif user is not None:
-            resp = await client.post("/api/v1/auth/login/", json={"login": user.login, "password": TEST_PASSWORD})
-            assert resp.status_code == 200, resp.text
-            client.headers["Authorization"] = f"Bearer {resp.json()['access_token']}"
+            # A browser session: issuing a credential is a session-only admin action.
+            client.headers.update(await browser_headers(client, user.login))
         yield client
 
 

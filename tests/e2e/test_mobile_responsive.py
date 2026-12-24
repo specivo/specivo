@@ -507,6 +507,10 @@ class TestResponsiveCalendar:
     """The calendar pages (agenda): toolbar, filters and items fit every viewport, nothing scrolls sideways."""
 
     LONG_TITLE = "Prepare the quarterly infrastructure capacity review with the hosting provider and finance"
+    #: Days from today the issue is due. The admin's "My calendar" also holds the issues other E2E tests leave
+    #: behind (the calendar tests pile them up on days 1, 2, 3, 6, 9, 10 and 14 to 16), and the week grid shows
+    #: twelve items a day before "+N more", so this day is one no other test uses.
+    DUE_IN_DAYS = 5
 
     @pytest.fixture(autouse=True)
     def _dated(self, api_client, responsive_project: str) -> None:
@@ -533,7 +537,7 @@ class TestResponsiveCalendar:
             api_client,
             responsive_project,
             self.LONG_TITLE,
-            due_date=(today + timedelta(days=2)).isoformat(),
+            due_date=(today + timedelta(days=self.DUE_IN_DAYS)).isoformat(),
             assigned_to_id=admin["id"],
             fixed_version_id=version.json()["id"],
         )
@@ -562,7 +566,7 @@ class TestResponsiveCalendar:
     def _due_day() -> str:
         from datetime import UTC, datetime, timedelta
 
-        return (datetime.now(UTC).date() + timedelta(days=2)).isoformat()
+        return (datetime.now(UTC).date() + timedelta(days=TestResponsiveCalendar.DUE_IN_DAYS)).isoformat()
 
     @pytest.mark.parametrize("path", ["/calendar/", f"/projects/{RESPONSIVE_PROJECT_KEY}/calendar/"])
     def test_month_fits(self, responsive_page: Page, viewport_size: dict, path: str):
@@ -742,6 +746,11 @@ class TestResponsiveTimeline:
             assert scroll.evaluate("el => getComputedStyle(el).overflowX") == "auto"
             if width <= 480:
                 assert scroll.evaluate("el => el.scrollWidth > el.clientWidth"), "the chart should scroll in its box"
+                # The rows stack, so the table itself never needs sideways scrolling.
+                wrap = responsive_page.locator(".sp-tl-table-wrap")
+                assert wrap.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), "the table scrolls sideways"
+                status = row.locator('td[data-label="Status"]').bounding_box()
+                assert status and status["x"] >= 0 and status["x"] + status["width"] <= width + 1, status
         else:
             assert box["y"] < table_box["y"], "the chart should come before the table"
 
@@ -879,6 +888,38 @@ class TestResponsiveMeetings:
         assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= viewport_size["width"]
         assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 2"), "Import dialog scrolls sideways"
         _buttons_within_viewport(responsive_page, ".sp-import-dialog .sp-btn", viewport_size["width"])
+
+    def test_summary_tab_with_proposals_and_the_edit_form_fits(
+        self, responsive_page: Page, api_client, responsive_project: str, viewport_size: dict
+    ):
+        from tests.e2e.test_meeting_proposals import _propose
+
+        width = viewport_size["width"]
+        long_title = f"{self.LONG_TITLE}: ship https://example.com/a/very/long/address/{'z' * 60}"
+        decision_id, _first, _second = _propose(
+            api_client,
+            responsive_project,
+            self.number,
+            {
+                "kind": "decision",
+                "payload": {"title": long_title[:200], "statement": long_title},
+                "passage_numbers": [2, 3, 4, 5, 6, 7],
+            },
+            {"kind": "action_item", "payload": {"text": f"Follow up with {self.LONG_SPEAKER}"}, "passage_numbers": [8]},
+            {"kind": "action_item", "payload": {"text": "Book the warehouse walkthrough"}, "passage_numbers": [9]},
+        )
+        responsive_page.goto(f"/projects/{RESPONSIVE_PROJECT_KEY}/meetings/{self.number}/?tab=summary")
+        item = responsive_page.locator(f'[data-testid="proposal"][data-proposal-id="{decision_id}"]')
+        expect(item).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "The Summary tab with proposals overflows"
+        _buttons_within_viewport(
+            responsive_page, ".sp-proposal-actions .sp-btn, .sp-proposal-source, .sp-proposal-group-head .sp-btn", width
+        )
+        item.get_by_test_id("proposal-edit").click()
+        form = responsive_page.get_by_test_id("proposal-edit-form")
+        expect(form).to_be_visible()
+        assert _no_horizontal_overflow(responsive_page), "The open edit form overflows"
+        _buttons_within_viewport(responsive_page, ".sp-proposal-form .sp-btn, .sp-proposal-form .form-input", width)
 
     def test_selection_toolbar_dialog_and_markers_fit(
         self, responsive_page: Page, api_client, responsive_project: str, viewport_size: dict

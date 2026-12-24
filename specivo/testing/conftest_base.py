@@ -42,6 +42,9 @@ if _xdist_worker.startswith("gw") and _xdist_worker[2:].isdigit():
 
     _redis_db = 1 + int(_xdist_worker[2:]) % 15
     os.environ["REDIS_URL"] = urlunsplit(urlsplit(os.environ["REDIS_URL"])._replace(path=f"/{_redis_db}"))
+# Meeting media uploads keep a free-space reserve; tests must not depend on the host's free disk
+# (tests/integration/test_meeting_media_limits.py turns it on where it is tested).
+os.environ.setdefault("MEETING_MEDIA_MIN_FREE_GB", "0")
 os.environ.setdefault("SECRET_KEY", "dev-secret-key-minimum-32-bytes-for-hs256-signing")
 os.environ.setdefault("ALLOW_INSECURE_SECRET_KEY", "true")
 os.environ["DEBUG"] = "false"  # Always disable debug in tests (Makefile exports .env)
@@ -583,6 +586,37 @@ async def admin_client(
         token = resp.json()["access_token"]
 
         ac.headers["Authorization"] = f"Bearer {token}"
+        ac.state = type("_State", (), {"user": user, "token": token})()  # type: ignore[attr-defined]
+
+        yield ac
+
+    _test_app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
+async def admin_browser_client(
+    db_engine: AsyncEngine,  # noqa: ARG001
+    _test_connection: AsyncConnection,
+    db_session: AsyncSession,
+) -> AsyncGenerator[AsyncClient]:
+    """Client signed in as an admin user the way a browser is (``specivo.testing.browser_client``).
+
+    It holds the session cookies and the browser binding and sends the CSRF
+    token, so it passes the session-only admin actions, which refuse
+    ``admin_client``'s Bearer login token. Exposes ``state.user`` and ``state.token``.
+    """
+    from specivo.testing.browser_client import BROWSER_BASE_URL, sign_in_browser
+    from specivo.testing.factories.user import AdminUserFactory
+
+    _test_app.dependency_overrides[get_db] = _make_test_get_db(_test_connection)
+
+    transport = ASGITransport(app=_test_app)
+    async with AsyncClient(transport=transport, base_url=BROWSER_BASE_URL) as ac:
+        user = AdminUserFactory.build(login=fixture_login("admin_browser_fixture_user"), status="active")
+        db_session.add(user)
+        await db_session.flush()
+
+        token = await sign_in_browser(ac, user.login)
         ac.state = type("_State", (), {"user": user, "token": token})()  # type: ignore[attr-defined]
 
         yield ac

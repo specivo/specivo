@@ -26,12 +26,11 @@ from specivo.services.ai_usage_rollup import rollup_status
 from specivo.services.api_key_scope import is_global_admin, project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.db_preflight import PreflightReport, run_preflight
-from specivo.services.media_tools_status import media_tools_status
-from specivo.services.meeting_media_probe import recent_rejections, rejection_alarm
 from specivo.services.security_audit_service import AuditCategory
 from specivo.services.settings_service import SettingsService
 from specivo.services.version_service import VersionService
 from specivo.services.workflow_service import WorkflowService
+from specivo.web.admin_media_card import media_card_context
 from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
 from specivo.web.pages.admin_audit_view import user_audit_link, viewer_zone
 
@@ -68,22 +67,23 @@ async def require_admin(
 
 
 async def require_admin_session(
-    request: Request,
     user: Annotated[User, Depends(require_admin)],
 ) -> User:
-    """An admin signed in with a session; an admin API key sent as a Bearer header is refused.
+    """An admin signed in with a browser session; an API key or a login token is refused (403).
 
     Web pages no longer accept ``Authorization: Bearer spv_...`` at all
-    (``specivo.core.security.presents_api_key``), so the key check below is
-    defence in depth: a request without a session cookie is not
+    (``specivo.core.security.presents_api_key``), so the key part of the check
+    is defence in depth: a request without a session cookie is not
     CSRF-checked, and a form that hands out a way to sign in (reactivating an
     account, the sign-in settings) must never become a side door around the
     session-only admin API routes (``specivo.api.v1.admin.require_admin_session_api``).
+    The check is that one's (``specivo.services.browser_session``): a
+    Bearer login token, or one replayed as the cookie without its browser
+    binding, is refused too.
     """
-    from fastapi import HTTPException
+    from specivo.services.browser_session import require_browser_session
 
-    if getattr(request.state, "api_key_id", None) is not None:
-        raise HTTPException(status_code=403, detail="A signed-in session is required")
+    require_browser_session(user.id)
     return user
 
 
@@ -111,8 +111,6 @@ async def admin_dashboard(
     """Render the admin dashboard."""
     stats = await _settings_svc.get_dashboard_stats(db)
     database = await _database_report(db)
-    media_tools = await media_tools_status()
-    rejections = await recent_rejections(db, utcnow())
     partitions = await conversation_partitions.overview(db)
     usage_rollup = await rollup_status(db)
     retention_failures = await audit_retention.failure_streak(db)
@@ -126,9 +124,7 @@ async def admin_dashboard(
             "active_page": "admin",
             "stats": stats,
             "database": database,
-            "media_tools": media_tools,
-            "media_rejections": rejections,
-            "media_rejection_alarm": rejection_alarm(rejections),
+            **await media_card_context(db, request),
             "conversation_partitions": partitions,
             "usage_rollup": usage_rollup,
             "usage_rollup_age_minutes": usage_rollup.age_minutes(now) if usage_rollup else None,
@@ -260,6 +256,7 @@ async def admin_user_detail(
     works_for = await db.get(UserModel, target_user.works_for_id) if target_user.works_for_id is not None else None
     admin_held_back = await _admin_held_back(db, target_user)
     from specivo.services.agent_owner_service import AgentOwnerService
+    from specivo.services.calendar_feed_revocation import count_active_feeds
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -275,6 +272,7 @@ async def admin_user_detail(
             "works_for": works_for,
             "admin_held_back": admin_held_back,
             "hidden_issues": await AgentOwnerService.hidden_assigned_issues(db, target_user),
+            "calendar_feeds": await count_active_feeds(db, target_user.id),
             "account_code": account or "",
             "account_message": _account_messages().get(account),
             "account_error": _account_errors().get(account),
@@ -302,6 +300,12 @@ def _account_messages() -> dict[str, str]:
         "email_changed_new_only": _(
             "Email address changed. A notice went to the new address; the old one cannot receive mail."
         ),
+        "feeds_revoked": _(
+            "Calendar feeds revoked. Their addresses stop working at once; the person can create new ones."
+        ),
+        "signed_out": _(
+            "Signed out everywhere. Every session of the person has ended and their calendar feeds are revoked."
+        ),
         "works_for_set": _("Saved. The agent's AI usage is now billed through that person's accounts and plans."),
         "works_for_cleared": _("Saved. The agent's AI usage is billed through its own accounts again."),
         "works_for_unassigned": _("The agent is no longer assigned to the issues its person cannot see."),
@@ -328,6 +332,16 @@ async def _target_or_404(db: AsyncSession, user_id: int) -> User:
 
     target = await db.scalar(select(UserModel).where(UserModel.id == user_id))
     if target is None or target.is_anonymous:
+        raise HTTPException(status_code=404, detail="User not found")
+    return target
+
+
+async def _person_target_or_404(db: AsyncSession, user_id: int) -> User:
+    """As :func:`_target_or_404`, and 404 for every system account (they own no feeds or sessions)."""
+    from fastapi import HTTPException
+
+    target = await _target_or_404(db, user_id)
+    if target.is_system_principal:
         raise HTTPException(status_code=404, detail="User not found")
     return target
 
@@ -371,24 +385,61 @@ async def admin_reactivate_user(
     return _user_page_redirect(user_id, "reactivated")
 
 
+@router.post("/admin/users/{user_id}/calendar-feeds/revoke/", response_model=None)
+async def admin_revoke_calendar_feeds(
+    user_id: int,
+    request: Request,
+    user: Annotated[User, Depends(require_admin_session)],
+    db: AsyncSession = DB_SESSION,
+) -> RedirectResponse:
+    """Revoke every calendar feed of the account (admin, signed-in session only); audited."""
+    from specivo.services.calendar_feed_revocation import admin_revoke_feeds
+
+    target = await _person_target_or_404(db, user_id)
+    await admin_revoke_feeds(db, target, user, request=request)
+    await db.commit()
+    return _user_page_redirect(user_id, "feeds_revoked")
+
+
+@router.post("/admin/users/{user_id}/sign-out-everywhere/", response_model=None)
+async def admin_sign_out_everywhere(
+    user_id: int,
+    request: Request,
+    user: Annotated[User, Depends(require_admin_session)],
+    db: AsyncSession = DB_SESSION,
+) -> RedirectResponse:
+    """End every session and calendar feed of the account (admin, signed-in session only); audited."""
+    from specivo.services.user_service import UserService
+
+    target = await _person_target_or_404(db, user_id)
+    await UserService().admin_sign_out_everywhere(db, target, user, request=request)
+    await db.commit()
+    return _user_page_redirect(user_id, "signed_out")
+
+
 @router.post("/admin/users/{user_id}/email/", response_model=None)
 async def admin_change_user_email(
     user_id: int,
+    request: Request,
     user: Annotated[User, Depends(require_admin_session)],
     db: AsyncSession = DB_SESSION,
     email: Annotated[str, Form(max_length=320)] = "",
 ) -> RedirectResponse:
     """Change an account's address directly (set and marked verified); audited, both addresses notified.
 
-    Session-only like the API route: the address receives password reset links.
+    Session-only like the API route: the address receives password reset links. The person's
+    sessions and calendar feeds end; an administrator changing their own address stays signed in.
     """
+    from specivo.core.access_tokens import request_session_id
     from specivo.core.exceptions import AppError, ConflictError
     from specivo.services.anonymous_user_service import AnonymousUserProtectedError
     from specivo.services.email_change_service import EmailChangeService, can_receive_mail
 
     target = await _target_or_404(db, user_id)
     try:
-        old_email, _new_email = await EmailChangeService().admin_set_email(db, target, email, admin=user)
+        old_email, _new_email = await EmailChangeService().admin_set_email(
+            db, target, email, admin=user, caller_session_id=await request_session_id(request, db, user.id)
+        )
     except ConflictError:
         return _user_page_redirect(user_id, "email_taken")
     except AnonymousUserProtectedError:

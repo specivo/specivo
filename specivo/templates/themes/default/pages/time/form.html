@@ -19,17 +19,17 @@
   <form method="post" action="{{ base }}/api/v1/projects/{{ project.key }}/time-entries/" style="display: flex; flex-direction: column; gap: var(--sp-space-lg);">
     <div>
       <label for="issue_id" style="font-size: var(--sp-font-size-sm); font-weight: 500; display: block; margin-bottom: var(--sp-space-xs);">{% trans %}Issue (optional){% endtrans %}</label>
-      <input type="text" id="issue_id" name="issue_id" placeholder="{{ _('e.g. %(key)s-1') % {'key': project.key} }}" class="input" style="width: 100%;">
+      <input type="text" id="issue_id" name="issue_id" placeholder="{{ _('e.g. %(key)s-1') % {'key': project.key} }}" class="form-input" style="width: 100%;">
     </div>
 
     <div>
       <label for="hours" style="font-size: var(--sp-font-size-sm); font-weight: 500; display: block; margin-bottom: var(--sp-space-xs);">{% trans %}Hours *{% endtrans %}</label>
-      <input type="number" id="hours" name="hours" step="0.25" min="0.25" required class="input" style="width: 100%; font-family: var(--sp-font-mono, 'JetBrains Mono', monospace);">
+      <input type="number" id="hours" name="hours" step="0.25" min="0.25" required class="form-input" style="width: 100%; font-family: var(--sp-font-mono, 'JetBrains Mono', monospace);">
     </div>
 
     <div>
       <label for="activity_id" style="font-size: var(--sp-font-size-sm); font-weight: 500; display: block; margin-bottom: var(--sp-space-xs);">{% trans %}Activity *{% endtrans %}</label>
-      <select id="activity_id" name="activity_id" required class="input" style="width: 100%;">
+      <select id="activity_id" name="activity_id" required class="form-input" style="width: 100%;">
         <option value="">{% trans %}Select activity...{% endtrans %}</option>
         {% for a in activities %}
         <option value="{{ a.id }}" {{ 'selected' if a.is_default else '' }}>{{ a.name }}</option>
@@ -39,12 +39,12 @@
 
     <div>
       <label for="spent_on" style="font-size: var(--sp-font-size-sm); font-weight: 500; display: block; margin-bottom: var(--sp-space-xs);">{% trans %}Date *{% endtrans %}</label>
-      <input type="date" id="spent_on" name="spent_on" required class="input" style="width: 100%;">
+      <input type="date" id="spent_on" name="spent_on" required class="form-input" style="width: 100%;">
     </div>
 
     <div>
       <label for="comments" style="font-size: var(--sp-font-size-sm); font-weight: 500; display: block; margin-bottom: var(--sp-space-xs);">{% trans %}Comments{% endtrans %}</label>
-      <textarea id="comments" name="comments" rows="3" class="input" style="width: 100%; resize: vertical;"></textarea>
+      <textarea id="comments" name="comments" rows="3" class="form-input" style="width: 100%; resize: vertical;"></textarea>
     </div>
 
     <div style="display: flex; align-items: center; gap: var(--sp-space-sm);">

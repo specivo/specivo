@@ -54,10 +54,11 @@
   <div class="sp-notif-body">
     <div class="sp-notif-sentence"{% if not compact %} id="sp-notif-{{ n.id }}-title"{% endif %}>
       {% if n.is_unread or not compact %}<span class="sp-notif-dot" aria-hidden="true"></span><span class="sp-visually-hidden sp-notif-unread-text">{% trans %}Unread:{% endtrans %} </span>{% endif %}
+      {%- if not compact %}<span class="sp-visually-hidden sp-notif-stale-text">{% trans %}No longer in this view:{% endtrans %} </span>{% endif %}
       {%- if n.url -%}
       <a class="sp-notif-link" href="{{ base }}{{ n.url }}" data-notif-open="{{ n.id }}">{{ n.title }}</a>
       {%- else -%}
-      <span class="sp-notif-title">{{ n.title }}</span>
+      <span>{{ n.title }}</span>
       {%- endif %}
     </div>
     {% if n.subject %}
@@ -74,7 +75,7 @@
         {%- else -%}
         <span class="sp-notif-change-old">{{ c.old if c.old is not none else '—' }}</span> <span class="sp-notif-change-arrow" aria-hidden="true">→</span><span class="sp-visually-hidden">{% trans %}to{% endtrans %}</span> <span class="sp-notif-change-new">{{ c.new if c.new is not none else '—' }}</span>
         {%- endif %}
-        {% else %}<span class="sp-notif-change-edited">{% trans %}changed{% endtrans %}</span>{% endif %}
+        {% else %}<span>{% trans %}changed{% endtrans %}</span>{% endif %}
       </li>
       {% endfor %}
     </ul>
@@ -82,9 +83,10 @@
     {% if n.excerpt %}<p class="sp-notif-excerpt">{{ n.excerpt }}</p>{% endif %}
     {% endif %}
     <div class="sp-notif-meta">
-      {% if n.accessible %}<span class="sp-notif-reason">{{ n.reason_label }}</span>{% endif %}
+      {% if n.accessible %}<span>{{ n.reason_label }}</span>{% endif %}
       {% if n.project and not compact %}<span class="sp-notif-project">{{ n.project.key }}</span>{% endif %}
-      <time class="sp-notif-time" datetime="{{ n.last_event_at.isoformat() }}" title="{{ n.last_event_at | localdt(tz) }}">{{ n.last_event_at | timeago(tz) }}</time>
+      <time datetime="{{ n.last_event_at.isoformat() }}" title="{{ n.last_event_at | localdt(tz) }}">{{ n.last_event_at | timeago(tz) }}</time>
+      {% if not compact %}<span class="sp-notif-stale-label" data-testid="notif-stale-label" aria-hidden="true">{% trans %}No longer in this view{% endtrans %}</span>{% endif %}
     </div>
   </div>
   <div class="sp-notif-actions">

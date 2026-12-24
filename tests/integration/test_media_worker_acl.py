@@ -138,6 +138,8 @@ def _start_worker(media_input: Path, home: Path) -> subprocess.Popen[bytes]:
         "REDIS_URL": _media_url(),
         "SPECIVO_MEDIA_WORKER": "1",
         "MEDIA_INPUT_DIR": str(media_input),
+        # Set by tests/conftest.py on a host without the ffprobe sandbox (macOS); unset on Linux.
+        **{k: v for k, v in os.environ.items() if k == "MEDIA_ALLOW_UNSANDBOXED"},
     }
     command = [
         sys.executable, "-m", "celery", "-A", "specivo.tasks", "worker", "--queues", MEDIA_QUEUE, "--pool", "solo",

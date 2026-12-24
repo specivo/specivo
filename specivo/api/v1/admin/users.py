@@ -1,4 +1,5 @@
-"""Admin users API — list, create, change email, reset password, lock/unlock, deactivate/reactivate."""
+"""Admin users API — list, create, change email, reset password, lock/unlock, deactivate/reactivate, revoke feeds,
+sign out everywhere."""
 
 from __future__ import annotations
 
@@ -10,14 +11,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.api.v1.admin import refuse_api_key, require_admin_api, require_admin_session_api
+from specivo.api.v1.admin import require_admin_api, require_admin_session_api
 from specivo.api.v1.hermes_receivers import created_out, patched_out
+from specivo.core.access_tokens import request_session_id
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError
 from specivo.core.utils import utcnow
 from specivo.models.user import User
 from specivo.realtime.control import user_disabled
 from specivo.schemas.auth import ApiKeyCreate, ApiKeyCreated, ApiKeyOut
+from specivo.schemas.calendar_feed import CalendarFeedsRevoked
 from specivo.schemas.hermes import (
     HermesReceiverCreate,
     HermesReceiverCreated,
@@ -26,16 +29,23 @@ from specivo.schemas.hermes import (
     HermesReceiverUpdate,
 )
 from specivo.schemas.sso import UserIdentityOut
-from specivo.schemas.user import UserCreate, UserDeactivatedOut, UserOut, UserReactivatedOut
+from specivo.schemas.user import (
+    SignedOutEverywhereOut,
+    UserCreate,
+    UserDeactivatedOut,
+    UserOut,
+    UserReactivatedOut,
+)
 from specivo.services.anonymous_user_service import real_users_clause, refuse_system_user
 from specivo.services.api_key_scope import project_keys_by_api_key
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.auth_utils import hash_password
+from specivo.services.browser_session import require_browser_session
+from specivo.services.calendar_feed_revocation import admin_revoke_feeds
 from specivo.services.email_change_service import EmailChangeService
 from specivo.services.hermes_receiver_service import HermesReceiverService
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
-from specivo.services.session_service import SessionService
 from specivo.services.sso.identity_service import IdentityService
 from specivo.services.user_service import UserService
 
@@ -141,7 +151,7 @@ async def create_user(
     from specivo.core.config import get_settings
 
     if data.password or data.is_admin or not data.is_service_account:
-        refuse_api_key(request)
+        require_browser_session(admin.id)
 
     settings = get_settings()
     if data.password and len(data.password) < settings.password_min_length:
@@ -231,11 +241,20 @@ async def reset_password(
     user.locked_until = None
     user.must_change_password = forced_change
     # A reset is compromise recovery: every session of the account ends now,
-    # access tokens included.
-    await SessionService().revoke_user_sessions(db, user.id, reason="admin_password_reset", actor_id=admin.id)
+    # access tokens included, and so do its calendar feed URLs.
+    revoked = await _user_svc.revoke_sessions_and_feeds(db, user.id, reason="admin_password_reset", actor_id=admin.id)
     await db.flush()
 
-    await _audit_member_change(db, request, admin, "password_reset", user)
+    await _audit_member_change(
+        db,
+        request,
+        admin,
+        "password_reset",
+        user,
+        calendar_feeds_revoked=revoked.calendar_feeds_revoked,
+        email_changes_cancelled=revoked.email_changes_cancelled,
+        password_resets_cancelled=revoked.password_resets_cancelled,
+    )
 
     return {"detail": "Password reset successfully"}
 
@@ -259,17 +278,22 @@ class AdminEmailChange(BaseModel):
 async def change_user_email(
     user_id: int,
     body: AdminEmailChange,
+    request: Request,
     admin: Annotated[User, Depends(require_admin_session_api)],
     db: AsyncSession = DB_SESSION,
 ) -> UserOut:
     """Set the address and mark it verified, without a confirmation link.
 
     Session-only: the address receives password reset links, so setting it
-    hands out a way to sign in. The change is audited (``email_changed``,
-    ``by: admin``) and both the old and the new address get a notice.
+    hands out a way to sign in. The person's sessions and calendar feeds end
+    (an administrator changing their own address keeps the session they call
+    with). The change is audited (``email_changed``, ``by: admin``) and both
+    the old and the new address get a notice.
     """
     target = await _get_user_or_404(db, user_id)
-    await EmailChangeService().admin_set_email(db, target, body.email, admin=admin)
+    await EmailChangeService().admin_set_email(
+        db, target, body.email, admin=admin, caller_session_id=await request_session_id(request, db, admin.id)
+    )
     await db.commit()
     await db.refresh(target)
     return UserOut.model_validate(target)
@@ -288,7 +312,7 @@ class AgentWorksFor(BaseModel):
     response_model=UserOut,
     summary="Set the person a service account works for (admin signed in only)",
     responses={
-        403: {"description": "Called with an API key (api_key_not_allowed)"},
+        403: {"description": "Called with an API key or a login token (api_key_not_allowed)"},
         404: {"description": "No such user"},
         422: {
             "description": (
@@ -308,7 +332,7 @@ async def set_works_for(
     """The AI usage the agent reports is billed through that person's billing accounts and plans.
 
     Its entries are resolved again at once; the change is audited. Needs an
-    administrator signed in: an API key, whoever it belongs to, gets 403
+    administrator in a browser session: an API key, whoever it belongs to, or a login token gets 403
     ``api_key_not_allowed``. The person decides what an administrator agent
     may do (``acting_principal.admin_held_back``), so an agent that could
     clear its own link, or another agent's, would keep its admin rights after
@@ -405,7 +429,7 @@ _user_svc = UserService()
 @router.post(
     "/admin/users/{user_id}/deactivate/",
     response_model=UserDeactivatedOut,
-    summary="Deactivate a user: revoke every session and switch off every API key (admin only)",
+    summary="Deactivate a user: revoke every session and calendar feed, switch off every API key (admin only)",
     responses={
         400: {"description": "Cannot deactivate your own account"},
         409: {"description": "The last active administrator cannot be deactivated"},
@@ -420,9 +444,10 @@ async def deactivate_user(
     """Deactivate the account, for every kind of user (password, SSO, service account).
 
     In one transaction: ``status`` becomes ``deactivated``, every session is
-    revoked (its access tokens stop working on the next request) and every API
+    revoked (its access tokens stop working on the next request), every API
     key is switched off (``is_active=false``; the keys are kept for the audit
-    trail). Reactivating the account later does not switch the keys back on.
+    trail) and every calendar feed is revoked. Reactivating the account later
+    does not switch the keys back on, nor bring the feeds back.
     """
     if user_id == admin.id:
         raise AppError(code="self_deactivate", message="Cannot deactivate your own account", status_code=400)
@@ -437,6 +462,7 @@ async def deactivate_user(
             **UserOut.model_validate(user).model_dump(),
             "sessions_revoked": result.sessions_revoked,
             "api_keys_deactivated": result.api_keys_deactivated,
+            "calendar_feeds_revoked": result.calendar_feeds_revoked,
         }
     )
 
@@ -466,6 +492,68 @@ async def reactivate_user(
     await db.commit()  # commit before response to avoid reload race condition
     return UserReactivatedOut.model_validate(
         {**UserOut.model_validate(user).model_dump(), "inactive_api_keys": inactive}
+    )
+
+
+@router.post(
+    "/admin/users/{user_id}/calendar-feeds/revoke/",
+    response_model=CalendarFeedsRevoked,
+    summary="Revoke every calendar feed of a user (admin signed in only)",
+    responses={
+        403: {"description": "Not an administrator, or called with an API key or a login token (api_key_not_allowed)"},
+        404: {"description": "No such user"},
+    },
+)
+async def revoke_user_calendar_feeds(
+    user_id: int,
+    request: Request,
+    admin: Annotated[User, Depends(require_admin_session_api)],
+    db: AsyncSession = DB_SESSION,
+) -> CalendarFeedsRevoked:
+    """Revoke all of the person's calendar feeds at once: their URLs answer 404 from now on.
+
+    For incident response, without deactivating the account. Needs an
+    administrator in a browser session: an API key or a login token gets 403 ``api_key_not_allowed``.
+    Audited as ``calendar_feeds_revoked`` with the count (no token), also when
+    the person had none. Other people's feeds are untouched.
+    """
+    target = await _get_user_or_404(db, user_id)
+    revoked = await admin_revoke_feeds(db, target, admin, request=request)
+    await db.commit()
+    return CalendarFeedsRevoked(revoked=revoked)
+
+
+@router.post(
+    "/admin/users/{user_id}/sign-out-everywhere/",
+    response_model=SignedOutEverywhereOut,
+    summary="End every session and calendar feed of a user (admin signed in only)",
+    responses={
+        400: {"description": "The administrator named themselves (sign_out_self): use /auth/logout-all/"},
+        403: {"description": "Not an administrator, or called with an API key (api_key_not_allowed)"},
+        404: {"description": "No such user"},
+    },
+)
+async def sign_user_out_everywhere(
+    user_id: int,
+    request: Request,
+    admin: Annotated[User, Depends(require_admin_session_api)],
+    db: AsyncSession = DB_SESSION,
+) -> SignedOutEverywhereOut:
+    """End all of the person's sessions and revoke all of their calendar feeds, in one step.
+
+    For a suspected account compromise. Every browser and app of the person is
+    signed out from its next request on, and every feed URL answers 404. API
+    keys, the password and the account status stay as they are. Needs an
+    administrator signed in: an API key gets 403 ``api_key_not_allowed``.
+    Audited as ``member_change`` (``signed_out_everywhere``) with both counts,
+    never a token. To end only leaked feed URLs, use
+    ``/admin/users/{id}/calendar-feeds/revoke/``.
+    """
+    target = await _get_user_or_404(db, user_id)
+    done = await _user_svc.admin_sign_out_everywhere(db, target, admin, request=request)
+    await db.commit()
+    return SignedOutEverywhereOut(
+        sessions_revoked=done.sessions_revoked, calendar_feeds_revoked=done.calendar_feeds_revoked
     )
 
 
@@ -660,7 +748,7 @@ async def update_user_hermes_receiver(
 ) -> HermesReceiverPatched:
     """Rename or switch off with a key; rotating the secret or switching it on needs a signed-in session."""
     if body.rotate_secret or body.is_active:
-        refuse_api_key(request)
+        require_browser_session(admin.id)
     target = await _get_user_or_404(db, user_id)
     receiver = await _hermes_svc.get_for_user(db, target.id, receiver_id)
     secret = await _hermes_svc.update(

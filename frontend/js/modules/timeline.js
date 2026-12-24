@@ -17,6 +17,8 @@
    - The zoom presets (day, week, month) set the visible span; the slider and
      Ctrl + wheel change it. The preset is kept in the URL (replaceState) and in
      the grouping links and the filter form, so it survives their navigation.
+   - The toolbar's Earlier, Today and Later buttons move the window by one
+     span (timeline-pan.js); that position is the chart's own, not in the URL.
    - Clicking a mark opens its issue.
 
    Titles, version, sprint and group names are stored text: they reach the
@@ -507,7 +509,16 @@ function watchPage() {
 /** Draw every timeline on the page, and the ones an htmx swap brings. */
 export function initTimelines() {
     // The pure layout functions too, for tests and for rescheduling (timeline-drag.js adds dragRules).
-    window.spTimeline = { mount: mountTimeline, onTimeline, addDecorator, layout, buildModel, tickLabel };
+    // controllers(): the charts mounted now, read without registering a listener (timeline-pan.js, tests).
+    window.spTimeline = {
+        mount: mountTimeline,
+        onTimeline,
+        controllers: () => Array.from(mounted.values(), controllerOf),
+        addDecorator,
+        layout,
+        buildModel,
+        tickLabel,
+    };
     watchPage();
     document.querySelectorAll(SELECTOR).forEach(mountTimeline);
 }

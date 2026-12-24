@@ -28,7 +28,7 @@
           </button>
         </div>
         <form x-show="editing" method="post" action="{{ base }}/my/profile/" @keydown.escape.prevent="editing = false" style="display:flex;align-items:center;gap:var(--sp-space-sm);margin-bottom:var(--sp-space-xs);" x-cloak>
-          <input type="text" name="display_name" x-ref="nameInput" value="{{ user.display_name or user.login }}" style="padding:4px 8px;border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-md);font-weight:600;background:var(--sp-bg-input);color:var(--sp-text-primary);outline:none;width:200px;" required>
+          <input type="text" name="display_name" x-ref="nameInput" value="{{ user.display_name or user.login }}" style="padding:4px 8px;border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-md);font-weight:600;background:var(--sp-bg-input);color:var(--sp-text-primary);width:200px;" required>
           <button type="submit" style="background:var(--sp-accent);color:var(--sp-accent-text);border:none;cursor:pointer;padding:4px 8px;border-radius:var(--sp-border-radius);display:flex;align-items:center;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><polyline points="20 6 9 17 4 12"/></svg>
           </button>
@@ -44,6 +44,8 @@
           </form>
           {% endif %}
           <form method="post" action="{{ base }}/my/profile/avatar/" enctype="multipart/form-data" style="display:inline;margin-left:var(--sp-space-sm);">
+            {# Rendered first: the server reads the token only from the start of the body, and form.submit() skips the submit hook. #}
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <label class="sp-btn sp-btn-ghost" style="cursor:pointer;font-size:var(--sp-font-size-xs);">
               {% trans %}Upload photo{% endtrans %}
               <input type="file" name="file" accept="image/jpeg,image/png,image/webp" style="display:none;" data-avatar-upload>
@@ -142,7 +144,7 @@
 </div>
 
 {% if email_show_section %}
-<section class="card sp-connected sp-email-change" aria-labelledby="sp-email-change-heading">
+<section class="card sp-connected" aria-labelledby="sp-email-change-heading">
   <h2 id="sp-email-change-heading" class="sp-connected-title">{% trans %}Email address{% endtrans %}</h2>
 
   {% if email_message %}

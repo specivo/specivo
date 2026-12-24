@@ -65,7 +65,7 @@
     {% endif %}
 
     {% if locked %}
-    <div class="sp-aiu-wide sp-aiu-locked" data-testid="aiu-locked">
+    <div class="sp-aiu-wide" data-testid="aiu-locked">
       <p class="sp-text-muted-xs">{% trans %}Reported by an AI tool: the tool, model, tokens and cost stay as reported. You can change the project, the issue and the comments, or exclude the entry.{% endtrans %}</p>
       <dl class="sp-aiu-readonly">
         <dt>{% trans %}Tool{% endtrans %}</dt><dd>{{ entry.tool }}</dd>
@@ -142,7 +142,7 @@
         {% else %}{% trans %}Automatic: you have no active AI subscription, so the cost type is Unknown unless you choose one.{% endtrans %}{% endif %}
       </span>
     </div>
-    <div class="sp-aiu-field sp-aiu-cost">
+    <div class="sp-aiu-field">
       <span class="form-label">{% trans %}Known cost (optional){% endtrans %}</span>
       <div class="sp-aiu-cost-row">
         <input id="aiu-cost" type="text" inputmode="decimal" name="cost_amount" class="form-input" value="{{ form.cost_amount }}" placeholder="0.00" aria-label="{{ _('Amount') }}" data-testid="aiu-form-cost">

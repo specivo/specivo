@@ -23,6 +23,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.concept_extraction import ENABLED_SETTING, normalize_name
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.provenance import AGENT_CONFIRM_SETTING
+from specivo.testing.browser_client import browser_cookies
 from tests.factories.user import TEST_PASSWORD, ServiceAccountFactory, UserFactory
 from tests.integration.link_graph_helpers import World, build_world, grant
 
@@ -154,8 +155,10 @@ async def use_login_token(client: AsyncClient, user: User) -> None:
 
 
 async def use_browser(client: AsyncClient, user: User) -> None:
-    """Sign in as a person in a browser: the session cookie, with the CSRF token a browser page sends."""
-    client.cookies.set("access_token", await _login_token(client, user))
+    """Sign in as a person in a browser: the session cookie and its binding, with the CSRF token a page sends."""
+    _forget_credentials(client)
+    for name, value in browser_cookies(user).items():
+        client.cookies.set(name, value)
     resp = await client.get("/api/v1/auth/sessions/")
     assert resp.status_code == 200, resp.text
     csrf = next(

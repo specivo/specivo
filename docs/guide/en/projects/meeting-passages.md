@@ -32,6 +32,9 @@ On the meeting's **Transcript** tab:
 - **Click** a passage to select it. **Shift+click** another to select everything in between.
 - **Ctrl+click** (**Cmd+click** on a Mac) adds another range of the same meeting. So does **Add to
   selection** on the toolbar: then select the next passages.
+- On a meeting with a recording, a plain click also plays the recording from that passage (see
+  [The player](meetings.md#the-player)). Shift+click and Ctrl+click (Cmd+click) select without
+  moving the player.
 - **Drag** over words to select part of a passage.
 - With the keyboard, **Shift+↑** and **Shift+↓** extend the selection, and **Esc** clears it.
 - On a touch screen, use the passage's menu button: **Select this passage**, **Add to selection**,
@@ -64,7 +67,11 @@ Each action opens a small dialog that repeats the **Selected passages**:
   issue links back to the passages either way. **Copy the quote into the issue** puts the words in its
   description too. It is not ticked when the meeting is open only to its participants or the project
   is public, because everyone who can see the new issue would read the copied words; the dialog says
-  why.
+  why. In a meeting with a [redaction](meeting-review.md#redacted-text) the words are never copied:
+  the box cannot be ticked, and the issue gets only the link to the passages (and, in the meeting's
+  own project, a `meeting:ACME/12#p34` reference in its description). The same holds over the API
+  and for AI agents, whatever they ask for; the answer says the quote was not copied because the
+  meeting has redactions.
 - **Record a decision**: **Title**, **What was decided**, **Why (optional)** and **Status**
   (**Accepted** or **Proposed**). The selected passages become the decision's source in the
   [decision log](../wiki/decisions.md), where the decision reads "Decided in meeting “…” at 00:14:10".
@@ -89,10 +96,21 @@ next passages down, so it never hides them. Select the marker again, or press <k
 ### Issue keys in a transcript
 
 When someone says or types an issue key, such as `ACME-14`, Specivo links that passage to the issue
-by itself after the import, and again after each edit of the passage. The key must be an issue of the
-meeting's own project; keys of other projects are linked by hand. Such a link is marked as made by a
+by itself after the import, and again after each edit of the passage. Such a link is marked as made by a
 rule, and you can confirm or reject it. When the key leaves the passage's text, its link goes too,
 unless someone confirmed or rejected it.
+
+A key of the meeting's own project always links. A key of an issue in another project links only on
+the rights of whoever wrote it, by importing the transcript or by adding the key in an edit of the
+passage's text: they must see that issue and be allowed to edit it, just as when they link it by hand.
+Splitting, merging, changing the speaker, or redacting a passage writes no words, so it links no such
+key, and a key someone else wrote is never linked on the rights of whoever edits the passage later. For an agent, the person it works for must be
+allowed too, and an API key limited to some projects links nothing outside them. A key that does not
+qualify makes no link, and nothing tells anyone it was there. A link made this way names its maker,
+and the audit log records it.
+
+A link stays as long as its key stays in the text, even when someone with fewer rights edits the
+passage later. A key that person adds is judged on their own rights.
 
 ### When the transcript changes
 
@@ -120,6 +138,9 @@ The meeting's **Summary and outcomes** tab lists:
 comes from the item, and the issue gets the item's assignee (when they may be assigned issues in the
 project) and due date. An open item reads as done while its issue is closed, for readers who may see
 that issue.
+
+Decisions, action items and a summary can also come from an agent's proposals, which someone who
+manages meetings accepts on the same tab; see [Reviewing proposals](meetings.md#reviewing-proposals).
 
 Open action items also appear on the [agenda](meeting-series.md#the-agenda) of a series' next meeting.
 Agents can list a project's open action items that no issue tracks with the knowledge report

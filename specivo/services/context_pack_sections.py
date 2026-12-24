@@ -28,7 +28,7 @@ from typing import Any
 from specivo.core.constants import CONTEXT_PACK_PEOPLE_MAX
 from specivo.services import context_pack_score as scoring
 from specivo.services.context_pack_budget import estimate_tokens
-from specivo.services.context_pack_excerpt import excerpt_of, page_excerpt
+from specivo.services.context_pack_excerpt import excerpt_of
 from specivo.services.context_pack_gather import Candidate
 from specivo.services.context_pack_model import PackContext, PackItem, Section, register_section
 from specivo.services.entity_link_concepts import NODE_CONCEPT
@@ -101,19 +101,15 @@ def make_item(ctx: PackContext, candidate: Candidate, score: float, excerpt: str
     return item
 
 
-def _own_excerpt(ctx: PackContext, candidate: Candidate) -> str:
-    text = ctx.texts.get(candidate.key)
-    body = text.text if text is not None else ""
-    if candidate.key[0] == WIKI_PAGE:
-        return page_excerpt(body, ctx.root_names)
-    return excerpt_of(body)
+def quoting_own_text(ctx: PackContext, candidate: Candidate, score: float) -> PackItem:
+    """The line of an issue, page or decision, its excerpt still unread (``context_pack_bodies`` reads it)."""
+    item = make_item(ctx, candidate, score, "")
+    item.body = candidate.key
+    return item
 
 
 async def _linked(ctx: PackContext, node_type: str) -> list[PackItem]:
-    return [
-        make_item(ctx, candidate, score, _own_excerpt(ctx, candidate))
-        for score, candidate in ranked(ctx, ctx.hood.of_type(node_type))
-    ]
+    return [quoting_own_text(ctx, candidate, score) for score, candidate in ranked(ctx, ctx.hood.of_type(node_type))]
 
 
 async def collect_specs(ctx: PackContext) -> list[PackItem]:
@@ -150,21 +146,27 @@ def neighbourhood_items(ctx: PackContext, limit: int = PEOPLE_NEIGHBOURHOOD) -> 
 
 
 async def collect_people(ctx: PackContext) -> list[PackItem]:
-    """People ranked by their edges to the neighbourhood: the assignee always, the people edges the project shows."""
+    """People ranked by their edges to the neighbourhood: the assignee always, the people edges the project shows.
+
+    Read in the pack's window: ``as_of`` a time, only the contributions made and the assignees set by then.
+    """
     from specivo.services.entity_link_nodes import KIND_ASSIGNED_TO
     from specivo.services.entity_link_people import people_edge_kinds
     from specivo.services.who_knows import rank_people
 
     kinds = people_edge_kinds(ctx.project.settings) | {KIND_ASSIGNED_TO}
-    people = await rank_people(ctx.session, ctx.user, neighbourhood_items(ctx), kinds, CONTEXT_PACK_PEOPLE_MAX)
+    ranked_people = await rank_people(
+        ctx.session, ctx.user, neighbourhood_items(ctx), kinds, CONTEXT_PACK_PEOPLE_MAX, window=ctx.window
+    )
     items: list[PackItem] = []
-    for person in people:
+    for person in ranked_people.people:
         kinds_seen = sorted({kind for evidence in person["evidence"] for kind in evidence["kinds"]})
         item = PackItem(
             ref=person["user"],
             type="user",
             title=person["name"],
-            status=None if person["active"] else "inactive",
+            # ``active`` is None when the reader may not be told (``shows_status``).
+            status="inactive" if person["active"] is False else None,
             url=None,
             updated_at=None,
             why=kinds_seen,
@@ -192,7 +194,7 @@ async def collect_suggested(ctx: PackContext) -> list[PackItem]:
         value = ctx.centred.get(candidate.key) if centred else candidate.similar_score
         scored.append((round(value, scoring.SCORE_DIGITS) if value is not None and _finite(value) else 0.0, candidate))
     scored.sort(key=lambda pair: scoring.order_key(pair[0], pair[1].node.ref))
-    return [make_item(ctx, candidate, score, _own_excerpt(ctx, candidate)) for score, candidate in scored]
+    return [quoting_own_text(ctx, candidate, score) for score, candidate in scored]
 
 
 #: The gaps of a ``suggested`` section that cannot be filled: no embedding model, or a read as of a past time.

@@ -44,7 +44,7 @@ from specivo.models.user_group import UserGroupMember
 from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
 from specivo.services import acting_principal, meeting_participants, nameable_users
 from specivo.services.anonymous_user_service import real_users_clause
-from specivo.services.api_key_scope import acts_as_admin, current_project_scope
+from specivo.services.api_key_scope import acts_as_admin, current_project_scope, is_global_admin
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import (
     ExternalParticipantService,
@@ -93,6 +93,9 @@ class CoreProjectAccess:
 
     def in_browser(self, actor: User) -> bool:
         return acting_principal.in_browser(actor.id)
+
+    def is_instance_admin(self, actor: User) -> bool:
+        return is_global_admin(actor)
 
     async def viewers(self, session: AsyncSession, actor: User) -> list[User]:
         return await nameable_users.viewers(session, actor)
@@ -288,7 +291,7 @@ class CoreProjectFacts:
 
 
 def install() -> None:
-    """Register core's ports, the meeting policy, the passage link and outcome hooks, the series memory (idempotent)."""
+    """Register core's ports, the meeting policy, link and outcome hooks, series memory, speech jobs (idempotent)."""
     conversations.register_ports(
         access=CoreProjectAccess(), people=CorePeople(), targets=CoreTargets(), facts=CoreProjectFacts()
     )
@@ -299,6 +302,7 @@ def install() -> None:
         meeting_series_memory,
         passage_link_hooks,
     )
+    from specivo.services.speech import meeting_hooks  # noqa: F401
 
     conversations.mark_core_loaded()
 

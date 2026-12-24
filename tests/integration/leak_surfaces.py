@@ -8,12 +8,14 @@ Surfaces (the list of the leak test plan, in this order; ``id`` is the key used 
 Meetings REST: ``meetings.list``, ``meetings.list.participant``, ``meetings.detail``, ``meetings.passages``,
 ``meetings.passages.q``, ``meetings.revisions``, ``meetings.speakers``, ``meetings.links``,
 ``meetings.passage_links``, ``meetings.excerpts``, ``meetings.excerpt``, ``meetings.action_items``,
-``meetings.agenda``, ``meetings.redactions``, ``meetings.preview``, ``meetings.media.stream``,
+``meetings.proposals``, ``meetings.agenda``, ``meetings.redactions``, ``meetings.preview``, ``meetings.speech``,
+``meetings.media.stream``,
 ``meetings.media.download``, ``attachments.detail``, ``attachments.download``, ``attachments.thumbnail``.
-Series: ``series.list``, ``series.detail``, ``series.agenda``, ``series.occurrences``.
+Series: ``series.list``, ``series.detail``, ``series.agenda``, ``series.occurrences``, ``series.speakers``.
 Meeting pages: ``web.meetings.list``, ``web.meetings.detail``, ``web.meetings.transcript``,
-``web.meetings.speakers``, ``web.meetings.speaker_people``, ``web.meetings.edit``, ``web.series.list``,
-``web.series.detail``, ``web.series.edit``, ``web.series.topics``.
+``web.meetings.summary_panel``, ``web.meetings.speakers``, ``web.meetings.speech``, ``web.meetings.speaker_people``,
+``web.meetings.edit``,
+``web.series.list``, ``web.series.detail``, ``web.series.edit``, ``web.series.topics``.
 Quotes on other items: ``quotes.issue``, ``quotes.wiki``, ``web.quotes.issue``, ``web.quotes.wiki``,
 ``web.issue_page``, ``web.wiki_page``, ``web.issue_page.decisions`` (its "Decisions" block).
 Link graph, context pack, people: ``links.issue``, ``links.graph``, ``links.meeting_root``, ``links.project``,
@@ -92,6 +94,7 @@ SURFACES: tuple[Surface, ...] = (
     ),
     Surface("meetings.excerpt", "api", MN + "/excerpts/{excerpt}/", shows=('lit:"parts"',), missing=True),
     Surface("meetings.action_items", "api", MN + "/action-items/", shows=("action",), missing=True),
+    Surface("meetings.proposals", "api", MN + "/proposals/", shows=("proposal",), missing=True),
     Surface("meetings.agenda", "api", MN + "/agenda/", shows=("agenda",), missing=True),
     Surface(
         "meetings.redactions",
@@ -112,6 +115,7 @@ SURFACES: tuple[Surface, ...] = (
         missing=True,
         soft_readers=("participant",),
     ),
+    Surface("meetings.speech", "api", MN + "/speech/", shows=("lit:availability",)),
     Surface("meetings.media.stream", "api", M + "/{mn}/media/stream/", binary=True, missing=True),
     Surface("meetings.media.download", "api", M + "/{mn}/media/download/", binary=True, missing=True),
     Surface("attachments.detail", "api", "/api/v1/attachments/{attachment}/", refuses_all=True),
@@ -148,13 +152,31 @@ SURFACES: tuple[Surface, ...] = (
         flip=True,
         note="a restricted occurrence is listed to a non-reader as one no meeting holds",
     ),
+    Surface(
+        "series.speakers",
+        "api",
+        S + "/{series}/speakers/",
+        shows=('lit:"items"',),
+        like_without=True,
+        note="a restricted meeting's speaker mappings leave no memory on its series",
+    ),
     # --- meeting pages ---
     Surface("web.meetings.list", "web", "/projects/{key}/meetings/", shows=("title",)),
     Surface("web.meetings.detail", "web", "/projects/{key}/meetings/{n}/", shows=("title", "location"), missing=True),
     Surface(
         "web.meetings.transcript", "web", "/projects/{key}/meetings/{n}/transcript/", shows=("passage",), missing=True
     ),
+    Surface(
+        "web.meetings.summary_panel",
+        "web",
+        "/projects/{key}/meetings/{n}/summary-panel/",
+        shows=("action",),
+        missing=True,
+        note="the Summary and outcomes panel the proposals' review redraws; proposals for manage_meetings only",
+    ),
     Surface("web.meetings.speakers", "web", "/projects/{key}/meetings/{n}/speakers/", shows=("speaker",), missing=True),
+    # The speech panel: job status only (no transcript text); the canary world has no connection or job.
+    Surface("web.meetings.speech", "web", "/projects/{key}/meetings/{n}/speech/", shows=("lit:sp-speech-panel",)),
     Surface(
         "web.meetings.speaker_people",
         "web",
@@ -447,6 +469,16 @@ SURFACE_IDS = frozenset(s.id for s in SURFACES)
 EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/projects/{project_key}/links/rebuild/status/"): "the same counts as links.stats, which is swept",
     ("GET", "/api/v1/admin/links/rebuild/status/"): "administrators only",
+    ("GET", "/api/v1/admin/meeting-media/reprobe/"): "administrators only; an instance-wide count, no meeting data",
+    (
+        "GET",
+        "/api/v1/admin/speech/connection/",
+    ): "global administrators only; the speech service connection (URL, mode, capabilities), no meeting data",
+    (
+        "GET",
+        "/admin/integrations/speech/",
+    ): "global administrators only; the connection and the instance's jobs by ref and status, no transcript text, "
+    "and no title of a restricted meeting the administrator is not in (test_speech_pages)",
     (
         "GET",
         "/api/v1/projects/{}/concept-extraction/",
@@ -463,6 +495,14 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/projects/{}/glossary/new/"): "an empty form",
     ("GET", "/projects/{}/meetings/new/"): "an empty form",
     ("GET", "/projects/{}/meeting-series/new/"): "an empty form",
+    (
+        "GET",
+        "/projects/{}/meeting-form/versions/",
+    ): "version names and ids for the meeting form, behind manage_meetings; a meeting id is checked like its form",
+    (
+        "GET",
+        "/projects/{}/meeting-form/sprints/",
+    ): "sprint names and ids for the meeting form, behind manage_meetings; a meeting id is checked like its form",
     (
         "GET",
         "/projects/{}/glossary/{}/merge/confirm/",
@@ -484,6 +524,16 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
         "/partials/projects/{}/wiki/{}/suggestions/",
     ): "link suggestions need an embedding model; no meeting feature uses one in 0.18",
     ("GET", "/projects/{}/timeline/dates/{}/"): "the dates of one issue's schedule; no meeting data",
+    (
+        "GET",
+        "/api/v1/projects/{}/meetings/{}/speech/jobs/{}/",
+    ): "one job of meetings.speech, found by the same check; no transcript text (visibility matrix in "
+    "test_meeting_speech_results)",
+    (
+        "GET",
+        "/api/v1/projects/{}/meetings/{}/speech/jobs/{}/preview/",
+    ): "a waiting speech transcript, behind the transcript import's check (visibility matrix in "
+    "test_meeting_speech_results); no job waits in the canary world",
 }
 
 #: Web POST forms of the area: browser sessions only. Web pages do not accept API keys, so an agent has no way

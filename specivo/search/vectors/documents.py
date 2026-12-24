@@ -18,7 +18,20 @@ from collections.abc import Sequence
 from typing import Any
 
 from pgvector.sqlalchemy import HALFVEC
-from sqlalchemy import ColumnElement, Integer, delete, func, literal, or_, select, text, tuple_, update
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    String,
+    bindparam,
+    delete,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -119,7 +132,7 @@ FROM entity_vectors ev1
 JOIN search_sources ss1 ON ss1.id = ev1.search_source_id
 JOIN centre c ON c.project_id = ev1.project_id
 JOIN enabled ON enabled.project_id = ev1.project_id AND enabled.source_type = ev1.source_type
-JOIN unnest(CAST(:kind_projects AS integer[]), CAST(:kind_types AS text[])) AS kind(project_id, other_type)
+JOIN {target_groups} AS kind(project_id, other_type)
   ON kind.project_id = ev1.project_id OR kind.project_id = ANY(CAST(:peer_ids AS integer[]))
 JOIN centre other_c ON other_c.project_id = kind.project_id
 JOIN enabled other_enabled ON other_enabled.project_id = kind.project_id
@@ -131,6 +144,9 @@ WHERE ev1.model_id = {model_id}
   AND {scope}
 ORDER BY ev1.project_id, ev1.source_type, ss1.entity_id, nb.score DESC
 """
+
+_EXACT_TARGET_GROUPS = "unnest(CAST(:kind_projects AS integer[]), CAST(:kind_types AS text[]))"
+_INDEXED_TARGET_GROUP = "(VALUES (CAST(:kind_project AS integer), CAST(:kind_type AS text)))"
 
 # Exact: every vector of the project and kind, read through ix_entity_vectors_project_type, sorted.
 _EXACT_NEIGHBOURS_SQL = """
@@ -144,18 +160,16 @@ _EXACT_NEIGHBOURS_SQL = """
     LIMIT :candidates
 """
 
-# Through the model's HNSW index: the distance repeats the index's expression (the vector cast to the
-# model's size), and the project and kind are filters the iterative scan applies while it walks the
-# graph. They are plain conditions on purpose: the planner estimates them as the project's share of the
-# partition, so the LIMIT makes the ordered index scan the cheap plan. (Hidden from the statistics, as
-# semantic search hides its project filter, they would be estimated at one row, the LIMIT would save
-# nothing, and the planner would read and sort the whole partition for every item instead.)
+# Through the model's HNSW index: the distance repeats the index expression. The project and
+# type are rendered as SQL literals so even a generic plan can use this group's statistics.
+# With columns from an unnest join the planner estimates an average group, and may choose a
+# B-tree scan and distance sort for every source item even when this group is very large.
 _INDEXED_NEIGHBOURS_SQL = """
     SELECT ev2.search_source_id, ev2.source_type, 1 - ({distance}) AS score, ev2.vector
     FROM entity_vectors ev2
     WHERE ev2.model_id = {model_id}
-      AND ev2.project_id = kind.project_id
-      AND ev2.source_type = kind.other_type
+      AND ev2.project_id = :kind_project
+      AND ev2.source_type = :kind_type
       AND ev2.search_source_id <> ev1.search_source_id
     ORDER BY {distance}
     LIMIT :candidates
@@ -224,10 +238,11 @@ async def entity_neighbours(
     if indexed and not await _prepare_neighbour_scan(session, model_id, candidates, indexed, ef_search):
         exact, indexed = exact + indexed, []
     rows: list[Any] = []
-    for groups_, by_index in ((exact, False), (indexed, True)):
-        if groups_:
-            rows += await _ranked_neighbours(session, model_id, scope, params, groups_, indexed=by_index)
-    if peer_ids or (exact and indexed):
+    rankings = [(exact, False)] if exact else []
+    rankings.extend(([group], True) for group in indexed)
+    for groups_, by_index in rankings:
+        rows += await _ranked_neighbours(session, model_id, scope, params, groups_, indexed=by_index)
+    if peer_ids or len(rankings) > 1:
         rows.sort(key=lambda r: (r.project_id, r.item_type, r.item_id, -r.score))
     return rows
 
@@ -267,16 +282,27 @@ async def _ranked_neighbours(
         dims = await session.scalar(select(EmbeddingModel.dimensions).where(EmbeddingModel.id == model_id))
         distance = f"{vector_cast('ev2.vector', int(dims or 0))} <=> {vector_cast('ev1.vector', int(dims or 0))}"
         lateral = _INDEXED_NEIGHBOURS_SQL.format(model_id=int(model_id), distance=distance)
+        target_groups = _INDEXED_TARGET_GROUP
+        ((project, kind, _count),) = groups
+        targets: dict[str, Any] = {"kind_project": project, "kind_type": kind}
     else:
         lateral = _EXACT_NEIGHBOURS_SQL.format(model_id=int(model_id))
+        target_groups = _EXACT_TARGET_GROUPS
+        targets = {
+            "kind_projects": [group[0] for group in groups],
+            "kind_types": [group[1] for group in groups],
+        }
     centred = "1 - ((nb.vector::vector - other_c.m) <=> (ev1.vector::vector - c.m))"
-    sql = _NEIGHBOURS_SQL.format(model_id=int(model_id), scope=scope, centred=centred, lateral=lateral)
-    bound = {
-        **params,
-        "kind_projects": [group[0] for group in groups],
-        "kind_types": [group[1] for group in groups],
-    }
-    return list(await session.execute(text(sql), bound))
+    sql = _NEIGHBOURS_SQL.format(
+        model_id=int(model_id), scope=scope, centred=centred, lateral=lateral, target_groups=target_groups
+    )
+    statement = text(sql)
+    if indexed:
+        statement = statement.bindparams(
+            bindparam("kind_project", type_=Integer, literal_execute=True),
+            bindparam("kind_type", type_=String, literal_execute=True),
+        )
+    return list(await session.execute(statement, params | targets))
 
 
 async def _prepare_neighbour_scan(
@@ -395,7 +421,14 @@ async def centred_to_root(
     page_ids: Sequence[int],
     min_items: int,
 ) -> dict[tuple[str, int], float]:
-    """``{(type, id): centred cosine to root}`` for the issues and pages given that have a vector."""
+    """``{(type, id): centred cosine to root}`` for the issues and pages given that have a vector.
+
+    The centre is the mean of every vector of the root's project, whatever the
+    reader may see, as for the link suggestions (``_NEIGHBOURS_SQL``). Accepted:
+    the mean is an aggregate, so hidden items move the score of a visible one
+    only slightly and never show up in it; the items scored are the caller's,
+    already filtered for the reader.
+    """
     if not issue_ids and not page_ids:
         return {}
     centred = CENTRED_COSINE_SQL.format(a="ev.vector::vector", b="root.v", m="centre.m")

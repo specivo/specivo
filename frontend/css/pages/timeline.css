@@ -35,6 +35,17 @@
 .sp-tl-seg-current, .sp-tl-seg-current:hover {
   background: var(--sp-bg-sidebar); border-color: var(--sp-bg-sidebar); color: var(--sp-text-sidebar-active); font-weight: 600;
 }
+/* The pan buttons (modules/timeline-pan.js): segments too, hidden until the chart is drawn. A button
+   at an end of the axis keeps the focus (aria-disabled, not disabled) and reads as unavailable. */
+.sp-tl-pan[hidden] { display: none; }
+button.sp-tl-seg { gap: var(--sp-space-xs); font: inherit; font-size: var(--sp-font-size-sm); cursor: pointer; }
+.sp-tl-pan-icon { width: 0.875rem; height: 0.875rem; flex: none; }
+.sp-tl-seg[aria-disabled="true"], .sp-tl-seg[aria-disabled="true"]:hover {
+  background: var(--sp-bg-surface); color: var(--sp-text-muted); border-style: dashed; cursor: default;
+}
+@media (forced-colors: active) {
+  .sp-tl-seg[aria-disabled="true"] { color: GrayText; border-color: GrayText; }
+}
 
 .sp-tl-filters { margin: 0; }
 /* tables.css sizes the combobox along a row; in a column field that basis would become its height. */
@@ -183,4 +194,39 @@
   .sp-tl-switch { flex-wrap: wrap; }
   .sp-tl-seg { flex: 1 1 0; justify-content: center; padding: 0 var(--sp-space-sm); }
   .sp-tl-loose { columns: 1; }
+
+  /* The table stacks: each row a small grid, the key and title on the first line, then start, due,
+     status and done side by side under their column's name (data-label), then the markers and Edit
+     dates across the row. The header row stays for screen readers, out of sight (the template gives
+     the table explicit roles, so the cells keep their headers whatever display they get here);
+     nothing needs sideways scrolling. */
+  .sp-tl-table, .sp-tl-table tbody { display: block; width: 100%; }
+  .sp-tl-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .sp-tl-table tr.sp-tl-row {
+    position: relative; display: grid; align-items: baseline;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, auto) minmax(0, auto);
+    gap: var(--sp-space-xs) var(--sp-space-sm);
+    padding: var(--sp-space-sm) var(--sp-space-md); border-bottom: 1px solid var(--sp-border);
+  }
+  .sp-tl-table tbody:last-child tr.sp-tl-row:last-child { border-bottom: 0; }
+  .sp-tl-table tr.sp-tl-row > th, .sp-tl-table tr.sp-tl-row > td { display: block; padding: 0; border: 0; min-width: 0; }
+  .sp-tl-table tr.sp-tl-row > th { grid-column: 1; }
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-title { grid-column: 2 / -1; }
+  .sp-tl-table tr.sp-tl-row-child { padding-left: calc(var(--sp-space-md) + 1rem); }
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-cell {
+    margin-top: var(--sp-space-xs); white-space: normal; overflow-wrap: anywhere; font-size: var(--sp-font-size-sm);
+  }
+  .sp-tl-cell::before {
+    content: attr(data-label); content: attr(data-label) / "";
+    display: block; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary);
+  }
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-markers, .sp-tl-table tr.sp-tl-row > td.sp-tl-actions { grid-column: 1 / -1; text-align: left; }
+  /* An empty cell leaves the layout but stays in the table, so the cells after it keep their column. */
+  .sp-tl-table tr.sp-tl-row > td.sp-tl-markers:not(:has(*)), .sp-tl-table tr.sp-tl-row > td.sp-tl-actions:not(:has(*)) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .sp-tl-table tr.sp-tl-group-row, .sp-tl-table tr.sp-tl-group-row th { display: block; }
+  .sp-tl-table tr.sp-tl-group-row th { border-bottom: 1px solid var(--sp-border); }
 }

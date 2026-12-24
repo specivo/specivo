@@ -75,6 +75,7 @@ from specivo.web.pages.agent_sessions import (
 from specivo.web.pages.ai_issue_usage import TabState
 from specivo.web.pages.ai_spend_reports.view import _short_int
 from specivo.web.pages.ai_usage._common import _fmt_int, _project_for
+from specivo.web.project_navigation import load_project_navigation
 
 router = APIRouter(tags=["web-issue-agents"], include_in_schema=False)
 
@@ -337,4 +338,5 @@ async def issue_agents_page(
     """The issue's Agents tab as a page of its own: the tab's links without JavaScript."""
     context = await _context(request, response, db, user, issue_ref, sub, page)
     context["active_project"] = context["project"]
+    await load_project_navigation(request, db, user, context["project"])
     return get_templates().TemplateResponse(request, "pages/issues/agents.html", context=context)

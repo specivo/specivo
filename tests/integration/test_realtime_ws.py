@@ -23,8 +23,8 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.access_tokens import access_token_session
 from specivo.core.config import get_settings
-from specivo.core.security import access_token_session
 from specivo.models.auth import RefreshToken
 from specivo.models.member import Member, MemberRole
 from specivo.models.role import Role

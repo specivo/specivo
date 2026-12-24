@@ -133,11 +133,11 @@ class TestCompletion:
 
 class TestAdminReset:
     async def test_admin_can_still_set_a_password(
-        self, admin_client: AsyncClient, db_session: AsyncSession, sso_provider: SsoProvider
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession, sso_provider: SsoProvider
     ) -> None:
         user = await _user(db_session, sso_provider, "rst_admin", password_hash=None)
 
-        resp = await admin_client.post(
+        resp = await admin_browser_client.post(
             f"/api/v1/admin/users/{user.id}/reset-password/", json={"password": _NEW_PASSWORD}
         )
 

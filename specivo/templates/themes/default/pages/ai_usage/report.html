@@ -134,7 +134,7 @@
   page is server-rendered at every level and its URL holds the whole state. Without
   JavaScript the same links are plain page loads.
 #}
-<div id="sp-spend-report" class="sp-spend-report" hx-target="#sp-spend-report" hx-select="#sp-spend-report" hx-swap="outerHTML show:none">
+<div id="sp-spend-report" hx-target="#sp-spend-report" hx-select="#sp-spend-report" hx-swap="outerHTML show:none">
 <div class="page-header">
   <h1>{% if project %}{% trans %}AI spend report{% endtrans %}{% else %}{% trans %}AI spend{% endtrans %}{% endif %}</h1>
   <div class="page-header-actions">
@@ -158,7 +158,7 @@
 
 <details class="sp-spend-options"{% if error or form.group2 or form.period or form.currency or form.policy != 'entry_date' or form.seats == 'off' or form.sort == 'spend' or form.preset == 'custom' %} open{% endif %} data-testid="spend-options">
 <summary class="sp-spend-options-toggle">{% trans %}Dates, filters and options{% endtrans %}</summary>
-<form method="get" action="{{ base_url | prefixed }}" class="sp-aiu-filters sp-spend-form" data-testid="spend-form">
+<form method="get" action="{{ base_url | prefixed }}" class="sp-aiu-filters" data-testid="spend-form">
   {% if form.project %}<input type="hidden" name="project" value="{{ form.project }}">{% endif %}
   {% if form.issue %}<input type="hidden" name="issue" value="{{ form.issue }}">{% endif %}
   {% if form.branch %}<input type="hidden" name="branch" value="{{ form.branch }}">{% endif %}
@@ -423,7 +423,7 @@
     {% if form.sessions %}
       {% if sessions and sessions.rows %}
       <div class="sp-table-scroll">
-      <table class="sp-table sp-drill-table sp-drill-sessions" data-testid="spend-sessions">
+      <table class="sp-table sp-drill-table" data-testid="spend-sessions">
         <caption class="sp-visually-hidden">{% trans %}The entries of this selection, newest first{% endtrans %}</caption>
         <thead>
           <tr>
@@ -648,7 +648,7 @@
     </li>
     {% endfor %}
     {% if people.more %}
-    <li class="sp-person sp-person--more" data-testid="spend-people-more">
+    <li class="sp-person" data-testid="spend-people-more">
       <span class="sp-person-avatar sp-slot-7" aria-hidden="true">+{{ people.more.count }}</span>
       <div class="sp-person-main">
         <div class="sp-person-head"><strong class="sp-person-name">{% trans count=people.more.count %}{{ count }} more person{% pluralize %}{{ count }} more people{% endtrans %}</strong><span class="sp-person-spend" data-testid="spend-people-more-spend">{{ people.more.spend }}</span></div>
@@ -670,7 +670,7 @@
   they do not change with the report's filters, so a drill step neither reloads nor removes them.
 #}
 {% if budgets %}
-<section class="card sp-card-pad sp-mt-md sp-budget-panel" aria-labelledby="sp-budgets-title" data-testid="spend-budgets">
+<section class="card sp-card-pad sp-mt-md" aria-labelledby="sp-budgets-title" data-testid="spend-budgets">
   <h2 id="sp-budgets-title" class="sp-card-h3">{% trans %}Budgets this month{% endtrans %}</h2>
   <p class="sp-text-muted-xs sp-mb-md">{% trans %}Spend of the calendar month so far (UTC) against each monthly budget, whatever the report above shows.{% endtrans %} <a href="{{ base }}/admin/ai-billing-accounts/#payer-budgets">{% trans %}Budgets{% endtrans %} &rarr;</a></p>
   <div class="sp-table-scroll">

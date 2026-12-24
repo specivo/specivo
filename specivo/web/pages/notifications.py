@@ -77,6 +77,11 @@ def _i18n() -> dict[str, str]:
     return {
         **forms("pill", "%(num)s new notification, show", "%(num)s new notifications, show"),
         **forms("announceNew", "%(num)s new notification", "%(num)s new notifications"),
+        **forms(
+            "announceStale",
+            "%(num)s notification no longer in this view",
+            "%(num)s notifications no longer in this view",
+        ),
         **forms("selected", "%(num)s selected", "%(num)s selected"),
         **forms("bulkRead", "%(num)s notification marked read.", "%(num)s notifications marked read."),
         **forms("bulkDone", "%(num)s notification marked done.", "%(num)s notifications marked done."),

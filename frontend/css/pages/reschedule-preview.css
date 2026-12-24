@@ -63,7 +63,7 @@
   cursor: pointer;
 }
 .sp-rsp-close svg { width: 20px; height: 20px; }
-.sp-rsp-close:hover { color: var(--sp-text-primary); background: var(--sp-bg-hover, rgba(0, 0, 0, 0.04)); }
+.sp-rsp-close:hover { color: var(--sp-text-primary); background: var(--sp-bg-input); }
 .sp-rsp-close:focus-visible { outline: var(--sp-focus-ring); outline-offset: 2px; }
 
 .sp-rsp-body {
@@ -223,16 +223,46 @@
 /* ============================================================
    Bulk date form on the issue list
    ============================================================ */
-.sp-bulk-dates { margin-bottom: var(--sp-space-md); }
-.sp-bulk-dates-count {
-  align-self: center;
-  margin: 0;
-  min-width: 10rem;
-  font-size: var(--sp-font-size-sm);
-  color: var(--sp-text-secondary);
+/* A toolbar above the table, shown only while rows are ticked (the script
+   clears [hidden]): "N selected", the two dates and Change dates on one line,
+   bottom-aligned to the inputs. */
+.sp-bulk-dates {
+  margin-bottom: var(--sp-space-md);
+  padding: var(--sp-space-sm) var(--sp-space-md);
+  border: 1px solid var(--sp-border);
+  border-left: 3px solid var(--sp-accent);
+  border-radius: var(--sp-border-radius);
+  background: var(--sp-bg-surface);
 }
+.sp-bulk-dates[hidden] { display: none; }
+/* Same height as the inputs, text centred in it: it lines up with the fields, not their labels. */
+.sp-bulk-dates-count {
+  display: flex;
+  align-items: center;
+  min-height: var(--sp-control-height);
+  margin: 0;
+  font-size: var(--sp-font-size-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--sp-text-primary);
+  white-space: nowrap;
+  /* Room for "12 issues selected", so the fields do not shift as the count grows. */
+  min-width: 9.5rem;
+}
+.sp-bulk-dates-fields { display: flex; align-items: flex-end; gap: var(--sp-space-sm) var(--sp-space-md); min-width: 0; }
 .sp-bulk-dates-error { flex-basis: 100%; margin: 0; }
 .sp-bulk-dates-error:empty { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .sp-bulk-dates:not([hidden]) { animation: sp-bulk-dates-in 140ms ease-out; }
+}
+@keyframes sp-bulk-dates-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+/* Phones (.sp-form-row stacks below 640px): the count on its own line, the two
+   dates side by side, Change dates under them. */
+@media (max-width: 640px) {
+  .sp-bulk-dates-count { min-height: 0; min-width: 0; }
+  .sp-bulk-dates-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sp-bulk-dates-fields .filter-input { width: 100%; min-width: 0; }
+}
 .sp-bulk-check { width: 2.25rem; }
 .sp-bulk-check input { width: 1.125rem; height: 1.125rem; cursor: pointer; }
 

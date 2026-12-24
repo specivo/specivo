@@ -8,6 +8,9 @@
 - :func:`occurrence_rows` gives each occurrence its time for the reader
   (``meeting_view.when_at``: the reader's zone, the series' own in brackets
   when it is another) and what can be done with it.
+- :func:`off_rule_rows` gives each prepared meeting the rule no longer has
+  (``meeting_series_off_rule``) its time for the reader and whether the page
+  offers Delete for it.
 """
 
 from __future__ import annotations
@@ -20,9 +23,18 @@ from babel.dates import get_day_names
 
 from specivo.core.i18n import LOCALE_ERRORS, format_date, get_locale, ngettext, recipient_timezone
 from specivo.core.i18n import gettext as _
-from specivo.web.meeting_view import When, date_tile_at, when_at
+from specivo.services.meeting_series_off_rule import can_delete
+from specivo.web.meeting_view import When, date_tile_at, when, when_at
+from specivo.web.recurrence_phrases import (
+    days_frame,
+    nth_weekday_fallback,
+    nth_weekday_phrase,
+    set_position_phrase,
+    weekday_phrase,
+)
 
 if TYPE_CHECKING:
+    from specivo.models.meeting import Meeting
     from specivo.schemas.meeting_series import AgendaOut, MeetingSeriesOut, OccurrenceOut
 
 #: The weekday codes of a rule, Monday first.
@@ -41,11 +53,6 @@ def _day_name(code: str) -> str:
     return str(names[WEEKDAYS.index(day)])
 
 
-def _ordinal(position: int) -> str:
-    names = {1: _("first"), 2: _("second"), 3: _("third"), 4: _("fourth"), 5: _("fifth"), -1: _("last")}
-    return names.get(position, str(position))
-
-
 def _join(items: list[str]) -> str:
     if len(items) <= 1:
         return "".join(items)
@@ -62,13 +69,23 @@ def _every(freq: str, interval: int) -> str:
     return ngettext("Every year", "Every %(count)s years", interval) % {"count": interval}
 
 
+def _nth_weekday(position: int, code: str) -> str:
+    """``(2, "TU")`` as "the second Tuesday"; a position without its own phrase is said by number."""
+    phrase = nth_weekday_phrase(position, code)
+    return phrase if phrase is not None else nth_weekday_fallback(position, _day_name(code))
+
+
 def _weekday_token(token: str) -> str:
-    """``MO`` as "Monday", ``2TU`` as "the second Tuesday"."""
+    """``MO`` as "Monday", ``2TU`` as "the second Tuesday", worded for the frame "on ..."."""
+    day = token[-2:]
+    if day not in WEEKDAYS:
+        return token
     prefix = token[:-2]
-    day = _day_name(token)
     if not prefix:
-        return day
-    return _("the %(position)s %(day)s") % {"position": _ordinal(int(prefix)), "day": day}
+        return weekday_phrase(day)
+    if not prefix.lstrip("+-").isdigit():
+        return token
+    return _nth_weekday(int(prefix), day)
 
 
 def _monthdays(monthdays: list[int]) -> str:
@@ -81,8 +98,15 @@ def _parts(rule: dict[str, Any], name: str) -> list[Any]:
 
 
 def _nth_weekdays(byday: list[str], positions: list[int]) -> str:
-    days = _join([_day_name(d) for d in byday])
-    return _("on the %(position)s %(days)s") % {"position": _join([_ordinal(p) for p in positions]), "days": days}
+    """``bysetpos`` over the weekdays: "the second Tuesday", or "the last of Monday and Friday"."""
+    # bysetpos picks from the set of weekdays, so an ordinal prefix on a token adds nothing here.
+    days = [d[-2:] for d in byday]
+    if len(days) == 1 and days[0] in WEEKDAYS:
+        items = [_nth_weekday(p, days[0]) for p in positions]
+    else:
+        names = _join([_day_name(d) for d in days])
+        items = [set_position_phrase(p, names) for p in positions]
+    return days_frame(_join(items))
 
 
 def _days_part(rule: dict[str, Any]) -> str:
@@ -93,7 +117,7 @@ def _days_part(rule: dict[str, Any]) -> str:
     if byday:
         if positions:
             return _nth_weekdays(byday, positions)
-        return _("on %(days)s") % {"days": _join([_weekday_token(t) for t in byday])}
+        return days_frame(_join([_weekday_token(t) for t in byday]))
     return _monthdays(monthdays) if monthdays else ""
 
 
@@ -171,6 +195,32 @@ def occurrence_rows(items: list[OccurrenceOut], series_zone: str, reader_zone: s
             )
         )
     return rows
+
+
+@dataclass(frozen=True, slots=True)
+class OffRuleRow:
+    """A prepared meeting the series' rule no longer has, as the series page's notice lists it."""
+
+    number: int
+    title: str
+    when: When
+    tile: tuple[str, str]
+    #: Nothing recorded or imported would go with it (the reader still needs ``delete_meetings``).
+    deletable: bool
+
+
+def off_rule_rows(meetings: list[Meeting], reader_zone: str | None) -> list[OffRuleRow]:
+    """The notice's rows of *meetings*, in the reader's zone with the meeting's own beside it."""
+    return [
+        OffRuleRow(
+            number=m.number,
+            title=m.title,
+            when=when(m, reader_zone),
+            tile=date_tile_at(m.starts_at, reader_zone),
+            deletable=can_delete(m),
+        )
+        for m in meetings
+    ]
 
 
 def agenda_when(agenda: AgendaOut | None, series_zone: str, reader_zone: str | None) -> When | None:

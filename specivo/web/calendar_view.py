@@ -12,7 +12,9 @@ query string, so a link, a reload and the browser's Back give the same view:
   weeks) by default; "Load more" adds two weeks up to :data:`MAX_DAYS`;
 - ``kinds``: the kinds of items (repeated or comma-separated); unknown ones
   (and ``issue_span``, which the agenda does not use) are dropped, none (or all the
-  defaults) means the service's defaults;
+  defaults) means the service's defaults. :data:`NO_KINDS` (``kinds=none``) alone
+  is an empty selection: the page shows nothing and asks to tick a kind. The
+  filter form always sends it, so unticking every box is not read as no filter;
 - ``assignee`` (project calendar): a login or ``me``.
 
 Values out of range fall back to their defaults instead of failing: the page
@@ -59,12 +61,18 @@ READY_VIEWS: frozenset[str] = frozenset({VIEW_AGENDA, VIEW_MONTH, VIEW_WEEK})
 #: The views laid out as a grid of days (:mod:`specivo.web.calendar_grid`).
 GRID_VIEWS: frozenset[str] = frozenset({VIEW_MONTH, VIEW_WEEK})
 
+#: The most items a month or week grid reads (the agenda keeps the service's ``MAX_ITEMS``): with every
+#: item drawn once and the lanes capped, this bounds the page. More are cut, and the page says so.
+GRID_MAX_ITEMS = 500
+
 #: The days one page shows, and what "Load more" adds.
 STEP_DAYS = 14
 #: The most days one page shows.
 MAX_DAYS = 84
 #: The kinds offered in the filter, in its order (the span is for the grids and feeds).
 FILTER_KINDS = (MEETING, ISSUE_DUE, ISSUE_START, VERSION, SPRINT, RECURRING)
+#: The ``kinds`` value of an empty selection; ignored next to a real kind (the form sends it with every submit).
+NO_KINDS = "none"
 #: The longest login or kinds text read from the URL.
 _MAX_TEXT = 200
 
@@ -100,8 +108,13 @@ class CalendarState:
         return f"{path}?{query}" if query else path
 
     def shows(self, kind: str) -> bool:
-        """Whether the kinds filter ticks *kind* (all of them when none is chosen)."""
+        """Whether the kinds filter ticks *kind* (all of them when no filter is set, none for an empty selection)."""
         return not self.kinds or kind in self.kinds
+
+    @property
+    def no_kinds(self) -> bool:
+        """Whether every kind was unticked (``kinds=none``): there is nothing to read."""
+        return self.kinds == (NO_KINDS,)
 
 
 def _date(text: str) -> date | None:
@@ -126,6 +139,8 @@ def _kinds(values: Iterable[str]) -> tuple[str, ...]:
     wanted = {part.strip().lower() for text in values for part in text[:_MAX_TEXT].split(",") if part.strip()}
     # The span is for grids and feeds: the agenda lists a start and a due item instead.
     picked = (wanted & known) - {ISSUE_SPAN}
+    if not picked and NO_KINDS in wanted:
+        return (NO_KINDS,)
     if picked == default_kinds():
         return ()  # every default ticked: the same view as no filter, and the same URL
     ordered = [kind for kind in FILTER_KINDS if kind in picked]

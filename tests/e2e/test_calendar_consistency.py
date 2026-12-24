@@ -30,6 +30,7 @@ from playwright.sync_api import Browser, BrowserContext, Page, expect
 from specivo.testing.e2e_base import (
     E2E_PASSWORD,
     _login_and_get_token,
+    browser_session_client,
     create_issue,
     create_project,
 )
@@ -107,7 +108,7 @@ def _make_user(admin: httpx.Client, server: str, prefix: str, **fields: str) -> 
     )
     assert resp.status_code == 201, resp.text
     token, cookies = _login_and_get_token(server, login, E2E_PASSWORD)
-    api = httpx.Client(base_url=server, timeout=15, headers={"Authorization": f"Bearer {token}"})
+    api = browser_session_client(server, cookies)  # creating a feed needs a browser session
     return Person(login, token, cookies, api, resp.json()["id"])
 
 
@@ -259,10 +260,21 @@ def read_month_page(j: Journey, page: Page) -> tuple[dict[str, Dates], tuple[dat
     expect(page.get_by_test_id("cal-month")).to_be_visible()
     cells = page.evaluate("() => [...document.querySelectorAll('[data-testid=\"cal-cell\"]')].map(c => c.dataset.date)")
     grid = (date.fromisoformat(min(cells)), date.fromisoformat(max(cells)))
+    # Each busy day's full list is what its popover loads: the day's URL, answered alone.
     lists = page.evaluate(
-        """() => [...document.querySelectorAll('template[data-sp-cal-daylist]')].flatMap(t =>
-            [...t.content.querySelectorAll('[data-testid="cal-item"]')].map(
-              item => [item.dataset.ref || '', item.dataset.kind, t.dataset.spCalDaylist]))"""
+        """async () => {
+            const days = [...document.querySelectorAll('[data-testid="cal-cell"]:not([data-count="0"])')];
+            const answers = await Promise.all(days.map(async (cell) => {
+                const iso = cell.dataset.date;
+                const href = cell.querySelector('[data-sp-cal-select]').href;
+                const resp = await fetch(href, { headers: { 'HX-Request': 'true', 'HX-Target': 'sp-cal-pop-body' } });
+                const doc = new DOMParser().parseFromString(await resp.text(), 'text/html');
+                const list = doc.querySelector(`[data-testid="cal-daylist"][data-date="${iso}"]`);
+                return [...(list ? list.querySelectorAll('[data-testid="cal-item"]') : [])].map(
+                    (item) => [item.dataset.ref || '', item.dataset.kind, iso]);
+            }));
+            return answers.flat();
+        }"""
     )
     return _fold(month_rows([(ref, kind, date.fromisoformat(iso)) for ref, kind, iso in lists], grid), j.refs), grid
 

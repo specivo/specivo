@@ -16,7 +16,7 @@ added without a kind:
   as well (a project's webhooks, repository integrations, agent sessions,
   search and link graph status, metadata schemas; the wiki trash; why a
   recurring occurrence was skipped; the similar issues of the new issue
-  form). Its writes are checked like ``WRITE``; each of its reads
+  form; the speech service's details of a meeting's jobs). Its writes are checked like ``WRITE``; each of its reads
   checks the person through ``agent_read_guard``. A read may only be gated
   on a ``READ`` or ``WRITE_GATING_READS`` permission: ``agent_read_guard``
   refuses a ``WRITE`` one outright, so gating a new read on a write
@@ -89,7 +89,9 @@ PERMISSION_KINDS: Mapping[Permission, PermissionKind] = MappingProxyType(
         P.MANAGE_GLOSSARY: WR,
         # --- Meetings ---
         P.VIEW_MEETINGS: R,
-        P.MANAGE_MEETINGS: W,
+        # The speech service's details of a meeting's jobs (error text, warnings, models) in the REST status
+        # and the MCP tool (speech.job_status.sees_service_details).
+        P.MANAGE_MEETINGS: WR,
         P.DELETE_MEETINGS: W,
         # --- Time tracking ---
         P.VIEW_TIME_ENTRIES: R,

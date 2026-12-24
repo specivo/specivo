@@ -1,0 +1,82 @@
+{# Project settings → Meetings → Speech service (only with the meetings module and an instance connection on).
+   Saved with PATCH /api/v1/projects/{key}/ (speech), like the other settings (project-speech-settings.js).
+   The service's processing policy is shown next to "Allow remote vendors". #}
+{% set st = speech_settings %}
+<div x-show="tab === 'meetings'" x-cloak data-testid="speech-settings"
+     x-data='projectSpeechSettings({ projectKey: {{ project.key | tojson }}, settings: {{ st.settings | tojson }}, i18n: {{ {
+       "saved": _("Saved."),
+       "failed": _("Not saved: %(message)s"),
+       "unknown": _("Not saved. Try again."),
+       "connectFailed": _("Unable to connect."),
+       "confirmReplace": _("Tick the box to confirm that originals are deleted.")
+     } | tojson }} })'>
+  <section class="card sp-card-pad" aria-labelledby="speech-settings-title">
+    <h3 class="sp-card-h3" id="speech-settings-title">{% trans %}Speech service{% endtrans %}</h3>
+    <p class="sp-text-muted sp-mb-md">{% trans host=st.service_host %}Send this project's meeting recordings to the speech service at %(host)s for transcripts and playback copies. Only the recording goes: no titles, participants or speaker names.{% endtrans %}</p>
+
+    <div class="form-group sp-form-group-mb-md">
+      <label class="sp-speech-admin-check">
+        <input type="checkbox" id="speech-enabled" x-model="enabled" class="sp-checkbox-accent-pointer" aria-describedby="speech-enabled-hint" data-testid="speech-setting-enabled">
+        {% trans %}Send recordings to the speech service{% endtrans %}
+      </label>
+      <div class="form-hint" id="speech-enabled-hint">{% trans %}People who manage meetings can then transcribe or convert a meeting's recording. Only a person signed in can switch this on.{% endtrans %}</div>
+    </div>
+
+    <fieldset class="sp-fieldset-plain" :disabled="!enabled">
+      <div class="form-group sp-form-group-mb-md">
+        <label class="sp-speech-admin-check">
+          <input type="checkbox" id="speech-remote" x-model="allowRemote" class="sp-checkbox-accent-pointer" aria-describedby="speech-remote-policy" data-testid="speech-setting-remote">
+          {% trans %}Allow remote vendors{% endtrans %}
+        </label>
+        {% if st.processing == "remote_allowed" %}
+        <p class="sp-speech-policy sp-speech-policy-remote" id="speech-remote-policy" data-testid="speech-setting-policy" data-policy="remote_allowed">{% trans host=st.service_host %}The service at %(host)s may send recordings to remote vendors. Without this, every job of this project is refused.{% endtrans %}</p>
+        {% elif st.processing == "local" %}
+        <p class="sp-speech-policy" id="speech-remote-policy" data-testid="speech-setting-policy" data-policy="local">{% trans host=st.service_host %}The service at %(host)s processes recordings on its own hardware only, so this has no effect now. It counts if its operator allows remote vendors later.{% endtrans %}</p>
+        {% else %}
+        <p class="sp-speech-policy" id="speech-remote-policy" data-testid="speech-setting-policy" data-policy="unknown">{% trans %}The service has not reported its processing policy yet. An administrator can check the connection.{% endtrans %}</p>
+        {% endif %}
+      </div>
+
+      <div class="form-group sp-form-group-mb-md">
+        <label class="sp-speech-admin-check">
+          <input type="checkbox" id="speech-auto" x-model="autoTranscribe" class="sp-checkbox-accent-pointer" aria-describedby="speech-auto-hint" data-testid="speech-setting-auto">
+          {% trans %}Transcribe new recordings on their own{% endtrans %}
+        </label>
+        <div class="form-hint" id="speech-auto-hint">{% trans %}A recording uploaded to a meeting that is not restricted is sent for a transcript. Restricted meetings are never sent on their own.{% endtrans %}</div>
+      </div>
+
+      <div class="sp-speech-settings-row">
+        <div class="form-group sp-form-group-mb-md">
+          <label class="form-label" for="speech-language">{% trans %}Language{% endtrans %}</label>
+          <input class="form-input" type="text" id="speech-language" x-model="language" maxlength="30" autocomplete="off" spellcheck="false" aria-describedby="speech-language-hint" data-testid="speech-setting-language">
+          <div class="form-hint" id="speech-language-hint">{% trans %}auto to detect it, one code such as th, or two working languages such as th, en.{% endtrans %}{% if st.languages %} {% trans codes=st.languages | join(", ") %}The service knows: %(codes)s.{% endtrans %}{% endif %}</div>
+        </div>
+        <div class="form-group sp-form-group-mb-md">
+          <label class="form-label" for="speech-diarization">{% trans %}Tell speakers apart{% endtrans %}</label>
+          <select class="form-input" id="speech-diarization" x-model="diarization" data-testid="speech-setting-diarization">
+            <option value="preferred">{% trans %}Yes, when the service can{% endtrans %}</option>
+            <option value="off">{% trans %}No{% endtrans %}</option>
+          </select>
+        </div>
+        <div class="form-group sp-form-group-mb-md">
+          <label class="form-label" for="speech-playback">{% trans %}After a conversion{% endtrans %}</label>
+          <select class="form-input" id="speech-playback" x-model="playbackCopy" aria-describedby="speech-playback-hint" data-testid="speech-setting-playback">
+            <option value="keep_original">{% trans %}Keep the original recording{% endtrans %}</option>
+            <option value="replace_original">{% trans %}Delete the original{% endtrans %}</option>
+          </select>
+          <div class="form-hint" id="speech-playback-hint">{% trans %}The playback copy becomes the meeting's recording either way.{% endtrans %}</div>
+        </div>
+      </div>
+      <label class="sp-speech-admin-check sp-speech-replace-confirm" x-show="needsReplaceConfirm()" x-cloak data-testid="speech-setting-replace-confirm">
+        <input type="checkbox" id="speech-replace-confirm" x-model="replaceConfirmed" class="sp-checkbox-accent-pointer"
+               :aria-invalid="replaceError ? 'true' : null" aria-describedby="speech-replace-confirm-error">
+        {% trans %}I understand: once a playback copy is stored, the original recording is deleted for good.{% endtrans %}
+      </label>
+      <div class="form-error" id="speech-replace-confirm-error" x-show="replaceError" x-cloak x-text="replaceError" data-testid="speech-setting-replace-error"></div>
+    </fieldset>
+
+    {#- The status region is always there (a hidden one is not followed by screen readers); its flash shows when it has text. #}
+    <div role="status" aria-atomic="true" data-testid="speech-setting-message"><div x-show="message" x-cloak class="flash sp-mt-lg" :class="failed ? 'flash-error' : 'flash-success'" x-text="message"></div></div>
+    <button type="button" class="sp-btn sp-btn-primary sp-btn-auto sp-mt-lg" @click="save()" :aria-disabled="saving ? 'true' : 'false'" data-testid="speech-setting-save">{% trans %}Save{% endtrans %}</button>
+  </section>
+</div>

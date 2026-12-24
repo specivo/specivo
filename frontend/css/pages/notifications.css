@@ -196,9 +196,18 @@
 
 .sp-notif-item-full.sp-notif-done { background: var(--sp-bg-surface); }
 .sp-notif-item-full.sp-notif-done .sp-notif-sentence { color: var(--sp-text-secondary); }
-/* Gone from this view elsewhere (done or merged in another tab): dimmed, never moved. */
-.sp-notif-item-full.sp-notif-stale { opacity: 0.5; }
-.sp-notif-item-full.sp-notif-inaccessible .sp-notif-kind { opacity: 0.7; }
+/* Gone from this view elsewhere (done or merged in another tab): faded, never moved, and
+   labelled "No longer in this view". The kind colour turns to the faded grey with the text
+   (never opacity: --sp-text-faded in tokens.css). */
+.sp-notif-item-full.sp-notif-stale { --sp-notif-color: var(--sp-text-faded); }
+.sp-notif-item-full.sp-notif-stale :is(.sp-notif-sentence, .sp-notif-subject, .sp-notif-ref, .sp-notif-changes, .sp-notif-change-new, .sp-notif-excerpt) { color: var(--sp-text-faded); }
+.sp-notif-stale-label,
+.sp-notif-item-full:not(.sp-notif-stale) .sp-notif-stale-text { display: none; }
+.sp-notif-item-full.sp-notif-stale .sp-notif-stale-label { display: inline; font-weight: 600; }
+.sp-notif-item-full.sp-notif-inaccessible .sp-notif-kind { --sp-notif-color: var(--sp-text-faded); }
+@media (forced-colors: active) {
+  .sp-notif-item-full.sp-notif-stale :is(.sp-notif-sentence, .sp-notif-subject, .sp-notif-changes, .sp-notif-excerpt) { color: GrayText; }
+}
 
 /* Load more and the empty state */
 .sp-notif-more { display: flex; justify-content: center; margin-top: var(--sp-space-xl); }

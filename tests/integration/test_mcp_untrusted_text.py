@@ -77,8 +77,10 @@ SKIPPED: dict[str, str] = {
     "specivo_update_meeting": "meetings world: test_mcp_meetings",
     "specivo_import_transcript": "meetings world: test_mcp_meeting_transcripts",
     "specivo_meeting_speakers": "meetings world: test_mcp_meetings",
+    "specivo_series_speakers": "meetings world: test_mcp_series_speakers (a label with a line break)",
     "specivo_edit_passage": "meetings world: test_mcp_meeting_passages",
     "specivo_link_passage": "meetings world: test_mcp_meeting_passages",
+    "specivo_meeting_proposals": "meetings world: test_mcp_meeting_proposals",
     # Writes whose answer is ids, counts and the caller's own arguments (declared NONE or NAMES of
     # what the call itself just wrote); the reads of what they store are called below.
     "specivo_move_issue": "answers the old and new ref",

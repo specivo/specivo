@@ -17,7 +17,8 @@ wiki "Knowledge Meetings and Scheduling - Graph Improvements", heading
    embedding model) adds the bonus from the stored document vectors and the
    ``suggested`` section. No model is ever called.
 4. **Sections** (``context_pack_model.SECTIONS``, ``context_pack_sections``),
-   each ranked, with excerpts (``context_pack_excerpt``).
+   each ranked, with excerpts (``context_pack_excerpt``), whose bodies are
+   read only for the lines the budget may keep (``context_pack_bodies``).
 5. **Budget** (``context_pack_budget``): each section's share, unused share
    flowing on, ``omitted`` per section; tokens are characters / 4.
 
@@ -45,6 +46,7 @@ from specivo.core.exceptions import AnonymousAccessDeniedError, NotFoundError, P
 from specivo.core.time_window import TimeWindow
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services.context_pack_bodies import read_bodies
 from specivo.services.context_pack_budget import allocate
 from specivo.services.context_pack_excerpt import load_texts
 from specivo.services.context_pack_gather import Neighbourhood, gather
@@ -126,13 +128,13 @@ async def context_of(
     *,
     window: TimeWindow | None = None,
     now: datetime | None = None,
-    bodies: bool = True,
     ai: bool = True,
 ) -> PackContext:
-    """Everything the sections read, for *user*: the neighbourhood, its texts and, at level 1, the cosines.
+    """Everything the sections rank, for *user*: the neighbourhood, its last changes and, at level 1, the cosines.
 
-    Without *bodies* the texts are not read (only the last changes, enough to
-    rank); without *ai* the pack stays at level 0 whatever the instance has.
+    The texts are not read here (``context_pack_bodies`` reads the bodies of
+    the lines a pack may keep); without *ai* the pack stays at level 0
+    whatever the instance has.
     """
     window = window or TimeWindow()
     model_id = await level_of(session, window) if ai else None
@@ -149,7 +151,7 @@ async def context_of(
         level=1 if model_id is not None else 0,
         root_names=_names_of(hood),
     )
-    ctx.texts = await load_texts(session, list(hood.candidates), bodies=bodies, as_of=window.as_of)
+    ctx.texts = await load_texts(session, list(hood.candidates), bodies=False, as_of=window.as_of)
     if model_id is not None:
         ctx.centred = await _centred(session, model_id, root, hood)
     return ctx
@@ -175,12 +177,17 @@ async def build(
     root = await resolve_pack_root(session, user, ref)
     ctx = await context_of(session, user, root, window=window, now=now)
     collected, gaps = await _collect(ctx, [SECTIONS[name] for name in wanted])
+    ranked = [(section.name, section.share, items) for section, items in collected]
+    read = await read_bodies(ctx, ranked, budget_tokens, max_items=CONTEXT_PACK_SECTION_MAX_ITEMS)
     allotments = allocate(
-        [(section.name, section.share, items) for section, items in collected],
+        [(name, share, lines.items) for (name, share, _items), lines in zip(ranked, read, strict=True)],
         budget_tokens,
         max_items=CONTEXT_PACK_SECTION_MAX_ITEMS,
     )
-    packed = [PackSection(a.name, a.kept, a.omitted, a.tokens) for a in allotments]
+    packed = [
+        PackSection(a.name, a.kept, a.omitted + lines.unread, a.tokens)
+        for a, lines in zip(allotments, read, strict=True)
+    ]
     _rank(item for section in packed for item in section.items)
     return ContextPack(
         root=root,
@@ -203,7 +210,7 @@ async def ranked_neighbourhood(
 
     Links only (no suggestions, no similarity) and no texts: the ranking, not the pack.
     """
-    ctx = await context_of(session, user, root, window=window, bodies=False, ai=False)
+    ctx = await context_of(session, user, root, window=window, ai=False)
     return neighbourhood_items(ctx, limit)
 
 
@@ -256,7 +263,13 @@ def _names_of(hood: Neighbourhood) -> list[str]:
 
 
 async def _centred(session: AsyncSession, model_id: int, root: NodeKey, hood: Neighbourhood) -> dict[NodeKey, float]:
-    """The centred cosine to the root of every issue and page of the neighbourhood that has a vector."""
+    """The centred cosine to the root of every issue and page of the neighbourhood that has a vector.
+
+    Centred on the mean of every vector of the root's project, items the reader
+    may not see included (``vectors.centred_to_root``): accepted, as the mean is
+    an aggregate of hundreds of items and moves a visible item's bonus only
+    slightly; no item, text or count of a hidden one reaches the pack.
+    """
     if root[0] not in (ISSUE, WIKI_PAGE):
         return {}
     from specivo.search.vectors import centred_to_root

@@ -5,6 +5,8 @@
 .flash-success { background: var(--sp-success-subtle); color: var(--sp-success-text); border: 1px solid var(--sp-success-border); }
 .flash-error { background: var(--sp-danger-subtle); color: var(--sp-danger-text); border: 1px solid var(--sp-danger-border); }
 .flash-warning { background: var(--sp-warning-subtle); color: var(--sp-warning-text); border: 1px solid var(--sp-warning-border); }
+/* A link in a flash: underlined in the flash's own colour, so it is not told apart by colour alone. */
+.flash a { color: inherit; text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
 .flash-info { background: var(--sp-info-subtle); color: var(--sp-info-text); border: 1px solid var(--sp-info-border); }
 
 /* ============================================================
@@ -56,6 +58,9 @@ body.standalone::before { content: ''; position: fixed; top: 0; left: 0; right: 
 .error-content { display: flex; align-items: center; justify-content: center; min-height: calc(100vh - var(--sp-header-height)); padding: var(--sp-space-2xl); }
 .error-content--standalone { min-height: 80vh; }
 .error-card { text-align: center; max-width: 480px; width: 100%; }
+/* On the dark standalone background the page's dark text would be about 1.1:1: the card gets
+   the light surface of .login-card, so every colour below is checked on --sp-bg-surface. */
+.error-content--standalone .error-card { background: var(--sp-bg-surface); border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg); padding: var(--sp-space-2xl); box-shadow: var(--sp-shadow-lg); }
 
 /* Error code — the big number */
 .error-code { font-family: var(--sp-font-display); font-weight: 700; line-height: 1; letter-spacing: -0.04em; margin-bottom: var(--sp-space-lg); position: relative; display: inline-block; }

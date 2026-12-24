@@ -144,6 +144,12 @@ class AuditEvent(StrEnum):
     MEETING_SERIES_UPDATED = "meeting_series_updated"
     MEETING_SERIES_DELETED = "meeting_series_deleted"
     MEETING_TRANSCRIPT_IMPORTED = "meeting_transcript_imported"
+    # A transcript import into a meeting with redactions refused because the principal may not undo a
+    # redaction (only an instance administrator in a browser may; ``transcript_redactions_forbidden``):
+    # ``number``, ``code``, ``mode``, the flags sent (``force_links``, ``force_redactions``), ``api_key_id``
+    # and ``on_behalf_of`` / ``autonomous``; never the file, its name or any text. Throttled per actor,
+    # key, meeting and code (``audit_throttle``).
+    MEETING_TRANSCRIPT_IMPORT_REFUSED = "meeting_transcript_import_refused"
     MEETING_SPEAKER_MAPPED = "meeting_speaker_mapped"
     # A transcript was marked verified, or stopped being so (``reason``: ``request`` or ``edited``).
     MEETING_TRANSCRIPT_VERIFIED = "meeting_transcript_verified"
@@ -155,6 +161,11 @@ class AuditEvent(StrEnum):
     # ``passage_number``, ``redaction_id``, ``revision_id`` (the ``redact`` row) and ``purged_revisions``
     # (a count of history rows whose kept originals were emptied); never the text, an offset or a length.
     MEETING_TRANSCRIPT_REDACTION_PURGED = "meeting_transcript_redaction_purged"
+    # A redaction was undone by a signed-in instance administrator: ``number``, ``passage_number``,
+    # ``redaction_id``, ``revision_id`` (the ``redact`` row), ``unredact_revision_id``, the counts
+    # ``restored_revisions`` and ``kept_revisions``, ``span_placed`` and ``unplaced`` (where unplaced words
+    # went); never the text, an offset or a length.
+    MEETING_TRANSCRIPT_REDACTION_UNDONE = "meeting_transcript_redaction_undone"
     # A passage delete or a transcript replace removed held passage links whose target is dead (a wiki
     # page in the trash, an item of a project whose module is off), which nobody could unlink: the
     # meeting's ``number`` and ``conversation_id``, ``trigger`` (``delete`` or ``replace``), ``links``
@@ -162,6 +173,16 @@ class AuditEvent(StrEnum):
     # more rows for more) and ``on_behalf_of`` / ``autonomous``. Never in the passage revision: meeting
     # readers see that, and it would tell them hidden targets exist.
     MEETING_PASSAGE_LINKS_DROPPED = "meeting_passage_links_dropped"
+    # The issue-key rule linked passages to issues of other projects than the meeting's, on the rights of
+    # the person or agent whose import or edit queued the run (the row's user): the meeting's ``number``
+    # and ``conversation_id``, ``links`` (each link's ``id``, ``issue_id`` and ``project_id``; at most 200
+    # a row) and ``on_behalf_of`` / ``autonomous``. Keys it could not link are never named.
+    MEETING_PASSAGE_RULE_LINKS_ADDED = "meeting_passage_rule_links_added"
+    # A meeting proposal was accepted or rejected: the meeting's ``number``, ``proposal_id``, ``kind``,
+    # ``decision`` (``accepted`` or ``rejected``), the proposal's ``origin``, for an accept ``edited`` and
+    # the id of what it made (``decision_id``, ``issue_id``, ``action_item_id``, ``passage_link_id``), the
+    # deciding ``api_key_id`` and ``on_behalf_of`` / ``autonomous``; never the proposed text.
+    MEETING_PROPOSAL_DECIDED = "meeting_proposal_decided"
     # A meeting's recording was uploaded (``replaced``), deleted by hand, or deleted by the
     # project's retention (``retention_days``, no user). ``number``, ``content_type``,
     # ``filesize`` and ``on_behalf_of`` / ``autonomous``; never the file name.
@@ -175,6 +196,20 @@ class AuditEvent(StrEnum):
     # ``api_key_id`` and ``on_behalf_of`` / ``autonomous``; never the file name.
     MEETING_MEDIA_PLAYED = "meeting_media_played"
     MEETING_MEDIA_DOWNLOADED = "meeting_media_downloaded"
+    # An administrator (or the command line: no user, ``cli``) asked to probe recordings again whose
+    # metadata probe ended for good (``meeting_media_reprobe``): ``scope`` (``all`` or ``meeting``),
+    # ``count`` (reset to pending), ``queued`` (queued at once; the sweep takes the rest), and for one
+    # meeting ``meeting_id`` and ``number``.
+    MEETING_MEDIA_REPROBE_REQUESTED = "meeting_media_reprobe_requested"
+    # A recording kept download only (its probe crashed ffprobe and it was probed again, or it has the bytes
+    # of one that did) probed fine, so it plays inline again (no user: the media worker's verdict):
+    # ``number``, ``attachment_id``.
+    MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED = "meeting_media_download_only_lifted"
+    # An uploaded recording has the bytes (``content_hash``) of a recording anywhere on the instance whose
+    # probe crashed ffprobe or that is kept download only, so it is kept download only from the start: the
+    # uploader, ``number``, ``attachment_id``, ``matched_meeting_id`` and ``matched_attachment_id`` (the match
+    # may be another project's: this log is for instance administrators only).
+    MEETING_MEDIA_DOWNLOAD_ONLY_INHERITED = "meeting_media_download_only_inherited"
     RECURRING_PATTERNS_LISTED = "recurring_patterns_listed"
     RECURRING_PATTERN_CREATED = "recurring_pattern_created"
     RECURRING_PATTERN_UPDATED = "recurring_pattern_updated"
@@ -486,6 +521,31 @@ class AuditEvent(StrEnum):
     # ``stale``; ``receiver_id`` when the receiver is known). Unknown receivers
     # are written at most once a minute per client address.
     HERMES_EVENT_REJECTED = "hermes_event_rejected"
+    # The speech service connection was saved or its webhook registered again by a global administrator
+    # (``action``: ``saved`` or ``webhook_registered``; ``changed``: the names of the fields that changed;
+    # ``enabled``, ``receiver_mode``, ``service_host``, ``api_key_changed``, ``webhook_registered``,
+    # ``check_ok`` and ``check_error_code`` when the capabilities check failed). Never the key or the secret.
+    SPEECH_CONNECTION_CHANGED = "speech_connection_changed"
+    # A delivery the speech webhook receiver refused (``reason``: ``not_configured``, ``secret_unreadable``,
+    # ``missing_headers``, ``invalid_signature``, ``stale``, ``invalid_payload``). Anyone can send these, so
+    # written at most once a minute per client address and reason, the rest counted.
+    SPEECH_WEBHOOK_REJECTED = "speech_webhook_rejected"
+    # A meeting's recording was sent to the speech service (``kind`` transcribe or convert, ``job_id``,
+    # ``number``, ``media_sent_external``: true, ``size_bytes``, ``duration_ms``, ``service_host``,
+    # ``automatic`` for an upload's auto transcription, and who asked for whom).
+    SPEECH_JOB_SUBMITTED = "speech_job_submitted"
+    # A speech job ended well (``kind``, ``job_id``, ``number``, ``result``: imported, pending or stored).
+    SPEECH_JOB_SUCCEEDED = "speech_job_succeeded"
+    # A speech job failed or was cancelled (``kind``, ``job_id``, ``number``, ``error_code``).
+    SPEECH_JOB_FAILED = "speech_job_failed"
+    # A speech transcript was imported as passages (``job_id``, ``number``, ``mode``, ``imported``,
+    # ``automatic``: true when it went in without anyone's preview, the meeting having no passages).
+    SPEECH_RESULT_IMPORTED = "speech_result_imported"
+    # Specivo deleted a job or a file at the speech service after taking its result (``job_id``, ``what``:
+    # job or file, ``receipt_id``: the service's deletion receipt).
+    SPEECH_SERVICE_DELETED = "speech_service_deleted"
+    # The project's speech settings changed (``project_key``, ``old``, ``new``).
+    PROJECT_SPEECH_SETTINGS_CHANGED = "project_speech_settings_changed"
     # A write by a service account refused because the person it works for may
     # not make it, or is not active (``reason``: ``on_behalf_of_not_permitted``,
     # ``on_behalf_of_inactive``; ``on_behalf_of``: that person's id;
@@ -530,6 +590,14 @@ class AuditEvent(StrEnum):
     CALENDAR_FEED_CREATED = "calendar_feed_created"
     CALENDAR_FEED_ROTATED = "calendar_feed_rotated"
     CALENDAR_FEED_REVOKED = "calendar_feed_revoked"
+    # An administrator revoked every calendar feed of another person: ``user_id`` the administrator,
+    # ``resource_type`` ``user`` and ``resource_id`` the person; ``details``: ``reason`` (``admin``),
+    # ``target_user_id``, ``target_login`` and ``count`` (never a token). Feeds revoked with an
+    # account's other credentials are counted in that path's own entry (``calendar_feeds_revoked``).
+    CALENDAR_FEEDS_REVOKED = "calendar_feeds_revoked"
+    # The instance switch ``calendar_feeds_enabled`` turned on or off: ``user_id`` the administrator;
+    # ``details``: ``setting``, ``old``, ``new`` and ``active_feeds`` (the feeds whose URLs it affects).
+    CALENDAR_FEEDS_SWITCH_CHANGED = "calendar_feeds_switch_changed"
 
 
 _VALID_EVENTS = frozenset(e.value for e in AuditEvent)
@@ -670,6 +738,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.ACCESS_GRANTED,
             AuditEvent.ACCESS_DENIED,
             AuditEvent.RECURRING_AUTHOR_REFUSED,
+            AuditEvent.MEETING_TRANSCRIPT_IMPORT_REFUSED,
             AuditEvent.RESOURCE_ACCESS,
             AuditEvent.SEARCH_QUERY,
             AuditEvent.MEMBER_CHANGE,
@@ -681,10 +750,13 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
             AuditEvent.CROSS_PROJECT_SUGGESTIONS_CHANGED,
             AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
+            AuditEvent.PROJECT_SPEECH_SETTINGS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,
             AuditEvent.CALENDAR_FEED_ROTATED,
             AuditEvent.CALENDAR_FEED_REVOKED,
+            AuditEvent.CALENDAR_FEEDS_REVOKED,
+            AuditEvent.CALENDAR_FEEDS_SWITCH_CHANGED,
             AuditEvent.CREDENTIAL_ISSUED,
             AuditEvent.CREDENTIAL_REVOKED,
         ],
@@ -778,13 +850,22 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_TRANSCRIPT_UNVERIFIED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_PURGED,
+            AuditEvent.MEETING_TRANSCRIPT_REDACTION_UNDONE,
             AuditEvent.MEETING_PASSAGE_LINKS_DROPPED,
+            AuditEvent.MEETING_PASSAGE_RULE_LINKS_ADDED,
+            AuditEvent.MEETING_PROPOSAL_DECIDED,
             AuditEvent.MEETING_MEDIA_UPLOADED,
             AuditEvent.MEETING_MEDIA_DELETED,
             AuditEvent.MEETING_MEDIA_EXPIRED,
             AuditEvent.MEETING_MEDIA_REJECTED,
+            AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_INHERITED,
             AuditEvent.MEETING_MEDIA_PLAYED,
             AuditEvent.MEETING_MEDIA_DOWNLOADED,
+            AuditEvent.SPEECH_JOB_SUBMITTED,
+            AuditEvent.SPEECH_JOB_SUCCEEDED,
+            AuditEvent.SPEECH_JOB_FAILED,
+            AuditEvent.SPEECH_RESULT_IMPORTED,
+            AuditEvent.SPEECH_SERVICE_DELETED,
             AuditEvent.TAG_CREATED,
             AuditEvent.TAG_UPDATED,
             AuditEvent.TAG_DELETED,
@@ -858,6 +939,10 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EMBEDDING_MODEL_DROP_FAILED,
             AuditEvent.EMBEDDING_BACKFILL_STARTED,
             AuditEvent.MAINTENANCE_RUN_REQUESTED,
+            AuditEvent.MEETING_MEDIA_REPROBE_REQUESTED,
+            AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED,
+            AuditEvent.SPEECH_CONNECTION_CHANGED,
+            AuditEvent.SPEECH_WEBHOOK_REJECTED,
             AuditEvent.AUDIT_PARTITION_DROPPED,
             AuditEvent.AUDIT_ROWS_PRUNED,
             AuditEvent.AUDIT_RETENTION_FAILED,
@@ -1763,8 +1848,11 @@ class SecurityAuditService:
         session: AsyncSession,
         user_id: int,
         request: Request | None = None,
+        *,
+        calendar_feeds_revoked: int = 0,
+        email_changes_cancelled: int = 0,
     ) -> SecurityAuditLog:
-        """Log a successful password reset. Core feature — always persisted."""
+        """Log a successful password reset, with the feeds and email-change links it ended. Always persisted."""
         info = self.request_info(request)
         return await self._persist(
             session,
@@ -1773,7 +1861,10 @@ class SecurityAuditService:
             ip_address=info["ip_address"],
             request_id=info["request_id"],
             user_agent=info["user_agent"],
-            details={},
+            details={
+                "calendar_feeds_revoked": calendar_feeds_revoked,
+                "email_changes_cancelled": email_changes_cancelled,
+            },
         )
 
     async def log_password_reset_failed(
@@ -1802,12 +1893,18 @@ class SecurityAuditService:
         user_id: int,
         request: Request | None = None,
         revoked_sessions: int = 0,
+        calendar_feeds_revoked: int | None = None,
     ) -> SecurityAuditLog:
         """Log a successful self-service password change. Core feature.
 
         *revoked_sessions* records how many of the user's other sessions were
-        revoked as part of the change. No password material is ever recorded.
+        revoked as part of the change; *calendar_feeds_revoked*, given for a
+        forced change, how many of their calendar feeds. No password material
+        is ever recorded.
         """
+        details: dict[str, Any] = {"revoked_sessions": revoked_sessions}
+        if calendar_feeds_revoked is not None:
+            details["calendar_feeds_revoked"] = calendar_feeds_revoked
         info = self.request_info(request)
         return await self._persist(
             session,
@@ -1816,7 +1913,7 @@ class SecurityAuditService:
             ip_address=info["ip_address"],
             request_id=info["request_id"],
             user_agent=info["user_agent"],
-            details={"revoked_sessions": revoked_sessions},
+            details=details,
         )
 
     async def log_password_hash_upgraded(

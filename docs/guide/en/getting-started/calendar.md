@@ -50,9 +50,12 @@ it or come back to it with the browser's Back button. The calendar works without
 ### Filters
 
 - **Show** picks the kinds of items: **Due dates**, **Start dates**, **Versions**, **Sprints**,
-  **Recurring tasks** and **Meetings**. Tick the ones you want and select **Apply**.
+  **Recurring tasks** and **Meetings**. Tick the ones you want and select **Apply**. With every kind
+  unticked the calendar shows nothing and asks you to tick at least one.
 - **Assignee** (project calendar only) narrows the issues and recurring tasks to one person. Start
   typing a name and pick it, or pick **Me**. Versions and sprints stay: they are the project's dates.
+  A deactivated person's address still works while they are the assignee of issues you can see in
+  the project; otherwise the calendar says it found no one by that name and shows everyone.
 
 **Clear filters** shows everything again. The filters are part of the address, like the period.
 
@@ -82,8 +85,16 @@ and **End** go to the start and end of the week, **Page Up** and **Page Down** m
 
 ## Week
 
-**Week** shows the seven days of a week side by side, each with every item of that day; sprints and
-issue spans run across the days as bars. **Previous** and **Next** move by a week.
+**Week** shows the seven days of a week side by side; sprints and issue spans run across the days as
+bars. A day shows up to twelve items, then **+N more**, which opens the whole day in a small window,
+as in the month. **Previous** and **Next** move by a week.
+
+When the week has meetings, an hour grid under the days shows them as blocks from their start to
+their end, labelled with the hours in your language's clock (**9 AM** in English, **09** in Thai or
+French). A block shows its start and end time where it is wide enough, and a 30-minute meeting keeps
+its time and title on one line. Meetings that overlap share the day's width; when more than three
+overlap, three are shown and **+N** next to them opens the whole day. A day's heading also opens the
+day's list when it has items.
 
 On a phone or a tablet the week shows one day at a time: **Previous day** and **Next day** move
 through it.
@@ -102,6 +113,9 @@ choose another, open **Preferences** and set **Week starts on** to **Monday**, *
 
 Above the month and the week, **Overdue** is folded into one line with the number of open issues
 that were due before today; open it to see them.
+
+The month and the week show up to 500 items. A period with more says that not every item is shown:
+untick some kinds or pick a shorter period. The agenda lists up to 2,000.
 
 ## Markers
 

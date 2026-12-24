@@ -351,8 +351,12 @@ async def test_times_seek_with_the_media_offset(client: AsyncClient, db_session:
     # The second passage is the same speaker's turn: the name is kept for screen readers only.
     second = re.search(r'<li id="p2".*?</li>', html, re.S)
     assert second and "sp-transcript-speaker sp-visually-hidden" in second.group(0)
-    # No recording: no player.
+    # No recording: no player, so no play buttons, no key of the playback marks and no row hint.
     assert 'data-testid="meeting-player"' not in html
+    assert "sp-transcript-play" not in html
+    assert 'data-testid="player-key"' not in html
+    assert "data-sp-playable" not in html
+    assert 'aria-label="Passage at 1:05"' in first.group(0)
 
 
 async def test_states_without_transcript_and_cancelled(
@@ -521,18 +525,24 @@ async def test_an_end_before_the_start_is_on_the_next_day(
 
 
 async def test_a_refused_edit_after_a_flush_comes_back_as_the_form(client: AsyncClient, world: World) -> None:
-    # Restricting the meeting flushes its roster before the unknown version is refused.
+    # Restricting the meeting flushes its roster before the service refuses the end (before the start).
     meeting = await create_meeting(client, world, title=OPEN)
     url = page_url(world, meeting["number"]) + "edit/"
     body = [
-        *form_data(title="Restricted now", visibility="participants", fixed_version_id="999999"),
+        *form_data(
+            title="Restricted now",
+            visibility="participants",
+            start_time="10:00",
+            end_time="09:00",
+            end_date="2026-12-10",
+        ),
         ("participant", f"u:attendee:{world.user('member').id}"),
         ("participant_label", "Member"),
         ("lock_version", str(meeting["lock_version"])),
     ]
     resp = await post_form(client, world, "author", url, body)
     assert resp.status_code == 422, resp.text
-    assert 'value="Restricted now"' in resp.text
+    assert 'value="Restricted now"' in resp.text and 'data-testid="meeting-error-end_time"' in resp.text
     page = await get(client, world, "member", page_url(world, meeting["number"]))
     assert page.status_code == 200 and OPEN in page.text
 

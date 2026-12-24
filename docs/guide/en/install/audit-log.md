@@ -125,7 +125,7 @@ one click and keep the other filters:
 |---|---|
 | People only | A person's account acting without an agent: in the browser, or with their own key outside an agent session. |
 | Agents only | Service accounts, and any account acting through MCP or in an agent session. |
-| Denied | Refusals and failures: `access_denied`, `auth_failure`, `login_failure`, `sso_login_failure`, `sso_session_rejected`, `scim_request_refused`, `on_behalf_of_refused`, `recurring_author_refused`, `hermes_event_rejected`. |
+| Denied | Refusals and failures: `access_denied`, `auth_failure`, `login_failure`, `sso_login_failure`, `sso_session_rejected`, `scim_request_refused`, `on_behalf_of_refused`, `recurring_author_refused`, `hermes_event_rejected`, `speech_webhook_rejected`. |
 
 The address carries it as `who=people`, `who=agents` or `who=denied`. An MCP call refused a
 project permission writes `access_denied` with the call's agent session and key (`api_key_id`,
@@ -344,7 +344,8 @@ the address the same way: it is stored only when it matches an account, otherwis
 |---|---|---|
 | `email_change_requested` | the person | `new_email`, `address_in_use` (another account uses it: no link was sent), `resend` |
 | `email_change_failed` | the person | `reason`: a wrong password, a missing fresh sign-in at the identity provider, or a confirmation link that was used, replaced, cancelled, expired, or whose address another account took meanwhile |
-| `email_changed` | the person, or the administrator | `by` (`user` or `admin`), `target_user_id`, `target_login`, `old_email`, `new_email`; a change by the person adds `revoked_sessions` |
+| `email_changed` | the person, or the administrator | `by` (`user` or `admin`), `target_user_id`, `target_login`, `old_email`, `new_email`, `revoked_sessions` and `calendar_feeds_revoked` |
+| `member_change` with `action: "signed_out_everywhere"` | the administrator | `target_user_id`, `target_login`, `sessions_revoked`, `calendar_feeds_revoked`, `email_changes_cancelled`, `password_resets_cancelled` (see [Sign a person out everywhere](configuration.md#sign-a-person-out-everywhere)) |
 
 A confirmation link that matches no request writes nothing. See [Your profile](../getting-started/your-profile.md#changing-your-email-address).
 
@@ -507,6 +508,11 @@ AI usage.
 | `meeting_media_uploaded`, `meeting_media_deleted` | the person or agent who uploaded or deleted the recording | `number` (the meeting's), for an upload `replaced`, the type and size; an agent's row adds `on_behalf_of` |
 | `meeting_media_expired` | none (the daily retention job) | `number`, `retention_days` |
 | `meeting_media_rejected` | none (the probe found the upload unreadable and deleted it) | `number`, `attachment_id`, `reason`, `main_side` |
+| `speech_connection_changed` | the global administrator who saved the [speech service connection](../integrations/speech-service.md) or registered its webhook again | `action` (`saved` or `webhook_registered`), `changed` (the fields that changed, `api_key` when the key did), `enabled`, `receiver_mode`, `service_host`, `api_key_changed`, `webhook_registered`, `check_ok` and `check_error_code` when the capabilities check failed; never the key or the secret |
+| `speech_webhook_rejected` | none (the sender is not signed in) | `reason`: `not_configured`, `secret_unreadable`, `missing_headers`, `invalid_signature`, `stale` (timestamp more than five minutes off) or `invalid_payload`; at most one row a minute per client address and reason, the rest counted |
+| `meeting_media_reprobe_requested` | the administrator who asked to probe recordings again (none from the command line) | `scope` (`all` or `meeting`), `count` (recordings reset to pending), `queued` (probes queued at once; the hourly job queues the rest), for one meeting `meeting_id` and `number`; from the command line `cli`, through an API key its principal |
+| `meeting_media_download_only_inherited` | the person or agent who uploaded the recording | `number`, `attachment_id`, and `matched_meeting_id` and `matched_attachment_id`: a recording anywhere on the instance with the same bytes whose probe crashed ffprobe or that is kept download only, so the upload is kept download only from the start (the match may be in another project; the uploader is not told) |
+| `meeting_media_download_only_lifted` | none (the media worker's probe of a recording kept download only succeeded, so it plays inline again: one that once crashed ffprobe and was probed again, or an upload with the bytes of one that did) | `number`, `attachment_id` |
 | `meeting_media_played` | whoever played the recording | `number`, `attachment_id`, `api_key_id` (none for a browser session); an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
 | `meeting_media_downloaded` | whoever downloaded the recording | the same; `partial` for ranges that do not include the first byte; `suppressed` when repeats were counted into this row |
 
@@ -549,9 +555,11 @@ count is lost if its worker stops first; that is logged as a warning.
 | Event | Who acted | Details |
 |---|---|---|
 | `meeting_passage_links_dropped` | the person or agent who deleted the passage or replaced the transcript | `number` (the meeting's) and `conversation_id` (its transcript's), `trigger` (`delete` or `replace`), and `links`: each removed link's `id`, its target's `kind` (`issue` or `wiki_page`), `target_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
+| `meeting_passage_rule_links_added` | the person or agent whose transcript import or passage edit made the issue-key rule run | `number` (the meeting's) and `conversation_id` (its transcript's), and `links`: each link the rule made to an issue of another project, with its `id`, `issue_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous`. Keys the rule could not link are never named |
+| `meeting_proposal_decided` | the person or agent who accepted or rejected a meeting proposal | `number` (the meeting's), `proposal_id`, `kind` (`summary`, `decision`, `action_item` or `link`), `decision` (`accepted` or `rejected`), the proposal's `origin` (`agent` or `llm`); an accept adds `edited` and the id of what it made (`decision_id`, `issue_id`, `action_item_id` or `passage_link_id`); through an API key `api_key_id`, and `on_behalf_of` or `autonomous`. The proposed text is never in the row |
 
 While a passage is linked to an issue or a wiki page, it cannot be deleted, and its transcript
-cannot be replaced without `force`. A link whose target is out of reach, a wiki
+cannot be replaced without `force_links`. A link whose target is out of reach, a wiki
 page in the trash or an item of a project whose module is switched off, does not block either:
 nobody can remove it by hand, so the delete or the replace removes it with the passages. Because
 the page can be restored or the module switched back on, each such removal is recorded here, with

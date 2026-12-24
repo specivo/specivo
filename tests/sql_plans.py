@@ -41,13 +41,19 @@ def plan_nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-async def plan_of(db: AsyncSession, statement: str, parameters: Any, *, seqscan_off: bool = False) -> list[dict]:
-    """The plan nodes of *statement* run with *parameters* on the test's connection."""
+async def plan_of(
+    db: AsyncSession, statement: str, parameters: Any, *, seqscan_off: bool = False, analyze: bool = False
+) -> list[dict]:
+    """The plan nodes of *statement* run with *parameters* on the test's connection, the top node first.
+
+    With *analyze* the statement is run (``EXPLAIN ANALYZE``) and the nodes carry actual rows and loops.
+    """
     connection = await db.connection()
     if seqscan_off:
         await db.execute(text("SET LOCAL enable_seqscan = off"))
     try:
-        plan = (await connection.exec_driver_sql(f"EXPLAIN (FORMAT JSON) {statement}", parameters)).scalar_one()
+        options = "ANALYZE, FORMAT JSON" if analyze else "FORMAT JSON"
+        plan = (await connection.exec_driver_sql(f"EXPLAIN ({options}) {statement}", parameters)).scalar_one()
     finally:
         if seqscan_off:
             await db.execute(text("SET LOCAL enable_seqscan = on"))

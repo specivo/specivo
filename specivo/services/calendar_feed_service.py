@@ -16,13 +16,17 @@ A feed URL is a long-lived read credential, so it is handled like an API key:
 - at most 20 active feeds per person;
 - creating, rotating and revoking are audited (``calendar_feed_*``).
 
-The routes that create or rotate a feed accept only a signed-in session
-(``api_key_not_allowed`` for an API key, see the REST module).
+Creating or rotating a feed needs a browser session (:meth:`CalendarFeedService.create`):
+an API key or a login token gets ``api_key_not_allowed``, through REST and the web form alike.
 
-The instance switch :data:`ENABLED_SETTING_KEY` (Administration settings,
-``"false"`` to turn feeds off; on when unset): off, every feed URL answers
-404 and no feed can be created or rotated; existing feeds can still be
-listed, renamed and revoked.
+The instance switch :data:`ENABLED_SETTING_KEY` (on when unset): off, every
+feed URL answers 404 and no feed can be created or rotated; existing feeds
+can still be listed, renamed and revoked. Only :func:`set_feeds_enabled`
+changes it (``PATCH /admin/settings/calendar-feeds/`` and the Administration
+settings page; the generic settings PATCH refuses the key): instance
+administrators only, every change audited (``calendar_feeds_switch_changed``),
+and turning feeds back on, which brings every existing URL back, needs a
+signed-in session.
 """
 
 from __future__ import annotations
@@ -35,17 +39,22 @@ import secrets
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.account_status import may_use_api_key
 from specivo.core.app_url import absolute_url
-from specivo.core.exceptions import AppError, NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.calendar_feed import SCOPE_PROJECT, TOKEN_PREFIX_LENGTH, CalendarFeed
 from specivo.models.project import Project
+from specivo.models.setting import Setting
 from specivo.models.user import User
 from specivo.schemas.calendar_feed import CalendarFeedCreate, CalendarFeedOut, CalendarFeedPatch
+from specivo.services.api_key_scope import is_global_admin
+from specivo.services.browser_session import require_browser_session
 from specivo.services.calendar_access import resolve_scope
 from specivo.services.calendar_model import SCOPE_ME, CalendarScope
 from specivo.services.ics_service import FeedOptions, parse_feed_kinds
@@ -93,10 +102,55 @@ def feed_url(token: str) -> str:
     return absolute_url(feed_path(token))
 
 
+def _is_on(value: str | None) -> bool:
+    return value is None or value.strip().lower() not in _OFF_VALUES
+
+
 async def feeds_enabled(session: AsyncSession) -> bool:
     """The instance switch: on unless the setting says ``false``."""
-    value = await SettingsService().get(session, ENABLED_SETTING_KEY)
-    return value is None or value.strip().lower() not in _OFF_VALUES
+    return _is_on(await SettingsService().get(session, ENABLED_SETTING_KEY))
+
+
+async def set_feeds_enabled(session: AsyncSession, enabled: bool, actor: User, request: Request | None = None) -> bool:
+    """Turn calendar feeds on or off for the instance; returns the new state.
+
+    Instance administrators only (403 otherwise). Turning feeds on through an
+    API key or a login token is 403 ``api_key_not_allowed``: it brings back every feed URL,
+    revoked ones excepted, so it needs a browser session; turning them off
+    stays key-accessible for incident automation. The setting row is locked,
+    so two changes at once audit one real change each; a request that
+    changes nothing writes nothing.
+    """
+    if not is_global_admin(actor):
+        raise PermissionDeniedError("Only instance administrators can turn calendar feeds on or off")
+    # Absent means on, so the row created to lock it says the same.
+    await session.execute(
+        insert(Setting).values(key=ENABLED_SETTING_KEY, value="true").on_conflict_do_nothing(index_elements=["key"])
+    )
+    old = _is_on(
+        await session.scalar(select(Setting.value).where(Setting.key == ENABLED_SETTING_KEY).with_for_update())
+    )
+    if old == enabled:
+        return enabled
+    if enabled:
+        require_browser_session(
+            actor.id, _("Turning calendar feeds on needs a signed-in browser session."), in_request=False
+        )
+    await session.execute(
+        update(Setting).where(Setting.key == ENABLED_SETTING_KEY).values(value="true" if enabled else "false")
+    )
+    active = await session.scalar(
+        select(func.count()).select_from(CalendarFeed).where(CalendarFeed.revoked_at.is_(None))
+    )
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.CALENDAR_FEEDS_SWITCH_CHANGED,
+        user_id=actor.id,
+        resource_type="setting",
+        details={"setting": ENABLED_SETTING_KEY, "old": old, "new": enabled, "active_feeds": int(active or 0)},
+        request=request,
+    )
+    return enabled
 
 
 def feeds_disabled_error() -> AppError:
@@ -130,8 +184,8 @@ def feed_out(feed: CalendarFeed, project_key: str | None) -> CalendarFeedOut:
 
 
 def owner_may_use(owner: User) -> bool:
-    """Whether a feed of *owner* still answers: not deactivated, not a system account (as for API keys)."""
-    return not owner.is_system_principal and owner.status != "deactivated"
+    """Whether a feed of *owner* still answers: the API key rule (``account_status.may_use_api_key``)."""
+    return may_use_api_key(owner)
 
 
 class CalendarFeedService:
@@ -171,8 +225,12 @@ class CalendarFeedService:
 
         403 when feeds are off; 422 past 20 active feeds or for an unknown
         kind; for a project feed, the agenda's 404 when *owner* may not read
-        the project's issues.
+        the project's issues. 403 ``api_key_not_allowed`` through an API key
+        or a login token (``specivo.services.browser_session``).
         """
+        require_browser_session(
+            owner.id, _("Creating or rotating a calendar feed needs a signed-in browser session."), in_request=False
+        )
         if not await feeds_enabled(session):
             raise feeds_disabled_error()
         options = FeedOptions(kinds=parse_feed_kinds(data.kinds), issue_span=data.issue_span)
@@ -180,7 +238,7 @@ class CalendarFeedService:
         if data.scope == SCOPE_PROJECT:
             resolved = await resolve_scope(session, owner, CalendarScope(SCOPE_PROJECT, (data.project or "").strip()))
             project = resolved.project
-        await self._check_limit(session, owner)
+        await self._check_limit(session, owner, request)
         token = new_token()
         feed = CalendarFeed(
             user_id=owner.id,
@@ -193,12 +251,18 @@ class CalendarFeedService:
         )
         session.add(feed)
         await session.flush()
+        # ``created_at`` is a server default: read it back so the caller can serialise the row.
+        await session.refresh(feed)
         await self._audit(session, AuditEvent.CALENDAR_FEED_CREATED, feed, request)
         return feed, project.key if project is not None else None, token
 
-    async def _check_limit(self, session: AsyncSession, owner: User) -> None:
-        # The owner's row is locked so two creations at once cannot both pass the count.
-        await session.execute(select(User.id).where(User.id == owner.id).with_for_update())
+    async def _check_limit(self, session: AsyncSession, owner: User, request: Request | None) -> None:
+        # The owner's row is locked so two creations at once cannot both pass the count, and so a
+        # creation cannot interleave with a revocation of the owner's feeds (``calendar_feed_revocation``).
+        from specivo.services.calendar_feed_revocation import lock_owner
+
+        await lock_owner(session, owner.id)
+        await self._check_owner_still_may(session, owner, request)
         active = await session.scalar(
             select(func.count())
             .select_from(CalendarFeed)
@@ -212,11 +276,28 @@ class CalendarFeedService:
                 status_code=422,
             )
 
+    @staticmethod
+    async def _check_owner_still_may(session: AsyncSession, owner: User, request: Request | None) -> None:
+        """401 unless, read again under the owner's lock, the account may hold credentials and the request's
+        session is still live: a revocation that committed while this request waited for the lock wins.
+        """
+        from specivo.core.security import token_revoked
+        from specivo.services.request_credentials import recheck_session
+
+        await session.refresh(owner, attribute_names=["status"])
+        if not may_use_api_key(owner):
+            raise token_revoked()
+        if request is not None:
+            await recheck_session(session, owner, request)
+
     async def update(
         self, session: AsyncSession, owner: User, feed_id: int, data: CalendarFeedPatch
     ) -> tuple[CalendarFeed, str | None]:
         """Rename *owner*'s feed or change what it includes; 404 when it is not theirs or revoked."""
         feed, key = await self.get(session, owner, feed_id)
+        # The cache key carries the name and options, so a body built from the old ones (even by a request
+        # that runs before this change commits) is never read afterwards; drop the old key's body now.
+        await forget_cached(feed)
         if data.name is not None:
             feed.name = data.name.strip()
         if data.kinds is not None or data.issue_span is not None:
@@ -226,13 +307,20 @@ class CalendarFeedService:
                 issue_span=data.issue_span or current.issue_span,
             ).stored()
         await session.flush()
-        await forget_cached(feed)
         return feed, key
 
     async def rotate(
         self, session: AsyncSession, owner: User, feed_id: int, request: Request | None = None
     ) -> tuple[CalendarFeed, str | None, str]:
-        """A new URL for *owner*'s feed; the old one answers 404 from now on. 403 when feeds are off."""
+        """A new URL for *owner*'s feed; the old one answers 404 from now on. 403 when feeds are off.
+
+        Unlike :meth:`create` it takes no owner lock and no session re-check: it changes an existing
+        row, which a sweep locks too, and a swept feed keeps its ``revoked_at`` whatever its token.
+        A browser session only, like :meth:`create`.
+        """
+        require_browser_session(
+            owner.id, _("Creating or rotating a calendar feed needs a signed-in browser session."), in_request=False
+        )
         if not await feeds_enabled(session):
             raise feeds_disabled_error()
         feed, key = await self.get(session, owner, feed_id)

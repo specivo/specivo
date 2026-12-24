@@ -23,7 +23,7 @@
   border-radius: 10px;
   font-size: var(--sp-font-size-xs);
   font-weight: 500;
-  background: var(--sp-bg-subtle, var(--sp-border));
+  background: var(--sp-border);
   color: var(--sp-text-secondary);
 }
 .sp-sub-form {

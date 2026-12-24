@@ -2,8 +2,11 @@
 
 - expire_meeting_media: daily, delete the recordings of meetings held longer
   ago than their project's ``meeting_media_retention_days`` (transcripts stay;
-  ``MeetingMediaService.expire``), and remove upload files a killed process
-  left behind (``.media-*.part`` untouched for a day).
+  ``MeetingMediaService.expire``).
+- sweep_stale_media_parts: hourly, remove upload files a killed process left
+  behind (``.media-*.part`` untouched for longer than any upload may run,
+  ``meeting_media_pace.stale_part_age``), so they stop counting against free
+  space within hours.
 - probe_meeting_media: after an upload or replace, hand the recording to the
   isolated media worker (``specivo.tasks.media.probe_media_file``), and
   queue collect_meeting_media_probe, which picks up the result the media
@@ -12,7 +15,8 @@
 - link_passages: after a transcript import or a review change (queued once
   the transaction commits, ``passage_link_hooks``), make the meeting's
   issue-key rule links match its passage texts
-  (``passage_link_rules.link_conversation``), autonomously.
+  (``passage_link_rules.link_conversation``), autonomously; keys of other
+  projects on the rights of whoever made the change.
 - sweep_media_probes: hourly, give up probes past their attempts and queue
   again those lost or failed for a reason that may pass (and recordings
   stored before the metadata existed).
@@ -21,7 +25,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
 
 from specivo.core.error_text import describe_error
 from specivo.core.locks import beat_lock
@@ -32,8 +35,6 @@ logger = logging.getLogger(__name__)
 
 _EXPIRE_LOCK_KEY = "specivo:expire_meeting_media"
 _EXPIRE_LOCK_TIMEOUT = 600  # seconds
-# An upload file not written to for this long belongs to no upload any more (a killed process).
-STALE_PART_AGE = timedelta(days=1)
 
 
 @celery_app.task(bind=True, max_retries=1, default_retry_delay=60)
@@ -48,9 +49,7 @@ def expire_meeting_media(self) -> None:
 
 async def _expire_meeting_media_async() -> int:
     from specivo.core.utils import utcnow
-    from specivo.services.attachment_service import AttachmentService
     from specivo.services.meeting_media_service import MeetingMediaService
-    from specivo.services.meeting_media_store import sweep_stale_parts
     from specivo.tasks._async import task_session
 
     async with beat_lock(_EXPIRE_LOCK_KEY, _EXPIRE_LOCK_TIMEOUT) as acquired:
@@ -63,10 +62,26 @@ async def _expire_meeting_media_async() -> int:
             await session.commit()
         if count:
             logger.info("Meeting media retention: deleted %d recordings", count)
-        stale = sweep_stale_parts(AttachmentService.upload_dir(), now - STALE_PART_AGE)
-        if stale:
-            logger.info("Meeting media: removed %d unfinished uploads left behind", stale)
         return count
+
+
+@celery_app.task(ignore_result=True, soft_time_limit=120, time_limit=150)
+def sweep_stale_media_parts() -> int:
+    """Remove ``.media-*.part`` files untouched for longer than any upload may run; how many.
+
+    Such a file belongs to no upload any more (a killed process): the age
+    (``meeting_media_pace.stale_part_age``) exceeds the deadline of the largest
+    upload any configuration accepts.
+    """
+    from specivo.core.utils import utcnow
+    from specivo.services.attachment_service import AttachmentService
+    from specivo.services.meeting_media_pace import stale_part_age
+    from specivo.services.meeting_media_store import sweep_stale_parts
+
+    stale = sweep_stale_parts(AttachmentService.upload_dir(), utcnow() - stale_part_age())
+    if stale:
+        logger.info("Meeting media: removed %d unfinished uploads left behind", stale)
+    return stale
 
 
 # ---------------------------------------------------------------------------
@@ -75,8 +90,6 @@ async def _expire_meeting_media_async() -> int:
 
 #: How often beat runs the sweep; mirrored as a literal in ``specivo/tasks/__init__.py``.
 PROBE_SWEEP_INTERVAL_SECONDS = 3600
-#: Probes the sweep queues per run.
-PROBE_SWEEP_BATCH = 100
 #: How often the collecting task looks for a result: after 5 s, doubling up to a minute, for about 40 minutes.
 COLLECT_FIRST_DELAY = 5
 COLLECT_MAX_DELAY = 60
@@ -198,14 +211,14 @@ def collect_meeting_media_probe(self, task_id: str, meeting_id: int, attachment_
 def sweep_media_probes() -> int:
     """Give up probes past their attempts, and queue again the ones due (``meeting_media_probe``); how many."""
     from specivo.core.utils import utcnow
-    from specivo.services.meeting_media_probe import due_for_probe, give_up, queue_probes
+    from specivo.services.meeting_media_probe import SWEEP_BATCH, due_for_probe, give_up, queue_probes
     from specivo.tasks._async import task_session
 
     async def _due() -> list[tuple[int, int]]:
         now = utcnow()
         async with task_session() as session:
             given_up = await give_up(session, now)
-            due = await due_for_probe(session, now, PROBE_SWEEP_BATCH)
+            due = await due_for_probe(session, now, SWEEP_BATCH)
             await session.commit()
         if given_up:
             logger.warning("Meeting media: gave up the probe of %d recordings", given_up)
@@ -228,28 +241,49 @@ def sweep_media_probes() -> int:
 @celery_app.task(
     bind=True, ignore_result=True, max_retries=2, default_retry_delay=30, soft_time_limit=120, time_limit=150
 )
-def link_passages(self, conversation_id: int, passage_ids: list[str] | None = None) -> None:
-    """Link the issue keys said in a conversation's passages (all, or *passage_ids*); retried on database errors."""
+def link_passages(
+    self,
+    conversation_id: int,
+    passage_ids: list[str] | None = None,
+    actor: dict[str, int | None] | None = None,
+    grants: list[list[object]] | None = None,
+) -> None:
+    """Link the issue keys said in a conversation's passages (all, or *passage_ids*); retried on database errors.
+
+    *actor* is who made the change (``passage_link_actor.RuleActor``); keys of
+    other projects link only on their rights, and only the keys of *grants*
+    (the keys they wrote, ``passage_link_hooks.grants_json``). Without them (a
+    job queued before they were carried) the run links keys of the own project only.
+    """
     from sqlalchemy.exc import DBAPIError
 
     try:
-        run_async(_link_passages_async(conversation_id, passage_ids))
+        run_async(_link_passages_async(conversation_id, passage_ids, actor, grants))
     except DBAPIError as exc:
         logger.warning("Passage links of conversation %d failed: %s", conversation_id, type(exc).__name__)
         raise self.retry(exc=exc)  # noqa: B904
 
 
-async def _link_passages_async(conversation_id: int, passage_ids: list[str] | None = None) -> tuple[int, int] | None:
+async def _link_passages_async(
+    conversation_id: int,
+    passage_ids: list[str] | None = None,
+    actor: dict[str, int | None] | None = None,
+    grants: list[list[object]] | None = None,
+) -> tuple[int, int] | None:
     import uuid
 
     from specivo.services import acting_principal
+    from specivo.services.passage_link_actor import RuleActor
+    from specivo.services.passage_link_hooks import grants_from_json
     from specivo.services.passage_link_rules import link_conversation
     from specivo.tasks._async import task_session
 
     ids = [uuid.UUID(pid) for pid in passage_ids] if passage_ids is not None else None
     with acting_principal.autonomous():
         async with task_session() as session:
-            result = await link_conversation(session, conversation_id, ids)
+            result = await link_conversation(
+                session, conversation_id, ids, RuleActor.from_json(actor), grants_from_json(grants)
+            )
             await session.commit()
     if result is not None and any(result):
         logger.info("Passage links of conversation %d: %d added, %d removed", conversation_id, *result)

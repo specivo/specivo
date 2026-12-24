@@ -48,10 +48,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import api as conversations
 from specivo.conversations.api import TranscriptReviewService
 from specivo.conversations.schemas.transcript_review import PassageRedactIn
-from specivo.core.config import get_settings
 from specivo.models.attachment import Attachment
 from specivo.models.meeting import Meeting
 from specivo.models.meeting_action_item import MeetingActionItem
+from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
 from specivo.models.role import Role
@@ -59,9 +59,10 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.services import acting_principal, attachment_service, meeting_media_probe
 from specivo.services.api_key_service import ApiKeyService
-from specivo.services.auth_service import _make_access_token
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.wiki_service import WikiService
+from specivo.testing.browser_client import browser_cookies
+from specivo.testing.factories.worker import WORKER_SUFFIX
 from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.fixtures import meeting_media as samples
 from tests.integration.feed_helpers import make_feed
@@ -88,6 +89,7 @@ CANARIES: dict[str, str] = {
     "action": "CANARY-ACTION-7f3a",
     "media": "CANARY-MEDIA-7f3a",
     "excerpt": "CANARY-EXCERPT-7f3a",
+    "proposal": "CANARY-PROPOSAL-7f3a",
 }
 #: Words redacted from the transcript: in no response at all, for a participant and an administrator alike.
 REDACTED = "CANARY-REDACTED-7f3a"
@@ -185,6 +187,8 @@ class CanaryWorld:
     guest_id: int
     attachment_id: int
     action_item_id: int
+    #: An open decision proposal of the restricted meeting (proposed by the ``agent`` account).
+    proposal_id: int
     series_occurrence: str
     passages: dict[str, int]
     feeds: dict[str, str] = field(default_factory=dict)
@@ -224,6 +228,7 @@ class CanaryWorld:
             "guest": self.guest_id,
             "attachment": self.attachment_id,
             "item": self.action_item_id,
+            "proposal": self.proposal_id,
             "occurrence": self.series_occurrence,
             "other": self.world.other.key,
             "participant_id": self.world.user("participant").id,
@@ -253,8 +258,8 @@ def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RuleRuns:
 
 
 def cookies_of(user: User) -> dict[str, str]:
-    """The session cookie of a signed-in person."""
-    return {"access_token": _make_access_token(user, get_settings())}
+    """The cookies of a person signed in in a browser (the session cookie and its binding)."""
+    return browser_cookies(user)
 
 
 async def _extra_readers(db: AsyncSession, w: World) -> None:
@@ -322,7 +327,14 @@ async def _extra_readers(db: AsyncSession, w: World) -> None:
 async def build_canary_world(
     client: AsyncClient, db: AsyncSession, rules: RuleRuns, prefix: str = "LKS"
 ) -> CanaryWorld:
-    """The canary world (see the module docstring); *rules* come from :func:`prepare` (the ``canary`` fixture)."""
+    """The canary world (see the module docstring); *rules* come from :func:`prepare` (the ``canary`` fixture).
+
+    The prefix (project key, role names, logins) gets the xdist worker's suffix: every leak module builds this
+    world, and two workers building it with one key make the second insert wait for the first test's open
+    transaction. When that test then waits for a table lock the second one holds (the semantic-search module
+    creates vector storage), Postgres aborts one of them with a deadlock error.
+    """
+    prefix = f"{prefix}{WORKER_SUFFIX.upper()}"
     w = await build_outcomes_world(db, prefix)
     # Every project member may read the wiki, so the hidden ones can open the page the meeting is linked to;
     # the recorder role also manages the glossary (a surface only its managers may call).
@@ -461,6 +473,7 @@ async def build_canary_world(
         await TranscriptReviewService().redact(
             db, await conversations.get(db, row.conversation_id), 6, PassageRedactIn(), w.user("author")
         )
+    proposal_id = await _plant_proposals(db, w, row)
     await db.commit()
     # The recording lives on a second restricted meeting: a redaction makes a recording unplayable for
     # everyone but administrators, so the first meeting cannot carry both.
@@ -526,6 +539,7 @@ async def build_canary_world(
         guest_id=int(guest.json()["items"][0]["id"]),
         attachment_id=int(attachment_id),
         action_item_id=int(item.json()["id"]),
+        proposal_id=proposal_id,
         series_occurrence=occurrence,
         passages=passage_ids,
         feeds=feeds,
@@ -534,6 +548,32 @@ async def build_canary_world(
         db=db,
         meeting_ids=meeting_ids,
     )
+
+
+async def _plant_proposals(db: AsyncSession, w: World, meeting: Meeting) -> int:
+    """Two proposals of *meeting*, stored as an agent's proposing leaves them; the id of the open decision one.
+
+    The second cites the redacted passage 6 and repeats its words, as if proposed before the redaction and
+    left behind: every read must withhold its quote and text, for an administrator too.
+    """
+    agent = w.user("agent")
+    common = {"meeting_id": meeting.id, "origin": "agent", "proposed_by_id": agent.id, "proposed_autonomous": True}
+    decision = MeetingProposal(
+        kind="decision",
+        payload={"title": f"{CANARIES['proposal']} ship it", "statement": "Ship the hosted export."},
+        passage_numbers=[2],
+        **common,
+    )
+    stale = MeetingProposal(
+        kind="summary",
+        payload={"text": f"The call said {REDACTED}."},
+        passage_numbers=[6],
+        quote=REDACTED,
+        **common,
+    )
+    db.add_all([decision, stale])
+    await db.commit()
+    return int(decision.id)
 
 
 MEETINGS_SOURCE = LeakSource("meetings", build_canary_world, READERS, CANARIES)

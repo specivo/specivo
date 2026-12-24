@@ -61,6 +61,10 @@ MEDIA_WORKER = os.environ.get("SPECIVO_MEDIA_WORKER", "") == "1"
 _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS = 3600
 # Mirrors specivo.tasks.media.REPORT_INTERVAL_SECONDS; a literal for the same reason.
 _MEDIA_REPORT_INTERVAL_SECONDS = 3600
+# Mirrors specivo.tasks.speech.POLL_INTERVAL_SECONDS; a literal for the same reason.
+_SPEECH_POLL_INTERVAL_SECONDS = 120
+# Mirrors specivo.tasks.speech.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
+_SPEECH_SWEEP_INTERVAL_SECONDS = 600
 
 celery_app = Celery("specivo")
 celery_app.config_from_object(
@@ -131,6 +135,13 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.meetings.expire_meeting_media",
                 "schedule": crontab(minute=30, hour=2),
             },
+            # Upload files a killed process left behind (``.media-*.part``), hourly: they count
+            # against the attachments volume's free space until removed.
+            "sweep-stale-media-parts": {
+                "task": "specivo.tasks.meetings.sweep_stale_media_parts",
+                "schedule": crontab(minute=35),
+                "options": {"expires": 3000},
+            },
             "sweep-orphan-attachments": {
                 "task": "specivo.tasks.cleanup.sweep_orphan_attachments",
                 "schedule": crontab(minute=40, hour=2),
@@ -154,6 +165,20 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.meetings.sweep_media_probes",
                 "schedule": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS,
                 "options": {"expires": _MEDIA_PROBE_SWEEP_INTERVAL_SECONDS - 60},
+            },
+            # Speech service jobs Specivo still considers open: hand off those that ended (the fallback
+            # when no webhook came; how results come back in poll mode). Nothing without a connection.
+            "poll-speech-jobs": {
+                "task": "specivo.tasks.speech.poll_speech_jobs",
+                "schedule": _SPEECH_POLL_INTERVAL_SECONDS,
+                "options": {"expires": _SPEECH_POLL_INTERVAL_SECONDS - 10},
+            },
+            # Meeting speech jobs: send again an upload the broker lost, delete at the service what a
+            # finished job left there, and drop transcripts nobody imported within seven days.
+            "sweep-speech-jobs": {
+                "task": "specivo.tasks.speech.sweep_speech_jobs",
+                "schedule": _SPEECH_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _SPEECH_SWEEP_INTERVAL_SECONDS - 60},
             },
             # Budget thresholds alert once per month; hourly keeps an overnight agent run from
             # going unnoticed until the next day.
@@ -353,6 +378,7 @@ from specivo.tasks import (  # noqa: E402, F401
     recurring,
     repositories,
     search,
+    speech,
     valkey_memory,
     vector_storage,
     webhooks,

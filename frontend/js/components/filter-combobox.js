@@ -17,6 +17,9 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
                 [{value, label, user?}]
      projectKey the current project, to mark versions shared from elsewhere
      pageSize   rows per request (default 20)
+     maxItems   show at most this many suggestions and load no more on scroll
+                (default 0: no cap, pages load as the list scrolls); when more
+                match, a hint says to type to narrow them
      freeText   true for a plain form field rather than a filter: the text
                 input itself carries the form value (so typing a value works
                 without JS), and picking a suggestion fills it in instead of
@@ -43,8 +46,17 @@ import { avatarIconClass, avatarInitials } from '../lib/avatar';
    Kind 'issue' rows come from an issue search answering
    [{key, subject, project_key, status}]: the key is the value.
 
+   Kind 'choice' rows come from an endpoint that words its rows itself
+   ([{id, name, note}], the meeting form's versions and sprints): the id is
+   the value, the note is shown beside the name.
+
    Kind 'decision' rows come from a project's decision list ({items: [{number,
    title, status}]}): the number is the value. */
+/* A count from the template's config: 0 when absent or not a number. */
+function countOf(value) {
+    return Number(value) || 0;
+}
+
 export function filterCombobox(config) {
     var cfg = config || {};
     return {
@@ -54,8 +66,9 @@ export function filterCombobox(config) {
         specials: cfg.specials || [],
         projectKey: cfg.projectKey || '',
         pageSize: cfg.pageSize || 20,
+        maxItems: countOf(cfg.maxItems),
         freeText: !!cfg.freeText,
-        minChars: Number(cfg.minChars) || 0,
+        minChars: countOf(cfg.minChars),
         scopeField: cfg.scopeField || '',
         scopeParam: cfg.scopeParam || 'project',
         valueKey: cfg.valueKey || 'id',
@@ -69,12 +82,15 @@ export function filterCombobox(config) {
         open: false,
         loading: false,
         hasMore: false,
+        // maxItems: more suggestions match than are shown.
+        narrowHint: false,
         offset: 0,
         activeIndex: -1,
         debounceTimer: null,
         requestSeq: 0,
         _lastQuery: null,
         _picked: false,
+        _quiet: false,
 
         init() {
             var self = this;
@@ -171,6 +187,8 @@ export function filterCombobox(config) {
             case 'person': return this._keyedRow(item.value, item.label, this.groups[item.group] || '');
             // GET /api/v1/projects/{key}/decisions/?q=: the number is the value, "#12 title" the label.
             case 'decision': return this._keyedRow(item.number, '#' + item.number + ' ' + item.title, item.status);
+            // A row the server words itself ({id, name, note}): the meeting form's versions and sprints.
+            case 'choice': return this._keyedRow(item.id, item.name, item.note);
             default: return null;
             }
         },
@@ -233,7 +251,9 @@ export function filterCombobox(config) {
 
         _url(q, offset) {
             var sep = this.endpoint.indexOf('?') === -1 ? '?' : '&';
-            var url = this.endpoint + sep + 'limit=' + this.pageSize + '&offset=' + offset;
+            // A capped list asks for one row more than it shows, to know whether more match.
+            var limit = this.maxItems ? this.maxItems + 1 : this.pageSize;
+            var url = this.endpoint + sep + 'limit=' + limit + '&offset=' + offset;
             if (q) url += '&q=' + encodeURIComponent(q);
             var scope = this._scope();
             if (scope) url += '&' + this.scopeParam + '=' + encodeURIComponent(scope);
@@ -256,20 +276,27 @@ export function filterCombobox(config) {
                     if (append) {
                         this.items = this.items.concat(rows);
                     } else {
-                        this.items = this._specialRows(q).concat(rows);
+                        this.items = this._capped(this._specialRows(q).concat(rows));
                         this.activeIndex = this.items.length ? 0 : -1;
                     }
                     this.offset = offset + list.length;
-                    this.hasMore = list.length >= this.pageSize;
+                    // A capped list never loads more; the user types to narrow it.
+                    this.hasMore = !this.maxItems && list.length >= this.pageSize;
                 } else if (!append) {
-                    this.items = this._specialRows(q);
+                    this.items = this._capped(this._specialRows(q));
                     this.hasMore = false;
                 }
             } catch (_e) {
-                if (!append) this.items = this._specialRows(q);
+                if (!append) this.items = this._capped(this._specialRows(q));
                 this.hasMore = false;
             }
             if (seq === this.requestSeq) this.loading = false;
+        },
+
+        /* The first maxItems rows (all without a cap); narrowHint tells whether more matched. */
+        _capped(rows) {
+            this.narrowHint = this.maxItems > 0 && rows.length > this.maxItems;
+            return this.narrowHint ? rows.slice(0, this.maxItems) : rows;
         },
 
         search() {
@@ -283,6 +310,7 @@ export function filterCombobox(config) {
                 // An endpoint that needs a few letters (issues/autocomplete/) is not asked with fewer.
                 this.requestSeq++;
                 this.items = [];
+                this.narrowHint = false;
                 this.hasMore = false;
                 this.loading = false;
                 return;
@@ -304,8 +332,19 @@ export function filterCombobox(config) {
         /* ---- Interaction ---- */
 
         onFocus() {
+            // A focus moved here by the page (quietFocus) leaves the list closed.
+            if (this._quiet) { this._quiet = false; return; }
             this.open = true;
             this.search();
+        },
+
+        /* Focus the field without opening the suggestions (after the page cleared a value). */
+        quietFocus() {
+            var field = this.$root.querySelector('input[role="combobox"]');
+            if (!field || document.activeElement === field) return;
+            this._quiet = true;
+            field.focus();
+            if (document.activeElement !== field) this._quiet = false;
         },
 
         onBlur() {

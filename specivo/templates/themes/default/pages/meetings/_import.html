@@ -13,7 +13,7 @@
         hx-target="#sp-import-result" hx-swap="innerHTML"
         data-sp-import-form data-testid="import-form">
     <header class="sp-import-header">
-      <h2 class="sp-import-title" id="sp-import-title" tabindex="-1">{% trans %}Import a transcript{% endtrans %}</h2>
+      <h2 class="sp-import-title" id="sp-import-title" tabindex="-1" data-sp-import-title>{% trans %}Import a transcript{% endtrans %}</h2>
       <button type="button" class="sp-import-close" data-close-modal="sp-import-dialog" aria-label="{{ _('Close') }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
       </button>
@@ -26,13 +26,13 @@
           <label class="sp-import-switch-option"><input type="radio" name="source" value="file" checked data-sp-import-source data-testid="import-source-file"> <span>{% trans %}Upload a file{% endtrans %}</span></label>
           <label class="sp-import-switch-option"><input type="radio" name="source" value="paste" data-sp-import-source data-testid="import-source-paste"> <span>{% trans %}Paste text{% endtrans %}</span></label>
         </div>
-        <div class="sp-import-pane" data-sp-import-pane="file">
+        <div data-sp-import-pane="file">
           <label class="sp-visually-hidden" for="sp-import-file">{% trans %}Transcript file{% endtrans %}</label>
           <input type="file" id="sp-import-file" name="file" class="form-input sp-import-file"
                  accept=".vtt,.srt,.json,.txt,text/vtt,text/plain,application/json,application/x-subrip"
                  aria-describedby="sp-import-limits" data-testid="import-file">
         </div>
-        <div class="sp-import-pane" data-sp-import-pane="paste" hidden>
+        <div data-sp-import-pane="paste" hidden>
           <label class="sp-visually-hidden" for="sp-import-content">{% trans %}Transcript text{% endtrans %}</label>
           <textarea id="sp-import-content" name="content" class="form-input sp-import-text" rows="8" spellcheck="false"
                     placeholder="{{ _('Alex Kim: Shall we start with the delivery dates?') }}"
@@ -50,6 +50,7 @@
             <option value="whisperx_json">{% trans %}WhisperX or Whisper JSON{% endtrans %}</option>
             <option value="plain">{% trans %}Plain text, “Name: text”{% endtrans %}</option>
             <option value="specivo_json">{% trans %}Specivo JSON{% endtrans %}</option>
+            <option value="speech-transcript">{% trans %}Specivo Speech JSON{% endtrans %}</option>
           </select>
         </div>
         <div class="sp-form-field">
@@ -70,6 +71,7 @@
             <tr><td>{% trans %}WhisperX JSON{% endtrans %}</td><td>{% trans %}WhisperX with diarisation (SPEAKER_00), or plain Whisper JSON{% endtrans %}</td></tr>
             <tr><td>{% trans %}Plain text{% endtrans %}</td><td>{% trans %}Lines “Name: text”, with an optional time first; Google Meet and Zoom saved transcripts{% endtrans %}</td></tr>
             <tr><td>{% trans %}Specivo JSON{% endtrans %}</td><td>{% trans %}A transcript exported from Specivo{% endtrans %}</td></tr>
+            <tr><td>{% trans %}Specivo Speech JSON{% endtrans %}</td><td>{% trans %}A transcript of Specivo Speech, with its warnings and the models it used{% endtrans %}</td></tr>
           </tbody>
         </table>
         <p class="form-hint">{% trans %}Encodings: UTF-8, or UTF-16 with a byte order mark.{% endtrans %}</p>

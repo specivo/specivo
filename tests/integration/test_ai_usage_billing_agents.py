@@ -24,6 +24,7 @@ from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.browser_client import browser_auth_headers
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.user import ServiceAccountFactory, UserFactory
@@ -51,13 +52,11 @@ async def _agent(db: AsyncSession, w: World) -> User:
 
 async def _works_for(client: AsyncClient, w: World, agent: User, owner: User | None) -> Response:
     """Set it as the administrator signed in: the route refuses every API key."""
-    from specivo.core.config import get_settings
-    from specivo.services.auth_service import _make_access_token
 
     return await client.put(
         f"/api/v1/admin/users/{agent.id}/works-for/",
         json={"works_for_id": owner.id if owner else None},
-        headers={"Authorization": f"Bearer {_make_access_token(w.admin, get_settings())}"},
+        headers=browser_auth_headers(w.admin),  # a session-only admin action
     )
 
 

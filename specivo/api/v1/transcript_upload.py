@@ -1,7 +1,7 @@
 """Reading a transcript upload from a request, within the size limit, before anything parses it.
 
 A transcript arrives as multipart (``file`` plus the option fields ``format``,
-``mode``, ``offset_ms``, ``force``) or as JSON (``content`` plus the same
+``mode``, ``offset_ms``, ``force_links``, ``force_redactions``) or as JSON (``content`` plus the same
 options, see ``TranscriptContentIn``). The body is read as a stream and
 refused with 413 ``transcript_too_large`` as soon as it passes its bound, by
 its ``Content-Length`` first, so an oversized upload is never held in memory
@@ -35,7 +35,9 @@ from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
 
 CODE_TOO_LARGE = "transcript_too_large"
-_OPTION_FIELDS = ("format", "mode", "offset_ms", "force")
+_OPTION_FIELDS = ("format", "mode", "offset_ms", "force_links", "force_redactions")
+#: The single confirmation flag the two above replaced; refused by name so an old caller learns of the split.
+_REPLACED_FIELD = "force"
 
 
 def file_limit() -> int:
@@ -62,6 +64,17 @@ def _check_declared(request: Request, bound: int) -> None:
         raise ValidationError(_("Invalid Content-Length")) from exc
     if size > bound:
         raise too_large()
+
+
+def replaced_force() -> ValidationError:
+    """422 for the old ``force`` option: two flags confirm its two consequences now."""
+    return ValidationError(
+        _(
+            "force was replaced: send force_links to replace linked passages, "
+            "force_redactions to import over redactions."
+        ),
+        field=_REPLACED_FIELD,
+    )
 
 
 async def read_body(request: Request, bound: int) -> bytes:
@@ -99,7 +112,8 @@ async def _once(body: bytes) -> AsyncGenerator[bytes]:
 async def _from_multipart(request: Request) -> TranscriptUpload:
     limit = file_limit()
     body = await read_body(request, limit + TRANSCRIPT_UPLOAD_OVERHEAD_BYTES)
-    parser = MultiPartParser(request.headers, _once(body), max_files=1, max_fields=len(_OPTION_FIELDS))
+    # One field more than the options: room for an old ``force``, refused by name below.
+    parser = MultiPartParser(request.headers, _once(body), max_files=1, max_fields=len(_OPTION_FIELDS) + 1)
     try:
         form = await parser.parse()
     except MultiPartException as exc:
@@ -111,6 +125,8 @@ async def _from_multipart(request: Request) -> TranscriptUpload:
         content = await upload.read(limit + 1)
         if len(content) > limit:
             raise too_large()
+        if form.get(_REPLACED_FIELD) is not None:
+            raise replaced_force()
         fields = {name: form.get(name) for name in _OPTION_FIELDS if isinstance(form.get(name), str) and form.get(name)}
         options = _options(fields, TranscriptOptions)
         return _upload(content, upload.filename, options)
@@ -127,6 +143,8 @@ async def _from_json(request: Request) -> TranscriptUpload:
         raise ValidationError(_("The request body is not valid JSON")) from exc
     if not isinstance(data, dict):
         raise ValidationError(_("Send a JSON object with the transcript as 'content'"))
+    if _REPLACED_FIELD in data:
+        raise replaced_force()
     options = _options(data, TranscriptContentIn)
     content = options.content.encode("utf-8")
     if len(content) > limit:
@@ -141,7 +159,8 @@ def _upload(content: bytes, filename: str | None, options: TranscriptOptions) ->
         format=options.format,
         mode=options.mode,
         offset_ms=options.offset_ms,
-        force=options.force,
+        force_links=options.force_links,
+        force_redactions=options.force_redactions,
     )
 
 

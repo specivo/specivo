@@ -139,7 +139,7 @@ def test_copied_role_with_delete_wiki_pages_lets_a_member_delete_a_page(
 
     # The new role is offered on the project's member form.
     admin_page.goto(f"/projects/{project_key}/settings/")
-    admin_page.get_by_role("link", name="Members").click()
+    admin_page.get_by_role("button", name="Members", exact=True).click()
     expect(admin_page.locator(".sp-field-min-160 select option", has_text=role_name)).to_have_count(1)
     tracker.assert_no_errors()
 

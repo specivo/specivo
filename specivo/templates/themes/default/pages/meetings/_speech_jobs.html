@@ -1,0 +1,45 @@
+{# The status part of the speech panel: the newest job of each kind as a chip.
+
+   While a job is open the list polls itself (hx-get ...?part=jobs every few seconds, outerHTML).
+   The answer that finds none open has no trigger, so the polling stops, and its HX-Trigger
+   (sp-speech-ended) makes the panel load itself once more. A transcript waiting for an import
+   offers "Review and import", which opens the import dialog (_speech_pending.html).
+   The list is swapped on every poll, so it is no live region itself: the answer that finds the
+   jobs ended fills the page's own live region (#sp-speech-live, outside the panel) once, out of band. #}
+<div data-testid="speech-jobs"
+     {%- if speech.polling %} hx-get="{{ speech.url | prefixed }}?part=jobs" hx-trigger="every {{ speech_poll_seconds }}s" hx-swap="outerHTML" data-sp-speech-polling data-sp-speech-stale="{{ _('The status could not be updated. Reload the page to see it.') }}"{% endif %}>
+  {% if speech.latest %}
+  <ul class="sp-speech-job-list">
+    {% for job in speech.latest %}
+    {% set tone = speech_tone(job) %}
+    <li class="sp-speech-job" data-testid="speech-job" data-kind="{{ job.kind }}" data-status="{{ job.status }}">
+      <span class="sp-speech-job-kind">{{ speech_kind(job.kind) }}</span>
+      <span class="sp-speech-chip sp-speech-chip-{{ tone }}" data-testid="speech-chip">
+        <span class="sp-speech-signal" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>{{ speech_status(job) }}</span>
+      </span>
+      {#- The service's error text can echo what was said: people who manage meetings read it, others the code. -#}
+      {% if job.status == "failed" and speech.manage and job.error_message %}
+      <span class="sp-speech-job-note" data-testid="speech-job-error">{{ job.error_message }}{% if job.error_code %} ({{ job.error_code }}){% endif %}</span>
+      {% elif job.status == "failed" and job.error_code %}
+      <span class="sp-speech-job-note" data-testid="speech-job-error">{{ job.error_code }}</span>
+      {% elif job.status in ("queued", "running") %}
+      <span class="sp-speech-job-note">{% trans %}This updates by itself.{% endtrans %}</span>
+      {% endif %}
+      {#- Not in the poll that finds the jobs ended: the panel loads again right after, and a button
+          shown for that moment would be replaced under the pointer. The reloaded panel brings it. -#}
+      {% if job.result == "pending" and speech_pending and speech_pending.id == job.id and not speech_ended %}
+      <button type="button" class="sp-btn sp-btn-primary sp-speech-review" data-open-modal="sp-speech-import-dialog" data-testid="speech-ready-open">{% trans %}Review and import{% endtrans %}</button>
+      {% elif job.result == "imported" and speech_live and job.kind == "transcribe" and not speech_ended %}
+      <a class="sp-speech-job-note" href="{{ meeting_url | prefixed }}" data-testid="speech-reload">{% trans %}Show the transcript{% endtrans %}</a>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="sp-speech-hint" data-testid="speech-no-jobs">{% trans %}No recording of this meeting was sent yet.{% endtrans %}</p>
+  {% endif %}
+</div>
+{% if speech_ended %}
+<p id="sp-speech-live" hx-swap-oob="innerHTML">{% for job in speech.latest %}{{ speech_kind(job.kind) }}: {{ speech_status(job) }}. {% endfor %}</p>
+{% endif %}

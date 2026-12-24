@@ -9,6 +9,7 @@ with the rebuild command, as an operator would after an import.
 """
 
 import os
+import re
 import subprocess
 
 import httpx
@@ -111,6 +112,49 @@ def test_project_graph_draws_and_filters(admin_page: Page, linked: dict) -> None
     tracker.assert_no_errors()
 
 
+@pytest.fixture
+def related(api_client: httpx.Client, linked: dict) -> dict:
+    """The linked project plus a relation a person made over REST, so one link carries a provenance."""
+    resp = api_client.post(
+        f"/api/v1/issues/{linked['source']['key']}/relations/",
+        json={"issue_to_key": linked["target"]["key"], "relation_type": "relates"},
+    )
+    assert resp.status_code in (200, 201), resp.text
+    return linked  # relations are read live: no rebuild needed
+
+
+def test_project_graph_lists_its_links_with_provenance(admin_page: Page, related: dict) -> None:
+    """The "Links in this graph" list shows every edge with its kind, its two ends and who made it, without hovering."""
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/projects/{related['key']}/graph/")
+    graph = admin_page.get_by_test_id("project-graph")
+    expect(graph.locator("[data-graph-status]")).to_contain_text("4 items, 4 links")
+    links = graph.get_by_test_id("project-graph-links")
+    expect(links.locator("li")).to_have_count(4)
+    expect(graph.locator("[data-graph-link-count]")).to_have_text("(4)")
+
+    graph.locator("summary", has_text="Links in this graph").click()
+    expect(links).to_be_visible()
+    plan = f"{related['source']['key']} Plan the release"
+    rotate = f"{related['target']['key']} Rotate the signing keys"
+    relation = links.locator("li", has_text="relation")
+    expect(relation).to_have_count(1)
+    # A "relates" relation is stored lower id first, so its direction is not fixed here: check both ways.
+    # The arrow is hidden from screen readers; they read "from ... to ..." instead.
+    hidden = re.compile(rf"^from ({re.escape(plan)} to {re.escape(rotate)}|{re.escape(rotate)} to {re.escape(plan)})$")
+    expect(relation.locator(".sp-visually-hidden")).to_have_text(hidden)
+    shown = re.compile(rf"^({re.escape(plan)} → {re.escape(rotate)}|{re.escape(rotate)} → {re.escape(plan)})$")
+    expect(relation.locator(".sp-graph-link-ends [aria-hidden=true]")).to_have_text(shown)
+    # The provenance lines of the edge tooltip, as text in the row.
+    expect(relation.locator(".sp-graph-link-meta").first).to_have_text(re.compile(r"^added by (a person|an agent)"))
+    expect(links.locator("li", has_text="wiki link")).to_have_count(2)
+
+    # The list holds no controls, so it takes focus itself and scrolls with the keyboard.
+    links.focus()
+    expect(links).to_be_focused()
+    tracker.assert_no_errors()
+
+
 def test_project_graph_zoom_buttons(admin_page: Page, linked: dict) -> None:
     """The zoom buttons over the chart zoom in and out and reset the view."""
     tracker = ConsoleErrorTracker().attach(admin_page)
@@ -199,6 +243,28 @@ def test_issue_graph_shows_a_decision_with_its_legend_entry(admin_page: Page, de
     # Unticking the decision kinds reloads the graph without it.
     graph.locator("label", has_text="Decisions").locator("input").uncheck()
     expect(items).not_to_contain_text("Expire sessions after one hour")
+    tracker.assert_no_errors()
+
+
+def test_two_decision_links_to_one_issue_are_two_edges(
+    admin_page: Page, api_client: httpx.Client, decided: dict
+) -> None:
+    """Links of different types between the same decision and issue stay apart (keyed by edge id), never doubled.
+
+    The issue graph reads two hops, so each link is met from both of its ends; it is drawn once.
+    """
+    resp = api_client.post(
+        f"/api/v1/projects/{decided['key']}/decisions/1/links/",
+        json={"link_type": "relates", "target": decided["issue"]["key"]},
+    )
+    assert resp.status_code == 201, resp.text
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    admin_page.goto(f"/issue/{decided['issue']['key']}/")
+    admin_page.get_by_test_id("graph-tab").click()
+    graph = admin_page.get_by_test_id("issue-graph")
+    expect(graph.locator("[data-graph-canvas] svg")).to_be_visible()
+    expect(graph.get_by_test_id("issue-graph-items").locator("li")).to_have_count(2)
+    expect(graph.locator("[data-graph-status]")).to_contain_text("2 items, 2 links")
     tracker.assert_no_errors()
 
 

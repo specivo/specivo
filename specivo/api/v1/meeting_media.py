@@ -5,7 +5,11 @@ with the file in ``file`` and answers the meeting (201). The file must be
 MP3, M4A/MP4, Ogg, WAV or WebM, told from its content (415
 ``media_type_not_allowed`` otherwise, whatever its name), and at most
 ``MEETING_MEDIA_MAX_SIZE_MB`` (413 ``media_too_large``). A second upload
-replaces the first.
+replaces the first. Beyond one file (``specivo.services.meeting_media_limits``):
+413 ``media_quota_exceeded`` past the project's recordings quota, 429
+``media_uploads_busy`` (with ``Retry-After``) past the caller's concurrent
+uploads or the instance's, 507 ``insufficient_storage`` when the attachments volume would keep
+less than its free-space reserve.
 
 ``GET /projects/{key}/meetings/{n}/media/stream/`` (``media.url``) plays the
 recording inline, with HTTP range requests (206, 416); ``GET
@@ -19,6 +23,10 @@ never serve a recording. See ``specivo.services.meeting_media_files``.
 A recording whose probe crashed ffprobe (``media.download_only``) is never
 played: the stream answers 409 ``media_download_only`` (a ``Range`` request
 too), and the download sends it as ``application/octet-stream``.
+A ``GET`` of either holds one of the caller's stream slots until its body
+ends (``MEETING_MEDIA_MAX_STREAMS_PER_USER``; an agent counts for its
+person): one more is 429 ``media_streams_busy`` with ``Retry-After: 5``,
+with no audit row.
 
 ``DELETE /projects/{key}/meetings/{n}/media/`` deletes the file and answers
 the meeting with ``media_deleted_at`` set; passages and their times stay.
@@ -28,11 +36,21 @@ Both need ``manage_meetings`` (403) on a meeting the caller may open (404),
 like every meetings write; an agent's person must hold it too (403
 ``on_behalf_of_not_permitted``) and may open the meeting (404 otherwise,
 audited). The upload checks all that before it reads the body, and again
-under the meeting's lock once the file is in. See
+under the meeting's lock once the file is in, credentials included: a
+session revoked or an API key refused meanwhile gets the status and code
+the request start gives (401; 403 for a key's IP allowlist and the SSO key
+policy) (``specivo.services.request_credentials``). See
 ``specivo.services.meeting_media_service``.
+
+Every answer to an upload but a stored one (any status outside 2xx: refusals,
+and the redirect of the path without its slash) carries ``Connection:
+close``, so the server does not read the rest of a body it will not take
+(``specivo.core.close_on_refusal``, matched by :func:`upload_path`).
 """
 
 from __future__ import annotations
+
+import re
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import FileResponse
@@ -46,7 +64,7 @@ from specivo.models.meeting import Meeting
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.meeting import MeetingOut
-from specivo.services import meeting_media_files, transcript_access
+from specivo.services import meeting_media_files, meeting_media_limits, transcript_access
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import meeting_not_found
 from specivo.services.meeting_link_service import MeetingLinkService
@@ -64,6 +82,19 @@ _media = MeetingMediaService()
 # ``:int``: only digits reach these routes, as the nginx locations for them match (a ``+1`` or ``1.0`` that
 # Pydantic would read as 1 is a 404 here, never served around those locations).
 _PATH = "/projects/{project_key}/meetings/{number:int}/media/"
+
+
+def upload_path(prefix: str) -> re.Pattern[str]:
+    """The upload route's paths under ``prefix`` (the base path and the API router's prefix).
+
+    The same shape as the route and as its nginx location: digits only for the number, and the
+    slash before the end optional (a request without it is redirected, not served). Match it
+    with ``fullmatch``: the router's ``$`` also takes a trailing newline, but paths with control
+    characters are refused before any matcher (``specivo.core.path_guard``).
+    """
+    return re.compile(re.escape(prefix) + r"/projects/[^/]+/meetings/[0-9]+/media/?")
+
+
 _UPLOAD_BODY = {
     "requestBody": {
         "required": True,
@@ -91,7 +122,12 @@ async def _out(db: AsyncSession, project: Project, meeting: Meeting, user: User)
     response_model=MeetingOut,
     status_code=status.HTTP_201_CREATED,
     openapi_extra=_UPLOAD_BODY,
-    responses={413: {"description": "media_too_large"}, 415: {"description": "media_type_not_allowed"}},
+    responses={
+        413: {"description": "media_too_large, or media_quota_exceeded (the project's recordings quota)"},
+        415: {"description": "media_type_not_allowed"},
+        429: {"description": "media_uploads_busy: the caller, or the instance, runs as many media uploads as allowed"},
+        507: {"description": "insufficient_storage: the attachments volume is short of free space"},
+    },
 )
 async def upload_media(
     project_key: str,
@@ -102,16 +138,19 @@ async def upload_media(
 ) -> MeetingOut:
     """Upload the meeting's recording, replacing the one it has; see the module docstring."""
     project, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
-    await release_connection(db)  # no pooled connection is held while the body arrives
-    received = await receive(request, AttachmentService.upload_dir())
-    try:
-        meeting = await _media.store(db, meeting, current_user, received, request)
-        # Committed here, not after the response: until then the file is only ours to remove.
-        await db.commit()
-    except BaseException:
-        # Nothing was committed, so the file is nobody's, whether a row took it over or not.
-        received.discard()
-        raise
+    upload_dir = AttachmentService.upload_dir()
+    # Free space, the caller's and the instance's upload slots (held until the commit) and the quota, before the body.
+    async with meeting_media_limits.admit(db, meeting, current_user, request, upload_dir) as admission:
+        await release_connection(db)  # no pooled connection is held while the body arrives
+        received = await receive(request, upload_dir, room=admission.room)
+        try:
+            meeting = await _media.store(db, meeting, current_user, received, request)
+            # Committed here, not after the response: until then the file is only ours to remove.
+            await db.commit()
+        except BaseException:
+            # Nothing was committed, so the file is nobody's, whether a row took it over or not.
+            received.discard()
+            raise
     return await _out(db, project, meeting, current_user)
 
 
@@ -135,6 +174,7 @@ _FILE_RESPONSES: dict[int | str, dict[str, object]] = {
     206: {"description": "The range asked for"},
     404: {"description": "No such meeting, or no recording, for the caller"},
     416: {"description": "The range is outside the file"},
+    429: {"description": "media_streams_busy: the caller has as many recordings open as allowed"},
 }
 
 
@@ -152,6 +192,7 @@ def _send(served: meeting_media_files.ServedFile) -> FileResponse:
         media_type=served.content_type,
         filename=served.filename,
         content_disposition_type=served.disposition,
+        hold=served.hold,
     )
 
 

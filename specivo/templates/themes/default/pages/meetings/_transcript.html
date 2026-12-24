@@ -1,6 +1,7 @@
 {# The Transcript tab: the player when there is a recording, the search, and the passages in reading order.
    Without a transcript: what to do instead (transcripts are imported, never recorded here).
-   The player bar (play or pause, back 5 s, speed, time, follow) and review mode are driven by
+   The player bar (play or pause, back 5 s, speed, time, follow), its key (what played, current and upcoming
+   passages look like, "Click a row to jump") and review mode are driven by
    frontend/js/modules/transcript-review.js; review mode is offered only with manage_meetings. #}
 {% set out_media = out.media %}
 {% if out_media and has_player %}
@@ -27,7 +28,22 @@
     <span class="sp-player-time" data-sp-player-time data-testid="player-time"><span class="sp-visually-hidden">{% trans %}Current time{% endtrans %} </span><span data-sp-player-now>0:00</span></span>
     <button type="button" class="sp-btn sp-btn-ghost sp-player-follow" aria-pressed="true" data-sp-player-follow data-testid="player-follow">{% trans %}Follow playback{% endtrans %}</button>
   </div>
+  <p class="sp-player-retry" role="status" data-sp-player-retry data-testid="player-retry"
+     data-msg-retrying="{{ _('The recording did not load. Trying again in a few seconds…') }}"
+     data-msg-busy="{{ _('Too many recordings are open in other tabs or apps. Close one and try again.') }}"></p>
+  <button type="button" class="sp-btn sp-btn-ghost sp-player-reload" data-sp-player-reload data-testid="player-reload" hidden>{% trans %}Try again{% endtrans %}</button>
   {% if out.media_offset_ms %}<p class="sp-transcript-player-note">{% trans %}Passage times are shifted to match the recording.{% endtrans %}</p>{% endif %}
+</div>
+{# Under the player, outside its sticky box (it scrolls away, so the sticky part stays short on phones):
+   what the passages' marks mean while the recording plays, and the row hint. Both describe what
+   transcript-player.js and transcript.js do, so they stay hidden until transcript-player.js shows them. #}
+<div class="sp-player-key" data-sp-player-key data-testid="player-key" hidden>
+  <ul class="sp-player-legend" aria-label="{{ _('Passage marks') }}">
+    <li><span class="sp-player-mark sp-player-mark-played" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor" focusable="false"><path d="M8 5v14l11-7z"/></svg><svg class="sp-player-mark-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>{% trans %}Played{% endtrans %}</li>
+    <li><span class="sp-player-mark sp-player-mark-current" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor" focusable="false"><path d="M8 5v14l11-7z"/></svg></span>{% trans %}Now playing{% endtrans %}</li>
+    <li><span class="sp-player-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor" focusable="false"><path d="M8 5v14l11-7z"/></svg></span>{{ pgettext("transcript player", "Upcoming") }}</li>
+  </ul>
+  <p class="sp-player-hint" data-sp-row-hint data-testid="player-row-hint">{% trans %}Click a row to jump{% endtrans %}</p>
 </div>
 {% elif out_media and out_media.download_only %}
 <div class="sp-meeting-note" data-testid="meeting-media-download-only">
@@ -98,7 +114,7 @@
      data-url="{{ transcript_url | prefixed }}"
      data-error="{{ _('The passages could not be loaded. Try again.') }}"
      data-press-play="{{ _('Press Play to listen from the passage.') }}"
-     data-media-offset="{{ meeting.media_offset_ms or 0 }}"{% if can_manage %} data-sp-review{% endif %}>
+     data-media-offset="{{ meeting.media_offset_ms or 0 }}"{% if out_media and has_player %} data-sp-playable{% endif %}{% if can_manage %} data-sp-review{% endif %}>
   <form method="get" action="{{ base }}{{ meeting_url }}" class="sp-form-row sp-transcript-search" role="search" data-sp-transcript-search>
     <div class="sp-form-field sp-transcript-search-field">
       <label class="filter-label" for="sp-transcript-q">{% trans %}Search the transcript{% endtrans %}</label>

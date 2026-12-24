@@ -51,9 +51,11 @@ from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
 from specivo.conversations.models.passage import REDACTED_PLACEHOLDER
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
+    EVENT_TRANSCRIPT_IMPORT_REFUSED,
     EVENT_TRANSCRIPT_IMPORTED,
     EVENT_TRANSCRIPT_REDACTED,
     EVENT_TRANSCRIPT_REDACTION_PURGED,
+    EVENT_TRANSCRIPT_REDACTION_UNDONE,
     EVENT_TRANSCRIPT_UNVERIFIED,
     EVENT_TRANSCRIPT_VERIFIED,
     ConversationPolicy,
@@ -101,6 +103,7 @@ from specivo.conversations.services.excerpt_reads import ids_ending_on as excerp
 from specivo.conversations.services.excerpt_reads import of_conversation as excerpts_of_conversation
 from specivo.conversations.services.excerpt_reads import order_columns as excerpt_order
 from specivo.conversations.services.excerpt_reads import part_positions as excerpt_part_positions
+from specivo.conversations.services.excerpt_reads import passage_numbers as excerpt_passage_numbers
 from specivo.conversations.services.excerpt_reads import quotes as excerpt_quotes
 from specivo.conversations.services.excerpts import PartIn as ExcerptPartIn
 from specivo.conversations.services.excerpts import create as create_excerpt
@@ -124,6 +127,7 @@ from specivo.conversations.services.partitions import missing_next_month as miss
 from specivo.conversations.services.partitions import overview as partition_overview
 from specivo.conversations.services.passage_hooks import (
     PassageLinkHooks,
+    Written,
     register_imported,
     register_link_hooks,
     register_reindex,
@@ -137,12 +141,14 @@ from specivo.conversations.services.passage_reads import (
     passage_homes,
     passage_times_by_number,
     passages_by_ids,
+    passages_by_numbers,
     scan_texts,
     speakers_naming,
     texts_between,
     user_speaker_counts,
 )
 from specivo.conversations.services.passage_revisions import RevisionReader, transcript_changed_at
+from specivo.conversations.services.redaction_undo import can_undo as can_undo_redaction
 from specivo.conversations.services.soft_references import AGENT_SESSION as REF_AGENT_SESSION
 from specivo.conversations.services.soft_references import API_KEY as REF_API_KEY
 from specivo.conversations.services.soft_references import EXTERNAL_PARTICIPANT as REF_EXTERNAL_PARTICIPANT
@@ -157,11 +163,13 @@ from specivo.conversations.services.speaker_service import (
     register_mapping_listener,
     register_series_memory,
 )
-from specivo.conversations.services.transcript_redaction import can_see_redacted, has_redactions
+from specivo.conversations.services.transcript_redaction import can_see_redacted, has_redactions, redacted_numbers
+from specivo.conversations.services.transcript_redaction import lineage_of as passage_lineage
 from specivo.conversations.services.transcript_redaction import list_for_reader as redactions_for_reader
 from specivo.conversations.services.transcript_review import CODE_HAS_LINKS as PASSAGE_HAS_LINKS
 from specivo.conversations.services.transcript_review import TranscriptReviewService
 from specivo.conversations.services.transcript_service import (
+    CODE_REDACTIONS_FORBIDDEN,
     PassageFilters,
     TranscriptService,
     TranscriptUpload,
@@ -177,14 +185,18 @@ from specivo.conversations.services.transcript_text import (
     remap_spans,
     safe_split_point,
 )
+from specivo.conversations.transcripts import parse_speech_transcript
 
 __all__ = [
     "ACCESS_MEMBERS",
     "ACCESS_PROJECT",
     "EVENT_SPEAKER_MAPPED",
+    "CODE_REDACTIONS_FORBIDDEN",
+    "EVENT_TRANSCRIPT_IMPORT_REFUSED",
     "EVENT_TRANSCRIPT_IMPORTED",
     "EVENT_TRANSCRIPT_REDACTED",
     "EVENT_TRANSCRIPT_REDACTION_PURGED",
+    "EVENT_TRANSCRIPT_REDACTION_UNDONE",
     "EVENT_TRANSCRIPT_UNVERIFIED",
     "EVENT_TRANSCRIPT_VERIFIED",
     "FINDING_ACCESS_REPAIRED",
@@ -227,6 +239,7 @@ __all__ = [
     "TranscriptService",
     "TranscriptUpload",
     "can_see_redacted",
+    "can_undo_redaction",
     "conversations_spoken_in",
     "create",
     "delete_conversation",
@@ -249,16 +262,20 @@ __all__ = [
     "members",
     "missing_partitions_next_month",
     "names_of_speakers",
+    "parse_speech_transcript",
     "partition_groups",
     "partition_kinds_in_use",
     "partition_overview",
     "passage_by_number",
     "passage_homes",
+    "passage_lineage",
     "passage_times_by_number",
     "passages_by_ids",
+    "passages_by_numbers",
     "policy_for",
     "purge_project",
     "redaction_span",
+    "redacted_numbers",
     "redactions_for_reader",
     "register_forced_clear_check",
     "register_imported",
@@ -268,6 +285,7 @@ __all__ = [
     "register_policy",
     "register_ports",
     "register_reindex",
+    "Written",
     "register_series_memory",
     "remap_spans",
     "release_connection",
@@ -300,6 +318,7 @@ __all__ = [
     "excerpt_homes",
     "excerpt_order",
     "excerpt_part_positions",
+    "excerpt_passage_numbers",
     "excerpt_quotes",
     "excerpts_by_ids",
     "excerpts_covering",

@@ -33,7 +33,11 @@
     </template>
     <li class="sp-ac-empty" role="presentation" x-show="loading">{% trans %}Searching…{% endtrans %}</li>
     <li class="sp-ac-empty" role="presentation" x-show="!loading && items.length === 0">{% trans %}No matches{% endtrans %}</li>
+    {# A capped list (max_items): more matched than are shown. #}
+    <li class="sp-ac-empty" role="presentation" x-show="!loading && narrowHint" data-testid="combo-narrow-hint">{% trans %}Type to narrow the list{% endtrans %}</li>
   </ul>
+  {# The same for screen readers: the options alone read as the whole list. #}
+  <span class="sp-visually-hidden" role="status"><span x-show="open && !loading && narrowHint">{% trans %}More matches than shown. Type to narrow the list.{% endtrans %}</span></span>
 {% endmacro %}
 
 {# --- Searchable filter field (filterCombobox Alpine component) ---
@@ -59,8 +63,10 @@
    scope_param  the query parameter scope_field is sent as (default "project")
    value_key    kind "user": the user field submitted (default "id"; "login"
                 keeps readable logins in the URL)
+   max_items    show at most this many suggestions, with a hint to type to
+                narrow them when more match (default 0: no cap, more load on scroll)
 #}
-{% macro filter_combobox(name, label, placeholder, endpoint, kind, chip=none, specials=[], project_key='', text_name='', input_id='', text_value='', described_by='', scope_field='', scope_param='', value_key='') %}
+{% macro filter_combobox(name, label, placeholder, endpoint, kind, chip=none, specials=[], project_key='', text_name='', input_id='', text_value='', described_by='', scope_field='', scope_param='', value_key='', max_items=0) %}
 {% set list_id = "sp-filter-" ~ name ~ "-list" %}
 {% if chip %}
 <span class="sp-filter-chip" data-filter-chip="{{ name }}">
@@ -89,7 +95,8 @@
        value: {{ text_value | tojson }}{% endif %}{% if scope_field %},
        scopeField: {{ scope_field | tojson }},
        scopeParam: {{ (scope_param or 'project') | tojson }}{% endif %}{% if value_key %},
-       valueKey: {{ value_key | tojson }}{% endif %}
+       valueKey: {{ value_key | tojson }}{% endif %}{% if max_items %},
+       maxItems: {{ max_items | tojson }}{% endif %}
      })'>
   <input type="text"
          {% if text_name %}name="{{ text_name }}" {% endif %}{% if input_id %}id="{{ input_id }}" {% endif %}{% if text_value %}value="{{ text_value }}" {% endif %}{% if described_by %}aria-describedby="{{ described_by }}" aria-invalid="true" {% endif %}class="filter-select sp-filter-combo-input"
@@ -193,10 +200,16 @@
    kind         row shape, e.g. "project"
    event        name of the event dispatched on a pick
    input_class  "form-input" in a stacked form, "filter-input" in a filter row
+   described_by ids (space separated) of elements describing the field, e.g. the value
+                an enclosing single-value field keeps
+   invalid      whether the field has an error (one of described_by names it)
+   An `sp-combo-quiet-focus` event on the field's root focuses it without opening the list.
 #}
-{% macro pick_combobox(input_id, label, placeholder, endpoint, kind, event, input_class='form-input', testid='') %}
+{% macro pick_combobox(input_id, label, placeholder, endpoint, kind, event, input_class='form-input', testid='', described_by='', invalid=false) %}
 {% set list_id = "sp-pick-" ~ input_id ~ "-list" %}
-<div class="sp-filter-combo sp-pick-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
+<div class="sp-filter-combo{{ ' sp-issue-combo-block' if input_class == 'form-input' else '' }}"
+     data-pick-combo
+     @sp-combo-quiet-focus="quietFocus()"
      x-data='filterCombobox({
        endpoint: {{ endpoint | tojson }},
        kind: {{ kind | tojson }},
@@ -216,7 +229,7 @@
          placeholder="{{ placeholder }}"
          autocomplete="off"
          spellcheck="false"
-         {% if testid %}data-testid="{{ testid }}"{% endif %}
+         {% if described_by %}aria-describedby="{{ described_by }}" {% endif %}{% if invalid %}aria-invalid="true" {% endif %}{% if testid %}data-testid="{{ testid }}"{% endif %}
          x-model="query"
          @focus="onFocus()"
          @blur="onBlur()"
@@ -241,7 +254,7 @@
 #}
 {% macro person_combobox(name, input_id, label, placeholder, endpoint, groups, specials=[], testid='') %}
 {% set list_id = "sp-person-" ~ input_id ~ "-list" %}
-<div class="sp-filter-combo sp-person-combo"
+<div class="sp-filter-combo"
      x-data='filterCombobox({
        endpoint: {{ endpoint | tojson }},
        kind: "person",

@@ -13,7 +13,7 @@ before storing anything. Nothing here may import the database or the main
 settings.
 
 - probe_media_file: ffprobe a stored file (:func:`specivo.services.media_probe.probe_file`).
-- refresh_media_tools_report: hourly (beat), say again what the worker found.
+- refresh_media_tools_report: hourly (beat), detect ffprobe again and say what the worker found.
 
 The worker that consumes the queue logs at start whether it found ffprobe and
 writes what it found to Valkey (``TOOLS_REPORT_KEY``, expiring after
@@ -148,22 +148,22 @@ def _other_queues(consumer: object) -> list[str]:
         return []
 
 
-def tools_report() -> dict[str, Any]:
-    """What this process found: ffprobe's path and version, and when."""
-    from specivo.core.media_tools import ffprobe_info
+def tools_report(*, redetect: bool = False) -> dict[str, Any]:
+    """What this process found: ffprobe's path and version, and when; *redetect* checks again first."""
+    from specivo.core.media_tools import ffprobe_info, redetect_ffprobe
 
-    info = ffprobe_info()
+    info = redetect_ffprobe() if redetect else ffprobe_info()
     return {
         "ffprobe": {"found": info.found, "path": info.path, "version": info.version},
         "reported_at": datetime.now(UTC).isoformat(),
     }
 
 
-def leave_report() -> dict[str, Any]:
+def leave_report(*, redetect: bool = False) -> dict[str, Any]:
     """Write :func:`tools_report` to Valkey, expiring after :data:`REPORT_TTL_SECONDS`; the report."""
     from specivo.core.media_tools import TOOLS_REPORT_KEY
 
-    report = tools_report()
+    report = tools_report(redetect=redetect)
     try:
         with valkey() as client:
             client.set(TOOLS_REPORT_KEY, json.dumps(report), ex=REPORT_TTL_SECONDS)
@@ -174,8 +174,8 @@ def leave_report() -> dict[str, Any]:
 
 @celery_app.task(ignore_result=True, soft_time_limit=30, time_limit=40)
 def refresh_media_tools_report() -> None:
-    """Say again what the media worker found, so the report stays fresh while the worker runs."""
-    leave_report()
+    """Detect ffprobe again and say what the media worker found, so the report stays fresh while it runs."""
+    leave_report(redetect=True)
 
 
 @worker_ready.connect
@@ -198,3 +198,19 @@ def _report_media_tools(sender: object = None, **_kwargs) -> None:
         logger.info("Media tools: ffprobe %s at %s", ffprobe["version"] or "(version unknown)", ffprobe["path"])
     else:
         logger.warning("Media tools: ffprobe not found (FFPROBE_PATH or PATH); media metadata will be unavailable")
+    _log_sandbox()
+
+
+def _log_sandbox() -> None:
+    """Say at start whether ffprobe can run in its sandbox (seccomp, Landlock, prlimit)."""
+    from specivo.core.media_sandbox import landlock_abi
+    from specivo.core.media_tools import get_media_tool_settings, sandbox_problem
+
+    problem = sandbox_problem()
+    if problem is None:
+        # Landlock ABI 3 and later also handles truncation, 4 TCP, 6 signal scoping (seccomp covers these too).
+        logger.info("Media tools: ffprobe runs sandboxed (seccomp, Landlock ABI %d, prlimit)", landlock_abi())
+    elif get_media_tool_settings().media_allow_unsandboxed:
+        logger.warning("Media tools: no sandbox here (%s); MEDIA_ALLOW_UNSANDBOXED runs ffprobe without it", problem)
+    else:
+        logger.error("Media tools: ffprobe cannot be sandboxed here (%s); probes will be sandbox_unavailable", problem)

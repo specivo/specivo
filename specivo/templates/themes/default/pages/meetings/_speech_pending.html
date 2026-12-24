@@ -1,0 +1,35 @@
+{# The import dialog of a transcript the speech service made, waiting on its job (speech_pending).
+
+   The same two steps as the import dialog (_import.html): Preview posts to
+   .../speech/{job}/preview/ and puts the report (_import_preview.html) under the text; Import, a
+   button of that report, posts to .../speech/{job}/import/. The form carries no transcript, only the
+   mode and the confirmations; the transcript stays on the server. Opened by
+   [data-open-modal="sp-speech-import-dialog"] (modal.js); driven by transcript-import.js. #}
+<dialog class="sp-import-dialog" id="sp-speech-import-dialog" aria-labelledby="sp-speech-import-title" data-sp-import-dialog data-testid="speech-import-dialog">
+  <form class="sp-import-form" enctype="multipart/form-data"
+        hx-post="{{ meeting_url | prefixed }}speech/{{ speech_pending.id }}/preview/"
+        hx-encoding="multipart/form-data"
+        hx-target="#sp-speech-import-result" hx-swap="innerHTML"
+        data-sp-import-form data-testid="speech-import-form">
+    <header class="sp-import-header">
+      <h2 class="sp-import-title" id="sp-speech-import-title" tabindex="-1" data-sp-import-title>{% trans %}Import the speech service's transcript{% endtrans %}</h2>
+      <button type="button" class="sp-import-close" data-close-modal="sp-speech-import-dialog" aria-label="{{ _('Close') }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </header>
+
+    <div class="sp-import-body">
+      <p>{% trans %}This meeting already had passages when the transcript came back, so it was not imported on its own. Preview it, then replace the transcript or add it after the passages.{% endtrans %}</p>
+      {% if speech_pending.models %}
+      <p class="form-hint" data-testid="speech-import-models">{% trans %}Made with:{% endtrans %} {{ speech_pending.models | join("; ") }}</p>
+      {% endif %}
+      <div class="sp-import-result" id="sp-speech-import-result" aria-live="polite" data-sp-import-result data-testid="speech-import-result"></div>
+    </div>
+
+    <footer class="sp-import-footer">
+      <span class="sp-import-busy htmx-indicator" aria-hidden="true">{% trans %}Reading the transcript…{% endtrans %}</span>
+      <button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-speech-import-dialog">{% trans %}Cancel{% endtrans %}</button>
+      <button type="submit" class="sp-btn sp-btn-ghost" data-testid="speech-import-preview">{% trans %}Preview{% endtrans %}</button>
+    </footer>
+  </form>
+</dialog>

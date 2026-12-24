@@ -68,7 +68,8 @@
   .issue-table td:nth-child(5),
   .issue-table th:nth-child(6),
   .issue-table td:nth-child(6) { display: none; }
-  .filter-tabs { overflow-x: auto; flex-wrap: nowrap; }
+  /* The strip scrolls itself: never wider than the page (a fit-content strip pushed main sideways). */
+  .filter-tabs { overflow-x: auto; flex-wrap: nowrap; max-width: 100%; }
   .search-controls { flex-wrap: wrap; gap: var(--sp-space-sm); }
   .scope-tabs { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; }
   .search-result { padding: var(--sp-space-md); word-break: break-word; overflow-wrap: anywhere; }
@@ -93,6 +94,8 @@
   .sp-filter-combo { flex: 1 1 9rem; }
   .sp-filter-chip { max-width: 100%; font-size: var(--sp-font-size-xs); }
   .view-toggle { width: 100%; justify-content: flex-end; }
+  /* The issue list's List/Board switch: its two segments share the row, so no empty strip sits beside them. */
+  .filter-bar .view-toggle-btn { flex: 1 1 0; justify-content: center; }
 
   /* Issue table: hide more columns on very narrow screens */
   .issue-table th:nth-child(7),

@@ -148,6 +148,7 @@ async def specivo_get_links(  # noqa: PLR0913 - one parameter per tool argument
             description=(
                 "The graph as it was at this time: no edge made later, no issue created later, no page whose first "
                 "version is later, issue statuses as they were then (status_as_of), no suggested links. "
+                "Decisions show today's status and source, and no supersedes edges (a supersession has no date). "
                 + WINDOW_DOCS[AS_OF]
             )
         ),
@@ -461,8 +462,9 @@ async def specivo_resolve_refs(
             description=(
                 f"Up to {RESOLVE_REFS_MAX} refs: issues (ACME-12), comments (ACME-12#3, wiki:ACME/slug#2), wiki pages "
                 "(wiki:ACME/<slug>), meetings (meeting:ACME/12) and their passages (meeting:ACME/12#p41), "
-                "decisions (decision:ACME/12), files (attachment:7), commits (commit:<sha>) and pull requests "
-                "(pr:5). A renamed project's old key works too."
+                "decisions (decision:ACME/12), files (attachment:7), commits (commit:<sha>), pull requests "
+                "(pr:5), versions (version:ACME/1.4.0), sprints (sprint:ACME/<name>) and recurring patterns "
+                "(pattern:ACME/3). A renamed project's old key works too."
             ),
             min_length=1,
             max_length=RESOLVE_REFS_MAX,
@@ -488,7 +490,8 @@ async def specivo_resolve_refs(
     Refs are those the other tools print: ``ACME-12`` (``ACME-12#3`` is its
     comment 3), ``wiki:ACME/<slug>`` (``#2`` a comment), ``meeting:ACME/12``
     (``#p41`` its passage 41), ``decision:ACME/12``, ``attachment:7``,
-    ``commit:<sha>`` and ``pr:5``. A file, commit or pull request is visible
+    ``commit:<sha>``, ``pr:5``, and the agenda's ``version:ACME/1.4.0``,
+    ``sprint:ACME/<name>`` (by name or id) and ``pattern:ACME/3``. A file, commit or pull request is visible
     through the issue, comment or page it belongs to. A meeting changes with
     its transcript too. Read-only; at most 100 refs per call.
     """

@@ -4,8 +4,8 @@
   token's first 8 characters (``token_prefix``), never the token or the URL.
 - ``POST /api/v1/calendar-feeds/``: a new feed (``name``, ``scope`` ``me`` or
   ``project`` with ``project``, ``kinds``, ``issue_span``); 201 with ``url``,
-  shown this once. A signed-in session only: an API key gets 403
-  ``api_key_not_allowed`` (a feed URL is a long-lived read credential). 403
+  shown this once. A browser session only: an API key or a login token gets
+  403 ``api_key_not_allowed`` (a feed URL is a long-lived read credential). 403
   ``calendar_feeds_disabled`` when the administrator turned feeds off; 422
   ``calendar_feed_limit`` past 20 active feeds; 404 for a project you may not
   read.
@@ -24,7 +24,6 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response, status
 
-from specivo.api.v1.admin import refuse_api_key
 from specivo.core.database import DbSession
 from specivo.core.security import get_account_user
 from specivo.models.calendar_feed import CalendarFeed
@@ -36,7 +35,7 @@ router = APIRouter(prefix="/calendar-feeds", tags=["calendar"])
 _service = CalendarFeedService()
 
 _SESSION_ONLY: dict[int | str, dict[str, Any]] = {
-    403: {"description": "Called with an API key (api_key_not_allowed), or feeds are off"}
+    403: {"description": "Called with an API key or a login token (api_key_not_allowed), or feeds are off"}
 }
 
 
@@ -57,10 +56,8 @@ async def create_feed(
     db: DbSession,
     current_user: Annotated[User, Depends(get_account_user)],
 ) -> CalendarFeedCreated:
-    """Create a feed; ``url`` is in this answer only. Signed-in session only."""
-    refuse_api_key(request)
+    """Create a feed; ``url`` is in this answer only. Browser session only."""
     feed, key, token = await _service.create(db, current_user, body, request)
-    await db.refresh(feed)
     return _created(feed, key, token)
 
 
@@ -95,7 +92,6 @@ async def rotate_feed(
     db: DbSession,
     current_user: Annotated[User, Depends(get_account_user)],
 ) -> CalendarFeedCreated:
-    """Give your feed a new URL (in this answer only); the old URL answers 404. Signed-in session only."""
-    refuse_api_key(request)
+    """Give your feed a new URL (in this answer only); the old URL answers 404. Browser session only."""
     feed, key, token = await _service.rotate(db, current_user, feed_id, request)
     return _created(feed, key, token)

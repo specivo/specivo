@@ -26,7 +26,7 @@ def project_key(api_client: httpx.Client) -> str:
 
 def _open_members(page: Page, project_key: str) -> None:
     page.goto(f"/projects/{project_key}/settings/")
-    page.get_by_role("link", name="Members").click()
+    page.get_by_role("button", name="Members", exact=True).click()
     expect(page.get_by_placeholder("Search people and groups...")).to_be_visible()
 
 

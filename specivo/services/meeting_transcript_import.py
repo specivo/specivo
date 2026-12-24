@@ -10,11 +10,17 @@ Both steps go through the services the REST routes use
   person each would be (``SpeakerService.propose``). It also says whether
   the meeting has a transcript to replace and whether its passages carry
   links, so the dialog can ask before a replace removes them. **Nothing is
-  stored**: the preview only reads.
+  stored**: the preview only reads. The dialog asks for each consequence on
+  its own (a checkbox each) and sends ``force_links`` and ``force_redactions``
+  only for what the person confirmed.
 - :meth:`TranscriptImportPages.import_` imports it. A refusal the person can
   act on comes back as an :class:`ImportPreview` with what to show (the
-  fatal errors with their lines, "passages are linked: replace anyway?", a
-  size or field error); a refusal of access (403, 404) is raised.
+  fatal errors with their lines, the consequences still to confirm, a size
+  or field error); a refusal of access (403, 404) is raised, except
+  ``transcript_redactions_forbidden``: the meeting has redactions and only
+  an instance administrator in a browser may import over them (the
+  service's check), which the dialog says instead of offering Import. The
+  preview says it up front (``redactions_forbidden``).
 
 Parser codes stay codes here; the templates name them.
 """
@@ -44,6 +50,10 @@ LINES_PER_WARNING = 12
 
 CODE_HAS_LINKS = "transcript_has_links"
 CODE_HAS_REDACTIONS = "transcript_has_redactions"
+CODE_NEEDS_CONFIRMATION = "transcript_needs_confirmation"
+CODE_REDACTIONS_FORBIDDEN = conversations.CODE_REDACTIONS_FORBIDDEN
+#: The consequence each refusal code is about, as the dialog names them.
+_CONFIRMATION_CODES = {CODE_HAS_LINKS: "links", CODE_HAS_REDACTIONS: "redactions"}
 CODE_INVALID = "transcript_invalid"
 
 _transcripts = conversations.TranscriptService()
@@ -69,10 +79,12 @@ class ImportPreview:
 
     ``report`` is None when the transcript cannot be imported: then
     ``errors`` (fatal, with lines) or ``problem`` (a message, with the
-    ``problem_field`` it is about) say why. ``force_needed`` is set after an
-    import was refused until the person confirms it: ``links`` (a replace
-    would remove passages that carry links) or ``redactions`` (parts of the
-    transcript were redacted).
+    ``problem_field`` it is about) say why. ``force_needed`` lists, after an
+    import was refused, the consequences the person has not confirmed yet:
+    ``links`` (a replace would remove passages that carry links) and
+    ``redactions`` (parts of the transcript were redacted).
+    ``redactions_forbidden``: the transcript has redactions and the person
+    may not import over them (not an instance administrator in a browser).
     """
 
     report: TranscriptPreviewOut | None = None
@@ -85,7 +97,8 @@ class ImportPreview:
     existing: int = 0
     has_links: bool = False
     has_redactions: bool = False
-    force_needed: str = ""
+    redactions_forbidden: bool = False
+    force_needed: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +120,15 @@ def group_warnings(report: TranscriptPreviewOut) -> list[WarningGroup]:
         WarningGroup(code, max(report.warning_counts.get(code, 0), len(found)), found[:LINES_PER_WARNING])
         for code, found in issues.items()
     ]
+
+
+def unconfirmed(exc: AppError) -> list[str]:
+    """The consequences a 409 of the import names as unconfirmed (``links``, ``redactions``); [] for another error."""
+    if exc.code not in (CODE_HAS_LINKS, CODE_HAS_REDACTIONS, CODE_NEEDS_CONFIRMATION):
+        return []
+    details: dict[str, Any] = exc.details if isinstance(exc.details, dict) else {}
+    codes = [c.get("code") for c in details.get("confirmations", []) if isinstance(c, dict)] or [exc.code]
+    return [_CONFIRMATION_CODES[code] for code in codes if code in _CONFIRMATION_CODES]
 
 
 def _refusal(exc: AppError) -> ImportPreview:
@@ -134,6 +156,8 @@ class TranscriptImportPages:
         conversation = await conversations.get(session, meeting.conversation_id)
         labels = [(s.label, s.count) for s in report.speakers[:PREVIEW_SPEAKERS]]
         existing = await _transcripts.count(session, conversation)
+        # Redactions outlive the passages they hid (they hang off the history), so no passage count here.
+        redacted = await conversations.has_redactions(session, conversation.id)
         return ImportPreview(
             report=report,
             speakers=await _speakers.propose(session, conversation, actor, labels),
@@ -141,7 +165,8 @@ class TranscriptImportPages:
             existing=existing,
             has_links=existing > 0 and await conversations.transcript_has_links(session, conversation.id),
             # Any import of a redacted transcript brings the file's text back: said before Import, not after.
-            has_redactions=existing > 0 and await conversations.has_redactions(session, conversation.id),
+            has_redactions=redacted,
+            redactions_forbidden=redacted and not conversations.can_undo_redaction(actor),
         )
 
     async def import_(
@@ -158,11 +183,17 @@ class TranscriptImportPages:
             # The import writes in its own savepoint and ends the read transaction itself (no outer one here).
             result = await _transcripts.import_(session, conversation, actor, upload, request)
         except AppError as exc:
-            if exc.code in (CODE_HAS_LINKS, CODE_HAS_REDACTIONS):
+            if exc.code == CODE_REDACTIONS_FORBIDDEN:
                 again = await self.preview(session, meeting, actor, upload)
-                again.has_links = again.has_links or exc.code == CODE_HAS_LINKS
-                again.has_redactions = again.has_redactions or exc.code == CODE_HAS_REDACTIONS
-                again.force_needed = "links" if exc.code == CODE_HAS_LINKS else "redactions"
+                again.has_redactions = again.redactions_forbidden = True
+                return again
+            needed = unconfirmed(exc)
+            if needed:
+                again = await self.preview(session, meeting, actor, upload)
+                again.has_links = again.has_links or "links" in needed
+                again.has_redactions = again.has_redactions or "redactions" in needed
+                again.redactions_forbidden = again.has_redactions and not conversations.can_undo_redaction(actor)
+                again.force_needed = needed
                 return again
             return _refusal(exc)
         speakers, _total = await _speakers.list_for_reader(session, conversation, actor)

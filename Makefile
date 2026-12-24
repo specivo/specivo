@@ -3,7 +3,7 @@
        migrate migrate-gen migrate-merge seed \
        lint-js test-db-up test-db-down test-db-reset test-ci \
        test-e2e test-e2e-headed test-e2e-debug playwright-install \
-       install sync lock help download-model backfill-embeddings embedding-models eval-search rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup issue-trees reindex-fts import-data \
+       install sync lock help download-model backfill-embeddings embedding-models eval-search rebuild-links rebuild-agent-sessions attribute-unattended-usage ai-usage-rollup reprobe-media issue-trees reindex-fts import-data \
        build bundle bundle-check sbom frontend-build frontend-watch smoke-pg-upgrade smoke-external-db \
        sso-idp-up sso-idp-down sso-idp-reset sso-authentik-up test-sso-idp test-e2e-sso \
        bench-up bench-generate bench-run bench-concurrency bench-compare bench-reset bench-down
@@ -423,6 +423,9 @@ attribute-unattended-usage:  ## Give stored unattended usage the one issue its s
 
 ai-usage-rollup:  ## Check the daily AI usage rollup against the entries (ARGS='--rebuild' rebuilds it)
 	$(APP_COMPOSE) exec api python -m specivo.cli.ai_usage_rollup $(ARGS)
+
+reprobe-media:  ## Probe again meeting recordings whose metadata probe gave up or found ffprobe unavailable (ARGS=--count)
+	$(APP_COMPOSE) exec api python -m specivo.cli.reprobe_media $(ARGS)
 
 issue-trees:  ## Check the issue trees (sub-task hierarchy) against the parent links (ARGS='--fix' repairs them)
 	$(APP_COMPOSE) exec api python -m specivo.cli.issue_trees $(ARGS)

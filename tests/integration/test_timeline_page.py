@@ -19,9 +19,11 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.core.time_window import TimeWindow
 from specivo.models.issue import Issue
 from specivo.models.project import EnabledModule
 from specivo.models.user import User
+from specivo.models.version import Version
 from specivo.services import calendar_service
 from specivo.services.auth_service import _make_access_token
 from tests.integration.calendar_world import member
@@ -159,12 +161,13 @@ async def test_the_table_lists_the_endpoints_rows_in_its_order(
     launch = row_html(html, issues["launch"].display_key)
     assert '<time datetime="2026-12-20">' in launch and "None" in launch
     # Group headings: versions by date, then the rows without one.
-    headings = re.findall(r'<th scope="rowgroup" colspan="\d+">([^<]+)</th>', html)
+    headings = re.findall(r'<th scope="rowgroup" role="rowheader" colspan="\d+">([^<]+)</th>', html)
     assert headings == ["1.9", "2.0", "No version"]
     # The issue without dates is unscheduled, never a row.
     assert issues["loose"].display_key not in refs
     assert re.search(rf'id="sp-tl-unscheduled".*{issues["loose"].display_key}', html, re.S)
-    assert '<th scope="col">Key</th>' in html and '<th scope="col">Markers</th>' in html
+    assert '<th scope="col" role="columnheader">Key</th>' in html
+    assert '<th scope="col" role="columnheader">Markers</th>' in html
 
 
 async def test_the_chart_element_carries_the_endpoint_with_the_same_filters(
@@ -208,7 +211,7 @@ async def test_the_table_says_what_the_chart_draws(
 
     tiles = row_html(html, issues["tiles"].display_key)
     assert f"Follows {issues['found'].display_key}, delay: 2 days" in tiles
-    assert re.search(r"<td>\w[^<]*</td>\s*<td>0%</td>", tiles)
+    assert re.search(r'<td [^>]*data-label="Status">\w[^<]*</td>\s*<td [^>]*data-label="Done">0%</td>', tiles)
     assert f"Sub-issue of {issues['roof'].display_key}:" in tiles
     # The broken link is said once, as broken, not as a kept one too.
     assert "Follows" not in row_html(html, issues["walls"].display_key)
@@ -264,7 +267,10 @@ async def test_grouping_by_assignee_reorders_and_htmx_gets_the_body(
     assert sorted(by_assignee) == sorted(by_version) and by_assignee != by_version
     # Alex's group comes first, the unassigned rows last.
     assert by_assignee[0] == issues["walls"].display_key
-    assert re.findall(r'<th scope="rowgroup" colspan="\d+">([^<]+)</th>', html) == ["Alex Tan", "Unassigned"]
+    assert re.findall(r'<th scope="rowgroup" role="rowheader" colspan="\d+">([^<]+)</th>', html) == [
+        "Alex Tan",
+        "Unassigned",
+    ]
 
 
 async def test_grouping_none_has_no_headings(client: AsyncClient, tw: TimelineWorld, issues) -> None:
@@ -288,6 +294,92 @@ async def test_filters_narrow_the_rows_and_show_chips(
     assert issues["found"].display_key in table_refs(unassigned)
 
 
+async def test_toolbar_groups_the_zoom_and_offers_the_pan_buttons(
+    client: AsyncClient, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+
+    # The zoom presets change the view, not the page: a labelled group, not a navigation landmark.
+    zooms = re.search(
+        r'<div class="sp-tl-switch" role="group" aria-label="Zoom" data-testid="tl-zooms">(.*?)</div>', html, re.S
+    )
+    assert zooms, "the zoom presets are a role=group"
+    assert '<nav class="sp-tl-switch" aria-label="Zoom"' not in html
+    assert re.search(r'<a [^>]*aria-current="true" data-tl-zoom="week">Weeks</a>', zooms.group(1))
+    # The pan buttons: real buttons, hidden until the chart is drawn (they need it), with the words for
+    # the live region on the chart element.
+    pan = re.search(
+        r'<div class="sp-tl-switch sp-tl-pan" role="group" aria-label="([^"]+)" data-tl-pan data-testid="tl-pan" '
+        r"hidden>(.*?)</div>",
+        html,
+        re.S,
+    )
+    assert pan and pan.group(1) == "Move along the time axis"
+    buttons = re.findall(
+        r'<button type="button" class="sp-tl-seg" data-tl-pan-to="(\w+)"[^>]*>(.*?)</button>', pan.group(2), re.S
+    )
+    assert [(move, re.sub(r"<[^>]+>", "", label)) for move, label in buttons] == [
+        ("earlier", "Earlier"),
+        ("today", "Today"),
+        ("later", "Later"),
+    ]
+    assert 'data-msg-window="Shown: %(start)s to %(end)s"' in html
+    assert 'data-msg-pan-start="Already at the start of the timeline."' in html
+    assert 'data-msg-pan-end="Already at the end of the timeline."' in html
+
+
+async def test_no_pan_buttons_without_a_chart(client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld) -> None:
+    await dated(db_session, tw, "Write the FAQ", None, None)
+
+    html = (await get(client, tw.alex, page_url(tw))).text
+
+    assert 'data-testid="tl-empty"' in html and "data-tl-pan" not in html
+    assert 'data-testid="tl-zooms"' in html
+
+
+async def test_filter_fields_have_visible_labels_until_a_chip_is_shown(
+    client: AsyncClient, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+    for name, label in (("version", "Version"), ("sprint", "Sprint"), ("assignee", "Assignee")):
+        ident = f"sp-tl-{name}-filter"
+        # A click on the label focuses the text field of the combobox.
+        assert f'<label class="filter-label" for="{ident}">{label}</label>' in html, name
+        assert re.search(
+            rf'<div class="sp-filter-combo"\s+data-filter-combo="{name}".*?<input type="text"\s+id="{ident}" ',
+            html,
+            re.S,
+        ), name
+
+    chosen = (await get(client, tw.alex, page_url(tw, f"version={tw.v19.id}&assignee=me&{DECEMBER}"))).text
+    # A chosen value is a chip with no text field: its name stays a plain span, and no label points nowhere.
+    for name, label in (("version", "Version"), ("assignee", "Assignee")):
+        assert f'for="sp-tl-{name}-filter"' not in chosen, name
+        assert f'id="sp-tl-{name}-filter"' not in chosen, name
+        assert f'<span class="filter-label" aria-hidden="true">{label}</span>' in chosen, name
+    assert '<label class="filter-label" for="sp-tl-sprint-filter">Sprint</label>' in chosen
+
+
+async def test_table_cells_carry_their_column_names_for_the_stacked_layout(
+    client: AsyncClient, tw: TimelineWorld, issues: dict[str, Issue]
+) -> None:
+    row = row_html((await get(client, tw.alex, page_url(tw, DECEMBER))).text, issues["found"].display_key)
+
+    assert re.findall(r'<td class="sp-tl-cell" role="cell" data-label="(\w+)">', row) == [
+        "Start",
+        "Due",
+        "Status",
+        "Done",
+    ]
+    # Explicit roles: the stacked layout changes the display of the table's parts, and some browsers then
+    # drop its semantics; the roles keep every cell under its column header.
+    html = (await get(client, tw.alex, page_url(tw, DECEMBER))).text
+    assert '<table class="sp-table sp-tl-table" role="table"' in html
+    assert re.search(r'<thead role="rowgroup">\s*<tr role="row">\s*<th scope="col" role="columnheader">Key</th>', html)
+    assert '<th scope="row" role="rowheader">' in row and row.count('role="cell"') == 7
+    assert 'role="rowheader" colspan=' in html  # the group headings
+
+
 async def test_unusable_filters_are_dropped_with_a_notice(client: AsyncClient, tw: TimelineWorld, issues) -> None:
     hidden = await get(client, tw.priya, page_url(tw, f"assignee={tw.omar.login}&{DECEMBER}"))
     assert hidden.status_code == 200
@@ -300,14 +392,64 @@ async def test_unusable_filters_are_dropped_with_a_notice(client: AsyncClient, t
     assert 'data-testid="tl-dropped-filters"' in reversed_window.text
     assert "since=" not in endpoint(reversed_window.text)
 
-    beyond = await get(client, tw.alex, page_url(tw, "version=99999999999"))
-    assert beyond.status_code == 200
-    assert 'data-testid="tl-dropped-filters"' in beyond.text
-
-    # Dropped with the others: the assignee is no longer shown as a filter.
-    both = await get(client, tw.alex, page_url(tw, "version=99999999999&assignee=me"))
+    # A window outside the years the endpoint takes drops every filter, the assignee with the others.
+    both = await get(client, tw.alex, page_url(tw, "assignee=me&since=1850-01-01&until=1850-12-31"))
+    assert both.status_code == 200
     assert 'data-testid="tl-dropped-filters"' in both.text
     assert 'data-filter-chip="assignee"' not in both.text
+
+
+async def test_an_id_beyond_int4_is_no_id(client: AsyncClient, tw: TimelineWorld, issues) -> None:
+    # Like any value that is no id, it is no filter: the address is sent to the state that applies.
+    beyond = await get(client, tw.alex, page_url(tw, "version=99999999999&assignee=me"))
+    assert beyond.status_code == 303
+    assert beyond.headers["location"] == page_url(tw, "assignee=me")
+
+    body = await get(client, tw.alex, page_url(tw, "version=99999999999&assignee=me"), HX)
+    assert body.status_code == 200
+    assert body.headers["HX-Push-Url"] == page_url(tw, "assignee=me")
+    assert 'data-filter-chip="assignee"' in body.text and 'data-filter-chip="version"' not in body.text
+
+
+async def test_an_unreadable_version_is_dropped_like_an_unknown_one(
+    client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld, issues
+) -> None:
+    elsewhere = Version(project_id=tw.world.hidden.id, name="Hidden 3.1", status="open", sharing="system")
+    db_session.add(elsewhere)
+    await db_session.commit()
+
+    for version_id in (elsewhere.id, 2_147_483_000):
+        resp = await get(client, tw.alex, page_url(tw, f"version={version_id}&assignee=me&{DECEMBER}"))
+        assert resp.status_code == 200
+        html = resp.text
+        assert 'data-testid="tl-dropped-filters"' in html
+        assert 'data-filter-chip="version"' not in html and "version=" not in endpoint(html)
+        assert "Hidden 3.1" not in html
+        # Only the version is dropped: the assignee filter stays.
+        assert 'data-filter-chip="assignee"' in html
+        assert table_refs(html) == [issues["walls"].display_key]
+
+
+async def test_a_non_ascii_digit_id_is_no_id(client: AsyncClient, tw: TimelineWorld, issues) -> None:
+    for query in ("version=\u00b2", "sprint=\u00b2", "version=\u0663"):
+        resp = await get(client, tw.alex, page_url(tw, query))
+        assert resp.status_code == 303, query
+        assert resp.headers["location"] == page_url(tw), query
+        body = await get(client, tw.alex, page_url(tw, query), HX)
+        assert body.status_code == 200, query
+        assert "version=" not in endpoint(body.text) and "sprint=" not in endpoint(body.text), query
+
+
+async def test_markup_in_the_assignee_is_not_repeated(client: AsyncClient, tw: TimelineWorld, issues) -> None:
+    resp = await get(client, tw.alex, page_url(tw, "assignee=%3Cb%3Ex%3C%2Fb%3E"))
+
+    assert resp.status_code == 200
+    html = resp.text
+    notice = html.split('data-testid="tl-dropped-assignee"')[1].split("</p>")[0]
+    # Not login-like: the notice names no one rather than repeating it.
+    assert "That person is not among the people you can see." in notice and "No one called" not in notice
+    # Not rendered at all, neither as markup nor escaped.
+    assert "<b>x</b>" not in html and "&lt;b&gt;x" not in html
 
 
 async def test_the_unknown_assignee_notice_repeats_only_a_login(client: AsyncClient, tw: TimelineWorld, issues) -> None:
@@ -318,6 +460,77 @@ async def test_the_unknown_assignee_notice_repeats_only_a_login(client: AsyncCli
     assert 'data-testid="tl-dropped-assignee"' in crafted
     assert "example.net" not in crafted.split('data-testid="tl-dropped-assignee"')[1].split("</p>")[0]
     assert "That person is not among the people you can see." in crafted
+
+
+# ---------------------------------------------------------------------------
+# The canonical address and the pushed URL
+# ---------------------------------------------------------------------------
+
+
+async def test_a_plain_form_submit_is_sent_to_the_canonical_address(
+    client: AsyncClient, tw: TimelineWorld, issues
+) -> None:
+    empty = await get(client, tw.alex, page_url(tw, "zoom=week&version=&sprint=&assignee=&status="))
+    assert empty.status_code == 303
+    assert empty.headers["location"] == page_url(tw)
+
+    assert empty.headers["cache-control"] == "private, no-store"
+    assert "HX-Request" in empty.headers["vary"]
+
+    filled = await get(client, tw.alex, page_url(tw, f"group=Assignee&zoom=week&version=&assignee=ME&{DECEMBER}"))
+    assert filled.status_code == 303
+    assert filled.headers["location"] == page_url(tw, f"group=assignee&assignee=me&{DECEMBER}")
+
+    canonical = await get(client, tw.alex, filled.headers["location"])
+    assert canonical.status_code == 200
+    assert canonical.headers["cache-control"] == "private, no-store"
+
+
+async def test_no_redirect_under_htmx_or_when_the_page_says_what_it_dropped(
+    client: AsyncClient, tw: TimelineWorld, issues
+) -> None:
+    body = await get(client, tw.alex, page_url(tw, "zoom=week&version=&sprint=&assignee=&status="), HX)
+    assert body.status_code == 200
+    assert body.headers["HX-Push-Url"] == page_url(tw)
+
+    for query, notice in (
+        ("zoom=week&assignee=nobody.here", "tl-dropped-assignee"),
+        ("zoom=week&since=2026-12-31&until=2026-12-01", "tl-dropped-filters"),
+    ):
+        resp = await get(client, tw.alex, page_url(tw, query))
+        assert resp.status_code == 200, query
+        assert f'data-testid="{notice}"' in resp.text, query
+
+
+async def test_crlf_in_the_window_never_reaches_a_header(client: AsyncClient, tw: TimelineWorld, issues) -> None:
+    for query in (
+        "since=2026-12-01%0d%0aSet-Cookie:%20x=1&until=2026-12-31",
+        "since=%0d%0a2026-12-01&until=2026-12-31%0d%0a",
+        "group=none&until=2026-12-31%0D%0ALocation:%20https://example.net/",
+    ):
+        body = await get(client, tw.alex, page_url(tw, query), HX)
+        assert body.status_code == 200, query
+        plain = await get(client, tw.alex, page_url(tw, query))
+        for value in (body.headers["HX-Push-Url"], plain.headers.get("location", "")):
+            assert "\r" not in value and "\n" not in value, (query, value)
+            assert "Set-Cookie" not in value and "example.net" not in value, (query, value)
+        for resp in (body, plain):
+            assert all("x=1" not in cookie for cookie in resp.headers.get_list("set-cookie")), query
+
+
+async def test_crlf_kept_in_a_bound_is_percent_encoded_in_the_pushed_url(
+    client: AsyncClient, tw: TimelineWorld, issues, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The window parser refuses such a bound today; the URL state alone must still encode whatever it holds.
+    monkeypatch.setattr("specivo.web.pages.timeline.parse_window", lambda *_args, **_kwargs: TimeWindow())
+    resp = await get(client, tw.alex, page_url(tw, "since=2026-12-01%0d%0aX:%20y"), HX)
+
+    assert resp.status_code == 200
+    assert resp.headers["HX-Push-Url"] == page_url(tw, "since=2026-12-01%0D%0AX%3A+y")
+    # The same for the canonical redirect of a plain submit (zoom=week is the default, so not canonical).
+    plain = await get(client, tw.alex, page_url(tw, "zoom=week&since=2026-12-01%0d%0aX:%20y"))
+    assert plain.status_code == 303
+    assert plain.headers["location"] == page_url(tw, "since=2026-12-01%0D%0AX%3A+y")
 
 
 # ---------------------------------------------------------------------------
@@ -350,6 +563,27 @@ async def test_issue_tracking_off_shows_the_empty_state(
     assert resp.status_code == 200
     assert "Issue tracking is turned off in this project" in resp.text
     assert "timeline.min" not in resp.text
+
+
+async def test_issue_tracking_off_and_no_view_issues_is_the_unknown_key_404(
+    client: AsyncClient, db_session: AsyncSession, tw: TimelineWorld
+) -> None:
+    await db_session.execute(
+        delete(EnabledModule).where(EnabledModule.project_id == tw.home.id, EnabledModule.name == "issue_tracking")
+    )
+    await db_session.commit()
+    await member(db_session, tw.omar, tw.home, ["view_wiki"])
+
+    # A non-canonical query too: the 404 comes before any redirect.
+    for query in ("", "?zoom=week&version="):
+        hidden = await get(client, tw.omar, page_url(tw) + query)
+        unknown = await get(client, tw.omar, "/projects/NOSUCHKEY/timeline/" + query)
+        stranger = await get(client, tw.priya, f"/projects/{tw.world.hidden.key}/timeline/" + query)
+
+        assert hidden.status_code == unknown.status_code == stranger.status_code == 404, query
+        assert tw.home.name not in hidden.text and "Issue tracking is turned off" not in hidden.text
+        assert hidden.text.replace(tw.home.key, "K") == unknown.text.replace("NOSUCHKEY", "K"), query
+        assert stranger.text.replace(tw.world.hidden.key, "K") == unknown.text.replace("NOSUCHKEY", "K"), query
 
 
 async def test_truncated_timeline_shows_a_banner(

@@ -16,6 +16,7 @@ The suite runs without plugins.
 
 import os
 import re
+import sys
 import urllib.request
 
 import pytest
@@ -31,6 +32,7 @@ from specivo.testing.conftest_base import (  # noqa: F401
     _test_connection,
     _test_lifespan,
     _unhurried_api_audit,
+    admin_browser_client,
     admin_client,
     agent_client,
     auth_client,
@@ -53,6 +55,11 @@ from specivo.testing.sso import sso_login, sso_provider  # noqa: F401
 # The disposable OIDC IdP (tests/fixtures/sso/docker-compose.yml) is also started on
 # demand. Its discovery document is fetched once at collection time, and only
 # when an ``sso_idp`` test was collected.
+# Media tools run in a Linux sandbox (seccomp, Landlock, prlimit). A development host without one
+# (macOS) runs them without it in tests; on Linux the sandbox is always used, and tested.
+if sys.platform != "linux":
+    os.environ.setdefault("MEDIA_ALLOW_UNSANDBOXED", "true")
+
 _SSO_TEST_ISSUER = os.environ.get("SSO_TEST_ISSUER", "http://localhost:8033/realms/specivo-test")
 
 

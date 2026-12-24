@@ -7,18 +7,25 @@
    - Preview posts the form with htmx and puts the report under the fields. Changing the file,
      the text, the format or the offset clears the report, so Import (a button of the report)
      always imports what was previewed. The report's own choice (replace or add after) shows the
-     matching button: "Replace anyway" when replacing would remove linked passages.
+     warnings that apply to it. Each consequence shown (removing links on a replace, bringing back
+     redacted text) has its own checkbox, sent as its own flag; Import stays disabled until every
+     shown one is ticked. A hidden one (links, when adding after) is disabled, so it is not sent.
    - The server answers a refusal the person can act on with a report too (any status); a
      stored import answers HX-Redirect. After a swap the report's heading takes the focus.
    - On opening, the title takes the focus; closing gives it back to the button (modal.js).
+   - The dialog of a speech transcript waiting for an import (_speech_pending.html) works the same
+     way, without the file fields: its form sends only the mode and the confirmations. It lives in
+     the speech panel, which htmx swaps, so dialogs that arrive with a swap are set up too.
 
    Recording control: Upload sends the chosen file to the media API with a progress bar; a file
    over the limit is refused before anything is sent, and the server's refusal is shown in place
    without a reload. Delete asks first (the transcript stays). Both reload the page when done.
 
-   Speaker screen: a sample's play button seeks the page's player to its time and plays. */
+   Speaker screen: a sample's play button seeks the page's player to its time and plays; a
+   recording that fails to load is loaded again a few times (media-retry.js). */
 import { apiErrorMessage } from '../lib/api-error';
 import { askConfirm } from './confirm-dialog';
+import { keepLoading } from './media-retry';
 
 const RESULT = '[data-sp-import-result]';
 
@@ -47,17 +54,40 @@ function showSource(dialog, source) {
     });
 }
 
+/** Import is enabled only when every confirmation that applies is ticked; one that does not is not sent. */
+function syncConfirmations(dialog) {
+    let missing = false;
+    let removesLinks = false;
+    dialog.querySelectorAll('[data-sp-import-confirm]').forEach((box) => {
+        const applies = !box.closest('[hidden]');
+        box.disabled = !applies;
+        if (applies && !box.checked) missing = true;
+        if (applies && box.name === 'force_links') removesLinks = true;
+    });
+    dialog.querySelectorAll('[data-sp-import-submit]').forEach((button) => {
+        button.disabled = missing;
+        // A replace that removes links is destructive: danger colour, else the usual primary.
+        if (button.hasAttribute('data-sp-import-destructive')) {
+            button.classList.toggle('sp-btn-danger', removesLinks);
+            button.classList.toggle('sp-btn-primary', !removesLinks);
+        }
+    });
+}
+
 function showMode(dialog) {
     const chosen = dialog.querySelector('[data-sp-import-mode]:checked');
     const mode = chosen ? chosen.value : 'replace';
     dialog.querySelectorAll('[data-sp-import-when]').forEach((el) => {
         el.hidden = el.getAttribute('data-sp-import-when') !== mode;
     });
+    syncConfirmations(dialog);
 }
 
 function initImportDialog(dialog) {
+    if (dialog.spImportReady) return;
+    dialog.spImportReady = true;
     dialog.addEventListener('sp:modal-open', () => {
-        const title = dialog.querySelector('#sp-import-title');
+        const title = dialog.querySelector('[data-sp-import-title]');
         if (title) title.focus();
     });
     dialog.addEventListener('change', (event) => {
@@ -67,6 +97,8 @@ function initImportDialog(dialog) {
             clearReport(dialog);
         } else if (target.matches('[data-sp-import-mode]')) {
             showMode(dialog);
+        } else if (target.matches('[data-sp-import-confirm]')) {
+            syncConfirmations(dialog);
         } else if (target.closest('.sp-import-source, .sp-import-options')) {
             clearReport(dialog);
         }
@@ -220,8 +252,17 @@ function initSpeakerPlay() {
 }
 
 export function initTranscriptImport() {
-    const dialog = document.querySelector('[data-sp-import-dialog]');
-    if (dialog) initImportDialog(dialog);
+    // The transcript import dialog, and the one of a speech transcript waiting for an import.
+    document.querySelectorAll('[data-sp-import-dialog]').forEach(initImportDialog);
+    // The speech panel brings the second one with htmx when a transcript comes back while the page is open.
+    document.addEventListener('htmx:afterSettle', () => {
+        document.querySelectorAll('[data-sp-import-dialog]').forEach(initImportDialog);
+    });
     document.querySelectorAll('[data-sp-media]').forEach(createMediaControl);
-    if (document.querySelector('[data-sp-speaker-player]')) initSpeakerPlay();
+    const speakerPlayer = document.querySelector('[data-sp-speaker-player]');
+    if (speakerPlayer) {
+        const box = speakerPlayer.closest('.sp-transcript-player');
+        keepLoading(speakerPlayer, box);
+        initSpeakerPlay();
+    }
 }

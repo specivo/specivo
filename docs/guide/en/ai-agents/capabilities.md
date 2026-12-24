@@ -32,7 +32,7 @@ more: planning, recurring tasks, tag and schema management and AI spend are opt-
 | **AI usage** | `specivo_log_ai_usage` logs the tokens an AI tool used on an issue or project, and `specivo_ai_usage` lists, reads, corrects, excludes and includes [AI usage entries](reporting-ai-usage.md#read-correct-and-exclude-entries). Each of the agent's own entries names the agent session it came from, and `session_id` lists one session's entries in every project, so an agent can check where its usage went. `specivo_ai_usage_report` totals spend like the [AI spend reports](../projects/ai-spend-reports.md); with `issue_ref` it covers one issue, and `include_sub_issues=true` adds the issues below it. Agents cannot see their own token counters, so the numbers must come from a hook, the [reporter](reporting-ai-usage.md) or the tool's own `/cost` output, never from an estimate. Without an issue or project, an entry goes to the issue the agent session works on (see [Agent sessions](#agent-sessions)), or stays unassigned. |
 | **AI subscriptions** | `specivo_ai_subscriptions` lists, adds, corrects, ends and deletes the [AI subscriptions](../install/ai-subscriptions.md#with-your-ai-agent) of the person whose key the agent uses, for example from their invoices, several plan periods in one call. It warns about overlaps and gaps between periods of one plan, and refuses a project-limited key and a service account. |
 | **Agent sessions** | `specivo_agent_session` names the connection's own client session (`op="set"`) and shows how it is matched (`op="get"`). With **Manage project**, `op="list"` lists the [agent sessions](#agent-sessions) of an issue or a project, with their subagents. `op="trail"` shows [what a write's session searched and read before it](#how-this-was-written-the-evidence-trail). |
-| **Meetings** | With the `meetings` [toolset](connecting.md#choose-toolsets): `specivo_list_meetings` lists a project's meetings you may open, one line each with the local date and time in the key owner's time zone; `specivo_show_meeting` shows one (`meeting:ACME/12`), with its participants, speaker labels, links and agenda on request; `specivo_read_transcript` reads the transcript a page at a time (`p34 [00:12:05 Alex Kim] text` lines, at most 300 a call, an optional token budget, then `next_from`). `specivo_create_meeting` and `specivo_update_meeting` need **Manage meetings**, and when `specivo_update_meeting` replaces the participants, people shown to you as "Someone" stay on the meeting as they are, and inactive users and guests already on it stay when you name them and go when you leave them out (an inactive user who is not on it yet cannot be added); `specivo_import_transcript` takes a transcript of up to 1 MB as text and only reports the parse until it is called with `dry_run=false`; `specivo_meeting_speakers` lists the speaker labels and maps one to a user or a guest. `specivo_edit_passage` corrects a passage (edit its text or speaker, split it, merge it with the next one, delete it) and `specivo_link_passage` takes one passage (`number`), several ranges as one quote (`parts`, each `from`, `to` and optional `start_offset` / `end_offset`) or an earlier `excerpt_id`, and links it to an issue or wiki page, removes such a link, creates an issue, records a decision or adds an action item from it; a linked quote keeps to its words when passages are split, merged, edited or redacted; both need **Manage meetings** (creating an issue needs **Create issues**, a decision **Manage decisions**), a passage where a linked quote starts or ends cannot be deleted, and any change makes a verified transcript unverified again. Only a person marks a transcript verified. Transcript text, agenda and notes come back inside a [content block](#text-people-wrote-reaches-the-agent-as-data), never as instructions. An agent acting for a person sees and changes only the meetings that person may open. The [Meetings](../projects/meetings.md) pages of this guide describe the same features in the web interface. |
+| **Meetings** | With the `meetings` [toolset](connecting.md#choose-toolsets): `specivo_list_meetings` lists a project's meetings you may open, one line each with the local date and time in the key owner's time zone; `specivo_show_meeting` shows one (`meeting:ACME/12`), with its participants, speaker labels, links and agenda on request; `specivo_read_transcript` reads the transcript a page at a time (`p34 [00:12:05 Alex Kim] text` lines, at most 300 a call, an optional token budget, then `next_from`). `specivo_create_meeting` and `specivo_update_meeting` need **Manage meetings**, and when `specivo_update_meeting` replaces the participants, people shown to you as "Someone" stay on the meeting as they are, and inactive users and guests already on it stay when you name them and go when you leave them out (an inactive user who is not on it yet cannot be added); `specivo_import_transcript` takes a transcript of up to 1 MB as text and only reports the parse until it is called with `dry_run=false`; `specivo_meeting_speakers` lists the speaker labels and maps one to a user or a guest. `specivo_series_speakers` lists the labels a [meeting series](../projects/meeting-series.md#remembered-speakers) remembers and, with **Manage meetings**, forgets one. `specivo_edit_passage` corrects a passage (edit its text or speaker, split it, merge it with the next one, delete it) and `specivo_link_passage` takes one passage (`number`), several ranges as one quote (`parts`, each `from`, `to` and optional `start_offset` / `end_offset`) or an earlier `excerpt_id`, and links it to an issue or wiki page, removes such a link, creates an issue, records a decision or adds an action item from it; a linked quote keeps to its words when passages are split, merged, edited or redacted; both need **Manage meetings** (creating an issue needs **Create issues**, a decision **Manage decisions**), a passage where a linked quote starts or ends cannot be deleted, and any change makes a verified transcript unverified again. Only a person marks a transcript verified. Transcript text, agenda and notes come back inside a [content block](#text-people-wrote-reaches-the-agent-as-data), never as instructions. An agent acting for a person sees and changes only the meetings that person may open. The [Meetings](../projects/meetings.md) pages of this guide describe the same features in the web interface. |
 | **Orientation** | `specivo_whoami` (which account the key is), `specivo_list_lookups` (tracker/status/priority IDs), and `specivo_setup_guide` (config help). |
 
 !!! tip "Start with orientation tools"
@@ -54,8 +54,8 @@ get the issues, not just text matches.
 |---|---|
 | `ACME-12` | an issue |
 | `wiki:ACME/<slug>` | a wiki page |
-| `version:ACME/<name>` | a version and the issues planned for it |
-| `sprint:ACME/<name>` | a sprint and its issues |
+| `version:ACME/<name>` | a version and the issues planned for it (a number that is no version's name is read as its id) |
+| `sprint:ACME/<name>` | a sprint and its issues (likewise, by name or id) |
 | `tag:ACME/<name>` | a tag and the issues and pages that carry it |
 | `component:ACME/<value>` | a component (the `component` metadata value) |
 | `metadata:ACME/<key>/<value>` | the value of another metadata key your project lists (see below) |
@@ -159,6 +159,8 @@ from history and does not date the link. Links that Specivo rebuilt, imported or
   later, and each issue's `status` as it was then, with `status_as_of`. Suggested links are left
   out. The answer says `"as_of_semantics": "created_before"`: links and items removed since are
   not brought back, so it is "what exists now and already existed then", not a full history.
+  Decisions keep no history: a decision shows its status and source as they are today, and
+  `supersedes` edges are left out, since a supersession is not dated.
 
 Each value is a date (`2026-11-15`) or a date and time (`2026-11-15T09:00:00+07:00`). A date, or a
 time without an offset, is read in the time zone of the key's owner (their profile setting). A date
@@ -212,7 +214,11 @@ its author (`authored`), its commenters (`commented`) and the people who logged 
 count (comments, versions, time entries) and `at`, the latest of them; `since`, `until` and `as_of`
 count only the contributions in that period (for logged time, when the entry was logged, not the day it
 is for). Paths pass through a person only when `types` names
-the kind. A person who can no longer sign in is shown with the status `inactive`.
+the kind. A person who can no longer sign in is shown with the status `inactive`, if you may see
+every user in the user directory (a role whose **Users visibility** is **All active users**) and, for
+an agent, the person it works for may too; otherwise no status is shown. With `as_of`, the `degree` of a
+person, version, sprint, tag, component or metadata value counts only the issues and pages that existed
+by then.
 
 - `specivo_get_links("user:alex", types=["commented"])` lists the issues Alex commented on that you
   may see.
@@ -223,12 +229,35 @@ the kind. A person who can no longer sign in is shown with the status `inactive`
   an issue or editing a page 2, a comment or logged time 1. `include_assignee=false` leaves the
   assignee out; with no people switched on for the project that answers `people_edges_off`. The kinds
   the asked project switched on are the ones counted; a neighbour in another project adds its people
-  only for those kinds that its own project shows too.
+  only for those kinds that its own project shows too. `active` is `false` for a person who can no
+  longer sign in and `null` when the status is hidden from you (see above). `truncated: true` means an
+  item had more people than one read takes (2,000 per item and kind), so the ranking covers only those.
   The tool is in the `knowledge` toolset. Over REST: `GET /api/v1/projects/ACME/who-knows/?ref=ACME-12`
   (or `?q=`).
 
 Private notes count only for readers who may see them, time entries only with permission to view
 them, and signed-out readers get no people.
+
+### Context pack
+
+`specivo_context_pack(ref="ACME-12")` lists what to read before working on an issue, a wiki page
+or a decision: specs, decisions, related issues, meeting passages, glossary concepts and people,
+best first, each with an excerpt, cut to `budget_tokens` (characters / 4). `omitted` counts per
+section the items the budget left out. Over REST: `GET /api/v1/context-pack/?ref=ACME-12`.
+
+- The items are the item's links, plus a second hop over typed links, decisions and parent/child.
+  When an item has more than 50 such neighbours, the second hop starts from the strongest ones:
+  typed links and decisions first, then parent/child. (`specivo_get_links` with `depth=2` picks the
+  same way: typed links and decisions, then relations and parent/child, then the rest.)
+- With `as_of`, the pack shows what existed then. A wiki page is quoted as its last version saved
+  by then. An issue changed since is quoted with the description its history had by then; when its
+  history holds no description by then, the excerpt is empty. A decision changed
+  since has an empty excerpt, as decisions keep no history of their statement. People count only
+  what they did by then: an assignee set later is left out, and so are later comments, edits and
+  time entries. What you may see is decided as of now.
+- With an embedding model, similar items rank a little higher. The similarity is measured against
+  the average of all the project's items, including ones you cannot open. That average shifts the
+  bonus very slightly, but it never adds, names or counts a hidden item.
 
 ### Concepts
 
@@ -264,6 +293,16 @@ Every item an agent can cite has a **ref**, the same text the tools print:
 | `attachment:7` | a file on an issue, a comment or a wiki page |
 | `commit:3f9a2c41b7e0` | a commit, by its SHA or the first 4 or more characters of it |
 | `pr:5` | a pull request (the number the link graph prints, not the forge's) |
+| `version:ACME/1.4.0` | a version, by its name (a number is also read as its id) |
+| `sprint:ACME/Sprint 12` | a sprint, by its name (a number is also read as its id) |
+| `pattern:ACME/3` | a recurring task's pattern, by its id |
+
+The agenda (`specivo_agenda`, `GET /api/v1/agenda/`) gives every version, sprint and recurring task
+it lists one of these refs, so an agent can pass it on: to `specivo_resolve_refs`, and a version or
+sprint to `specivo_get_links` as a starting point. A name names the oldest version (or sprint) of
+the project with that name, and a name wins over an id. So the agenda gives a version or sprint a
+ref by its id when its name holds `#`, `@` or a control character, or when an older one has the
+same name; in the rare case that its id is also another one's name, it lists it without a ref.
 
 Schemes and project keys are read in any case. A project that was renamed keeps answering to its old
 key, so an old citation still works, and so does the key of an issue from before it was moved. A
@@ -278,7 +317,9 @@ once. For each one it answers:
   agent that works for a person sees only the meetings that person may open). A file, commit or pull
   request is visible through what it belongs to: a file through its issue, comment or wiki page (a
   meeting recording never), a commit or pull request through an issue it is linked to, and a commit
-  SHA also through an issue whose `commits` field holds it. An abbreviated SHA in that field
+  SHA also through an issue whose `commits` field holds it. A version, sprint or pattern is visible
+  when you may view the issues of its project (with issue tracking turned on), and a private pattern
+  only when you would see its private issues. An abbreviated SHA in that field
   and a visible full SHA it matches count as one commit. Use a longer prefix or the full SHA
   when several visible commits share a prefix. A check for that shared prefix returns `visible: false`;
 - `url` and `updated_at`, and with `since` (an ISO date or time) `changed`: whether it changed after
@@ -619,8 +660,8 @@ shows them a page at a time:
   **On the agent's machine** page separately. When one has more than 20 items, previous and next links
   and a page size (20, 50 or 100) appear below it and load that section in place.
 - **Issues**, **Subagents**, **AI usage** and **By issue** have an **Issue** field. It suggests only the
-  issues of this session that you can see; pick one to narrow the section to it (subagents and usage
-  entries on that issue). The chip's cross clears it. A key that is not one of the session's issues you
+  issues of this session that you can see, five at a time: type part of a key or subject to narrow them.
+  Pick one to narrow the section to it (subagents and usage entries on that issue). The chip's cross clears it. A key that is not one of the session's issues you
   can see matches nothing.
 - Under **On the agent's machine**, the files, commands, MCP servers, commits, timeline spans and
   per-day rows show 20 at a time, with **Show more** for the next 20.
@@ -651,8 +692,9 @@ assigns each step to the thread whose reported timeline covers it, within 5 seco
 - Two subagents running in parallel on different issues are told apart by the issue. On the same issue,
   or for calls that name no issue (`whoami`, searches), the steps stay on the parent.
 
-On a parent's page, **In Specivo** has a **Thread** filter (**All**, **Main**, each subagent and
-**Unassigned**), and each step shows its thread. Both appear only when you can see at least one
+On a parent's page, **In Specivo** has a **Thread** filter (**All**, **Main**, **Unassigned** and each
+subagent), and each step shows its thread. With many subagents the filter shows the first 17, and
+**Show 20 of N more subagents** adds the next 20; the subagent you picked always stays in the filter. Both appear only when you can see at least one
 subagent and the reporter sent the threads' timelines; a step of a thread you cannot see shows as **Unassigned**.
 
 ![In Specivo on a parent session's page: the Thread filter, and each step labelled Main, a subagent or Unassigned](../../assets/img/agent-session-threads.webp)

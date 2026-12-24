@@ -71,8 +71,8 @@ async def test_anonymous_is_redirected_to_login(client: AsyncClient):
 # ---------------------------------------------------------------------------
 
 
-async def test_list_page_renders(admin_client: AsyncClient, provider: SsoProvider):
-    resp = await admin_client.get("/admin/sso/", cookies=_cookies(admin_client))
+async def test_list_page_renders(admin_browser_client: AsyncClient, provider: SsoProvider):
+    resp = await admin_browser_client.get("/admin/sso/", cookies=_cookies(admin_browser_client))
     assert resp.status_code == 200
     assert provider.display_name in resp.text
     assert f"/admin/sso/{provider.id}/" in resp.text
@@ -81,7 +81,7 @@ async def test_list_page_renders(admin_client: AsyncClient, provider: SsoProvide
 
 
 async def test_delete_dialog_names_the_memberships_it_removes(
-    admin_client: AsyncClient, db_session: AsyncSession, provider: SsoProvider
+    admin_browser_client: AsyncClient, db_session: AsyncSession, provider: SsoProvider
 ):
     from specivo.models.user_group import UserGroup, UserGroupMember
     from tests.factories.user import UserFactory
@@ -93,15 +93,15 @@ async def test_delete_dialog_names_the_memberships_it_removes(
     db_session.add(UserGroupMember(group_id=group.id, user_id=user.id, managed_by_provider_id=provider.id))
     await db_session.flush()
 
-    resp = await admin_client.get(f"/admin/sso/{provider.id}/", cookies=_cookies(admin_client))
+    resp = await admin_browser_client.get(f"/admin/sso/{provider.id}/", cookies=_cookies(admin_browser_client))
     assert "1 group membership granted by this provider is removed with it." in resp.text
 
-    api = await admin_client.get(f"/api/v1/admin/sso/providers/{provider.id}/")
+    api = await admin_browser_client.get(f"/api/v1/admin/sso/providers/{provider.id}/")
     assert api.json()["managed_membership_count"] == 1
 
 
-async def test_detail_page_shows_urls_to_copy(admin_client: AsyncClient, provider: SsoProvider):
-    resp = await admin_client.get(f"/admin/sso/{provider.id}/", cookies=_cookies(admin_client))
+async def test_detail_page_shows_urls_to_copy(admin_browser_client: AsyncClient, provider: SsoProvider):
+    resp = await admin_browser_client.get(f"/admin/sso/{provider.id}/", cookies=_cookies(admin_browser_client))
     assert resp.status_code == 200
     app_url = get_settings().app_url.rstrip("/")
     assert f"{app_url}/auth/oidc/{provider.slug}/callback/" in resp.text
@@ -111,12 +111,12 @@ async def test_detail_page_shows_urls_to_copy(admin_client: AsyncClient, provide
 
 
 async def test_detail_page_urls_carry_the_stealth_prefix(
-    admin_client: AsyncClient, provider: SsoProvider, monkeypatch: pytest.MonkeyPatch
+    admin_browser_client: AsyncClient, provider: SsoProvider, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setenv("STEALTH_PREFIX", "/hidden")
     get_settings.cache_clear()
     try:
-        resp = await admin_client.get(f"/admin/sso/{provider.id}/", cookies=_cookies(admin_client))
+        resp = await admin_browser_client.get(f"/admin/sso/{provider.id}/", cookies=_cookies(admin_browser_client))
         assert resp.status_code == 200
         app_url = get_settings().app_url.rstrip("/")
         assert f"{app_url}/hidden/auth/oidc/{provider.slug}/callback/" in resp.text
@@ -128,19 +128,19 @@ async def test_detail_page_urls_carry_the_stealth_prefix(
         get_settings.cache_clear()
 
 
-async def test_new_page_renders(admin_client: AsyncClient):
-    resp = await admin_client.get("/admin/sso/new/", cookies=_cookies(admin_client))
+async def test_new_page_renders(admin_browser_client: AsyncClient):
+    resp = await admin_browser_client.get("/admin/sso/new/", cookies=_cookies(admin_browser_client))
     assert resp.status_code == 200
     assert "adminSsoProvider(" in resp.text
 
 
-async def test_detail_404_for_unknown(admin_client: AsyncClient):
-    resp = await admin_client.get("/admin/sso/987654321/", cookies=_cookies(admin_client))
+async def test_detail_404_for_unknown(admin_browser_client: AsyncClient):
+    resp = await admin_browser_client.get("/admin/sso/987654321/", cookies=_cookies(admin_browser_client))
     assert resp.status_code == 404
 
 
-async def test_dashboard_links_to_sso(admin_client: AsyncClient):
-    resp = await admin_client.get("/admin/", cookies=_cookies(admin_client))
+async def test_dashboard_links_to_sso(admin_browser_client: AsyncClient):
+    resp = await admin_browser_client.get("/admin/", cookies=_cookies(admin_browser_client))
     assert "/admin/sso/" in resp.text
 
 
@@ -156,9 +156,9 @@ class _XDataGrabber(HTMLParser):
                 self.values.append(value)
 
 
-async def test_x_data_attribute_survives_html_parsing(admin_client: AsyncClient, provider: SsoProvider):
+async def test_x_data_attribute_survives_html_parsing(admin_browser_client: AsyncClient, provider: SsoProvider):
     """ADR-0001 section 3: a truncated x-data leaves Alpine failing silently."""
-    resp = await admin_client.get(f"/admin/sso/{provider.id}/", cookies=_cookies(admin_client))
+    resp = await admin_browser_client.get(f"/admin/sso/{provider.id}/", cookies=_cookies(admin_browser_client))
     grabber = _XDataGrabber("adminSsoProvider(")
     grabber.feed(resp.text)
     assert grabber.values, "no adminSsoProvider x-data attribute"
@@ -173,16 +173,18 @@ async def test_x_data_attribute_survives_html_parsing(admin_client: AsyncClient,
 # ---------------------------------------------------------------------------
 
 
-async def test_settings_page_has_authentication_card(admin_client: AsyncClient, provider: SsoProvider):
-    resp = await admin_client.get("/admin/settings/", cookies=_cookies(admin_client))
+async def test_settings_page_has_authentication_card(admin_browser_client: AsyncClient, provider: SsoProvider):
+    resp = await admin_browser_client.get("/admin/settings/", cookies=_cookies(admin_browser_client))
     assert resp.status_code == 200
     assert 'id="authentication"' in resp.text
     assert 'name="auto_redirect_provider"' in resp.text
     assert provider.slug in resp.text
 
 
-async def test_authentication_form_saves(admin_client: AsyncClient, db_session: AsyncSession, provider: SsoProvider):
-    resp = await admin_client.post(
+async def test_authentication_form_saves(
+    admin_browser_client: AsyncClient, db_session: AsyncSession, provider: SsoProvider
+):
+    resp = await admin_browser_client.post(
         "/admin/settings/authentication/",
         data={
             "hide_local_login": "1",
@@ -190,7 +192,7 @@ async def test_authentication_form_saves(admin_client: AsyncClient, db_session: 
             "auto_redirect_provider": provider.slug,
             # allow_api_keys_for_sso_users unchecked: absent from the form
         },
-        cookies=_cookies(admin_client),
+        cookies=_cookies(admin_browser_client),
         follow_redirects=False,
     )
     assert resp.status_code == 303
@@ -203,15 +205,19 @@ async def test_authentication_form_saves(admin_client: AsyncClient, db_session: 
     assert current.allow_api_keys_for_sso_users is False
 
 
-async def test_authentication_form_refuses_an_admin_api_key(admin_client: AsyncClient, db_session: AsyncSession):
+async def test_authentication_form_refuses_an_admin_api_key(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+):
     """The web form is no side door: an admin API key (no session) cannot change sign-in settings."""
     from httpx import ASGITransport
 
     from specivo.services.api_key_service import ApiKeyService
 
-    _, raw = await ApiKeyService().create_key(db_session, user_id=admin_client.state.user.id, name="admin-agent")  # type: ignore[attr-defined]
+    _, raw = await ApiKeyService().create_key(
+        db_session, user_id=admin_browser_client.state.user.id, name="admin-agent"
+    )  # type: ignore[attr-defined]
     await db_session.flush()
-    transport = admin_client._transport
+    transport = admin_browser_client._transport
     assert isinstance(transport, ASGITransport)
     async with AsyncClient(transport=transport, base_url="http://test") as key_client:
         resp = await key_client.post(

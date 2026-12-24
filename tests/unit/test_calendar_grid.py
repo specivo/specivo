@@ -19,14 +19,17 @@ from specivo.services.week_start import (
     SUNDAY,
     first_weekday,
     language_week_start,
-    set_week_start,
     week_start_preference,
 )
 from specivo.web.calendar_grid import (
     MONTH_LANES,
+    TIMED_LANES,
+    WEEK_LANES,
+    TimedMore,
     build_month,
     build_week,
     grid_items,
+    hour_labels,
     layout_row,
     month_matrix,
     wanted_kinds,
@@ -109,17 +112,14 @@ def test_language_week_start_uses_the_likely_region() -> None:
 
 
 def test_the_preference_overrides_the_language() -> None:
-    user = SimpleNamespace(language="en", preferences={})
-    assert first_weekday(user) == SUNDAY
-    assert set_week_start(user, "monday") and user.preferences == {PREFERENCE_KEY: "monday"}
+    # Storing the preference is covered in tests/services/test_user_preferences.py.
+    assert first_weekday(SimpleNamespace(language="en", preferences={})) == SUNDAY
+    user = SimpleNamespace(language="en", preferences={PREFERENCE_KEY: "monday"})
     assert first_weekday(user) == MONDAY and week_start_preference(user) == "monday"
     french = SimpleNamespace(language="fr", preferences={"avatar_color": "#123456", PREFERENCE_KEY: "saturday"})
     assert first_weekday(french) == SATURDAY
-    assert set_week_start(french, "auto")
-    assert french.preferences == {"avatar_color": "#123456"} and first_weekday(french) == MONDAY
-    assert set_week_start(french, "sunday") and set_week_start(french, "")
-    assert week_start_preference(french) == ""
-    assert not set_week_start(french, "friday") and week_start_preference(french) == ""
+    french.preferences = {"avatar_color": "#123456"}
+    assert first_weekday(french) == MONDAY and week_start_preference(french) == ""
     assert week_start_preference(SimpleNamespace(preferences={PREFERENCE_KEY: "nonsense"})) == ""
 
 
@@ -197,6 +197,28 @@ def test_a_hidden_lane_of_a_span_counts_in_more_on_each_of_its_days() -> None:
     bar = item("Late bar", date(2026, 12, 9), date(2026, 12, 9), kind=SPRINT)
     rows = build_month([*singles, bar], UTC, day, MONDAY)
     assert cell(rows, day).more == 1
+
+
+def test_many_overlapping_spans_draw_a_bounded_number_of_bars() -> None:
+    # 2,000 spans over the whole grid: each cell draws its capped lanes, the rest is "+N more".
+    first, last = date(2026, 11, 30), date(2027, 1, 3)
+    spans = [item(f"Span {n}", first, last, kind=SPRINT, source_id=n) for n in range(2000)]
+    rows = build_month(spans, UTC, date(2026, 12, 15), MONDAY)
+    month_cells = [c for row in rows for c in row.days]
+    assert all(len(c.slots) == MONTH_LANES and c.more == 2000 - MONTH_LANES for c in month_cells)
+    week = build_week(spans, UTC, date(2026, 12, 15), MONDAY)
+    assert all(len(c.slots) == WEEK_LANES == 12 and c.more == 2000 - WEEK_LANES for c in week.row.days)
+    assert all(c.count == 2000 for c in week.row.days)
+
+
+def test_a_week_column_counts_the_lanes_it_hides_as_more() -> None:
+    day = date(2026, 12, 10)
+    items = [item(f"Item {n}", day) for n in range(WEEK_LANES + 2)]
+    found = next(c for c in build_week(items, UTC, day, MONDAY).row.days if c.day == day)
+    assert len(found.slots) == WEEK_LANES and found.more == 2
+    assert [s.item.title for s in found.slots] == [f"Item {n}" for n in range(WEEK_LANES)]
+    # A short week keeps only the lanes it uses.
+    assert len(build_week(items[:2], UTC, day, MONDAY).row.days[0].slots) == 2
 
 
 def test_month_marks_days_of_other_months() -> None:
@@ -295,7 +317,6 @@ def test_month_lists_timed_items_on_their_start_day() -> None:
 def test_stored_preferences_that_are_not_an_object_follow_the_language():
     user = SimpleNamespace(language="fr", preferences=["broken"])
     assert week_start_preference(user) == "" and first_weekday(user) == MONDAY
-    assert set_week_start(user, "sunday") and user.preferences == {"calendar_week_start": "sunday"}
     user.preferences = {"calendar_week_start": ["sunday"]}
     assert week_start_preference(user) == ""
 
@@ -329,3 +350,120 @@ def test_a_timed_item_from_before_the_week_shows_on_its_first_day() -> None:
     monday = week.row.days[0]
     assert monday.day == date(2026, 12, 7) and monday.items == [overnight]
     assert week.hours == [0, 1] and (monday.timed[0].row, monday.timed[0].rows) == (1, 4)
+
+
+def meeting_at(title: str, start: datetime, minutes: int) -> CalendarItem:
+    return item(title, start, start + timedelta(minutes=minutes), kind="meeting", all_day=False)
+
+
+def test_a_half_hour_block_is_short_and_a_longer_one_is_not() -> None:
+    at = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
+    week = build_week(
+        [
+            meeting_at("Stand-up", at, 30),
+            meeting_at("Check-in", at + timedelta(hours=1), 15),
+            meeting_at("Workshop", at + timedelta(hours=2), 60),
+        ],
+        UTC,
+        date(2026, 12, 3),
+        MONDAY,
+    )
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert [(b.item.title, b.rows, b.short) for b in thursday.timed] == [
+        ("Stand-up", 1, True),
+        ("Check-in", 1, True),
+        ("Workshop", 2, False),
+    ]
+
+
+def test_a_day_shows_three_overlapping_lanes_and_counts_the_rest() -> None:
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    # Five meetings at 10:00 (the fourth and fifth past the lanes), and a later run of four at 14:00.
+    morning = [meeting_at(f"Morning {n}", at, 60) for n in range(5)]
+    afternoon = [meeting_at(f"Afternoon {n}", at + timedelta(hours=4), 30) for n in range(4)]
+    alone = meeting_at("Alone", at + timedelta(hours=6), 30)
+    week = build_week([*morning, *afternoon, alone], UTC, date(2026, 12, 3), MONDAY)
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert TIMED_LANES == 3
+    assert len(thursday.timed) == 7 and max(b.lane for b in thursday.timed) == 2
+    by_title = {b.item.title: b for b in thursday.timed}
+    # The two busy runs share their width by three and leave room for "+N"; the lone meeting has the whole column.
+    assert {(b.lanes, b.more) for t, b in by_title.items() if t != "Alone"} == {(3, True)}
+    assert (by_title["Alone"].lanes, by_title["Alone"].more) == (1, False)
+    # Rows from 10:00: the morning run is rows 1-2, the afternoon one row 9.
+    assert thursday.timed_more == [TimedMore(row=1, rows=2, count=2), TimedMore(row=9, rows=1, count=1)]
+    # The day's list still holds every item: "+N" opens it.
+    assert len(thursday.items) == 10
+
+
+def test_a_day_with_three_lanes_or_fewer_has_no_plus_n() -> None:
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    week = build_week([meeting_at(f"Call {n}", at, 30) for n in range(3)], UTC, date(2026, 12, 3), MONDAY)
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert len(thursday.timed) == 3 and thursday.timed_more == []
+
+
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en", ["12 AM", "9 AM", "12 PM", "2 PM"]),
+        ("th", ["00", "09", "12", "14"]),
+        ("fr", ["00", "09", "12", "14"]),
+        ("zh", ["0时", "9时", "12时", "14时"]),
+        ("not-a-locale", ["12 AM", "9 AM", "12 PM", "2 PM"]),
+    ],
+)
+def test_hour_labels_follow_the_languages_clock(locale: str, expected: list[str]) -> None:
+    assert hour_labels([0, 9, 12, 14], locale) == expected
+
+
+def test_month_shows_a_timed_item_begun_before_the_grid_on_its_first_day() -> None:
+    # December 2026 from Monday: the grid starts on 30 Nov. A meeting from 29 Nov 22:00 to 30 Nov 01:00 runs into it.
+    overnight = meeting_at("Overnight release", datetime(2026, 11, 29, 22, 0, tzinfo=UTC), 180)
+    rows = build_month([overnight], UTC, date(2026, 12, 1), MONDAY)
+    assert rows[0].days[0].day == date(2026, 11, 30) and rows[0].days[0].items == [overnight]
+    # One that ended before the grid's first day is not shown.
+    ended = meeting_at("Earlier call", datetime(2026, 11, 29, 20, 0, tzinfo=UTC), 60)
+    assert all(not c.items for row in build_month([ended], UTC, date(2026, 12, 1), MONDAY) for c in row.days)
+    # In Bangkok the same meeting starts on 30 Nov (05:00) and stays on that day.
+    rows = build_month([overnight], BANGKOK, date(2026, 12, 1), MONDAY)
+    assert rows[0].days[0].items == [overnight]
+
+
+def test_hidden_runs_that_share_a_row_get_one_plus_n() -> None:
+    # Three lanes busy 10:00-11:00; then 10:00-10:15 and 10:15-10:45 past them: they touch in minutes
+    # but both sit on the 10:00 row, so one "+2" covers them (two "+1" would cover each other).
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    busy = [meeting_at(f"Busy {n}", at, 60) for n in range(3)]
+    early = meeting_at("Early", at, 15)
+    later = meeting_at("Later", at + timedelta(minutes=15), 30)
+    week = build_week([*busy, early, later], UTC, date(2026, 12, 3), MONDAY)
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert thursday.timed_more == [TimedMore(row=1, rows=2, count=2)]
+
+
+def test_a_block_covers_every_row_it_touches() -> None:
+    # 10:15-10:45 touches the 10:00 and the 10:30 rows: two rows, not a short block drawn at 10:00-10:30.
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    week = build_week(
+        [meeting_at("Anchor", at, 30), meeting_at("Quarter past", at + timedelta(minutes=15), 30)],
+        UTC,
+        date(2026, 12, 3),
+        MONDAY,
+    )
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    quarter = next(b for b in thursday.timed if b.item.title == "Quarter past")
+    assert (quarter.row, quarter.rows, quarter.short) == (1, 2, False)
+
+
+def test_back_to_back_quarter_hours_on_one_row_do_not_cover_each_other() -> None:
+    # 10:00-10:15 and 10:15-10:30 are both drawn on the 10:00 row: side by side, not one on the other.
+    at = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    week = build_week(
+        [meeting_at("First quarter", at, 15), meeting_at("Second quarter", at + timedelta(minutes=15), 15)],
+        UTC,
+        date(2026, 12, 3),
+        MONDAY,
+    )
+    thursday = next(c for c in week.row.days if c.day == date(2026, 12, 3))
+    assert [(b.row, b.rows, b.lane, b.lanes) for b in thursday.timed] == [(1, 1, 0, 2), (1, 1, 1, 2)]

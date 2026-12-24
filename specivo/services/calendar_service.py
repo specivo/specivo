@@ -59,6 +59,7 @@ from specivo.services.calendar_model import (
     ISSUE_SPAN,
     ISSUE_START,
     MAX_ITEMS,
+    MAX_KINDS,
     MAX_WINDOW_DAYS,
     MEETING,
     RECURRING,
@@ -109,10 +110,16 @@ def default_kinds() -> frozenset[str]:
 
 
 def parse_kinds(kinds: Iterable[str] | str | None) -> frozenset[str]:
-    """The kinds asked for (comma-separated texts are split); the defaults when none; 422 (``kinds``) for unknown."""
+    """The kinds asked for (comma-separated texts are split); the defaults when none.
+
+    422 (``kinds``) for an unknown kind or more than ``MAX_KINDS`` of them.
+    """
     if isinstance(kinds, str):
         kinds = [kinds]
-    wanted = {part.strip().lower() for text in kinds or () for part in text.split(",") if part.strip()}
+    parts = [part.strip().lower() for text in kinds or () for part in text.split(",") if part.strip()]
+    if len(parts) > MAX_KINDS:
+        raise ValidationError(f"At most {MAX_KINDS} kinds", field="kinds")
+    wanted = set(parts)
     if not wanted:
         return default_kinds()
     unknown = wanted - known_kinds()
@@ -204,27 +211,41 @@ def _sort_key(window: CalendarWindow, item: CalendarItem) -> tuple:
         at.timestamp() if at is not None else 0.0,
         _KIND_ORDER.get(item.kind, len(_KIND_ORDER)),
         item.project_key,
-        item.ref or "",
+        item.display_ref or "",
         item.title,
         item.source_id or 0,
     )
 
 
 class CalendarService:
-    """The calendar items of a scope and window, for a reader (see the module docstring)."""
+    """The calendar items of a scope and window, for a reader (see the module docstring).
+
+    *limit* (1 to ``MAX_ITEMS``) is the most items an answer keeps; ``truncated`` says there were more. A page
+    that shows fewer than the agenda (the grids) builds its service with its own, so a crowded series is not
+    expanded beyond what the page shows.
+    """
+
+    def __init__(self, limit: int | None = None) -> None:
+        self._limit = limit
+
+    @property
+    def limit(self) -> int:
+        """The most items an answer keeps: the service's own, at least 1 and never above the current ``MAX_ITEMS``."""
+        return MAX_ITEMS if self._limit is None else max(1, min(self._limit, MAX_ITEMS))
 
     async def items(
         self,
         session: AsyncSession,
         reader: User,
-        scope: str | CalendarScope | None = None,
-        window: TimeWindow | None = None,
+        scope: str | CalendarScope | ResolvedScope | None = None,
+        window: TimeWindow | CalendarWindow | None = None,
         kinds: Iterable[str] | str | None = None,
         *,
         now: datetime | None = None,
         max_days: int = MAX_WINDOW_DAYS,
         open_only: bool = False,
         assignee: str | User | None = None,
+        span_replaces_due: bool = False,
     ) -> CalendarResult:
         """The items *reader* may see, in order; see the module docstring for the arguments and limits.
 
@@ -232,12 +253,25 @@ class CalendarService:
         request's choice (the ICS feeds read 30 days back and 365 ahead).
         *open_only* leaves closed issues out before the limit and skips the
         overdue list (the feeds show neither). *assignee* narrows a project
-        scope to one person (see the module docstring).
+        scope to one person (see the module docstring). *span_replaces_due*
+        lists an issue that has both dates once, as its ``issue_span`` item
+        (:attr:`~specivo.services.calendar_model.CalendarQuery.span_replaces_due`).
+
+        A caller that has already resolved the scope (a :class:`ResolvedScope`
+        for *reader*) or the window (a :class:`CalendarWindow`, then *now* and
+        *max_days* are not read) passes them as they are, and they are not
+        looked up again: the ICS feeds resolve both once for the items and
+        their other events. A resolved scope may carry the reader's
+        ``readable_issues_clause`` too (the timeline builds it once per read).
         """
-        parsed = parse_scope(scope)
+        parsed = scope.scope if isinstance(scope, ResolvedScope) else parse_scope(scope)
         wanted = parse_kinds(kinds)
-        frame = calendar_window(window, reader.timezone, now, max_days=max_days)
-        resolved = await resolve_scope(session, reader, parsed)
+        frame = (
+            window
+            if isinstance(window, CalendarWindow)
+            else calendar_window(window, reader.timezone, now, max_days=max_days)
+        )
+        resolved = scope if isinstance(scope, ResolvedScope) else await resolve_scope(session, reader, parsed)
         query = CalendarQuery(
             session=session,
             reader=reader,
@@ -245,7 +279,9 @@ class CalendarService:
             window=frame,
             kinds=wanted,
             open_only=open_only,
+            span_replaces_due=span_replaces_due,
             assignee_id=await assignee_id(session, reader, resolved, assignee),
+            limit=self.limit,
         )
         found: list[CalendarItem] = []
         for provider in _PROVIDERS:
@@ -256,10 +292,24 @@ class CalendarService:
         return CalendarResult(
             scope=parsed,
             window=frame,
-            items=found[:MAX_ITEMS],
+            items=found[: self.limit],
             overdue=overdue,
-            truncated=len(found) > MAX_ITEMS,
+            truncated=len(found) > self.limit,
             overdue_truncated=more_overdue,
             project_id=getattr(resolved.project, "id", None),
             project_key=getattr(resolved.project, "key", None),
+        )
+
+    @staticmethod
+    def nothing(reader: User, scope: ResolvedScope, window: TimeWindow) -> CalendarResult:
+        """The answer of a read that asks for no kinds (a page whose filter unticks them all): no items, no overdue.
+
+        *scope* is resolved already, so the reader's access to it was checked; *window* is checked as for
+        :meth:`items`.
+        """
+        return CalendarResult(
+            scope=scope.scope,
+            window=calendar_window(window, reader.timezone),
+            project_id=getattr(scope.project, "id", None),
+            project_key=getattr(scope.project, "key", None),
         )

@@ -65,6 +65,7 @@
     {% if media_rejection_alarm %}
     <p class="sp-stat-note sp-stat-note--error" role="status" data-testid="admin-media-rejections-alarm">{% trans count=media_rejections %}Unusual number of rejected recordings: {{ count }} in the last hour. A media worker that calls every file unreadable would do this, and those recordings are deleted; check celery-media.{% endtrans %}</p>
     {% endif %}
+    {% include "pages/admin/_media_reprobe.html" %}
     {% if media_tools and media_tools.reported_at %}
     <div class="sp-stat-note" data-testid="admin-media-tools-reported">{% trans when=media_tools.reported_at.strftime("%Y-%m-%d %H:%M UTC") %}Reported by the media worker at {{ when }}{% endtrans %}</div>
     {% endif %}
@@ -90,6 +91,14 @@
   </div>
   {% endif %}
 </div>
+
+{% if media_reprobed is not none %}
+<div class="flash flash-success" role="status" data-testid="admin-media-reprobed">
+  {%- if not media_reprobed %}{% trans %}No recording needed a new probe.{% endtrans %}
+  {%- elif media_reprobe_queued is not none and media_reprobe_queued < media_reprobed %}{% trans count=media_reprobed, queued=media_reprobe_queued %}{{ count }} recording will be probed again: {{ queued }} queued now, the hourly sweep queues the rest.{% pluralize %}{{ count }} recordings will be probed again: {{ queued }} queued now, the hourly sweep queues the rest.{% endtrans %}
+  {%- else %}{% trans count=media_reprobed %}{{ count }} recording queued to be probed again.{% pluralize %}{{ count }} recordings queued to be probed again.{% endtrans %}{% endif -%}
+</div>
+{% endif %}
 
 {% if audit_retention_failures %}
 <div class="flash flash-error" role="status" data-testid="admin-audit-retention-failing">{% trans count=audit_retention_failures %}Audit log retention has failed {{ count }} day in a row: old months stay in the database. Look for audit_retention_failed in the audit log and the worker log; a long query on the audit log usually holds the lock it needs.{% pluralize %}Audit log retention has failed {{ count }} days in a row: old months stay in the database. Look for audit_retention_failed in the audit log and the worker log; a long query on the audit log usually holds the lock it needs.{% endtrans %}</div>
@@ -330,6 +339,16 @@
     <div class="admin-card-body">
       <h3>{% trans %}Email{% endtrans %}</h3>
       <p>{% trans %}SMTP configuration and test email delivery.{% endtrans %}</p>
+      <span class="manage-link">{% trans %}Manage{% endtrans %} &rarr;</span>
+    </div>
+  </a>
+  <a href="{{ base }}/admin/integrations/speech/" class="admin-card" style="text-decoration:none;color:inherit;" data-testid="admin-speech-card">
+    <div class="admin-card-icon muted">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4"/></svg>
+    </div>
+    <div class="admin-card-body">
+      <h3>{% trans %}Speech service{% endtrans %}</h3>
+      <p>{% trans %}Connect a speech service for meeting transcripts and playback copies; see its jobs.{% endtrans %}</p>
       <span class="manage-link">{% trans %}Manage{% endtrans %} &rarr;</span>
     </div>
   </a>

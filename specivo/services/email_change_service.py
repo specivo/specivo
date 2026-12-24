@@ -14,8 +14,9 @@
    until the link is used.
 2. :meth:`EmailChangeService.confirm` — the link holder (signed in or not:
    the token is the proof) confirms, the address is swapped and marked
-   verified, the old address gets a notice, the person's other sessions end,
-   pending password resets are dropped and the change is audited.
+   verified, the old address gets a notice, the person's calendar feeds and
+   other sessions end, pending password resets are dropped and the change is
+   audited.
 
 Only the latest link works: a new request, a resend or a cancel ends the
 previous one. Links live :data:`EMAIL_CHANGE_TOKEN_HOURS`; only the SHA-256
@@ -37,7 +38,14 @@ nor a connected identity.
 
 **Administrators** change an address directly with
 :meth:`EmailChangeService.admin_set_email` (admin web page and API): set and
-marked verified, audited, with a notice to both addresses.
+marked verified, the person's calendar feeds revoked, audited, with a notice
+to both addresses.
+
+**Calendar feeds end with either change** (``calendar_feed_revocation``): a
+feed URL is a long-lived read credential, and a changed address is a moment to
+end what an old owner of the account may hold. The count is in the
+``email_changed`` entry (``calendar_feeds_revoked``). The account's row is
+locked from the start of the change, so no feed is created meanwhile.
 """
 
 from __future__ import annotations
@@ -55,7 +63,7 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import EmailStr, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -67,12 +75,14 @@ from specivo.core.i18n import gettext as _
 from specivo.core.i18n import recipient_locale
 from specivo.core.rate_limit import RateLimiter
 from specivo.core.utils import utcnow
-from specivo.models.auth import EmailChangeToken, PasswordResetToken
+from specivo.models.auth import EmailChangeToken
 from specivo.models.scim import ScimResource
 from specivo.models.sso import UserIdentity
 from specivo.models.user import User
+from specivo.services.account_recovery_links import invalidate_email_changes, invalidate_password_resets
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.auth_utils import verify_password
+from specivo.services.calendar_feed_revocation import lock_owner, revoke_all_feeds
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.session_service import SessionService
 from specivo.tasks.notifications import send_notification_email
@@ -161,6 +171,13 @@ class EmailChangeResult:
     old_email: str
     new_email: str
     revoked_sessions: int
+    calendar_feeds_revoked: int = 0
+
+
+def _older_than_password(row: EmailChangeToken, user: User) -> bool:
+    """The link was asked for before the account's current password was set."""
+    changed = user.password_changed_at
+    return changed is not None and row.created_at is not None and row.created_at < changed
 
 
 # ---------------------------------------------------------------------------
@@ -484,7 +501,8 @@ class EmailChangeService:
         await self._refuse_unchangeable(db, user)
         await _check_rate(ACCOUNT_RATE_LIMIT, str(user.id))
         row = await self._live_row(db, user.id)
-        if row is None:
+        # A change asked for before the current password was set is over (see confirm): no new link.
+        if row is None or _older_than_password(row, user):
             raise _error("email_change_no_pending", 404)
         await _check_rate(ADDRESS_RATE_LIMIT, _address_bucket(row.new_email))
         return await self._issue(db, user, row.new_email, resend=True)
@@ -493,22 +511,10 @@ class EmailChangeService:
         """End the pending change, if any; its link stops working. Returns whether there was one."""
         refuse_system_user(user)
         await db.execute(select(User.id).where(User.id == user.id).with_for_update())
-        ended = await self._invalidate_live(db, user.id, "cancelled")
+        ended = await invalidate_email_changes(db, user.id, "cancelled")
         if ended:
             logger.info("email_change.cancelled user_id=%s", user.id)
         return ended > 0
-
-    async def _invalidate_live(self, db: AsyncSession, user_id: int, reason: str) -> int:
-        result = await db.execute(
-            update(EmailChangeToken)
-            .where(
-                EmailChangeToken.user_id == user_id,
-                EmailChangeToken.confirmed_at.is_(None),
-                EmailChangeToken.invalidated_at.is_(None),
-            )
-            .values(invalidated_at=utcnow(), invalidation_reason=reason)
-        )
-        return int(getattr(result, "rowcount", 0) or 0)
 
     async def _address_owner(self, db: AsyncSession, address: str, *, except_user_id: int) -> User | None:
         return await db.scalar(
@@ -526,7 +532,7 @@ class EmailChangeService:
         # One request at a time per account: the partial unique index allows
         # one live row, and this lock keeps two requests from racing for it.
         await db.execute(select(User.id).where(User.id == user.id).with_for_update())
-        await self._invalidate_live(db, user.id, "superseded")
+        await invalidate_email_changes(db, user.id, "superseded")
         owner = await self._address_owner(db, address, except_user_id=user.id)
 
         raw_token = secrets.token_urlsafe(CREDENTIAL_TOKEN_ENTROPY_BYTES)
@@ -622,6 +628,18 @@ class EmailChangeService:
             return "email_change_link_expired"
         return None
 
+    async def _owner_problem(self, db: AsyncSession, row: EmailChangeToken, user: User | None) -> str | None:
+        """Why the account behind a valid link may not take its address now, or ``None``."""
+        if user is None or user.is_system_principal or user.status not in ("active", "locked"):
+            return "email_change_link_invalid"
+        if _older_than_password(row, user):
+            # Defence in depth: every password change and recovery path also invalidates the row,
+            # so a link from before the current password never moves the account.
+            return "email_change_link_superseded"
+        if await self.managed_by_idp(db, user.id):
+            return "email_change_managed_by_idp"
+        return None
+
     async def inspect(self, db: AsyncSession, raw_token: str) -> tuple[str | None, str | None]:
         """For the confirm page: ``(problem code or None, the new address)``; changes nothing."""
         row = await self._row_for_token(db, raw_token)
@@ -652,13 +670,12 @@ class EmailChangeService:
         problem = self._link_problem(row)
         user: User | None = None
         if row is not None:
-            user = await db.scalar(select(User).where(User.id == row.user_id).with_for_update())
-            if problem is None and (
-                user is None or user.is_system_principal or user.status not in ("active", "locked")
-            ):
-                problem = "email_change_link_invalid"
-            if problem is None and user is not None and await self.managed_by_idp(db, user.id):
-                problem = "email_change_managed_by_idp"
+            # FOR NO KEY UPDATE (the feed sweep's owner lock): FOR UPDATE would conflict with the KEY SHARE
+            # lock a token refresh takes while it holds its session lock, and the session sweep below
+            # waits for that session lock. The address is no key column (only an expression index).
+            await lock_owner(db, row.user_id)
+            user = await db.scalar(select(User).where(User.id == row.user_id))
+            problem = problem or await self._owner_problem(db, row, user)
         if problem is not None:
             exc = _error(problem, 403 if problem == "email_change_managed_by_idp" else 400)
             if row is None:
@@ -693,14 +710,17 @@ class EmailChangeService:
             await savepoint.commit()
 
         # A reset link mailed before the change must not outlive it.
-        await db.execute(
-            update(PasswordResetToken)
-            .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
-            .values(used_at=now)
-        )
+        await invalidate_password_resets(db, user.id, now=now)
+        # Feeds before sessions, as on every revocation path (the row is locked already).
+        feeds = await revoke_all_feeds(db, user.id)
         keep = caller_session_id if caller_user_id == user.id else None
         revoked = await _sessions.revoke_user_sessions(
-            db, user.id, reason=EMAIL_CHANGE_REVOKE_REASON, keep_session_id=keep, actor_id=user.id
+            db,
+            user.id,
+            reason=EMAIL_CHANGE_REVOKE_REASON,
+            keep_session_id=keep,
+            actor_id=user.id,
+            audit_details={"calendar_feeds_revoked": feeds},
         )
 
         brand = _brand()
@@ -736,19 +756,39 @@ class EmailChangeService:
                     "old_email": old_email,
                     "new_email": new_email,
                     "revoked_sessions": revoked,
+                    "calendar_feeds_revoked": feeds,
                 },
             )
         except Exception:
             logger.warning("Security audit logging failed for an email change", exc_info=True)
-        logger.info("email_change.confirmed user_id=%s revoked_sessions=%s", user.id, revoked)
-        return EmailChangeResult(user_id=user.id, old_email=old_email, new_email=new_email, revoked_sessions=revoked)
+        logger.info(
+            "email_change.confirmed user_id=%s revoked_sessions=%s calendar_feeds_revoked=%s", user.id, revoked, feeds
+        )
+        return EmailChangeResult(
+            user_id=user.id,
+            old_email=old_email,
+            new_email=new_email,
+            revoked_sessions=revoked,
+            calendar_feeds_revoked=feeds,
+        )
 
     # -- administrators -------------------------------------------------------
 
-    async def admin_set_email(self, db: AsyncSession, target: User, new_email: str, *, admin: User) -> tuple[str, str]:
+    async def admin_set_email(
+        self,
+        db: AsyncSession,
+        target: User,
+        new_email: str,
+        *,
+        admin: User,
+        caller_session_id: uuid.UUID | None = None,
+    ) -> tuple[str, str]:
         """Set ``target``'s address directly and mark it verified; returns ``(old, new)``.
 
-        The change is audited and both addresses get a notice, except one
+        The person's calendar feeds are revoked and their sessions end (both
+        counts are in the audit entry); an administrator changing their own
+        address keeps *caller_session_id*, the session they did it from. The
+        change is audited and both addresses get a notice, except one
         that cannot receive mail (a reserved placeholder such as
         ``.invalid``, common on service accounts). A pending self-service
         change and pending password resets end. Service accounts are
@@ -760,7 +800,7 @@ class EmailChangeService:
         address = normalize_email(new_email)
         if address == target.email:
             raise _error("email_change_same_address", 400, field="email")
-        await db.execute(select(User.id).where(User.id == target.id).with_for_update())
+        await lock_owner(db, target.id)  # FOR NO KEY UPDATE, as in confirm
         if await self._address_owner(db, address, except_user_id=target.id) is not None:
             raise ConflictError(message=_("A user with this email already exists"))
 
@@ -776,11 +816,17 @@ class EmailChangeService:
             raise ConflictError(message=_("A user with this email already exists")) from None
         if savepoint.is_active:
             await savepoint.commit()
-        await self._invalidate_live(db, target.id, "cancelled")
-        await db.execute(
-            update(PasswordResetToken)
-            .where(PasswordResetToken.user_id == target.id, PasswordResetToken.used_at.is_(None))
-            .values(used_at=now)
+        await invalidate_email_changes(db, target.id, "cancelled")
+        await invalidate_password_resets(db, target.id, now=now)
+        # Feeds before sessions, as on every revocation path (the row is locked already).
+        feeds = await revoke_all_feeds(db, target.id)
+        revoked = await _sessions.revoke_user_sessions(
+            db,
+            target.id,
+            reason=EMAIL_CHANGE_REVOKE_REASON,
+            keep_session_id=caller_session_id if admin.id == target.id else None,
+            actor_id=admin.id,
+            audit_details={"calendar_feeds_revoked": feeds},
         )
 
         brand = _brand()
@@ -815,9 +861,11 @@ class EmailChangeService:
                     "target_login": target.login,
                     "old_email": old_email,
                     "new_email": address,
+                    "revoked_sessions": revoked,
+                    "calendar_feeds_revoked": feeds,
                 },
             )
         except Exception:
             logger.warning("Security audit logging failed for an admin email change", exc_info=True)
-        logger.info("email_change.admin user_id=%s admin_id=%s", target.id, admin.id)
+        logger.info("email_change.admin user_id=%s admin_id=%s calendar_feeds_revoked=%s", target.id, admin.id, feeds)
         return old_email, address

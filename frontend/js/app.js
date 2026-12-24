@@ -25,12 +25,14 @@ import { initSelectAll } from './modules/select-all';
 import { initSpendDrill } from './modules/spend-drill';
 import { initIssueAiUsage } from './modules/issue-ai-usage';
 import { initSwapFocus } from './modules/swap-focus';
+import { initSpeechPanel } from './modules/speech-panel';
 import { initContextCopy } from './modules/context-copy';
 import { initCalendarFeeds } from './modules/calendar-feeds';
 import { initLinkGraphLoader } from './modules/link-graph-loader';
 import { initBoardLanes } from './modules/board-lanes';
 import { initBoardDnd } from './modules/board-dnd';
 import { initReschedulePreview } from './modules/reschedule-preview';
+import { initPageNotice } from './modules/page-notice';
 import { initIssueBulkDates } from './modules/issue-bulk-dates';
 import { initCalendarNav } from './modules/calendar-nav';
 import { initTranscript } from './modules/transcript';
@@ -38,7 +40,7 @@ import { initTranscriptImport } from './modules/transcript-import';
 import { initTranscriptReview } from './modules/transcript-review';
 import { initTranscriptSelect } from './modules/transcript-select';
 import { initMeetingQuotes } from './modules/meeting-quotes';
-import { initRedactionPurge } from './modules/redaction-purge';
+import { initRedactionActions } from './modules/redaction-actions';
 
 document.addEventListener('DOMContentLoaded', function () {
     initCsrf();
@@ -59,12 +61,14 @@ document.addEventListener('DOMContentLoaded', function () {
     initSpendDrill();
     initIssueAiUsage();
     initSwapFocus();
+    initSpeechPanel();
     initContextCopy();
     initCalendarFeeds();
     initLinkGraphLoader();
     initBoardLanes();
     initBoardDnd();
     initReschedulePreview();
+    initPageNotice();
     initIssueBulkDates();
     initCalendarNav();
     initTranscript();
@@ -72,5 +76,5 @@ document.addEventListener('DOMContentLoaded', function () {
     initTranscriptReview();
     initTranscriptSelect();
     initMeetingQuotes();
-    initRedactionPurge();
+    initRedactionActions();
 });

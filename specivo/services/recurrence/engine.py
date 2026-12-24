@@ -327,6 +327,14 @@ def _walk(dt: datetime, step: int, working_days: set[int], holidays: set[str]) -
     raise ValueError("no working day found within a year of the occurrence")
 
 
+def _saturating_add(value: datetime, delta: timedelta) -> datetime:
+    """*value* + *delta*, or the latest instant there is when that would pass ``datetime.max``."""
+    try:
+        return value + delta
+    except OverflowError:
+        return datetime.max.replace(tzinfo=UTC)
+
+
 def expand_occurrences(
     spec: RecurrenceSpec,
     window_start: datetime,
@@ -376,7 +384,7 @@ def expand_occurrences(
     # terminator bounds it. We stop a bit past window_end so that a 'previous' /
     # 'nearest' working-day shift can still pull a later occurrence back into
     # the window.
-    iteration_cutoff = window_end + timedelta(days=14)
+    iteration_cutoff = _saturating_add(window_end, timedelta(days=14))
 
     working_days = set(spec.working_days)
     holidays = set(spec.holiday_calendar or [])

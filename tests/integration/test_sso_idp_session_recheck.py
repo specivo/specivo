@@ -509,7 +509,7 @@ async def test_token_is_never_sent_to_a_new_token_endpoint(
 )
 async def test_changing_the_endpoint_drops_stored_tokens(
     client: AsyncClient,
-    admin_client: AsyncClient,
+    admin_browser_client: AsyncClient,
     db_session: AsyncSession,
     sso_provider: SsoProvider,
     sso_login,
@@ -522,7 +522,7 @@ async def test_changing_the_endpoint_drops_stored_tokens(
     row = await _row(db_session, user)
     assert row is not None and row.idp_refresh_token_encrypted
 
-    response = await admin_client.patch(f"/api/v1/admin/sso/providers/{provider_id}/", json=change)
+    response = await admin_browser_client.patch(f"/api/v1/admin/sso/providers/{provider_id}/", json=change)
 
     assert response.status_code == 200, response.text
     row = await _row(db_session, user)
@@ -532,7 +532,7 @@ async def test_changing_the_endpoint_drops_stored_tokens(
 
 async def test_other_changes_keep_stored_tokens(
     client: AsyncClient,
-    admin_client: AsyncClient,
+    admin_browser_client: AsyncClient,
     db_session: AsyncSession,
     sso_provider: SsoProvider,
     sso_login,
@@ -541,7 +541,7 @@ async def test_other_changes_keep_stored_tokens(
     user = (await _member(db_session, sso_provider, mock_idp)).id
     await _sign_in(client, sso_login)
 
-    response = await admin_client.patch(
+    response = await admin_browser_client.patch(
         f"/api/v1/admin/sso/providers/{sso_provider.id}/", json={"display_name": "Renamed"}
     )
 

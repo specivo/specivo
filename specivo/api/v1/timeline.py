@@ -6,11 +6,19 @@ answers :meth:`specivo.services.timeline_service.TimelineService.build`:
 - ``since`` / ``until``: the shared time window (an ISO date or date-time,
   read in your time zone; a date in ``until`` counts through that day). A
   missing end is the earliest start (or latest due) of the matching open
-  issues, padded by a week. 422 for a reversed window.
+  issues, padded by a week (``window.default`` is then true: issues
+  outside it, such as old closed ones, are not listed). 422 for a reversed
+  window.
 - ``group``: ``version`` (default), ``parent``, ``assignee`` or ``none``.
-- ``version`` / ``sprint``: an id or ``none``; ``assignee``: a login, ``me``
-  or ``none`` (a person you may not list answers 404, as an unknown login);
+- ``version`` / ``sprint``: an id or ``none`` (a version you may not see from
+  the project answers 404, as an unknown version); ``assignee``:
+  a login, ``me`` or ``none`` (a person you may not list answers 404, as an
+  unknown login);
   ``status``: ``open``, ``closed``, ``all`` (default), a status id or name.
+
+Each row names its own ``assignee`` (login and name, only someone you may
+list) and ``version`` (id and name, only of a project you may read); null
+otherwise.
 
 At most 500 rows (``truncated``) and 500 unscheduled issues. A project that
 does not exist and one you may not read answer the same 404. Read-only;

@@ -46,6 +46,7 @@ from specivo.services import meeting_series_rule
 from specivo.services.calendar_meetings import (
     Taken,
     occurrences,
+    scope_clauses,
     scope_meetings,
     scope_series,
     series_url,
@@ -53,8 +54,16 @@ from specivo.services.calendar_meetings import (
 )
 from specivo.services.calendar_model import MAX_ITEMS, CalendarQuery
 from specivo.services.entity_link_types import meeting_url
+from specivo.services.ics_events import (
+    FEED_MEETINGS,
+    FeedContext,
+    FeedKind,
+    clean_text,
+    describe,
+    new_event,
+    register_feed_kind,
+)
 from specivo.services.ics_rrule import export_rule
-from specivo.services.ics_service import FeedContext, clean_text, describe, new_event
 
 logger = logging.getLogger(__name__)
 
@@ -76,13 +85,14 @@ class _Feed:
 
 async def meeting_events(query: CalendarQuery, ctx: FeedContext) -> list[_Dated]:
     """The events of the meetings and series of *query*'s scope (see the module docstring)."""
-    listed = await scope_meetings(query, ctx.since, ctx.until)
+    clauses = await scope_clauses(query)
+    listed = await scope_meetings(query, ctx.since, ctx.until, clauses)
     if len(listed) > MAX_ITEMS:
         logger.warning(
             "Calendar feed of user %s: more meetings than the feed holds; the latest are left out", ctx.owner.id
         )
     feed = _Feed(ctx, query.window.zone, {meeting.id: (meeting, key) for meeting, key in listed})
-    series_rows = await scope_series(query)
+    series_rows = await scope_series(query, clauses)
     # Every taken occurrence from the window's start on: the rule's end is capped at the window's (below).
     taken = await taken_occurrences(query, [series.id for series, _key in series_rows], ctx.since, None)
     out: list[_Dated] = []
@@ -238,3 +248,6 @@ def _single_events(
         out.append((feed.day(at), event))
     out += [(feed.day(m.starts_at), _meeting_event(ctx, m, key)) for _at, m in overrides]
     return out
+
+
+register_feed_kind(FeedKind(FEED_MEETINGS, frozenset(), meeting_events))

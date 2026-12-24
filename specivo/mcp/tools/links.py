@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,9 @@ from specivo.models.user import User
 from specivo.services.audit_link_project import shared_project
 from specivo.services.entity_link_refs import canonical_ref
 from specivo.services.security_audit_service import AuditEvent
+
+if TYPE_CHECKING:
+    from specivo.schemas.passage_link import MeetingQuoteOut
 
 
 def _short_title(title: str | None) -> str:
@@ -137,7 +140,8 @@ async def meeting_lines(session: AsyncSession, user: User, root: tuple[str, int]
     Only meetings the caller (and the person an agent acts for) may open
     (``passage_link_reads.quotes_for``): no line, count or hint of any other.
     At most :data:`MEETING_QUOTES_SHOWN` quotes, newest meeting first, each
-    with its passages, speaker and time, parts in time order.
+    with its passages, speaker and time, parts in time order; then a
+    ``Span dropped:`` line for quotes an edit widened to whole passages.
     """
     from specivo.mcp.tools.meeting_common import local, zone_of
     from specivo.services.context_pack_passages import passage_excerpt
@@ -158,7 +162,22 @@ async def meeting_lines(session: AsyncSession, user: User, root: tuple[str, int]
     if total > len(quotes):
         line += f"; {total - len(quotes)} more quotes"
     body = [f"{quote.anchor} {passage_excerpt(quote)}" for quote in quotes]
-    return [line, *content_block(body, "meeting quotes")]
+    return [line, *content_block(body, "meeting quotes"), *_span_dropped_line(quotes)]
+
+
+def _span_dropped_line(quotes: list[MeetingQuoteOut]) -> list[str]:
+    """``Span dropped:`` the quotes whose linked words changed in a transcript edit, so they show whole passages.
+
+    Outside the content block: it is the server's note, not words of the meeting.
+    """
+    dropped = [one_line(quote.anchor) for quote in quotes if quote.span_dropped_at is not None]
+    if not dropped:
+        return []
+    return [
+        "Span dropped: "
+        + ", ".join(dropped)
+        + " (the quoted words changed in a transcript edit; showing the whole passage)"
+    ]
 
 
 #: The decision edges an item's output lists on its ``Decisions:`` line.

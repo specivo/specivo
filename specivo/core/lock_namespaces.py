@@ -61,6 +61,9 @@ class LockNamespace(enum.IntEnum):
     #: The agent sessions read model's tree writes of one account (``agent_work_session_service``,
     #: the second key is the user id).
     AGENT_WORK_SESSION_ACCOUNT = 0x5350_0006
+    #: The final quota check of a meeting recording upload (``meeting_media_limits``, the second key is
+    #: the project id).
+    MEETING_MEDIA_QUOTA = 0x5350_0007
 
 
 __all__ = ["LockNamespace"]

@@ -1,9 +1,12 @@
 {#- The timeline toolbar: the grouping, the zoom presets and the filters.
 
     The grouping links and the filter form work without JavaScript; with htmx they are boosted and
-    swap #sp-timeline (targets on the wrapper in _body.html). The zoom links change the chart without
-    a request (modules/timeline.js keeps the zoom in the URL and in these links); without JavaScript
-    they reload the page with the zoom asked for.
+    swap #sp-timeline (targets on the wrapper in _body.html). The zoom presets stay links: without
+    JavaScript they load the page with the zoom asked for, and with it they change the chart without a
+    request and still change the address (modules/timeline.js keeps the zoom in the URL and in these
+    links), so the current one carries aria-current. The pan buttons (Earlier, Today, Later) move the
+    window by one span; they need the chart, so they stay hidden until it is drawn, and the position
+    they choose is the chart's own, not in the address.
 -#}
 {% from "components/filter_combobox.html" import filter_combobox %}
 {% from "pages/timeline/_labels.html" import grouping_label, zoom_label, status_label %}
@@ -16,12 +19,20 @@
     {% endfor %}
   </nav>
 
-  <nav class="sp-tl-switch" aria-label="{{ _('Zoom') }}" data-testid="tl-zooms">
+  <div class="sp-tl-switch" role="group" aria-label="{{ _('Zoom') }}" data-testid="tl-zooms">
     <span class="sp-tl-switch-label" aria-hidden="true">{% trans %}Zoom{% endtrans %}</span>
     {% for zoom in zooms %}
     <a class="sp-tl-seg{% if zoom == state.zoom %} sp-tl-seg-current{% endif %}" href="{{ state.url(page_path, zoom=zoom) | prefixed }}"{% if zoom == state.zoom %} aria-current="true"{% endif %} data-tl-zoom="{{ zoom }}">{{ zoom_label(zoom) }}</a>
     {% endfor %}
-  </nav>
+  </div>
+
+  {%- if rows %}
+  <div class="sp-tl-switch sp-tl-pan" role="group" aria-label="{{ _('Move along the time axis') }}" data-tl-pan data-testid="tl-pan" hidden>
+    <button type="button" class="sp-tl-seg" data-tl-pan-to="earlier" data-testid="tl-pan-earlier"><svg class="sp-tl-pan-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10 3L5 8l5 5"/></svg>{% trans %}Earlier{% endtrans %}</button>
+    <button type="button" class="sp-tl-seg" data-tl-pan-to="today" data-testid="tl-pan-today">{% trans %}Today{% endtrans %}</button>
+    <button type="button" class="sp-tl-seg" data-tl-pan-to="later" data-testid="tl-pan-later">{% trans %}Later{% endtrans %}<svg class="sp-tl-pan-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5"/></svg></button>
+  </div>
+  {%- endif %}
 </div>
 
 <form class="sp-form-row sp-tl-filters" method="get" action="{{ page_path | prefixed }}" hx-boost="true" data-testid="tl-filters">
@@ -30,23 +41,26 @@
   {% if state.since %}<input type="hidden" name="since" value="{{ state.since }}">{% endif %}
   {% if state.until %}<input type="hidden" name="until" value="{{ state.until }}">{% endif %}
   <div class="sp-form-field" data-testid="tl-version">
-    <span class="filter-label" aria-hidden="true">{% trans %}Version{% endtrans %}</span>
+    {%- if chips.get("version") %}<span class="filter-label" aria-hidden="true">{% trans %}Version{% endtrans %}</span>
+    {%- else %}<label class="filter-label" for="sp-tl-version-filter">{% trans %}Version{% endtrans %}</label>{% endif %}
     {{ filter_combobox("version", _("Version"), _("Any version"),
          base ~ "/api/v1/projects/" ~ project.key ~ "/versions/search/?include_shared=true", "version",
-         chip=chips.get("version"), specials=[{"value": "none", "label": _("No version")}], project_key=project.key) }}
+         chip=chips.get("version"), input_id="sp-tl-version-filter", specials=[{"value": "none", "label": _("No version")}], project_key=project.key) }}
   </div>
   <div class="sp-form-field" data-testid="tl-sprint">
-    <span class="filter-label" aria-hidden="true">{% trans %}Sprint{% endtrans %}</span>
+    {%- if chips.get("sprint") %}<span class="filter-label" aria-hidden="true">{% trans %}Sprint{% endtrans %}</span>
+    {%- else %}<label class="filter-label" for="sp-tl-sprint-filter">{% trans %}Sprint{% endtrans %}</label>{% endif %}
     {{ filter_combobox("sprint", _("Sprint"), _("Any sprint"),
          base ~ "/api/v1/projects/" ~ project.key ~ "/sprints/search/", "sprint",
-         chip=chips.get("sprint"), specials=[{"value": "none", "label": _("No sprint")}]) }}
+         chip=chips.get("sprint"), input_id="sp-tl-sprint-filter", specials=[{"value": "none", "label": _("No sprint")}]) }}
   </div>
   <div class="sp-form-field" data-testid="tl-assignee">
-    <span class="filter-label" aria-hidden="true">{% trans %}Assignee{% endtrans %}</span>
+    {%- if chips.get("assignee") %}<span class="filter-label" aria-hidden="true">{% trans %}Assignee{% endtrans %}</span>
+    {%- else %}<label class="filter-label" for="sp-tl-assignee-filter">{% trans %}Assignee{% endtrans %}</label>{% endif %}
     {% set me = {"login": user.login, "display_name": user.display_name, "avatar_url": user.avatar_url or "", "avatar_color": (user.preferences or {}).get("avatar_color", "")} %}
     {{ filter_combobox("assignee", _("Assignee"), _("Everyone"),
          base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/", "user",
-         chip=chips.get("assignee"), value_key="login",
+         chip=chips.get("assignee"), input_id="sp-tl-assignee-filter", value_key="login",
          specials=[{"value": "me", "label": _("Me"), "user": me}, {"value": "none", "label": _("Unassigned")}]) }}
   </div>
   <div class="sp-form-field">

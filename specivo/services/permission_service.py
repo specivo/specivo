@@ -88,14 +88,15 @@ from enum import StrEnum
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import and_, event, false, or_, select
+from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from specivo.core.session_hooks import session_hook
 from specivo.core.sql_ids import id_in, id_not_in
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import PROJECT_STATUS_ACTIVE, EnabledModule, Project
+from specivo.models.project import PROJECT_STATUS_ACTIVE, Project
 from specivo.models.role import (
     AI_USAGE_VISIBILITY_ALL,
     AI_USAGE_VISIBILITY_OWN,
@@ -110,7 +111,8 @@ from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import acts_as_admin, admin_reaches, project_in_scope
-from specivo.services.enabled_module_cache import projects_with_module
+from specivo.services.enabled_module_cache import clear_module_cache, projects_with_module
+from specivo.services.project_key_cache import clear_project_key_cache
 
 logger = logging.getLogger(__name__)
 
@@ -268,16 +270,22 @@ def role_cache(session: AsyncSession) -> dict[Any, Any]:
 
 
 def clear_role_cache(session: AsyncSession) -> None:
-    """Forget the roles resolved through *session*.
+    """Forget the roles resolved through *session*, and the module answers with them.
 
     Only needed when a session changes memberships or roles and then asks
-    again; each request and MCP tool call starts with a fresh session and so
-    with an empty cache.
+    again, or checks access again from fresh rows (a recheck under a lock);
+    each request and MCP tool call starts with a fresh session and so with an
+    empty cache. The module answers (``enabled_module_cache``) and the
+    resolved project keys (``project_key_cache``) go too: a recheck must see a
+    module another session switched off meanwhile, as it sees a role taken
+    away, and a loop that reuses one session starts each unit of work fresh.
     """
     session.info.pop(_ROLE_CACHE_KEY, None)
+    clear_module_cache(session)
+    clear_project_key_cache(session)
 
 
-@event.listens_for(Session, "after_soft_rollback")
+@session_hook("after_soft_rollback")
 def _forget_roles_on_rollback(session: Session, _previous_transaction: Any) -> None:
     """A rolled-back transaction or savepoint may have added the memberships the cache holds."""
     session.info.pop(_ROLE_CACHE_KEY, None)
@@ -779,11 +787,12 @@ def _wanted_module(permission: str | Permission, module: str | bool) -> str | No
 
 
 async def is_module_enabled(session: AsyncSession, project_id: int, module: str) -> bool:
-    """Return True if *module* is enabled in the project (False for a project that does not exist)."""
-    found = await session.scalar(
-        select(EnabledModule.id).where(EnabledModule.project_id == project_id, EnabledModule.name == module)
-    )
-    return found is not None
+    """Return True if *module* is enabled in the project (False for a project that does not exist).
+
+    Read through the session's module cache (``enabled_module_cache``): one
+    query per project and session, whichever module is asked about first.
+    """
+    return project_id in await projects_with_module(session, (project_id,), module)
 
 
 class ModuleAccess(StrEnum):

@@ -33,9 +33,9 @@
 .sp-inline-form input, .sp-inline-form select { padding: var(--sp-space-xs) var(--sp-space-sm); border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); font-size: var(--sp-font-size-sm); background: var(--sp-bg-surface); color: var(--sp-text-primary); }
 
 /* Watcher chips */
-.sp-watcher-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 16px; background: var(--sp-bg-muted); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-xs); font-weight: 500; white-space: nowrap; }
+.sp-watcher-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 16px; background: var(--sp-bg-input); border: 1px solid var(--sp-border); font-size: var(--sp-font-size-xs); font-weight: 500; white-space: nowrap; }
 .sp-watcher-toggle { cursor: pointer; color: var(--sp-text-muted); font-size: var(--sp-font-size-xs); text-decoration: none; }
 .sp-watcher-toggle:hover { color: var(--sp-text-primary); }
 
 /* File type icons */
-.sp-file-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--sp-border-radius); background: var(--sp-bg-muted); font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-muted); flex-shrink: 0; text-transform: uppercase; }
+.sp-file-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--sp-border-radius); background: var(--sp-bg-input); font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-muted); flex-shrink: 0; text-transform: uppercase; }

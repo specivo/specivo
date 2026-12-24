@@ -1,7 +1,9 @@
 {# A page of transcript passages as list items (the meeting page and its htmx partial both render it).
    `transcript` is a TranscriptPage, `rows` its PassageRows. The first page carries the list's summary in a
    <template> (transcript.js moves it to the status line after a search); passages that remain are loaded
-   by the last item, when it scrolls into view or its button is pressed. #}
+   in place of the last item (its data-url) by transcript.js's loadNextPage(): when it scrolls into view,
+   when its button is pressed, when follow mode plays past the loaded passages, or when Down leaves the
+   last one. #}
 {% if transcript.offset == 0 and not redraw %}
 <template data-sp-transcript-summary>{% if transcript.query %}{% trans count=transcript.total, q=transcript.query %}%(count)s passage contains “%(q)s”.{% pluralize %}%(count)s passages contain “%(q)s”.{% endtrans %}{% else %}{% trans count=transcript.total %}%(count)s passage.{% pluralize %}%(count)s passages.{% endtrans %}{% endif %}</template>
 {% endif %}
@@ -9,7 +11,7 @@
 {% if transcript.next_offset is not none %}
 {% set more_url = transcript_url ~ "?" ~ ({"page": transcript.next_page, "q": transcript.query} | urlencode if transcript.query else "page=" ~ transcript.next_page) %}
 <li class="sp-transcript-more" data-sp-transcript-more data-url="{{ more_url | prefixed }}" data-testid="transcript-more">
-  <button type="button" class="sp-btn sp-btn-ghost" hx-get="{{ more_url | prefixed }}" hx-target="closest li" hx-swap="outerHTML" hx-trigger="click, revealed">
+  <button type="button" class="sp-btn sp-btn-ghost" data-testid="transcript-more-button">
     {% trans shown=transcript.next_offset, total=transcript.total %}Load more passages (%(shown)s of %(total)s shown){% endtrans %}
   </button>
 </li>

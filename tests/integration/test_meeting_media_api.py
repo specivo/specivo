@@ -799,8 +799,8 @@ async def test_a_meeting_deleted_while_the_body_arrives_leaves_nothing(
     number = await _meeting(client, world)
     receive = route.receive
 
-    async def receive_then_delete(request: object, upload_dir_arg: Path) -> object:
-        received = await receive(request, upload_dir_arg)  # type: ignore[arg-type]
+    async def receive_then_delete(request: object, upload_dir_arg: Path, **kwargs: object) -> object:
+        received = await receive(request, upload_dir_arg, **kwargs)  # type: ignore[arg-type]
         meeting = await db_session.scalar(
             select(Meeting).where(Meeting.project_id == world.project.id, Meeting.number == number)
         )

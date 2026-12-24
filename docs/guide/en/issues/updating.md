@@ -73,11 +73,13 @@ change dates; without it the sidebar shows them as text.
 
 ## Change the dates of several issues
 
-In the issue list (the **List** view), tick the issues to change, enter a **Start date**, a **Due
-date** or both above the table (a blank date is kept), and press **Change dates**. The same preview
+In the issue list (the **List** view), tick the issues to change. A toolbar appears above the table
+with the number of selected issues; it goes away again when nothing is ticked. Enter a **Start
+date**, a **Due date** or both (a blank date is kept), and press **Change dates**. The same preview
 dialog shows every issue that would move, the selected ones and their followers; an issue that
 follows two of the selected ones moves once. When nothing else would move, the dates are saved at
-once. **Change only the selected issues** saves the dates and leaves the followers alone.
+once. **Change only the selected issues** saves the dates and leaves the followers alone. After the
+save the list reloads and says how many issues moved.
 
 !!! note "Comments vs field edits"
     To discuss the work or post an update, add a [comment](comments.md). To record progress on the
@@ -86,8 +88,9 @@ once. **Change only the selected issues** saves the dates and leaves the followe
 ## Move an issue to another project
 
 Sometimes an issue lands in the wrong place — a request filed in your inbox project really belongs to
-the team that owns it. The issue detail sidebar has a **Move** card: pick a target project, add an
-optional note explaining the move, and submit.
+the team that owns it. The issue detail sidebar has a **Move** card: type the target project's name or
+key in the search field and pick it, add an optional note explaining the move, and select **Move
+issue**.
 
 ![The Move card in the issue sidebar](../../assets/img/issue-move.webp)
 

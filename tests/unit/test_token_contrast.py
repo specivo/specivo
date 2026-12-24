@@ -42,6 +42,22 @@ PAIRS: list[tuple[str, str, float, str]] = [
     ("sp-text-muted", "sp-bg-page", TEXT, "muted text on the page"),
     ("sp-text-muted", "sp-bg-input", TEXT, "muted text in blockquotes, error details"),
     ("sp-text-muted", "sp-accent-subtle", TEXT, "muted text in selected rows"),
+    ("sp-text-muted", "sp-accent-muted", TEXT, "muted text in highlighted rows and tinted fills"),
+    ("sp-text-muted", "sp-accent-subtle@sp-bg-input", TEXT, "kanban lane footer while a card is dragged over it"),
+    ("sp-text-muted", "sp-bg-elevated", TEXT, "muted text on cards, menus and tooltips (kanban, graph, timeline)"),
+    ("sp-text-muted", "sp-info-subtle", TEXT, "muted text inside info panels"),
+    ("sp-text-muted", "sp-warning-subtle", TEXT, "muted text inside warning panels"),
+    ("sp-text-muted", "sp-danger-subtle", TEXT, "muted text inside error panels"),
+    ("sp-text-muted", "sp-success-subtle", TEXT, "muted text inside success panels"),
+    # Faded items (archived project card, disabled webhook, excluded AI usage entry, stale
+    # notification): their text turns to --sp-text-faded on every ground they can have.
+    ("sp-text-faded", "sp-bg-surface", TEXT, "faded rows: webhooks, AI usage entries, read notifications"),
+    ("sp-text-faded", "sp-bg-page", TEXT, "archived project card"),
+    ("sp-text-faded", "sp-bg-input", TEXT, "faded rows on hover, chips inside them"),
+    ("sp-text-faded", "sp-accent-subtle", TEXT, "stale unread notification"),
+    ("#FFFFFF", "sp-text-faded", TEXT, "kind pill of a stale mention or assignment (filled)"),
+    ("sp-text-faded", "sp-bg-surface", NON_TEXT, "kind pill edge and stripe of a stale notification"),
+    ("sp-text-secondary", "sp-border", TEXT, "neutral pills (.sp-sub-badge, claim and price status)"),
     ("sp-text-link", "sp-bg-surface", TEXT, "links, issue keys"),
     ("sp-text-link", "sp-bg-page", TEXT, "links on the page"),
     ("sp-text-link", "sp-bg-input", TEXT, "links on input-coloured panels"),
@@ -107,6 +123,8 @@ PAIRS: list[tuple[str, str, float, str]] = [
     ("sp-accent-strong", "sp-bg-surface", NON_TEXT, "checked checkbox, switch on"),
     ("#FFFFFF", "sp-accent-strong", NON_TEXT, "check mark on a checked box"),
     ("sp-accent-text", "sp-accent", NON_TEXT, "icon on an accent fill"),
+    ("sp-success-text", "sp-bg-surface", NON_TEXT, "page notice edge and check mark (page-notice.css)"),
+    ("sp-success-text", "sp-bg-page", NON_TEXT, "page notice edge against the page"),
 ]
 
 _DECL = re.compile(r"--([\w-]+)\s*:\s*([^;]+);")
@@ -276,3 +294,74 @@ def test_inline_styles_use_the_contrast_safe_tokens(path: Path) -> None:
         if _WEAK_CONTROL_EDGE.search(tag)
     ]
     assert not bad, f"{path.name}:\n" + "\n".join(bad)
+
+
+# The issue page tab row sits on the page background. The open tab is told
+# apart from the others by its accent text and its underline, so both have to
+# hold up on that ground; the closed tabs and their counts are text too.
+_ISSUE_TABS_CSS = CSS_DIR / "pages" / "issue-detail.css"
+_ISSUE_TAB_COLOURS = [
+    (".activity-tab", "color", TEXT),
+    (".activity-tab.active", "color", TEXT),
+    (".activity-tab.active", "border-bottom-color", NON_TEXT),
+    (".activity-tab .tab-count", "color", TEXT),
+]
+
+
+@pytest.mark.parametrize("theme", sorted(THEMES))
+@pytest.mark.parametrize(("selector", "prop", "minimum"), _ISSUE_TAB_COLOURS, ids=lambda v: str(v))
+def test_issue_tab_state_is_legible_on_the_page(theme: str, selector: str, prop: str, minimum: float) -> None:
+    # _rules flattens @media blocks (the forced-colours rules use system colours): take the
+    # first rule of the selector that sets a token for the property.
+    token = re.compile(rf"(?<![-\w]){re.escape(prop)}:\s*var\(--([\w-]+)\)")
+    bodies = [body for sel, body in _rules(_ISSUE_TABS_CSS) if sel == selector]
+    assert bodies, f"{selector} is not in {_ISSUE_TABS_CSS.name}"
+    match = next((m for m in map(token.search, bodies) if m), None)
+    assert match, f"{selector} {{ {prop} }} must be a design token"
+    ratio = contrast_ratio(THEMES[theme], match.group(1), "sp-bg-page")
+    assert ratio >= minimum, f"{theme}: {selector} {prop} --{match.group(1)} is {ratio:.2f}:1 on the page"
+
+
+# Faded items change colour, never opacity: opacity takes their muted text to about 2-3:1.
+# Each state names itself in words as well (the archived pill, "disabled", the "Excluded"
+# badge, "No longer in this view"), so it is not told by colour alone.
+_FADED_STATES = [
+    (CSS_DIR / "pages" / "notifications.css", "sp-notif-stale"),
+    (CSS_DIR / "pages" / "notifications.css", "sp-notif-inaccessible"),
+    (CSS_DIR / "pages" / "ai-usage.css", "sp-aiu-excluded"),
+    (CSS_DIR / "pages" / "projects.css", "sp-webhook-off"),
+    (CSS_DIR / "pages" / "projects.css", "project-card-archived"),
+]
+_OPACITY = re.compile(r"(?<![-\w])opacity\s*:")
+
+
+@pytest.mark.parametrize(("path", "state"), _FADED_STATES, ids=[s for _, s in _FADED_STATES])
+def test_faded_states_use_the_faded_text_token_not_opacity(path: Path, state: str) -> None:
+    rules = [(sel, body) for sel, body in _rules(path) if re.search(rf"\.{state}(?![-\w])", sel)]
+    assert rules, f".{state} has no rule in {path.name}"
+    assert not [sel for sel, body in rules if _OPACITY.search(body)], f".{state} must not fade with opacity"
+    assert any("var(--sp-text-faded)" in body for _, body in rules), f".{state} must use --sp-text-faded"
+
+
+# The bare error page (errors/error.html, body.standalone) sits on the dark sign-in
+# background. Its text is the page's dark text, so the card has to carry a light ground of
+# its own, like .login-card; every text colour on it is checked against that ground.
+_AUTH_CSS = CSS_DIR / "pages" / "auth.css"
+_STANDALONE_ERROR_CARD = ".error-content--standalone .error-card"
+_ERROR_TEXT = [".error-title", ".error-message", ".error-code.e404", ".error-code.e403", ".error-code.e500"]
+
+
+def _token_of(selector: str, prop: str) -> str:
+    token = re.compile(rf"(?<![-\w]){re.escape(prop)}:\s*var\(--([\w-]+)\)")
+    match = next((m for sel, body in _rules(_AUTH_CSS) if sel == selector for m in [token.search(body)] if m), None)
+    assert match, f"{selector} {{ {prop} }} must be a design token in {_AUTH_CSS.name}"
+    return match.group(1)
+
+
+@pytest.mark.parametrize("theme", sorted(THEMES))
+@pytest.mark.parametrize("selector", _ERROR_TEXT)
+def test_standalone_error_page_text_is_legible(theme: str, selector: str) -> None:
+    ground = _token_of(_STANDALONE_ERROR_CARD, "background")
+    colour = _token_of(selector, "color")
+    ratio = contrast_ratio(THEMES[theme], colour, ground)
+    assert ratio >= TEXT, f"{theme}: {selector} --{colour} on the error card --{ground} is {ratio:.2f}:1"

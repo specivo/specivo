@@ -6,7 +6,7 @@
     Nothing is written by this form itself. A row the reader may not move gets the reason instead. -#}
 {% set title_id = "sp-tl-dates-title" %}
 {% if row.editable %}
-<form class="sp-rsp-frame sp-tl-dates-form" data-sp-tl-dates-form novalidate
+<form class="sp-rsp-frame" data-sp-tl-dates-form novalidate
       data-ref="{{ row.ref }}"
       data-start="{{ row.start.isoformat() if row.start else '' }}"
       data-due="{{ row.due.isoformat() if row.due else '' }}"

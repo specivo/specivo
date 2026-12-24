@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.time_window import TimeWindow
 from specivo.mcp.tools.agenda import agenda_text
 from specivo.services.calendar_service import CalendarService
-from tests.integration.calendar_html import bars, cells, parse
+from tests.integration.calendar_html import bar_refs, bars, cells, parse
 from tests.integration.meeting_calendar_world import (  # noqa: F401
     agenda,
     build_calendar_meetings_world,
@@ -195,14 +195,14 @@ async def test_week_blocks_sit_on_the_hour_of_the_readers_zone(client: AsyncClie
     labels, days = _week_blocks(
         (await page(client, world.user("participant"), "/calendar/?view=week&date=2026-12-03")).text
     )
-    assert labels[0] == "10:00"
+    assert labels[0] == "10 AM"  # English keeps a 12-hour clock in the gutter
     (block,) = days["2026-12-03"]
     # Half-hour rows from the first hour shown: 10:00 is row 1, 45 minutes take two rows.
     assert (block["row"], block["rows"], block["lanes"]) == ("1", "2", "1")
     assert "Weekly sync" in block["title"] and "10:00" in block["title"]
 
     labels, days = _week_blocks((await page(client, world.user("member"), "/calendar/?view=week&date=2026-12-03")).text)
-    assert labels[0] == "03:00"
+    assert labels[0] == "3 AM"
     (block,) = days["2026-12-03"]
     assert (block["row"], block["rows"]) == ("1", "2") and "03:00" in block["title"]
 
@@ -228,3 +228,100 @@ async def test_the_agenda_page_lists_meetings_with_start_and_end(client: AsyncCl
     assert item.attrs["data-kind"] == "meeting"
     text = item.all_text()
     assert "Weekly sync" in text and "10:00" in text and "10:45" in text
+
+
+def _block_nodes(html: str, day: str) -> list:
+    tree = parse(html)
+    column = next(
+        node for node in tree.find_all(data_testid="cal-hours")[0].iter() if node.attrs.get("data-date") == day
+    )
+    return column.find_all(data_testid="cal-block")
+
+
+async def test_a_block_gives_its_start_end_and_kind(client: AsyncClient, world: World) -> None:
+    await meeting(client, world)
+    html = (await page(client, world.user("participant"), "/calendar/?view=week&date=2026-12-03")).text
+    (block,) = _block_nodes(html, "2026-12-03")
+    assert "sp-cal-block-short" not in block.attrs["class"]
+    link = next(node for node in block.iter() if node.tag == "a")
+    assert link.attrs["title"] == "Meeting: Weekly sync"
+    times = [node.attrs["datetime"] for node in block.iter() if node.tag == "time"]
+    assert times == ["2026-12-03T03:00:00+00:00", "2026-12-03T03:45:00+00:00"]
+    text = " ".join(block.all_text().split())
+    # Shown "10:00–10:45" (the text nodes joined by spaces here); read "10:00 until 10:45, Meeting: Weekly sync".
+    assert "10:00 – 10:45" in text and "until 10:45" in text and "Weekly sync" in text
+
+
+async def test_a_half_hour_meeting_is_a_one_line_block(client: AsyncClient, world: World) -> None:
+    await meeting(client, world, title="Stand-up", starts_at="2026-12-03T09:00:00", ends_at="2026-12-03T09:30:00")
+    html = (await page(client, world.user("participant"), "/calendar/?view=week&date=2026-12-03")).text
+    (block,) = _block_nodes(html, "2026-12-03")
+    assert "sp-cal-block-short" in block.attrs["class"] and "--sp-cal-rows: 1" in block.attrs["style"]
+    assert "until 09:30" in block.all_text()
+
+
+async def test_more_than_three_overlapping_meetings_show_three_and_a_plus_n(client: AsyncClient, world: World) -> None:
+    for n in range(5):
+        await meeting(client, world, title=f"Parallel session {n}")
+    html = (await page(client, world.user("participant"), "/calendar/?view=week&date=2026-12-03")).text
+    blocks = _block_nodes(html, "2026-12-03")
+    assert len(blocks) == 3
+    assert all("--sp-cal-lanes: 3" in block.attrs["style"] for block in blocks)
+    tree = parse(html)
+    (more,) = tree.find_all(data_testid="cal-hours-more")
+    link = next(node for node in more.iter() if node.tag == "a")
+    # The name starts with the visible "+2" (label in name); the rest is for screen readers.
+    assert link.text == ["+2"] and link.all_text().startswith("+2 more items at this time: ")
+    assert "aria-label" not in link.attrs and link.attrs["aria-haspopup"] == "dialog"
+    assert "date=2026-12-03" in link.attrs["href"] and link.attrs["href"].endswith("#sp-cal-dayl")
+    assert link.attrs["data-sp-cal-more"] == "2026-12-03"
+
+
+async def test_hour_labels_in_thai_are_24_hour(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
+    world.user("participant").language = "th"
+    await db_session.commit()
+    await meeting(client, world)
+    labels, days = _week_blocks(
+        (await page(client, world.user("participant"), "/calendar/?view=week&date=2026-12-03")).text
+    )
+    assert labels == ["10"]
+    (block,) = days["2026-12-03"]
+    assert "10:00" in block["title"]
+
+
+async def test_month_shows_a_meeting_begun_before_the_grid_on_its_first_day(client: AsyncClient, world: World) -> None:
+    # The December grid starts on Sunday 29 Nov (English weeks); 23:00 on 28 Nov to 01:00 in Bangkok runs into it.
+    made = await meeting(
+        client, world, title="Overnight release", starts_at="2026-11-28T23:00:00", ends_at="2026-11-29T01:00:00"
+    )
+    resp = await page(client, world.user("participant"), "/calendar/?view=month&date=2026-12-03")
+    assert resp.status_code == 200, resp.text
+    assert bar_refs(cells(resp.text)["2026-11-29"]) == [made["ref"]]
+
+
+async def test_a_week_days_heading_opens_its_list_when_it_has_items(client: AsyncClient, world: World) -> None:
+    await meeting(client, world)
+    html = (await page(client, world.user("participant"), "/calendar/?view=week&date=2026-12-03")).text
+    grid = cells(html)
+    (link,) = grid["2026-12-03"].find_all(data_testid="cal-wcol-link")
+    assert link.attrs["data-sp-cal-more"] == "2026-12-03" and link.attrs["href"].endswith("#sp-cal-dayl")
+    text = link.all_text()
+    assert text.startswith("Thu 3 : ") and "December 3, 2026" in text and "1 item" in text  # the visible text first
+    assert grid["2026-12-04"].find_all(data_testid="cal-wcol-link") == []
+
+
+async def test_the_month_first_days_popover_asks_its_week(client: AsyncClient, world: World) -> None:
+    made = await meeting(
+        client, world, title="Overnight release", starts_at="2026-11-28T23:00:00", ends_at="2026-11-29T01:00:00"
+    )
+    grid = cells((await page(client, world.user("participant"), "/calendar/?view=month&date=2026-12-03")).text)
+    first = grid["2026-11-29"]
+    assert "view=week" in first.attrs["data-sp-cal-list"] and "date=2026-11-29" in first.attrs["data-sp-cal-list"]
+    assert "data-sp-cal-list" not in grid["2026-11-30"].attrs
+    # That week answers the day's list with the meeting that runs into it.
+    popover = {"HX-Request": "true", "HX-Target": "sp-cal-pop-body"}
+    resp = await page(client, world.user("participant"), first.attrs["data-sp-cal-list"], headers=popover)
+    assert resp.status_code == 200, resp.text
+    (listed,) = parse(resp.text).find_all(data_testid="cal-daylist")
+    assert listed.attrs["data-date"] == "2026-11-29"
+    assert [node.attrs.get("data-ref") for node in listed.find_all(data_testid="cal-item")] == [made["ref"]]

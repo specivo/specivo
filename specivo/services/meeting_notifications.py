@@ -7,7 +7,9 @@ issue notifications. Who gets one:
 - a meeting is created: its user participants;
 - it changes: its user participants, with the names of the changed fields
   (no values: titles and texts never go into a row);
-- people are added: they get the "added you" row (no changes listed).
+- people are added: they get the "added you" row (no changes listed);
+- a speech job ends: whoever asked for it (an agent's person), reason ``author``
+  (``speech.job_runner``).
 
 Never the actor, never someone who may not open the meeting now
 (``meeting_visibility.reader_ids``), and only when the recipient wants the
@@ -47,6 +49,7 @@ async def notify(
     actor: User | None,
     changes_by_user: Mapping[int, list[dict]],
     readers: Collection[int],
+    reason: NotificationReason = NotificationReason.PARTICIPANT,
 ) -> None:
     """Write a row for each user of *changes_by_user* who is a reader, is not the actor and wants it in the app.
 
@@ -54,7 +57,7 @@ async def notify(
     the transaction is lost anyway.
     """
     try:
-        await _notify(session, meeting, actor, changes_by_user, readers)
+        await _notify(session, meeting, actor, changes_by_user, readers, reason)
     except DBAPIError:
         raise
     except Exception:  # notifications never fail the change itself
@@ -76,6 +79,7 @@ async def _notify(
     actor: User | None,
     changes_by_user: Mapping[int, list[dict]],
     readers: Collection[int],
+    reason: NotificationReason,
 ) -> None:
     actor_id = actor.id if actor is not None else None
     users = await _recipients(session, list(changes_by_user), readers, actor_id)
@@ -94,7 +98,7 @@ async def _notify(
         RowSpec(
             user_id=user.id,
             kind=NotificationKind.MEETING,
-            reason=NotificationReason.PARTICIPANT,
+            reason=reason,
             project_id=meeting.project_id,
             issue_id=None,
             meeting_id=meeting.id,

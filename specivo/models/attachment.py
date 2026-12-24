@@ -49,6 +49,13 @@ class Attachment(Base, TimestampMixin):
         Index(
             "ix_attachments_on_behalf_of_id", "on_behalf_of_id", postgresql_where=text("on_behalf_of_id IS NOT NULL")
         ),
+        # A new recording with the bytes of one that crashed ffprobe stays download only
+        # (``meeting_media_probe.crashed_copy``).
+        Index(
+            "ix_attachments_meeting_content_hash",
+            "content_hash",
+            postgresql_where=text(f"container_type = '{MEETING_CONTAINER}' AND content_hash IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

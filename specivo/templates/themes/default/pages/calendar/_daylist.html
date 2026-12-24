@@ -1,7 +1,10 @@
-{#- The selected day's items as a list, under the month grid and as the week on phones.
+{#- The selected day's items as a list: under the month grid, as the week on phones, as the week's
+    "+N more" target without JavaScript (#sp-cal-dayl), and alone as the answer to the grids' day
+    popover (HX-Target sp-cal-pop-body, popover true; calendarGrid imports its list and reads its count).
 
     selected_day is the GridDay of period.selected (none when it is outside the grid, which the
     period rules out). The heading takes the focus after the day changes (modules/calendar-nav.js).
+    In the popover, a period cut at the grid's cap says so under the list (the page's banner is not there).
 -#}
 {% from "pages/calendar/_grid.html" import day_items with context %}
 {% if selected_day %}
@@ -25,5 +28,6 @@
     <span class="sp-cal-count">{% if n_items %}{% trans count=n_items %}{{ count }} item{% pluralize %}{{ count }} items{% endtrans %}{% else %}{% trans %}Nothing scheduled{% endtrans %}{% endif %}</span>
   </h3>
   {% if n_items %}{{ day_items(selected_day, project is none) }}{% endif %}
+  {% if popover and result.truncated %}<p class="sp-cal-note" data-testid="cal-daylist-truncated">{% trans %}Not every item is shown.{% endtrans %}</p>{% endif %}
 </section>
 {% endif %}

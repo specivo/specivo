@@ -32,6 +32,7 @@ from specivo.schemas.meeting_series import (
     MeetingSeriesUpdate,
     SeriesParticipantIn,
     SeriesRecurrence,
+    SeriesRecurrenceIn,
 )
 from specivo.web.meeting_form import FormError, Person, person_chip, posted_people
 from specivo.web.meeting_series_view import WEEKDAYS
@@ -79,6 +80,8 @@ class SeriesForm:
     people: list[Person] = field(default_factory=list)
     hidden_people: int = 0
     topics: list[Topic] = field(default_factory=list)
+    #: Standing topics the editor may not see: shown as a count, never posted; the service keeps them.
+    hidden_topics: int = 0
 
     def rule_state(self) -> dict[str, Any]:
         """The rule fields as the recurrence controls' Alpine state starts them (``recurrenceControls``)."""
@@ -141,6 +144,7 @@ def form_from_series(out: MeetingSeriesOut) -> SeriesForm:
         people=people,
         hidden_people=hidden_people(out),
         topics=[Topic(t.issue_ref, f"{t.issue_ref} {t.subject}") for t in out.topics],
+        hidden_topics=out.hidden_topics,
         **_rule_fields(out.recurrence, zone),
     )
 
@@ -161,7 +165,7 @@ def _topics(data: FormData) -> list[Topic]:
     return list(seen.values())
 
 
-def read_form(data: FormData, hidden_people: int = 0) -> SeriesForm:
+def read_form(data: FormData, hidden_people: int = 0, hidden_topics: int = 0) -> SeriesForm:
     """The posted form, as typed; participants whose token is malformed or new guests are dropped."""
     posted_days = {v for v in data.getlist("byday") if isinstance(v, str)}
     ends = _text(data, "ends")
@@ -187,6 +191,7 @@ def read_form(data: FormData, hidden_people: int = 0) -> SeriesForm:
         people=[p for p in posted_people(data) if p.kind in ("u", "x")],
         hidden_people=hidden_people,
         topics=_topics(data),
+        hidden_topics=hidden_topics,
     )
 
 
@@ -236,7 +241,7 @@ def _end(form: SeriesForm) -> dict[str, Any]:
     return {}
 
 
-def rule(form: SeriesForm) -> SeriesRecurrence:
+def rule(form: SeriesForm) -> SeriesRecurrenceIn:
     """The rule the form describes; a part that cannot be read is the form's error on that field."""
     if form.freq not in FREQS:
         raise FormError({"freq": _("Choose how often the series repeats.")})
@@ -258,7 +263,7 @@ def rule(form: SeriesForm) -> SeriesRecurrence:
         **_end(form),
     }
     try:
-        return SeriesRecurrence(**parts)
+        return SeriesRecurrenceIn(**parts)
     except PydanticValidationError:
         raise FormError({"recurrence": _("Check the repeat settings.")}) from None
 

@@ -1,24 +1,25 @@
 <header class="header">
   <button class="hamburger" aria-label="{{ _('Menu') }}">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
   </button>
-  <form class="header-search" action="{{ base }}/search/" method="get">
+  <form class="header-search" role="search" action="{{ base }}/search/" method="get">
     <input type="hidden" name="mode" value="hybrid">
     <input type="hidden" name="scope" value="all">
     {% if project and project.key %}<input type="hidden" name="project_key" value="{{ project.key }}">{% endif %}
-    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-    <input type="text" name="q" placeholder="{{ _('Search issues, wiki, projects...') }}" id="global-search">
+    <svg aria-hidden="true" focusable="false" class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+    <input type="text" name="q" placeholder="{{ _('Search issues, wiki, projects...') }}" id="global-search" aria-label="{{ _('Search issues, wiki, projects') }}" aria-keyshortcuts="Meta+K Control+K">
     <button type="submit" class="header-search-btn" aria-label="{{ _('Search') }}">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     </button>
-    <kbd>&#8984;K</kbd>
+    <kbd aria-hidden="true">&#8984;K</kbd>
   </form>
 
   <div class="header-actions">
-    <div class="font-toggle" title="{% trans %}Font size{% endtrans %}">
-      <button class="active" data-font="" style="font-size:12px">A</button>
-      <button data-font="font-md" style="font-size:15px">A</button>
-      <button data-font="font-lg" style="font-size:18px">A</button>
+    {# Each button carries its own name and pressed state (font-toggle.js keeps it in step). #}
+    <div class="font-toggle" role="group" aria-label="{{ _('Font size') }}" title="{{ _('Font size') }}">
+      <button type="button" class="active" data-font="" aria-pressed="true" aria-label="{{ _('Small text') }}" style="font-size:12px">A</button>
+      <button type="button" data-font="font-md" aria-pressed="false" aria-label="{{ _('Medium text') }}" style="font-size:15px">A</button>
+      <button type="button" data-font="font-lg" aria-pressed="false" aria-label="{{ _('Large text') }}" style="font-size:18px">A</button>
     </div>
 
     {# The signed-in user's running timer (``active_timer``, put in every
@@ -28,7 +29,7 @@
     {% set _t = active_timer.elapsed_seconds %}
     {% set _elapsed = '%d:%02d:%02d' | format(_t // 3600, (_t % 3600) // 60, _t % 60) %}
     {% set _timer_label = active_timer.issue_key or active_timer.project_key %}
-    <div class="dropdown sp-header-timer" x-data="headerTimer" data-elapsed="{{ _t }}" data-i18n='{{ {
+    <div class="sp-header-timer" x-data="headerTimer" data-elapsed="{{ _t }}" data-i18n='{{ {
       "loadFailed": _("Could not load the activities."),
       "stopFailed": _("Could not stop the timer."),
       "discardFailed": _("Could not discard the timer."),
@@ -42,9 +43,9 @@
         <span class="sp-header-timer-key">{{ _timer_label }}</span>
         <span id="sp-header-timer-elapsed" class="timer-elapsed" x-text="elapsedLabel">{{ _elapsed }}</span>
       </button>
-      <div class="dropdown-menu dropdown-menu-end timer-dropdown">
+      <div class="dropdown-menu timer-dropdown">
         <div class="timer-dropdown-header">
-          <svg class="sp-timer-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+          <svg aria-hidden="true" focusable="false" class="sp-timer-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
           <div>
             <div class="sp-timer-title">{% trans %}Time Tracking{% endtrans %}</div>
             <div class="sp-timer-subtitle">{% trans %}Timer running{% endtrans %}</div>
@@ -62,8 +63,8 @@
           <div class="timer-big-display" x-text="elapsedLabel">{{ _elapsed }}</div>
 
           <div class="timer-actions" x-show="isIdle">
-            <button type="button" class="sp-btn sp-btn-primary sp-timer-stop" @click="openStop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg> {% trans %}Stop & log{% endtrans %}</button>
-            <button type="button" class="sp-btn sp-btn-ghost sp-timer-discard" @click="askDiscard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg> {% trans %}Discard{% endtrans %}</button>
+            <button type="button" class="sp-btn sp-btn-primary" @click="openStop"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg> {% trans %}Stop & log{% endtrans %}</button>
+            <button type="button" class="sp-btn sp-btn-ghost" @click="askDiscard"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg> {% trans %}Discard{% endtrans %}</button>
           </div>
 
           <form class="sp-timer-form" x-show="isStopping" x-cloak @submit.prevent="stop">
@@ -76,7 +77,7 @@
             <label class="sp-timer-label" for="sp-timer-comment">{% trans %}Comment{% endtrans %}</label>
             <input id="sp-timer-comment" class="sp-timer-input" type="text" maxlength="1024" x-model="comments" placeholder="{{ _('Comment (optional)') }}">
             <div class="timer-actions">
-              <button type="submit" class="sp-btn sp-btn-primary sp-timer-log" :disabled="cannotStop">{% trans %}Log time{% endtrans %}</button>
+              <button type="submit" class="sp-btn sp-btn-primary" :disabled="cannotStop">{% trans %}Log time{% endtrans %}</button>
               <button type="button" class="sp-btn sp-btn-ghost" @click="cancel">{% trans %}Cancel{% endtrans %}</button>
             </div>
           </form>
@@ -107,7 +108,7 @@
     {% set _hn = header_notifications %}
     {% set _unread = _hn.unread %}
     {% set _badge = '99+' if _unread > 99 else _unread | string %}
-    <div class="dropdown sp-notif-bell" x-data="notificationBell" data-unread-count="{{ _unread }}" data-announce="{{ 'true' if _hn.live_announcements else 'false' }}" data-i18n='{{ {
+    <div class="sp-notif-bell" x-data="notificationBell" data-unread-count="{{ _unread }}" data-announce="{{ 'true' if _hn.live_announcements else 'false' }}" data-i18n='{{ {
       "label": _("Notifications"),
       "labelOne": ngettext("Notifications, %(num)s unread", "Notifications, %(num)s unread", 1),
       "labelOther": ngettext("Notifications, %(num)s unread", "Notifications, %(num)s unread", 2),
@@ -123,7 +124,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
         <span class="sp-notif-badge" aria-hidden="true"{% if not _unread %} hidden{% endif %} :hidden="hasNoUnread" x-text="badgeText">{{ _badge }}</span>
       </button>
-      <div class="dropdown-menu dropdown-menu-end sp-notif-dropdown" id="sp-notif-popup">
+      <div class="dropdown-menu sp-notif-dropdown" id="sp-notif-popup">
         <div class="sp-notif-popup-header">
           <h2 class="sp-notif-popup-title">{% trans %}Notifications{% endtrans %}</h2>
           <button type="button" class="sp-notif-mark-all" :disabled="busy" @click="markAllRead">{% trans %}Mark all read{% endtrans %}</button>
@@ -133,7 +134,7 @@
         {# The popup fragment (GET /partials/notifications/popup/) goes here. #}
         <div class="sp-notif-popup-body" x-ref="list" @click="onListClick" @mouseenter="holdList" @mouseleave="releaseList" @focusin="holdList" @focusout="releaseListOnBlur"></div>
         {# Until the list has loaded (or when it fails), the link to the full page is still offered. #}
-        <div class="sp-notif-popup-footer sp-notif-popup-fallback" x-show="isNotLoaded">
+        <div class="sp-notif-popup-footer" x-show="isNotLoaded">
           <a href="{{ base }}/my/notifications/">{% trans %}View all notifications{% endtrans %}</a>
         </div>
       </div>
@@ -145,18 +146,18 @@
 
     {% if anonymous %}
     <a class="sp-btn sp-btn-primary sp-anon-signin" href="{{ sign_in_url() }}">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
       <span class="sp-anon-signin-label">{% trans %}Sign in{% endtrans %}</span>
     </a>
     {% endif %}
 
     {% if user is defined and user and not anonymous %}
-    <div class="dropdown">
+    <div>
       <div class="header-user" data-bs-toggle="dropdown" aria-expanded="false" style="cursor:pointer">
         <div class="header-user-avatar"{% if user.avatar_url %} style="background-image:url('{{ user.avatar_url }}');background-size:cover;background-position:center;color:transparent;"{% elif user.preferences.avatar_color|default('') %} style="background:{{ user.preferences.avatar_color }}"{% endif %}>{{ user.login[:2] | upper if user.login else '?' }}</div>
         <span class="header-user-name">{{ user.firstname if user.firstname else user.login }}</span>
       </div>
-      <div class="dropdown-menu dropdown-menu-end user-dropdown">
+      <div class="dropdown-menu user-dropdown">
         <div class="user-dropdown-header">
           <div class="header-user-avatar" style="width:36px;height:36px;font-size:13px;{% if user.avatar_url %}background-image:url('{{ user.avatar_url }}');background-size:cover;background-position:center;color:transparent;{% elif user.preferences.avatar_color|default('') %}background:{{ user.preferences.avatar_color }};{% endif %}">{{ user.login[:2] | upper }}</div>
           <div>
@@ -166,15 +167,15 @@
         </div>
         <div class="user-dropdown-divider"></div>
         <a class="user-dropdown-item" href="{{ base }}/my/profile/">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           {% trans %}Profile{% endtrans %}
         </a>
         <a class="user-dropdown-item" href="{{ base }}/my/preferences/">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
           {% trans %}Preferences{% endtrans %}
         </a>
         <a class="user-dropdown-item" href="{{ base }}/my/api-keys/">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.78 7.78 5.5 5.5 0 017.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.78 7.78 5.5 5.5 0 017.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
           {% trans %}API Keys{% endtrans %}
         </a>
         {% if not user.is_service_account %}
@@ -183,19 +184,19 @@
           {% trans %}Calendar feeds{% endtrans %}
         </a>
         <a class="user-dropdown-item" href="{{ base }}/my/ai-subscriptions/">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
           {% trans %}AI subscriptions{% endtrans %}
         </a>
         <a class="user-dropdown-item" href="{{ base }}/my/ai-billing-accounts/" data-testid="user-menu-ai-billing-accounts">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10h18M5 10V20M19 10V20M9 10v10M15 10v10M3 20h18M12 3l9 5H3z"/></svg>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10h18M5 10V20M19 10V20M9 10v10M15 10v10M3 20h18M12 3l9 5H3z"/></svg>
           {% trans %}AI billing accounts{% endtrans %}
         </a>
         <a class="user-dropdown-item" href="{{ base }}/my/ai-reimbursement-claims/" data-testid="user-menu-ai-reimbursement-claims">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
           {% trans %}AI reimbursement claims{% endtrans %}
         </a>
         <a class="user-dropdown-item" href="{{ base }}/my/ai-usage/" data-testid="user-menu-ai-usage">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
           {% trans %}My AI usage{% endtrans %}
         </a>
         {% endif %}
@@ -203,7 +204,7 @@
         <form class="sp-signout-form" method="post" action="{{ base }}/logout/">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="user-dropdown-item user-dropdown-logout">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
             {% trans %}Sign out{% endtrans %}
           </button>
         </form>

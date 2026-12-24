@@ -1,4 +1,4 @@
-"""Meetings: list, show, read a transcript, create, update, import a transcript, map speakers.
+"""Meetings: list, show, read a transcript, create, update, import a transcript, map speakers, series speakers.
 
 Like every tool call, each runs inside ``held_audit`` (``specivo.mcp.app._get_session_and_user``):
 a refusal row that only the person an agent acts for caused is written after
@@ -13,6 +13,7 @@ from pydantic import Field
 
 from specivo.mcp.annotations import TOOL_ANNOTATIONS
 from specivo.mcp.app import _get_session_and_user, mcp
+from specivo.mcp.tools.meeting_series import _series_speakers
 from specivo.mcp.tools.meeting_transcripts import (
     READ_LIMIT_DEFAULT,
     SpeakerMapping,
@@ -108,19 +109,20 @@ async def specivo_list_meetings(
     annotations=TOOL_ANNOTATIONS["specivo_show_meeting"],
     summary=(
         "Show a meeting (ref meeting:ACME/12): times in your zone, status, transcript size, recording, agenda, "
-        "notes. include= adds participants, speakers, links, excerpts, action_items, agenda (from its series)."
+        "notes. include= adds participants, speakers, links, excerpts, action_items, proposals, agenda."
     ),
-    params={"ref": "", "include": "Any of: participants, speakers, links, excerpts, action_items, agenda."},
+    params={"ref": "", "include": "Any of: participants, speakers, links, excerpts, action_items, proposals, agenda."},
 )
 async def specivo_show_meeting(
     ref: Ref,
     include: Annotated[
-        list[Literal["participants", "speakers", "links", "excerpts", "action_items", "agenda"]] | None,
+        list[Literal["participants", "speakers", "links", "excerpts", "action_items", "proposals", "agenda"]] | None,
         Field(
             description=(
                 "Extra parts: participants, speakers (transcript labels and who they are), links (attached issues "
                 "and pages you may see, and the passage links with their excerpts' parts), excerpts (the cited "
-                "selections of passages, with their parts), action_items, agenda (the series' standing topics, "
+                "selections of passages, with their parts), action_items, proposals (open ones in full, a count of "
+                "the decided), agenda (the series' standing topics, "
                 "open action items of earlier meetings, the previous meeting's open issues)."
             )
         ),
@@ -390,7 +392,8 @@ async def specivo_update_meeting(  # noqa: PLR0913
         "format": "Detected when omitted.",
         "mode": "replace (default) or append.",
         "offset_ms": "Added to every time (for append).",
-        "force": "Replace despite links or redactions.",
+        "force_links": "Confirm a replace removes links.",
+        "force_redactions": "Confirm redacted text comes back.",
         "filename": "Helps detect the format.",
         "dry_run": "true: report only (default).",
     },
@@ -402,12 +405,13 @@ async def specivo_import_transcript(
         Field(
             description=(
                 "The transcript file's text, at most 1 MB as UTF-8 (larger files go through the REST API): "
-                "WebVTT, SRT, WhisperX or Whisper JSON, plain 'Name: text' lines, or Specivo JSON."
+                "WebVTT, SRT, WhisperX or Whisper JSON, plain 'Name: text' lines, Specivo JSON, "
+                "or the JSON transcript of Specivo Speech."
             )
         ),
     ],
     format: Annotated[
-        Literal["vtt", "srt", "whisperx_json", "plain", "specivo_json"] | None,
+        Literal["vtt", "srt", "whisperx_json", "plain", "specivo_json", "speech-transcript"] | None,
         Field(description="The format; detected from the content (and filename) when omitted."),
     ] = None,
     mode: Annotated[
@@ -417,9 +421,24 @@ async def specivo_import_transcript(
     offset_ms: Annotated[
         int, Field(description="Milliseconds added to every passage time, e.g. for a second recording appended.", ge=0)
     ] = 0,
-    force: Annotated[
+    force_links: Annotated[
         bool,
-        Field(description="Replace even when passages carry links, or import into a redacted transcript (audited)."),
+        Field(
+            description=(
+                "Confirm that a replace removes the links, decisions and action items on the current passages "
+                "(audited)."
+            )
+        ),
+    ] = False,
+    force_redactions: Annotated[
+        bool,
+        Field(
+            description=(
+                "Confirm that importing into a transcript with redactions brings the file's text back, "
+                "hidden words too (audited). Not enough over MCP: importing over redactions needs an "
+                "instance administrator in the browser."
+            )
+        ),
     ] = False,
     filename: Annotated[str | None, Field(description="The file's name, which helps detect the format.")] = None,
     dry_run: Annotated[
@@ -433,15 +452,23 @@ async def specivo_import_transcript(
     back (format, passages, speaker labels with counts, warnings with their
     line numbers, the first passages); nothing is stored. With dry_run=false
     it is imported: replace (the default) replaces the transcript and gives
-    the new passages new numbers, refused while passages carry links unless
-    force; append adds after the last passage. A file the parser cannot read
+    the new passages new numbers; append adds after the last passage. Two
+    flags confirm two different consequences, and neither implies the other:
+    force_links for a replace that removes links on the current passages,
+    force_redactions for a transcript with redactions, whose hidden words the
+    file brings back. Without the one needed the import is refused and the
+    error names the flag (both when both apply). They replace the old single
+    force flag. A flag is a confirmation, not a right: importing over a
+    transcript with redactions needs an instance administrator in the
+    browser, so over MCP it is always refused (transcript_redactions_forbidden),
+    whatever the flags. A file the parser cannot read
     returns its errors with line numbers as the answer, and nothing is stored.
     After an import, speaker labels are matched to people where the name is
     unambiguous; map the rest with specivo_meeting_speakers. An agent acting
     for a person needs that person to hold manage_meetings and open the
     meeting. Audited.
     """
-    data = TranscriptIn(content, format, mode, offset_ms, force, filename, dry_run)
+    data = TranscriptIn(content, format, mode, offset_ms, force_links, force_redactions, filename, dry_run)
     async with _get_session_and_user() as (session, user):
         return await _import_transcript(session, user, ref, data)
 
@@ -500,3 +527,33 @@ async def specivo_meeting_speakers(
     mapping = SpeakerMapping(speaker_id, label, user, external_name, nobody, add_participant)
     async with _get_session_and_user() as (session, caller):
         return await _meeting_speakers(session, caller, ref, op, mapping)
+
+
+@mcp.tool(
+    user_text=UserText.NAMES,
+    annotations=TOOL_ANNOTATIONS["specivo_series_speakers"],
+    summary="A meeting series' remembered speaker labels: op='list', or op='forget' (manage_meetings) a memory_id.",
+    params={"project_key": "", "series_id": "The series id.", "op": "", "memory_id": "forget: #id from op='list'."},
+)
+async def specivo_series_speakers(
+    project_key: Annotated[str, Field(description="Project key, e.g. ACME.")],
+    series_id: Annotated[
+        int, Field(description="The meeting series id (shown as 'Series id' by specivo_show_meeting).", gt=0)
+    ],
+    op: Annotated[Literal["list", "forget"], Field(description="list (default) or forget.")] = "list",
+    memory_id: Annotated[
+        int | None, Field(description="For forget: the remembered label's #id from op='list'.", gt=0)
+    ] = None,
+) -> str:
+    """List the speaker labels a meeting series remembers, or forget one.
+
+    When someone maps a speaker label by hand in a meeting of a series, the
+    series remembers the label (as first heard) and the person, and the next
+    transcript import maps that label by itself. op='list' prints each label
+    with its #id and who it maps to (a user, a guest, or "Someone" you may not
+    list). op='forget' needs manage_meetings and memory_id; the next import
+    then asks who the label is. A series you may not open is "not found", the
+    same as one that does not exist. Audited.
+    """
+    async with _get_session_and_user() as (session, caller):
+        return await _series_speakers(session, caller, project_key, series_id, op, memory_id)

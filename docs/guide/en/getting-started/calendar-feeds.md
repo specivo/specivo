@@ -73,7 +73,12 @@ and a project feed turns empty if you lose access to the project.
     updates.
 
 Calendar applications decide how often they check a feed. Specivo asks for every 15 minutes, but
-some applications check only every few hours, so a change can take a while to appear.
+some applications check only every few hours, so a change can take a while to appear. A change to
+the feed itself (its name, or what it includes) shows the next time the application checks.
+
+A feed answers up to 60 requests an hour, and a project feed up to 240, because a team often
+shares one project feed address. An application that checks more often gets "too many requests"
+for a while and tries again later.
 
 **Keep the address private.** Anyone who has it can read the items in the feed, without signing in.
 Do not paste it into chats, tickets or shared documents.
@@ -96,6 +101,23 @@ Rotate a feed when you think its address got out, or when you lost it.
 applications get "not found" and stop showing new changes (most keep the events they already
 fetched until you remove the subscription there). A revoked feed cannot be brought back; create a
 new one instead.
+
+## When feeds are revoked for you
+
+Specivo revokes all of your feeds at once, as it ends your other sign-ins and keys, when:
+
+- you use **sign out everywhere**;
+- you set a new password because you had to (an administrator set your password, or the old one
+  expired), or you reset it with the "forgot password" email link; changing your password because
+  you want to keeps your feeds;
+- your email address changes (you confirm a new one, or an administrator sets it);
+- an administrator resets your password, revokes your feeds, signs you out everywhere, or
+  deactivates your account;
+- your organisation's identity provider removes your account.
+
+Their addresses stop working at once. Create new feeds and subscribe to them again; reactivating an
+account does not bring the old feeds back. If you think a feed address got out, rotate or revoke
+that feed yourself.
 
 ## When feeds are turned off
 

@@ -32,7 +32,7 @@ from specivo.services.issue_service import IssueService
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.lookups import StatusFactory
 from tests.factories.user import AdminUserFactory
-from tests.integration.on_behalf_rest import UNSEEN, headers, hidden, send
+from tests.integration.on_behalf_rest import UNSEEN, headers, hidden, send, send_in_browser
 from tests.integration.on_behalf_writes_world import World, build_world, grant, stored_issue
 from tests.integration.scenario_surfaces import cookie
 
@@ -247,19 +247,19 @@ async def test_moving_an_agent_lists_the_previous_persons_private_issues_and_una
     key = await _private_for_agent(db_session, w)
     agent = w.user("for_alex")
     url = f"/admin/users/{agent.id}/works-for/hidden-issues/"
-    assert (await send(client, w, "admin", "GET", url)).json()["issues"] == []
+    assert (await send_in_browser(client, w, "admin", "GET", url)).json()["issues"] == []
 
     agent.works_for_id = w.user("dana").id
     await db_session.commit()
 
-    listed = await send(client, w, "admin", "GET", url)
+    listed = await send_in_browser(client, w, "admin", "GET", url)
     assert listed.status_code == 200, listed.text
     assert [i["key"] for i in listed.json()["issues"]] == [key]
     hidden(await send(client, w, "for_alex", "GET", f"/issues/{key}/"), "Private plan")
     page = await client.get(f"/admin/users/{agent.id}/", cookies=cookie(w.user("admin")))
     assert 'data-testid="works-for-hidden-issues"' in page.text and key in page.text
 
-    done = await send(client, w, "admin", "POST", f"{url}unassign/")
+    done = await send_in_browser(client, w, "admin", "POST", f"{url}unassign/")
     assert done.status_code == 200, done.text
     assert done.json() == {"issues": [], "unassigned": [key]}
     stmt = select(Issue.assigned_to_id).where(Issue.project_key == w.home.key, Issue.subject == "Private plan")
@@ -283,7 +283,7 @@ async def test_the_hidden_issue_list_skips_issue_tracking_off_and_an_inactive_pe
     agent.works_for_id = w.user("dana").id
     await db_session.commit()
     url = f"/admin/users/{agent.id}/works-for/hidden-issues/"
-    assert [i["key"] for i in (await send(client, w, "admin", "GET", url)).json()["issues"]] == [key]
+    assert [i["key"] for i in (await send_in_browser(client, w, "admin", "GET", url)).json()["issues"]] == [key]
 
     # An issue dana sees by her roles stays off the list while issue tracking is off.
     open_issue = await IssueService().create(
@@ -294,7 +294,7 @@ async def test_the_hidden_issue_list_skips_issue_tracking_off_and_an_inactive_pe
     )
     await db_session.commit()
     await _issues_off(db_session, w)
-    off = await send(client, w, "admin", "GET", url)
+    off = await send_in_browser(client, w, "admin", "GET", url)
     assert off.status_code == 200, off.text
     assert [i["key"] for i in off.json()["issues"]] == [key]
     assert open_issue.display_key not in off.text
@@ -303,7 +303,7 @@ async def test_the_hidden_issue_list_skips_issue_tracking_off_and_an_inactive_pe
     await db_session.commit()
     clear_role_cache(db_session)
 
-    done = await send(client, w, "admin", "POST", f"{url}unassign/")
+    done = await send_in_browser(client, w, "admin", "POST", f"{url}unassign/")
     assert done.status_code == 200, done.text
     assert done.json() == {"issues": [], "unassigned": []}
     stmt = select(Issue.assigned_to_id).where(Issue.project_key == w.home.key, Issue.subject == "Private plan")

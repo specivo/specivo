@@ -119,6 +119,8 @@ jobs:
       ALLOW_INSECURE_SECRET_KEY: "true"
       # Bundle-serving tests fail instead of skipping when the build is missing.
       SPECIVO_REQUIRE_BUNDLES: "1"
+      # The ffprobe sandbox tests (Landlock, seccomp) fail instead of skipping when the runner lacks them.
+      SPECIVO_REQUIRE_SANDBOX: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -91,14 +91,18 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
 ENTRYPOINT ["/entrypoint.sh"]
 # On SIGTERM, requests still running after 5 s (open WebSockets and MCP streams among them) are
 # cancelled, so the shutdown runs (their audit rows get a 3 s grace) before Docker's stop timeout.
-CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "65536", "--timeout-graceful-shutdown", "5"]
+# --http: an answer left unfinished (a recording cut for reading too slowly) resets its connection
+# instead of waiting for the reader to drain it (specivo/core/http_protocol.py).
+CMD ["uvicorn", "specivo.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "65536", "--timeout-graceful-shutdown", "5", "--http", "specivo.core.http_protocol:AbortingHttpToolsProtocol"]
 
 
-# Only celery-media needs the distro's ffprobe, which Debian ships in ffmpeg.
+# Only celery-media needs the distro's ffprobe, which Debian ships in ffmpeg. Each run is
+# sandboxed with prlimit (util-linux) and seccomp (libseccomp2, through ctypes): both are in
+# the base image already, named here so the media image never loses them.
 FROM runtime AS media
 USER root
 RUN apt-get update -qq \
-    && apt-get install -y -qq --no-install-recommends ffmpeg \
+    && apt-get install -y -qq --no-install-recommends ffmpeg libseccomp2 util-linux \
     && rm -rf /var/lib/apt/lists/*
 USER $SPECIVO_UID:$SPECIVO_GID
 

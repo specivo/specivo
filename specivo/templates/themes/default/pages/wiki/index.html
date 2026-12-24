@@ -45,7 +45,7 @@
       <ul style="list-style: none; padding-left: {{ '0' if parent_id is none else 'var(--sp-space-lg)' }}; margin: 0;">
         {% for p in page_tree[parent_id] %}
         <li style="margin-bottom: var(--sp-space-xs);">
-          <div style="display: flex; align-items: center; gap: var(--sp-space-sm); padding: var(--sp-space-xs) var(--sp-space-sm); border-radius: var(--sp-radius, 4px);">
+          <div style="display: flex; align-items: center; gap: var(--sp-space-sm); padding: var(--sp-space-xs) var(--sp-space-sm); border-radius: 4px;">
             {% if page_tree.get(p.id) %}
             <button @click="expanded[{{ p.id }}] = !expanded[{{ p.id }}]" style="background: none; border: none; cursor: pointer; padding: 0; color: var(--sp-text-muted);">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14" :style="expanded[{{ p.id }}] ? 'transform: rotate(90deg)' : ''"><path d="M9 18l6-6-6-6"/></svg>

@@ -71,7 +71,9 @@ def plan_view(plan: SchedulePlanOut, requested: set[str]) -> dict[str, Any]:
     ``followers`` are the moves of issues that were not requested (the
     cascade). ``simple`` is true when the change moves nothing else, nothing
     blocks it and nothing hidden follows it: the page then saves without
-    showing the dialog.
+    showing the dialog. ``move_count`` and ``requested_count`` give the
+    confirmation shown after the reload: every issue the cascade moves, or
+    only the requested ones that change ("Change only").
     """
     followers = [m for m in plan.moves if m.issue not in requested]
     unsure = bool(plan.may_move) or plan.hidden_affected
@@ -80,6 +82,7 @@ def plan_view(plan: SchedulePlanOut, requested: set[str]) -> dict[str, Any]:
         "followers": followers,
         "blocked": [BlockedRow(b.issue, b.subject, _block_reason(b.reason, b.message)) for b in plan.blocked],
         "move_count": len(plan.moves),
+        "requested_count": sum(1 for m in plan.moves if m.issue in requested),
         "simple": not followers and not plan.blocked and not unsure,
     }
 
@@ -143,9 +146,11 @@ def bulk_dates_config() -> dict[str, Any]:
         "i18n": {
             "selected": plural_forms("%(num)s issue selected", "%(num)s issues selected"),
             "none": _("No issues selected"),
+            "where": _("The date fields are above the table."),
             "pickIssue": _("Select at least one issue."),
             "pickDate": _("Enter a start date, a due date or both."),
             "failed": _("Some dates could not be saved. Reload the page to see what changed."),
+            "saved": _("Dates saved."),
         },
     }
 

@@ -7,11 +7,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from specivo.conversations.schemas.transcript_review import TranscriptChangeOut
 from specivo.schemas.excerpt import ExcerptPartOut, SelectionIn
 from specivo.schemas.meeting import ParticipantUserOut
 
 LinkType = Literal["discussed", "created_from", "action_for"]
 TargetType = Literal["issue", "wiki_page"]
+#: ``copied``: the quote's passages are known; ``unknown``: the issue may hold words of any passage of the meeting.
+QuoteCopyState = Literal["copied", "unknown"]
+#: Why an issue created from passages did not get the quote: not asked for, the meeting has redactions, or the
+#: selection has no words left to copy.
+QuoteNotCopiedReason = Literal["not_requested", "meeting_has_redactions", "no_words"]
 
 
 class PassageLinkCreate(SelectionIn):
@@ -78,16 +84,67 @@ class PassageLinkOut(BaseModel):
     target_title: str
     url: str
     provenance: LinkProvenanceOut
+    #: Whether the link's issue was created with a copy of the quoted words (``created_from`` links only; null: none).
+    quote_copy: QuoteCopyState | None = None
 
 
 class PassageIssueOut(BaseModel):
-    """The issue created from a passage, and the ``created_from`` link."""
+    """The issue created from a passage, and the ``created_from`` link.
+
+    ``quote_copied`` is false with ``quote_not_copied_reason``
+    ``meeting_has_redactions`` when the meeting has a redaction: then only the
+    link (and, in the meeting's project, its anchor) is written, whatever
+    ``copy_quote`` asked, so no words of a redacted transcript leave the meeting.
+    """
 
     issue_id: int
     issue_ref: str
     url: str
     quote_copied: bool
+    quote_not_copied_reason: QuoteNotCopiedReason | None = None
     link: PassageLinkOut
+
+
+#: What holds a copy: an issue (``ACME-12``) or a decision (``decision:ACME/3``).
+QuoteCopyKind = Literal["issue", "decision"]
+
+
+class QuoteCopyItemOut(BaseModel):
+    """An issue or a decision that holds a copy of words from the meeting, as the reader may see it."""
+
+    kind: QuoteCopyKind
+    ref: str
+    title: str
+    url: str
+    #: ``unknown``: made without the quote (an issue from passages or from an action item, a decision from
+    #: a selection), before copies were recorded, or before an import or a passage delete: it may hold the words.
+    quote_copy: QuoteCopyState
+
+
+class QuoteCopiesOut(BaseModel):
+    """The issues and decisions that still hold a copy of words a redaction hid.
+
+    A redaction changes the transcript only: these items (their text and
+    history) keep the words as they were copied, so whoever redacts may need
+    to edit them. ``issues`` and ``decisions`` are the ones the reader may
+    see; ``hidden_count`` counts the others of both kinds, which someone who
+    can see them has to edit.
+    """
+
+    issues: list[QuoteCopyItemOut] = Field(default_factory=list)
+    decisions: list[QuoteCopyItemOut] = Field(default_factory=list)
+    hidden_count: int = 0
+
+
+class PassageRedactOut(TranscriptChangeOut):
+    """The result of a redaction: the passage now, and the issues that still hold a copy of its words."""
+
+    quote_copies: QuoteCopiesOut = Field(default_factory=QuoteCopiesOut)
+    #: Meeting proposals citing the passage (or its lineage) whose quote and text were cleared.
+    proposals_cleared: int = 0
+    #: What accepting those proposals made that may still hold the words (``summary``, ``action_item:<id>``);
+    #: a summary still equal to the accepted text was replaced by the placeholder.
+    proposal_results: list[str] = Field(default_factory=list)
 
 
 class QuotePassageOut(BaseModel):
@@ -119,7 +176,9 @@ class MeetingQuoteOut(BaseModel):
     parts (``truncated``); redacted words show as the placeholder.
     ``passage_number``, ``speaker`` and ``start_ms`` are of the first passage;
     ``anchor`` points at it. ``verified`` is whether the meeting's transcript
-    is marked verified.
+    is marked verified. ``span_dropped_at`` (null: never) is when a transcript
+    edit, split or merge last changed the words an offset of the excerpt
+    pointed at, so the quote now shows the whole passage at that end.
     """
 
     link_id: int
@@ -137,3 +196,4 @@ class MeetingQuoteOut(BaseModel):
     truncated: bool
     verified: bool
     provenance: LinkProvenanceOut
+    span_dropped_at: datetime | None = None

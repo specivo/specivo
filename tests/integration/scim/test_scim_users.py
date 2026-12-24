@@ -563,12 +563,12 @@ async def test_service_account_is_never_deactivated(scim: ScimClient, db_session
 
 
 async def test_account_deactivated_in_specivo_is_not_reactivated_by_scim(
-    scim: ScimClient, db_session: AsyncSession, admin_client: AsyncClient
+    scim: ScimClient, db_session: AsyncSession, admin_browser_client: AsyncClient
 ) -> None:
     created = await _create(scim, "scu-banned@example.com")
     res = (await db_session.execute(select(ScimResource).where(ScimResource.scim_id == created["id"]))).scalar_one()
     user = await db_session.get(User, res.user_id)
-    resp = await admin_client.post(f"/api/v1/admin/users/{user.id}/deactivate/")
+    resp = await admin_browser_client.post(f"/api/v1/admin/users/{user.id}/deactivate/")
     assert resp.status_code == 200, resp.text
 
     for attempt in (
@@ -587,7 +587,7 @@ async def test_account_deactivated_in_specivo_is_not_reactivated_by_scim(
     assert user.status == "deactivated"
 
     # An administrator reactivates it; from then on SCIM manages it again.
-    assert (await admin_client.post(f"/api/v1/admin/users/{user.id}/reactivate/")).status_code == 200
+    assert (await admin_browser_client.post(f"/api/v1/admin/users/{user.id}/reactivate/")).status_code == 200
     off = await scim.put(f"/Users/{created['id']}", user_body("scu-banned@example.com", active=False))
     on = await scim.put(f"/Users/{created['id']}", user_body("scu-banned@example.com", active=True))
     assert off.json()["active"] is False and on.json()["active"] is True

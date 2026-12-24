@@ -3,11 +3,20 @@ services:
     image: nginx:1-alpine
     environment:
       STEALTH_PREFIX: ${STEALTH_PREFIX:-}
+      # The same two settings the app reads (interpolated from .env, not passed
+      # on as a file): nginx takes the client's address from X-Forwarded-For only
+      # for a connection from these proxies. See "Client addresses behind a proxy"
+      # in the configuration guide.
+      TRUSTED_PROXIES: '${TRUSTED_PROXIES:-["${SPECIVO_NGINX_IP:-10.213.47.2}/32"]}'
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
     ports:
       - "${SPECIVO_PORT:-9933}:80"
     volumes:
       # A template, rendered to conf.d/default.conf with STEALTH_PREFIX filled in.
       - ./nginx/default.conf:/etc/nginx/templates/default.conf.template:ro
+      # Runs before the template (name order), writes the real-IP include from
+      # TRUSTED_PROXIES and TRUSTED_PROXY_HOPS; a bad value stops nginx from starting.
+      - ./nginx/15-specivo-real-ip.sh:/docker-entrypoint.d/15-specivo-real-ip.sh:ro
       - ${SPECIVO_DATA_DIR:-./specivo-data}/logs/nginx:/var/log/nginx
     # nginx sits alone with the api on the `proxy` network, at a fixed address,
     # so the api can trust exactly that address for X-Forwarded-For.

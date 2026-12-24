@@ -31,7 +31,7 @@ def project_key(api_client: httpx.Client) -> str:
 
 def _open_form(page: Page, project_key: str) -> Locator:
     page.goto(f"/projects/{project_key}/settings/")
-    page.get_by_role("link", name="Repositories").click()
+    page.get_by_role("button", name="Repositories", exact=True).click()
     expect(page.get_by_test_id("repositories-card")).to_be_visible()
     page.get_by_role("button", name="Connect a repository").first.click()
     modal = _modal(page)

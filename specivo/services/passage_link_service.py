@@ -53,7 +53,12 @@ Create an issue from passages
     someone with ``manage_meetings`` and ``edit_issues`` on the issue).
     ``copy_quote`` defaults to true only for an open meeting and an issue of
     the meeting's own project; the meeting's anchor is added only there. A
-    later redaction does not reach a copy (wiki section 5, redaction).
+    later redaction does not reach a copy, so the copy is recorded (in
+    ``passage_quote_copies``, which outlives the link) and a redaction lists
+    the issues holding it (``quote_copies``). In a
+    meeting with any redaction the words are never copied, whatever
+    ``copy_quote`` says: the description gets only the anchor (in the
+    meeting's project), and the answer says why (``meeting_has_redactions``).
 
 Mark a selection as a decision
     :meth:`PassageLinkService.mark_decision` records a decision of the
@@ -64,7 +69,9 @@ Mark a selection as a decision
     transcript's lock. Nothing of the passages is copied into the decision:
     its title and statement are the writer's, and its readers (everyone who
     reads the decision log) see the source only when they may open the
-    meeting (``decision_items``).
+    meeting (``decision_items``). The dialog prefills them from the
+    selection, so the decision is recorded as an ``unknown`` quote copy
+    (``quote_copies.record_decision``) and a redaction of the meeting lists it.
 
 Every write stamps provenance (``provenance.stamp``): a person signed in,
 an agent through its key (on behalf of its person, or autonomously). An
@@ -74,6 +81,7 @@ excerpt made on the spot carries the same provenance as the write.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -91,7 +99,7 @@ from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.decision import PassageDecisionCreate
 from specivo.schemas.issue import IssueCreate
-from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate
+from specivo.schemas.passage_link import PassageIssueCreate, PassageLinkCreate, QuoteNotCopiedReason
 from specivo.services.entity_link_types import ISSUE, WIKI_PAGE, meeting_ref
 from specivo.services.excerpt_service import drop_unreferenced_rule_excerpts, lock_transcript, resolve_selection
 from specivo.services.meeting_access import guard, recheck_under_lock
@@ -99,8 +107,14 @@ from specivo.services.meeting_link_service import authorize_target, resolve_targ
 from specivo.services.passage_link_hooks import PENDING_ORIGINS
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.provenance import confirmation_stamp, stamp
+from specivo.services.quote_copies import copy_forbidden
+from specivo.services.quote_copies import record as record_copy
 
 CODE_LINK_EXISTS = "link_exists"
+#: Why the quote was not copied into an issue created from passages (``PassageIssueOut.quote_not_copied_reason``).
+NOT_REQUESTED: QuoteNotCopiedReason = "not_requested"
+MEETING_HAS_REDACTIONS: QuoteNotCopiedReason = "meeting_has_redactions"
+NO_WORDS: QuoteNotCopiedReason = "no_words"
 CODE_NOT_PENDING = "link_not_pending"
 #: A quote copied into an issue is cut to this many code points (a long excerpt would not fit a description).
 COPIED_QUOTE_MAX_CHARS = 20_000
@@ -113,6 +127,16 @@ _LINE_START = re.compile(r"^(\s*)([-+]|\d+\.)(\s)")
 _RULE_LINE = re.compile(r"^[\s\\*_=-]*$")
 # A word joiner after "@" keeps the text as said but no longer names a login (no mention notification).
 _WORD_JOINER = "\u2060"
+
+
+@dataclass(frozen=True, slots=True)
+class CreatedIssue:
+    """An issue created from passages: its ``created_from`` link, whether the quote was copied, and if not why."""
+
+    issue: Issue
+    link: PassageLink
+    copied: bool
+    not_copied_reason: QuoteNotCopiedReason | None
 
 
 def conversations_passage_not_found() -> NotFoundError:
@@ -363,31 +387,23 @@ class PassageLinkService:
 
     async def create_issue(
         self, session: AsyncSession, meeting: Meeting, data: PassageIssueCreate, actor: User
-    ) -> tuple[Issue, PassageLink, bool]:
-        """Create an issue from the selection of ``data`` and link it ``created_from``; ``(issue, link, copied)``."""
+    ) -> CreatedIssue:
+        """Create an issue from the selection of ``data`` and link it ``created_from``; see the module docstring."""
         from specivo.services.issue_service import IssueService
-        from specivo.services.project_service import ProjectService
 
-        projects = ProjectService()
-        if data.project_key:
-            project = await projects.get_readable_by_key(session, data.project_key.upper(), actor)
-        else:
-            found = await session.get(Project, meeting.project_id)
-            if found is None:  # pragma: no cover - the meeting's project is there
-                raise conversations_passage_not_found()
-            project = found
-        if not await check_permission(actor, project.id, Permission.ADD_ISSUES, session):
-            raise PermissionDeniedError(_("You do not have permission to create issues in this project"))
+        project = await self._issue_project(session, meeting, data, actor)
         await guard(session, actor, Permission.ADD_ISSUES, project.id)
         await guard(session, actor, Permission.VIEW_MEETINGS, meeting.project_id, meeting=meeting)
         await recheck_under_lock(session, actor, Permission.VIEW_MEETINGS, meeting)
         await lock_transcript(session, meeting)
         excerpt = await resolve_selection(session, meeting, data, actor)
-        copy = data.copy_quote if data.copy_quote is not None else _copies_by_default(meeting, project)
-        description = data.description or ""
-        if copy:
-            quote = await self._quote_markdown(session, meeting, project, excerpt.id)
-            description = f"{description}\n\n{quote}" if description else quote
+        # Read under the transcript's lock, which a redaction takes too: none can slip in before the copy.
+        redacted = await copy_forbidden(session, meeting)
+        wanted = data.copy_quote if data.copy_quote is not None else _copies_by_default(meeting, project)
+        quote = await self._quote(session, excerpt.id)
+        copy_words = quote is not None and wanted and not redacted
+        added = _issue_text(meeting, project, excerpt, quote if copy_words else None, redacted=redacted)
+        description = "\n\n".join(text for text in (data.description or "", added) if text)
         issue = await IssueService().create(
             session,
             project,
@@ -402,24 +418,74 @@ class PassageLinkService:
             actor,
         )
         link = await self._insert(session, meeting, excerpt.id, LINK_CREATED_FROM, (ISSUE, issue.id), actor)
-        return issue, link, copy
+        # Copy or not, the issue is recorded: its subject and description are the caller's words, which may
+        # hold the selection's (the dialog fills the subject from them). Every selected passage counts, also past
+        # a cut quote.
+        await record_copy(session, link, excerpt, quote if copy_words else None)
+        await session.flush()
+        if copy_words:
+            return CreatedIssue(issue, link, copied=True, not_copied_reason=None)
+        reason = MEETING_HAS_REDACTIONS if redacted else (NOT_REQUESTED if not wanted else NO_WORDS)
+        return CreatedIssue(issue, link, copied=False, not_copied_reason=reason)
 
-    async def _quote_markdown(self, session: AsyncSession, meeting: Meeting, project: Project, excerpt_id: int) -> str:
-        """The excerpt as a Markdown block quote (``…`` between parts), with the meeting's anchor; text escaped."""
+    async def _issue_project(
+        self, session: AsyncSession, meeting: Meeting, data: PassageIssueCreate, actor: User
+    ) -> Project:
+        """The project of the new issue (the meeting's by default), where *actor* may add issues (403, 404)."""
+        from specivo.services.project_service import ProjectService
+
+        if data.project_key:
+            project = await ProjectService().get_readable_by_key(session, data.project_key.upper(), actor)
+        else:
+            found = await session.get(Project, meeting.project_id)
+            if found is None:  # pragma: no cover - the meeting's project is there
+                raise conversations_passage_not_found()
+            project = found
+        if not await check_permission(actor, project.id, Permission.ADD_ISSUES, session):
+            raise PermissionDeniedError(_("You do not have permission to create issues in this project"))
+        return project
+
+    async def _quote(self, session: AsyncSession, excerpt_id: int) -> conversations.ExcerptQuote | None:
+        """The excerpt's words to copy, cut to :data:`COPIED_QUOTE_MAX_CHARS`; None when there are none."""
         quotes = await conversations.excerpt_quotes(
             session, [excerpt_id], conversations.KIND_MEETING, COPIED_QUOTE_MAX_CHARS
         )
         quote = quotes.get(excerpt_id)
-        if quote is None:  # its first passage drifted away: nothing to copy
-            return ""
-        lines = _quote_lines(quote)
-        if quote.truncated:
-            lines.append("> …")
-        if project.id != meeting.project_id or not quote.parts:
-            # The anchor would name the meeting's project to the readers of another one.
-            return "\n".join(lines)
-        first = quote.parts[0].number
-        return "\n".join([*lines, ">", f"> {meeting_ref(project.key, meeting.number, first)}"])
+        # Its first passage drifted away, or no part has words: nothing to copy.
+        return quote if quote is not None and quote.parts else None
+
+
+def _quote_markdown(meeting: Meeting, project: Project, quote: conversations.ExcerptQuote) -> str:
+    """The quote as a Markdown block quote (``…`` between parts), with the meeting's anchor; text escaped."""
+    lines = _quote_lines(quote)
+    if quote.truncated:
+        lines.append("> …")
+    if project.id != meeting.project_id:
+        # The anchor would name the meeting's project to the readers of another one.
+        return "\n".join(lines)
+    first = quote.parts[0].number
+    return "\n".join([*lines, ">", f"> {meeting_ref(project.key, meeting.number, first)}"])
+
+
+def _issue_text(
+    meeting: Meeting,
+    project: Project,
+    excerpt: conversations.ExcerptRef,
+    quote: conversations.ExcerptQuote | None,
+    *,
+    redacted: bool,
+) -> str:
+    """What the description gets: the *quote* to copy, else the anchor alone in a redacted meeting, else nothing."""
+    if quote is not None:
+        return _quote_markdown(meeting, project, quote)
+    return _anchor(meeting, project, excerpt) if redacted else ""
+
+
+def _anchor(meeting: Meeting, project: Project, excerpt: conversations.ExcerptRef) -> str:
+    """The meeting's anchor at the excerpt's first passage, only in the meeting's own project (else nothing)."""
+    if project.id != meeting.project_id or not excerpt.parts:
+        return ""
+    return meeting_ref(project.key, meeting.number, excerpt.parts[0].number)
 
 
 def _quote_lines(quote: conversations.ExcerptQuote) -> list[str]:

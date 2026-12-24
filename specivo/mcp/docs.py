@@ -55,7 +55,8 @@ _KEY_CONCEPTS = """## Key concepts
 
 - **project_key** -- uppercase identifier, e.g. `ACME`; never a project name or numeric id.
 - **Refs** -- `ACME-12` an issue (`ACME-12#3` its comment 3), `wiki:ACME/<slug>` a page,
-  `meeting:ACME/12` (`#p41` a passage), `decision:ACME/12`, `attachment:7`, `commit:<sha>`, `pr:5`.
+  `meeting:ACME/12` (`#p41` a passage), `decision:ACME/12`, `attachment:7`, `commit:<sha>`, `pr:5`,
+  `version:ACME/1.4.0` and `sprint:ACME/<name>` (by name or id), `pattern:ACME/3` (a recurring pattern).
   A renamed project's old key still works. Never pass numeric ids where a ref is asked for.
 - **Parameter names** -- `ref` is the item a tool acts on when it may be of any kind (a bare key is an
   issue), `issue_ref` when it must be an issue, `other_ref` the second end of a pairing (relation,

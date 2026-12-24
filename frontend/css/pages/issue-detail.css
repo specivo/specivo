@@ -48,8 +48,20 @@
 @media (max-width: 480px) { .activity-tab { padding: var(--sp-space-sm) var(--sp-space-md); } }
 .activity-tab:hover { color: var(--sp-text-primary); }
 .activity-tab:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }
+/* The open tab (aria-selected="true", also .active): accent text (AA on the page) and a 2px
+   underline (3:1). tests/unit/test_token_contrast.py checks both colours against the page. */
 .activity-tab.active { color: var(--sp-text-accent); border-bottom-color: var(--sp-accent-strong); }
 .activity-tab .tab-count { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-left: 4px; }
+/* Panels take focus (tabindex="0") so a keyboard user can reach a panel without links. */
+.activity-tabs [role="tabpanel"]:focus-visible { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); border-radius: var(--sp-border-radius); }
+/* Forced colours drop the accent and the row's shadow rule, and would paint the closed tabs'
+   transparent underline too: closed tabs get a Canvas underline, the open tab a thicker
+   Highlight one, and the row a real border. */
+@media (forced-colors: active) {
+  .activity-tabs-header { box-shadow: none; border-bottom: 1px solid CanvasText; }
+  .activity-tab { border-bottom-color: Canvas; }
+  .activity-tab.active, .activity-tab[aria-selected="true"] { border-bottom: 3px solid Highlight; color: Highlight; }
+}
 
 /* Journal entries */
 .journal-list { display: flex; flex-direction: column; gap: var(--sp-space-lg); }
@@ -101,10 +113,6 @@
 .sidebar-field-value input[type="date"] { width: 100%; padding: 5px 8px; border: 1px solid var(--sp-border-control); border-radius: var(--sp-border-radius); font-family: var(--sp-font-body); font-size: var(--sp-font-size-sm); background: var(--sp-bg-input); outline: none; }
 .sidebar-field-value input[type="date"]:focus { border-color: var(--sp-border-focus); outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
 .progress-bar-container { display: flex; align-items: center; gap: var(--sp-space-sm); }
-.progress-slider { flex: 1; -webkit-appearance: none; appearance: none; height: 6px; background: var(--sp-bg-input); border-radius: 3px; outline: none; cursor: pointer; }
-.progress-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--sp-accent); cursor: pointer; border: 2px solid var(--sp-bg-surface); box-shadow: 0 1px 4px rgba(0,0,0,0.15); transition: box-shadow 0.15s; }
-.progress-slider::-webkit-slider-thumb:hover { box-shadow: 0 0 0 4px rgba(196, 154, 60, 0.2); }
-.progress-slider::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--sp-accent); cursor: pointer; border: 2px solid var(--sp-bg-surface); box-shadow: 0 1px 4px rgba(0,0,0,0.15); }
 .progress-label { font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-secondary); min-width: 30px; text-align: right; }
 .watcher-list { display: flex; gap: var(--sp-space-xs); flex-wrap: wrap; }
 .watcher-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--sp-border); border-radius: 12px; font-size: var(--sp-font-size-xs); }
@@ -231,6 +239,13 @@
 }
 .sp-live-pill-inline .sp-live-pill { margin-top: var(--sp-space-sm); max-width: 100%; }
 .sp-live-pill-inline .sp-live-pill { white-space: normal; text-align: left; }
+/* A field, the title or the description changed: those are at the top of the page,
+   above the pill's place, so the pill floats under the header like the board's. */
+.sp-live-pill-inline.sp-live-pill-fixed {
+  position: fixed; top: calc(var(--sp-header-height) + var(--sp-space-sm)); left: 50%;
+  transform: translateX(-50%); z-index: 1020; height: auto; max-width: calc(100vw - 32px);
+}
+.sp-live-pill-inline.sp-live-pill-fixed .sp-live-pill { margin-top: 0; }
 #issue-activity:focus, .sp-live-banner-gone:focus { outline: none; }
 .sp-live-banner {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm);

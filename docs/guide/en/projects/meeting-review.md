@@ -32,8 +32,9 @@ to leave review mode; if a passage has text you typed and did not save, you are 
 
 The player bar (see [The player](meetings.md#the-player)) works in review mode too. The passage
 being played is highlighted, and with **Follow playback** on it is scrolled into view, except while
-you are editing a passage. Select a passage's time to play from there. Without a recording, the same
-review tools are there, without the player bar.
+you are editing a passage. Select a passage's play button (its time) to play from there; in review
+mode a click elsewhere on the row does not jump. Without a recording, the same review tools are there,
+without the player bar.
 
 ### Editing a passage
 
@@ -88,7 +89,8 @@ same. The keys for selecting passages are on
 
 ## The History tab
 
-The **History** tab lists the latest changes to the transcript, newest first: who made each change
+The **History** tab lists every change to the transcript, newest first, 50 a page (the pager below
+the list leads to the older ones): who made each change
 ("for NAME" when an agent acted for a person), when, and what it was: an import, an edit of the text,
 a change of speaker, a split, a merge, a delete, or a verification.
 
@@ -97,14 +99,14 @@ a change of speaker, a split, a merge, a delete, or a verification.
 - A split shows the second part; a merge shows the text after it.
 
 To follow one passage, type its number in **Passage number** and select **Show its changes** (or use
-**History** on the passage in review mode). **All changes** shows everything again.
+**History** on the passage in review mode). Its changes page the same way, and the pager keeps the
+passage. **All changes** shows everything again.
 
 ![The History tab with a word diff](../../assets/img/meeting-history.webp)
 
 ## Redacted text
 
-Sometimes a secret is said out loud. **Redacting** hides part of a passage, or a whole passage, for
-good:
+Sometimes a secret is said out loud. **Redacting** hides part of a passage, or a whole passage:
 
 - The redacted words show as `[redacted]` in the transcript, in quotes, in search, in the history of
   that passage (old versions included) and for AI agents.
@@ -115,11 +117,94 @@ good:
 - The transcript keeps its verified mark. The history marks the change as **Text hidden**, and the
   security audit log records who redacted which passage, never the text.
 
-A redaction cannot be undone. It is made through the REST API from a signed-in session
+### Issues and decisions that hold a copy of the words
+
+An issue created from passages with **Copy the quote into the issue** holds the words as they were
+said, in its description and its history. An issue created from passages without the quote may hold
+them too: the dialog fills its subject from the selection, and you may have typed or pasted them
+into it. Two more kinds of item may hold them:
+
+- an issue made from an **action item**: its subject is the action item's text, which may be the
+  transcript's words. Every issue made from an action item counts, with or without passages behind
+  the item, and also when the transcript is imported only later, because Specivo cannot tell
+  whether its text was typed or taken from what was said;
+- a **decision** whose source is a selection of the meeting's passages (marked from the selection
+  toolbar, which fills in its title and statement) or one passage (`meeting:ACME/12#p34` as its
+  source): its title and statement may hold the words.
+
+A redaction changes only the transcript, so it does not reach those copies. It still goes through at
+once, and it tells you which issues and decisions hold a copy:
+
+- The redaction's answer (`quote_copies` in the REST response) lists the issues (`issues`) whose
+  copied words came from the redacted passage, or from a passage it was split from or merged with,
+  and the decisions (`decisions`, refs like `decision:ACME/3`), each with its `kind`. You see the key
+  or ref and the title of the items you may see; the others are only counted (`hidden_count`, issues
+  and decisions together), so ask someone who can see them to edit them.
+- The meeting's **History** tab shows the same list to everyone who may review the transcript, for
+  as long as the redaction stands: "Issues and decisions made from this transcript hold or may hold
+  words a redaction hid".
+- Specivo does not change those items. Edit each description, title or statement to remove the
+  words; an issue's own history keeps the earlier version, a decision keeps none.
+- Issues made from action items and decisions are always listed as "may hold the words", after any
+  redaction of the meeting. A deleted decision is no longer listed; an issue stays listed after its
+  action item is deleted.
+- A decision whose source is the whole meeting (`meeting:ACME/12`, no passage) is not listed, nor
+  words typed into a decision or issue later: anyone can type any text.
+- Issues created from passages without the quote, issues created before Specivo 0.21.0 that were
+  still linked to their passages at the upgrade, and issues
+  created before a later import into the transcript (replace or append) or the delete of a passage
+  they took words from, are listed as "may hold the words" after any redaction of the meeting:
+  Specivo cannot tell which passages they hold words of.
+- An issue counts for every passage you selected, also when the copied quote was cut short: its
+  subject and description may hold words of any of them.
+- The list keeps an issue after its link to the passages is removed (from Specivo 0.21.0 on): the
+  words are still in it. An issue unlinked before the upgrade is not listed; check such issues yourself.
+- Specivo cannot know about words someone types or pastes from passages they did not select into an
+  issue created with the quote, or into an issue not created from this meeting's passages: anyone can
+  type any text. Those issues are listed only for the passages they were created from, or not at all.
+- Once a meeting has a redaction, new issues created from its passages get only the link, never the
+  words, and the dialog no longer fills the subject from them (see [Selecting passages](meeting-passages.md#selecting-passages)).
+
+Only an instance administrator can undo a redaction (see
+[Undoing a redaction](#undoing-a-redaction)). A redaction is made through the REST API from a signed-in session
 (`POST /api/v1/projects/ACME/meetings/12/passages/34/redact/`), by someone who may review the
 transcript; API keys cannot redact. Importing the transcript again into a meeting with redactions
-brings the file's text back, so the import dialog asks first (see
+brings the file's text back, so the import dialog asks first, and only an instance administrator
+signed in in a browser may do it, as for an undo (see
 [A meeting that already has a transcript](meetings.md#a-meeting-that-already-has-a-transcript)).
+
+### Undoing a redaction
+
+A redaction made by mistake, or one that hid more than it should, can be undone by a global (instance)
+administrator. Project administrators, API keys and AI agents cannot undo.
+
+1. Open the meeting's **History** tab, signed in as a global administrator.
+2. On the redaction's row (**Hid part of a passage**), select **Undo redaction**.
+3. Read what will happen and select **Undo redaction** again. **Cancel** or <kbd>Esc</kbd> closes the
+   dialog without changing anything.
+
+What an undo does:
+
+- The hidden words go back into the passage, in place of its `[redacted]`, and every reader of the
+  meeting sees them again.
+- The earlier versions in the history show their text again. A version that another redaction of the
+  same passage (or of a passage it was split from or merged with) also hides stays **Text hidden**.
+- If the passage changed since the redaction (it was edited around the `[redacted]`, split, merged or
+  deleted), the words cannot be put back. Specivo leaves the passage as it is, says so in a message,
+  and shows the words on the new **Undid a redaction** row of the history, so you can edit the passage
+  and add them yourself.
+- If another redaction of the same passage (or of one it was split from or merged with) still covers
+  the words, they stay hidden with it: the **Undid a redaction** row reads `[redacted]` until that
+  redaction is undone too. If that redaction was purged, the words are gone.
+- The redaction's row stays in the history, marked **Undone**, followed by an **Undid a redaction** row.
+  The security audit log records who undid which redaction (`meeting_transcript_redaction_undone`),
+  never the text.
+- Once the meeting has no redaction left, its recording plays for every reader again.
+
+A purged redaction cannot be undone: its words are gone. Through the REST API, from a signed-in session:
+`POST /api/v1/projects/ACME/meetings/12/redactions/<redaction id>/undo/` with the body
+`{"confirm": true}`. The answer's `span_placed` is `false` when the words could not be put back into the
+passage.
 
 ### Purging redacted text permanently
 
@@ -148,7 +233,8 @@ What a purge does:
 !!! warning "A purge cannot be undone"
     There is no way to get purged text back from Specivo. Copies outside the transcript are not
     changed: the meeting's **recording** still holds the spoken words (delete it on the meeting's
-    page if it must go too), an issue created with **Copy the quote** keeps its copy, another redaction that hid the same
+    page if it must go too), an issue created with **Copy the quote** keeps its copy (the **History** tab lists such issues, see
+    [Issues and decisions that hold a copy of the words](#issues-and-decisions-that-hold-a-copy-of-the-words)), another redaction that hid the same
     words (said again, or in another passage) keeps them until it is purged too, and
     **database backups** keep the text until they expire. Your administrator can clear the
     database's old row versions and age out backups as described in

@@ -99,7 +99,7 @@ def _seed_avatar_palette(e2e_server, _admin_auth):  # noqa: F811
     count swatches are stable.
     """
     token, _ = _admin_auth
-    palette = ["#c49a3c", "#5B8C5A", "#7B68AE", "#E07B6C", "#4A90B8"]
+    palette = ["#c49a3c", "#4F7D4E", "#7B68AE", "#E07B6C", "#4A90B8"]
     resp = httpx.patch(
         f"{e2e_server}/api/v1/admin/settings/",
         json={"avatar_color_palette": json.dumps(palette)},

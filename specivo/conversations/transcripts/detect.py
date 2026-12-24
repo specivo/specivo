@@ -5,8 +5,9 @@ The first bytes decide when they are unambiguous: a ``WEBVTT`` header is
 ``00:00:01,000 -->``) is ``srt``. Otherwise the extension decides (``.vtt``,
 ``.srt``, ``.json``, ``.txt``); a file without a name or without an extension
 is ``plain``; any other extension is ``unknown_format``. JSON is
-``specivo_json`` when the top-level object has ``passages``, else
-``whisperx_json``.
+``speech-transcript`` when the top-level object says ``"format":
+"speech-transcript"`` (whatever its ``version``: the parser refuses an unknown
+one), ``specivo_json`` when it has ``passages``, else ``whisperx_json``.
 """
 
 from __future__ import annotations
@@ -14,7 +15,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
-FORMATS = ("vtt", "srt", "whisperx_json", "plain", "specivo_json")
+from specivo.conversations.transcripts.speech import FORMAT_NAME as SPEECH_FORMAT
+from specivo.conversations.transcripts.speech import is_speech_transcript
+
+FORMATS = ("vtt", "srt", "whisperx_json", "plain", "specivo_json", "speech-transcript")
 # Not a format of its own: JSON whose shape picks the parser.
 JSON_FAMILY = "json"
 
@@ -47,7 +51,9 @@ def detect(text: str, filename: str | None) -> str | None:
 
 
 def json_format(data: Any) -> str:
-    """The JSON format of loaded data: canonical when it has ``passages``."""
+    """The JSON format of loaded data, by its ``format`` key, then by ``passages``."""
+    if is_speech_transcript(data):
+        return SPEECH_FORMAT
     if isinstance(data, dict) and "passages" in data:
         return "specivo_json"
     return "whisperx_json"

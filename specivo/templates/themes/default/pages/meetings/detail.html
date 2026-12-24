@@ -17,7 +17,7 @@
   <div class="sp-meeting-head-main">
     <h1 class="sp-meeting-title{% if meeting.status == 'cancelled' %} sp-meeting-title-cancelled{% endif %}">{{ meeting.title }}</h1>
     <p class="sp-meeting-head-when">
-      <span class="sp-meeting-day">{{ when.day }}</span>
+      <span>{{ when.day }}</span>
       {{ time_range(when) }}
     </p>
     {% if series_place %}
@@ -31,7 +31,7 @@
       {{ status_badge(meeting.status) }}
       {{ restricted_badge(meeting.visibility) }}
       {# transcript-review.js rewrites this part after verify, unverify, or an edit of a verified transcript. #}
-      <span class="sp-meeting-review-state" data-sp-review-state
+      <span data-sp-review-state
             data-label-verified="{{ _('Verified') }}" data-label-unverified="{{ _('Not verified') }}"
             data-verified-by="{{ _('Verified by %(who)s on %(date)s') }}" data-someone="{{ _('someone') }}"
             data-zone="{{ user.timezone or 'UTC' }}">
@@ -60,7 +60,20 @@
 {% elif notice == "linked" %}<div class="flash flash-success" role="status">{% trans %}Attached.{% endtrans %}</div>
 {% elif notice == "unlinked" %}<div class="flash flash-success" role="status">{% trans %}Detached.{% endtrans %}</div>
 {% elif notice == "imported" %}<div class="flash flash-success" role="status" data-testid="meeting-imported">{% trans %}Transcript imported.{% endtrans %}</div>
-{% elif notice == "purged" %}<div class="flash flash-success" role="status" data-testid="meeting-purged">{% trans %}Hidden text purged.{% endtrans %}</div>{% endif %}
+{% elif notice == "purged" %}<div class="flash flash-success" role="status" data-testid="meeting-purged">{% trans %}Hidden text purged.{% endtrans %}</div>
+{% elif notice == "undone" %}<div class="flash flash-success" role="status" data-testid="meeting-undone">{% trans %}Redaction undone. Every reader sees the text again.{% endtrans %}</div>
+{% elif notice == "undone_unplaced" %}<div class="flash flash-info" role="status" data-testid="meeting-undone-unplaced">{% trans %}Redaction undone, but its words could not be put back in the passage: the passage changed since. The history shows them on the "Undid a redaction" row; edit the passage to add them.{% endtrans %}</div>
+{% elif notice == "undone_hidden" %}<div class="flash flash-info" role="status" data-testid="meeting-undone-hidden">{% trans %}Redaction undone, but its words could not be put back in the passage: another redaction of the passage still covers them. They stay hidden until that redaction is undone too.{% endtrans %}</div>
+{% elif notice == "undone_purged" %}<div class="flash flash-info" role="status" data-testid="meeting-undone-purged">{% trans %}Redaction undone, but its words could not be put back in the passage: another redaction that covered them was purged, so they are gone.{% endtrans %}</div>
+{% elif notice == "reprobed" %}<div class="flash flash-success" role="status" data-testid="meeting-reprobed">{% trans %}The recording will be probed again.{% endtrans %}</div>
+{% elif notice == "reprobe_none" %}<div class="flash flash-info" role="status" data-testid="meeting-reprobe-none">{% trans %}Nothing to probe again: the recording's metadata is not in a failed or unavailable state.{% endtrans %}</div>{% endif %}
+
+{% if can_manage and speech_pending %}
+<div class="flash flash-info" role="status" data-testid="speech-pending">
+  {% trans date=speech_pending.pending_expires_at | localdt(user.timezone, 'yMMMd') %}A transcript from the speech service is ready to import (until %(date)s).{% endtrans %}
+  <button type="button" class="sp-btn sp-btn-ghost" data-open-modal="sp-speech-import-dialog" data-testid="speech-pending-open">{% trans %}Review and import{% endtrans %}</button>
+</div>
+{% endif %}
 
 {% if can_manage %}
 {# Review mode and verification (transcript-review.js): the meetings API and the messages it shows. #}
@@ -108,29 +121,17 @@
       {% set labels = {"transcript": _("Transcript"), "summary": _("Summary and outcomes"), "links": _("Links"), "history": _("History")} %}
       {% for name in tabs %}
       <a class="sp-meeting-tab{% if tab == name %} sp-meeting-tab-current{% endif %}" href="{{ meeting_url | prefixed }}{% if name != 'transcript' %}?tab={{ name }}{% endif %}"{% if tab == name %} aria-current="page"{% endif %} data-testid="meeting-tab-{{ name }}">
-        {{ labels[name] }}{% if name == "links" and links %} <span class="sp-meeting-count">{{ links | length }}</span>{% endif %}
+        {{ labels[name] }}{% if name == "links" and links %} <span class="sp-meeting-count">{{ links | length }}</span>{% endif %}{% if name == "summary" and can_manage %} {% include "pages/meetings/_proposals_count.html" %}{% endif %}
       </a>
       {% endfor %}
     </nav>
 
-    <section class="sp-meeting-panel" aria-label="{{ labels[tab] }}" data-testid="meeting-panel-{{ tab }}">
+    <section aria-label="{{ labels[tab] }}" data-testid="meeting-panel-{{ tab }}">
     {% if tab == "transcript" %}
       {% include "pages/meetings/_transcript.html" %}
 
     {% elif tab == "summary" %}
-      <h2 class="sp-meeting-panel-title">{% trans %}Summary{% endtrans %}</h2>
-      {% if out.summary %}
-      <div class="sp-meeting-summary" data-testid="meeting-summary">{{ out.summary }}</div>
-      {% else %}
-      <p class="sp-meeting-none">{% trans %}No summary yet.{% endtrans %}</p>
-      {% endif %}
-      <h2 class="sp-meeting-panel-title">{% trans %}Agenda{% endtrans %}</h2>
-      {% if out.agenda %}
-      <div class="wiki-content sp-meeting-agenda-view" data-testid="meeting-agenda">{{ out.agenda | markdown }}</div>
-      {% else %}
-      <p class="sp-meeting-none">{% trans %}No agenda.{% endtrans %}</p>
-      {% endif %}
-      {% include "pages/meetings/_outcomes.html" %}
+      {% include "pages/meetings/_summary_panel.html" %}
 
     {% elif tab == "links" %}
       <h2 class="sp-meeting-panel-title">{% trans %}Issues and pages{% endtrans %}</h2>
@@ -154,7 +155,7 @@
       <p class="sp-meeting-none" data-testid="meeting-links-empty">{% trans %}No issues or pages are attached to this meeting.{% endtrans %}</p>
       {% endif %}
       {% if can_manage %}
-      <form method="post" action="{{ meeting_url | prefixed }}links/" class="sp-form-row sp-meeting-link-add" data-testid="meeting-link-form">
+      <form method="post" action="{{ meeting_url | prefixed }}links/" class="sp-form-row" data-testid="meeting-link-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="sp-form-field sp-meeting-link-field">
           <label class="filter-label" for="sp-meeting-link-target">{% trans %}Attach an issue or a page{% endtrans %}</label>
@@ -195,9 +196,14 @@
         {% if out.media_url %}<a href="{{ out.media_url | prefixed }}" rel="noopener noreferrer" target="_blank">{% trans %}Open recording{% endtrans %}</a>{% endif %}
       </dd>
       {% endif %}
+      {% include "pages/meetings/_media_reprobe.html" %}
       {% if out.author %}<dt>{% trans %}Created by{% endtrans %}</dt><dd>{{ out.author.name }}</dd>{% endif %}
     </dl>
+    {% include "pages/meetings/_speech_panel.html" %}
+    {#- Outside the panel, which swaps itself: says once how speech jobs ended (filled by the last poll). #}
+    <p class="sp-visually-hidden" id="sp-speech-live" role="status" aria-atomic="true" data-testid="speech-live"></p>
   </aside>
 </div>
+{% if tab == "summary" %}{% include "pages/meetings/_outcomes_dialog.html" %}{% endif %}
 {% if can_manage %}{% include "pages/meetings/_import.html" %}{% endif %}
 {% endblock %}

@@ -29,7 +29,12 @@ left here:
 - **replace import**: refused with 409 ``transcript_has_links`` while the
   conversation holds a held link to a live target
   (:func:`conversation_has_links`); with ``force`` the excerpts go and their
-  links with them, after ``passage_link_guards.refuse_forced_clear``.
+  links with them, after ``passage_link_guards.refuse_forced_clear``; the
+  quotes copied into issues stay recorded, as ``unknown``. Every import (replace
+  or append, also into an empty transcript, ``_after_import``) and every passage
+  delete (a delete, the second passage of a merge, :meth:`PassageLinkHooks.on_delete`)
+  turns the conversation's copies, or those naming the passage, ``unknown``;
+  :meth:`PassageLinkHooks.on_clear` does it too, before the passages go.
 - **The issue-key rule's links** each have their own excerpt of one whole
   passage. A split leaves it on the first part; :meth:`PassageLinkHooks.on_split`
   moves it to the second part when only that still says the key (also a
@@ -41,7 +46,14 @@ left here:
   once the transaction commits (task ``link_passages``, one per conversation
   and commit): over the whole transcript after an import, over the changed
   passages after a review change. Nothing sweeps a run lost to a broker
-  that was down: the next change runs the rule again.
+  that was down: the next change runs the rule again. Each run carries who
+  made the change (``passage_link_actor.RuleActor``) and the keys they wrote
+  (``grants``: the keys of an imported passage, the keys an edit added to a
+  passage's text): keys of other projects link only among those, on their
+  rights (``passage_link_rules``). A split, merge, speaker change, redaction
+  or its undo writes no words, so it grants nothing: a key someone else
+  wrote never links on the rights of whoever touched the passage later.
+  Runs of one commit are merged per conversation and actor.
 """
 
 from __future__ import annotations
@@ -50,6 +62,7 @@ import logging
 import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from typing import NamedTuple
 
 from sqlalchemy import and_, not_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,6 +76,7 @@ from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.passage_link import RULE_ISSUE_KEY, PassageLink
 from specivo.models.provenance import ORIGIN_LLM, ORIGIN_RULE, ORIGIN_SIMILARITY
 from specivo.models.user import User
+from specivo.services.passage_link_actor import RuleActor, capture
 
 logger = logging.getLogger(__name__)
 
@@ -158,10 +172,19 @@ class PassageLinkHooks:
         return None
 
     async def on_delete(self, session: AsyncSession, passage_ids: Sequence[uuid.UUID], actor: User) -> None:  # noqa: ARG002
-        return None
+        """Passages go (a delete, the second passage of a merge): the copies naming them become ``unknown``."""
+        from specivo.services import meeting_proposal_redaction, quote_copies
+
+        passages = await conversations.passages_by_ids(session, passage_ids)
+        await quote_copies.forget_numbers_of(session, passages.values())
+        await meeting_proposal_redaction.forget_numbers_of(session, passages.values())
 
     async def on_clear(self, session: AsyncSession, conversation_id: int, actor: User) -> None:  # noqa: ARG002
-        return None
+        """A replace import: the copies of the old transcript's words may now hold any passage (``unknown``)."""
+        from specivo.services import meeting_proposal_redaction, quote_copies
+
+        await quote_copies.forget_numbers(session, conversation_id)
+        await meeting_proposal_redaction.forget_numbers(session, conversation_id)
 
 
 async def _rule_links_on(session: AsyncSession, passage_id: uuid.UUID) -> list[PassageLink]:
@@ -252,28 +275,93 @@ _PENDING_KEY = "specivo:passage_link_rules"
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="passage-links")
 
 
-#: A queued rule run: the conversation, and its changed passages (None: all of them, after an import).
-RuleRun = tuple[int, tuple[uuid.UUID, ...] | None]
+#: The keys an actor wrote, by passage: ``((passage id, (key, ...)), ...)``, sorted.
+Grants = tuple[tuple[uuid.UUID, tuple[str, ...]], ...]
 
 
-def _merged(runs: list[RuleRun]) -> dict[int, tuple[uuid.UUID, ...] | None]:
-    """One run per conversation: all its passages when any run asks for all, else the union of the passages."""
-    merged: dict[int, set[uuid.UUID] | None] = {}
-    for conversation_id, passage_ids in runs:
-        if passage_ids is None or (conversation_id in merged and merged[conversation_id] is None):
-            merged[conversation_id] = None
+class RuleRun(NamedTuple):
+    """A queued rule run: the conversation, its changed passages (None: all, after an import), who changed them.
+
+    ``actor`` None: nobody in particular (the run links keys of the own project only). ``grants``: the
+    keys the actor wrote, the only keys of other projects the run may link on the actor's rights.
+    """
+
+    conversation_id: int
+    passage_ids: tuple[uuid.UUID, ...] | None
+    actor: RuleActor | None = None
+    grants: Grants = ()
+
+
+def _merged(runs: list[RuleRun]) -> list[RuleRun]:
+    """One run per conversation and actor: all its passages when any run asks for all, else their union.
+
+    The grants are joined too.
+    """
+    merged: dict[tuple[int, RuleActor | None], set[uuid.UUID] | None] = {}
+    grants: dict[tuple[int, RuleActor | None], dict[uuid.UUID, set[str]]] = {}
+    for run in runs:
+        key = (run.conversation_id, run.actor)
+        if run.passage_ids is None or (key in merged and merged[key] is None):
+            merged[key] = None
         else:
-            merged.setdefault(conversation_id, set()).update(passage_ids)  # type: ignore[union-attr]
-    return {cid: (tuple(sorted(ids)) if ids is not None else None) for cid, ids in merged.items()}
+            merged.setdefault(key, set()).update(run.passage_ids)  # type: ignore[union-attr]
+        joined = grants.setdefault(key, {})
+        for passage_id, keys in run.grants:
+            joined.setdefault(passage_id, set()).update(keys)
+    return [
+        RuleRun(cid, tuple(sorted(ids)) if ids is not None else None, actor, _grants_of(grants[(cid, actor)]))
+        for (cid, actor), ids in sorted(merged.items(), key=lambda item: (item[0][0], _actor_order(item[0][1])))
+    ]
+
+
+def _grants_of(by_passage: dict[uuid.UUID, set[str]]) -> Grants:
+    return tuple((passage_id, tuple(sorted(keys))) for passage_id, keys in sorted(by_passage.items()) if keys)
+
+
+def grants_json(grants: Grants) -> list[list[object]]:
+    """*grants* as a task argument."""
+    return [[str(passage_id), list(keys)] for passage_id, keys in grants]
+
+
+def grants_from_json(value: object) -> Grants:
+    """The grants of a task argument; a malformed entry is left out (it grants nothing)."""
+    out: dict[uuid.UUID, set[str]] = {}
+    for entry in value if isinstance(value, list) else []:
+        if not (isinstance(entry, list) and len(entry) == 2 and isinstance(entry[1], list)):
+            continue
+        try:
+            passage_id = uuid.UUID(str(entry[0]))
+        except ValueError:
+            continue
+        out.setdefault(passage_id, set()).update(key for key in entry[1] if isinstance(key, str))
+    return _grants_of(out)
+
+
+def _actor_order(actor: RuleActor | None) -> tuple[int, int, int, int]:
+    if actor is None:
+        return (0, 0, 0, 0)
+    return (1, actor.user_id, actor.person_id or 0, actor.api_key_id or 0)
+
+
+def _task_args(run: RuleRun) -> list[object]:
+    """The arguments of ``link_passages`` for *run* (a run without an actor keeps the older, shorter form)."""
+    passage_ids = None if run.passage_ids is None else [str(pid) for pid in run.passage_ids]
+    if run.actor is not None:
+        return [run.conversation_id, passage_ids, run.actor.to_json(), grants_json(run.grants)]
+    return [run.conversation_id] if passage_ids is None else [run.conversation_id, passage_ids]
 
 
 def queue_rule_runs(runs: list[RuleRun]) -> int:
-    """Queue ``link_passages`` once per conversation; how many went. Never raises (a later change queues it again)."""
+    """Queue ``link_passages`` once per conversation and actor; how many went.
+
+    Never raises (a later change queues it again).
+    """
     from specivo.tasks.meetings import link_passages
 
     queued = 0
-    for conversation_id, passage_ids in sorted(_merged(runs).items()):
-        args = [conversation_id] if passage_ids is None else [conversation_id, [str(pid) for pid in passage_ids]]
+    for run in _merged(runs):
+        conversation_id = run.conversation_id
+        args = _task_args(run)
         try:
             link_passages.apply_async(args=args, retry=False)
         except Exception as exc:  # noqa: BLE001 - a dead broker must not fail anything
@@ -299,14 +387,33 @@ def pending_rule_runs(session: AsyncSession) -> list[RuleRun]:
 
 
 async def _after_change(
-    session: AsyncSession, conversation_id: int, changed: Sequence[uuid.UUID], _removed: Sequence[uuid.UUID] = ()
+    session: AsyncSession,
+    conversation_id: int,
+    changed: Sequence[uuid.UUID],
+    _removed: Sequence[uuid.UUID],
+    actor: User,
+    written: conversations.Written = (),
 ) -> None:
     if changed:
-        _pending.append(session, (conversation_id, tuple(changed)))
+        _pending.append(session, RuleRun(conversation_id, tuple(changed), capture(actor), _granted(written)))
 
 
-async def _after_import(session: AsyncSession, conversation_id: int) -> None:
-    _pending.append(session, (conversation_id, None))
+async def _after_import(
+    session: AsyncSession, conversation_id: int, actor: User, written: conversations.Written
+) -> None:
+    from specivo.services import meeting_proposal_redaction, quote_copies
+
+    # Any import (replace or append) may bring words under numbers a copy named, or other numbers.
+    await quote_copies.forget_numbers(session, conversation_id)
+    await meeting_proposal_redaction.forget_numbers(session, conversation_id)
+    _pending.append(session, RuleRun(conversation_id, None, capture(actor), _granted(written)))
+
+
+def _granted(written: conversations.Written) -> Grants:
+    """The keys *written* adds to each passage's text (``passage_link_rules.introduced_keys``)."""
+    from specivo.services.passage_link_rules import introduced_keys
+
+    return introduced_keys(written)
 
 
 async def _refuse_forced_clear(session: AsyncSession, conversation_id: int, actor: User) -> None:

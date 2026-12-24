@@ -52,6 +52,9 @@ class PackItem:
     rank: int | None = None
     # A meeting passage: the meeting, its date, the excerpt's parts, the first speaker and time.
     citation: dict[str, Any] | None = None
+    # The issue, page or decision whose own text the excerpt quotes, still unread: the excerpt is
+    # empty and ``tokens`` the line's cost without it until ``context_pack_bodies`` reads it. Not shown.
+    body: NodeKey | None = None
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {

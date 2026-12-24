@@ -4,9 +4,12 @@ Pure: no database, no settings beyond :mod:`specivo.core.media_tools`. Runs
 in the media worker (``specivo.tasks.media``), which has neither.
 
 - :func:`ffprobe_command` builds the argument list: headers only (``-show_format
-  -show_streams``), the ``file`` protocol only, the demuxers of the media types
-  an upload may have only (no playlists, ``concat`` lists or image sequences
-  that would open other files), and the path after ``--``.
+  -show_streams``), the ``fd`` protocol only (the worker opens the file and
+  hands ffprobe the descriptor: its sandbox lets it open no recording by path),
+  the demuxers of the media types an upload may have only (no playlists,
+  ``concat`` lists or image sequences that would open other files), and
+  ``fd:`` after ``--``. A descriptor of a regular file seeks, so an MP4 whose
+  index (``moov``) is at its end reads as well as any other.
 - :func:`probe_file` runs it with :func:`~specivo.core.media_tools.run_media_tool`
   and returns a :class:`ProbeResult`: ``ok`` with the normalised data,
   ``failed`` with a short reason, or ``unavailable`` without ffprobe.
@@ -25,18 +28,21 @@ import math
 import os
 import re
 import signal
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from specivo.core.media_tools import (
     NotIsolatedError,
+    SandboxUnavailableError,
     ToolLimits,
     ToolRun,
     ffprobe_info,
     get_media_tool_settings,
     require_not_dumpable,
     run_media_tool,
+    sandbox_plan,
 )
 from specivo.schemas.media_probe import (
     KNOWN_CODECS,
@@ -114,15 +120,15 @@ CONTAINER_LABELS: dict[str, str] = {
 }
 
 
-def ffprobe_command(binary: str, path: Path) -> list[str]:
-    """The ffprobe argument list for *path*: headers only, local file only, known demuxers only, path after ``--``."""
+def ffprobe_command(binary: str, input_fd: int) -> list[str]:
+    """The ffprobe argument list for the open file *input_fd*: headers only, that descriptor, known demuxers only."""
     return [
         binary,
         "-hide_banner",
         "-v",
         "error",
         "-protocol_whitelist",
-        "file",
+        "fd",
         "-format_whitelist",
         ",".join(DEMUXERS),
         "-print_format",
@@ -134,8 +140,11 @@ def ffprobe_command(binary: str, path: Path) -> list[str]:
         str(PROBE_SIZE_BYTES),
         "-analyzeduration",
         str(ANALYZE_DURATION_US),
+        # The input: the descriptor the worker opened (the ``fd`` protocol's own option), nothing by name.
+        "-fd",
+        str(input_fd),
         "--",
-        str(path),
+        "fd:",
     ]
 
 
@@ -146,21 +155,17 @@ def probe_file(path: Path) -> ProbeResult:
     not read the file (a non-zero exit); killed by a limit or a signal is
     ``ffprobe_killed``, which may pass and never discards the upload.
     """
-    try:
-        require_not_dumpable()
-    except NotIsolatedError:
-        logger.error("Media probe refused: the media worker could not be made not dumpable")
-        return ProbeResult(status="unavailable", error="not_isolated")
-    tool = ffprobe_info()
-    if tool.path is None:
-        return ProbeResult(status="unavailable", error="ffprobe_not_found")
-    if tool.version is None:  # it did not even answer -version: a broken binary, not a broken file
-        return _failed("ffprobe_not_runnable")
-    # Absolute: the tool runs in a scratch directory of its own, and a relative path would miss.
-    path = path.absolute()
-    if not os.access(path, os.R_OK):  # a mount or permission problem, never the file's fault
+    ready = _ready_tool()
+    if isinstance(ready, ProbeResult):
+        return ready
+    binary, version = ready
+    input_fd = _open_input(path)
+    if input_fd is None:  # a mount or permission problem, never the file's fault
         return _failed("file_not_readable")
-    run = _run_ffprobe(tool.path, path)
+    try:
+        run = _run_ffprobe(binary, input_fd)
+    finally:
+        os.close(input_fd)
     if isinstance(run, ProbeResult):
         return run
     failure = _failure(run, path)
@@ -172,7 +177,26 @@ def probe_file(path: Path) -> ProbeResult:
         raw = None
     if not isinstance(raw, dict):
         return _failed("invalid_output")
-    return result_from(raw, tool.version)
+    return result_from(raw, version)
+
+
+def _ready_tool() -> tuple[str, str] | ProbeResult:
+    """ffprobe's path and version when a probe may run here; else the result that says why not."""
+    try:
+        require_not_dumpable()
+        sandbox_plan()
+    except NotIsolatedError:
+        logger.error("Media probe refused: the media worker could not be made not dumpable")
+        return ProbeResult(status="unavailable", error="not_isolated")
+    except SandboxUnavailableError as exc:
+        logger.error("Media probe refused: ffprobe cannot be sandboxed here (%s)", exc)
+        return ProbeResult(status="unavailable", error="sandbox_unavailable")
+    tool = ffprobe_info()
+    if tool.path is None:
+        return ProbeResult(status="unavailable", error="ffprobe_not_found")
+    if tool.version is None:  # it did not even answer -version: a broken binary, not a broken file
+        return _failed("ffprobe_not_runnable")
+    return tool.path, tool.version
 
 
 #: Signals of a crash, as opposed to a limit (SIGKILL on the timeout, SIGXCPU, SIGXFSZ).
@@ -203,8 +227,25 @@ def _failure(run: ToolRun, path: Path) -> ProbeError | None:
     return "unreadable" if _INVALID_DATA in run.stderr.decode("utf-8", "replace") else "ffprobe_failed"
 
 
-def _run_ffprobe(binary: str, path: Path) -> ToolRun | ProbeResult:
-    """Run ffprobe on *path* with the configured limits; a result when it could not run at all."""
+def _open_input(path: Path) -> int | None:
+    """*path* opened read-only for ffprobe to inherit; None when it is not a regular file this worker can read."""
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            os.set_blocking(fd, True)
+            return fd
+    except OSError:
+        pass
+    os.close(fd)
+    return None
+
+
+def _run_ffprobe(binary: str, input_fd: int) -> ToolRun | ProbeResult:
+    """Run ffprobe on the open file *input_fd* with the configured limits; a result when it could not run at all."""
     settings = get_media_tool_settings()
     limits = ToolLimits(
         timeout_seconds=settings.ffprobe_timeout_seconds,
@@ -212,10 +253,12 @@ def _run_ffprobe(binary: str, path: Path) -> ToolRun | ProbeResult:
         max_output_bytes=MAX_OUTPUT_BYTES,
     )
     try:
-        return run_media_tool(ffprobe_command(binary, path), limits)
+        return run_media_tool(ffprobe_command(binary, input_fd), limits, pass_fds=(input_fd,))
     except NotIsolatedError:
         logger.error("Media probe refused: the media worker could not be made not dumpable")
         return ProbeResult(status="unavailable", error="not_isolated")
+    except SandboxUnavailableError:
+        return ProbeResult(status="unavailable", error="sandbox_unavailable")
     except OSError as exc:
         logger.warning("ffprobe could not be started: %s", type(exc).__name__)
         return _failed("ffprobe_not_runnable")

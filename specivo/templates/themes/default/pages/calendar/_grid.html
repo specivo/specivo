@@ -3,6 +3,8 @@
     day_label(day, count, today)   a day's accessible name: its date, "today", and how many items
     grid_slot(slot)                one lane of one day: a bar part, or an empty lane
     day_items(cell, show_project)  every item of a day as the agenda lists them
+    more_link(cell, url, hash)     "+N more": the day's link (url, unprefixed, then hash), which opens the day popover with JavaScript
+    day_popover()                  the grids' one day popover; its list is loaded when it opens
 
     A bar that covers several days is drawn by each of its cells; the first cell of the bar in its
     row (slot.head) holds the link with the title, which runs over the next cells
@@ -16,23 +18,23 @@
 {%- endmacro %}
 
 {% macro slot_flags(item) -%}
-{%- if item.at_risk %}<svg class="sp-cal-bar-flag sp-cal-bar-risk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>{% endif -%}
+{%- if item.at_risk %}<svg class="sp-cal-bar-flag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 3L2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>{% endif -%}
 {%- for marker in item.markers %}<span class="sp-visually-hidden">, {% if marker.at_risk %}{% trans %}At risk:{% endtrans %} {% endif %}{{ marker_text(marker) }}</span>{% endfor -%}
 {%- endmacro %}
 
 {% macro grid_slot(slot) -%}
 {%- if slot is none -%}
-<li class="sp-cal-slot sp-cal-slot-empty" aria-hidden="true"></li>
+<li class="sp-cal-slot" aria-hidden="true"></li>
 {%- else -%}
 {%- set item = slot.item -%}
 {%- set overdue = item.markers | selectattr('code', 'equalto', 'overdue') | list -%}
 <li class="sp-cal-slot sp-cal-bar sp-cal-kind-{{ item.kind | replace('_', '-') }}{% if not slot.starts %} sp-cal-bar-cont{% endif %}{% if not slot.ends %} sp-cal-bar-on{% endif %}{% if slot.head %} sp-cal-bar-head sp-cal-span-{{ slot.span }}{% endif %}{% if item.closed %} sp-cal-bar-closed{% endif %}{% if overdue %} sp-cal-bar-late{% endif %}" data-testid="cal-bar" data-kind="{{ item.kind }}"{% if item.ref %} data-ref="{{ item.ref }}"{% endif %}{% if slot.head %} data-head{% endif %}>
   {%- if slot.head -%}
-  <a class="sp-cal-bar-link" href="{{ item.url | prefixed }}" hx-boost="false" title="{{ kind_label(item.kind) }}: {% if item.ref %}{{ item.ref }} {% endif %}{{ item.title }}">
+  <a class="sp-cal-bar-link" href="{{ item.url | prefixed }}" hx-boost="false" title="{{ kind_label(item.kind) }}: {% if item.display_ref %}{{ item.display_ref }} {% endif %}{{ item.title }}">
     {{- kind_icon(item.kind) -}}
     {%- if not item.all_day %}<time class="sp-cal-bar-time" datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time> {% endif -%}
     <span class="sp-visually-hidden">{{ kind_label(item.kind) }}: </span>
-    {%- if item.ref %}<span class="sp-cal-bar-ref">{{ item.ref }}</span> {% endif -%}
+    {%- if item.display_ref %}<span class="sp-cal-bar-ref">{{ item.display_ref }}</span> {% endif -%}
     <span class="sp-cal-bar-title">{{ item.title }}</span>{{ slot_flags(item) }}
   </a>
   {%- else -%}
@@ -47,4 +49,25 @@
 <ul class="sp-cal-list">
   {% for item in cell.items %}{{ calendar_item(item, show_project) }}{% endfor %}
 </ul>
+{%- endmacro %}
+
+{% macro more_link(cell, url, hash='') -%}
+{%- set iso = cell.day.isoformat() -%}
+<a class="sp-cal-more-link" href="{{ url | prefixed }}{{ hash }}" data-sp-cal-more="{{ iso }}" data-sp-cal-select="{{ iso }}" aria-haspopup="dialog" aria-expanded="false" data-testid="cal-more-link">{% trans count=cell.more %}+{{ count }} more{% pluralize %}+{{ count }} more{% endtrans %}<span class="sp-visually-hidden">: {{ cell.day | localdate('yEEEEMMMMd') }}</span></a>
+{%- endmacro %}
+
+{#- The day popover (desktop): a non-modal dialog that lists one day. Its list is not on the page: calendarGrid
+    asks the day's URL with HX-Target sp-cal-pop-body and puts the answer's list in (the day's cell names it
+    with data-title and the href of its [data-sp-cal-select] link). The texts below stand in while it loads. -#}
+{% macro day_popover() -%}
+<div class="sp-cal-pop" role="dialog" aria-modal="false" aria-labelledby="sp-cal-pop-h" x-ref="pop" hidden data-testid="cal-popover"
+     data-loading="{{ _('Loading…') }}" data-error="{{ _('This list could not be loaded. Try again.') }}" data-empty="{{ _('Nothing scheduled') }}" data-open="{{ _('Open the day') }}">
+  <div class="sp-cal-pop-head">
+    <h3 class="sp-cal-pop-title" id="sp-cal-pop-h" tabindex="-1" x-ref="popTitle"></h3>
+    <button type="button" class="sp-cal-pop-close" @click="close()" aria-label="{{ _('Close') }}" data-testid="cal-popover-close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div id="sp-cal-pop-body" x-ref="popBody" data-testid="cal-popover-body"></div>
+</div>
 {%- endmacro %}

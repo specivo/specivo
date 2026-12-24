@@ -40,3 +40,17 @@ export function dateChange(issueKey, startDate, dueDate) {
     if (dueDate) change.due_date = dueDate;
     return change;
 }
+
+/**
+ * The confirmation to show once the dates of *result* (the dialog's answer) are saved and the
+ * page has reloaded (lib/page-notice.js): "Dates saved: N issues moved." for the whole cascade
+ * ('applied') or only the requested issues ('only', 'simple'). *fallback* when the answer has no
+ * plan (no working dialog on the page); '' for an answer that saved nothing.
+ */
+export function savedNotice(result, fallback) {
+    var action = result && result.action;
+    var plan = (result && result.plan) || {};
+    if (action === 'applied') return plan.savedAll || fallback || '';
+    if (action === 'only' || action === 'simple') return plan.savedOnly || fallback || '';
+    return '';
+}

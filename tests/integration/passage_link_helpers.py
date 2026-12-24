@@ -2,12 +2,15 @@
 
 The rule runs as a Celery task after the commit (``passage_link_hooks``);
 :class:`RuleRuns` replaces the thread that queues it, records the meetings it
-would have queued, and runs the rule for them on the test's session, as the
-task does (under the meeting's lock, autonomously).
+would have queued (with who made the change), and runs the rule for them on
+the test's session, as the task does (under the meeting's lock, autonomously,
+keys of other projects on the actor's rights).
 """
 
 from __future__ import annotations
 
+import json
+import uuid
 from typing import Any
 
 import pytest
@@ -21,6 +24,7 @@ from specivo.conversations.models.passage import Passage
 from specivo.models.passage_link import LINK_DISCUSSED, PassageLink
 from specivo.models.provenance import ORIGIN_RULE
 from specivo.services import acting_principal, passage_link_hooks
+from specivo.services.passage_link_actor import RuleActor
 from specivo.services.passage_link_rules import link_conversation
 from tests.integration.browser_session import browser_headers
 from tests.integration.meeting_world import World, call
@@ -192,18 +196,23 @@ class RuleRuns:
     @property
     def queued(self) -> list[int]:
         """The conversations queued so far, in order."""
-        return [meeting_id for meeting_id, _ids in self.runs]
+        return [run.conversation_id for run in self.runs]
 
     def queue_all(self, meeting_id: int) -> None:
-        """Queue a run over the whole meeting, as after an import."""
-        self.runs.append((meeting_id, None))
+        """Queue a run over the whole meeting with no actor, as a system import or an older queued job."""
+        self.runs.append(passage_link_hooks.RuleRun(meeting_id, None))
 
     async def run(self, db: AsyncSession) -> list[tuple[int, int] | None]:
         """Run the queued rule runs (one per meeting, merged as when queued); their ``(added, removed)``."""
         merged, self.runs = passage_link_hooks._merged(self.runs), []
         results = []
         with acting_principal.autonomous():
-            for meeting_id, passage_ids in sorted(merged.items()):
-                results.append(await link_conversation(db, meeting_id, passage_ids))
+            for run in merged:
+                # Through the task's JSON arguments, decoded as ``tasks.meetings.link_passages`` decodes them.
+                args = json.loads(json.dumps(passage_link_hooks._task_args(run)))
+                actor = RuleActor.from_json(args[2]) if len(args) > 2 else None
+                grants = passage_link_hooks.grants_from_json(args[3]) if len(args) > 3 else ()
+                passage_ids = [uuid.UUID(pid) for pid in args[1]] if len(args) > 1 and args[1] is not None else None
+                results.append(await link_conversation(db, args[0], passage_ids, actor, grants))
         await db.commit()
         return results

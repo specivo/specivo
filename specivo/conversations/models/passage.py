@@ -89,6 +89,7 @@ REVISION_ACTIONS: tuple[str, ...] = (
     "verify",
     "unverify",
     "redact",
+    "unredact",
 )
 
 TEXT_ORIGINS: tuple[str, ...] = ("typed", "transcription", "caption", "system")

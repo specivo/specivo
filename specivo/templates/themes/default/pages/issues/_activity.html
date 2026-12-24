@@ -76,7 +76,7 @@
         {# A scheduling cascade move: the issue it followed is named only when this reader may see it
            (ActivityLookups.schedule_ref); otherwise the line stays, without the key. #}
         {% set sched_ref = names.schedule_ref(d, anonymous=anonymous) if names is not none else none %}
-        <span class="sp-journal-schedule" data-schedule-reason="{{ d.prop_key }}">
+        <span data-schedule-reason="{{ d.prop_key }}">
         {% if d.prop_key == 'parent' %}
         {% if sched_ref %}{% trans %}Rescheduled with its parent{% endtrans %} <a href="{{ base }}/issue/{{ sched_ref }}/" style="color: var(--sp-text-accent);">{{ sched_ref }}</a>{% else %}{% trans %}Rescheduled with its parent issue{% endtrans %}{% endif %}
         {% else %}
@@ -92,7 +92,7 @@
         {% endif %}
         {% elif d.property == 'relation_delay' %}
         {# A precedes relation's delay changed; prop_key is the other issue (hidden above when not visible). #}
-        <span class="sp-journal-relation-delay">
+        <span>
         {% trans %}Delay of the relation to{% endtrans %} <a href="{{ base }}/issue/{{ d.prop_key }}/" style="color: var(--sp-text-accent);">{{ d.prop_key }}</a>
         {% trans %}changed from{% endtrans %} <span class="sp-change-old">{% if d.old_value %}{% trans num=d.old_value|int %}%(num)s day{% pluralize %}%(num)s days{% endtrans %}{% else %}{% trans %}(none){% endtrans %}{% endif %}</span>
         {% trans %}to{% endtrans %} <span class="sp-change-new">{% if d.new_value %}{% trans num=d.new_value|int %}%(num)s day{% pluralize %}%(num)s days{% endtrans %}{% else %}{% trans %}(none){% endtrans %}{% endif %}</span>
@@ -149,8 +149,8 @@
 
       {# Comment body and its files; the edit composer takes their place while editing. #}
       {% if is_comment %}
-      <div class="sp-comment" {% if can_edit %}x-data="{ editing: false }"{% endif %} data-testid="comment-{{ j.id }}">
-        <div class="sp-comment-view" {% if can_edit %}x-show="!editing"{% endif %}>
+      <div {% if can_edit %}x-data="{ editing: false }"{% endif %} data-testid="comment-{{ j.id }}">
+        <div {% if can_edit %}x-show="!editing"{% endif %}>
           {% if j.notes and j.notes.strip() %}
           <div class="card" style="padding:var(--sp-space-md);margin-top:var(--sp-space-sm);">
             <div class="prose" style="font-size:var(--sp-font-size-sm);">{{ j.notes | wiki_markdown(issue.project_key) }}</div>
@@ -205,7 +205,7 @@
           {% endif %}
         </div>
         <div x-show="showReply" x-cloak style="margin-top:var(--sp-space-sm);width:100%;">
-          <textarea x-model="replyText" placeholder="{{ _('Write a reply...') }}" style="display:block;width:100%;min-height:100px;padding:var(--sp-space-sm) var(--sp-space-md);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm);line-height:1.6;background:var(--sp-bg-input);color:var(--sp-text-primary);resize:vertical;outline:none;box-sizing:border-box;"></textarea>
+          <textarea x-model="replyText" placeholder="{{ _('Write a reply...') }}" style="display:block;width:100%;min-height:100px;padding:var(--sp-space-sm) var(--sp-space-md);border:1px solid var(--sp-border-control);border-radius:var(--sp-border-radius);font-family:var(--sp-font-body);font-size:var(--sp-font-size-sm);line-height:1.6;background:var(--sp-bg-input);color:var(--sp-text-primary);resize:vertical;box-sizing:border-box;"></textarea>
           <div style="display:flex;justify-content:flex-end;gap:var(--sp-space-sm);margin-top:var(--sp-space-xs);">
             <button class="sp-btn sp-btn-sm sp-btn-ghost" @click="showReply = false; replyText = ''">{% trans %}Cancel{% endtrans %}</button>
             <button class="sp-btn sp-btn-sm sp-btn-primary" :disabled="!canSubmitReply" @click="submitReply()">{% trans %}Reply{% endtrans %}</button>

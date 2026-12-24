@@ -40,6 +40,7 @@ from specivo.models.lookups import IssueCategory, IssuePriority, IssueStatus, Tr
 from specivo.models.maintenance_job import MaintenanceJob
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingLink, MeetingParticipant
 from specivo.models.meeting_action_item import MeetingActionItem
+from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.meeting_series import (
     MeetingSeries,
     MeetingSeriesParticipant,
@@ -51,6 +52,7 @@ from specivo.models.metadata_preset import MetadataPreset
 from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.notification import Notification, NotificationPreference
 from specivo.models.passage_link import PassageLink
+from specivo.models.passage_quote_copy import PassageQuoteCopy
 from specivo.models.project import EnabledModule, Project, ProjectKeyAlias, ProjectKeyRefreshRequest
 from specivo.models.reaction import Mention, Reaction
 from specivo.models.recurrence_exception import RecurrenceException
@@ -77,6 +79,8 @@ from specivo.models.search import EmbeddingModel, SearchChunk, SearchSource
 from specivo.models.search_impression import SearchImpression
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.setting import Setting
+from specivo.models.speech_connection import SpeechConnection
+from specivo.models.speech_job import SpeechJob
 from specivo.models.sprint import Sprint
 from specivo.models.sso import SsoGroupMapping, SsoProvider, UserIdentity
 from specivo.models.tag import Tag, TagLink
@@ -92,6 +96,7 @@ from specivo.models.workflow import WorkflowFieldRule, WorkflowTransition
 __all__ = [
     "KnowledgeFindingDismissal",
     "MeetingActionItem",
+    "MeetingProposal",
     "AgentGroup",
     "AgentGroupMembership",
     "AgentSession",
@@ -188,11 +193,14 @@ __all__ = [
     "MeetingSeriesSpeaker",
     "MeetingSeriesTopic",
     "PassageLink",
+    "PassageQuoteCopy",
     "Member",
     "MemberRole",
     "Project",
     "Role",
     "Setting",
+    "SpeechConnection",
+    "SpeechJob",
     "Sprint",
     "SsoGroupMapping",
     "SsoProvider",

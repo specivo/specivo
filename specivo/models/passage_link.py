@@ -18,7 +18,8 @@
     the link and for whom; ``rejected_at`` keeps a rejected rule link, so the
     rule does not make it again.
 
-A link stores no copy of the quoted words: a quote is read from
+A link stores no copy of the quoted words (an issue that holds a copy is
+recorded in ``passage_quote_copies``, which outlives the link): a quote is read from
 ``passages.text`` through the excerpt, which holds the placeholder where
 text was redacted. Who may read a link is the meeting's rule
 (``specivo.services.meeting_visibility``) and the target's.

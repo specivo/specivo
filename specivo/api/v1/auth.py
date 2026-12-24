@@ -22,14 +22,16 @@ from typing import Annotated
 from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 from fastapi.responses import JSONResponse
 
+from specivo.core.access_tokens import request_session, request_session_id
 from specivo.core.auth_cookies import ACCESS_COOKIE, REFRESH_COOKIE, clear_auth_cookies, set_auth_cookies
+from specivo.core.browser_binding import binding_for_token, renewed_binding
 from specivo.core.client_ip import get_client_ip
 from specivo.core.constants import API_KEY_PREFIX
 from specivo.core.database import DbSession
 from specivo.core.exceptions import AppError
 from specivo.core.rate_limit import rate_limit
 from specivo.core.remember_claim import remember_claim
-from specivo.core.security import get_account_user, request_session, request_session_id
+from specivo.core.security import get_account_user
 from specivo.models.user import User
 from specivo.schemas.auth import (
     ChangePasswordRequest,
@@ -51,6 +53,7 @@ from specivo.schemas.auth import (
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.auth_service import AuthService
 from specivo.services.auth_utils import validate_password_policy
+from specivo.services.calendar_feed_revocation import revoke_all_feeds
 from specivo.services.email_change_service import EmailChangeService
 
 router = APIRouter()
@@ -157,7 +160,16 @@ async def login(
         expires_in=settings.access_token_expire_minutes * 60,
     )
     response = JSONResponse(content=token_data.model_dump(), status_code=status.HTTP_200_OK)
-    set_auth_cookies(response, access_token, refresh_token, settings, remember=body.remember)
+    # The browser binding goes only into a cookie, never into the JSON body: the token
+    # alone does not make its holder a browser (specivo.core.browser_binding).
+    set_auth_cookies(
+        response,
+        access_token,
+        refresh_token,
+        settings,
+        remember=body.remember,
+        browser_binding=binding_for_token(access_token),
+    )
     return response
 
 
@@ -206,7 +218,14 @@ async def refresh(
         expires_in=settings.access_token_expire_minutes * 60,
     )
     response = JSONResponse(content=token_data.model_dump(), status_code=status.HTTP_200_OK)
-    set_auth_cookies(response, access_token, new_refresh_token, settings, remember=remember)
+    set_auth_cookies(
+        response,
+        access_token,
+        new_refresh_token,
+        settings,
+        remember=remember,
+        browser_binding=renewed_binding(request, access_token),
+    )
     return response
 
 
@@ -261,13 +280,13 @@ async def logout(
 
 @router.post(
     "/logout-all/",
-    summary="Revoke all sessions for the authenticated user",
+    summary="Revoke all sessions and calendar feeds of the authenticated user",
 )
 async def logout_all(
     db: DbSession,
     current_user: Annotated[User, Depends(get_account_user)],
 ) -> JSONResponse:
-    """Revoke all sessions for the currently authenticated user."""
+    """Revoke all sessions of the currently authenticated user, and all of their calendar feeds."""
     count = await _service.logout_all(session=db, user_id=current_user.id)
     response = JSONResponse(content={"revoked_count": count}, status_code=status.HTTP_200_OK)
     clear_auth_cookies(response)
@@ -376,7 +395,7 @@ async def reset_password(
     validate_password_policy(body.new_password)
 
     try:
-        user_id = await _service.reset_password_with_token(
+        done = await _service.reset_password_with_token(
             session=db,
             token=body.token,
             new_password=body.new_password,
@@ -396,14 +415,16 @@ async def reset_password(
         raise
 
     # Audit: log the successful reset
-    async with best_effort_audit(db, "password_reset_completed", user_id=user_id):
+    async with best_effort_audit(db, "password_reset_completed", user_id=done.user_id):
         from specivo.services.security_audit_service import SecurityAuditService
 
         audit = SecurityAuditService()
         await audit.log_password_reset_completed(
             session=db,
-            user_id=user_id,
+            user_id=done.user_id,
             request=request,
+            calendar_feeds_revoked=done.calendar_feeds_revoked,
+            email_changes_cancelled=done.email_changes_cancelled,
         )
 
     return {"detail": "Password has been reset successfully."}
@@ -445,11 +466,15 @@ async def change_password(
 
     On success every *other* session of this user is revoked; the session
     making the request survives, so the caller is not signed out of the page
-    they changed their password on.
+    they changed their password on. A forced change (the account carried
+    ``must_change_password``) also revokes every calendar feed of the user.
     """
     from specivo.services.security_audit_service import SecurityAuditService
 
     audit = SecurityAuditService()
+    # A forced change ends the calendar feed URLs too: the account's password
+    # was set by somebody else (an administrator, an import, an expiry).
+    forced = bool(current_user.must_change_password)
 
     try:
         hash_upgraded_from = await _service.change_password(
@@ -471,6 +496,8 @@ async def change_password(
         await db.commit()
         raise
 
+    # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
+    feeds_revoked = await revoke_all_feeds(db, current_user.id) if forced else None
     # Revoke the user's other sessions, keeping the caller's own refresh
     # token alive so a browser session survives its own password change. A
     # Bearer caller without one loses its refresh token too, but its access
@@ -495,6 +522,7 @@ async def change_password(
             user_id=current_user.id,
             request=request,
             revoked_sessions=revoked,
+            calendar_feeds_revoked=feeds_revoked,
         )
 
     # Commit before responding: the browser reloads its session state as soon

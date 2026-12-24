@@ -12,7 +12,9 @@ Two hooks of the conversations speaker service
   agent's person) may still open it; only then, once the mapping is saved,
   it stores the normalised label with the person in
   ``meeting_series_speakers`` (one row per label and series, the last mapping
-  wins), with the writer's provenance; a label mapped to nobody is
+  wins), with the writer's provenance and the label as first heard
+  (``display_label``: the form of the mapping that created the row, kept when
+  a later mapping changes the person); a label mapped to nobody is
   forgotten. A mapper who lost the series still maps the speaker (the
   meeting is checked on its own) but the memory is left alone. Whether a
   guest the memory stops naming is pruned is read from the locked series too.
@@ -23,8 +25,9 @@ Two hooks of the conversations speaker service
   guest of the project they see), so the memory never names someone the
   importer could not have picked.
 
-The series page lists the memory (:func:`remembered`) and forgets one
-label (:func:`forget`), a write on the series: ``manage_meetings``, the
+The series page, its REST routes and the MCP tool ``specivo_series_speakers``
+list the memory (:func:`remembered`) to whoever opens the series and forget
+one label (:func:`forget`), a write on the series: ``manage_meetings``, the
 "on behalf of" guard and the series' row lock with its sight checked again
 under it, audited as a change of the series (``speakers``).
 
@@ -46,7 +49,9 @@ from specivo.conversations import api as conversations
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, ExternalParticipant, Meeting
-from specivo.models.meeting_series import MeetingSeries, MeetingSeriesSpeaker
+from specivo.models.meeting_series import LABEL_MAX, MeetingSeries, MeetingSeriesSpeaker
+from specivo.schemas.meeting import ParticipantUserOut
+from specivo.schemas.meeting_series import SeriesSpeakerOut, SeriesSpeakersOut
 from specivo.services.external_participant_service import ExternalParticipantService
 from specivo.services.meeting_participants import people_out
 from specivo.services.meeting_series_access import guard, is_visible, lock_if_opens, recheck_under_lock
@@ -127,25 +132,34 @@ async def remember(
     if series is None:
         return None
 
-    async def keep(label_normalized: str, key: conversations.PersonKey | None) -> None:
-        await _keep(session, series, label_normalized, key, actor)
+    async def keep(label_normalized: str, label: str, key: conversations.PersonKey | None) -> None:
+        await _keep(session, series, _Label(label_normalized, label), key, actor)
 
     return keep
+
+
+@dataclass(frozen=True, slots=True)
+class _Label:
+    """A speaker label: the key every match uses, and the form it was heard in."""
+
+    normalized: str
+    heard: str
 
 
 async def _keep(
     session: AsyncSession,
     series: MeetingSeries,
-    label_normalized: str,
+    label: _Label,
     key: conversations.PersonKey | None,
     actor: User,
 ) -> None:
-    """Keep (or, for nobody, forget) the person a hand mapping gave *label_normalized* in the locked *series*.
+    """Keep (or, for nobody, forget) the person a hand mapping gave *label* in the locked *series*.
 
+    A new row keeps the label as heard; an existing one keeps the form it was first heard in.
     A guest a restricted series no longer names is pruned like a participant
     (``ExternalParticipantService.prune_orphans``).
     """
-    where = (MeetingSeriesSpeaker.series_id == series.id, MeetingSeriesSpeaker.label_normalized == label_normalized)
+    where = (MeetingSeriesSpeaker.series_id == series.id, MeetingSeriesSpeaker.label_normalized == label.normalized)
     before = await session.scalar(select(MeetingSeriesSpeaker.external_participant_id).where(*where))
     if key is None:
         await session.execute(delete(MeetingSeriesSpeaker).where(*where))
@@ -156,7 +170,11 @@ async def _keep(
         }
         provenance = stamp(actor).columns()
         stmt = insert(MeetingSeriesSpeaker).values(
-            series_id=series.id, label_normalized=label_normalized, **person, **provenance
+            series_id=series.id,
+            label_normalized=label.normalized,
+            display_label=label.heard[:LABEL_MAX] or label.normalized,
+            **person,
+            **provenance,
         )
         await session.execute(
             stmt.on_conflict_do_update(
@@ -170,12 +188,16 @@ async def _keep(
 
 @dataclass(frozen=True, slots=True)
 class Remembered:
-    """One remembered speaker label and the person it maps to, as a reader sees them."""
+    """One remembered speaker label (as first heard) and the person it maps to, as a reader sees them.
+
+    *user* is set for a user (named, or "Someone" without an id or login), else the guest is named in *person*.
+    """
 
     id: int
     label: str
     person: str
     guest: bool
+    user: ParticipantUserOut | None = None
 
 
 async def remembered(session: AsyncSession, series: MeetingSeries, reader: User) -> list[Remembered]:
@@ -195,10 +217,20 @@ async def remembered(session: AsyncSession, series: MeetingSeries, reader: User)
     out = []
     for row, guest_name in rows:
         if row.user_id is not None:
-            out.append(Remembered(row.id, row.label_normalized, people[row.user_id].name, guest=False))
+            user = people[row.user_id]
+            out.append(Remembered(row.id, row.display_label, user.name, guest=False, user=user))
         else:
-            out.append(Remembered(row.id, row.label_normalized, guest_name or _("Someone"), guest=True))
+            out.append(Remembered(row.id, row.display_label, guest_name or _("Someone"), guest=True))
     return out
+
+
+async def speakers_out(session: AsyncSession, series: MeetingSeries, reader: User) -> SeriesSpeakersOut:
+    """:func:`remembered` as the REST and MCP response; the caller checked that *reader* may open the series."""
+    items = [
+        SeriesSpeakerOut(id=r.id, label=r.label, guest=r.guest, person=r.person, user=r.user)
+        for r in await remembered(session, series, reader)
+    ]
+    return SeriesSpeakersOut(series_id=series.id, items=items)
 
 
 async def forget(session: AsyncSession, series: MeetingSeries, memory_id: int, actor: User) -> None:
@@ -215,7 +247,7 @@ async def forget(session: AsyncSession, series: MeetingSeries, memory_id: int, a
     )
     if label is None:
         raise NotFoundError(_("Remembered speaker not found"))
-    await _keep(session, series, label, None, actor)
+    await _keep(session, series, _Label(label, label), None, actor)
     await SecurityAuditService().log_event(
         session,
         AuditEvent.MEETING_SERIES_UPDATED,

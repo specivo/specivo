@@ -75,11 +75,19 @@ def _make_reset_token(
 class TestResetPasswordWithToken:
     @pytest.fixture(autouse=True)
     def _revoke_sessions(self):
-        """Session revocation is covered by an integration test; here it is a stub."""
-        with patch(
-            "specivo.services.auth_service._sessions.revoke_user_sessions", new=AsyncMock(return_value=0)
-        ) as revoke:
+        """Session and feed revocation are covered by integration tests; here they are stubs."""
+        with (
+            patch(
+                "specivo.services.auth_service._sessions.revoke_user_sessions", new=AsyncMock(return_value=0)
+            ) as revoke,
+            patch("specivo.services.calendar_feed_revocation.revoke_all_feeds", new=AsyncMock(return_value=3)) as feeds,
+            patch(
+                "specivo.services.account_recovery_links.invalidate_email_changes", new=AsyncMock(return_value=1)
+            ) as email_changes,
+        ):
             self.revoke = revoke
+            self.feeds = feeds
+            self.email_changes = email_changes
             yield
 
     async def test_revokes_every_session_of_the_user(self):
@@ -96,9 +104,18 @@ class TestResetPasswordWithToken:
         session.execute = AsyncMock(side_effect=[mock_token_result, mock_user_result])
 
         with patch("specivo.services.auth_service.hash_password", return_value="$2b$12$newhash"):
-            await AuthService().reset_password_with_token(session, token="raw", new_password="NewP@ss123")
+            done = await AuthService().reset_password_with_token(session, token="raw", new_password="NewP@ss123")
 
-        self.revoke.assert_awaited_once_with(session, user.id, reason="password_reset", actor_id=user.id)
+        self.feeds.assert_awaited_once_with(session, user.id)
+        self.revoke.assert_awaited_once_with(
+            session,
+            user.id,
+            reason="password_reset",
+            actor_id=user.id,
+            audit_details={"calendar_feeds_revoked": 3, "email_changes_cancelled": 1},
+        )
+        self.email_changes.assert_awaited_once_with(session, user.id)
+        assert (done.user_id, done.calendar_feeds_revoked, done.email_changes_cancelled) == (user.id, 3, 1)
 
     async def test_resets_password_with_valid_token(self):
         """reset_password_with_token updates the user's password hash."""

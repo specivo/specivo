@@ -36,7 +36,7 @@ from markdown.extensions import Extension
 from markdown.inlinepatterns import InlineProcessor
 
 from specivo.services.entity_link_refs import RefError, split_project_prefix
-from specivo.services.entity_link_types import parse_item_ref, wiki_url
+from specivo.services.entity_link_types import WIKI_PAGE, parse_item_ref, wiki_url
 from specivo.services.wiki_utils import WIKI_LINK_RE, slugify
 
 #: What Python-Markdown leaves in text for a backslash escape it has read.
@@ -71,7 +71,7 @@ def parse_wiki_mention(text: str) -> tuple[str, str] | None:
     except RefError:
         return None
     slug = slugify(str(ref.key))
-    if ref.project_key is None or not slug:
+    if ref.type != WIKI_PAGE or ref.project_key is None or not slug:
         return None
     return ref.project_key, slug
 

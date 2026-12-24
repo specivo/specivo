@@ -49,7 +49,13 @@ from sqlalchemy.exc import InvalidRequestError
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.services import acting_principal
-from specivo.services.permission_service import ModuleAccess, Permission, check_permission, module_access
+from specivo.services.permission_service import (
+    ModuleAccess,
+    Permission,
+    check_permission,
+    clear_role_cache,
+    module_access,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,6 +97,8 @@ async def recheck_under_lock(session: AsyncSession, actor: User, permission: Per
     The meeting row holds the locked state afterwards.
     """
     await lock_meeting(session, meeting)
+    # Fresh roles and module answers: a role or the module taken away since the route's check refuses too.
+    clear_role_cache(session)
     await _require_opens(session, actor, permission, meeting)
 
 

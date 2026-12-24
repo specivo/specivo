@@ -18,18 +18,19 @@
 
 <!-- Settings tabs -->
 <div x-data="{ tab: 'general' }" class="sp-mb-xl">
-  <div class="filter-tabs">
-    <a class="filter-tab" :class="{ active: tab === 'general' }" @click.prevent="tab = 'general'" href="#">{% trans %}General{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'members' }" @click.prevent="tab = 'members'" href="#">{% trans %}Members{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'modules' }" @click.prevent="tab = 'modules'" href="#">{% trans %}Modules{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'versions' }" @click.prevent="tab = 'versions'" href="#">{% trans %}Versions{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'recurring' }" @click.prevent="tab = 'recurring'" href="#">{% trans %}Recurring tasks{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'metadata' }" @click.prevent="tab = 'metadata'" href="#">{% trans %}Metadata{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'tags' }" @click.prevent="tab = 'tags'" href="#">{% trans %}Tags{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'search' }" @click.prevent="tab = 'search'" href="#">{% trans %}Search{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'knowledge_health' }" @click.prevent="tab = 'knowledge_health'" href="#">{% trans %}Knowledge health{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'webhooks' }" @click.prevent="tab = 'webhooks'" href="#">{% trans %}Webhooks{% endtrans %}</a>
-    <a class="filter-tab" :class="{ active: tab === 'repositories' }" @click.prevent="tab = 'repositories'" href="#">{% trans %}Repositories{% endtrans %}</a>
+  <div class="filter-tabs" role="group" aria-label="{{ _('Settings sections') }}">
+    <button type="button" class="filter-tab" :class="{ active: tab === 'general' }" aria-pressed="true" :aria-pressed="tab === 'general' ? 'true' : 'false'" @click="tab = 'general'">{% trans %}General{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'members' }" aria-pressed="false" :aria-pressed="tab === 'members' ? 'true' : 'false'" @click="tab = 'members'">{% trans %}Members{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'modules' }" aria-pressed="false" :aria-pressed="tab === 'modules' ? 'true' : 'false'" @click="tab = 'modules'">{% trans %}Modules{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'versions' }" aria-pressed="false" :aria-pressed="tab === 'versions' ? 'true' : 'false'" @click="tab = 'versions'">{% trans %}Versions{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'recurring' }" aria-pressed="false" :aria-pressed="tab === 'recurring' ? 'true' : 'false'" @click="tab = 'recurring'">{% trans %}Recurring tasks{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'metadata' }" aria-pressed="false" :aria-pressed="tab === 'metadata' ? 'true' : 'false'" @click="tab = 'metadata'">{% trans %}Metadata{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'tags' }" aria-pressed="false" :aria-pressed="tab === 'tags' ? 'true' : 'false'" @click="tab = 'tags'">{% trans %}Tags{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'search' }" aria-pressed="false" :aria-pressed="tab === 'search' ? 'true' : 'false'" @click="tab = 'search'">{% trans %}Search{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'knowledge_health' }" aria-pressed="false" :aria-pressed="tab === 'knowledge_health' ? 'true' : 'false'" @click="tab = 'knowledge_health'">{% trans %}Knowledge health{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'webhooks' }" aria-pressed="false" :aria-pressed="tab === 'webhooks' ? 'true' : 'false'" @click="tab = 'webhooks'">{% trans %}Webhooks{% endtrans %}</button>
+    <button type="button" class="filter-tab" :class="{ active: tab === 'repositories' }" aria-pressed="false" :aria-pressed="tab === 'repositories' ? 'true' : 'false'" @click="tab = 'repositories'">{% trans %}Repositories{% endtrans %}</button>
+    {% if speech_settings %}<button type="button" class="filter-tab" :class="{ active: tab === 'meetings' }" aria-pressed="false" :aria-pressed="tab === 'meetings' ? 'true' : 'false'" @click="tab = 'meetings'" data-testid="settings-tab-meetings">{% trans %}Meetings{% endtrans %}</button>{% endif %}
   </div>
 
   <!-- General tab -->
@@ -736,12 +737,12 @@
                   {% trans %}Enabled{% endtrans %}
                   <span class="sp-pe-scope" x-text="getEnabledScope(preset.slug)"></span>
                 </span>
-                <button class="sp-btn sp-btn-sm sp-btn-danger-subtle" @click="disablePreset(preset.slug)">{% trans %}Remove{% endtrans %}</button>
+                <button class="sp-btn sp-btn-sm danger" @click="disablePreset(preset.slug)">{% trans %}Remove{% endtrans %}</button>
               </div>
             </template>
             <template x-if="!isEnabled(preset.slug)">
               <div class="sp-cluster-center-sm sp-w-full">
-                <button class="sp-btn sp-btn-sm sp-btn-success-subtle sp-flex-1" @click="enablePreset(preset.slug)">
+                <button class="sp-btn sp-btn-sm success sp-flex-1" @click="enablePreset(preset.slug)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m-7-7h14"/></svg>
                   {% trans %}Enable{% endtrans %}
                 </button>
@@ -826,7 +827,7 @@
                     <button class="sp-btn sp-btn-sm sp-btn-ghost" @click="openEditSchema(schema)" title="{{ _('Edit') }}">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                     </button>
-                    <button class="sp-btn sp-btn-sm sp-btn-danger-subtle" @click="confirmDeleteSchema(schema)" title="{{ _('Delete') }}" :disabled="schema.usage_count > 0">
+                    <button class="sp-btn sp-btn-sm danger" @click="confirmDeleteSchema(schema)" title="{{ _('Delete') }}" :disabled="schema.usage_count > 0">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
                     </button>
                   </div>
@@ -874,7 +875,7 @@
             </div>
             <div class="form-group">
               <label class="form-label">{% trans %}Schema Definition (JSON){% endtrans %}</label>
-              <textarea class="form-input mono" :class="{ error: schemaError }" rows="10" x-model="schemaForm.schema_definition_raw" @blur="validateSchema()" placeholder='{"type": "object", "properties": {"field": {"type": "string"}}}'></textarea>
+              <textarea class="form-input mono" :aria-invalid="schemaError ? 'true' : 'false'" rows="10" x-model="schemaForm.schema_definition_raw" @blur="validateSchema()" placeholder='{"type": "object", "properties": {"field": {"type": "string"}}}'></textarea>
               <template x-if="schemaError">
                 <div class="form-error">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
@@ -1197,7 +1198,7 @@
               <div class="sp-webhook-meta">
                 <span x-text="eventsText(w)"></span>
                 <template x-if="w.include_private"><span> · {% trans %}includes private content{% endtrans %}</span></template>
-                <template x-if="!w.is_active"><span> · {% trans %}disabled{% endtrans %}</span></template>
+                <template x-if="!w.is_active"><span> · <span class="sp-webhook-off-label">{% trans %}disabled{% endtrans %}</span></span></template>
               </div>
             </div>
             <div class="sp-webhook-actions">
@@ -1492,7 +1493,7 @@
               <div class="sp-webhook-meta">
                 <span>{% trans %}Last delivery:{% endtrans %} <span x-text="lastDelivery(r)" data-testid="repository-last-delivery"></span></span>
                 <template x-if="r.scope === 'project_and_subprojects'"><span> · {% trans %}includes subprojects{% endtrans %}</span></template>
-                <template x-if="!r.is_active"><span> · {% trans %}disabled{% endtrans %}</span></template>
+                <template x-if="!r.is_active"><span> · <span class="sp-webhook-off-label">{% trans %}disabled{% endtrans %}</span></span></template>
                 <template x-if="r.settings && r.settings.commands_enabled"><span> · {% trans %}commit commands on{% endtrans %}</span></template>
                 <template x-if="r.settings && r.settings.merge_automation_enabled"><span> · {% trans %}merge automation on{% endtrans %}</span></template>
               </div>
@@ -1675,7 +1676,7 @@
               </label>
               <div class="form-hint">{% trans %}Requests from another repository, or on GitHub by someone who is not a collaborator, are not linked to issues until they are merged.{% endtrans %}</div>
             </fieldset>
-            <fieldset class="sp-repo-options sp-repo-envs" data-testid="repository-environments">
+            <fieldset class="sp-repo-options" data-testid="repository-environments">
               <legend class="form-label">{% trans %}Environment types{% endtrans %}</legend>
               <div class="form-hint" id="repository-env-hint">{% trans %}Deployments are grouped by environment type, guessed from the environment's name ("prod-eu" is production). List the environments the guess gets wrong. A name ending in * covers every environment that starts with it, such as review/*. Names match in any case.{% endtrans %}</div>
               <div id="repository-env-list" class="sp-repo-env-list" tabindex="-1" aria-describedby="repository-env-hint">
@@ -1789,7 +1790,11 @@
     </div>
   </div>
 
+  <!-- Meetings tab: the speech service -->
+  {% if speech_settings %}{% include "pages/projects/_speech_settings.html" %}{% endif %}
+
   <!-- Search tab -->
+
   <div x-show="tab === 'search'" x-cloak>
     {% from "pages/_fts_i18n.html" import fts_i18n %}
     <div class="card" style="padding: var(--sp-space-lg); max-width: 720px;"

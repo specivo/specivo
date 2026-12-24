@@ -133,6 +133,38 @@ async def sso_api_keys_refused(session: AsyncSession, user: User) -> bool:
     return await is_sso_only_user(session, user)
 
 
+async def check_key_usable(
+    session: AsyncSession, key: ApiKey, user: User, client_ip: str | None, *, check_ip: bool = True
+) -> None:
+    """Raise :class:`ApiKeyRefusedError` unless *user* may use *key* now, from *client_ip*.
+
+    The checks of :meth:`ApiKeyService.authenticate` once the key is found:
+    active, not expired, the IP allowlist (skipped when not *check_ip*: a
+    caller with no client address to check), an account that may use keys,
+    and the SSO policy for keys. Also run again late in a long request
+    (``specivo.services.request_credentials``).
+    """
+    if not key.is_active:
+        raise ApiKeyRefusedError(code="api_key_inactive", message=_("API key is inactive"), api_key_id=key.id)
+
+    if key.expires_at is not None and key.expires_at < utcnow():
+        raise ApiKeyRefusedError(code="api_key_expired", message=_("API key has expired"), api_key_id=key.id)
+
+    if check_ip:
+        _check_ip_allowlist(key, client_ip)
+
+    try:
+        # Locked accounts keep their keys; deactivated and system accounts are refused.
+        require_api_key_account(user)
+        if await sso_api_keys_refused(session, user):
+            raise sso_api_keys_refused_error()
+    except AppError as exc:
+        # The same answer, naming the key for the audit row only.
+        raise ApiKeyRefusedError(
+            code=exc.code, message=exc.message, status_code=exc.status_code, api_key_id=key.id
+        ) from None
+
+
 class ApiKeyService:
     """Stateless service class — all state lives in the DB session."""
 
@@ -259,25 +291,7 @@ class ApiKeyService:
             )
 
         key, user = row
-
-        if not key.is_active:
-            raise ApiKeyRefusedError(code="api_key_inactive", message=_("API key is inactive"), api_key_id=key.id)
-
-        if key.expires_at is not None and key.expires_at < utcnow():
-            raise ApiKeyRefusedError(code="api_key_expired", message=_("API key has expired"), api_key_id=key.id)
-
-        _check_ip_allowlist(key, client_ip)
-
-        try:
-            # Locked accounts keep their keys; deactivated and system accounts are refused.
-            require_api_key_account(user)
-            if await sso_api_keys_refused(session, user):
-                raise sso_api_keys_refused_error()
-        except AppError as exc:
-            # The same answer, naming the key for the audit row only.
-            raise ApiKeyRefusedError(
-                code=exc.code, message=exc.message, status_code=exc.status_code, api_key_id=key.id
-            ) from None
+        await check_key_usable(session, key, user, client_ip)
 
         # Debounced last_used_at update: skip if updated within the last 60s
         now = utcnow()

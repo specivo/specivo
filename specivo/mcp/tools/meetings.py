@@ -68,7 +68,15 @@ _speakers = conversations.SpeakerService()
 #: How many meetings one list call returns at most.
 LIST_LIMIT_MAX = 100
 #: The parts ``specivo_show_meeting(include=...)`` adds.
-SHOW_INCLUDES: tuple[str, ...] = ("participants", "speakers", "links", "excerpts", "action_items", "agenda")
+SHOW_INCLUDES: tuple[str, ...] = (
+    "participants",
+    "speakers",
+    "links",
+    "excerpts",
+    "action_items",
+    "proposals",
+    "agenda",
+)
 #: How many passage links, excerpts and action items a part prints at most.
 PART_ROWS_MAX = 100
 
@@ -298,6 +306,12 @@ async def _agenda_part(shown: Shown) -> list[str]:
     return [*lines, *content_block(items, "open action items")]
 
 
+async def _proposal_part(shown: Shown) -> list[str]:
+    from specivo.mcp.tools.meeting_proposals import show_part
+
+    return await show_part(shown.session, shown.meeting, shown.reader)
+
+
 #: The renderer of each ``include`` part.
 _INCLUDES: dict[str, IncludeRenderer] = {
     "participants": _participants,
@@ -305,6 +319,7 @@ _INCLUDES: dict[str, IncludeRenderer] = {
     "links": _link_part,
     "excerpts": _excerpt_part,
     "action_items": _action_item_part,
+    "proposals": _proposal_part,
     "agenda": _agenda_part,
 }
 

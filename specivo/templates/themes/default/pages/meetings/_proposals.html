@@ -1,0 +1,232 @@
+{# The Proposals section of the Summary and outcomes tab, for a reader with manage_meetings (_summary_panel.html).
+
+   What an agent over MCP (or the project's model) proposed for the meeting, by kind, each with its source
+   passages (the links jump to the passage and play from it), who proposed it, and Accept, Edit and accept,
+   Reject. Every button is a small htmx form that swaps the whole panel (#sp-summary-panel), so an accepted
+   item shows up in the lists below without a page load; swap-focus.js then moves focus to the message, the
+   refusal or the opened form, whichever carries data-sp-swap-focus. A proposal whose passages changed since
+   (numbers_unknown) or were redacted cannot be accepted: it shows why and offers Reject only. Texts are plain
+   text. #}
+{% from "components/filter_combobox.html" import issue_combobox %}
+{% set panel_url = (meeting_url ~ "summary-panel/") | prefixed %}
+{% set proposals_url = meeting_url ~ "proposals/" %}
+{% set link_type_labels = {"discussed": _("The passages discuss it"), "action_for": _("The passages ask for work on it")} %}
+{% set first_error = (proposal_errors.keys() | list | first) if proposal_errors else none %}
+{% set focus_on = "edit" if proposal_edit else ("done" if proposals_done else ("stray" if proposal_stray_errors else ("error" if first_error else ("item" if proposal_focus else ("heading" if proposal_focus_heading else ""))))) %}
+{# The element that takes focus after a swap is read by the screen reader then; it carries no role="alert"
+   (that would read it twice). An error that does not take focus keeps role="alert". #}
+
+{% macro swap() -%}
+hx-target="#sp-summary-panel" hx-swap="outerHTML" hx-disabled-elt="find button"
+{%- endmacro %}
+
+{% macro content(p) %}
+{% set payload = p.payload %}
+{% if p.kind == "summary" %}
+<div class="sp-proposal-text" data-testid="proposal-text">{{ payload.text }}</div>
+{% elif p.kind == "decision" %}
+<p class="sp-proposal-title" data-testid="proposal-text">{{ payload.title }}</p>
+<p class="sp-proposal-text">{{ payload.statement }}</p>
+{% if payload.rationale %}<p class="sp-proposal-text sp-proposal-why">{% trans %}Why:{% endtrans %} {{ payload.rationale }}</p>{% endif %}
+{% elif p.kind == "action_item" %}
+<p class="sp-proposal-title" data-testid="proposal-text">{{ payload.text }}</p>
+{% if payload.assignee or payload.due_date %}
+<p class="sp-proposal-facts">
+  {% if payload.assignee %}<span>{% trans who=(_("a person") if payload.assignee == hidden_person else payload.assignee) %}For %(who)s{% endtrans %}</span>{% endif %}
+  {% if payload.due_date %}<span>{% trans day=payload.due_date %}Due %(day)s{% endtrans %}</span>{% endif %}
+</p>
+{% endif %}
+{% elif p.kind == "link" %}
+<p class="sp-proposal-title" data-testid="proposal-text">{% trans %}Link to{% endtrans %} <span class="sp-proposal-ref">{{ payload.target }}</span></p>
+<p class="sp-proposal-facts"><span>{{ link_type_labels.get(payload.link_type or "discussed", payload.link_type) }}</span></p>
+{% endif %}
+{% endmacro %}
+
+{% macro sources(p) %}
+<span class="sp-proposal-sources">
+  {% for n in p.passage_numbers %}
+  <a class="sp-proposal-source" href="{{ (meeting_url ~ ('?play=1' if has_player else '') ~ '#p' ~ n) | prefixed }}" data-testid="proposal-source">
+    {%- if has_player %}<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5 3.5v9l7-4.5z" fill="currentColor"/></svg>{% endif -%}
+    p{{ n }}<span class="sp-visually-hidden">, {% if has_player %}{% trans n=n %}play from passage %(n)s{% endtrans %}{% else %}{% trans n=n %}go to passage %(n)s{% endtrans %}{% endif %}</span></a>
+  {% endfor %}
+</span>
+{% endmacro %}
+
+{% macro field_attrs(base_id, name, edit) -%}
+id="{{ base_id }}-{{ name | replace('_', '-') }}" name="{{ name }}"{% if edit.error_field == name %} aria-invalid="true" aria-describedby="{{ base_id }}-error"{% endif %}
+{%- endmacro %}
+
+{% macro edit_form(p, edit) %}
+{% set base_id = "sp-proposal-" ~ p.id %}
+{% set v = edit.values %}
+<form class="sp-proposal-form" hx-post="{{ (proposals_url ~ p.id ~ '/accept/') | prefixed }}" {{ swap() }} novalidate
+      aria-labelledby="{{ base_id }}-form-title" data-testid="proposal-edit-form">
+  <input type="hidden" name="mode" value="edit">
+  <p class="sp-proposal-form-title" id="{{ base_id }}-form-title">{% trans %}Edit, then accept{% endtrans %}</p>
+  {% if edit.error %}<p class="form-error" id="{{ base_id }}-error" tabindex="-1"{% if focus_on == "edit" %} data-sp-swap-focus{% else %} role="alert"{% endif %} data-testid="proposal-error">{{ edit.error }}</p>{% endif %}
+  {% set focus_field = focus_on == "edit" and not edit.error %}
+  {% if p.kind == "summary" %}
+  <div class="form-group">
+    <label class="form-label" for="{{ base_id }}-text">{% trans %}Summary{% endtrans %}</label>
+    <textarea {{ field_attrs(base_id, "text", edit) }} class="form-input" rows="6" maxlength="20000" required{% if focus_field %} tabindex="0" data-sp-swap-focus{% endif %} data-testid="proposal-field-text">{{ v.text }}</textarea>
+  </div>
+  {% elif p.kind == "decision" %}
+  <div class="form-group">
+    <label class="form-label" for="{{ base_id }}-title">{% trans %}Title{% endtrans %}</label>
+    <input type="text" {{ field_attrs(base_id, "title", edit) }} class="form-input" maxlength="200" required value="{{ v.title }}"{% if focus_field %} tabindex="0" data-sp-swap-focus{% endif %} data-testid="proposal-field-title">
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="{{ base_id }}-statement">{% trans %}What was decided{% endtrans %}</label>
+    <textarea {{ field_attrs(base_id, "statement", edit) }} class="form-input" rows="4" maxlength="10000" required data-testid="proposal-field-statement">{{ v.statement }}</textarea>
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="{{ base_id }}-rationale">{% trans %}Why (optional){% endtrans %}</label>
+    <textarea {{ field_attrs(base_id, "rationale", edit) }} class="form-input" rows="2" maxlength="10000" data-testid="proposal-field-rationale">{{ v.rationale }}</textarea>
+  </div>
+  {% elif p.kind == "action_item" %}
+  <div class="form-group">
+    <label class="form-label" for="{{ base_id }}-text">{% trans %}What needs doing{% endtrans %}</label>
+    <textarea {{ field_attrs(base_id, "text", edit) }} class="form-input" rows="3" maxlength="1000" required{% if focus_field %} tabindex="0" data-sp-swap-focus{% endif %} data-testid="proposal-field-text">{{ v.text }}</textarea>
+  </div>
+  <div class="sp-select-row">
+    <div class="form-group">
+      <label class="form-label" for="{{ base_id }}-assignee">{% trans %}Assignee (optional){% endtrans %}</label>
+      <select {{ field_attrs(base_id, "assignee", edit) }} class="form-input" data-testid="proposal-field-assignee">
+        <option value="">{% trans %}Nobody yet{% endtrans %}</option>
+        {% for value, label in assignee_choices(out, v.assignee) %}<option value="{{ value }}"{% if value == v.assignee %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="{{ base_id }}-due">{% trans %}Due date (optional){% endtrans %}</label>
+      <input type="date" id="{{ base_id }}-due" name="due_date" class="form-input" value="{{ v.due_date }}"{% if edit.error_field == "due_date" %} aria-invalid="true" aria-describedby="{{ base_id }}-error"{% endif %} data-testid="proposal-field-due">
+    </div>
+  </div>
+  {% if actions.issue and trackers %}
+  <div class="form-group sp-proposal-issue">
+    <label class="sp-select-check"><input type="checkbox" name="create_issue" value="1"{% if edit.create_issue %} checked{% endif %} data-testid="proposal-create-issue"> {% trans %}Also create an issue from it{% endtrans %}</label>
+    <label class="form-label" for="{{ base_id }}-tracker">{% trans %}Tracker of the issue{% endtrans %}</label>
+    <select id="{{ base_id }}-tracker" name="tracker_id" class="form-input"{% if edit.error_field == "tracker_id" %} aria-invalid="true" aria-describedby="{{ base_id }}-error"{% endif %} data-testid="proposal-tracker">
+      {% for t in trackers %}<option value="{{ t.id }}"{% if edit.tracker_id == t.id | string %} selected{% endif %}>{{ t.name }}</option>{% endfor %}
+    </select>
+    <p class="form-hint">{% trans %}The issue gets the item's text as its subject, and its assignee and due date.{% endtrans %}</p>
+  </div>
+  {% endif %}
+  {% elif p.kind == "link" %}
+  <div class="form-group">
+    <label class="form-label" for="{{ base_id }}-target">{% trans %}Issue or page{% endtrans %}</label>
+    {{ issue_combobox("target", base_id ~ "-target", _("Issues"), _("ACME-12 or wiki:ACME/page-name"), base ~ "/api/v1/issues/autocomplete/", testid="proposal-field-target", maxlength=300, value=v.target, input_class="form-input", required=true, min_chars=2, described_by=(base_id ~ "-error") if edit.error_field == "target" else "") }}
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="{{ base_id }}-link-type">{% trans %}The passages{% endtrans %}</label>
+    <select id="{{ base_id }}-link-type" name="link_type" class="form-input" data-testid="proposal-field-link-type">
+      {% for value in link_types %}<option value="{{ value }}"{% if value == v.link_type %} selected{% endif %}>{{ {"discussed": _("discuss it"), "action_for": _("ask for work on it")}.get(value, value) }}</option>{% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <div class="sp-proposal-form-actions">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="proposal-edit-submit">{% trans %}Accept{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-ghost" hx-get="{{ panel_url }}?focus={{ p.id }}" {{ swap() }} data-sp-swap-focus-from data-testid="proposal-edit-cancel">{% trans %}Cancel{% endtrans %}</button>
+  </div>
+</form>
+{% endmacro %}
+
+{% macro proposal_item(p) %}
+{% set acceptable = can_accept_proposal(p) %}
+{% set edit = proposal_edit if proposal_edit and proposal_edit.proposal_id == p.id else none %}
+{% set error = proposal_errors.get(p.id) %}
+{% set title_text = _("the summary") if p.kind == "summary" else ((p.payload.title or p.payload.text or p.payload.target or "") | truncate(60)) %}
+<li class="sp-proposal{% if not acceptable %} sp-proposal-blocked{% endif %}{% if edit %} sp-proposal-editing{% endif %}" id="sp-proposal-{{ p.id }}" data-testid="proposal" data-proposal-id="{{ p.id }}" data-kind="{{ p.kind }}">
+  <div class="sp-proposal-body">
+    {{ content(p) }}
+    {% if p.quote %}<blockquote class="sp-proposal-quote" data-testid="proposal-quote">{{ p.quote }}</blockquote>{% endif %}
+    <p class="sp-proposal-meta">
+      {{ sources(p) }}
+      <span data-testid="proposal-provenance">{{ proposal_label(p.provenance) }}</span>
+    </p>
+    {% if p.numbers_unknown %}
+    <p class="sp-proposal-note" data-testid="proposal-stale">{% trans %}The transcript changed since this was proposed, so its passages may no longer say this. It cannot be accepted: reject it, or ask the agent to propose it again.{% endtrans %}</p>
+    {% elif p.redacted %}
+    <p class="sp-proposal-note" data-testid="proposal-redacted">{% trans %}A passage it cites was redacted since, so its words are hidden here. It cannot be accepted: reject it.{% endtrans %}</p>
+    {% endif %}
+    {% if error %}<p class="form-error sp-proposal-error" id="sp-proposal-{{ p.id }}-error" tabindex="-1"{% if focus_on == "error" and first_error == p.id %} data-sp-swap-focus{% else %} role="alert"{% endif %} data-testid="proposal-error">{{ error }}</p>{% endif %}
+  </div>
+  {% if edit %}
+  {{ edit_form(p, edit) }}
+  {% else %}
+  <div class="sp-proposal-actions" role="group" aria-label="{% trans what=title_text %}Review: %(what)s{% endtrans %}">
+    {% if acceptable %}
+    <form hx-post="{{ (proposals_url ~ p.id ~ '/accept/') | prefixed }}" {{ swap() }}>
+      <button type="submit" class="sp-btn sp-btn-sm sp-btn-primary" data-testid="proposal-accept">{% trans %}Accept{% endtrans %}<span class="sp-visually-hidden">: {{ title_text }}</span></button>
+    </form>
+    <form hx-get="{{ panel_url }}" {{ swap() }}>
+      <input type="hidden" name="edit" value="{{ p.id }}">
+      <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost"{% if focus_on == "item" and proposal_focus == p.id %} tabindex="0" data-sp-swap-focus{% endif %} data-testid="proposal-edit">{% trans %}Edit and accept{% endtrans %}<span class="sp-visually-hidden">: {{ title_text }}</span></button>
+    </form>
+    {% endif %}
+    <form hx-post="{{ (proposals_url ~ p.id ~ '/reject/') | prefixed }}" {{ swap() }}>
+      <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="proposal-reject">{% trans %}Reject{% endtrans %}<span class="sp-visually-hidden">: {{ title_text }}</span></button>
+    </form>
+  </div>
+  {% endif %}
+</li>
+{% endmacro %}
+
+<section class="sp-proposals" aria-labelledby="sp-proposals-title" data-testid="meeting-proposals">
+  <h2 class="sp-meeting-panel-title sp-proposals-title" id="sp-proposals-title"{% if focus_on == "heading" %} tabindex="-1" data-sp-swap-focus{% endif %}>
+    {% trans %}Proposals to review{% endtrans %}{% if review.open_count %} <span class="sp-meeting-count" data-testid="proposals-open-count">{{ review.open_count }}</span>{% endif %}
+  </h2>
+  <p class="sp-proposals-message{% if not proposals_done %} sp-proposals-message-empty{% endif %}" tabindex="-1"{% if focus_on == "done" %} data-sp-swap-focus{% endif %} data-testid="proposals-message">{{ proposals_done }}</p>
+  {% for message in proposal_stray_errors %}
+  <p class="form-error sp-proposal-error" tabindex="-1"{% if focus_on == "stray" and loop.first %} data-sp-swap-focus{% else %} role="alert"{% endif %} data-testid="proposals-error">{{ message }}</p>
+  {% endfor %}
+  {% if review.groups %}
+  <p class="sp-proposals-intro">{% trans %}Nothing changes until you accept. An accepted item joins the lists below with who proposed and who accepted it.{% endtrans %}</p>
+  {% for group in review.groups %}
+  <section class="sp-proposal-group" aria-labelledby="sp-proposals-{{ group.kind }}" data-testid="proposal-group-{{ group.kind }}">
+    <div class="sp-proposal-group-head">
+      <h3 class="sp-proposal-group-title" id="sp-proposals-{{ group.kind }}">{{ kind_titles[group.kind] }} <span class="sp-meeting-count">{{ group.items | length }}</span></h3>
+      {% if group.kind in bulk_kinds and group.acceptable > 1 %}
+      {% set confirm = {
+        "decision": _("Accept all %(n)d proposed decisions? Each becomes a decision of the meeting."),
+        "action_item": _("Accept all %(n)d proposed action items? Each becomes an action item of the meeting."),
+        "link": _("Accept all %(n)d proposed links? Each links its passages to the issue or page.")
+      }[group.kind] % {"n": group.acceptable} %}
+      <form hx-post="{{ (proposals_url ~ 'accept-all/') | prefixed }}" hx-confirm="{{ confirm }}" {{ swap() }}>
+        <input type="hidden" name="kind" value="{{ group.kind }}">
+        {# Only what the page shows is accepted: a proposal that arrives after it was drawn stays open. #}
+        {% for p in group.items %}<input type="hidden" name="ids" value="{{ p.id }}">{% endfor %}
+        <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="proposals-accept-all-{{ group.kind }}">{% trans %}Accept all{% endtrans %}<span class="sp-visually-hidden"> {{ kind_titles[group.kind] | lower }}</span></button>
+      </form>
+      {% endif %}
+    </div>
+    <ul class="sp-proposal-list" aria-labelledby="sp-proposals-{{ group.kind }}">
+      {% for p in group.items %}{{ proposal_item(p) }}{% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  {% else %}
+  <p class="sp-meeting-none" data-testid="proposals-empty">{% trans %}No proposals to review.{% endtrans %}</p>
+  {% endif %}
+
+  {% if review.rejected %}
+  <details class="sp-proposals-rejected" data-testid="proposals-rejected">
+    <summary data-testid="proposals-rejected-toggle">{% trans n=review.rejected | length %}Rejected (%(n)s){% endtrans %}</summary>
+    <ul class="sp-proposal-list">
+      {% for p in review.rejected %}
+      <li class="sp-proposal sp-proposal-rejected" data-testid="proposal-rejected" data-proposal-id="{{ p.id }}">
+        <div class="sp-proposal-body">
+          <p class="sp-proposal-kind">{{ kind_titles[p.kind] }}</p>
+          {{ content(p) }}
+          <p class="sp-proposal-meta">{{ sources(p) }}<span data-testid="proposal-provenance">{{ proposal_label(p.provenance) }}</span></p>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+
+  <p class="form-hint sp-proposals-how" data-testid="proposals-how">
+    {% trans %}An AI agent connected over MCP can propose a summary, decisions, action items and links from the transcript, each citing its passages. They wait here until someone accepts or rejects them.{% endtrans %}
+    <a href="{{ proposals_guide_url }}" target="_blank" rel="noopener" data-testid="proposals-guide">{% trans %}Reviewing proposals{% endtrans %}</a>
+  </p>
+</section>

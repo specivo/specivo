@@ -27,13 +27,20 @@
 {% endif %}
 {% endmacro %}
 
-{# The time line of a meeting: the reader's local times, then the meeting's own when it was planned in another zone. #}
+{# The time line of a meeting: the reader's local times, then the meeting's own when it was planned in another zone.
+   An end on another local day than the start names its day ("10:00 – Fri, Dec 11, 16:00"); so does the planned
+   line, which then starts with the planned start's day instead of ending with it. #}
 {% macro time_range(w, testid="meeting-when") %}
 <span class="sp-meeting-when" data-testid="{{ testid }}">
+  {% if w.end_at %}
+  <span><time datetime="{{ w.iso }}">{{ w.start }}</time> &ndash; <time class="sp-meeting-end-day" datetime="{{ w.end_iso }}" data-testid="{{ testid }}-end-day">{{ w.end_at }}</time></span>
+  {% else %}
   <time datetime="{{ w.iso }}">{{ w.start }}{% if w.end %}&ndash;{{ w.end }}{% endif %}</time>
+  {% endif %}
   <span class="sp-meeting-zone">{{ w.zone }}</span>
   {% if w.other_zone %}
-  <span class="sp-meeting-planned" data-testid="meeting-planned">({% trans start=w.planned_start ~ ('–' ~ w.planned_end if w.planned_end else ''), zone=w.planned_zone %}%(start)s %(zone)s{% endtrans %}{% if w.planned_day != w.day %}, {{ w.planned_day }}{% endif %})</span>
+  {% if w.planned_end_at %}{% set planned = w.planned_start_at ~ ' – ' ~ w.planned_end_at %}{% else %}{% set planned = w.planned_start ~ ('–' ~ w.planned_end if w.planned_end else '') %}{% endif %}
+  <span class="sp-meeting-planned" data-testid="meeting-planned">({% trans start=planned, zone=w.planned_zone %}%(start)s %(zone)s{% endtrans %}{% if not w.planned_end_at and w.planned_day != w.day %}, {{ w.planned_day }}{% endif %})</span>
   {% endif %}
 </span>
 {% endmacro %}

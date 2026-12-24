@@ -62,6 +62,23 @@ A header answered 400 or 416 sends nothing; it writes a played row (any
 ``GET`` of a stream that plays) but no download row. Both events are besides the
 generic ``api_request`` / ``api_key_used`` rows an API key's requests get.
 
+Every ``GET`` the reader may have also takes one of their stream slots
+(``meeting_media_limits.take_stream_slot``, ``MEETING_MEDIA_MAX_STREAMS_PER_USER``;
+an agent counts for its person) after the meeting and the file are found and
+before its audit row is written: one past the cap is 429
+``media_streams_busy`` and writes no row (a client that retries would fill
+the log). The response holds the slot (:attr:`ServedFile.hold`) until its
+body ends, fails or the client goes away; a failed audit write gives it back
+at once. A ``HEAD`` takes none. While it holds the slot the response keeps a
+pace (``meeting_media_pace``): a download at least
+``MEETING_MEDIA_MIN_BYTES_PER_SECOND`` over every window after the first
+(``SendPace``); a stream the same kind of floor counted only over the time
+its sends wait for the reader, and no single wait past
+``MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS`` (``StreamPace``: a player reads
+ahead and pauses); both at most ``MEETING_MEDIA_SEND_MAX_SECONDS`` in all. A
+reader that reads a few bytes now and then, or stops reading, is cut off
+there, and the slot is given back.
+
 A recording that is download only (``meeting_media_access.download_only``:
 its probe crashed ffprobe) is never played: the stream route answers 409
 ``media_download_only`` for every ``GET`` and ``HEAD``, a ``Range`` request
@@ -72,7 +89,8 @@ included, and writes no played row; the download route sends it as
 from __future__ import annotations
 
 import stat
-from dataclasses import dataclass
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -84,16 +102,20 @@ from specivo.core.exceptions import AppError
 from specivo.core.http_ranges import Sent, bytes_sent
 from specivo.core.utils import utcnow
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
-from specivo.services import acting_principal, audit_address_cap, audit_throttle
+from specivo.services import acting_principal, audit_address_cap, audit_throttle, meeting_media_limits
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.meeting_access import meeting_not_found
 from specivo.services.meeting_lookup import find_meeting
 from specivo.services.meeting_media_access import download_only_reason, media_file
+from specivo.services.meeting_media_pace import SendPace, StreamPace
 from specivo.services.meeting_media_types import served_as
 from specivo.services.meeting_service import principal_details
 from specivo.services.security_audit_service import AuditEvent, current_request_info
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Awaitable, Callable
+    from contextlib import AbstractAsyncContextManager
+
     from fastapi import Request
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -156,6 +178,9 @@ class ServedFile:
     size: int
     #: Never inline: only the download route sends it, as :data:`OPAQUE_TYPE`.
     download_only: bool = False
+    #: The caller's stream slot, for the response to hold while it sends, and the pace it keeps meanwhile
+    #: (None for a ``HEAD``).
+    hold: Callable[[], AbstractAsyncContextManager[SendPace | StreamPace]] | None = None
 
 
 async def stream(
@@ -166,9 +191,13 @@ async def stream(
     served = await _file(session, user, meeting, download=False)
     if served.download_only:
         raise download_only_refused()
-    if not fetch.head:
+    if fetch.head:
+        return served
+
+    async def played() -> None:
         await _audit(session, AuditEvent.MEETING_MEDIA_PLAYED, meeting, user, served.attachment_id, PLAYED_POLICY)
-    return served
+
+    return await _with_slot(served, user, played, StreamPace)
 
 
 async def download(
@@ -177,8 +206,13 @@ async def download(
     """The meeting's recording as a download, for *user*; 404 when there is none. Audited once per download."""
     meeting = await _meeting(session, project_key, number, user, request)
     served = await _file(session, user, meeting, download=True)
-    sent = "nothing" if fetch.head else fetch.sent(served.size)
-    if sent != "nothing":
+    if fetch.head:
+        return served
+    sent = fetch.sent(served.size)
+
+    async def downloaded() -> None:
+        if sent == "nothing":
+            return
         whole = sent == "from_start"
         await _audit(
             session,
@@ -189,7 +223,41 @@ async def download(
             DOWNLOAD_POLICY if whole else PARTIAL_POLICY,
             partial=not whole,
         )
-    return served
+
+    return await _with_slot(served, user, downloaded, SendPace)
+
+
+async def _with_slot(
+    served: ServedFile,
+    user: User,
+    audit: Callable[[], Awaitable[None]],
+    pace: Callable[[], SendPace | StreamPace],
+) -> ServedFile:
+    """Take the caller's stream slot (429 when full, nothing audited), then write the audit row; the slot to hold.
+
+    The response holds it with the pace it must keep, made by *pace*
+    (:class:`StreamPace` for playback, :class:`SendPace` for a download): a
+    reader too slow, or still reading after the maximum lifetime, is cut
+    off and the slot given back.
+
+    If the row cannot be written the slot is given back at once. Once
+    returned, the response holds it; should the response never run (the
+    request's commit fails), the slot lapses on its own
+    (``meeting_media_limits.UNHELD_SECONDS``).
+    """
+    lease = await meeting_media_limits.take_stream_slot(user)
+    try:
+        await audit()
+    except BaseException:
+        await lease.release()
+        raise
+
+    @asynccontextmanager
+    async def paced() -> AsyncIterator[SendPace | StreamPace]:
+        async with lease.held():
+            yield pace()
+
+    return replace(served, hold=paced)
 
 
 async def _meeting(session: AsyncSession, project_key: str, number: int, user: User, request: Request) -> Meeting:

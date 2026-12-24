@@ -3,7 +3,9 @@
 - **Times** are shown in the reader's time zone. When the meeting was
   planned in another zone, its own local time follows with that zone named,
   so 10:00 in ``Asia/Bangkok`` reads "03:00" with "10:00 Asia/Bangkok" to a
-  reader in UTC, and just "10:00" to a reader in Bangkok.
+  reader in UTC, and just "10:00" to a reader in Bangkok. When the end falls
+  on another local day than the start (in that zone), its day is named too:
+  "10:00 – Fri, Dec 11, 16:00" (``specivo.core.time_span``).
 - **Passages** become rows: the speaker is shown at the start of a turn (a
   change of speaker) and kept for screen readers on the others; each row has
   its time as text and the second the recording should seek to (the
@@ -13,7 +15,7 @@
 from __future__ import annotations
 
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING
 
@@ -23,7 +25,8 @@ from specivo.core.constants import (
     TRANSCRIPT_MAX_PASSAGES,
     TRANSCRIPT_MAX_SPEAKER_CHARS,
 )
-from specivo.core.i18n import format_date, recipient_timezone
+from specivo.core.i18n import format_date, join_date_time, recipient_timezone
+from specivo.core.time_span import end_day
 from specivo.services.meeting_media_access import download_only
 from specivo.services.meeting_pages import speaker_key
 
@@ -42,7 +45,12 @@ def zone_name(zone: tzinfo) -> str:
 
 @dataclass(frozen=True, slots=True)
 class When:
-    """A meeting's date and times for one reader; ``planned_*`` set only when the meeting's zone is another one."""
+    """A meeting's date and times for one reader; ``planned_*`` set only when the meeting's zone is another one.
+
+    ``end_at`` (and ``planned_end_at``) is the end's day and time when the end falls on another local
+    day than the start, else ""; ``planned_start_at`` is then the planned start's day and time.
+    ``end_iso`` is the end instant in UTC (ISO 8601), "" without an end.
+    """
 
     day: str
     start: str
@@ -53,6 +61,10 @@ class When:
     planned_start: str = ""
     planned_end: str = ""
     planned_zone: str = ""
+    end_at: str = ""
+    end_iso: str = ""
+    planned_start_at: str = ""
+    planned_end_at: str = ""
 
     @property
     def other_zone(self) -> bool:
@@ -61,6 +73,12 @@ class When:
 
 def _clock(value: datetime | None, zone: tzinfo) -> str:
     return value.astimezone(zone).strftime("%H:%M") if value is not None else ""
+
+
+def _end_at(starts: datetime, ends: datetime | None, zone: tzinfo, skeleton: str) -> str:
+    """The end's day and time in *zone* when it is not on the start's local day, else ""."""
+    day = end_day(starts, ends, zone, skeleton)
+    return join_date_time(day, _clock(ends, zone)) if day else ""
 
 
 def when(meeting: Meeting, reader_zone: str | None, *, skeleton: str = "yMMMEd") -> When:
@@ -82,20 +100,22 @@ def when_at(
         end=_clock(ends, zone),
         zone=zone_name(zone),
         iso=starts.astimezone(UTC).isoformat(),
+        end_at=_end_at(starts, ends, zone, skeleton),
+        end_iso=ends.astimezone(UTC).isoformat() if ends is not None else "",
     )
     planned = recipient_timezone(planned_zone)
     if zone_name(planned) == out.zone:
         return out
-    return When(
-        day=out.day,
-        start=out.start,
-        end=out.end,
-        zone=out.zone,
-        iso=out.iso,
-        planned_day=format_date(starts.astimezone(planned), skeleton),
+    planned_day = format_date(starts.astimezone(planned), skeleton)
+    planned_end_at = _end_at(starts, ends, planned, skeleton)
+    return replace(
+        out,
+        planned_day=planned_day,
         planned_start=_clock(starts, planned),
         planned_end=_clock(ends, planned),
         planned_zone=zone_name(planned),
+        planned_start_at=join_date_time(planned_day, _clock(starts, planned)) if planned_end_at else "",
+        planned_end_at=planned_end_at,
     )
 
 

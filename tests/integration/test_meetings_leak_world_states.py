@@ -13,6 +13,7 @@ Every API, web and calendar surface of ``leak_surfaces`` runs; each chunk of sur
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
@@ -23,9 +24,18 @@ from specivo.models.meeting import MODULE_MEETINGS
 from specivo.models.project import EnabledModule
 from specivo.models.role import NON_MEMBER_ROLE_NAME, Role, RoleBuiltin
 from specivo.services.permission_service import clear_role_cache
+from tests.integration import leak_world
 from tests.integration.leak_harness import Surface, check, report
 from tests.integration.leak_surfaces import SURFACES
-from tests.integration.leak_world import OPEN_MARKER, READERS, REDACTED, CanaryWorld, Reader
+from tests.integration.leak_world import (
+    OPEN_MARKER,
+    READERS,
+    REDACTED,
+    CanaryWorld,
+    Reader,
+    build_canary_world,
+    prepare,
+)
 from tests.integration.meeting_world import call
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -117,3 +127,16 @@ async def test_with_the_meetings_module_off_nobody_gets_the_restricted_meeting(
     clear_role_cache(db_session)
     # Nobody may open the meetings now, so no count has a reader to compare with.
     await _sweep(client, canary, tuple(dataclasses.replace(s, count=None) for s in _plain(chunk)), MODULE_OFF_READERS)
+
+
+async def test_the_canary_world_is_named_after_the_xdist_worker(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Two workers must not build the world under one project key, or their open transactions wait on each other.
+
+    The fake suffix is one no real worker (gw<n>) produces, so this test never shares a key with another worker.
+    """
+    monkeypatch.setattr(leak_world, "WORKER_SUFFIX", "zz")
+    cw = await build_canary_world(client, db_session, prepare(monkeypatch, tmp_path))
+    assert cw.key == "LKSZZ"
+    assert cw.world.project.key == "LKSZZ"

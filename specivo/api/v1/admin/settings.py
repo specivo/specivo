@@ -1,4 +1,4 @@
-"""Admin settings API — global application settings and the anonymous access switch."""
+"""Admin settings API — global application settings, the anonymous access and calendar feeds switches."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError
 from specivo.models.user import User
 from specivo.schemas.anonymous_access import AnonymousAccessOut, AnonymousAccessProject, AnonymousAccessUpdate
+from specivo.schemas.calendar_feed import CalendarFeedsSwitch
 from specivo.schemas.money import ReportingCurrencyOut, ReportingCurrencyUpdate
 from specivo.services.ai_billing_account_service import EMPLOYER_TAX_DEFAULT_KEY
 from specivo.services.ai_subscription_service import SELF_SERVICE_SETTING_KEY as AI_SUBSCRIPTIONS_SELF_SERVICE_KEY
@@ -21,6 +22,8 @@ from specivo.services.anonymous_access_service import (
     list_projects_with_anonymous_permissions,
     set_anonymous_access_enabled,
 )
+from specivo.services.calendar_feed_service import ENABLED_SETTING_KEY as CALENDAR_FEEDS_SETTING_KEY
+from specivo.services.calendar_feed_service import feeds_enabled, set_feeds_enabled
 from specivo.services.cross_project_suggestions import SETTING as CROSS_PROJECT_SUGGESTIONS
 from specivo.services.cross_project_suggestions import instance_enabled, set_instance_opt_in
 from specivo.services.currency_service import REPORTING_CURRENCY_SETTING_KEY, CurrencyService
@@ -35,6 +38,7 @@ _service = SettingsService()
 # or an audit entry the generic key/value PATCH cannot provide.
 _MANAGED_SETTINGS = {
     ANONYMOUS_ACCESS_SETTING_KEY: "/api/v1/admin/settings/anonymous-access/",
+    CALENDAR_FEEDS_SETTING_KEY: "/api/v1/admin/settings/calendar-feeds/",
     CROSS_PROJECT_SUGGESTIONS: "/api/v1/admin/settings/cross-project-suggestions/",
     REPORTING_CURRENCY_SETTING_KEY: "/api/v1/admin/settings/reporting-currency/",
     AI_SUBSCRIPTIONS_SELF_SERVICE_KEY: "/api/v1/admin/ai-subscriptions/settings/",
@@ -63,7 +67,7 @@ async def update_settings(
 
     Keys not in the request body are left unchanged.
     Pass ``null`` as a value to clear a setting. Settings that have their own
-    endpoint (the anonymous access switch, the reporting currency, the
+    endpoint (the anonymous access and calendar feeds switches, the reporting currency, the
     exchange rate settings, the ``sso.*`` authentication settings) are
     refused with 422.
     """
@@ -180,3 +184,37 @@ async def update_cross_project_suggestions(
     await set_instance_opt_in(db, data.enabled, current_user, request)
     await db.commit()
     return data
+
+
+@router.get("/admin/settings/calendar-feeds/", response_model=CalendarFeedsSwitch)
+async def get_calendar_feeds_switch(
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> CalendarFeedsSwitch:
+    """Whether calendar feeds are on for the instance (admin only). On unless turned off."""
+    return CalendarFeedsSwitch(enabled=await feeds_enabled(db))
+
+
+@router.patch(
+    "/admin/settings/calendar-feeds/",
+    response_model=CalendarFeedsSwitch,
+    responses={403: {"description": "Not an administrator, or turning feeds on with an API key or a login token"}},
+)
+async def update_calendar_feeds_switch(
+    data: CalendarFeedsSwitch,
+    request: Request,
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> CalendarFeedsSwitch:
+    """Turn calendar feeds on or off for the whole instance (admin only).
+
+    Off, every feed URL answers 404 and nobody can create or rotate a feed;
+    on again, the existing URLs work again. Every change is written to the
+    security audit log (``calendar_feeds_switch_changed``). Turning feeds on
+    needs a browser session: an API key or a login token gets 403
+    ``api_key_not_allowed``; turning them off works with a key too, for
+    incident automation.
+    """
+    enabled = await set_feeds_enabled(db, data.enabled, current_user, request=request)
+    await db.commit()
+    return CalendarFeedsSwitch(enabled=enabled)

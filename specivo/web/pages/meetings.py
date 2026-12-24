@@ -4,7 +4,10 @@
   ones (latest first, paged), filtered by period and by transcript.
 - ``/projects/{key}/meetings/new/`` and ``/{n}/edit/``: the form
   (:mod:`specivo.web.meeting_form`); a form that fails validation comes back
-  with what was typed and the errors (422).
+  with what was typed and the errors (422). Its Version and Sprint fields
+  search ``/projects/{key}/meeting-form/versions/`` and ``.../sprints/``
+  (``?meeting=`` adds that meeting's own), which offer what the form accepts
+  (``services.meeting_form_choices``).
 - ``/projects/{key}/meetings/{n}/``: the meeting, with the tabs Transcript
   (the default), Summary and outcomes, Links and History (``?tab=``). The
   transcript shows its first 200 passages; the rest load through
@@ -12,7 +15,8 @@
   passage 34 and highlights it (``frontend/js/modules/transcript.js``).
   People with ``manage_meetings`` get review mode and Mark verified
   (``transcript-review.js``), which write through the meetings REST routes;
-  the History tab lists the latest changes, ``?passage=`` those of one
+  the History tab lists the changes, latest first, 50 a page (``?page=``,
+  the pager swaps the tab in place with htmx), ``?passage=`` those of one
   passage, with a word diff of each edit (``services.meeting_history``).
 - ``POST /{n}/links/`` and ``/{n}/links/{id}/delete/``: attach an issue or a
   page, detach one.
@@ -36,7 +40,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Path, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -46,11 +50,16 @@ from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
 from specivo.models.meeting import STATUS_SCHEDULED, STATUSES, TRANSCRIPT_NONE, VISIBILITIES, Meeting
 from specivo.models.sprint import Sprint
+from specivo.services import quote_copies
+from specivo.services.api_key_scope import is_global_admin
 from specivo.services.meeting_access import require_access
+from specivo.services.meeting_form_choices import MAX_PAGE, Choice, MeetingFormChoices
 from specivo.services.meeting_history import history_rows
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
-from specivo.services.meeting_pages import PERIOD_DAYS, ListQuery, MeetingPageService
+from specivo.services.meeting_media_reprobe import can_reprobe
+from specivo.services.meeting_pages import HISTORY_PAGE_SIZE, PERIOD_DAYS, ListQuery, MeetingPageService
+from specivo.services.meeting_proposal_review import open_count
 from specivo.services.meeting_series_pages import MeetingSeriesPageService
 from specivo.services.meeting_service import MeetingService
 from specivo.services.permission_service import Permission
@@ -63,15 +72,18 @@ from specivo.web.meeting_form import (
     blank_form,
     form_from_meeting,
     participants,
+    posted_id,
     read_form,
     service_errors,
     to_create,
     to_update,
 )
-from specivo.web.meeting_pages_base import TIMEZONES, can_manage, default_zone, nav, render, save
+from specivo.web.meeting_pages_base import HEADERS, TIMEZONES, can_manage, default_zone, nav, render, save
+from specivo.web.meeting_proposal_view import proposals_context
 from specivo.web.meeting_selection import markers_context, selection_context
 from specivo.web.meeting_view import date_tile, import_limits, passage_rows, plays, when
-from specivo.web.pagination import LIST_PAGING, Paging
+from specivo.web.pagination import LIST_PAGING, Paging, first_page, fixed_page_params
+from specivo.web.speech_view import panel_context, speech_outcome, speech_panel
 
 if TYPE_CHECKING:
     from specivo.models.meeting_series import MeetingSeries
@@ -85,10 +97,18 @@ _meetings = MeetingService()
 _pages = MeetingPageService()
 _links = MeetingLinkService()
 _series_pages = MeetingSeriesPageService()
+_choices = MeetingFormChoices()
 
+#: The History tab's ``?page=``: a fixed page size, no size select.
+HISTORY_PAGING = fixed_page_params(HISTORY_PAGE_SIZE)
 #: The tabs of a meeting page, in order; the first is the default.
 TABS = ("transcript", "summary", "links", "history")
-_NOTICES = frozenset({"created", "saved", "linked", "unlinked", "imported", "purged"})
+_NOTICES = frozenset(
+    {
+        *("created", "saved", "linked", "unlinked", "imported", "reprobed", "reprobe_none"),
+        *("purged", "undone", "undone_unplaced", "undone_hidden", "undone_purged"),
+    }
+)
 
 
 def list_path(key: str) -> str:
@@ -192,7 +212,9 @@ async def _render_form(
     meeting: Meeting | None = None,
     errors: dict[str, str] | None = None,
 ) -> Response:
-    versions, sprints = await _pages.form_choices(db, project, user, meeting)
+    chosen = await _choices.chosen(
+        db, project, user, meeting, posted_id(form.fixed_version_id), posted_id(form.sprint_id)
+    )
     action = (
         meeting_path(project.key, meeting.number) + "edit/" if meeting is not None else list_path(project.key) + "new/"
     )
@@ -205,8 +227,8 @@ async def _render_form(
             "form": form,
             "errors": errors or {},
             "action": action,
-            "versions": versions,
-            "sprints": sprints,
+            "chosen": chosen,
+            "choices_query": f"?meeting={meeting.number}" if meeting is not None else "",
             "statuses": STATUSES,
             "visibilities": VISIBILITIES,
             "timezones": TIMEZONES,
@@ -237,7 +259,12 @@ async def meeting_create(
     form = read_form(await request.form())
     try:
         data = to_create(form)
-        meeting = await _save(db, lambda: _meetings.create(db, project, data, user))
+
+        async def write() -> Meeting:
+            await _choices.check(db, project, user, None, data.fixed_version_id, data.sprint_id)
+            return await _meetings.create(db, project, data, user)
+
+        meeting = await _save(db, write)
     except FormError as exc:
         return await _render_form(request, db, user, project, form, errors=exc.errors)
     return redirect_to(meeting_path(project.key, meeting.number) + "?notice=created", 303)
@@ -268,12 +295,81 @@ async def meeting_update(
     form = read_form(await request.form(), hidden_people=hidden)
     try:
         data, entries = to_update(form), participants(form)
-        await _save(db, lambda: _meetings.update_with_participants(db, meeting, data, entries, user))
+
+        async def write() -> None:
+            await _choices.check(db, project, user, meeting, data.fixed_version_id, data.sprint_id)
+            await _meetings.update_with_participants(db, meeting, data, entries, user)
+
+        await _save(db, write)
     except FormError as exc:
         # A rolled-back savepoint expires what it flushed: load the meeting again before showing it.
         await db.refresh(meeting)
         return await _render_form(request, db, user, project, form, meeting=meeting, errors=exc.errors)
     return redirect_to(meeting_path(project.key, number) + "?notice=saved", 303)
+
+
+@dataclass(frozen=True, slots=True)
+class _ChoiceAsk:
+    """One page of the form's Version or Sprint suggestions: the text typed, the page, and the meeting edited."""
+
+    q: str = ""
+    offset: int = 0
+    limit: int = 20
+    meeting: int | None = None
+
+
+def _choice_ask(
+    q: str = Query("", max_length=100),
+    offset: int = Query(0, ge=0, le=10_000),
+    limit: int = Query(20, ge=1, le=MAX_PAGE),
+    meeting: int | None = Query(None, ge=1, le=MAX_DB_INT),
+) -> _ChoiceAsk:
+    return _ChoiceAsk(q=q, offset=offset, limit=limit, meeting=meeting)
+
+
+async def _form_meeting(
+    request: Request, db: AsyncSession, user: User, project: Project, ask: _ChoiceAsk
+) -> Meeting | None:
+    """The meeting whose form asks (it may then keep its own version and sprint), checked like its form."""
+    if ask.meeting is None:
+        await require_access(db, user, project, Permission.MANAGE_MEETINGS, request=request)
+        return None
+    _project, meeting = await find_meeting(
+        db, project.key, ask.meeting, user, Permission.MANAGE_MEETINGS, request=request
+    )
+    return meeting
+
+
+def _choice_rows(rows: list[Choice]) -> JSONResponse:
+    return JSONResponse([row.as_row() for row in rows], headers=HEADERS)
+
+
+@router.get("/projects/{project_key}/meeting-form/versions/", response_model=None)
+async def version_choices(
+    request: Request,
+    user: WebUser,
+    project: ProjectForReader,
+    ask: Annotated[_ChoiceAsk, Depends(_choice_ask)],
+    db: AsyncSession = DB_SESSION,
+) -> JSONResponse:
+    """The Version field's suggestions: open versions the writer may see, shared ones too (kind ``choice``)."""
+    meeting = await _form_meeting(request, db, user, project, ask)
+    rows = await _choices.versions(db, project, user, meeting, query=ask.q, offset=ask.offset, limit=ask.limit)
+    return _choice_rows(rows)
+
+
+@router.get("/projects/{project_key}/meeting-form/sprints/", response_model=None)
+async def sprint_choices(
+    request: Request,
+    user: WebUser,
+    project: ProjectForReader,
+    ask: Annotated[_ChoiceAsk, Depends(_choice_ask)],
+    db: AsyncSession = DB_SESSION,
+) -> JSONResponse:
+    """The Sprint field's suggestions: the project's sprints that are not completed (kind ``choice``)."""
+    meeting = await _form_meeting(request, db, user, project, ask)
+    rows = await _choices.sprints(db, project, meeting, query=ask.q, offset=ask.offset, limit=ask.limit)
+    return _choice_rows(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -295,11 +391,13 @@ async def _sprint_name(db: AsyncSession, project: Project, sprint_id: int | None
 
 @dataclass(frozen=True, slots=True)
 class _TabAsk:
-    """What the reader asked of the open tab: the tab, a transcript search, the History tab's passage filter."""
+    """What the reader asked of the open tab: the tab, a transcript search, the History tab's passage and page."""
 
     tab: str = "transcript"
     q: str = ""
     passage: int | None = None
+    paging: Paging = first_page(HISTORY_PAGE_SIZE, (HISTORY_PAGE_SIZE,))
+    speech: str = ""  # the outcome of a speech start sent without htmx (``?speech=``)
 
 
 async def _tab_context(
@@ -316,16 +414,27 @@ async def _tab_context(
             **await markers_context(db, meeting, user),
         }
     if ask.tab == "summary":
-        return await markers_context(db, meeting, user)
+        return {
+            **await markers_context(db, meeting, user),
+            **await proposals_context(db, meeting, user, manage=manage),
+        }
     if ask.tab == "history":
-        revisions, total = await _pages.history(db, meeting, user, ask.passage)
+        revisions, total = await _pages.history(
+            db, meeting, user, ask.passage, offset=ask.paging.offset, limit=ask.paging.limit
+        )
         rows = history_rows(revisions, _("Someone"))
-        purgeable = any(row.redaction_id and not row.purged for row in rows)
+        purgeable = any(row.redaction_id and not row.purged and not row.undone for row in rows)
         return {
             "revisions": rows,
             "revisions_total": total,
             "history_passage": ask.passage,
+            "history_paging": ask.paging,
+            # What the pager's links keep besides the page: the tab and the passage filter.
+            "history_query": urlencode([("tab", "history"), *([("passage", ask.passage)] if ask.passage else [])]),
             "can_purge": purgeable and manage and await conversations.can_see_redacted(db, user, meeting.project_id),
+            "can_undo": purgeable and manage and conversations.can_undo_redaction(user),
+            # For whoever may redact: the issues still holding copied words that a redaction hid.
+            "quote_copies": await quote_copies.copies_of_redactions(db, meeting, user) if manage else None,
         }
     return {}
 
@@ -371,6 +480,21 @@ async def _render_detail(
         "link_error": link_form[0],
         "link_value": link_form[1],
         "can_manage": manage,
+        # The Summary tab's count of open proposals; that tab's own context counts them as it lists them.
+        "proposals_open": await open_count(db, meeting, user) if manage and ask.tab != "summary" else 0,
+        # The speech panel: job status, Transcribe and Convert, a transcript waiting for an import.
+        **panel_context(
+            await speech_panel(
+                db,
+                user,
+                project,
+                meeting,
+                meeting_path(project.key, meeting.number) + "speech/",
+                manage=manage,
+                **speech_outcome(ask.speech),
+            )
+        ),
+        "can_reprobe": is_global_admin(user) and can_reprobe(meeting),
         "version_name": await _version_name(db, project, user, meeting.fixed_version_id),
         "sprint_name": await _sprint_name(db, project, meeting.sprint_id),
         "meeting_url": meeting_path(project.key, meeting.number),
@@ -396,10 +520,21 @@ async def meeting_detail(
     q: str = Query("", max_length=200),
     notice: str = Query("", max_length=20),
     passage: int | None = Query(None, gt=0, le=MAX_DB_INT),
+    paging: Paging = Depends(HISTORY_PAGING),
 ) -> Response:
-    """One meeting; a meeting the reader may not open is 404, like one that does not exist."""
+    """One meeting; a meeting the reader may not open is 404, like one that does not exist.
+
+    ``page`` (the History tab's) is checked on every tab: a bad one is 422 wherever it is sent.
+    """
     project, meeting = await find_meeting(db, project.key, number, user, request=request)
-    ask = _TabAsk(tab=tab if tab in TABS else TABS[0], q=q.strip(), passage=passage)
+    ask = _TabAsk(
+        tab=tab if tab in TABS else TABS[0],
+        q=q.strip(),
+        passage=passage,
+        paging=paging,
+        # A speech start sent without htmx comes back with its outcome (speech_view.speech_outcome).
+        speech=request.query_params.get("speech", "")[:40],
+    )
     return await _render_detail(request, db, user, project, meeting, ask=ask, notice=notice)
 
 

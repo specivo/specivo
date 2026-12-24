@@ -4,7 +4,8 @@
    PassageCitations, `r` its row. Only what the reader may see is here: links to items they may not see,
    and decisions of projects whose decisions they may not read, were never read.
    With manage_meetings: Confirm and Reject on links the rule or a model made, Remove on deliberate ones
-   (the routes check the target's rights again). Targets' titles and action item texts are plain text. #}
+   (the routes check the target's rights again). A link whose words a transcript edit changed says so
+   (it now covers the whole passage). Targets' titles and action item texts are plain text. #}
 {% set link_types = {"created_from": _("Issue created from it"), "action_for": _("Action for")} %}
 {% set item_states = {"open": _("Open"), "done": _("Done"), "dropped": _("Dropped")} %}
 <div class="sp-cite-panel sp-passage-panel" id="p{{ r.number }}-cites" role="region" aria-label="{% trans number=r.number %}What cites passage %(number)s{% endtrans %}" hidden data-sp-cite-panel data-testid="passage-citations">
@@ -21,8 +22,9 @@
       <p class="sp-cite-meta">
         {% if link.link_type in link_types %}<span>{{ link_types[link.link_type] }}</span> · {% endif %}
         <span data-testid="citation-provenance">{{ provenance_label(link.provenance) }}</span>
-        {% if m.parts and ("," in m.parts or "-" in m.parts) %} · <span class="sp-cite-parts">{{ m.parts }}</span>{% endif %}
+        {% if m.parts and ("," in m.parts or "-" in m.parts) %} · <span>{{ m.parts }}</span>{% endif %}
       </p>
+      {% if span_dropped(link) %}<p class="sp-cite-note" data-testid="citation-span-dropped">{% trans %}The quoted words changed in a transcript edit; showing the whole passage{% endtrans %}</p>{% endif %}
       {% if can_manage and link.provenance.confirmation != "rejected" %}
       <div class="sp-cite-actions">
         {% if link.provenance.origin in ("rule", "llm", "similarity") %}

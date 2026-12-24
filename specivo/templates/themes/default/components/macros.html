@@ -85,7 +85,7 @@
    Usage:
      {{ tag_field_input(search_endpoint, save_url, tags | tojson, _('Add tags...')) }}
 #}
-{% macro tag_field_input(search_endpoint, save_url, tags_json, placeholder='Add tags...') %}
+{% macro tag_field_input(search_endpoint, save_url, tags_json, placeholder='Add tags...', input_id='') %}
 <div class="sp-tag-field"
      x-data='tagField({ endpoint: {{ search_endpoint | tojson }}, saveUrl: {{ save_url | tojson }}, tags: {{ tags_json }}, canEdit: true, placeholder: {{ placeholder | tojson }}, placeholderMore: {{ _("Add more...") | tojson }} })'>
   <div class="sp-meta-tags" @click="$refs.tagInput.focus()">
@@ -99,7 +99,7 @@
         </span>
       </span>
     </template>
-    <input type="text" x-ref="tagInput"
+    <input type="text" x-ref="tagInput"{% if input_id %} id="{{ input_id }}"{% endif %}
            x-model="query"
            @focus="onFocus()"
            @blur="onBlur()"
@@ -134,7 +134,7 @@
 {% endmacro %}
 
 {# --- Avatar ---
-   Usage: {{ avatar("John D", size="sm", color="#5B8C5A", avatar_url="/data/avatars/ab/abc.webp") }}
+   Usage: {{ avatar("John D", size="sm", color="#4F7D4E", avatar_url="/data/avatars/ab/abc.webp") }}
    Sizes: xs, sm, md, lg
    *name* is usually the login. A built-in system account (a ``$`` login such
    as ``$git``) shows its bundled icon when it has one, else initials taken

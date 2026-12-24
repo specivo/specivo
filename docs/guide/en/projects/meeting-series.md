@@ -34,7 +34,8 @@ The form has:
 
 **Create series** saves it. **Edit** on the series page opens the same form; changes apply to meetings
 not prepared yet, while meetings already prepared keep their own time, title and participants. When
-you save, participants and standing topics you cannot see stay on the series.
+you save, participants and standing topics you cannot see stay on the series; the form says how many
+there are.
 
 ## The series page
 
@@ -42,6 +43,11 @@ you save, participants and standing topics you cannot see stay on the series.
 
 The page shows:
 
+- **Prepared meetings off the schedule**, only when there are some: meetings prepared for a time the
+  series' rule no longer has (after you changed the rule, say from Monday to Tuesday). Specivo never
+  moves or cancels them; until you act, both they and the new schedule's meetings show on the
+  calendar. For each: open it, **Edit** it to move it, or **Delete** it if you may delete meetings
+  and it has no transcript or recording. Saving the series says how many there are.
 - **Next meetings**, in your time zone, with the series' own time in brackets when its zone differs.
   For each:
     - **Prepare** creates the meeting from the series and opens it (**Open** once it exists);
@@ -76,8 +82,11 @@ notice.
 
 When you map a speaker label by hand on the [Speakers](meetings.md#speakers) screen of one meeting,
 the series remembers it, and the next import into a meeting of the series maps that label by itself
-(the speakers screen says "Remembered from the meeting series"). **Forget** drops a remembered label:
-the next import asks who it is again.
+(the speakers screen says "Remembered from the meeting series"). The list shows each label as it was
+first heard; matching ignores case and spacing, so "Team Lead" and "team lead" are the same label.
+**Forget** drops a remembered label: the next import asks who it is again. Agents and scripts read and
+forget remembered speakers too, through the REST API (`/meeting-series/{id}/speakers/`) and the MCP
+tool `specivo_series_speakers`.
 
 ## On the calendar
 

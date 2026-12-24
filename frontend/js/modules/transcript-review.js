@@ -17,13 +17,14 @@
    ([data-sp-review-state]) without a reload: an edit of a verified transcript reads "Not verified".
 
    Keys (transcript-review-rules.js decides; none of the plain ones while typing): Space play or pause,
-   Up and Down previous or next passage, Enter edit, Ctrl+Enter save, Esc cancel, Ctrl+Shift+S split,
-   Ctrl+Shift+M merge, ? the shortcut list. The REST routes check manage_meetings themselves; the
-   texts are set with textContent and the redrawn rows are the server's own escaped HTML. */
+   Up and Down previous or next passage (past the last loaded one, the next page), Enter edit, Ctrl+Enter
+   save, Esc cancel, Ctrl+Shift+S split, Ctrl+Shift+M merge, ? the shortcut list. The REST routes check
+   manage_meetings themselves; the texts are set with textContent and the redrawn rows are the server's
+   own escaped HTML. */
 
 import { apiErrorMessage } from '../lib/api-error';
 import { askConfirm } from './confirm-dialog';
-import { markCurrent } from './transcript';
+import { hasNextPage, loadPassageAfter, markCurrent } from './transcript';
 import { initTranscriptPlayer } from './transcript-player';
 import { codePoints, fill, shortcutFor, targetKind } from './transcript-review-rules';
 
@@ -544,6 +545,8 @@ function setReviewing(on) {
     state.reviewing = on;
     toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
     state.box.classList.toggle('sp-transcript-reviewing', on);
+    // A click on a row does not jump in review mode (transcript.js), so its hint goes.
+    document.querySelectorAll('[data-sp-row-hint]').forEach((hint) => { hint.hidden = on; });
     if (!on) {
         closeEditor(false);
         closeMenus();
@@ -623,14 +626,16 @@ function chosenPassage() {
     return focused && state.list && state.list.contains(focused) ? focused : null;
 }
 
-function step(delta) {
+/** Up or Down: the previous or next passage; Down on the last loaded one loads the next page first. */
+async function step(delta) {
     const all = passages();
     if (!all.length) return;
     const from = targetPassage();
     const index = from ? all.indexOf(from) : -1;
-    const next = all[Math.min(Math.max(index + delta, 0), all.length - 1)];
     if (index < 0 && delta < 0) return;
-    markCurrent(next, { scroll: 'nearest' });
+    let next = all[Math.min(Math.max(index + delta, 0), all.length - 1)];
+    if (delta > 0 && next === from && hasNextPage(state.box)) next = await loadPassageAfter(state.box, from);
+    if (next) markCurrent(next, { scroll: 'nearest' });
 }
 
 function inTranscript() {

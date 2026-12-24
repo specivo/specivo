@@ -20,6 +20,7 @@ from playwright.sync_api import Page, expect
 from specivo.testing.e2e_base import create_issue, create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
 from tests.e2e.pages.meeting_page import ImportDialog, MeetingForm, MeetingList, MeetingPage, SpeakerScreen
+from tests.e2e.test_redaction_purge import _browser_headers
 
 pytestmark = [pytest.mark.e2e]
 
@@ -126,6 +127,74 @@ def test_clicking_a_time_seeks_the_recording(admin_page: Page, project: str, see
     expect(page.passage(14)).to_have_class(re.compile(r"\bsp-transcript-current\b"))
     expect(admin_page).to_have_url(re.compile(r"#p14$"))
     tracker.assert_no_errors()
+
+
+STREAM_URL = re.compile(r"/media/stream/$")
+
+
+def _refuse_streams(page: Page, times: int) -> list[str]:
+    """Answer the first *times* stream requests with the app's 429 ``media_streams_busy``; let the rest through."""
+    refused: list[str] = []
+
+    def handle(route) -> None:
+        if len(refused) < times:
+            refused.append(route.request.url)
+            route.fulfill(
+                status=429,
+                headers={"Retry-After": "5"},
+                content_type="application/json",
+                body='{"errors": [{"code": "media_streams_busy", "message": "Too many recordings are open."}]}',
+            )
+        else:
+            route.continue_()
+
+    page.route(STREAM_URL, handle)
+    return refused
+
+
+def test_a_refused_recording_is_loaded_again(admin_page: Page, project: str, seeded: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    refused = _refuse_streams(admin_page, 1)
+    page = MeetingPage(admin_page)
+    page.open(project, seeded["number"])
+    note = admin_page.get_by_test_id("player-retry")
+    expect(note).to_contain_text("Trying again")
+    expect(note).to_have_attribute("role", "status")
+    admin_page.wait_for_function(
+        "() => document.querySelector('[data-sp-transcript-player]').readyState >= 1", timeout=15_000
+    )
+    expect(note).to_be_empty()
+    expect(admin_page.get_by_test_id("player-reload")).to_be_hidden()
+    assert len(refused) == 1
+    assert not tracker.page_errors
+
+
+def test_a_recording_refused_every_time_says_why_after_three_tries(
+    admin_page: Page, project: str, seeded: dict
+) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    refused = _refuse_streams(admin_page, 100)
+    page = MeetingPage(admin_page)
+    page.open(project, seeded["number"])
+    note = admin_page.get_by_test_id("player-retry")
+    expect(note).to_contain_text("Too many recordings are open in other tabs or apps", timeout=30_000)
+    # The first load and three tries, then no more: nothing is asked again after the note.
+    tried = len(refused)
+    assert tried >= 4, refused
+    admin_page.wait_for_timeout(6_000)
+    assert len(refused) == tried, refused
+
+    # Once a slot is free, "Try again" loads it.
+    again = admin_page.get_by_test_id("player-reload")
+    expect(again).to_be_visible()
+    admin_page.unroute(STREAM_URL)
+    again.click()
+    admin_page.wait_for_function(
+        "() => document.querySelector('[data-sp-transcript-player]').readyState >= 1", timeout=15_000
+    )
+    expect(note).to_be_empty()
+    expect(again).to_be_hidden()
+    assert not tracker.page_errors
 
 
 def test_scrolling_loads_more_passages(admin_page: Page, project: str, seeded: dict) -> None:
@@ -281,16 +350,70 @@ def test_replacing_a_linked_transcript_asks_first(admin_page: Page, api_client: 
     dialog.choose_file("again.vtt", DIARISED_VTT.encode())
     dialog.run_preview()
     expect(admin_page.get_by_test_id("import-links-warning")).to_be_visible()
-    expect(dialog.submit).to_have_count(0)
-    # Adding after the transcript keeps the links: the plain Import comes back.
+    expect(dialog.confirm_redactions).to_have_count(0)
+    # Import waits for the links to be confirmed.
+    expect(dialog.submit).to_be_disabled()
+    # Adding after the transcript keeps the links: nothing to confirm.
     admin_page.get_by_test_id("import-mode-append").check()
-    expect(admin_page.get_by_test_id("import-submit-append")).to_be_visible()
-    expect(dialog.replace_anyway).to_be_hidden()
+    expect(dialog.confirm_links).to_be_hidden()
+    expect(dialog.submit).to_be_enabled()
     admin_page.get_by_test_id("import-mode-replace").check()
-    dialog.replace_anyway.click()
+    expect(dialog.submit).to_be_disabled()
+    dialog.confirm_links.check()
+    expect(dialog.submit).to_be_enabled()
+    dialog.submit.click()
     expect(admin_page).to_have_url(re.compile(rf"/meetings/{number}/speakers/"))
     assert api_client.get(base + "passages/").json()["total_count"] == 3
     assert api_client.get(base + "passages/").json()["items"][0]["text"] == "Shall we start with the delivery dates?"
+    assert api_client.get(base + "passage-links/").json()["items"] == []
+
+
+def test_links_and_redactions_are_confirmed_one_by_one(
+    admin_page: Page, api_client: httpx.Client, project: str
+) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    number = _new_meeting(api_client, project, "Vendor sync")
+    base = f"/api/v1/projects/{project}/meetings/{number}/"
+    _seed_transcript(api_client, base)
+    issue = create_issue(api_client, project, "Check the vendor contract")
+    linked = api_client.post(base + "passage-links/", json={"target": issue["key"], "parts": [{"from": 1}]})
+    assert linked.status_code == 201, linked.text
+    # Redacting is a person's act at a browser: the page's own session, not the admin's login token.
+    redacted = admin_page.request.post(base + "passages/2/redact/", data={}, headers=_browser_headers(admin_page))
+    assert redacted.status == 200, redacted.text()
+
+    page = MeetingPage(admin_page)
+    page.open(project, number)
+    dialog = ImportDialog(admin_page)
+    dialog.open()
+    dialog.choose_file("again.vtt", DIARISED_VTT.encode())
+    dialog.run_preview()
+    expect(dialog.confirm_links).to_be_visible()
+    expect(dialog.confirm_redactions).to_be_visible()
+    expect(dialog.submit).to_be_disabled()
+    # One confirmation never stands in for the other.
+    dialog.confirm_redactions.check()
+    expect(dialog.submit).to_be_disabled()
+    dialog.confirm_redactions.uncheck()
+    dialog.confirm_links.check()
+    expect(dialog.submit).to_be_disabled()
+    # Adding after it: only the redactions are asked about.
+    admin_page.get_by_test_id("import-mode-append").check()
+    expect(dialog.confirm_links).to_be_hidden()
+    expect(dialog.submit).to_be_disabled()
+    admin_page.get_by_test_id("import-mode-replace").check()
+    dialog.confirm_redactions.check()
+    expect(dialog.submit).to_be_enabled()
+    dialog.submit.click()
+    expect(admin_page).to_have_url(re.compile(rf"/meetings/{number}/speakers/"))
+    texts = [p["text"] for p in api_client.get(base + "passages/").json()["items"]]
+    assert texts == [
+        "Shall we start with the delivery dates?",
+        "The warehouse confirmed Tuesday.",
+        "Then the pallets go out on Wednesday.",
+    ]
+    assert api_client.get(base + "passage-links/").json()["items"] == []
+    tracker.assert_no_errors()
 
 
 def test_the_dialog_works_from_the_keyboard(admin_page: Page, api_client: httpx.Client, project: str) -> None:

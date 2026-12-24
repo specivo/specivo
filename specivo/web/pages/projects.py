@@ -204,7 +204,6 @@ async def project_detail(
         members = await _svc.list_members(db, project, limit=10)
         modules = await _svc.get_modules(db, project)
     can_view_time_entries = not anonymous and await check_permission(user, project.id, Permission.VIEW_TIME_ENTRIES, db)
-    meetings_nav = await _shows_meetings(db, user, project, modules, anonymous=anonymous)
     show_ai_usage = not anonymous and (
         await check_permission(user, project.id, Permission.VIEW_AI_USAGE, db)
         or await check_permission(user, project.id, Permission.LOG_AI_USAGE, db)
@@ -239,20 +238,10 @@ async def project_detail(
             "modules": modules,
             "can_view_time_entries": can_view_time_entries,
             "show_ai_usage": show_ai_usage,
-            "meetings_nav": meetings_nav,
             "subprojects": subprojects,
             "status_label": _STATUS_LABELS.get(project.status, "unknown"),
         },
     )
-
-
-async def _shows_meetings(
-    db: AsyncSession, user: User, project: Project, modules: dict[str, bool], *, anonymous: bool
-) -> bool:
-    """Whether the sidebar links the project's meetings: a signed-in reader who may view them, the module on."""
-    if anonymous or not modules.get("meetings"):
-        return False
-    return await check_permission(user, project.id, Permission.VIEW_MEETINGS, db)
 
 
 def _version_sort_for(user: User, requested: str | None = None) -> str:
@@ -595,6 +584,16 @@ async def _settings_instance_switches(db: AsyncSession, project: Project, user: 
     }
 
 
+async def _settings_speech(db: AsyncSession, project: Project) -> dict[str, Any]:
+    """The Meetings tab's speech service section: only with the meetings module and an instance connection on."""
+    from specivo.services.permission_service import is_module_enabled
+    from specivo.services.speech.project_settings import page_state
+
+    if not await is_module_enabled(db, project.id, "meetings"):
+        return {"speech_settings": None}
+    return {"speech_settings": await page_state(db, project)}
+
+
 async def _concept_extraction_status(db: AsyncSession, project: Project, user: User) -> dict[str, Any]:
     """The concept extraction card's data, JSON-safe (the last run as UTC text)."""
     from specivo.services.concept_extraction import project_status
@@ -631,6 +630,7 @@ async def project_settings(
     search = await _settings_search(db, project, user)
     integrations = await _settings_integrations(db, project, user)
     switches = await _settings_instance_switches(db, project, user)
+    speech = await _settings_speech(db, project)
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -653,6 +653,7 @@ async def project_settings(
             "computed_metadata": computed_values(project.settings),
             **switches,
             **integrations,
+            **speech,
         },
     )
 

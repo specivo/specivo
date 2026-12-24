@@ -48,7 +48,6 @@ def nav(user: User, project: Project) -> dict[str, Any]:
         "project": project,
         "active_project": project,
         "active_page": "meetings",
-        "meetings_nav": True,
     }
 
 

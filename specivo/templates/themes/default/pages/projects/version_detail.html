@@ -80,10 +80,10 @@
   <div>
     <div class="vd-section-header">
       <h2 class="vd-section-title">{% trans %}Issues{% endtrans %}</h2>
-      <div class="filter-tabs">
-        <button class="filter-tab" :class="{ active: filter === 'all' }" @click="filter = 'all'">{% trans %}All{% endtrans %} <span class="count">{{ total_count }}</span></button>
-        <button class="filter-tab" :class="{ active: filter === 'open' }" @click="filter = 'open'">{% trans %}Open{% endtrans %} <span class="count">{{ open_count }}</span></button>
-        <button class="filter-tab" :class="{ active: filter === 'closed' }" @click="filter = 'closed'">{% trans %}Closed{% endtrans %} <span class="count">{{ closed_count }}</span></button>
+      <div class="filter-tabs" role="group" aria-label="{{ _('Show issues') }}">
+        <button type="button" class="filter-tab" :class="{ active: filter === 'all' }" aria-pressed="true" :aria-pressed="filter === 'all' ? 'true' : 'false'" @click="filter = 'all'">{% trans %}All{% endtrans %} <span class="count">{{ total_count }}</span></button>
+        <button type="button" class="filter-tab" :class="{ active: filter === 'open' }" aria-pressed="false" :aria-pressed="filter === 'open' ? 'true' : 'false'" @click="filter = 'open'">{% trans %}Open{% endtrans %} <span class="count">{{ open_count }}</span></button>
+        <button type="button" class="filter-tab" :class="{ active: filter === 'closed' }" aria-pressed="false" :aria-pressed="filter === 'closed' ? 'true' : 'false'" @click="filter = 'closed'">{% trans %}Closed{% endtrans %} <span class="count">{{ closed_count }}</span></button>
       </div>
     </div>
 
@@ -109,7 +109,7 @@
               <td><span class="badge-status" :class="issue.status_class" x-text="issue.status"></span></td>
               <td><span class="badge-priority" :class="issue.priority"></span></td>
               <td>
-                <div class="td-assignee" x-show="issue.assignee">
+                <div x-show="issue.assignee">
                   <template x-if="issue.assignee_avatar_url">
                     <img :src="spUrl(issue.assignee_avatar_url)" class="avatar-sm avatar-img" :alt="assigneeInitials(issue)">
                   </template>

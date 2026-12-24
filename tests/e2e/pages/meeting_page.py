@@ -34,12 +34,18 @@ class MeetingForm:
         self.date = page.locator("#sp-mf-date")
         self.start = page.locator("#sp-mf-start")
         self.end = page.locator("#sp-mf-end")
+        self.end_date = page.locator("#sp-mf-end-date")
         self.timezone = page.locator("#sp-mf-timezone")
         self.location = page.locator("#sp-mf-location")
         self.people = page.get_by_test_id("meeting-people")
         self.new_guest = page.get_by_test_id("meeting-new-guest")
         self.new_guest_add = page.get_by_test_id("meeting-new-guest-add")
         self.save = page.get_by_test_id("meeting-save")
+        self.version_search = page.get_by_test_id("meeting-version-search")
+        self.version_chosen = page.get_by_test_id("meeting-version-chosen")
+        self.sprint_search = page.get_by_test_id("meeting-sprint-search")
+        self.sprint_chosen = page.get_by_test_id("meeting-sprint-chosen")
+        self.sprint_clear = page.get_by_test_id("meeting-sprint-clear")
 
     def wait_ready(self) -> None:
         expect(self.form).to_be_visible()
@@ -93,7 +99,8 @@ class ImportDialog:
         self.preview = page.get_by_test_id("import-preview")
         self.report = page.get_by_test_id("import-report")
         self.submit = page.get_by_test_id("import-submit")
-        self.replace_anyway = page.get_by_test_id("import-replace-anyway")
+        self.confirm_links = page.get_by_test_id("import-confirm-links")
+        self.confirm_redactions = page.get_by_test_id("import-confirm-redactions")
 
     def open(self) -> None:
         self.open_button.click()

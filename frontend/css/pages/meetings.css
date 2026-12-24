@@ -35,6 +35,8 @@
 
 /* ---- Time ---- */
 .sp-meeting-when { display: inline-flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; font-variant-numeric: tabular-nums; }
+/* The end's day and time stay together when the line wraps on a phone. */
+.sp-meeting-end-day { white-space: nowrap; }
 .sp-meeting-zone, .sp-meeting-planned { color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); }
 
 /* ---- The list ---- */
@@ -127,6 +129,8 @@
 .sp-meeting-facts dt:first-child { margin-top: 0; }
 .sp-meeting-facts dd { margin: 2px 0 0; font-size: var(--sp-font-size-sm); overflow-wrap: anywhere; }
 .sp-meeting-facts dd a + a { margin-left: var(--sp-space-sm); }
+.sp-meeting-facts .sp-media-probe-state { display: block; }
+.sp-meeting-facts .sp-media-reprobe { margin: var(--sp-space-xs) 0 0; }
 .sp-meeting-people-view { list-style: none; margin: 0; padding: 0; }
 .sp-meeting-people-view li { padding: 2px 0; }
 .sp-meeting-person-tag {
@@ -158,15 +162,17 @@
 .sp-history-filter { margin-bottom: var(--sp-space-md); }
 .sp-history-filter .sp-history-passage { width: 8rem; }
 .sp-history-all { align-self: center; font-size: var(--sp-font-size-sm); }
+.sp-history-pager { margin-top: var(--sp-space-md); }
 .sp-history-diff, .sp-history-detail {
   margin: var(--sp-space-xs) 0 0; max-width: 70ch; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .sp-history-label { color: var(--sp-text-secondary); }
-.sp-history-purge { margin: var(--sp-space-xs) 0 0; }
+.sp-history-purge { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); margin: var(--sp-space-xs) 0 0; }
 .sp-history-purge-btn { color: var(--sp-danger-text); }
 .sp-purge-target { font-weight: 600; }
-.sp-purge-dialog .sp-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+.sp-purge-dialog .sp-btn[aria-disabled="true"], .sp-undo-dialog .sp-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
 .sp-purge-warning { padding: var(--sp-space-xs) var(--sp-space-sm); border-left: 3px solid var(--sp-danger); background: var(--sp-danger-subtle); color: var(--sp-danger-text); }
+.sp-undo-note { padding: var(--sp-space-xs) var(--sp-space-sm); border-left: 3px solid var(--sp-warning); background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
 .sp-history-del { background: var(--sp-danger-subtle); color: var(--sp-danger-text); text-decoration: line-through; }
 .sp-history-ins {
   background: var(--sp-success-subtle); color: var(--sp-success-text);
@@ -187,6 +193,12 @@
 .sp-transcript-player audio, .sp-transcript-player video { display: block; width: 100%; }
 .sp-transcript-player video { max-height: 40vh; background: #000; }
 .sp-transcript-player-note { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
+/* What the player does after a failed load (media-retry.js). Empty, it takes no room but stays
+   rendered, so screen readers keep watching the live region. */
+.sp-player-retry { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-sm); color: var(--sp-warning-text); }
+.sp-player-retry:empty { margin: 0; }
+.sp-player-reload { margin-top: var(--sp-space-xs); }
+.sp-player-reload[hidden] { display: none; }
 
 /* The player bar under the media element (transcript-player.js). */
 .sp-player-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs) var(--sp-space-sm); margin-top: var(--sp-space-xs); }
@@ -202,6 +214,33 @@
 .sp-player-follow[aria-pressed="true"], .sp-review-toggle[aria-pressed="true"] {
   background: var(--sp-accent-subtle); border-color: var(--sp-accent-strong); color: var(--sp-accent-text);
   box-shadow: inset 0 0 0 1px var(--sp-accent-strong);
+}
+
+/* The player's key, under its sticky box: what the passages' marks mean while it plays, and the row hint
+   (hidden in review mode). Each mark is a miniature of a passage's play button in that state (see
+   "Played, now playing, upcoming"). It sits in the player's bottom margin, so it reads as the player's foot. */
+.sp-player-key {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-space-lg);
+  margin: calc(var(--sp-space-sm) - var(--sp-space-lg)) 0 var(--sp-space-lg); padding: 0 var(--sp-space-md);
+  font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary);
+}
+.sp-player-key[hidden] { display: none; }
+.sp-player-legend { display: flex; flex-wrap: wrap; gap: 2px var(--sp-space-md); margin: 0; padding: 0; list-style: none; }
+.sp-player-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.sp-player-mark {
+  display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 1.6rem; height: 1rem;
+  padding: 0 4px; border: 1px solid var(--sp-border-strong); border-radius: 999px; background: var(--sp-bg-surface);
+  color: var(--sp-text-link);
+}
+.sp-player-mark svg { width: 8px; height: 8px; flex: none; }
+.sp-player-mark-played { border-color: var(--sp-border); color: var(--sp-text-faded); }
+.sp-player-mark-played .sp-player-mark-check { width: 10px; height: 10px; }
+.sp-player-mark-current { border-color: var(--sp-accent-strong); background: var(--sp-accent); color: var(--sp-accent-text); }
+.sp-player-hint { margin: 0 0 0 auto; }
+.sp-player-hint[hidden] { display: none; }
+@media (max-width: 640px) {
+  .sp-player-key { padding: 0 var(--sp-space-xs); }
+  .sp-player-hint { margin-left: 0; }
 }
 
 /* Review mode (transcript-review.js): the tools of each passage, the editor, messages, the shortcut list. */
@@ -252,6 +291,8 @@
 
 .sp-transcript-search { margin-bottom: var(--sp-space-sm); }
 .sp-transcript-search-field { flex: 1 1 16rem; min-width: 0; }
+/* Stacked (.sp-form-row is a column below 640px) the basis would become a 16rem height. */
+@media (max-width: 640px) { .sp-transcript-search-field { flex: 0 0 auto; } }
 .sp-transcript-search-field .filter-input { width: 100%; }
 .sp-transcript-clear { align-self: center; font-size: var(--sp-font-size-sm); }
 .sp-transcript-summary { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
@@ -309,6 +350,51 @@
 @media (prefers-reduced-motion: no-preference) {
   .sp-transcript-current { transition: background-color 0.6s ease-out; }
 }
+
+/* ---- The play button, a click on the row, played / now playing / upcoming (transcript.js, transcript-player.js) ----
+   With a recording the passage's time is its play button. While a passage holds the playback position
+   (.sp-transcript-now), the ones before it are played (faded text, a check on the button), it is playing
+   now (a filled button with a dark edge, besides the current passage's highlight above while the two
+   coincide) and the ones after it are upcoming (plain). Shape and fill tell them apart, not the colour
+   alone; in forced colours the check and the fill take system colours (end of this block). */
+.sp-transcript-play {
+  --sp-played-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+  display: inline-flex; align-items: center; gap: 4px; min-height: 1.75rem; margin: 2px 0; padding: 0 var(--sp-space-sm) 0 6px;
+  border: 1px solid var(--sp-border-strong); border-radius: 999px; background: var(--sp-bg-surface);
+  line-height: 1; white-space: nowrap;
+}
+.sp-transcript-play:hover { text-decoration: none; border-color: var(--sp-accent-strong); background: var(--sp-accent-subtle); }
+.sp-transcript-play:focus-visible { border-radius: 999px; }
+.sp-transcript-play-icon { width: 10px; height: 10px; flex: none; }
+.sp-transcript-now .sp-transcript-play { border-color: var(--sp-accent-strong); background: var(--sp-accent); color: var(--sp-accent-text); }
+.sp-transcript-now .sp-transcript-play:hover { background: var(--sp-accent-hover); }
+.sp-transcript-list:has(> .sp-transcript-now) > .sp-transcript-passage:not(.sp-transcript-now, .sp-transcript-now ~ *) .sp-transcript-text {
+  color: var(--sp-text-faded);
+}
+.sp-transcript-list:has(> .sp-transcript-now) > .sp-transcript-passage:not(.sp-transcript-now, .sp-transcript-now ~ *) .sp-transcript-play {
+  border-color: var(--sp-border); color: var(--sp-text-faded);
+}
+.sp-transcript-list:has(> .sp-transcript-now) > .sp-transcript-passage:not(.sp-transcript-now, .sp-transcript-now ~ *) .sp-transcript-play:hover {
+  border-color: var(--sp-accent-strong);
+}
+.sp-transcript-list:has(> .sp-transcript-now) > .sp-transcript-passage:not(.sp-transcript-now, .sp-transcript-now ~ *) .sp-transcript-play::after {
+  content: ""; width: 11px; height: 11px; flex: none; background: currentColor;
+  -webkit-mask: var(--sp-played-check) center / contain no-repeat; mask: var(--sp-played-check) center / contain no-repeat;
+}
+/* Outside review mode a click on the row plays from it. */
+.sp-transcript[data-sp-playable]:not(.sp-transcript-reviewing) .sp-transcript-passage[data-seek],
+.sp-transcript[data-sp-playable]:not(.sp-transcript-reviewing) .sp-transcript-passage[data-seek] .sp-transcript-text { cursor: pointer; }
+@media (hover: hover) {
+  .sp-transcript[data-sp-playable]:not(.sp-transcript-reviewing) .sp-transcript-passage[data-seek]:hover:not(.sp-transcript-current, .sp-transcript-selected) {
+    background: var(--sp-bg-page);
+  }
+}
+@media (forced-colors: active) {
+  .sp-transcript-play::after { forced-color-adjust: none; background: CanvasText; }
+  .sp-transcript-now .sp-transcript-play, .sp-player-mark-current {
+    forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText;
+  }
+}
 .sp-transcript-more { padding: var(--sp-space-lg) 0; text-align: center; border-left: 0; }
 .sp-transcript-empty { margin-top: var(--sp-space-sm); }
 
@@ -363,6 +449,8 @@
 .sp-cite-ref { font-weight: 600; white-space: nowrap; }
 .sp-cite-title { min-width: 0; overflow-wrap: anywhere; }
 .sp-cite-meta { margin: 2px 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow-wrap: anywhere; }
+/* A link whose words a transcript edit changed: it now covers the whole passage. */
+.sp-cite-note { margin: 2px 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-warning-text); overflow-wrap: anywhere; }
 .sp-cite-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); margin-top: var(--sp-space-xs); }
 
 /* The toolbar floats at the foot of the window while something is selected. */
@@ -451,16 +539,25 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 }
 .sp-quote-more:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
 .sp-quote-rest { margin-left: var(--sp-space-md); font-size: var(--sp-font-size-sm); }
+.sp-quote-note { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-warning-text); }
 .sp-quote-provenance { margin: var(--sp-space-xs) 0 0; font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); }
 .sp-quote-next { list-style: none; padding: var(--sp-space-xs) 0; }
 
 /* ---- The form ---- */
-.sp-meeting-form { max-width: 52rem; padding: var(--sp-space-xl); }
-.sp-meeting-form-when {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0 var(--sp-space-lg);
-}
-.sp-meeting-form-zone { grid-column: span 2; }
+.sp-meeting-form { max-width: 52rem; padding: var(--sp-space-xl); container-type: inline-size; }
+/* Date, start, end, end date: four across when the form is wide, two by two, one below 22rem. */
+.sp-meeting-form-when { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--sp-space-lg); }
+@container (min-width: 22rem) { .sp-meeting-form-when { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (min-width: 44rem) { .sp-meeting-form-when { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.sp-meeting-form-zone { grid-column: 1 / -1; max-width: 26rem; }
 .sp-meeting-form-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0 var(--sp-space-lg); }
+/* Version and Sprint: the chosen value as a chip above the search field (meetingFormChoice). */
+/* Each keeps its group spacing in the grid: as the last child, .form-group:last-child would drop it. */
+.sp-meeting-form-plan > .form-group { margin-bottom: var(--sp-space-xl); }
+.sp-meeting-pick { min-width: 0; }
+.sp-meeting-pick-chosen { display: flex; margin: 0 0 var(--sp-space-xs); }
+.sp-meeting-pick-chosen[hidden], .sp-meeting-pick-note[hidden] { display: none; }
+.sp-meeting-pick-note { margin-left: var(--sp-space-sm); color: var(--sp-text-secondary); font-size: var(--sp-font-size-xs); }
 .sp-meeting-choice {
   display: flex; gap: var(--sp-space-sm); align-items: flex-start; padding: var(--sp-space-xs) 0; cursor: pointer;
 }
@@ -506,6 +603,22 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
 .sp-occurrence-form { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); margin: 0; }
 .sp-occurrence-current { box-shadow: inset 3px 0 0 var(--sp-accent); padding-left: var(--sp-space-sm); }
 .sp-series-past-row { grid-template-columns: minmax(0, 1fr) auto; }
+
+/* Prepared meetings the series' rule no longer has (series page): a warning panel above the next
+   meetings. Their date tiles carry the warning colour on top instead of the accent, so they read
+   as set apart from the schedule. */
+.sp-off-rule {
+  margin: 0 0 var(--sp-space-2xl); padding: var(--sp-space-md) var(--sp-space-lg) var(--sp-space-xs);
+  border: 1px solid var(--sp-warning-border); border-left: 4px solid var(--sp-warning);
+  border-radius: var(--sp-border-radius); background: var(--sp-warning-subtle);
+}
+.sp-off-rule-title { margin: 0; font-size: var(--sp-font-size-base); font-weight: 600; color: var(--sp-warning-text); }
+.sp-off-rule-lead { margin: var(--sp-space-xs) 0 var(--sp-space-sm); max-width: 70ch; font-size: var(--sp-font-size-sm); color: var(--sp-text-primary); }
+.sp-off-rule-list { list-style: none; margin: 0; padding: 0; }
+.sp-off-rule-row { border-bottom-color: var(--sp-warning-border); }
+.sp-off-rule-row:last-child { border-bottom: 0; }
+.sp-off-rule-row .sp-meeting-tile { border-top-color: var(--sp-warning); }
+.sp-meeting-badge-off-rule { background: var(--sp-warning-subtle); color: var(--sp-warning-text); }
 
 .sp-agenda-for { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-sm); }
 .sp-agenda-title { margin: var(--sp-space-md) 0 var(--sp-space-xs); font-size: var(--sp-font-size-sm); font-weight: 600; }
@@ -576,12 +689,14 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
   .sp-series-row { grid-template-columns: minmax(0, 1fr); }
   .sp-series-row .sp-meeting-row-badges { grid-column: 1; }
   .sp-occurrence-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .sp-off-rule { padding: var(--sp-space-sm) var(--sp-space-md) 0; }
   .sp-series-past-row { grid-template-columns: minmax(0, 1fr); }
   .sp-series-past-row .sp-meeting-row-badges { grid-column: 1; }
   .sp-meeting-tile { width: 3rem; height: 3rem; }
   .sp-meeting-row-badges { grid-column: 2; justify-content: flex-start; }
   .sp-meeting-form { padding: var(--sp-space-md); }
-  .sp-meeting-form-zone { grid-column: auto; }
+  .sp-meeting-form-when { gap: 0 var(--sp-space-md); }
+  .sp-meeting-form-zone { max-width: none; }
   .sp-transcript-passage { grid-template-columns: minmax(0, 1fr); padding-left: var(--sp-space-sm); }
   .sp-transcript-meta { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-space-sm); }
   .sp-transcript-context { grid-column: 1; }
@@ -598,3 +713,8 @@ html:has(body.sp-has-selection) { scroll-padding-bottom: calc(var(--sp-select-ba
   .sp-player-follow { margin-left: 0; }
   .sp-player-speed-label { margin-left: 0; }
 }
+
+/* History tab: the issues that still hold words a redaction hid (_history.html). */
+.sp-quote-copies { margin: var(--sp-space-md) 0; }
+.sp-quote-copies-list { margin: 0 0 var(--sp-space-xs); padding-left: var(--sp-space-lg); }
+.sp-quote-copies-list li + li { margin-top: var(--sp-space-xs); }

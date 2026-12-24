@@ -98,8 +98,24 @@ def check_media_url(value: str | None) -> str | None:
     return value
 
 
+#: Years a meeting's start and end may fall in: far ones overflow date arithmetic (time zones, rule checks).
+MEETING_YEARS = range(1900, 3000)
+
+
+def check_meeting_year(value: datetime | None) -> datetime | None:
+    """*value* unless its year is outside :data:`MEETING_YEARS` (then a validation error)."""
+    if value is not None and value.year not in MEETING_YEARS:
+        raise ValueError(f"The year must be between {MEETING_YEARS.start} and {MEETING_YEARS.stop - 1}")
+    return value
+
+
 class _MeetingFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("starts_at", "ends_at", check_fields=False)
+    @classmethod
+    def _check_year(cls, value: datetime | None) -> datetime | None:
+        return check_meeting_year(value)
 
     @field_validator("media_url", check_fields=False)
     @classmethod
@@ -304,7 +320,9 @@ class MeetingMediaOut(BaseModel):
     where ffprobe is not installed, and ``failed`` (with ``probe_error``) for
     a file it could not read. A file whose probe crashed ffprobe
     (``probe_error`` ``ffprobe_crashed``) is ``download_only``: no ``url``,
-    ``playable`` ``no``, and ``unplayable_reason`` says why.
+    ``playable`` ``no``, and ``unplayable_reason`` says why. So is a new
+    upload with the same bytes as such a file, from the upload on, until a
+    probe of it succeeds.
     """
 
     attachment_id: int

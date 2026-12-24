@@ -30,6 +30,7 @@ from specivo.schemas.project import (
     ProjectOut,
     ProjectUpdate,
 )
+from specivo.schemas.speech_jobs import SpeechProjectSettings
 from specivo.services import agent_read_guard, agent_write_guard
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.branch_name import BranchNameSettings
@@ -148,6 +149,7 @@ def _detail_settings(project) -> dict[str, Any]:
         "search_impressions": search_impressions_setting(settings),
         "search_impressions_effective": search_impressions_allowed(project.is_public, settings),
         "knowledge_health": KnowledgeHealthConfig.from_project_settings(settings),
+        "speech": SpeechProjectSettings.from_project_settings(settings),
         "graph_metadata_keys": list(graph_metadata_keys(settings)),
         "similar_links_threshold": similarity_threshold(settings),
         "similar_links_cross_project": project_opted_in(settings),

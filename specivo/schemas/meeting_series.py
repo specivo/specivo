@@ -28,6 +28,7 @@ from specivo.schemas.meeting import (
     ParticipantOut,
     ParticipantRole,
     ParticipantUserOut,
+    check_meeting_year,
     check_timezone,
 )
 
@@ -69,6 +70,25 @@ class SeriesRecurrence(BaseModel):
         return self
 
 
+class SeriesRecurrenceIn(SeriesRecurrence):
+    """The rule as a request sends it: ``until`` must fall in the years a meeting may have.
+
+    Only requests check the year; a rule read back from a stored series (``SeriesRecurrence``) is not
+    refused, so an old row never breaks a read.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_rule(cls, data: object) -> object:
+        """A plain ``SeriesRecurrence`` (as code builds one) is read by its fields, so the checks run on it too."""
+        return data.model_dump() if isinstance(data, SeriesRecurrence) and not isinstance(data, cls) else data
+
+    @field_validator("until")
+    @classmethod
+    def _until_year(cls, value: datetime | None) -> datetime | None:
+        return check_meeting_year(value)
+
+
 class SeriesParticipantIn(BaseModel):
     """A default participant: a user or an existing external participant of the project, by id."""
 
@@ -87,6 +107,11 @@ class SeriesParticipantIn(BaseModel):
 
 class _SeriesFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator("dtstart", check_fields=False)
+    @classmethod
+    def _dtstart_year(cls, value: datetime | None) -> datetime | None:
+        return check_meeting_year(value)
 
     @field_validator("timezone", check_fields=False)
     @classmethod
@@ -113,7 +138,7 @@ class MeetingSeriesCreate(_SeriesFields):
     location: str | None = Field(default=None, max_length=LOCATION_MAX)
     dtstart: datetime = Field(description="The first occurrence; without an offset, local time in timezone")
     timezone: str = "UTC"
-    recurrence: SeriesRecurrence
+    recurrence: SeriesRecurrenceIn
     enabled: bool = True
     visibility: MeetingVisibility = "project"
     participants: list[SeriesParticipantIn] = Field(default_factory=list, max_length=MAX_PARTICIPANTS)
@@ -144,7 +169,7 @@ class MeetingSeriesUpdate(_SeriesFields):
     location: str | None = Field(default=None, max_length=LOCATION_MAX)
     dtstart: datetime | None = None
     timezone: str | None = None
-    recurrence: SeriesRecurrence | None = None
+    recurrence: SeriesRecurrenceIn | None = None
     enabled: bool | None = None
     visibility: MeetingVisibility | None = None
     participants: list[SeriesParticipantIn] | None = Field(default=None, max_length=MAX_PARTICIPANTS)
@@ -214,8 +239,20 @@ class MeetingSeriesOut(BaseModel):
     author: ParticipantUserOut | None
     participants: list[ParticipantOut]
     topics: list[TopicOut] = Field(description="The standing topics the reader may see")
+    hidden_topics: int = Field(
+        default=0,
+        ge=0,
+        description="How many more standing topics the series has that the reader may not see (an edit keeps them)",
+    )
     next_occurrence_at: datetime | None = Field(
         default=None, description="The next occurrence from now that is not cancelled, within a year"
+    )
+    off_rule_meetings: list[int] = Field(
+        default_factory=list,
+        description=(
+            "Numbers of the scheduled future meetings of the series (that you may open) whose time and "
+            "occurrence the current rule no longer has; they keep their time until someone moves or deletes them"
+        ),
     )
     lock_version: int
     created_at: datetime
@@ -278,3 +315,20 @@ class AgendaOut(BaseModel):
         description="The latest earlier meeting of the series that is not cancelled and that you may open"
     )
     previous_meeting_issues: list[AgendaIssueOut] = Field(description="Open issues attached to that meeting")
+
+
+class SeriesSpeakerOut(BaseModel):
+    """One speaker label the series remembers and who it maps to, as the reader sees them."""
+
+    id: int = Field(description="The memory's id: DELETE .../speakers/{id}/ forgets it")
+    label: str = Field(description="The label as first heard; matching ignores case and spacing")
+    guest: bool = Field(description="Whether it maps to a guest (an external participant)")
+    person: str = Field(description="Who the label is: a user's or a guest's name, or \"Someone\" you may not list")
+    user: ParticipantUserOut | None = Field(default=None, description="The user, when it maps to one")
+
+
+class SeriesSpeakersOut(BaseModel):
+    """The series' speaker memory: a label mapped by hand in one meeting is mapped at the next import."""
+
+    series_id: int
+    items: list[SeriesSpeakerOut]

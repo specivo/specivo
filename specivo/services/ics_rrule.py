@@ -32,7 +32,9 @@ day whose occurrence the engine keeps, for an all-day event; the instant in
 UTC, for a timed one).
 
 **Exceptions.** Skipped occurrences and those generated out of order (after
-the first one exported) become ``EXDATE``\\ s.
+the first one exported) become ``EXDATE``\\ s, up to the export's end. A skip only while the rule
+still produces its instant: a skip left over from before an edit (the anchor
+time moved, say) would otherwise hide the real occurrence of its day.
 
 For an all-day event the dates are the occurrences' days in the pattern's
 zone; for a timed event (meeting series, later) the instants with a
@@ -43,7 +45,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -265,8 +267,31 @@ def export_rule(
     if last is not None:
         parts["UNTIL"] = [last.date() if all_day else last.astimezone(UTC)]
     generated_later = {occurrence for occurrence in upcoming if occurrence in done}
-    excluded = _excluded(skips | generated_later, first, last)
+    excluded = _excluded(_real_skips(spec, skips, first, _horizon(end, last)) | generated_later, first, last)
     return RecurrenceExport(first=first, rrule=parts, exdates=excluded, zone=spec.timezone)
+
+
+def _horizon(end: datetime, last: datetime | None) -> datetime:
+    """The latest instant an ``EXDATE`` is written for: the export's *end*, or the rule's *last* when earlier."""
+    limit = end.astimezone(UTC)
+    return limit if last is None else min(limit, last.astimezone(UTC))
+
+
+def _real_skips(spec: RecurrenceSpec, skips: set[datetime], first: datetime, horizon: datetime) -> set[datetime]:
+    """The *skips* in ``(first, horizon]`` that are still instants of the rule.
+
+    The expansion runs over that window only: a stored skip (user data, say one in year 9999) never sets
+    how far the rule is expanded. A skip past the horizon gets no ``EXDATE`` (the feed covers a year ahead
+    and is read again long before that).
+    """
+    later = {instant for instant in skips if first < instant <= horizon}
+    if not later:
+        return set()
+    # Without COUNT and UNTIL: for the discrete fields a skip does not consume the count, so a real skip
+    # may lie past where the rule without skips would end (the horizon already stops at the rule's own
+    # end). A raw rule keeps its own COUNT/UNTIL (dateutil counts skips there); the horizon is its end too.
+    unbounded = replace(spec, count=None, until=None)
+    return later & set(expand_occurrences(unbounded, min(later), max(later)))
 
 
 def _excluded(instants: set[datetime], first: datetime, last: datetime | None) -> tuple[datetime, ...]:

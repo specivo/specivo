@@ -18,11 +18,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.access_tokens import request_session
 from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.rate_limit import enforce_rate_limit
-from specivo.core.security import get_current_user, request_session
+from specivo.core.security import get_current_user
 from specivo.models.user import User
 from specivo.realtime.tickets import TICKET_TTL_SECONDS, TicketUnavailable, issue_ticket
 from specivo.schemas.realtime import RealtimeTicketOut

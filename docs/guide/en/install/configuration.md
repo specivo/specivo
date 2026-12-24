@@ -72,12 +72,18 @@ docker compose up -d
 | `CORS_ORIGINS` | Other browser origins allowed to call the API with a signed-in user's cookies, e.g. `["https://tools.example.com"]`. Empty by default: Specivo's own pages need no entry. List only origins you trust. |
 | `AUDIT_LOG_RETENTION_MONTHS` | Whole months of the [security audit log](audit-log.md) kept before the current month; older months are dropped daily. Default `12`. `0` keeps everything. |
 | `MEETING_MEDIA_MAX_SIZE_MB` | Largest audio or video recording one meeting holds, in MB. Default `500`, at most `2000`. A larger upload is refused with `413` and leaves nothing on disk. Other attachments keep their own 50 MB limit. A proxy of your own in front of Specivo needs a body limit at least this large for the media route, see [Meeting recordings](#meeting-recordings). How long recordings are kept is a project setting, `meeting_media_retention_days`. |
+| `MEETING_MEDIA_PROJECT_QUOTA_GB` | Total size of the recordings of all meetings of one project, in GB. Default `20`; `0` means no quota. An upload that would pass it is refused with `413` (`media_quota_exceeded`). See [Meeting recordings](#meeting-recordings). |
+| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` | Recording uploads one user may run at the same time. Default `2`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`). An agent acting for a person counts against that person. |
+| `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` | Recording uploads the whole instance may run at the same time, counted only once the uploader is signed in and allowed to upload. Default `20`; `0` means no cap. One more is refused with `429` (`media_uploads_busy`) and `Retry-After: 30`. See [Meeting recordings](#meeting-recordings). |
+| `MEETING_MEDIA_MAX_STREAMS_PER_USER` | Recording playback and download responses one user may have open at the same time. Default `10`; `0` means no cap. One more is refused with `429` (`media_streams_busy`) and `Retry-After: 5`. An agent acting for a person counts against that person. See [Meeting recordings](#meeting-recordings). |
+| `MEETING_MEDIA_MIN_FREE_GB` | Free space, in GB, the attachments volume keeps after a recording upload. Default `2`; `0` turns the check off. An upload that would leave less is refused with `507` (`insufficient_storage`). |
 | `FFPROBE_PATH` | The ffprobe binary that reads [recording metadata](#recording-metadata). Default: `ffprobe` on `PATH` (bundled in the media image). A path that does not exist turns the metadata off. |
 | `FFPROBE_TIMEOUT_SECONDS` | Seconds one probe may run before it is killed. Default `30`. |
 | `MEDIA_TOOL_MEMORY_MB` | Address space one ffprobe run may use, in MiB. Default `1024`. |
 | `MEDIA_VALKEY_PASSWORD` | Password of `specivo-media`, the Valkey user of the isolated media worker. Required; `make configure` generates it. See [Recording metadata](#recording-metadata). |
 | `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. For a self-managed worker with ffprobe installed, `celery` routes probes to `celery-worker` when `MEDIA_ALLOW_UNISOLATED=true`. |
 | `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
+| `MEDIA_ALLOW_UNSANDBOXED` | Let ffprobe run without its sandbox (Landlock, seccomp, prlimit) on a host that cannot apply it. Default `false`; development machines only. See [Recording metadata](#recording-metadata). |
 | `ATTACHMENT_FILE_SWEEP` | What the nightly attachment sweep (02:40 UTC) does with files in the attachments directory that no attachment row points at and that are over a day old: `delete` moves them to `.sweep-trash/<YYYY-MM-DD>/` inside the attachments directory, `dry_run` only logs each one (path, size, modification time) and touches nothing, `off` leaves them. Default `delete`. Rows whose issue, page, comment or meeting is gone are removed in every mode; their files are then left without a row and go through this sweep like any other. The attachments directory must belong to one Specivo instance: never let two instances share it. See [Attachment sweep trash](#attachment-sweep-trash). |
 | `ATTACHMENT_SWEEP_TRASH_DAYS` | Days a day folder of the sweep trash is kept before the sweep deletes it for good. Default `14`. `0` deletes the files in the same run, with no way back. Old folders are purged only in `delete` mode and only on a night the brake did not stop the sweep. |
 | `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT` / `ATTACHMENT_FILE_SWEEP_MIN_FILES` / `ATTACHMENT_FILE_SWEEP_MAX_FILES` | The brake on that sweep. It moves nothing and logs an `ERROR` with the counts when the database holds no attachment rows, when no file on disk matches any row, when more than `MAX_FILES` files would go (default `1000`), or when more than `MIN_FILES` would go (default `25`) and they are over `MAX_SHARE_PERCENT` of the attachment files (default `10`; thumbnails are not counted). It catches an empty or wrong database and a large mismatch. It cannot catch a small one, such as a database restored from a dump a few days old: what protects you there is the trash. In `dry_run` the log lists the files (at most 2000 lines) and then says whether the brake would have stopped the run. |
@@ -1090,6 +1096,15 @@ these two settings.
 
 ### The bundled stack
 
+The bundled nginx reads the same two settings at start (its entrypoint script writes them into its
+configuration, and an invalid value stops nginx with a message). It then takes the client's address
+from `X-Forwarded-For` for its own access log and for the connection limits on recordings and MCP
+(see [Meeting recordings](#meeting-recordings)). Its handling of `TRUSTED_PROXY_HOPS` is not a
+count: nginx skips the addresses in `TRUSTED_PROXIES` from the right and takes the first one it
+does not trust. This matches the app when every proxy between the client and Specivo is listed in
+`TRUSTED_PROXIES`. So list an outer proxy there too (see [Another proxy in front of nginx](#another-proxy-in-front-of-nginx)).
+Only the connection limits and the nginx log depend on that; the app's own rules are above.
+
 `docker-compose.yml` puts nginx and the api on their own network, `proxy`
 (`10.213.47.0/29`), with nginx at the fixed address `10.213.47.2`, and sets
 `TRUSTED_PROXIES=["10.213.47.2/32"]`. Docker hands out automatic addresses, such as the api's,
@@ -1116,7 +1131,14 @@ The outer one writes the client's address and nginx appends the outer proxy's ad
 ```bash
 # .env
 TRUSTED_PROXY_HOPS=2
+# The outer proxy's address as the bundled nginx sees it. On the same host that is the
+# gateway of the proxy network, 10.213.47.4 with the default subnet.
+TRUSTED_PROXIES=["10.213.47.2/32","10.213.47.4/32"]
 ```
+
+Trusting the gateway is safe only when nothing else can reach the published port directly: bind it
+to loopback (see below) or firewall it. Otherwise a direct client can choose its own address for
+the connection limits.
 
 - **nginx on the host** (for example the one that holds your certificates and forwards to
   `127.0.0.1:9933`): `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` appends the
@@ -1131,6 +1153,14 @@ TRUSTED_PROXY_HOPS=2
 - **Cloudflare**: appends the visitor's address. Nginx must then only accept connections from
   Cloudflare (firewall the published port to Cloudflare's address ranges), because a request that
   goes around Cloudflare can put anything in the extra entry.
+
+**Docker's userland proxy.** When Docker relays a published port through its userland proxy, the
+connection reaches nginx from the gateway of the `proxy` network (`10.213.47.4` with the default
+subnet), not from the client. Then every client has one address for nginx and for the app: the
+per-address limits and the audit log cannot tell clients apart. Check with the audit log as below.
+On Linux, turn the userland proxy off in `/etc/docker/daemon.json` (`{"userland-proxy": false}`,
+then restart Docker), so the connection keeps the client's address. If your Docker host cannot do
+that, keep an outer proxy in front and set the settings above.
 
 With `TRUSTED_PROXY_HOPS=1` and an outer proxy, every client appears as the outer proxy's
 address. When the outer proxy runs on the same host, that is the gateway of the `proxy` network,
@@ -1170,19 +1200,79 @@ TRUSTED_PROXIES=["192.0.2.10/32"]
 ## Calendar feeds {#calendar-feeds}
 
 People can subscribe to their Specivo dates from a calendar application through a secret feed
-address (see [Calendar feeds](../getting-started/calendar-feeds.md)). Feeds are on by default. To
-turn them off for the whole instance, set the instance setting `calendar_feeds_enabled` to `false`
-as an administrator:
+address (see [Calendar feeds](../getting-started/calendar-feeds.md)). Feeds are on by default.
+
+### Turn feeds off or on
+
+To turn feeds off for the whole instance, open **Administration**, **Settings**, and select
+**Turn off** in the **Calendar feeds** card, then confirm. Or call the API as an administrator:
 
 ```bash
-curl -X PATCH https://specivo.example.com/api/v1/admin/settings/ \
+curl -X PATCH https://specivo.example.com/api/v1/admin/settings/calendar-feeds/ \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
-  -d '{"calendar_feeds_enabled": "false"}'
+  -d '{"enabled": false}'
 ```
 
-While it is `false`, every feed address answers 404 and nobody can create a feed or give one a new
-address; people can still list and revoke theirs. Set it back to `true` (or clear it with `null`) to
-turn feeds on again: the existing addresses work again.
+While feeds are off, every feed address answers 404 and nobody can create a feed or give one a new
+address; people can still list and revoke theirs. Turn them on again (**Turn on**, or
+`{"enabled": true}`) and the existing addresses work again. `GET` on the same address says whether
+feeds are on.
+
+Every change is recorded in the [audit log](audit-log.md) as `calendar_feeds_switch_changed`, with
+the old and new state and the number of active feeds. Turning feeds off works with an
+administrator's API key too, for incident automation; turning them on needs an administrator
+signed in, because it brings every existing address back. The generic
+`PATCH /api/v1/admin/settings/` no longer changes `calendar_feeds_enabled`: it answers 422
+`setting_managed_elsewhere` and names this endpoint.
+
+### Revoke a person's feeds
+
+To end every feed address of one person without deactivating the account (a lost phone, a feed
+address pasted somewhere it should not be), open **Administration**, **Users**, the person, and
+select **Revoke all calendar feeds** in the **Calendar feeds** card, then confirm. Or, from a
+signed-in session:
+
+```bash
+curl -X POST https://specivo.example.com/api/v1/admin/users/42/calendar-feeds/revoke/ \
+  -H "Authorization: Bearer $ADMIN_SESSION_TOKEN"
+```
+
+The answer says how many feeds were revoked (`{"revoked": 2}`). An API key gets 403
+`api_key_not_allowed`, and there is no MCP tool for it. The revoke is recorded in the audit log as
+`calendar_feeds_revoked`, with the count and never an address. Other people's feeds are not
+touched; the person can create new feeds afterwards. The person's sessions stay.
+
+### Sign a person out everywhere
+
+Which button to use: **Revoke all calendar feeds** when only a feed address got out; **Sign out
+everywhere** when you suspect someone else is using the account. The second ends every session of
+the person on every device and revokes all of their calendar feeds in one step. Open
+**Administration**, **Users**, the person, select **Sign out everywhere** in its card, then
+confirm. Or, from a signed-in session:
+
+```bash
+curl -X POST https://specivo.example.com/api/v1/admin/users/42/sign-out-everywhere/ \
+  -H "Authorization: Bearer $ADMIN_SESSION_TOKEN"
+```
+
+The answer gives both counts (`{"sessions_revoked": 3, "calendar_feeds_revoked": 2}`). A pending
+email address change and unused password reset links of the person stop working too. API keys, the
+password and the account status are not changed: reset the password or deactivate the account as
+well if you need to. To sign yourself out everywhere, use your own sessions page instead. An API key gets 403 `api_key_not_allowed`, and there is no MCP tool for it.
+It is recorded in the audit log as `member_change` with the action `signed_out_everywhere` and both
+counts.
+
+Specivo also revokes a person's feeds on its own wherever it ends their other credentials: an
+administrator's password reset (in the admin pages, the API or `make reset-password`),
+expiring legacy passwords, the person's forced password change, a reset through the "forgot
+password" email link, a change of the person's email address (confirmed by the person, or set by an
+administrator), "sign out everywhere" (the person's own, `POST /api/v1/auth/logout-all/`, or an
+administrator's), deactivating the account, and an identity provider removing the person (SCIM, or
+back-channel logout set to deprovision). Each of these records the number of revoked feeds as
+`calendar_feeds_revoked` in its own audit entry. Reactivating an account does not bring its feeds
+back: any it still had are revoked then. A person's own password change keeps their feeds.
+
+### Feed addresses in proxy logs
 
 The feed's secret is part of its URL path (`/calendar/feeds/<token>.ics`, after `STEALTH_PREFIX`).
 The bundled nginx and Specivo's own logs cut it to its first 8 characters. A proxy you put in front of
@@ -1279,6 +1369,104 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   whole server). Caddy and Traefik have no body limit by default. Many CDNs cap uploads at
   100 MB; set a lower `MEETING_MEDIA_MAX_SIZE_MB` behind one. An upload over the proxy's limit is
   refused by the proxy with its own `413` page.
+- **Playback and download connections** (`.../media/stream/` and `.../media/download/`) are limited
+  per client address: 20 open at once, then `429`. The address is the client's, as the proxy
+  settings above decide it; IPv6 clients count per /64 network, so one host with many addresses
+  gets one allowance. The whole instance may hold 200 playback or download connections at once.
+  The bundled nginx gives up on a client that does not read for 60 seconds (its default, set
+  explicitly on these routes; the timeout restarts on each write, so a slow read that keeps going is
+  not cut off).
+- **Upload connections** (`.../media/`) are limited in the bundled nginx too: 4 open at once per
+  client address (counted like playback, IPv6 per /64), which leaves room for a second person
+  behind one address, and 200 on the whole instance; one more gets `429`. Only uploads count;
+  deleting a recording does not. nginx counts a connection before Specivo has checked who sends
+  it, so the 200 are only a backstop: the instance-wide bound that matters is
+  `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` below (default 20), which Specivo counts after
+  authentication. The per-user upload cap below applies as well. As with playback,
+  behind a proxy of your own that nginx does not trust (see
+  [Client addresses behind a proxy](#client-addresses-behind-a-proxy)), every client shares one
+  address, and the whole instance gets 4 uploads at once. When Specivo refuses an upload before
+  its body has arrived, nginx stops passing the body on, closes the connection after the answer
+  and throws away what the client still sends for at most 10 seconds (`lingering_time`, set on
+  this route); the connection counts against the limits until then.
+  Without the bundled nginx, Specivo's refusal carries `Connection: close` and Specivo closes the
+  connection once the answer is sent instead of reading the rest of the body. A proxy of your own
+  that streams request bodies to Specivo then stops there too; one that buffers the whole body
+  first (nginx's default, `proxy_request_buffering on`) has already taken it in.
+- **Playback and download per user:** `MEETING_MEDIA_MAX_STREAMS_PER_USER` (default 10, `0` turns
+  it off) bounds the playback and download responses one user has open at the same time, whatever
+  their addresses, so one account cannot take the instance's 200 connections alone. A request
+  counts from when it is accepted until its last byte is sent, it fails, or the client goes away;
+  each range request of a player counts only while it is open, and a `HEAD` request does not
+  count. One more gets `429` with the code `media_streams_busy` and a `Retry-After: 5` header,
+  and is not written to the audit log. API clients should wait that long and retry. The players
+  on the meeting page and the speakers page try again by themselves: after 5 seconds, up to three
+  times, with a short note under the player; after the last try the note says that too many
+  recordings are open in other tabs or apps, and a **Try again** button starts over. Requests
+  through an API key count against the person the key acts for: a person's own key, or an
+  agent working for that person, shares the person's allowance, so a person's browser tabs,
+  API keys and agents together hold at most this many; an agent that works for nobody has its
+  own. The count lives in Valkey; if Valkey cannot be reached, playback is allowed and a
+  warning is logged.
+  A response cannot keep its place by reading slowly. A download is ended once its first 60
+  seconds have passed if it sent less than 8 KiB per second over the last 60 seconds. Playback
+  counts only the time Specivo waits for the player to read, because a browser reads ahead and
+  then stops reading until it has played what it holds, and a paused player reads nothing: a
+  playback response is ended when one wait lasts 2 minutes (the player stopped reading), or
+  when the player reads less than 8 KiB per second over 60 seconds of such waiting (a wait of
+  30 seconds or more counts as a pause, not as slow reading, once the player has read at least
+  480 KiB since its last pause). Both end after 6 hours, however
+  fast. Specivo resets the connection, dropping what it still had queued for the reader. The
+  bundled nginx closes its side once it has passed on what it had already received from
+  Specivo (a few MB at most): a reader that has stopped is dropped by nginx's 60-second send
+  timeout, and one that trickles keeps its connection only that much longer. Specivo frees the
+  place at once and logs two lines at `INFO`: `Ended a file response`, with the reason
+  (`too_slow`, `stalled` or `too_long`), and `Reset the connection of an answer cut on purpose`.
+  Neither needs an alert. Any other answer left unfinished is reset the same way and still
+  logged by uvicorn at `ERROR` (`ASGI callable returned without completing response.`). Nothing is written to the audit log. A browser player whose
+  connection was ended this way asks again with a range request when it needs more and goes on
+  from where it stopped, without a pause in playback; so does a download manager. A short
+  range request is never affected. The bundled nginx also closes a connection whose reader has
+  paused for 60 seconds. The reset needs the image's uvicorn option
+  `--http specivo.core.http_protocol:AbortingHttpToolsProtocol`; if you run uvicorn yourself
+  without it, the connection is closed only after the reader has taken what was queued.
+- **Limits beyond one file**, each turned off with `0`, and each refused before the recording
+  is stored, leaving nothing on disk:
+  - `MEETING_MEDIA_PROJECT_QUOTA_GB` (default 20) bounds the recordings of all meetings of a
+    project together, including meetings the uploader cannot open. An upload that would pass it
+    gets `413` with the code `media_quota_exceeded` (a single file over
+    `MEETING_MEDIA_MAX_SIZE_MB` stays `media_too_large`). Replacing a meeting's recording counts
+    the old file as freed. Lowering the quota deletes nothing; it only refuses new uploads.
+  - `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS` (default 2) bounds the recording uploads one user
+    runs at the same time: one more gets `429` `media_uploads_busy` with a `Retry-After` header.
+    An agent acting for a person counts against that person, so a person's own keys, browser and
+    agents share the two uploads.
+    The count lives in Valkey; if Valkey cannot be reached, uploads are allowed and a warning is
+    logged.
+  - `MEETING_MEDIA_MAX_CONCURRENT_UPLOADS_TOTAL` (default 20) bounds the recording uploads the
+    whole instance runs at the same time. An upload takes a slot only after it is authenticated,
+    allowed on the meeting and within its user's own cap, so requests without valid credentials
+    never use one. One more gets the same `429` `media_uploads_busy` with `Retry-After: 30`, and
+    Valkey being unreachable allows the upload, as above. The bundled nginx also caps uploads at 4
+    open connections per client address and 200 on the whole instance; those 200 are a backstop
+    counted before sign-in, so keep this setting below 200. A proxy of your own in front of
+    Specivo may add a cap of its own, also above this one.
+  - `MEETING_MEDIA_MIN_FREE_GB` (default 2) keeps that much free on the volume of the
+    attachments directory. Specivo checks it before the upload, counting the size the client
+    declares (or, when it declares none, the largest upload allowed: `MEETING_MEDIA_MAX_SIZE_MB`),
+    again after each megabyte written, and once the file has arrived: an upload that would leave
+    less gets `507` `insufficient_storage` and its partial file is removed. Keep it well above zero when the attachments share a volume with
+    PostgreSQL, so a full disk never stops the database. Sizes here are binary: 1 GB is
+    1024³ bytes.
+- **Upload speed:** an upload must keep bringing at least 8 KiB/s over every 60 seconds (after its
+  first minute), may pause for at most 60 seconds, and must end within the time its size takes
+  at 256 KiB/s (the declared size, or `MEETING_MEDIA_MAX_SIZE_MB` without one), but is always
+  given at least 10 minutes: about 33 minutes at the default 500 MB. A slower one gets `408`
+  `request_timeout`, its partial file is removed and its upload slot freed. Partial files a
+  crashed worker leaves behind are removed by an hourly job once untouched for about 2 hours
+  45 minutes. The job compares a file's modification time with its own clock: when the API and
+  the media worker run on different hosts and share the attachments volume, keep their clocks in
+  sync (NTP).
 - **Playback and download** have routes of their own:
   `/api/v1/projects/<key>/meetings/<n>/media/stream/` plays the recording with HTTP range
   requests, so people can jump to any point, and `.../media/download/` downloads it. Both are for
@@ -1297,8 +1485,8 @@ A meeting can hold one audio or video recording (MP3, M4A/MP4, Ogg, WAV or WebM)
   default) keeps recordings. A recording uploaded to a meeting already older than that is deleted
   at the next run.
 - **Clients:** a browser session uploading a recording sends the `X-CSRF-Token` header, as
-  Specivo's own pages do; a `csrf_token` form field is read only from forms up to the attachment
-  limit. API keys need neither.
+  Specivo's own pages do; without it the upload is refused with `403` at once, and its body is
+  never searched for a `csrf_token` form field. API keys need neither.
 
 ### Recording metadata (ffprobe) {#recording-metadata}
 
@@ -1333,19 +1521,49 @@ has run, the metadata is **pending**.
       container: a taken-over ffprobe can neither kill nor stop it, and anything it leaves
       behind, even outside its process group, is killed after the run.
 
-    Each ffprobe run also gets its own limits: `FFPROBE_TIMEOUT_SECONDS` of wall time (then its
-    process group is killed), CPU seconds, `MEDIA_TOOL_MEMORY_MB` of memory, 1 MiB of output, local
-    files only, only the demuxers of the allowed media types (no playlists or concat lists that
-    would open other files), and a clean environment. Only fixed failure codes leave the worker,
-    never ffprobe's own messages, and the metadata it returns holds no free text: stream types,
+    Each ffprobe run also gets its own limits, set with `prlimit` before it starts:
+    `FFPROBE_TIMEOUT_SECONDS` of wall time (then its process group is killed), CPU seconds,
+    `MEDIA_TOOL_MEMORY_MB` of memory, 1 MiB of output, 64 open files and no core dumps. It reads
+    only the demuxers of the allowed media types (no playlists or concat lists that would open
+    other files), with a clean environment. Only fixed failure codes leave the worker, never
+    ffprobe's own messages, and the metadata it returns holds no free text: stream types,
     containers, codec and profile names come from fixed lists, the version matches a short
     pattern, and the rest are bounded numbers. The main worker refuses any other result.
 
-    **Remaining risk:** the worker sees every recording, read-only, not only the one it probes. A
-    worker taken over through a decoder bug could read other meetings' recordings, and its only way
-    out is the metadata of the recording it probes, which the readers of that meeting see. With no
-    free text, that leaves about a kilobit (some 170 bytes) per probe in the numbers (durations, bit
-    rates, sizes, times), one probe per upload. Giving the worker only the file it probes is a planned improvement.
+    **Sandbox:** ffprobe runs in a sandbox the kernel enforces, which a decoder bug cannot
+    switch off:
+
+    - the worker opens the recording and hands ffprobe the open file; ffprobe takes no file name;
+    - **Landlock** lets ffprobe open by path only its system libraries (`/usr` and the like) and
+      its own binary: not the other recordings, not `/proc`, not `/tmp`. It can open no file for
+      writing and create, rename or remove none; the only output it writes is to the standard
+      output and error the worker gave it;
+    - **seccomp** refuses sockets, `ptrace`, reading or writing another process's memory,
+      `io_uring`, opening any file for writing, changing a file's size, mode, owner, times or
+      extended attributes, signals to any process but ffprobe itself, watching directories
+      (`inotify`, `fanotify`), and kernel interfaces ffprobe never needs (anonymous memory files,
+      keyrings, BPF, `userfaultfd`, performance counters, namespaces and mounts).
+
+    This needs Linux 5.13 or later with Landlock enabled (most distributions since 2022; check
+    `cat /sys/kernel/security/lsm` for `landlock`), a container runtime whose seccomp profile
+    allows the Landlock calls (current Docker releases do; the worker's start line says so if
+    not), and ffprobe 6.0 or later, which reads an open file (the `-media` image has FFmpeg 7.1,
+    `prlimit` and libseccomp). The start line in `docker compose logs celery-media` also names the
+    kernel's Landlock version: from version 3 (Linux 6.2) Landlock refuses truncation itself, from
+    4 (6.7) TCP, from 6 (6.12) signals outside the sandbox; seccomp covers all three on older
+    kernels. Where any part is missing, nothing runs: the worker logs "ffprobe cannot be
+    sandboxed here (…)" at start, and the metadata shows as **unavailable** with
+    `sandbox_unavailable`; like other failures that may pass, it is retried (see **Retries** below).
+    `MEDIA_ALLOW_UNSANDBOXED=true` lets ffprobe run without the sandbox on a host that cannot
+    apply it; it is meant for development machines (macOS), never for a server, and the
+    `celery-media` worker on Linux ignores it.
+
+    **Remaining risk:** ffprobe sees only the recording it probes, through the open file, but
+    the `celery-media` worker process itself still has every recording mounted read-only. A
+    decoder bug inside the sandbox cannot reach them. What the probed file's own metadata can
+    carry out stays as before: the numbers (durations, bit rates, sizes, times), about a kilobit
+    per probe, are visible to the readers of the meeting the file belongs to, who can already
+    download that recording.
 - **`MEDIA_VALKEY_PASSWORD`:** `make configure` generates it. The bundled Valkey creates the
   `specivo-media` user with it at every start; Compose stops with "MEDIA_VALKEY_PASSWORD is not
   set" until `.env` has one.
@@ -1377,6 +1595,22 @@ has run, the metadata is **pending**.
   down) and those that failed for a reason that may pass (a missing file, a timeout, no ffprobe),
   six hours later, up to five attempts; then the recording shows `failed` with `gave_up`.
   Recordings stored before the upgrade are probed by the same job.
+- **Probe again:** once you have fixed the cause (installed ffprobe, fixed a mount, started the
+  media worker), the recordings that gave up or found ffprobe unavailable are not probed again on
+  their own. The **Media metadata** card on the admin dashboard then shows how many there are and a
+  **Probe again** button; from the host, run `make reprobe-media` (inside the running `api`
+  container: `docker compose exec api python -m specivo.cli.reprobe_media`; `--count` only counts).
+  Both take every `failed: gave_up` and every `unavailable` recording, never another failure (nor
+  one that once crashed ffprobe), reset its attempts and queue the probe: 100 now, then the hourly
+  job queues up to 100 an hour with its own retries, so a large backlog takes a few hours. A
+  recording already pending is left alone. For one meeting, an administrator sees the recording's
+  metadata state in the meeting's details (**Metadata**) with **Probe again** when it is failed or
+  unavailable for any reason, including `unreadable` and `ffprobe_crashed`. If ffprobe again finds
+  the file unreadable, the upload is deleted, as on upload. A recording whose probe crashed ffprobe
+  stays download only until a probe succeeds; when one does, it plays inline again and the audit
+  log records `meeting_media_download_only_lifted`. The admin API has the same actions
+  (`POST /api/v1/admin/meeting-media/reprobe/`, `POST /api/v1/admin/meeting-media/{meeting_id}/reprobe/`).
+  Each request is audited as `meeting_media_reprobe_requested`.
 
 ### Unreadable uploads are deleted {#rejected-recordings}
 
@@ -1400,7 +1634,14 @@ killed by a limit or crashed, could not open the file (permissions), or failed i
 without saying the data is invalid, the file stays and plays. Failures that may pass are retried; a
 crash is not retried, so a file built to crash the parser is not parsed again and again. A file that
 crashed ffprobe stays but is never played, for anyone, administrators included: it can only be
-downloaded (as `application/octet-stream`), and the meeting says why.
+downloaded (as `application/octet-stream`), and the meeting says why. The same bytes uploaded again
+(compared by SHA-256), to any meeting of any project, are download only from the upload on, before
+their own probe runs. The uploader sees the usual notice and no detail of the other file (its
+project, meeting or uploader), though a recording that is download only before its probe has run
+does show that the same bytes crashed ffprobe somewhere on the instance. The audit log records
+`meeting_media_download_only_inherited`. The check needs the original to be there: once it is
+deleted or replaced, the same bytes are again played while their own probe is pending. Like any download-only recording, the
+copy plays inline again only after a probe of it succeeds.
 
 **The risk accepted:** the verdict comes from the media worker, which parses untrusted files. A media
 worker taken over through a decoder bug could get the recordings it is given (new uploads and the
@@ -1552,6 +1793,11 @@ as *Accepted* and outgoing ones as *Pending*, and both are picked up once they r
 | `GIT_HOOK_UNKNOWN_RATE_LIMIT_PER_MINUTE` | Requests per minute one client address may send to hook URLs that match no integration, or with a bad signature. Default `30`. |
 | `HERMES_EVENT_MAX_BODY_BYTES` | Largest event body a [Hermes receiver](../ai-agents/hermes-events.md) accepts; larger ones are answered 413. Default `1048576` (1 MB), at least `1024`. |
 | `HERMES_EVENT_RATE_LIMIT_PER_MINUTE` | Hermes events per minute one client address may send before Specivo answers 429. Default `600`. |
+| `SPEECH_WEBHOOK_MAX_BODY_BYTES` | Largest event body the [speech service](../integrations/speech-service.md) receiver accepts; larger ones are answered 413. Default `262144` (256 KB), at least `1024`. |
+| `SPEECH_WEBHOOK_RATE_LIMIT_PER_MINUTE` | Speech service events per minute one client address may send before Specivo answers 429. Default `600`. |
+| `SPEECH_REQUEST_TIMEOUT_SECONDS` | Seconds Specivo waits for an answer of the speech service. Default `30`. |
+| `SPEECH_TRANSFER_TIMEOUT_SECONDS` | Seconds an upload to or a download from the speech service may wait for data. Default `600`. |
+| `SPEECH_ALLOW_LOOPBACK` | Allow a speech service on a loopback address (`127.0.0.1`, `::1`). Default `false`: inside the containers loopback is Specivo itself. For an instance run outside the containers during development. |
 | `AI_USAGE_INGEST_RATE_LIMIT_PER_MINUTE` | Batches per minute one account may send to the [AI usage ingest API](../ai-agents/reporting-ai-usage.md) before Specivo answers 429. Default `60`. |
 | `WEBHOOK_TIMEOUT` | Seconds an outgoing webhook may take for each step of a request (connecting, sending, reading the answer). Default `30`; a whole attempt is always cut off after 60 seconds. |
 

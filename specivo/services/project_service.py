@@ -196,16 +196,31 @@ class ProjectService:
     async def _get_by_key(self, session: AsyncSession, key: str) -> Project | None:
         """Look up a project by key, falling back to retired key aliases (``project_keys``, current key first).
 
-        One query. A
-        project outside the authenticating API key's project limit is not
-        found (``specivo.services.api_key_scope``).
+        One query, none for a key this session resolved already
+        (``project_key_cache``); it also reads the project's enabled modules
+        for the session's module cache (``enabled_module_cache``). A project outside the authenticating API
+        key's project limit is not found (``specivo.services.api_key_scope``).
         """
+        from specivo.services.enabled_module_cache import enabled_modules_column, remember_modules
+        from specivo.services.project_key_cache import cached_project, remember_project
         from specivo.services.project_keys import key_matches
 
-        matches = key_matches([key])
-        stmt = select(Project).join(matches, matches.c.project_id == Project.id).order_by(matches.c.rank).limit(1)
-        result = await session.execute(stmt)
-        project = result.scalar_one_or_none()
+        project = cached_project(session, key)
+        if project is None:
+            # The project's modules come along in the same row: the page's (and the sidebar's)
+            # first module question about it is answered without a query of its own.
+            matches = key_matches([key])
+            stmt = (
+                select(Project, enabled_modules_column())
+                .join(matches, matches.c.project_id == Project.id)
+                .order_by(matches.c.rank)
+                .limit(1)
+            )
+            row = (await session.execute(stmt)).first()
+            if row is not None:
+                project, modules = row
+                remember_project(session, key, project)
+                remember_modules(session, project.id, modules)
         if project is not None and not project_in_scope(project.id):
             return None
         return project
@@ -1074,9 +1089,10 @@ class ProjectService:
         session: AsyncSession,
         project: Project,
     ) -> dict[str, bool]:
-        """Return a dict of module_name → enabled for all known modules."""
-        result = await session.execute(select(EnabledModule.name).where(EnabledModule.project_id == project.id))
-        enabled_names = set(result.scalars().all())
+        """Return a dict of module_name → enabled for all known modules (read through the session's module cache)."""
+        from specivo.services.enabled_module_cache import enabled_modules
+
+        enabled_names = await enabled_modules(session, project.id)
         return {name: (name in enabled_names) for name in sorted(KNOWN_MODULES)}
 
     async def toggle_module(

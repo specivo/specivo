@@ -102,18 +102,19 @@ SEMANTIC_MAX_SCAN_TUPLES = 640_000
 MAX_HIERARCHY_DEPTH = 10  # Issue nesting (parent/child issues)
 MAX_PROJECT_DEPTH = 5  # Project nesting (subprojects)
 
-# Avatar
+# Avatar. Initials are small text, so each entry reaches 4.5:1 with the text
+# colour ``readable_text_on`` picks (tests/unit/test_colour_contrast.py).
 DEFAULT_AVATAR_PALETTE = [
     "#c49a3c",
-    "#5B8C5A",
+    "#4F7D4E",
     "#7B68AE",
     "#E07B6C",
     "#4A90B8",
     "#D4915A",
     "#8B7FC7",
     "#3D9B8F",
-    "#B85C4A",
-    "#6B7B8D",
+    "#B65947",
+    "#5F6F80",
 ]
 
 # Project colors — default palette for project card borders
@@ -352,6 +353,8 @@ CELERY_RETRY_DELAY_RECURRING = 120
 # Activity feed
 ACTIVITY_DEFAULT_PER_PAGE = 25
 ACTIVITY_PER_PAGE_OPTIONS = [25, 50, 100]
+#: The key in ``users.preferences`` that holds the reader's activity page size.
+ACTIVITY_PER_PAGE_KEY = "activity_per_page"
 
 # Emoji reactions
 REACTION_EMOJI = {
@@ -377,6 +380,8 @@ TRANSCRIPT_MAX_NAME_PREFIX_CHARS = 80
 TRANSCRIPT_MAX_TIME_MS = 2_147_483_647
 # Warnings and errors kept in a parse report; the counts per code cover all of them.
 TRANSCRIPT_MAX_REPORTED_ISSUES = 200
+# Report codes that inform without warning (the models a speech service ran): listed, not counted as warnings.
+TRANSCRIPT_INFO_CODES = frozenset({"speech_model"})
 
 # Transcript preview and import (conversations/services/transcript_service).
 # Passages a preview returns; fatal errors a 422 ``transcript_invalid`` lists.
@@ -399,14 +404,39 @@ TRANSCRIPT_MAX_MEETING_PASSAGES = 100_000
 TRANSCRIPT_UPLOAD_OVERHEAD_BYTES = 64 * 1024
 # Passages inserted per INSERT statement (bounded statement count for 20,000 passages).
 TRANSCRIPT_INSERT_BATCH = 1000
-# Meeting media uploads (``services/meeting_media_upload.py``): the longest a
-# media body may pause between two chunks (408 after it; a 500 MB file over a
-# slow link takes minutes in total, so there is no bound on the whole), and the
+# Meeting media uploads (``services/meeting_media_upload.py``, ``services/meeting_media_pace.py``):
+# the longest a media body may pause between two chunks (408 after it), and the
 # room the multipart envelope and the ignored form fields may take besides the file.
 MEETING_MEDIA_BODY_IDLE_SECONDS = 60.0
-# After that long, a media body arriving slower than this on average is refused (408).
-MEETING_MEDIA_MIN_BYTES_PER_SECOND = 8 * 1024
 MEETING_MEDIA_UPLOAD_OVERHEAD_BYTES = 64 * 1024
+# The largest MEETING_MEDIA_MAX_SIZE_MB an operator may set.
+MEETING_MEDIA_MAX_SIZE_MB_CEILING = 2000
+# A media body must bring at least MIN_BYTES_PER_SECOND over every window of
+# RATE_WINDOW_SECONDS once the first window has passed (408 otherwise): a fast
+# start does not buy a trickle afterwards.
+MEETING_MEDIA_MIN_BYTES_PER_SECOND = 8 * 1024
+MEETING_MEDIA_RATE_WINDOW_SECONDS = 60.0
+# A stream or download response of a recording is held to the same window rule on the bytes it
+# sends, and ended (connection closed, the reader's stream slot given back) once it has run this
+# long, however fast: a reader cannot keep a slot for days by reading a little at a time.
+MEETING_MEDIA_SEND_MAX_SECONDS = 6 * 3600.0
+# A stream (playback) response counts only the time its sends wait for the reader: it is ended
+# when one send waits longer than MAX_BLOCKED_SECONDS (the player stopped reading; it asks again
+# when it resumes), or when it delivers less than MIN_BYTES_PER_SECOND over a window of
+# RATE_WINDOW_SECONDS of such waiting. Downloads keep the wall-clock rule above.
+MEETING_MEDIA_STREAM_MAX_BLOCKED_SECONDS = 120.0
+# One wait of at least IDLE_SECONDS that then ends is a pause of the player (its read-ahead was
+# full, or it was paused), not slow reading: it restarts the window instead of counting in it,
+# provided the reader took a window's worth at the floor since the window last started.
+MEETING_MEDIA_STREAM_IDLE_SECONDS = 30.0
+MEETING_MEDIA_STREAM_MIN_BYTES_PER_SECOND = 8 * 1024
+# Each upload must end within max(DEADLINE_MIN_SECONDS, size / DEADLINE_BYTES_PER_SECOND),
+# size being the file limit or the declared Content-Length when that is smaller (408 after it).
+MEETING_MEDIA_DEADLINE_MIN_SECONDS = 600.0
+MEETING_MEDIA_DEADLINE_BYTES_PER_SECOND = 256 * 1024
+# Unfinished upload files (``.media-*.part``) are swept once untouched for this much longer than
+# the longest upload deadline (the deadline at MEETING_MEDIA_MAX_SIZE_MB_CEILING).
+MEETING_MEDIA_STALE_PART_MARGIN_SECONDS = 30 * 60
 # Project setting: days after a meeting was held that its media file is deleted (0 keeps it).
 MEETING_MEDIA_RETENTION_SETTING = "meeting_media_retention_days"
 MEETING_MEDIA_RETENTION_MAX_DAYS = 36_500
@@ -416,6 +446,10 @@ MEETING_MEDIA_SUBDIR = "meeting-media"
 # Technical metadata of a meeting's recording, read with ffprobe (``services.media_probe``).
 MEDIA_PROBE_STATUSES: tuple[str, ...] = ("pending", "ok", "failed", "unavailable")
 MEDIA_PLAYABLE_VALUES: tuple[str, ...] = ("yes", "no", "unknown")
+# Key of the probe state (``meetings.media_probe``) that keeps a recording download only while it is
+# probed again after its probe crashed ffprobe (``services.meeting_media_reprobe``); dropped only when a
+# probe succeeds (``services.meeting_media_access.download_only``).
+MEDIA_PROBE_KEPT_DOWNLOAD_ONLY = "download_only"
 
 #: The largest value an INTEGER column holds; a larger id in a form or URL names nothing.
 MAX_DB_INT = 2_147_483_647

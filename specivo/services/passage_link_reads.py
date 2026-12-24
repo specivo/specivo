@@ -62,7 +62,7 @@ from specivo.schemas.passage_link import (
     QuotePartOut,
     QuotePassageOut,
 )
-from specivo.services import meeting_participants, provenance
+from specivo.services import meeting_participants, provenance, quote_copies
 from specivo.services.entity_link_types import ISSUE, meeting_ref
 from specivo.services.meeting_link_service import describe_items, target_of, visible_items
 from specivo.services.meeting_visibility import visible_meetings_clause
@@ -205,6 +205,7 @@ async def links_out(session: AsyncSession, reader: User, links: Sequence[Passage
     excerpts = await conversations.excerpts_by_ids(session, {link.excerpt_id for link in shown})
     shown = [link for link in shown if link.excerpt_id in excerpts]
     proven = await provenance_out(session, reader, shown)
+    copies = await quote_copies.states_of_links(session, [link.id for link in shown])
     return [
         PassageLinkOut(
             id=link.id,
@@ -216,6 +217,7 @@ async def links_out(session: AsyncSession, reader: User, links: Sequence[Passage
             target_title=nodes[items[link.id]].title,
             url=nodes[items[link.id]].url or "",
             provenance=proven[link.id],
+            quote_copy=cast("Any", copies.get(link.id)),
         )
         for link in shown
     ]
@@ -332,6 +334,7 @@ def _quote(
         truncated=quote.truncated,
         verified=row.transcript_status == TRANSCRIPT_VERIFIED,
         provenance=proven[link.id],
+        span_dropped_at=quote.span_dropped_at,
     )
 
 

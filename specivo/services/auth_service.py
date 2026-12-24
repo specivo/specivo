@@ -28,6 +28,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import secret_box
+from specivo.core.access_tokens import access_token_session
 from specivo.core.config import get_settings
 from specivo.core.constants import CREDENTIAL_TOKEN_ENTROPY_BYTES, JWT_ALGORITHM, REFRESH_TOKEN_ENTROPY_BYTES
 from specivo.core.exceptions import AppError
@@ -155,6 +156,15 @@ class SsoSession:
     user_id: int
     session_id: uuid.UUID
     absolute_expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class PasswordResetDone:
+    """What :meth:`AuthService.reset_password_with_token` did, for the endpoint's audit entry."""
+
+    user_id: int
+    calendar_feeds_revoked: int
+    email_changes_cancelled: int = 0
 
 
 #: ``secret_box`` purpose of ``RefreshToken.id_token_encrypted``.
@@ -311,13 +321,14 @@ class AuthService:
             import random
 
             from specivo.services.settings_service import SettingsService
+            from specivo.services.user_preferences import AVATAR_COLOR_KEY, set_preference_key
 
             # The palette read falls back to the default palette itself, so
             # only a database error or a bug can raise here: let it fail the
             # sign-in rather than leave a broken transaction behind.
             palette = await SettingsService().get_avatar_palette(session)
             color = random.choice(palette)  # noqa: S311
-            user.preferences = {**user.preferences, "avatar_color": color}
+            await set_preference_key(session, user, AVATAR_COLOR_KEY, color)
 
         # 7 & 8. Generate tokens
         refresh_raw = _make_refresh_token()
@@ -599,7 +610,7 @@ class AuthService:
         presented with it. An expired token proves nothing about who holds it
         now: an old or leaked one must not let anybody end its owner's session.
         """
-        from specivo.core.security import access_token_session, blocklist_access_token
+        from specivo.core.security import blocklist_access_token
 
         session_ids: list[uuid.UUID] = []
         refresh_owner: int | None = None
@@ -636,8 +647,23 @@ class AuthService:
         session: AsyncSession,
         user_id: int,
     ) -> int:
-        """Revoke every session of *user_id*. Returns the number of refresh rows deleted."""
-        return await _sessions.revoke_user_sessions(session, user_id, reason="logout_all", actor_id=user_id)
+        """Revoke every session and calendar feed of *user_id*. Returns the number of refresh rows deleted.
+
+        "Sign out everywhere" is what a person does when a device or a
+        credential got away from them, so the feed URLs (long-lived read
+        credentials) end with the sessions; the count goes into the
+        ``SESSIONS_REVOKED`` entry as ``calendar_feeds_revoked``.
+        """
+        from specivo.services.calendar_feed_revocation import revoke_all_feeds
+
+        feeds = await revoke_all_feeds(session, user_id)
+        return await _sessions.revoke_user_sessions(
+            session,
+            user_id,
+            reason="logout_all",
+            actor_id=user_id,
+            audit_details={"calendar_feeds_revoked": feeds},
+        )
 
     async def logout_other_sessions(
         self,
@@ -664,8 +690,6 @@ class AuthService:
 
         Returns the number of refresh rows deleted.
         """
-        from specivo.core.security import access_token_session
-
         keep = await self.current_session_id(session, refresh_token_raw=keep_refresh_token_raw)
         caller = access_token_session(caller_access_token_raw)
         # Only the live token the caller authenticated with is spared.
@@ -796,16 +820,21 @@ class AuthService:
         session: AsyncSession,
         token: str,
         new_password: str,
-    ) -> int:
+    ) -> PasswordResetDone:
         """Reset a user's password using a valid reset token.
 
-        Returns the user_id of the user whose password was reset.
-        Raises ``AppError`` if the token is invalid, expired, or already used.
+        A reset is the compromise-recovery path: every session and calendar feed of the account
+        ends, and so does a pending email-change link (feeds first, under the account's row lock,
+        as in ``calendar_feed_revocation``); the counts go into the ``SESSIONS_REVOKED`` entry.
+        Returns who was reset and what ended. Raises ``AppError`` if the token is invalid, expired, or already used.
         """
+        from specivo.services.account_recovery_links import invalidate_email_changes
+        from specivo.services.calendar_feed_revocation import revoke_all_feeds
+
         token_hash = _hash_token(token)
 
-        # Find token record
-        stmt = select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash)
+        # Find token record, locked: two requests with one link cannot both pass the used_at check.
+        stmt = select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash).with_for_update()
         result = await session.execute(stmt)
         record = result.scalar_one_or_none()
 
@@ -845,6 +874,11 @@ class AuthService:
                 status_code=400,
             )
 
+        # Feeds first: the sweep locks the account's row, so no feed is created meanwhile. Then a
+        # pending email-change link: started before the reset, it could still move the account.
+        feeds = await revoke_all_feeds(session, user.id)
+        email_changes = await invalidate_email_changes(session, user.id)
+
         # Update password
         user.password_hash = hash_password(new_password)
         user.password_changed_at = utcnow()
@@ -864,10 +898,16 @@ class AuthService:
 
         # A reset is the compromise-recovery path: every session that existed
         # before it ends now, access tokens included.
-        await _sessions.revoke_user_sessions(session, user.id, reason="password_reset", actor_id=user.id)
+        await _sessions.revoke_user_sessions(
+            session,
+            user.id,
+            reason="password_reset",
+            actor_id=user.id,
+            audit_details={"calendar_feeds_revoked": feeds, "email_changes_cancelled": email_changes},
+        )
 
         await session.flush()
-        return user.id
+        return PasswordResetDone(user_id=user.id, calendar_feeds_revoked=feeds, email_changes_cancelled=email_changes)
 
     # ------------------------------------------------------------------
     # Self-service password change
@@ -891,8 +931,9 @@ class AuthService:
         the current one; ``AppError`` (422) when the new password fails the
         password policy.
 
-        The caller is responsible for revoking the user's other sessions and
-        for writing the audit trail.
+        A pending email-change link and unused password-reset links end with
+        the old password. The caller is responsible for revoking the user's
+        other sessions and for writing the audit trail.
         """
         # Accounts without a password (service accounts authenticate by API
         # key, SSO-only users through their identity provider) have nothing to
@@ -932,6 +973,16 @@ class AuthService:
                 status_code=400,
                 field="new_password",
             )
+
+        # A new password ends what was started under the old one: a pending
+        # email-change link and unused reset links, under the owner's row lock
+        # (the lock the feed sweep takes, so the forced path keeps its order).
+        from specivo.services.account_recovery_links import invalidate_email_changes, invalidate_password_resets
+        from specivo.services.calendar_feed_revocation import lock_owner
+
+        await lock_owner(session, user.id)
+        await invalidate_email_changes(session, user.id)
+        await invalidate_password_resets(session, user.id)
 
         # The current password verified. If it was stored under a legacy or
         # outdated hash, record that it is being upgraded — here by the new

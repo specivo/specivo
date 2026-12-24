@@ -413,7 +413,7 @@ class TestApiKey:
 
 class TestAdminUserAudit:
     async def test_lock_stands_when_its_audit_write_fails(
-        self, admin_client: AsyncClient, db_session: AsyncSession, monkeypatch, caplog
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession, monkeypatch, caplog
     ):
         from specivo.api.v1.admin import users as admin_users
 
@@ -421,7 +421,7 @@ class TestAdminUserAudit:
         monkeypatch.setattr(admin_users._audit, "log_event", AsyncMock(side_effect=_boom))
 
         with caplog.at_level(logging.WARNING, logger=AUDIT_LOGGER):
-            resp = await admin_client.post(f"/api/v1/admin/users/{target.id}/lock/")
+            resp = await admin_browser_client.post(f"/api/v1/admin/users/{target.id}/lock/")
 
         assert resp.status_code == 200, resp.text
         assert resp.json()["status"] == "locked"
@@ -432,7 +432,7 @@ class TestAdminUserAudit:
         _assert_absent(caplog, SECRET)
 
     async def test_new_key_is_never_logged_when_its_audit_write_fails(
-        self, admin_client: AsyncClient, db_session: AsyncSession, monkeypatch, caplog
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession, monkeypatch, caplog
     ):
         from specivo.api.v1.admin import users as admin_users
 
@@ -442,7 +442,7 @@ class TestAdminUserAudit:
         monkeypatch.setattr(admin_users._audit, "log_event", AsyncMock(side_effect=_boom))
 
         with caplog.at_level(logging.DEBUG):
-            resp = await admin_client.post(f"/api/v1/admin/users/{agent.id}/api-keys/", json={"name": "fc"})
+            resp = await admin_browser_client.post(f"/api/v1/admin/users/{agent.id}/api-keys/", json={"name": "fc"})
 
         assert resp.status_code == 201, resp.text
         raw_key = resp.json()["raw_key"]

@@ -71,19 +71,29 @@ class QuotePassage:
 
 @dataclass(slots=True)
 class QuotePart:
-    """One part of a quote: its passages in reading order."""
+    """One part of a quote: its passages in reading order.
+
+    ``span_dropped_at``: when a transcript edit, split or merge gave up an
+    offset of the part, so it quotes the whole passage at that end.
+    """
 
     number: int
     end_number: int | None
     passages: list[QuotePassage] = field(default_factory=list)
+    span_dropped_at: datetime | None = None
 
 
 @dataclass(slots=True)
 class Quote:
-    """An excerpt's words for a quote, cut to a budget of code points over all its parts (``truncated``)."""
+    """An excerpt's words for a quote, cut to a budget of code points over all its parts (``truncated``).
+
+    ``span_dropped_at`` is the latest drop of an offset among all the
+    excerpt's parts, also those the budget left without words.
+    """
 
     parts: list[QuotePart]
     truncated: bool
+    span_dropped_at: datetime | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -311,9 +321,10 @@ async def quotes(session: AsyncSession, ids: Iterable[int], kind: str, max_chars
         key = (row.excerpt_id, row.part_position)
         part = current.get(key)
         if part is None:
-            part = QuotePart(number=row.number, end_number=row.end_number)
+            part = QuotePart(number=row.number, end_number=row.end_number, span_dropped_at=row.span_dropped_at)
             current[key] = part
             quote.parts.append(part)
+            quote.span_dropped_at = later(quote.span_dropped_at, row.span_dropped_at)
         if left <= 0:
             quote.truncated = True
             continue
@@ -324,6 +335,40 @@ async def quotes(session: AsyncSession, ids: Iterable[int], kind: str, max_chars
     for quote in out.values():
         quote.parts = [p for p in quote.parts if p.passages]
     return out
+
+
+async def passage_numbers(session: AsyncSession, excerpt_id: int, kind: str) -> set[int]:
+    """The numbers of every passage the parts of the excerpt *excerpt_id* cover, uncapped (no text is read)."""
+    start, end, rng = aliased(Passage), aliased(Passage), aliased(Passage)
+    part = ExcerptPart
+    stmt = (
+        select(rng.number)
+        .select_from(part)
+        .join(
+            start, and_(start.kind == kind, start.id == part.passage_id, start.conversation_id == part.conversation_id)
+        )
+        .outerjoin(
+            end, and_(end.kind == kind, end.id == part.end_passage_id, end.conversation_id == part.conversation_id)
+        )
+        .join(
+            rng,
+            and_(
+                rng.kind == kind,
+                rng.conversation_id == part.conversation_id,
+                rng.position >= start.position,
+                rng.position <= func.coalesce(end.position, start.position),
+            ),
+        )
+        .where(part.excerpt_id == excerpt_id)
+    )
+    return set((await session.scalars(stmt)).all())
+
+
+def later(a: datetime | None, b: datetime | None) -> datetime | None:
+    """The later of two optional times (``None`` when both are)."""
+    if a is None or b is None:
+        return a or b
+    return max(a, b)
 
 
 def cut_quote(text: str, limit: int) -> tuple[str, bool]:
@@ -361,6 +406,7 @@ def _quote_rows(ids: list[int], kind: str, max_chars: int) -> Any:
             part.position.label("part_position"),
             start.number.label("number"),
             end.number.label("end_number"),
+            part.span_dropped_at,
             rng.number.label("passage_number"),
             rng.speaker_id,
             rng.start_ms,

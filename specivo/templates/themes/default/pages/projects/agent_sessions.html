@@ -109,7 +109,7 @@
       </tr>
     </thead>
     {% for s in rows %}
-    <tbody class="sp-asl-group{% if s.issue_filter %} sp-asl-filtered{% endif %}" data-group-id="{{ s.id }}"
+    <tbody class="sp-asl-group" data-group-id="{{ s.id }}"
       {%- if s.children %} x-data='agentSessionTree({ id: {{ s.id | tojson }} })' :class="groupClass"{% endif %}>
       <tr class="sp-asl-parent" data-session-id="{{ s.id }}">
         <td class="sp-asl-session">
@@ -117,7 +117,7 @@
             {% if s.children %}
             <button type="button" class="sp-asl-toggle" @click="toggle()" :aria-expanded="expanded" aria-expanded="true" hidden :hidden="false" data-testid="as-toggle"
               aria-label="{% trans count=s.child_total, id=s.id %}{{ count }} subagent of session #{{ id }}{% pluralize %}{{ count }} subagents of session #{{ id }}{% endtrans %}">
-              <span class="sp-asl-caret" aria-hidden="true"></span><span class="sp-asl-child-count">{{ s.child_total }}</span>
+              <span class="sp-asl-caret" aria-hidden="true"></span><span>{{ s.child_total }}</span>
             </button>
             {% endif %}
             <div class="sp-asl-who">
@@ -189,7 +189,7 @@
       </tr>
       {% endif %}
       {% if s.children_beyond %}
-      <tr class="sp-asl-more-row sp-asl-beyond-row">
+      <tr class="sp-asl-more-row">
         <td colspan="8">
           {% if s.url %}<a href="{{ base }}{{ s.url }}#as-subagents" data-testid="as-all-children">{% trans count=s.child_total %}All {{ count }} on the session page{% pluralize %}All {{ count }} on the session page{% endtrans %}</a>
           {% else %}<span class="sp-text-muted-xs">{% trans count=s.children_beyond %}and {{ count }} more subagent{% pluralize %}and {{ count }} more subagents{% endtrans %}</span>{% endif %}

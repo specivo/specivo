@@ -4,9 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="sp-base" content="{{ base }}">
-  {#- A Back to a page htmx has no snapshot of (one marked hx-history="false", or one the cache dropped)
-      reloads it, instead of swapping the full answer into the body and running its scripts again. -#}
-  <meta name="htmx-config" content='{"refreshOnHistoryMiss": true}'>
+  {#- No htmx history cache: htmx would keep snapshots of the pages, private titles included, in
+      localStorage, where they outlive a logout (htmx-behaviors.js drops a cache left from before). So every
+      Back is a history miss, and a miss reloads the page instead of swapping the full answer into the
+      body and running its scripts again. -#}
+  <meta name="htmx-config" content='{"historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
   {# Live updates (frontend/js/lib/realtime.js): signed-in users only, so an
      anonymous visitor never asks for a ticket or opens a socket. "0" when the
      instance has them switched off: the client then only polls. #}
@@ -54,6 +56,24 @@
         <a class="sp-anon-banner-action" href="{{ sign_in_url() }}">{% trans %}Sign in{% endtrans %}</a>
       </div>
       {% endif %}
+      {# One-shot confirmation after a save that reloads the page ("Dates saved: 3 issues
+         moved."), kept in sessionStorage by lib/page-notice.js and shown once by
+         modules/page-notice.js. The live region is always in the page, so the text put
+         in it is announced; the box is what sighted readers see. #}
+      <div data-sp-page-notice data-testid="page-notice">
+        {# aria-live without role="status": the region is on every page, so a page's own status
+           line stays the only element with that role. #}
+        <p class="sp-visually-hidden" id="sp-page-notice-live" aria-live="polite" aria-atomic="true"
+           data-sp-page-notice-live data-testid="page-notice-live"></p>
+        <div class="sp-page-notice-box" role="group" aria-labelledby="sp-page-notice-live" data-sp-page-notice-box hidden>
+          <svg class="sp-page-notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6L9 17l-5-5"/></svg>
+          <p class="sp-page-notice-text" aria-hidden="true" data-sp-page-notice-text data-testid="page-notice-text"></p>
+          <button type="button" class="sp-page-notice-close" data-sp-page-notice-close data-testid="page-notice-close"
+                  aria-label="{{ _('Dismiss') }}" aria-describedby="sp-page-notice-live">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
       {% block content %}{% endblock %}
       <footer class="app-footer">
         {% trans %}Powered by{% endtrans %} <a href="https://specivo.io/" target="_blank">Specivo</a>{% if debug %} <span style="color:var(--sp-text-muted);font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);">v{{ app_version }}{% if git_commit %} <span style="opacity:0.6">{{ git_commit }}</span>{% endif %}</span>{% endif %}
@@ -63,7 +83,7 @@
         {% set _sql_n = _sq.total %}
         <div x-data="{ open: false }" style="display:inline-block;margin-left:var(--sp-space-sm);">
           <button @click="open = true"
-                  style="background:none;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);padding:2px 8px;cursor:pointer;font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);color:{% if _sql_n > 10 %}var(--sp-color-danger){% elif _sql_n > 5 %}var(--sp-color-warning){% else %}var(--sp-text-muted){% endif %};">
+                  style="background:none;border:1px solid var(--sp-border);border-radius:var(--sp-border-radius);padding:2px 8px;cursor:pointer;font-family:var(--sp-font-mono);font-size:var(--sp-font-size-xs);color:{% if _sql_n > 10 %}var(--sp-danger-text){% elif _sql_n > 5 %}var(--sp-warning-text){% else %}var(--sp-text-muted){% endif %};">
             SQL: {{ _sql_n }} queries · {{ "%.1f"|format(_sql_ms) }}ms
           </button>
           <div x-show="open" x-cloak @keydown.escape.window="open = false" style="position:fixed;inset:0;z-index:1050;">

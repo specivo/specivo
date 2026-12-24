@@ -81,13 +81,13 @@ def test_review_and_link(request: pytest.FixtureRequest) -> None:
 def test_settings_and_report_pagination(admin_page: Page, api_client: httpx.Client) -> None:
     key = create_project(api_client, prefix="KHP")["key"]
     admin_page.goto(f"/projects/{key}/settings/")
-    admin_page.get_by_role("link", name="Knowledge health", exact=True).last.click()
+    admin_page.get_by_role("button", name="Knowledge health", exact=True).click()
     section = admin_page.locator("#sp-knowledge-health-settings")
     section.get_by_label("Days before a page can become stale").fill("4")
     section.get_by_role("button", name="Save", exact=True).click()
     expect(section.get_by_role("status")).to_have_text("Saved successfully.")
     admin_page.reload()
-    admin_page.get_by_role("link", name="Knowledge health", exact=True).last.click()
+    admin_page.get_by_role("button", name="Knowledge health", exact=True).click()
     expect(section.get_by_label("Days before a page can become stale")).to_have_value("4")
 
     for title in ("Supplier report", "Warehouse notes"):

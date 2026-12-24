@@ -170,7 +170,7 @@ async def test_a_forced_replace_is_refused_when_a_link_it_would_remove_is_not_th
     assert (await link(client, world, "manager", number, 1, _key(world, target))).status_code == 201
     before = await _state(db_session, conversation_id)
 
-    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who=who, force="true")
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who=who, force_links="true")
     # One code whoever is refused: the actor, or an agent's person (audited as an on-behalf-of refusal).
     assert resp.status_code == 403 and code(resp) == "transcript_links_not_removable", resp.text
     _private_not_named(world, resp.text)
@@ -183,7 +183,7 @@ async def test_a_forced_replace_goes_ahead_when_the_importer_could_remove_every_
     number = await _meeting(client, world)
     conversation_id = await _conversation_id(db_session, world, number)
     assert (await link(client, world, "manager", number, 1, _key(world, "Open"))).status_code == 201
-    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="author", force="true")
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="author", force_links="true")
     assert resp.status_code == 201, resp.text
     assert await _state(db_session, conversation_id) == (["Replaced."], 0)
 
@@ -196,7 +196,9 @@ async def test_a_link_to_a_page_in_the_trash_blocks_no_forced_replace(
     conversation_id = await _conversation_id(db_session, world, number)
     await _trashed_page(db_session, world, client, number, 1)
     # meeting_only may not even change pages: the dead target is left out of the check.
-    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="meeting_only", force="true")
+    resp = await import_transcript(
+        client, world, number, ("Alex Kim", "Replaced."), who="meeting_only", force_links="true"
+    )
     assert resp.status_code == 201, resp.text
     assert await _state(db_session, conversation_id) == (["Replaced."], 0)
 
@@ -474,12 +476,12 @@ async def test_a_live_hidden_target_still_refuses_a_plain_replace_next_to_a_dead
     _private_not_named(world, resp.text)
     assert await _state(db_session, conversation_id) == before
     # Forced, the author still may not remove a link to an item they may not see.
-    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), force="true")
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), force_links="true")
     assert resp.status_code == 403 and code(resp) == "transcript_links_not_removable", resp.text
     _private_not_named(world, resp.text)
     assert await _state(db_session, conversation_id) == before
     # The manager may: the forced replace removes both links.
-    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="manager", force="true")
+    resp = await import_transcript(client, world, number, ("Alex Kim", "Replaced."), who="manager", force_links="true")
     assert resp.status_code == 201, resp.text
     assert await _state(db_session, conversation_id) == (["Replaced."], 0)
 

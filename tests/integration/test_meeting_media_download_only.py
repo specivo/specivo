@@ -180,7 +180,8 @@ async def test_a_new_upload_over_a_crashed_recording_plays_again(
     client: AsyncClient, world: World, upload_dir: Path, db_session: AsyncSession
 ) -> None:
     number, _ = await _crashed(client, world, db_session)
-    files = {"file": ("second call.mp3", CONTENT, "audio/mpeg")}
+    # Other bytes: the same ones stay download only (test_meeting_media_crashed_copy).
+    files = {"file": ("second call.mp3", samples.mp3(16 * 1024), "audio/mpeg")}
     resp = await call(client, world, "author", "POST", f"{world.base}{number}/media/", files=files)
     assert resp.status_code == 201, resp.text
     assert resp.json()["media"]["download_only"] is False

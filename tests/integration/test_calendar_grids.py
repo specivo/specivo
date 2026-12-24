@@ -20,11 +20,14 @@ from specivo.models.sprint import Sprint
 from specivo.models.user import User
 from specivo.services.auth_service import _make_access_token
 from tests.integration.calendar_html import (
+    POPOVER_HEADERS,
+    Node,
     bar_refs,
     bars,
+    busy_days,
     cells,
-    day_refs,
-    daylist_template,
+    day_list,
+    grid_templates,
     heads,
     item_refs,
     parse,
@@ -71,6 +74,30 @@ async def page(client: AsyncClient, user: User, url: str) -> str:
     return resp.text
 
 
+async def popover(client: AsyncClient, user: User, cw: CalendarWorld, day: str, view: str = "month") -> Node:
+    """The list the day popover ("+N more") loads for *day*: the same URL with the day, answered alone."""
+    return await popover_at(client, user, project_url(cw, f"view={view}&date={day}"), day)
+
+
+async def popover_at(client: AsyncClient, user: User, href: str, day: str) -> Node:
+    """The list the popover loads from a "+N more" link's *href* (as the page's script does: without its hash)."""
+    resp = await get(client, user, href.split("#")[0], POPOVER_HEADERS)
+    assert resp.status_code == 200, resp.status_code
+    listed = day_list(resp.text, day)
+    assert listed is not None, day
+    return listed
+
+
+async def day_refs(client: AsyncClient, user: User, cw: CalendarWorld, day: str) -> list[str]:
+    """The refs of every item on *day* in a month (its popover's list), not only the lanes shown."""
+    return item_refs(await popover(client, user, cw, day))
+
+
+async def days_listing(client: AsyncClient, user: User, cw: CalendarWorld, html: str, ref: str) -> list[str]:
+    """The days of the month page *html* whose list holds *ref*."""
+    return [day for day in sorted(busy_days(html)) if ref in await day_refs(client, user, cw, day)]
+
+
 # ---------------------------------------------------------------------------
 # Month
 # ---------------------------------------------------------------------------
@@ -82,13 +109,11 @@ async def test_month_puts_each_item_on_its_day(client: AsyncClient, cw: Calendar
     # Sunday weeks (English): 29 Nov to 2 Jan, five rows.
     assert sorted(grid)[0] == "2026-11-29" and sorted(grid)[-1] == "2027-01-02" and len(grid) == 35
     assert cw.key("late_for_version") in bar_refs(grid["2026-12-05"])
-    assert cw.key("late_for_version") not in day_refs(html, "2026-12-04")
+    assert cw.key("late_for_version") not in await day_refs(client, cw.alex, cw, "2026-12-04")
     # 5 to 8 Dec, a span: on each of its days (in the lanes or behind "+N more"), not before or after.
-    assert [d for d in sorted(grid) if cw.key("successor") in day_refs(html, d)] == [
-        f"2026-12-0{n}" for n in range(5, 9)
-    ]
-    first = daylist_template(html, "2026-12-01")
-    assert first is not None and "version" in [n.attrs["data-kind"] for n in first.find_all(data_testid="cal-item")]
+    assert await days_listing(client, cw.alex, cw, html, cw.key("successor")) == [f"2026-12-0{n}" for n in range(5, 9)]
+    first = await popover(client, cw.alex, cw, "2026-12-01")
+    assert "version" in [n.attrs["data-kind"] for n in first.find_all(data_testid="cal-item")]
     # The leading days of November hold their items too (the month boundary).
     assert "sprint" in [bar.attrs["data-kind"] for bar in bars(grid["2026-11-30"])]
     # Days of the months around are dimmed, today (3 Dec in Bangkok) is marked.
@@ -155,9 +180,9 @@ async def test_a_busy_day_shows_three_and_more(
     number = busy.find_all(id="sp-cal-n-2026-12-16")
     assert busy.attrs["aria-labelledby"] == "sp-cal-n-2026-12-16"
     assert len(number) == 1 and number[0].attrs["aria-label"] == "Wed, December 16, 2026, 5 items"
-    # The day's list (the popover's content) holds all five.
-    listed = daylist_template(html, "2026-12-16")
-    assert listed is not None and len(item_refs(listed)) == 5
+    # The page carries no copy of the day's list; the popover loads it, all five.
+    assert not grid_templates(html) and "data-sp-cal-daylist" not in html
+    assert len(item_refs(await popover_at(client, cw.alex, more[0].attrs["href"], "2026-12-16"))) == 5
 
 
 async def test_the_selected_day_is_listed_under_the_grid(client: AsyncClient, cw: CalendarWorld) -> None:
@@ -273,8 +298,8 @@ async def test_all_day_items_land_on_the_same_date_in_bangkok_and_utc(client: As
         ("late_for_version", "2026-12-05"),
     ):
         ref = cw.key(key)
-        assert [d for d in sorted(alex) if ref in day_refs(alex_html, d)] == [day]
-        assert [d for d in sorted(priya) if ref in day_refs(priya_html, d)] == [day]
+        assert await days_listing(client, cw.alex, cw, alex_html, ref) == [day]
+        assert await days_listing(client, cw.priya, cw, priya_html, ref) == [day]
     # Today differs: 3 Dec in Bangkok, 2 Dec in UTC.
     assert alex["2026-12-03"].has_class("sp-cal-cell-today") and priya["2026-12-02"].has_class("sp-cal-cell-today")
 
@@ -328,6 +353,38 @@ async def test_week_lays_out_seven_days_and_a_day_pager(client: AsyncClient, cw:
 # ---------------------------------------------------------------------------
 # View switch and URL state
 # ---------------------------------------------------------------------------
+
+
+async def test_the_day_popover_gets_the_day_list_alone(client: AsyncClient, cw: CalendarWorld) -> None:
+    for view in ("month", "week"):
+        resp = await get(client, cw.alex, project_url(cw, f"view={view}&date=2026-12-05"), POPOVER_HEADERS)
+        assert resp.status_code == 200
+        tree = parse(resp.text)
+        # The day's list and nothing of the page around it; not a navigation, so no URL is pushed.
+        assert not tree.find_all(id="sp-calendar") and not tree.find_all(data_testid="cal-cell")
+        listed = day_list(resp.text, "2026-12-05")
+        assert listed is not None and cw.key("late_for_version") in item_refs(listed)
+        assert "HX-Push-Url" not in resp.headers
+        assert resp.headers["Cache-Control"] == "private, no-store" and "HX-Target" in resp.headers["Vary"]
+    # The agenda has no popover: the header is ignored and the page answers.
+    resp = await get(client, cw.alex, project_url(cw, "date=2026-12-05"), POPOVER_HEADERS)
+    assert resp.status_code == 200 and parse(resp.text).find_all(id="sp-calendar")
+
+
+async def test_a_busy_week_day_shows_twelve_lanes_and_more(
+    client: AsyncClient, db_session: AsyncSession, cw: CalendarWorld
+) -> None:
+    for n in range(14):
+        await dated(db_session, cw, f"Busy item {n}", None, dec(16), assignee=cw.alex)
+    html = await page(client, cw.alex, project_url(cw, "view=week&date=2026-12-16&kinds=issue_due"))
+    busy = cells(html)["2026-12-16"]
+    assert busy.attrs["data-count"] == "14" and len(bars(busy)) == 12
+    (more,) = busy.find_all(data_testid="cal-more-link")
+    assert more.all_text().startswith("+2 more") and more.attrs["aria-haspopup"] == "dialog"
+    # Without JavaScript it goes to the day's list, which shows as the link's target.
+    assert more.attrs["href"] == project_url(cw, "view=week&date=2026-12-16&kinds=issue_due") + "#sp-cal-dayl"
+    assert parse(html).find_all(data_testid="cal-popover")
+    assert len(item_refs(await popover_at(client, cw.alex, more.attrs["href"], "2026-12-16"))) == 14
 
 
 async def test_switching_views_keeps_date_and_filters(client: AsyncClient, cw: CalendarWorld) -> None:
@@ -391,8 +448,8 @@ async def test_private_items_stay_out_of_cells_counts_and_more(
     priya_more = priya_day.find_all(data_testid="cal-more-link")[0].all_text()
     alex_more = alex_day.find_all(data_testid="cal-more-link")[0].all_text()
     assert int(alex_more.split()[0].lstrip("+")) == int(priya_more.split()[0].lstrip("+")) + 1
-    listed = daylist_template(priya_html, "2026-12-04")
-    assert listed is not None and cw.key("private") not in item_refs(listed)
+    listed = await popover(client, cw.priya, cw, "2026-12-04")
+    assert cw.key("private") not in item_refs(listed)
     assert len(item_refs(listed)) == int(priya_day.attrs["data-count"])
 
 

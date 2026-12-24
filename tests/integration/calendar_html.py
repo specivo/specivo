@@ -1,8 +1,8 @@
 """A small HTML tree for the calendar grid tests: find the cells by ``data-date`` and what is inside them.
 
 Not a test module. Built on :class:`html.parser.HTMLParser` (no extra
-dependency); ``<template>`` content is parsed like any element, so callers
-that want the visible page skip it (:func:`cells` looks inside the grid only).
+dependency). A grid page does not carry each day's list: the day popover asks
+the day's URL with :data:`POPOVER_HEADERS` and gets it alone (:func:`day_list`).
 """
 
 from __future__ import annotations
@@ -88,8 +88,13 @@ def heads(html: str, ref_or_kind: str) -> list[tuple[str, str]]:
     return sorted(out)
 
 
-def daylist_template(html: str, day: str) -> Node | None:
-    found = [n for n in parse(html).iter() if n.tag == "template" and n.attrs.get("data-sp-cal-daylist") == day]
+#: The headers of the grids' day popover request: the answer is that day's list alone (``_daylist.html``).
+POPOVER_HEADERS = {"HX-Request": "true", "HX-Target": "sp-cal-pop-body"}
+
+
+def day_list(html: str, day: str) -> Node | None:
+    """The day list of *day* in an answer (the popover's partial, or the list under a grid), if it is there."""
+    found = parse(html).find_all(data_testid="cal-daylist", data_date=day)
     return found[0] if found else None
 
 
@@ -97,7 +102,12 @@ def item_refs(node: Node) -> list[str]:
     return [n.attrs.get("data-ref", "") for n in node.find_all(data_testid="cal-item")]
 
 
-def day_refs(html: str, day: str) -> list[str]:
-    """The refs of every item on *day* in a month (its day list, which "+N more" opens), not only the lanes shown."""
-    listed = daylist_template(html, day)
-    return item_refs(listed) if listed is not None else []
+def busy_days(html: str) -> list[str]:
+    """The days of a grid page that have items (``data-count`` above 0): the ones whose popover lists something."""
+    return [day for day, cell in cells(html).items() if cell.attrs.get("data-count", "0") != "0"]
+
+
+def grid_templates(html: str) -> list[Node]:
+    """The ``<template>`` elements inside the month or week (there should be none: no per-day copies)."""
+    views = parse(html).find_all(data_testid="cal-month") + parse(html).find_all(data_testid="cal-week")
+    return [node for view in views for node in view.iter() if node.tag == "template"]

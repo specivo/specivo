@@ -78,20 +78,20 @@
 
 {% macro calendar_item(item, show_project=false, overdue_group=false) %}
 {% set markers = item.markers | rejectattr('code', 'equalto', 'overdue') | list if overdue_group else item.markers %}
-<li class="sp-cal-item sp-cal-kind-{{ item.kind | replace('_', '-') }}{% if item.closed %} sp-cal-item-closed{% endif %}{% if item.at_risk %} sp-cal-item-risk{% endif %}" data-testid="cal-item" data-kind="{{ item.kind }}"{% if item.ref %} data-ref="{{ item.ref }}"{% endif %}>
+<li class="sp-cal-item sp-cal-kind-{{ item.kind | replace('_', '-') }}{% if item.closed %} sp-cal-item-closed{% endif %}" data-testid="cal-item" data-kind="{{ item.kind }}"{% if item.ref %} data-ref="{{ item.ref }}"{% endif %}>
   <span class="sp-cal-kind">{{ kind_icon(item.kind) }}<span class="sp-cal-kind-text">{{ kind_label(item.kind) }}</span></span>
   <div class="sp-cal-item-main">
     <a class="sp-cal-item-link" href="{{ item.url | prefixed }}" hx-boost="false">
-      {%- if item.ref %}<span class="sp-cal-ref">{{ item.ref }}</span> {% endif -%}
+      {%- if item.display_ref %}<span class="sp-cal-ref">{{ item.display_ref }}</span> {% endif -%}
       <span class="sp-cal-title">{{ item.title }}</span>
     </a>
     <p class="sp-cal-meta">
-      {%- if not item.all_day %}<span class="sp-cal-time"><time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>{% if item.end %}&#8211;<time datetime="{{ item.end.isoformat() }}">{{ item.end | localdt(user.timezone, 'Hm') }}</time>{% endif %}</span>{% endif -%}
+      {%- if not item.all_day %}<span class="sp-cal-time"><time datetime="{{ item.start.isoformat() }}">{{ item.start | localdt(user.timezone, 'Hm') }}</time>{% if item.end %}{% set end = span_end(item.start, item.end, user.timezone) %}{% if end.other_day %} &#8211; {% else %}&#8211;{% endif %}<time datetime="{{ item.end.isoformat() }}">{{ end.text }}</time>{% endif %}</span>{% endif -%}
       {%- if overdue_group %}<span>{% trans date=item.start | localdate('yMMMd') %}Due %(date)s{% endtrans %}</span>{% endif -%}
       {%- if item.end and item.all_day %}<span>{{ item.start | localdate('MMMd') }} – {{ item.end | localdate('MMMd') }}</span>{% endif -%}
       {%- if show_project %}<span class="sp-cal-project"><span class="sp-visually-hidden">{% trans %}Project:{% endtrans %} </span>{{ item.project_key }}</span>{% endif -%}
       {%- set status = status_label(item) -%}
-      {%- if status %}<span class="sp-cal-status{% if item.closed %} sp-cal-status-closed{% endif %}">{{ status }}</span>{% endif -%}
+      {%- if status %}<span>{{ status }}</span>{% endif -%}
     </p>
     {% if markers %}<p class="sp-cal-markers">{% for marker in markers %}{{ marker_badge(marker) }}{% endfor %}</p>{% endif %}
   </div>

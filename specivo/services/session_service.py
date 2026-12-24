@@ -28,10 +28,12 @@ import uuid
 from collections.abc import Iterable
 from typing import cast
 
-from sqlalchemy import ColumnElement, CursorResult, delete, select, text
+from sqlalchemy import ColumnElement, CursorResult, delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.lock_namespaces import LockNamespace
+from specivo.core.sql_ids import values_in
+from specivo.core.utils import utcnow
 from specivo.models.auth import RefreshToken
 from specivo.services.security_audit_service import AuditEvent, record_event
 
@@ -76,8 +78,13 @@ class SessionService:
         keep_session_id: uuid.UUID | None = None,
         spare_access_of: uuid.UUID | None = None,
         actor_id: int | None = None,
+        audit_details: dict[str, int] | None = None,
     ) -> int:
         """Revoke every session of *user_id*, except *keep_session_id* if given.
+
+        *audit_details* are counts of what the same action revoked besides
+        sessions (``calendar_feeds_revoked``), added to its ``SESSIONS_REVOKED``
+        entry; a non-zero count writes the entry even when no session ended.
 
         *spare_access_of* names a session whose refresh rows are deleted like
         the rest but whose access tokens already issued are left to expire on
@@ -88,7 +95,9 @@ class SessionService:
         where: ColumnElement[bool] = RefreshToken.user_id == user_id
         if keep_session_id is not None:
             where = where & (RefreshToken.session_id != keep_session_id)
-        return await self._revoke_where(db, where, reason=reason, spare_id=spare_access_of, actor_id=actor_id)
+        return await self._revoke_where(
+            db, where, reason=reason, spare_id=spare_access_of, actor_id=actor_id, audit_details=audit_details
+        )
 
     async def revoke_by_idp_sid(
         self,
@@ -125,7 +134,28 @@ class SessionService:
         ).first()
         return (row[0], row[1]) if row is not None else None
 
-    async def lock_sessions(self, db: AsyncSession, session_ids: Iterable[uuid.UUID]) -> None:
+    async def live_session_ids(self, db: AsyncSession, session_ids: Iterable[uuid.UUID]) -> set[uuid.UUID]:
+        """Which of *session_ids* are still live: they have a refresh row past neither of its expiries.
+
+        The database is authoritative: a revocation deletes the session's
+        refresh rows (the Redis marker only lasts one access-token lifetime).
+        """
+        ids = list(dict.fromkeys(session_ids))
+        if not ids:
+            return set()
+        now = utcnow()
+        rows = await db.execute(
+            select(RefreshToken.session_id)
+            .where(
+                values_in(RefreshToken.session_id, ids),
+                RefreshToken.expires_at > now,
+                or_(RefreshToken.absolute_expires_at.is_(None), RefreshToken.absolute_expires_at > now),
+            )
+            .distinct()
+        )
+        return set(rows.scalars())
+
+    async def lock_sessions(self, db: AsyncSession, session_ids: Iterable[uuid.UUID], *, shared: bool = False) -> None:
         """Take a transaction-scoped advisory lock on each session, in a fixed order.
 
         Refresh and revocation both lock the session before touching its rows,
@@ -134,10 +164,16 @@ class SessionService:
         committed), and a refresh that waits for a revocation finds its old row
         gone and is refused. Without this, a revocation's DELETE could miss a
         row inserted by a refresh that committed while it was blocked.
+
+        *shared* takes the shared form instead, for a reader that must not see
+        the session revoked before its own transaction commits (a long
+        upload's credential recheck, ``request_credentials``): a revocation
+        then waits for it, or it waits for the revocation.
         """
+        lock = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
         for sid in sorted({str(s) for s in session_ids}):
             await db.execute(
-                text("SELECT pg_advisory_xact_lock(:ns, hashtext(:sid))"),
+                text(f"SELECT {lock}(:ns, hashtext(:sid))"),
                 {"ns": SESSION_LOCK_NAMESPACE, "sid": sid},
             )
 
@@ -152,6 +188,7 @@ class SessionService:
         extra_ids: list[uuid.UUID] | None = None,
         spare_id: uuid.UUID | None = None,
         actor_id: int | None = None,
+        audit_details: dict[str, int] | None = None,
     ) -> int:
         from specivo.core.security import mark_sessions_revoked
 
@@ -176,9 +213,10 @@ class SessionService:
             "user_ids": sorted({row[1] for row in rows}),
             "session_count": len(session_ids),
             "row_count": len(rows),
+            **(audit_details or {}),
         }
         logger.info("sessions revoked", extra={"event": AuditEvent.SESSIONS_REVOKED.value, **details})
-        if session_ids:
+        if session_ids or any((audit_details or {}).values()):
             try:
                 record_event(AuditEvent.SESSIONS_REVOKED, user_id=actor_id, details=details)
             except Exception:

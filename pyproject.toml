@@ -1,6 +1,6 @@
 [project]
 name = "specivo"
-version = "0.20.0"
+version = "0.21.0"
 description = "Your team's knowledge, finally findable. Self-hosted project tracking, wiki, and search that understands what you wrote."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -8,7 +8,9 @@ requires-python = ">=3.14"
 
 dependencies = [
     "fastapi>=0.115",
-    "uvicorn[standard]>=0.34",
+    # specivo/core/http_protocol.py overrides a private method of uvicorn: a new minor is a
+    # deliberate upgrade, checked by tests/unit/test_http_protocol.py against a real server.
+    "uvicorn[standard]>=0.54,<0.55",
     "sqlalchemy[asyncio]>=2.0",
     "asyncpg>=0.30",
     "alembic>=1.14",
@@ -289,6 +291,17 @@ source_modules = [
     "specivo.scim", "specivo.services", "specivo.tasks", "specivo.web",
 ]
 forbidden_modules = ["specivo.testing"]
+
+# The ICS feed (specivo.services.ics_service docstring, "Layout"): the modules that write events of one kind
+# share specivo.services.ics_events and register their own kind; the feed builder imports them, never the reverse.
+[[tool.importlinter.contracts]]
+name = "ICS event writers do not import the feed builder"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "specivo.services.ics_events", "specivo.services.ics_meetings", "specivo.services.ics_patterns",
+]
+forbidden_modules = ["specivo.services.ics_service"]
 
 [[tool.importlinter.contracts]]
 name = "Core does not depend on entry points"

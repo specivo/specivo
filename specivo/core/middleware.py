@@ -22,6 +22,8 @@ from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from specivo.core.csrf_form import extract_form_token
+
 logger = logging.getLogger(__name__)
 
 REQUEST_ID_HEADER = "x-request-id"
@@ -60,31 +62,6 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
 # ---------------------------------------------------------------------------
 # CSRF Protection (Double-Submit Cookie)
 # ---------------------------------------------------------------------------
-
-
-async def _read_bounded(receive: Receive, headers: dict[bytes, bytes], bound: int) -> bytes | None:
-    """The whole request body, or None (and nothing more read) once it is declared or found larger than *bound*."""
-    declared = headers.get(b"content-length", b"").decode("latin-1")
-    if declared.isdigit() and int(declared) > bound:
-        return None
-    parts: list[bytes] = []
-    size = 0
-    while True:
-        message = await receive()
-        chunk = message.get("body", b"")
-        size += len(chunk)
-        if size > bound:
-            return None
-        parts.append(chunk)
-        if not message.get("more_body", False):
-            return b"".join(parts)
-
-
-def _form_token_bound() -> int:
-    """The largest form body read for its ``csrf_token`` field: the attachment limit plus 1 MiB."""
-    from specivo.core.config import get_settings
-
-    return (get_settings().attachment_max_size_mb + 1) * 1024 * 1024
 
 
 _CSRF_COOKIE = "csrf_token"
@@ -167,8 +144,15 @@ class CSRFMiddleware:
     under ``/api/v1/auth/``.
     """
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, header_only: re.Pattern[str] | None = None) -> None:
+        """*header_only*: paths whose requests must carry the token in the header; their body is never read.
+
+        For routes whose body is large and arrives at the client's pace (a meeting recording): a
+        cookie of any value would otherwise make this middleware wait for the start of the body
+        (see :mod:`specivo.core.csrf_form`), with no deadline, before anything checks the caller.
+        """
         self.app = app
+        self._header_only = header_only
         from specivo.core.config import get_settings
 
         settings = get_settings()
@@ -244,10 +228,11 @@ class CSRFMiddleware:
         # --- Validation on mutating requests ---
         if is_mutating and self._needs_csrf(path, req_headers):
             cookie_token = self._get_cookie_token(req_headers)
-            # Accept token from header (fetch/HTMX) or form body (HTML forms)
+            # Accept the token from the header (fetch/HTMX) or from the start of a
+            # form body (HTML forms). Any other body without the header is refused unread.
             header_token = req_headers.get(_CSRF_HEADER, b"").decode("latin-1")
-            if not header_token:
-                header_token, receive = await self._extract_form_token(receive, req_headers)
+            if not header_token and not (self._header_only and self._header_only.fullmatch(path)):
+                header_token, receive = await extract_form_token(receive, req_headers)
 
             if (
                 not cookie_token
@@ -285,61 +270,6 @@ class CSRFMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_csrf_cookie)
-
-    @staticmethod
-    async def _extract_form_token(receive: Receive, headers: dict[bytes, bytes]) -> tuple[str, Receive]:
-        """Try to extract csrf_token from a form body (URL-encoded or multipart).
-
-        Returns the token (or empty string) and a new receive callable
-        that replays the already-consumed body bytes.
-        """
-        content_type = headers.get(b"content-type", b"").decode("latin-1")
-        is_urlencoded = "application/x-www-form-urlencoded" in content_type
-        is_multipart = "multipart/form-data" in content_type
-        if not is_urlencoded and not is_multipart:
-            return "", receive
-
-        # Buffer the body, at most as much as an ordinary attachment upload: a
-        # larger form (a meeting recording) must send the X-CSRF-Token header.
-        # Past the bound nothing more is read and the request is refused, so a
-        # cookie alone (unchecked until after this) cannot make the process hold
-        # an unbounded body in memory.
-        body = await _read_bounded(receive, headers, _form_token_bound())
-        if body is None:
-            return "", receive
-        token = ""
-
-        if is_urlencoded:
-            from urllib.parse import parse_qs
-
-            parsed = parse_qs(body.decode("utf-8", errors="replace"))
-            values = parsed.get("csrf_token", [])
-            if values:
-                token = values[0]
-        elif is_multipart:
-            # Quick extraction: find csrf_token field without full multipart parsing
-            marker = b'name="csrf_token"'
-            idx = body.find(marker)
-            if idx != -1:
-                # Value follows after \r\n\r\n
-                start = body.find(b"\r\n\r\n", idx)
-                if start != -1:
-                    start += 4
-                    end = body.find(b"\r\n", start)
-                    if end != -1:
-                        token = body[start:end].decode("utf-8", errors="replace").strip()
-
-        # Create a replay receive that yields the buffered body
-        replayed = False
-
-        async def replay_receive() -> Message:
-            nonlocal replayed
-            if not replayed:
-                replayed = True
-                return {"type": "http.request", "body": body, "more_body": False}
-            return {"type": "http.disconnect"}
-
-        return token, replay_receive
 
     @staticmethod
     async def _reject(send: Send) -> None:
@@ -714,7 +644,7 @@ class TokenRefreshMiddleware:
     ``scope["state"]["refreshed_tokens"]`` when it transparently rotates an
     expired access token using the refresh token cookie.  This middleware
     intercepts the ``http.response.start`` message and appends ``Set-Cookie``
-    headers for both ``access_token`` and ``refresh_token``.
+    headers for ``access_token``, ``refresh_token`` and a renewed ``browser_binding``.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -740,6 +670,7 @@ class TokenRefreshMiddleware:
                             refresh_token=tokens["refresh_token"],
                             settings=settings,
                             remember=bool(tokens.get("remember", True)),
+                            browser_binding=tokens.get("browser_binding"),
                         )
                     )
                     message["headers"] = resp_headers
@@ -754,8 +685,9 @@ def _build_auth_cookie_headers(
     settings: object,
     *,
     remember: bool = True,
+    browser_binding: str | None = None,
 ) -> list[tuple[bytes, bytes]]:
-    """Build raw ``Set-Cookie`` header tuples for the auth cookies.
+    """Build raw ``Set-Cookie`` header tuples for the auth cookies and the browser binding, if given.
 
     Mirrors the cookie attributes in ``specivo.core.auth_cookies.set_auth_cookies``
     but produces raw ASGI header tuples for use in middleware.
@@ -776,10 +708,13 @@ def _build_auth_cookie_headers(
 
     access_cookie = f"access_token={access_token}; HttpOnly; SameSite=Lax; Path=/{max_age_access}{secure_flag}"
     refresh_cookie = f"refresh_token={refresh_token}; HttpOnly; SameSite=Lax; Path=/{max_age_refresh}{secure_flag}"
-    return [
-        (b"set-cookie", access_cookie.encode()),
-        (b"set-cookie", refresh_cookie.encode()),
-    ]
+    headers = [(b"set-cookie", access_cookie.encode()), (b"set-cookie", refresh_cookie.encode())]
+    if browser_binding is not None:
+        from specivo.core.browser_binding import binding_cookie_header
+
+        age = getattr(settings, "refresh_token_expire_days", 30) * 86400 if remember else None
+        headers.append(binding_cookie_header(browser_binding, max_age=age, secure=not debug))
+    return headers
 
 
 # ---------------------------------------------------------------------------

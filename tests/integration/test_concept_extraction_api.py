@@ -20,7 +20,7 @@ from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.concept_extraction import ENABLED_BY_SETTING, ENABLED_SETTING, extract_project
 from specivo.testing.conftest_base import only_own_audit_rows
-from tests.factories.user import TEST_PASSWORD
+from tests.integration.browser_session import browser_headers
 from tests.integration.concept_helpers import FakeModel, _no_queued_extraction, concept, enable
 from tests.integration.link_graph_helpers import World, build_world, grant, issue
 from tests.integration.link_suggestion_helpers import add_permission
@@ -38,9 +38,8 @@ async def world(db_session: AsyncSession) -> World:
 
 
 async def _headers(client: AsyncClient, login: str) -> dict[str, str]:
-    resp = await client.post("/api/v1/auth/login/", json={"login": login, "password": TEST_PASSWORD})
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    # Setting the provider is a session-only action: a browser session, not a login token.
+    return await browser_headers(client, login)
 
 
 async def test_only_an_administrator_sets_the_provider_and_the_key_never_comes_back(client, db_session, world):

@@ -34,6 +34,11 @@ hidden only to a signed-in administrator (``specivo.conversations.services.trans
 hidden text for good: a signed-in global or project administrator only (403
 ``api_key_not_allowed`` for any API key, 403 ``permission_denied`` for
 anyone else, 422 ``confirmation_required`` without ``confirm``).
+``POST /{n}/redactions/{id}/undo/`` (body ``{"confirm": true}``) shows what a
+redaction hid to every reader again: a signed-in instance administrator only
+(403 ``api_key_not_allowed`` for any API key and a login token, 403
+``permission_denied`` for anyone else, project administrators included), 409
+``redaction_purged`` after a purge (``specivo.conversations.services.redaction_undo``).
 """
 
 from __future__ import annotations
@@ -59,6 +64,8 @@ from specivo.conversations.schemas.transcript_review import (
     PassageRedactIn,
     PassageRedactionOut,
     PassageRedactionPurgeIn,
+    PassageRedactionUndoIn,
+    PassageRedactionUndoOut,
     PassageRevisionOut,
     PassageSplitIn,
     TranscriptChangeOut,
@@ -83,7 +90,8 @@ from specivo.schemas.meeting import (
     ParticipantsReplace,
 )
 from specivo.schemas.meeting_series import AgendaOut
-from specivo.services import passage_link_guards, transcript_access
+from specivo.schemas.passage_link import PassageRedactOut
+from specivo.services import passage_link_guards, quote_copies, transcript_access
 from specivo.services.meeting_access import meeting_not_found, require_access
 from specivo.services.meeting_link_service import MeetingLinkService
 from specivo.services.meeting_lookup import find_meeting
@@ -353,7 +361,17 @@ async def import_transcript(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> TranscriptImportOut:
-    """Import a transcript, ``mode`` ``replace`` (409 ``transcript_has_links`` without ``force``) or ``append``."""
+    """Import a transcript, ``mode`` ``replace`` or ``append``.
+
+    409 until every consequence is confirmed: ``force_links`` for a replace of linked passages
+    (``transcript_has_links``), ``force_redactions`` for a transcript with redactions
+    (``transcript_has_redactions``); both missing is ``transcript_needs_confirmation``. The
+    error's ``details.confirmations`` lists each ``code`` with its ``flag``.
+
+    Importing over a transcript with redactions brings the hidden words back, so only an instance
+    administrator signed in in a browser may do it: anyone else (API keys, agents, login tokens)
+    gets 403 ``transcript_redactions_forbidden`` whatever the flags, after the 409 (audited).
+    """
     _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     await conversations.release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)
@@ -548,7 +566,7 @@ async def list_revisions(
     return PaginatedResponse[PassageRevisionOut](total_count=total, offset=offset, limit=limit, items=items)
 
 
-@router.post(f"{_BASE}/{{number}}/passages/{{passage_number}}/redact/", response_model=TranscriptChangeOut)
+@router.post(f"{_BASE}/{{number}}/passages/{{passage_number}}/redact/", response_model=PassageRedactOut)
 async def redact_passage(
     project_key: str,
     number: int,
@@ -558,17 +576,17 @@ async def redact_passage(
     data: PassageRedactIn | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> TranscriptChangeOut:
+) -> PassageRedactOut:
     """Hide a span of a passage (``start``, ``end``), or all of it, and its history from all but administrators.
 
-    A signed-in person's act: any API key gets 403 ``api_key_not_allowed``.
+    A signed-in person's act: any API key gets 403 ``api_key_not_allowed``. Never refused because the words
+    were copied into issues: ``quote_copies`` lists the issues that still hold a copy (the ones the caller
+    may see by ref and title, the others as ``hidden_count``), which the redaction does not change.
     """
     # As for verify, the service refuses any API key after this check, so a probe of a hidden meeting is audited.
     response.headers["Cache-Control"] = _NO_STORE
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
-    return await _review.redact(
-        db, await _conversation(db, meeting), passage_number, data or PassageRedactIn(), current_user
-    )
+    return await quote_copies.redact(db, meeting, passage_number, data or PassageRedactIn(), current_user)
 
 
 @router.get(f"{_BASE}/{{number}}/redactions/", response_model=PaginatedResponse[PassageRedactionOut])
@@ -610,4 +628,28 @@ async def purge_redaction(
     _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
     return await _review.purge_redaction(
         db, await _conversation(db, meeting), redaction_id, data or PassageRedactionPurgeIn(), current_user
+    )
+
+
+@router.post(f"{_BASE}/{{number}}/redactions/{{redaction_id}}/undo/", response_model=PassageRedactionUndoOut)
+async def undo_redaction(
+    project_key: str,
+    number: int,
+    redaction_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    data: PassageRedactionUndoIn | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> PassageRedactionUndoOut:
+    """Undo a redaction: every reader of the meeting sees what it hid again (``span_placed``: back in the passage).
+
+    A signed-in instance administrator's act: any API key or login token gets 403 ``api_key_not_allowed``.
+    Needs ``{"confirm": true}``; 409 ``redaction_purged`` once its text was purged.
+    """
+    # As for purge, the service refuses keys and non-administrators after this check, so a probe is audited.
+    response.headers["Cache-Control"] = _NO_STORE
+    _project_row, meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
+    return await _review.undo_redaction(
+        db, await _conversation(db, meeting), redaction_id, data or PassageRedactionUndoIn(), current_user
     )

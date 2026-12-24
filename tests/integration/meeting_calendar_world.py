@@ -123,7 +123,7 @@ async def agenda(client: AsyncClient, world: World, who: str, since: str, until:
     return await call(client, world, who, "GET", "/api/v1/agenda/", params=params)
 
 
-async def page(client: AsyncClient, user: User, url: str) -> Response:
-    """A web page as *user*, signed in with a session cookie."""
+async def page(client: AsyncClient, user: User, url: str, headers: dict[str, str] | None = None) -> Response:
+    """A web page as *user*, signed in with a session cookie (and *headers*, e.g. the day popover's)."""
     cookies = {"access_token": _make_access_token(user, get_settings())}
-    return await client.get(url, cookies=cookies, follow_redirects=False)
+    return await client.get(url, cookies=cookies, headers=headers, follow_redirects=False)

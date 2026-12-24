@@ -67,6 +67,7 @@
 @import "./sprint-detail.css";
 @import "./pages/search-fts.css";
 @import "./anonymous.css";
+@import "./page-notice.css";
 @import "./pages/admin-sso.css";
 @import "./pages/admin-audit.css";
 @import "./pages/connected-accounts.css";
@@ -88,6 +89,7 @@
 @import "./pages/calendar.css";
 @import "./pages/calendar-grid.css";
 @import "./pages/meetings.css";
+@import "./pages/meeting-proposals.css";
 @import "./pages/meeting-import.css";
 @import "./pages/glossary.css";
 @import "./pages/decisions.css";
@@ -100,6 +102,7 @@
 @import "./pages/notification-preferences.css";
 @import "./pages/reschedule-preview.css";
 @import "./pages/knowledge-health.css";
+@import "./pages/speech.css";
 
 /* Form control sizing and the select arrow: last, so it wins over the
    per-component control rules above. */

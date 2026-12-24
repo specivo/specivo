@@ -77,7 +77,7 @@
       <input type="text" id="subject" class="input-subject" x-model="subject" placeholder="{{ _('Brief summary of the issue...') }}" autofocus>
       {% if mode == 'create' and similar_issues_enabled %}
       {# Always in the DOM, so screen readers announce the list when it fills. #}
-      <div class="sp-similar-issues" aria-live="polite" data-testid="similar-issues">
+      <div aria-live="polite" data-testid="similar-issues">
         <div class="sp-similar-issues-panel" x-show="similarIssues.length" x-cloak>
           <p class="sp-similar-issues-title">{% trans %}Similar issues{% endtrans %}</p>
           <ul class="sp-similar-issues-list">

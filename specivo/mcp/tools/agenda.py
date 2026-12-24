@@ -15,11 +15,12 @@ with the ``Overdue`` block (open issues due before the window)::
 Meeting lines start with their start and end time in the reader's zone,
 and end with that zone; a meeting planned in another zone adds its own
 times there: ``03:00-03:45 meeting:ACME/12 Weekly sync (UTC; 10:00-10:45
-Asia/Bangkok)``. An occurrence of a meeting series that has no meeting yet
+Asia/Bangkok)``. An end on a later day than the start (in that zone) has its
+date: ``10:00-2026-12-11T16:00``. An occurrence of a meeting series that has no meeting yet
 has no ref and shows the project key instead.
 
-Titles, statuses, version and sprint names are text people wrote: one line
-each (``one_line``); the JSON form cleans every string the same way.
+Titles, statuses, version and sprint names (and the refs built from them)
+are text people wrote: one line each (``one_line``); the JSON form cleans every string the same way.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import recipient_timezone
+from specivo.core.time_span import ends_on_later_day
 from specivo.core.time_window import parse_window
 from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.untrusted import one_line, one_line_strings
@@ -75,7 +77,7 @@ async def _agenda(
     since: str | None,
     until: str | None,
     scope: str,
-    kinds: Sequence[str] | None,
+    kinds: Sequence[str] | str | None,
     format: str = "text",
 ) -> str:
     if format not in AGENDA_FORMATS:
@@ -102,7 +104,7 @@ def agenda_text(result: CalendarResult) -> str:
         lines += [f"  {item_line(item, window)}" for item in items]
     if result.overdue:
         more = "+" if result.overdue_truncated else ""
-        listed = ", ".join(f"{item.ref} (due {_iso(item.start)})" for item in result.overdue)
+        listed = ", ".join(f"{one_line(item.ref or '')} (due {_iso(item.start)})" for item in result.overdue)
         lines.append(f"Overdue ({len(result.overdue)}{more}): {listed}")
     return "\n".join(lines)
 
@@ -122,7 +124,7 @@ def day_heading(day: date) -> str:
 
 def item_line(item: CalendarItem, window: CalendarWindow) -> str:
     """One item: its label (or its times), ref or project, title, range, status and markers."""
-    parts = [_lead(item, window), item.ref or one_line(item.project_key), one_line(item.title), _detail(item, window)]
+    parts = [_lead(item, window), one_line(item.ref or item.project_key), one_line(item.title), _detail(item, window)]
     if item.status:
         parts.append(f"[{one_line(item.status)}]")
     parts += [marker_text(marker) for marker in item.markers]
@@ -147,12 +149,19 @@ def _lead(item: CalendarItem, window: CalendarWindow) -> str:
 
 
 def _times(item: CalendarItem, zone: tzinfo) -> str:
-    """``10:00-10:45``: a timed item's start and end as wall-clock times in *zone* (the start alone without an end)."""
+    """``10:00-10:45``: a timed item's start and end as wall-clock times in *zone* (the start alone without an end).
+
+    An end on a later local day than the start carries its date: ``10:00-2026-12-11T16:00`` (an end at
+    the next midnight does not: ``23:30-00:00``).
+    """
     if not isinstance(item.start, datetime):
         return ""
-    start = item.start.astimezone(zone).strftime("%H:%M")
-    end = item.end.astimezone(zone).strftime("%H:%M") if isinstance(item.end, datetime) else ""
-    return f"{start}-{end}" if end else start
+    start = item.start.astimezone(zone)
+    if not isinstance(item.end, datetime):
+        return start.strftime("%H:%M")
+    end = item.end.astimezone(zone)
+    end_text = end.strftime("%Y-%m-%dT%H:%M") if ends_on_later_day(start, end) else end.strftime("%H:%M")
+    return f"{start.strftime('%H:%M')}-{end_text}"
 
 
 def _zone_note(item: CalendarItem, window: CalendarWindow) -> str:

@@ -54,8 +54,8 @@ def _body(**overrides: Any) -> dict[str, Any]:
     return body
 
 
-async def _create(admin_client: AsyncClient, **overrides: Any) -> dict[str, Any]:
-    resp = await admin_client.post(URL, json=_body(**overrides))
+async def _create(admin_browser_client: AsyncClient, **overrides: Any) -> dict[str, Any]:
+    resp = await admin_browser_client.post(URL, json=_body(**overrides))
     assert resp.status_code == 201, resp.text
     return resp.json()
 
@@ -86,10 +86,12 @@ async def test_non_admin_is_forbidden(auth_client: AsyncClient, method: str, pat
     assert resp.status_code == 403
 
 
-async def _admin_api_key(admin_client: AsyncClient, db_session: AsyncSession) -> dict[str, str]:
+async def _admin_api_key(admin_browser_client: AsyncClient, db_session: AsyncSession) -> dict[str, str]:
     from specivo.services.api_key_service import ApiKeyService
 
-    _, raw = await ApiKeyService().create_key(db_session, user_id=admin_client.state.user.id, name="admin-agent")  # type: ignore[attr-defined]
+    _, raw = await ApiKeyService().create_key(
+        db_session, user_id=admin_browser_client.state.user.id, name="admin-agent"
+    )  # type: ignore[attr-defined]
     await db_session.flush()
     return {"Authorization": f"Bearer {raw}"}
 
@@ -107,11 +109,11 @@ async def _admin_api_key(admin_client: AsyncClient, db_session: AsyncSession) ->
     ],
 )
 async def test_admin_api_key_cannot_change_sso_configuration(
-    admin_client: AsyncClient, db_session: AsyncSession, method: str, path: str
+    admin_browser_client: AsyncClient, db_session: AsyncSession, method: str, path: str
 ):
     """A stolen admin key must not be able to register or rewire an identity provider."""
-    provider = await _create(admin_client)
-    headers = await _admin_api_key(admin_client, db_session)
+    provider = await _create(admin_browser_client)
+    headers = await _admin_api_key(admin_browser_client, db_session)
     bodies = {
         "post": _body(),
         "patch": {"display_name": "Rogue IdP", "client_secret": "rogue-secret-value-0001"},
@@ -127,7 +129,7 @@ async def test_admin_api_key_cannot_change_sso_configuration(
     if path == AUTH_SETTINGS_URL:
         kwargs["json"] = {"hide_local_login": True}
 
-    resp = await getattr(admin_client, method)(path.format(id=provider["id"]), **kwargs)
+    resp = await getattr(admin_browser_client, method)(path.format(id=provider["id"]), **kwargs)
 
     assert resp.status_code == 403, resp.text
     assert resp.json()["errors"][0]["code"] == "api_key_not_allowed"
@@ -136,11 +138,13 @@ async def test_admin_api_key_cannot_change_sso_configuration(
     assert row.display_name == "Example IdP"
 
 
-async def test_admin_api_key_can_still_read_sso_configuration(admin_client: AsyncClient, db_session: AsyncSession):
-    provider = await _create(admin_client)
-    headers = await _admin_api_key(admin_client, db_session)
+async def test_admin_api_key_can_still_read_sso_configuration(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+):
+    provider = await _create(admin_browser_client)
+    headers = await _admin_api_key(admin_browser_client, db_session)
     for path in (URL, f"{URL}{provider['id']}/", f"{URL}{provider['id']}/group-mappings/", AUTH_SETTINGS_URL):
-        resp = await admin_client.get(path, headers=headers)
+        resp = await admin_browser_client.get(path, headers=headers)
         assert resp.status_code == 200, (path, resp.text)
 
 
@@ -154,13 +158,15 @@ async def test_anonymous_is_unauthorized(client: AsyncClient):
 # ---------------------------------------------------------------------------
 
 
-async def test_uris_to_register_carry_the_stealth_prefix(admin_client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
+async def test_uris_to_register_carry_the_stealth_prefix(
+    admin_browser_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
     """The admin copies these into the IdP; they must be what the login flow sends."""
-    data = await _create(admin_client)
+    data = await _create(admin_browser_client)
     monkeypatch.setenv("STEALTH_PREFIX", "/hidden")
     get_settings.cache_clear()
     try:
-        resp = await admin_client.get(f"{URL}{data['id']}/")
+        resp = await admin_browser_client.get(f"{URL}{data['id']}/")
         assert resp.status_code == 200, resp.text
         app_url = get_settings().app_url.rstrip("/")
         assert resp.json()["redirect_uri"] == f"{app_url}/hidden/auth/oidc/{data['slug']}/callback/"
@@ -173,8 +179,8 @@ async def test_uris_to_register_carry_the_stealth_prefix(admin_client: AsyncClie
         get_settings.cache_clear()
 
 
-async def test_create_never_returns_secret(admin_client: AsyncClient, db_session: AsyncSession):
-    resp = await admin_client.post(URL, json=_body())
+async def test_create_never_returns_secret(admin_browser_client: AsyncClient, db_session: AsyncSession):
+    resp = await admin_browser_client.post(URL, json=_body())
     assert resp.status_code == 201
     assert SECRET not in resp.text
     data = resp.json()
@@ -194,23 +200,23 @@ async def test_create_never_returns_secret(admin_client: AsyncClient, db_session
     assert SECRET not in row.client_secret_encrypted
 
     for path in (URL, f"{URL}{data['id']}/"):
-        resp = await admin_client.get(path)
+        resp = await admin_browser_client.get(path)
         assert resp.status_code == 200
         assert SECRET not in resp.text
         assert row.client_secret_encrypted not in resp.text
 
 
-async def test_list_providers(admin_client: AsyncClient):
-    created = await _create(admin_client)
-    resp = await admin_client.get(URL)
+async def test_list_providers(admin_browser_client: AsyncClient):
+    created = await _create(admin_browser_client)
+    resp = await admin_browser_client.get(URL)
     assert resp.status_code == 200
     body = resp.json()
     assert body["total_count"] >= 1
     assert created["id"] in [item["id"] for item in body["items"]]
 
 
-async def test_env_secret_variant(admin_client: AsyncClient):
-    data = await _create(admin_client, client_secret=None, client_secret_env="SPECIVO_SSO_SECRET_API_TEST")
+async def test_env_secret_variant(admin_browser_client: AsyncClient):
+    data = await _create(admin_browser_client, client_secret=None, client_secret_env="SPECIVO_SSO_SECRET_API_TEST")
     assert data["client_secret_env"] == "SPECIVO_SSO_SECRET_API_TEST"
     assert data["client_secret_configured"] is True
     assert data["client_secret_status"] == "env_missing"
@@ -229,8 +235,10 @@ async def test_env_secret_variant(admin_client: AsyncClient):
         {"unknown_field": True},
     ],
 )
-async def test_field_validation_is_422_without_secret_echo(admin_client: AsyncClient, overrides: dict[str, Any]):
-    resp = await admin_client.post(URL, json=_body(**overrides))
+async def test_field_validation_is_422_without_secret_echo(
+    admin_browser_client: AsyncClient, overrides: dict[str, Any]
+):
+    resp = await admin_browser_client.post(URL, json=_body(**overrides))
     assert resp.status_code == 422
     assert SECRET not in resp.text
 
@@ -243,22 +251,22 @@ async def test_field_validation_is_422_without_secret_echo(admin_client: AsyncCl
     ],
 )
 async def test_cross_field_validation_is_422_without_secret_echo(
-    admin_client: AsyncClient, overrides: dict[str, Any], code: str
+    admin_browser_client: AsyncClient, overrides: dict[str, Any], code: str
 ):
-    resp = await admin_client.post(URL, json=_body(**overrides))
+    resp = await admin_browser_client.post(URL, json=_body(**overrides))
     assert resp.status_code == 422
     assert resp.json()["errors"][0]["code"] == code
     assert SECRET not in resp.text
 
 
-async def test_duplicate_slug_is_409(admin_client: AsyncClient):
-    data = await _create(admin_client)
-    resp = await admin_client.post(URL, json=_body(slug=data["slug"]))
+async def test_duplicate_slug_is_409(admin_browser_client: AsyncClient):
+    data = await _create(admin_browser_client)
+    resp = await admin_browser_client.post(URL, json=_body(slug=data["slug"]))
     assert resp.status_code == 409
 
 
-async def test_unknown_provider_is_404(admin_client: AsyncClient):
-    resp = await admin_client.get(f"{URL}987654321/")
+async def test_unknown_provider_is_404(admin_browser_client: AsyncClient):
+    resp = await admin_browser_client.get(f"{URL}987654321/")
     assert resp.status_code == 404
 
 
@@ -267,12 +275,12 @@ async def test_unknown_provider_is_404(admin_client: AsyncClient):
 # ---------------------------------------------------------------------------
 
 
-async def test_patch_without_secret_keeps_it(admin_client: AsyncClient, db_session: AsyncSession):
-    data = await _create(admin_client)
+async def test_patch_without_secret_keeps_it(admin_browser_client: AsyncClient, db_session: AsyncSession):
+    data = await _create(admin_browser_client)
     row = (await db_session.execute(select(SsoProvider).where(SsoProvider.id == data["id"]))).scalar_one()
     before = row.client_secret_encrypted
 
-    resp = await admin_client.patch(f"{URL}{data['id']}/", json={"display_name": "Renamed", "enabled": True})
+    resp = await admin_browser_client.patch(f"{URL}{data['id']}/", json={"display_name": "Renamed", "enabled": True})
     assert resp.status_code == 200, resp.text
     assert resp.json()["display_name"] == "Renamed"
     assert resp.json()["enabled"] is True
@@ -281,30 +289,32 @@ async def test_patch_without_secret_keeps_it(admin_client: AsyncClient, db_sessi
 
 
 async def test_deactivate_on_access_loss_defaults_off_and_round_trips(
-    admin_client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, db_session: AsyncSession
 ):
-    data = await _create(admin_client)
+    data = await _create(admin_browser_client)
     assert data["deactivate_on_access_loss"] is False
 
-    resp = await admin_client.patch(f"{URL}{data['id']}/", json={"deactivate_on_access_loss": True})
+    resp = await admin_browser_client.patch(f"{URL}{data['id']}/", json={"deactivate_on_access_loss": True})
     assert resp.status_code == 200, resp.text
     assert resp.json()["deactivate_on_access_loss"] is True
     row = (await db_session.execute(select(SsoProvider).where(SsoProvider.id == data["id"]))).scalar_one()
     await db_session.refresh(row)
     assert row.deactivate_on_access_loss is True
 
-    created = await _create(admin_client, deactivate_on_access_loss=True)
+    created = await _create(admin_browser_client, deactivate_on_access_loss=True)
     assert created["deactivate_on_access_loss"] is True
 
 
-async def test_session_recheck_settings_default_and_round_trip(admin_client: AsyncClient, db_session: AsyncSession):
-    data = await _create(admin_client)
+async def test_session_recheck_settings_default_and_round_trip(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+):
+    data = await _create(admin_browser_client)
     assert data["verify_session_at_idp"] is True
     assert data["idp_check_failure"] == "allow"
     assert data["backchannel_action"] == "revoke_session"
     assert data["session_recheck_status"] is None
 
-    resp = await admin_client.patch(
+    resp = await admin_browser_client.patch(
         f"{URL}{data['id']}/", json={"verify_session_at_idp": False, "idp_check_failure": "deny"}
     )
     assert resp.status_code == 200, resp.text
@@ -316,29 +326,29 @@ async def test_session_recheck_settings_default_and_round_trip(admin_client: Asy
 
 
 @pytest.mark.parametrize("overrides", [{"idp_check_failure": "maybe"}, {"backchannel_action": "delete_everything"}])
-async def test_session_settings_reject_unknown_values(admin_client: AsyncClient, overrides: dict[str, Any]):
-    resp = await admin_client.post(URL, json=_body(**overrides))
+async def test_session_settings_reject_unknown_values(admin_browser_client: AsyncClient, overrides: dict[str, Any]):
+    resp = await admin_browser_client.post(URL, json=_body(**overrides))
     assert resp.status_code == 422, resp.text
 
 
-async def test_patch_secret_never_echoed(admin_client: AsyncClient):
-    data = await _create(admin_client)
-    resp = await admin_client.patch(f"{URL}{data['id']}/", json={"client_secret": "brand-new-secret-value"})
+async def test_patch_secret_never_echoed(admin_browser_client: AsyncClient):
+    data = await _create(admin_browser_client)
+    resp = await admin_browser_client.patch(f"{URL}{data['id']}/", json={"client_secret": "brand-new-secret-value"})
     assert resp.status_code == 200
     assert "brand-new-secret-value" not in resp.text
     assert resp.json()["client_secret_configured"] is True
 
 
-async def test_patch_clear_secret(admin_client: AsyncClient):
-    data = await _create(admin_client)
-    resp = await admin_client.patch(f"{URL}{data['id']}/", json={"clear_client_secret": True})
+async def test_patch_clear_secret(admin_browser_client: AsyncClient):
+    data = await _create(admin_browser_client)
+    resp = await admin_browser_client.patch(f"{URL}{data['id']}/", json={"clear_client_secret": True})
     assert resp.status_code == 200
     assert resp.json()["client_secret_configured"] is False
     assert resp.json()["client_secret_status"] == "missing"
 
 
-async def test_patch_disable_reports_revoked_sessions(admin_client: AsyncClient, db_session: AsyncSession):
-    data = await _create(admin_client, enabled=True)
+async def test_patch_disable_reports_revoked_sessions(admin_browser_client: AsyncClient, db_session: AsyncSession):
+    data = await _create(admin_browser_client, enabled=True)
     user = UserFactory.build()
     db_session.add(user)
     await db_session.flush()
@@ -358,11 +368,11 @@ async def test_patch_disable_reports_revoked_sessions(admin_client: AsyncClient,
     )
     await db_session.flush()
 
-    resp = await admin_client.patch(f"{URL}{data['id']}/", json={"display_name": "Still on"})
+    resp = await admin_browser_client.patch(f"{URL}{data['id']}/", json={"display_name": "Still on"})
     assert resp.status_code == 200, resp.text
     assert resp.headers["X-Revoked-Sessions"] == "0"
 
-    resp = await admin_client.patch(f"{URL}{data['id']}/", json={"enabled": False})
+    resp = await admin_browser_client.patch(f"{URL}{data['id']}/", json={"enabled": False})
     assert resp.status_code == 200, resp.text
     assert resp.json()["enabled"] is False
     assert resp.headers["X-Revoked-Sessions"] == "1"
@@ -370,11 +380,11 @@ async def test_patch_disable_reports_revoked_sessions(admin_client: AsyncClient,
     assert left.first() is None
 
 
-async def test_patch_rejects_session_length_over_a_week(admin_client: AsyncClient):
-    data = await _create(admin_client)
-    resp = await admin_client.patch(f"{URL}{data['id']}/", json={"session_max_age_hours": 169})
+async def test_patch_rejects_session_length_over_a_week(admin_browser_client: AsyncClient):
+    data = await _create(admin_browser_client)
+    resp = await admin_browser_client.patch(f"{URL}{data['id']}/", json={"session_max_age_hours": 169})
     assert resp.status_code == 422
-    resp = await admin_client.patch(f"{URL}{data['id']}/", json={"session_max_age_hours": 168})
+    resp = await admin_browser_client.patch(f"{URL}{data['id']}/", json={"session_max_age_hours": 168})
     assert resp.status_code == 200, resp.text
 
 
@@ -383,8 +393,8 @@ async def test_patch_rejects_session_length_over_a_week(admin_client: AsyncClien
 # ---------------------------------------------------------------------------
 
 
-async def test_delete_with_identities_is_409_then_force(admin_client: AsyncClient, db_session: AsyncSession):
-    data = await _create(admin_client)
+async def test_delete_with_identities_is_409_then_force(admin_browser_client: AsyncClient, db_session: AsyncSession):
+    data = await _create(admin_browser_client)
     user = UserFactory.build()
     db_session.add(user)
     await db_session.flush()
@@ -395,11 +405,11 @@ async def test_delete_with_identities_is_409_then_force(admin_client: AsyncClien
     )
     await db_session.flush()
 
-    resp = await admin_client.delete(f"{URL}{data['id']}/")
+    resp = await admin_browser_client.delete(f"{URL}{data['id']}/")
     assert resp.status_code == 409
     assert resp.json()["errors"][0]["code"] == "sso_provider_has_identities"
 
-    resp = await admin_client.delete(f"{URL}{data['id']}/?force=true")
+    resp = await admin_browser_client.delete(f"{URL}{data['id']}/?force=true")
     assert resp.status_code == 204
     assert resp.headers["X-Unlinked-Identities"] == "1"
     assert resp.headers["X-Revoked-Sessions"] == "0"
@@ -408,11 +418,11 @@ async def test_delete_with_identities_is_409_then_force(admin_client: AsyncClien
     assert gone.scalar_one_or_none() is None
 
 
-async def test_delete_plain(admin_client: AsyncClient):
-    data = await _create(admin_client)
-    resp = await admin_client.delete(f"{URL}{data['id']}/")
+async def test_delete_plain(admin_browser_client: AsyncClient):
+    data = await _create(admin_browser_client)
+    resp = await admin_browser_client.delete(f"{URL}{data['id']}/")
     assert resp.status_code == 204
-    assert (await admin_client.get(f"{URL}{data['id']}/")).status_code == 404
+    assert (await admin_browser_client.get(f"{URL}{data['id']}/")).status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -420,9 +430,9 @@ async def test_delete_plain(admin_client: AsyncClient):
 # ---------------------------------------------------------------------------
 
 
-async def test_self_test_endpoint(admin_client: AsyncClient, mock_idp: MockIdP):
-    data = await _create(admin_client, issuer=mock_idp.issuer, client_secret=mock_idp.client_secret)
-    resp = await admin_client.post(f"{URL}{data['id']}/test/")
+async def test_self_test_endpoint(admin_browser_client: AsyncClient, mock_idp: MockIdP):
+    data = await _create(admin_browser_client, issuer=mock_idp.issuer, client_secret=mock_idp.client_secret)
+    resp = await admin_browser_client.post(f"{URL}{data['id']}/test/")
     assert resp.status_code == 200, resp.text
     result = resp.json()
     assert result["ok"] is True
@@ -432,10 +442,10 @@ async def test_self_test_endpoint(admin_client: AsyncClient, mock_idp: MockIdP):
 
 
 async def test_self_test_reports_the_session_recheck(
-    admin_client: AsyncClient, db_session: AsyncSession, mock_idp: MockIdP
+    admin_browser_client: AsyncClient, db_session: AsyncSession, mock_idp: MockIdP
 ):
-    data = await _create(admin_client, issuer=mock_idp.issuer, client_secret=mock_idp.client_secret)
-    result = (await admin_client.post(f"{URL}{data['id']}/test/")).json()
+    data = await _create(admin_browser_client, issuer=mock_idp.issuer, client_secret=mock_idp.client_secret)
+    result = (await admin_browser_client.post(f"{URL}{data['id']}/test/")).json()
     assert result["session_recheck_enabled"] is True
     assert result["session_recheck_status"] is None
     assert result["refresh_grant_advertised"] is True
@@ -446,27 +456,27 @@ async def test_self_test_reports_the_session_recheck(
     row.session_recheck_status = "no_refresh_token"
     await db_session.flush()
     mock_idp.discovery_overrides["grant_types_supported"] = ["authorization_code"]
-    result = (await admin_client.post(f"{URL}{data['id']}/test/")).json()
+    result = (await admin_browser_client.post(f"{URL}{data['id']}/test/")).json()
     assert result["session_recheck_status"] == "no_refresh_token"
     assert result["refresh_grant_advertised"] is False
     assert {"session_recheck_no_refresh_token", "refresh_grant_not_advertised"} <= set(result["warnings"])
 
     row.session_recheck_status = "refresh_refused"
     await db_session.flush()
-    result = (await admin_client.post(f"{URL}{data['id']}/test/")).json()
+    result = (await admin_browser_client.post(f"{URL}{data['id']}/test/")).json()
     assert "session_recheck_refresh_refused" in result["warnings"]
 
     # With the check off there is nothing to warn about.
-    await admin_client.patch(f"{URL}{data['id']}/", json={"verify_session_at_idp": False})
-    result = (await admin_client.post(f"{URL}{data['id']}/test/")).json()
+    await admin_browser_client.patch(f"{URL}{data['id']}/", json={"verify_session_at_idp": False})
+    result = (await admin_browser_client.post(f"{URL}{data['id']}/test/")).json()
     assert result["session_recheck_enabled"] is False
     assert not {w for w in result["warnings"] if w.startswith(("session_recheck", "refresh_grant"))}
 
 
-async def test_self_test_endpoint_issuer_mismatch(admin_client: AsyncClient, mock_idp: MockIdP):
-    data = await _create(admin_client, issuer=mock_idp.issuer, client_secret=mock_idp.client_secret)
+async def test_self_test_endpoint_issuer_mismatch(admin_browser_client: AsyncClient, mock_idp: MockIdP):
+    data = await _create(admin_browser_client, issuer=mock_idp.issuer, client_secret=mock_idp.client_secret)
     mock_idp.discovery_overrides["issuer"] = "https://other.example.com/realms/test"
-    resp = await admin_client.post(f"{URL}{data['id']}/test/")
+    resp = await admin_browser_client.post(f"{URL}{data['id']}/test/")
     assert resp.status_code == 200
     result = resp.json()
     assert result["ok"] is False
@@ -474,10 +484,10 @@ async def test_self_test_endpoint_issuer_mismatch(admin_client: AsyncClient, moc
     assert result["error_reason"] == "issuer_mismatch"
 
 
-async def test_self_test_endpoint_unreachable(admin_client: AsyncClient, mock_idp: MockIdP):
-    data = await _create(admin_client, issuer=mock_idp.issuer, client_secret=mock_idp.client_secret)
+async def test_self_test_endpoint_unreachable(admin_browser_client: AsyncClient, mock_idp: MockIdP):
+    data = await _create(admin_browser_client, issuer=mock_idp.issuer, client_secret=mock_idp.client_secret)
     mock_idp.set_fault("discovery", status=503)
-    resp = await admin_client.post(f"{URL}{data['id']}/test/")
+    resp = await admin_browser_client.post(f"{URL}{data['id']}/test/")
     assert resp.status_code == 200
     assert resp.json()["error_code"] == "sso_idp_unreachable"
 
@@ -487,32 +497,32 @@ async def test_self_test_endpoint_unreachable(admin_client: AsyncClient, mock_id
 # ---------------------------------------------------------------------------
 
 
-async def test_group_mappings_put_get_post_delete(admin_client: AsyncClient, db_session: AsyncSession):
-    data = await _create(admin_client)
+async def test_group_mappings_put_get_post_delete(admin_browser_client: AsyncClient, db_session: AsyncSession):
+    data = await _create(admin_browser_client)
     group = UserGroup(name=f"{_PREFIX}-group-{next(_counter)}")
     db_session.add(group)
     await db_session.flush()
     base = f"{URL}{data['id']}/group-mappings/"
 
-    resp = await admin_client.put(base, json=[{"idp_group": "staff", "user_group_id": group.id}])
+    resp = await admin_browser_client.put(base, json=[{"idp_group": "staff", "user_group_id": group.id}])
     assert resp.status_code == 200, resp.text
     items = resp.json()
     assert [(i["idp_group"], i["user_group_id"], i["user_group_name"]) for i in items] == [
         ("staff", group.id, group.name)
     ]
 
-    resp = await admin_client.post(base, json={"idp_group": "ops", "user_group_id": group.id})
+    resp = await admin_browser_client.post(base, json={"idp_group": "ops", "user_group_id": group.id})
     assert resp.status_code == 201
     mapping_id = resp.json()["id"]
 
-    resp = await admin_client.get(base)
+    resp = await admin_browser_client.get(base)
     assert len(resp.json()) == 2
 
-    resp = await admin_client.delete(f"{base}{mapping_id}/")
+    resp = await admin_browser_client.delete(f"{base}{mapping_id}/")
     assert resp.status_code == 204
-    assert len((await admin_client.get(base)).json()) == 1
+    assert len((await admin_browser_client.get(base)).json()) == 1
 
-    resp = await admin_client.put(base, json=[{"idp_group": "x", "user_group_id": 987654321}])
+    resp = await admin_browser_client.put(base, json=[{"idp_group": "x", "user_group_id": 987654321}])
     assert resp.status_code == 422
 
 
@@ -521,8 +531,8 @@ async def test_group_mappings_put_get_post_delete(admin_client: AsyncClient, db_
 # ---------------------------------------------------------------------------
 
 
-async def test_auth_settings_round_trip(admin_client: AsyncClient):
-    resp = await admin_client.get(AUTH_SETTINGS_URL)
+async def test_auth_settings_round_trip(admin_browser_client: AsyncClient):
+    resp = await admin_browser_client.get(AUTH_SETTINGS_URL)
     assert resp.status_code == 200
     assert resp.json() == {
         "hide_local_login": False,
@@ -531,8 +541,8 @@ async def test_auth_settings_round_trip(admin_client: AsyncClient):
         "allow_api_keys_for_sso_users": True,
     }
 
-    data = await _create(admin_client)
-    resp = await admin_client.patch(
+    data = await _create(admin_browser_client)
+    resp = await admin_browser_client.patch(
         AUTH_SETTINGS_URL,
         json={"hide_local_login": True, "auto_redirect_provider": data["slug"], "allow_api_keys_for_sso_users": False},
     )
@@ -543,13 +553,13 @@ async def test_auth_settings_round_trip(admin_client: AsyncClient):
         "auto_redirect_provider": data["slug"],
         "allow_api_keys_for_sso_users": False,
     }
-    assert (await admin_client.get(AUTH_SETTINGS_URL)).json()["hide_local_login"] is True
+    assert (await admin_browser_client.get(AUTH_SETTINGS_URL)).json()["hide_local_login"] is True
 
-    resp = await admin_client.patch(AUTH_SETTINGS_URL, json={"auto_redirect_provider": "no-such-idp"})
+    resp = await admin_browser_client.patch(AUTH_SETTINGS_URL, json={"auto_redirect_provider": "no-such-idp"})
     assert resp.status_code == 422
 
 
-async def test_generic_settings_patch_refuses_sso_keys(admin_client: AsyncClient):
-    resp = await admin_client.patch("/api/v1/admin/settings/", json={"sso.hide_local_login": "true"})
+async def test_generic_settings_patch_refuses_sso_keys(admin_browser_client: AsyncClient):
+    resp = await admin_browser_client.patch("/api/v1/admin/settings/", json={"sso.hide_local_login": "true"})
     assert resp.status_code == 422
     assert resp.json()["errors"][0]["code"] == "setting_managed_elsewhere"

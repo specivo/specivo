@@ -44,7 +44,6 @@ from sqlalchemy import (
     case,
     column,
     delete,
-    event,
     insert,
     inspect,
     literal,
@@ -63,6 +62,7 @@ from sqlalchemy.orm import Session
 from specivo.core.config import get_settings
 from specivo.core.constants import SEARCH_EMBED_DEBOUNCE_SECONDS
 from specivo.core.error_text import describe_error
+from specivo.core.session_hooks import session_hook
 from specivo.core.sql_ids import id_in
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.decision import Decision
@@ -716,7 +716,7 @@ def _collect(session: Session) -> _Collected:
     return out
 
 
-@event.listens_for(Session, "after_flush")
+@session_hook("after_flush")
 def _after_flush(session: Session, _flush_context: Any) -> None:
     if session.info.get(DEFER_KEY):
         return
@@ -725,7 +725,7 @@ def _after_flush(session: Session, _flush_context: Any) -> None:
         _sync_in_session(session, found.keys, found.rescopes, found.deleted_issues, found.trashed_pages)
 
 
-@event.listens_for(Session, "after_commit")
+@session_hook("after_commit")
 def _after_commit(session: Session) -> None:
     if session.in_nested_transaction():
         # A savepoint was released: nothing is committed yet.
@@ -741,7 +741,7 @@ def _after_commit(session: Session) -> None:
         dispatch_compute(items=keyword_pending, keyword_only=True)
 
 
-@event.listens_for(Session, "after_soft_rollback")
+@session_hook("after_soft_rollback")
 def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
     # Only the outermost rollback discards the work; a rolled-back savepoint's
     # sources are re-read by the task, which skips anything no longer there.

@@ -59,6 +59,13 @@ Operations
     ``permission_denied`` for anyone else), with
     ``confirm`` (422 ``confirmation_required``). A second purge writes
     nothing. The rules are in :mod:`specivo.conversations.services.transcript_redaction`.
+``undo_redaction``
+    Shows what a redaction hid to every reader again. Only an instance
+    administrator in a browser session (403 ``api_key_not_allowed`` for any
+    key and a login token, 403 ``permission_denied`` for anyone else, a
+    project administrator included), with ``confirm`` (422
+    ``confirmation_required``); 409 ``redaction_purged`` after a purge, with
+    nothing changed. The rules are in :mod:`specivo.conversations.services.redaction_undo`.
 
 Split, merge and delete take an optional ``lock_version`` of the passage
 (409 when stale), so two reviewers working on one passage cannot both win.
@@ -109,11 +116,13 @@ from specivo.conversations.schemas.transcript_review import (
     PassageRedactIn,
     PassageRedactionOut,
     PassageRedactionPurgeIn,
+    PassageRedactionUndoIn,
+    PassageRedactionUndoOut,
     PassageSplitIn,
     TranscriptChangeOut,
     TranscriptVerificationOut,
 )
-from specivo.conversations.services import passage_hooks, passage_revisions, transcript_redaction
+from specivo.conversations.services import passage_hooks, passage_revisions, redaction_undo, transcript_redaction
 from specivo.conversations.services.conversation_service import take_numbers
 from specivo.conversations.services.transcript_service import PassageFilters, TranscriptService, too_long
 from specivo.conversations.services.transcript_text import (
@@ -145,6 +154,7 @@ CODE_API_KEY_NOT_ALLOWED = "api_key_not_allowed"
 CODE_BAD_SPAN = "bad_redaction_span"
 CODE_PASSAGE_MERGED = "passage_merged"
 CODE_CONFIRMATION_REQUIRED = "confirmation_required"
+CODE_REDACTION_PURGED = "redaction_purged"
 
 _transcripts = TranscriptService()
 
@@ -246,11 +256,15 @@ class TranscriptReviewService:
         action: str,
         changed: Sequence[uuid.UUID],
         removed: Sequence[uuid.UUID] = (),
+        written: passage_hooks.Written = (),
     ) -> None:
-        """After a change: unverify a verified transcript, re-index (*removed*: passage ids gone), announce."""
+        """After a change: unverify a verified transcript, re-index (*removed*: passage ids gone), announce.
+
+        *written*: the texts *actor* wrote (a text edit), ``passage_hooks.Written``.
+        """
         await passage_revisions.unverify_after_change(session, write.conversation, write.owner, actor, action)
         await self._flush(session)
-        await passage_hooks.reindex(session, write.conversation.id, list(changed), list(removed))
+        await passage_hooks.reindex(session, write.conversation.id, list(changed), list(removed), actor, written)
         await write.policy.announce(session, write.owner, actor, ["transcript"])
 
     async def _out(
@@ -320,9 +334,11 @@ class TranscriptReviewService:
         passage.speaker_id = new_speaker
         if actions:
             await self._flush(session)
+            written: list[tuple[uuid.UUID, str, str]] = []
             if "edit_text" in actions:
                 await passage_hooks.on_edit(session, passage.id, old_text, passage.text)
-            await self._finish(session, write, actor, actions[-1], [passage.id])
+                written.append((passage.id, old_text, passage.text))
+            await self._finish(session, write, actor, actions[-1], [passage.id], written=written)
         return await self._out(session, write, actor, [number])
 
     async def _speaker(self, session: AsyncSession, conversation: Conversation, data: PassageEditIn) -> int | None:
@@ -585,7 +601,7 @@ class TranscriptReviewService:
         if passage is not None:
             hidden = (int(redaction.start or 0), int(redaction.end or 0))
             await passage_hooks.on_redact(session, passage.id, *hidden, len(REDACTED_PLACEHOLDER))
-            await passage_hooks.reindex(session, conversation.id, [passage.id], [])
+            await passage_hooks.reindex(session, conversation.id, [passage.id], [], actor)
         await write.policy.announce(session, write.owner, actor, ["transcript"])
         return await self._out(session, write, actor, [number] if passage is not None else [])
 
@@ -620,6 +636,56 @@ class TranscriptReviewService:
             session, conversation, actor, redaction_id=redaction.id
         )
         return items[0]
+
+    async def undo_redaction(
+        self,
+        session: AsyncSession,
+        conversation: Conversation,
+        redaction_id: uuid.UUID,
+        data: PassageRedactionUndoIn,
+        actor: User,
+    ) -> PassageRedactionUndoOut:
+        """Undo redaction *redaction_id*: every reader sees what it hid again; see the module docstring."""
+        if not ports.access().in_browser(actor):
+            raise _api_key_not_allowed(
+                _("Only a person signed in in a browser can undo a redaction; API keys and login tokens cannot.")
+            )
+        if not redaction_undo.can_undo(actor):
+            raise PermissionDeniedError(_("Only an instance administrator can undo a redaction."))
+        write = await self._begin(session, conversation, actor)
+        redaction = await transcript_redaction.find(session, conversation, redaction_id)
+        if redaction.purged_at is not None:
+            raise AppError(
+                code=CODE_REDACTION_PURGED,
+                message=_("The hidden text of this redaction was purged: there is nothing left to restore."),
+                status_code=409,
+            )
+        if not data.confirm:
+            raise AppError(
+                code=CODE_CONFIRMATION_REQUIRED,
+                message=_("Undoing shows the hidden text to every reader of the meeting again. Confirm to go on."),
+                status_code=422,
+                details={"field": "confirm"},
+            )
+        number = redaction.passage_number
+        undone = await redaction_undo.undo(session, conversation, write.owner, actor, redaction)
+        await self._flush(session)
+        if undone.passage is not None and undone.old_text is not None:
+            await passage_hooks.on_edit(session, undone.passage.id, undone.old_text, undone.passage.text)
+            await passage_hooks.reindex(session, conversation.id, [undone.passage.id], [], actor)
+        await write.policy.announce(session, write.owner, actor, ["transcript"])
+        await session.refresh(write.owner)
+        return PassageRedactionUndoOut(
+            redaction_id=redaction_id,
+            passage_number=number,
+            revision_id=undone.revision.id,
+            restored_revisions=undone.restored,
+            kept_revisions=undone.kept,
+            span_placed=undone.placed,
+            unplaced=undone.unplaced,
+            transcript_status=cast("TranscriptStatus", write.owner.transcript_status),
+            meeting_lock_version=write.owner.lock_version,
+        )
 
     async def _redaction_target(
         self, session: AsyncSession, conversation: Conversation, number: int, data: PassageRedactIn

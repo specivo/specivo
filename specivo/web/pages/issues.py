@@ -40,6 +40,7 @@ from specivo.services.relation_service import RelationService
 from specivo.services.saved_filter_service import SavedFilterService
 from specivo.services.tag_service import TagService
 from specivo.services.time_entry_service import TimeEntryService
+from specivo.services.user_preferences import set_preference_key
 from specivo.services.version_service import picker_order
 from specivo.services.wiki_link_keys import resolve_wiki_link_keys
 from specivo.services.workflow_service import WORKFLOW_CODES
@@ -73,6 +74,7 @@ from specivo.web.live_issue import live_issue_config
 from specivo.web.pages.ai_issue_usage import can_open_ai_usage
 from specivo.web.pages.issue_agents import can_view_agents
 from specivo.web.pagination import LIST_PAGING, Paging
+from specivo.web.project_navigation import load_project_navigation
 from specivo.web.thread_tree import build_thread_tree
 
 if TYPE_CHECKING:
@@ -231,8 +233,7 @@ async def _switch_issue_list_view(request: Request, db: AsyncSession, user: User
     # A link or image on another site may switch the view, never the saved choice.
     cross_site = request.headers.get("sec-fetch-site") == "cross-site"
     if not user.is_anonymous and not cross_site and (user.preferences or {}).get(ISSUE_LIST_VIEW_PREFERENCE) != view:
-        user.preferences = {**(user.preferences or {}), ISSUE_LIST_VIEW_PREFERENCE: view}
-        await db.flush()
+        await set_preference_key(db, user, ISSUE_LIST_VIEW_PREFERENCE, view)
     pairs = [(k, v) for k, v in request.query_params.multi_items() if k not in ("view", "view_set", "page")]
     pairs.append(("view", view))
     return redirect_to(f"{request.url.path}?{urlencode(pairs)}", status_code=303)
@@ -673,6 +674,7 @@ async def issue_detail(
     project, issue = resolved
     if redirect := _retired_ref_redirect(request, issue_ref, issue):
         return redirect
+    await load_project_navigation(request, db, user, project)
     await search_impressions.record_open(
         db,
         user,

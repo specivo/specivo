@@ -24,12 +24,14 @@ from specivo.models.ai_reimbursement_claim import AiReimbursementClaim
 from specivo.models.concept import EntityConcept
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
-from specivo.models.project import Project
+from specivo.models.project import EnabledModule, Project
 from specivo.models.repository import IssueCommitLink, IssuePullRequestLink, PullRequest, RepositoryCommit
 from specivo.models.role import Role
+from specivo.models.speech_job import SpeechJob
 from specivo.models.user import User
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
+from tests.factories.meeting import add_meeting
 from tests.factories.user import UserFactory
 from tests.fixtures.forge_hooks import make_integration
 
@@ -149,8 +151,34 @@ async def seed_tables(db: AsyncSession, project: Project, second: Second) -> int
             origin_detail="small-model",
         )
     )
+    await seed_speech_job(db, project)
     await db.commit()
     return claim.id
+
+
+async def seed_speech_job(db: AsyncSession, project: Project) -> None:
+    """Meeting number 1 with a finished job whose model names, warnings and error code come from the speech service."""
+    admin_id = await db.scalar(select(User.id).where(User.login == "untx_admin"))
+    db.add(EnabledModule(project_id=project.id, name="meetings"))
+    meeting = await add_meeting(db, project_id=project.id, number=1, author_id=admin_id, title="Quartz meeting")
+    db.add(
+        SpeechJob(
+            project_id=project.id,
+            meeting_id=meeting.id,
+            kind="transcribe",
+            status="failed",
+            client_ref="untx-speech-job",
+            delivery="poll",
+            # Model names and the error code are names (one line); warnings and the error text are not shown.
+            error_code=TITLE,
+            error_message=BODY,
+            warnings=[TITLE, BODY],
+            models=[TITLE, "Quartz second TITLECANARY"],
+            origin="person",
+            created_by_id=admin_id,
+        )
+    )
+    await db.flush()
 
 
 #: Reads of what the second user wrote: (tool, arguments, a long text expected in a block, what must show).
@@ -168,6 +196,8 @@ def second_reads() -> list[tuple[str, dict[str, Any], bool, str]]:
         ("specivo_issue_development", {"issue_ref": f"{KEY}-1"}, False, "TITLECANARY"),
         ("specivo_get_links", {"ref": f"{KEY}-1", "types": ["mentions"]}, False, "TITLECANARY"),
         ("specivo_get_links", {"ref": f"{KEY}-1", "types": ["mentions"], "format": "compact"}, False, "TITLECANARY"),
+        # The service's model names and error code, on one line; its warnings and error text are not shown.
+        ("specivo_meeting_speech", {"ref": f"meeting:{KEY}/1"}, False, "TITLECANARY"),
     ]
 
 
