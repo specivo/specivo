@@ -87,8 +87,9 @@ once. **Change only the selected issues** saves the dates and leaves the followe
 ## Move an issue to another project
 
 Sometimes an issue lands in the wrong place — a request filed in your inbox project really belongs to
-the team that owns it. The issue detail sidebar has a **Move** card: pick a target project, add an
-optional note explaining the move, and submit.
+the team that owns it. The issue detail sidebar has a **Move** card: type the target project's name or
+key in the search field and pick it, add an optional note explaining the move, and select **Move
+issue**.
 
 ![The Move card in the issue sidebar](../../assets/img/issue-move.webp)
 
