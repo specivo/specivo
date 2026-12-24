@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.tools.meeting_common import open_meeting
+from specivo.mcp.untrusted import one_line
 from specivo.models.speech_job import KIND_CONVERT, KIND_TRANSCRIBE
 from specivo.services.meeting_service import principal_details
 from specivo.services.permission_service import Permission
@@ -38,12 +39,12 @@ def _job_line(job: SpeechJobOut) -> str:
     if job.result:
         parts.append(f"result={job.result}")
     if job.error_code:
-        parts.append(f"error={job.error_code}")
+        parts.append(f"error={one_line(job.error_code)}")
     parts.append(f"delivery={job.delivery}" + (f" ({job.delivery_note})" if job.delivery_note else ""))
     if job.pending_expires_at:
         parts.append(f"import by {job.pending_expires_at:%Y-%m-%d %H:%M} UTC (in the meeting page or REST)")
     if job.models:
-        parts.append("models: " + "; ".join(job.models))
+        parts.append("models: " + "; ".join(one_line(model) for model in job.models))
     if job.warnings:
         parts.append(f"{len(job.warnings)} service warning(s)")
     return " | ".join(parts)

@@ -30,7 +30,7 @@
   <label class="form-label" for="{{ field_id }}">{{ words["label"] }}</label>
   <input type="hidden" name="{{ name }}" value="{{ choice.id if choice else '' }}" :value="value" data-testid="{{ testid }}-value">
   <p class="sp-meeting-pick-chosen"{% if not choice %} hidden{% endif %} :hidden="isEmpty()">
-    <span class="sp-meeting-person sp-meeting-pick-chip" data-testid="{{ testid }}-chosen">
+    <span class="sp-meeting-person" data-testid="{{ testid }}-chosen">
       <span class="sp-meeting-person-name"><span x-text="label">{{ choice.name if choice else '' }}</span> <span class="sp-meeting-pick-note"{% if not (choice and choice.note) %} hidden{% endif %} :hidden="noteHidden()" x-text="note">{{ choice.note if choice else '' }}</span></span>
       <button type="button" class="sp-meeting-person-remove" @click="clear()" aria-label="{{ words["clear"] }}" title="{{ words["clear"] }}" data-testid="{{ testid }}-clear"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
     </span>

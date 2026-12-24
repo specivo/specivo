@@ -6,7 +6,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from specivo.services.speech import handoff
+from specivo.services.speech import handoff, meeting_hooks
+from specivo.services.speech.job_runner import EVENT_TASK
 from specivo.services.speech.polling import LONGEST_INTERVAL, interval_for, is_due
 
 pytestmark = pytest.mark.unit
@@ -43,17 +44,23 @@ def test_a_young_job_is_due_every_run_and_an_old_one_waits() -> None:
     assert is_due(timedelta(hours=3), (NOW - timedelta(minutes=30)).timestamp(), NOW)
 
 
-def test_the_registry_knows_the_v1_event_types_with_no_handler_yet() -> None:
+def test_the_registry_knows_the_v1_event_types_and_hands_job_ends_to_the_speech_task() -> None:
+    meeting_hooks.install()
     registry = handoff.handlers()
     assert set(handoff.JOB_EVENTS) <= set(registry)
-    assert all(task is None for task in registry.values())
+    assert {event: registry[event] for event in handoff.JOB_EVENTS} == dict.fromkeys(handoff.JOB_EVENTS, EVENT_TASK)
+    # The other v1 events are verified and dropped: no task takes them.
+    assert all(task is None for event, task in registry.items() if event not in handoff.JOB_EVENTS)
 
 
 def test_a_handler_is_registered_and_overridden_without_leaking() -> None:
+    meeting_hooks.install()
+    before = handoff.handlers()
     with handoff.override({}):
         handoff.register_handler("job.succeeded", "specivo.tasks.example.take")
         assert handoff.handlers() == {"job.succeeded": "specivo.tasks.example.take"}
-    assert handoff.handlers()["job.succeeded"] is None
+    assert handoff.handlers() == before
+    assert handoff.handlers()["job.succeeded"] == EVENT_TASK
 
 
 @pytest.mark.parametrize(("event", "task"), [("Job Succeeded", None), ("job.succeeded", "not a task; rm")])

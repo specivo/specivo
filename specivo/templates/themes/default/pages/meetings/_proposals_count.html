@@ -1,3 +1,3 @@
 {# The open proposals' count on the "Summary and outcomes" tab (manage_meetings only); the proposals' partials
    send it again out of band (hx-swap-oob) after each accept or reject. #}
-<span class="sp-meeting-count sp-proposals-tab-count" id="sp-proposals-tab-count"{% if panel_swap %} hx-swap-oob="true"{% endif %}{% if not proposals_open %} hidden{% endif %} data-testid="proposals-tab-count">{{ proposals_open }}<span class="sp-visually-hidden"> {% trans count=proposals_open %}proposal to review{% pluralize %}proposals to review{% endtrans %}</span></span>
+<span class="sp-meeting-count" id="sp-proposals-tab-count"{% if panel_swap %} hx-swap-oob="true"{% endif %}{% if not proposals_open %} hidden{% endif %} data-testid="proposals-tab-count">{{ proposals_open }}<span class="sp-visually-hidden"> {% trans count=proposals_open %}proposal to review{% pluralize %}proposals to review{% endtrans %}</span></span>
