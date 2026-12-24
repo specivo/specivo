@@ -193,6 +193,14 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 项目可以把会议录制文件发送给已连接的语音服务，以获取转录文本或播放用副本（参见[用语音服务转录或转换](../projects/meetings.md#transcribe-or-convert-with-the-speech-service)）。迁移 `0205` 添加表 `speech_jobs` 和可为空的列 `meetings.media_original_attachment_id`；现有会议保留它们的录制文件。每个项目的 `speech` 设置一开始都是关闭的，所以在项目主动开启之前不会发送任何内容。处于 Webhook 模式、但密钥没有 `webhooks` 权限范围的连接，现在会被保存并改用轮询，而不是被拒绝。无需任何操作。
 
+### 向含有遮蔽的转录稿导入需要管理员在浏览器中操作 {#importing-into-a-transcript-with-redactions-needs-an-administrator-in-the-browser}
+
+向含有遮蔽的会议导入转录稿，无论是替换还是追加，现在都需要实例管理员在浏览器中登录后操作，与撤销遮蔽相同。通过 API 密钥、智能体或登录令牌导入时，不论带了哪些标志，都会得到 `403` `transcript_redactions_forbidden`，被拒绝的尝试会以 `meeting_transcript_import_refused` 记入安全审计日志（参见[导入转录稿](../projects/meetings.md#importing-a-transcript)）。替换或清除之后，会议仍算作含有遮蔽，直到每处遮蔽都被撤销。向这类会议导入的脚本和智能体需要改由人来操作；除此之外无需任何操作。
+
+### 语音服务连接、会议提议和撤销遮蔽（迁移 `0178`、`0203`、`0204`） {#speech-service-connection-meeting-proposals-and-undoing-redactions-migrations-0178-0203-0204}
+
+迁移 `0203` 添加空表 `speech_connection`；没有语音服务的实例行为不变（参见[语音服务连接](../integrations/speech-service.md)）。迁移 `0204` 添加表 `meeting_proposals`，并在 `meetings` 上添加四列，记录谁通过已接受的提议写了摘要：智能体提议摘要、决策、行动项和链接，由人在**摘要与成果**标签页上接受（参见[审阅提议](../projects/meetings.md#reviewing-proposals)）。迁移 `0178` 让转录稿历史可以记录管理员撤销遮蔽。无需任何操作。
+
 ## 升级到 0.20.0 {#upgrading-to-0200}
 
 迁移后，每晚的链接建议任务会为使用关键词建议的项目中的现有内容建立关键词档案。
