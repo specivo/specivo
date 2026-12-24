@@ -13,14 +13,27 @@ import os
 import subprocess
 import sys
 import textwrap
+from collections.abc import Iterator
 
 import pytest
 from sqlalchemy.orm import Session
 
+from specivo.core import after_commit, session_hooks
 from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.session_hooks import add_session_hook
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _restore_registries() -> Iterator[None]:
+    """Drop the hooks and queues a test adds; in place, since the runners hold the lists."""
+    hooks = {name: list(fns) for name, fns in session_hooks._hooks.items()}
+    queues = list(after_commit._queues)
+    yield
+    for name, fns in hooks.items():
+        session_hooks._hooks[name][:] = fns
+    after_commit._queues[:] = queues
 
 
 def _commit(session: Session) -> None:
@@ -71,7 +84,8 @@ def test_a_queue_made_during_a_dispatch_is_used_from_the_next_transaction() -> N
 
 
 _SUBPROCESS_ENV = {
-    **os.environ,
+    # A minimal environment: no Celery or test settings of the parent leak in.
+    **{key: os.environ[key] for key in ("PATH", "HOME", "VIRTUAL_ENV", "TMPDIR") if key in os.environ},
     "SECRET_KEY": "x" * 40,
     # Nothing listens there: a queued task fails fast and is logged, the commit stands.
     "REDIS_URL": "redis://127.0.0.1:1/0",
@@ -128,16 +142,18 @@ def test_no_module_listens_to_the_hook_events_directly() -> None:
         """
         import importlib, pkgutil
         from sqlalchemy.orm import Session
-        import specivo.models, specivo.tasks, specivo.realtime, specivo.services
+        import specivo
         from specivo.core.session_hooks import HOOK_EVENTS
 
-        for package in (specivo.services, specivo.realtime):
-            for info in pkgutil.walk_packages(package.__path__, package.__name__ + "."):
+        skip = ("specivo.testing", "specivo.main", "specivo.__main__")
+        for info in pkgutil.walk_packages(specivo.__path__, "specivo."):
+            if not info.name.startswith(skip) and not info.name.endswith("__main__"):
                 importlib.import_module(info.name)
         for name in HOOK_EVENTS:
-            listeners = getattr(Session.dispatch, name)._clslevel.get(Session, ())
-            names = [f"{fn.__module__}.{fn.__qualname__}" for fn in listeners]
-            assert names == [f"specivo.core.session_hooks.run_{name}_hooks"], (name, names)
+            # Every Session class (RequestSession and other subclasses too).
+            for cls, listeners in getattr(Session.dispatch, name)._clslevel.items():
+                names = [f"{fn.__module__}.{fn.__qualname__}" for fn in listeners]
+                assert names in ([], [f"specivo.core.session_hooks.run_{name}_hooks"]), (name, cls, names)
         print("ok")
         """
     )

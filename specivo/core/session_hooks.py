@@ -59,8 +59,12 @@ def session_hook[F: Callable[..., None]](name: HookEvent) -> Callable[[F], F]:
 
 
 def add_session_hook(name: HookEvent, fn: Callable[..., None]) -> None:
-    """Run *fn* on the ``Session`` event *name*; safe to call while that event runs."""
-    _hooks[name].append(fn)
+    """Run *fn* on the ``Session`` event *name*; safe to call while that event runs.
+
+    Adding the same function twice keeps one, as ``event.listen`` did.
+    """
+    if fn not in _hooks[name]:
+        _hooks[name].append(fn)
 
 
 def _runner(name: str) -> Callable[..., None]:
