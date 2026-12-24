@@ -73,7 +73,7 @@ Specivo 的安全审计日志记录登录、访问权限变更、管理操作、
 |---|---|
 | 仅人员 | 个人账户在没有智能体参与的情况下操作：在浏览器中，或在智能体会话之外使用自己的密钥。 |
 | 仅智能体 | 服务账户，以及通过 MCP 或在智能体会话中操作的任何账户。 |
-| 已拒绝 | 拒绝和失败：`access_denied`、`auth_failure`、`login_failure`、`sso_login_failure`、`sso_session_rejected`、`scim_request_refused`、`on_behalf_of_refused`、`recurring_author_refused`、`hermes_event_rejected`。 |
+| 已拒绝 | 拒绝和失败：`access_denied`、`auth_failure`、`login_failure`、`sso_login_failure`、`sso_session_rejected`、`scim_request_refused`、`on_behalf_of_refused`、`recurring_author_refused`、`hermes_event_rejected`、`speech_webhook_rejected`。 |
 
 地址栏中对应的参数是 `who=people`、`who=agents` 或 `who=denied`。MCP 调用因项目权限被拒绝时，会写入 `access_denied`，并带有该调用的智能体会话和密钥（`api_key_id`；智能体为某人工作时还有 `on_behalf_of`），所以它同时出现在 **仅智能体** 和 **已拒绝** 下；重复的拒绝按账户、密钥、项目和权限每分钟合并为一行。仅限管理员使用的 MCP 工具被拒绝时，目前尚不记录。
 
@@ -193,7 +193,8 @@ tail -n 1 /var/lib/specivo-audit/page.ndjson | jq -r '.next_cursor // empty' > /
 |---|---|---|
 | `email_change_requested` | 本人 | `new_email`、`address_in_use`（该地址已被另一个账户使用：未发送链接）、`resend` |
 | `email_change_failed` | 本人 | `reason`：密码错误、未在身份提供商处重新登录，或确认链接已被使用、被替换、被取消、已过期，或其地址在此期间被另一个账户占用 |
-| `email_changed` | 本人或管理员 | `by`（`user` 或 `admin`）、`target_user_id`、`target_login`、`old_email`、`new_email`；本人修改时另有 `revoked_sessions` |
+| `email_changed` | 本人或管理员 | `by`（`user` 或 `admin`）、`target_user_id`、`target_login`、`old_email`、`new_email`、`revoked_sessions` 和 `calendar_feeds_revoked` |
+| `member_change`，其中 `action: "signed_out_everywhere"` | 管理员 | `target_user_id`、`target_login`、`sessions_revoked`、`calendar_feeds_revoked`、`email_changes_cancelled`、`password_resets_cancelled`（参见[让某人在所有设备上退出登录](configuration.md#sign-a-person-out-everywhere)） |
 
 与任何请求都不匹配的确认链接不写入任何内容。参见[个人资料](../getting-started/your-profile.md#changing-your-email-address)。
 
@@ -331,6 +332,11 @@ CSV 预览、被拒绝的导入和保存未改动的值都不写入任何内容�
 | `meeting_media_uploaded`、`meeting_media_deleted` | 上传或删除录制文件的人或智能体 | `number`（会议编号），上传时还有 `replaced`、类型和大小；智能体的行另有 `on_behalf_of` |
 | `meeting_media_expired` | 无（每日保留期任务） | `number`、`retention_days` |
 | `meeting_media_rejected` | 无（探测发现上传的文件无法读取并将其删除） | `number`、`attachment_id`、`reason`、`main_side` |
+| `speech_connection_changed` | 保存[语音服务连接](../integrations/speech-service.md)或重新注册其 Webhook 的全局管理员 | `action`（`saved` 或 `webhook_registered`）、`changed`（发生变化的字段，密钥变化时为 `api_key`）、`enabled`、`receiver_mode`、`service_host`、`api_key_changed`、`webhook_registered`，能力检查失败时还有 `check_ok` 和 `check_error_code`；绝不包含密钥或签名密钥 |
+| `speech_webhook_rejected` | 无（发送方未登录） | `reason`：`not_configured`、`secret_unreadable`、`missing_headers`、`invalid_signature`、`stale`（时间戳偏差超过五分钟）或 `invalid_payload`；每个客户端地址和原因每分钟最多一行，其余计数 |
+| `meeting_media_reprobe_requested` | 要求重新探测录制文件的管理员（从命令行发起时无） | `scope`（`all` 或 `meeting`）、`count`（重置为待探测的录制文件数）、`queued`（立即排队的探测数；其余由每小时任务排队），针对单场会议时还有 `meeting_id` 和 `number`；从命令行发起时为 `cli`，通过 API 密钥时为其主体信息 |
+| `meeting_media_download_only_inherited` | 上传录制文件的人或智能体 | `number`、`attachment_id`，以及 `matched_meeting_id` 和 `matched_attachment_id`：实例中某个字节完全相同的录制文件曾使 ffprobe 崩溃或被设为仅限下载，因此这次上传从一开始就仅限下载（匹配到的文件可能在另一个项目中；上传者不会得知） |
+| `meeting_media_download_only_lifted` | 无（媒体 worker 对一个仅限下载的录制文件探测成功，于是它又能在页面内播放：可能是曾使 ffprobe 崩溃、后来重新探测的文件，也可能是与这类文件字节相同的上传） | `number`、`attachment_id` |
 | `meeting_media_played` | 播放录制文件的人 | `number`、`attachment_id`、`api_key_id`（浏览器会话没有此项）；智能体的行另有 `on_behalf_of`，自主智能体的行另有 `autonomous` |
 | `meeting_media_downloaded` | 下载录制文件的人 | 同上；范围不包含第一个字节时有 `partial`；重复请求被合并计入该行时有 `suppressed` |
 
@@ -351,8 +357,10 @@ CSV 预览、被拒绝的导入和保存未改动的值都不写入任何内容�
 | 事件 | 操作者 | 详情 |
 |---|---|---|
 | `meeting_passage_links_dropped` | 删除片段或替换转录文本的人或智能体 | `number`（会议编号）和 `conversation_id`（其转录文本的 ID）、`trigger`（`delete` 或 `replace`），以及 `links`：每个被移除链接的 `id`、其目标的 `kind`（`issue` 或 `wiki_page`）、`target_id` 和 `project_id`；智能体的行另有 `on_behalf_of`，自主智能体的行另有 `autonomous` |
+| `meeting_passage_rule_links_added` | 其转录文本导入或片段编辑触发了工作项编号规则的人或智能体 | `number`（会议编号）和 `conversation_id`（其转录文本的 ID），以及 `links`：规则链接到其他项目工作项的每个链接，包含其 `id`、`issue_id` 和 `project_id`；智能体的行另有 `on_behalf_of`，自主智能体的行另有 `autonomous`。规则无法链接的编号从不列出 |
+| `meeting_proposal_decided` | 接受或拒绝会议提议的人或智能体 | `number`（会议编号）、`proposal_id`、`kind`（`summary`、`decision`、`action_item` 或 `link`）、`decision`（`accepted` 或 `rejected`）、提议的 `origin`（`agent` 或 `llm`）；接受时另有 `edited` 以及所创建内容的 ID（`decision_id`、`issue_id`、`action_item_id` 或 `passage_link_id`）；通过 API 密钥时有 `api_key_id`，以及 `on_behalf_of` 或 `autonomous`。行中从不包含提议的文本 |
 
-片段链接到工作项或维基页面期间无法删除，其转录文本不加 `force` 也无法替换。如果链接的目标已无法访问（回收站中的维基页面，或模块已关闭的项目中的条目），则两种操作都不会被阻止：没人能手动移除这样的链接，所以删除或替换会把它和片段一起移除。由于页面可以恢复、模块也可以重新开启，每次这样的移除都会记录在这里，并列出被带走的链接。本来就不构成阻止的链接（被拒绝的建议、未确认的工作项编号链接）不会列出；没有移除此类链接的删除或替换不写入任何内容。一行最多列出 200 个链接；移除更多链接的替换会写入多行。
+片段链接到工作项或维基页面期间无法删除，其转录文本不加 `force_links` 也无法替换。如果链接的目标已无法访问（回收站中的维基页面，或模块已关闭的项目中的条目），则两种操作都不会被阻止：没人能手动移除这样的链接，所以删除或替换会把它和片段一起移除。由于页面可以恢复、模块也可以重新开启，每次这样的移除都会记录在这里，并列出被带走的链接。本来就不构成阻止的链接（被拒绝的建议、未确认的工作项编号链接）不会列出；没有移除此类链接的删除或替换不写入任何内容。一行最多列出 200 个链接；移除更多链接的替换会写入多行。
 
 该行属于 **工作项和维基** 类别。它不在转录文本的历史记录中，后者对会议读者可见。
 
