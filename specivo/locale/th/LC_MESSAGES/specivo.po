@@ -6556,6 +6556,18 @@ msgid "Apply to %(count)s issue"
 msgid_plural "Apply to %(count)s issues"
 msgstr[0] "ใช้กับ %(count)s งาน"
 
+#: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:47
+#: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:48
+#, python-format
+msgid "Dates saved: %(count)s issue moved."
+msgid_plural "Dates saved: %(count)s issues moved."
+msgstr[0] "บันทึกวันที่แล้ว: ย้าย %(count)s งาน"
+
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:301
+#: specivo/web/issue_schedule.py:154
+msgid "Dates saved."
+msgstr "บันทึกวันที่แล้ว"
+
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:51
 msgid "Nothing will move: the change would have to move issues you cannot change."
 msgstr "จะไม่มีอะไรถูกย้าย: การเปลี่ยนแปลงนี้ต้องย้ายงานที่คุณไม่มีสิทธิ์แก้ไข"
