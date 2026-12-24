@@ -60,7 +60,7 @@
          moved."), kept in sessionStorage by lib/page-notice.js and shown once by
          modules/page-notice.js. The live region is always in the page, so the text put
          in it is announced; the box is what sighted readers see. #}
-      <div class="sp-page-notice" data-sp-page-notice data-testid="page-notice">
+      <div data-sp-page-notice data-testid="page-notice">
         {# aria-live without role="status": the region is on every page, so a page's own status
            line stays the only element with that role. #}
         <p class="sp-visually-hidden" id="sp-page-notice-live" aria-live="polite" aria-atomic="true"
