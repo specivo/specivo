@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-24 10:23+0100\n"
+"POT-Creation-Date: 2026-12-24 10:34+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -1754,7 +1754,7 @@ msgstr "代表 %(name)s"
 #: specivo/services/decision_pages.py:238
 #: specivo/services/link_provenance.py:619
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:35
-#: specivo/web/meeting_proposal_view.py:100 specivo/web/speech_view.py:172
+#: specivo/web/meeting_proposal_view.py:100 specivo/web/speech_view.py:173
 msgid "a person"
 msgstr "一个人"
 
@@ -1985,8 +1985,8 @@ msgstr "由 %(who)s 添加"
 #: specivo/templates/themes/default/pages/meetings/_speaker_row.html:36
 #: specivo/templates/themes/default/pages/meetings/_speech_panel.html:60
 #: specivo/web/meeting_citation_view.py:43
-#: specivo/web/meeting_proposal_view.py:78 specivo/web/speech_view.py:173
-#: specivo/web/speech_view.py:231
+#: specivo/web/meeting_proposal_view.py:78 specivo/web/speech_view.py:174
+#: specivo/web/speech_view.py:232
 msgid "an agent"
 msgstr "一个智能体"
 
@@ -3727,17 +3727,17 @@ msgstr "开启连接前请先输入 API 密钥"
 
 #: specivo/services/speech/job_runner.py:197
 #: specivo/services/speech/meeting_jobs.py:183
-#: specivo/services/speech/meeting_jobs.py:379 specivo/web/speech_view.py:64
+#: specivo/services/speech/meeting_jobs.py:379 specivo/web/speech_view.py:65
 msgid "No speech service is connected to this instance."
 msgstr "此实例没有连接语音服务。"
 
 #: specivo/services/speech/job_runner.py:199
-#: specivo/services/speech/meeting_jobs.py:188 specivo/web/speech_view.py:65
+#: specivo/services/speech/meeting_jobs.py:188 specivo/web/speech_view.py:66
 msgid "This project does not send recordings to the speech service."
 msgstr "此项目不会将录制文件发送到语音服务。"
 
 #: specivo/services/speech/job_runner.py:201
-#: specivo/services/speech/meeting_jobs.py:191 specivo/web/speech_view.py:67
+#: specivo/services/speech/meeting_jobs.py:191 specivo/web/speech_view.py:68
 msgid ""
 "The speech service may use remote vendors, which this project does not "
 "allow."
@@ -3752,12 +3752,12 @@ msgid "Parts of this meeting's transcript were redacted before it was sent."
 msgstr "此会议的转录稿在发送前已有部分内容被遮蔽。"
 
 #: specivo/services/speech/job_runner.py:211
-#: specivo/services/speech/meeting_jobs.py:206 specivo/web/speech_view.py:73
+#: specivo/services/speech/meeting_jobs.py:206 specivo/web/speech_view.py:74
 msgid "The recording could not be checked safely, so it is not sent anywhere."
 msgstr "无法安全地检查该录制文件，因此不会发送到任何地方。"
 
 #: specivo/services/speech/job_runner.py:213
-#: specivo/services/speech/meeting_jobs.py:209 specivo/web/speech_view.py:74
+#: specivo/services/speech/meeting_jobs.py:209 specivo/web/speech_view.py:75
 msgid "The recording has not been checked, so it is not sent anywhere."
 msgstr "该录制文件尚未经过检查，因此不会发送到任何地方。"
 
@@ -3790,17 +3790,17 @@ msgstr "发送录制文件期间任务已被移除。"
 msgid "The recording could not be sent to the speech service (%(code)s)."
 msgstr "无法将录制文件发送到语音服务（%(code)s）。"
 
-#: specivo/services/speech/meeting_jobs.py:201 specivo/web/speech_view.py:69
+#: specivo/services/speech/meeting_jobs.py:201 specivo/web/speech_view.py:70
 msgid "This meeting has no uploaded recording."
 msgstr "此会议没有上传的录制文件。"
 
-#: specivo/services/speech/meeting_jobs.py:203 specivo/web/speech_view.py:71
+#: specivo/services/speech/meeting_jobs.py:203 specivo/web/speech_view.py:72
 msgid ""
 "Parts of this meeting's transcript were redacted; its recording still "
 "holds them."
 msgstr "此会议的转录稿有部分内容已被遮蔽，但录制文件中仍包含这些内容。"
 
-#: specivo/services/speech/meeting_jobs.py:212 specivo/web/speech_view.py:75
+#: specivo/services/speech/meeting_jobs.py:212 specivo/web/speech_view.py:76
 msgid "The recording already is a playback copy; its original is kept."
 msgstr "该录制文件已经是播放副本，原始文件仍保留。"
 
@@ -3808,11 +3808,11 @@ msgstr "该录制文件已经是播放副本，原始文件仍保留。"
 msgid "A restricted meeting is never sent automatically."
 msgstr "受限会议永远不会自动发送。"
 
-#: specivo/services/speech/meeting_jobs.py:231 specivo/web/speech_view.py:76
+#: specivo/services/speech/meeting_jobs.py:231 specivo/web/speech_view.py:77
 msgid "Only a participant may send the recording of a restricted meeting."
 msgstr "只有参与者才能发送受限会议的录制文件。"
 
-#: specivo/services/speech/meeting_jobs.py:235 specivo/web/speech_view.py:79
+#: specivo/services/speech/meeting_jobs.py:235 specivo/web/speech_view.py:80
 msgid ""
 "A person signed in to the browser must confirm sending a restricted "
 "meeting's recording."
@@ -3824,11 +3824,11 @@ msgid "This meeting is restricted: confirm that its recording goes to %(host)s."
 msgstr "此会议为受限会议：请确认将其录制文件发送到 %(host)s。"
 
 #: specivo/services/speech/meeting_jobs.py:274
-#: specivo/services/speech/meeting_jobs.py:336 specivo/web/speech_view.py:81
+#: specivo/services/speech/meeting_jobs.py:336 specivo/web/speech_view.py:82
 msgid "A job of this kind is already running for this meeting."
 msgstr "此会议已有同类任务正在运行。"
 
-#: specivo/services/speech/meeting_jobs.py:374 specivo/web/speech_view.py:83
+#: specivo/services/speech/meeting_jobs.py:374 specivo/web/speech_view.py:84
 msgid "Unknown kind of speech job."
 msgstr "未知的语音任务类型。"
 
@@ -6008,7 +6008,7 @@ msgstr "部分失败"
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:53
 #: specivo/templates/themes/default/pages/projects/settings.html:1151
 #: specivo/templates/themes/default/pages/projects/settings.html:1386
-#: specivo/web/speech_view.py:140
+#: specivo/web/speech_view.py:141
 msgid "Failed"
 msgstr "失败"
 
@@ -8938,7 +8938,6 @@ msgid "Latest rate"
 msgstr "最新汇率"
 
 #: specivo/templates/themes/default/pages/admin/exchange_rates.html:84
-#: specivo/web/speech_view.py:249
 msgid "Convert"
 msgstr "换算"
 
@@ -11914,7 +11913,7 @@ msgstr "未启用"
 #: specivo/templates/themes/default/pages/agent_sessions/_macros.html:12
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:26
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:48
-#: specivo/web/speech_view.py:138
+#: specivo/web/speech_view.py:139
 msgid "Running"
 msgstr "运行中"
 
@@ -17664,7 +17663,7 @@ msgstr "成功"
 #: specivo/templates/themes/default/pages/issues/_development_macros.html:54
 #: specivo/templates/themes/default/pages/meetings/_macros.html:5
 #: specivo/templates/themes/default/pages/meetings/form.html:135
-#: specivo/web/speech_view.py:141
+#: specivo/web/speech_view.py:142
 msgid "Cancelled"
 msgstr "已取消"
 
@@ -20265,9 +20264,9 @@ msgid "Now playing"
 msgstr "正在播放"
 
 #: specivo/templates/themes/default/pages/meetings/_transcript.html:44
-#: specivo/templates/themes/default/pages/meetings/list.html:82
+msgctxt "transcript player"
 msgid "Upcoming"
-msgstr "即将举行"
+msgstr "即将播放"
 
 #: specivo/templates/themes/default/pages/meetings/_transcript.html:46
 msgid "Click a row to jump"
@@ -20831,6 +20830,10 @@ msgid ""
 msgstr ""
 "会议会保存其日期、参与者、所涉及的工作项和页面，以及导入后的转录稿。转录稿从会议工具导出的文件（WebVTT、SRT、JSON "
 "或纯文本）导入；Specivo 不会录制或转录语音。"
+
+#: specivo/templates/themes/default/pages/meetings/list.html:82
+msgid "Upcoming"
+msgstr "即将举行"
 
 #: specivo/templates/themes/default/pages/meetings/list.html:87
 #, python-format
@@ -21720,7 +21723,7 @@ msgstr "标为已读"
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:60
 #: specivo/templates/themes/default/pages/timeline/_table.html:30
 #: specivo/templates/themes/default/pages/timeline/_table.html:48
-#: specivo/web/pages/notifications.py:168 specivo/web/speech_view.py:139
+#: specivo/web/pages/notifications.py:168 specivo/web/speech_view.py:140
 msgid "Done"
 msgstr "已完成"
 
@@ -26997,97 +27000,102 @@ msgctxt "recurrence set position"
 msgid "occurrence %(position)s of %(days)s"
 msgstr "%(days)s中的第 %(position)s 天"
 
-#: specivo/web/speech_view.py:77
+#: specivo/web/speech_view.py:78
 msgid ""
 "This meeting is restricted: confirm that its recording goes to the "
 "service."
 msgstr "此会议为受限会议：请确认将其录制文件发送到该服务。"
 
-#: specivo/web/speech_view.py:82
+#: specivo/web/speech_view.py:83
 msgid "An API key cannot start this; sign in to the browser to do it."
 msgstr "API 密钥不能启动此操作；请在浏览器中登录后操作。"
 
-#: specivo/web/speech_view.py:84
+#: specivo/web/speech_view.py:85
 msgid "You may not manage this meeting."
 msgstr "你无权管理此会议。"
 
-#: specivo/web/speech_view.py:88
+#: specivo/web/speech_view.py:89
 msgid "The speech service could not take this job. Try again later."
 msgstr "语音服务无法接收此任务。请稍后重试。"
 
-#: specivo/web/speech_view.py:96
+#: specivo/web/speech_view.py:97
 msgid "The recording was sent. Its status below updates by itself."
 msgstr "录制文件已发送。下方的状态会自动更新。"
 
-#: specivo/web/speech_view.py:114
+#: specivo/web/speech_view.py:115
 msgid "The service may send recordings to remote vendors."
 msgstr "该服务可能会把录制文件发送给远程供应商。"
 
-#: specivo/web/speech_view.py:116
+#: specivo/web/speech_view.py:117
 msgid "The service processes recordings on its own hardware only."
 msgstr "该服务只在自己的硬件上处理录制文件。"
 
-#: specivo/web/speech_view.py:117
+#: specivo/web/speech_view.py:118
 msgid "The service has not reported its processing policy yet."
 msgstr "该服务尚未报告其处理策略。"
 
-#: specivo/web/speech_view.py:121
+#: specivo/web/speech_view.py:122
 msgid "Transcription"
 msgstr "转录"
 
-#: specivo/web/speech_view.py:121
+#: specivo/web/speech_view.py:122
 msgid "Playback copy"
 msgstr "播放副本"
 
-#: specivo/web/speech_view.py:137
+#: specivo/web/speech_view.py:138
 msgid "Waiting to start"
 msgstr "等待开始"
 
-#: specivo/web/speech_view.py:149
+#: specivo/web/speech_view.py:150
 msgid "Transcript imported"
 msgstr "转录稿已导入"
 
-#: specivo/web/speech_view.py:150
+#: specivo/web/speech_view.py:151
 msgid "Transcript ready"
 msgstr "转录稿已就绪"
 
-#: specivo/web/speech_view.py:151
+#: specivo/web/speech_view.py:152
 msgid "Not imported in time"
 msgstr "未及时导入"
 
-#: specivo/web/speech_view.py:152
+#: specivo/web/speech_view.py:153
 msgid "Copy stored"
 msgstr "副本已存储"
 
-#: specivo/web/speech_view.py:153
+#: specivo/web/speech_view.py:154
 msgid "Copy discarded: the recording changed"
 msgstr "副本已丢弃：录制文件已更改"
 
-#: specivo/web/speech_view.py:174
+#: specivo/web/speech_view.py:175
 msgid "a model run"
 msgstr "模型运行"
 
-#: specivo/web/speech_view.py:175
+#: specivo/web/speech_view.py:176
 msgid "a rule"
 msgstr "规则"
 
-#: specivo/web/speech_view.py:176
+#: specivo/web/speech_view.py:177
 msgid "unknown"
 msgstr "未知"
 
-#: specivo/web/speech_view.py:231
+#: specivo/web/speech_view.py:232
 msgid "a project member"
 msgstr "项目成员"
 
-#: specivo/web/speech_view.py:248
+#: specivo/web/speech_view.py:249
 msgid "Transcribe"
 msgstr "转录"
 
-#: specivo/web/speech_view.py:248
+#: specivo/web/speech_view.py:249
 msgid "Send the recording for a transcript."
 msgstr "发送录制文件以生成转录稿。"
 
-#: specivo/web/speech_view.py:249
+#: specivo/web/speech_view.py:250
+msgctxt "speech job"
+msgid "Convert"
+msgstr "转换"
+
+#: specivo/web/speech_view.py:250
 msgid "Make a playback copy every browser plays."
 msgstr "生成所有浏览器都能播放的播放副本。"
 
