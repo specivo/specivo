@@ -307,6 +307,26 @@ with the `speech` setting off, so nothing is sent until a project opts in. A con
 mode with a key without the `webhooks` scope is now saved and polls instead of being refused. No
 action is needed.
 
+### Importing into a transcript with redactions needs an administrator in the browser
+
+An import into a meeting with redactions, whether it replaces the transcript or adds after it, now
+needs an instance administrator signed in in a browser, as undoing a redaction does. An API key, an
+agent or a login token gets `403` `transcript_redactions_forbidden` whatever the flags say, and the
+refused attempt is recorded in the security audit log as `meeting_transcript_import_refused` (see
+[Importing a transcript](../projects/meetings.md#importing-a-transcript)). A meeting stays redacted after a
+replace or a purge until each redaction is undone. Scripts and agents that import into such meetings
+need a person to do it instead; nothing else needs doing.
+
+### Speech service connection, meeting proposals and undoing redactions (migrations `0178`, `0203`, `0204`)
+
+Migration `0203` adds the empty table `speech_connection`; an instance without a speech service
+behaves as before (see [Speech service connection](../integrations/speech-service.md)). Migration
+`0204` adds the table `meeting_proposals` and four columns on `meetings` that record who wrote a
+summary through an accepted proposal: agents propose a summary, decisions, action items and links,
+and people accept them on the **Summary and outcomes** tab (see
+[Reviewing proposals](../projects/meetings.md#reviewing-proposals)). Migration `0178` lets the
+transcript history record an administrator's undo of a redaction. No action is needed.
+
 ## Upgrading to 0.20.0
 
 After migration, the nightly link suggestion sweep builds keyword profiles for existing content in projects using keyword suggestions.
