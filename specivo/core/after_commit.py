@@ -16,6 +16,14 @@ the transaction:
 ``dispatch`` runs inside SQLAlchemy's ``after_commit`` event: it must not
 block, must not touch the session, and should not raise. An exception is
 logged and swallowed, since the commit has already happened.
+
+A queue hooks into the session through :mod:`specivo.core.session_hooks`,
+never through SQLAlchemy's listener collections, so one can be made at any
+time: a module imported lazily while a commit runs its ``after_commit``
+listeners (a dispatch that imports ``specivo.tasks``) must not change the
+collection SQLAlchemy is walking, or the commit fails with ``deque mutated
+during iteration``. A queue made during a dispatch takes part from the next
+transaction event on.
 """
 
 from __future__ import annotations
@@ -24,14 +32,15 @@ import logging
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, SessionTransaction
 
+from specivo.core.session_hooks import add_session_hook, session_hook
+
 logger = logging.getLogger(__name__)
 
-#: ``session.info`` keys of every queue made in this process.
-_queue_keys: list[str] = []
+#: Every queue made in this process, in creation order.
+_queues: list[AfterCommitQueue[Any]] = []
 #: ``session.info`` key: the current outermost transaction has flushed writes.
 _FLUSHED_KEY = "specivo.after_commit.flushed_writes"
 
@@ -43,15 +52,15 @@ def has_uncommitted_work(session: AsyncSession | Session) -> bool:
     on something slow) checks this first, so it never commits a write or
     starts after-commit work before the request is done.
     """
-    return bool(session.info.get(_FLUSHED_KEY)) or any(session.info.get(key) for key in _queue_keys)
+    return bool(session.info.get(_FLUSHED_KEY)) or any(session.info.get(queue.key) for queue in tuple(_queues))
 
 
-@event.listens_for(Session, "after_flush")
+@session_hook("after_flush")
 def _note_flush(session: Session, _flush_context: Any) -> None:
     session.info[_FLUSHED_KEY] = True
 
 
-@event.listens_for(Session, "after_transaction_end")
+@session_hook("after_transaction_end")
 def _forget_flush(session: Session, transaction: SessionTransaction) -> None:
     if transaction.parent is None:
         session.info.pop(_FLUSHED_KEY, None)
@@ -60,8 +69,9 @@ def _forget_flush(session: Session, transaction: SessionTransaction) -> None:
 class AfterCommitQueue[T]:
     """Items queued on a session, handed to *dispatch* once its outermost transaction commits.
 
-    Create one per kind of work at import time: the constructor registers the
-    session listeners for every ``Session`` in the process.
+    Create one per kind of work, at import time: the constructor adds the
+    queue's hooks for every ``Session`` in the process through
+    :mod:`specivo.core.session_hooks`, which is safe even while a commit runs.
     """
 
     def __init__(self, key: str, dispatch: Callable[[list[T]], None]) -> None:
@@ -70,11 +80,11 @@ class AfterCommitQueue[T]:
         #: ``session.info`` key: savepoint -> length of the queue when it began.
         self._marks_key = f"{key}:savepoint_marks"
         self._dispatch = dispatch
-        _queue_keys.append(key)
-        event.listen(Session, "after_commit", self._after_commit)
-        event.listen(Session, "after_transaction_create", self._after_transaction_create)
-        event.listen(Session, "after_soft_rollback", self._after_soft_rollback)
-        event.listen(Session, "after_transaction_end", self._after_transaction_end)
+        _queues.append(self)
+        add_session_hook("after_commit", self._after_commit)
+        add_session_hook("after_transaction_create", self._after_transaction_create)
+        add_session_hook("after_soft_rollback", self._after_soft_rollback)
+        add_session_hook("after_transaction_end", self._after_transaction_end)
 
     def append(self, session: AsyncSession | Session, item: T) -> None:
         """Queue *item* on the current transaction of *session*."""

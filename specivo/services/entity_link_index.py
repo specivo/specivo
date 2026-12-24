@@ -29,10 +29,11 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import event, inspect
+from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from specivo.core.session_hooks import session_hook
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -112,7 +113,7 @@ def _add_pending(session: Session, keys: Iterable[SourceKey]) -> None:
     pending.update(keys)
 
 
-@event.listens_for(Session, "after_flush")
+@session_hook("after_flush")
 def _after_flush(session: Session, _flush_context: Any) -> None:
     if session.info.get(DEFER_KEY):
         return
@@ -121,7 +122,7 @@ def _after_flush(session: Session, _flush_context: Any) -> None:
         _add_pending(session, keys)
 
 
-@event.listens_for(Session, "after_commit")
+@session_hook("after_commit")
 def _after_commit(session: Session) -> None:
     if session.in_nested_transaction():
         # A savepoint was released: nothing is committed yet.
@@ -131,7 +132,7 @@ def _after_commit(session: Session) -> None:
         dispatch_entity_links(pending)
 
 
-@event.listens_for(Session, "after_soft_rollback")
+@session_hook("after_soft_rollback")
 def _after_soft_rollback(session: Session, previous_transaction: Any) -> None:
     # Only the outermost rollback discards the work; a rolled-back savepoint's
     # sources are re-read by the task, which finds them as committed.

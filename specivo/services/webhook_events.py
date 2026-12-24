@@ -72,7 +72,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, joinedload
 
@@ -84,6 +84,7 @@ from specivo.core.constants import (
     WEBHOOK_SUBSCRIPTION_CACHE_SECONDS,
 )
 from specivo.core.redis import get_redis
+from specivo.core.session_hooks import session_hook
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.journal import SCHEDULE_DETAIL, Journal, JournalDetail
@@ -409,7 +410,7 @@ def _dispatch_committed(delivery_ids: list[int]) -> None:
 _pending: AfterCommitQueue[int] = AfterCommitQueue(_PENDING_KEY, _dispatch_committed)
 
 
-@event.listens_for(Session, "after_commit")
+@session_hook("after_commit")
 def _drop_dirty_subscriptions(session: Session) -> None:
     if session.in_nested_transaction():
         # A savepoint was released: the webhook change is not committed yet.
