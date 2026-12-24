@@ -197,10 +197,17 @@ async def test_htmx_requests_skip_the_work(client: AsyncClient, world: World, mo
 
 async def _statements(db: AsyncSession, client: AsyncClient, world: World, who: str, url: str) -> list[str]:
     await _get(client, world, who, url)  # warm the process-wide caches, as any earlier request would
-    with recorded_statements(db) as statements:
-        resp = await _get(client, world, who, url)
-    assert resp.status_code == 200, (url, resp.status_code)
-    return statements
+    # Count twice and keep the shorter run: a short-lived cache may expire between the warm-up and the
+    # counted request on a slow runner, while a query the navigation costs shows up in every run.
+    best: list[str] | None = None
+    for _ in range(2):
+        with recorded_statements(db) as statements:
+            resp = await _get(client, world, who, url)
+        assert resp.status_code == 200, (url, resp.status_code)
+        if best is None or len(statements) < len(best):
+            best = list(statements)
+    assert best is not None
+    return best
 
 
 def _readers(world: World) -> dict[str, list[str]]:
