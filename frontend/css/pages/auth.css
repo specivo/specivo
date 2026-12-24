@@ -5,6 +5,8 @@
 .flash-success { background: var(--sp-success-subtle); color: var(--sp-success-text); border: 1px solid var(--sp-success-border); }
 .flash-error { background: var(--sp-danger-subtle); color: var(--sp-danger-text); border: 1px solid var(--sp-danger-border); }
 .flash-warning { background: var(--sp-warning-subtle); color: var(--sp-warning-text); border: 1px solid var(--sp-warning-border); }
+/* A link in a flash: underlined in the flash's own colour, so it is not told apart by colour alone. */
+.flash a { color: inherit; text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
 .flash-info { background: var(--sp-info-subtle); color: var(--sp-info-text); border: 1px solid var(--sp-info-border); }
 
 /* ============================================================

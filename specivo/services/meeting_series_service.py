@@ -26,7 +26,9 @@ service does the rest:
   error (``uq_meetings_series_occurrence`` stays the last guard). ``cancel``
   creates it cancelled, or cancels the existing one.
 - **Changing the series** changes only the occurrences not materialised yet:
-  a meeting already created keeps its time, title and people.
+  a meeting already created keeps its time, title and people. One the new
+  rule no longer has is listed in ``off_rule_meetings``
+  (``meeting_series_off_rule``), never moved or cancelled.
 - **Deleting a series** keeps its meetings (``series_id`` becomes NULL); its
   participants, topics and speaker memory go.
 
@@ -96,6 +98,7 @@ from specivo.services.meeting_access import audit_hidden_write, lock_meeting, me
 from specivo.services.meeting_link_service import resolve_target
 from specivo.services.meeting_series_access import guard, person_sees, recheck_under_lock, visible_series_clause
 from specivo.services.meeting_series_agenda import AgendaFor, issue_cards
+from specivo.services.meeting_series_off_rule import off_rule_meetings
 from specivo.services.meeting_service import MeetingService, Occurrence, principal_details
 from specivo.services.meeting_visibility import visible_ids, visible_meetings_clause
 from specivo.services.permission_service import Permission
@@ -184,13 +187,25 @@ class MeetingSeriesService:
         return list(rows.all()), int(total)
 
     async def to_out(
-        self, session: AsyncSession, project: Project, series: Sequence[MeetingSeries], reader: User, now: datetime
+        self,
+        session: AsyncSession,
+        project: Project,
+        series: Sequence[MeetingSeries],
+        reader: User,
+        now: datetime,
+        off_rule: dict[int, list[Meeting]] | None = None,
     ) -> list[MeetingSeriesOut]:
-        """The response of *series* as *reader* sees them."""
+        """The response of *series* as *reader* sees them.
+
+        *off_rule* is ``off_rule_meetings`` already worked out by the caller (the series page needs the
+        meetings themselves); None works it out here.
+        """
         ids = [s.id for s in series]
         participants, people = await self._participants_out(session, reader, ids, {s.author_id for s in series})
         topics, hidden_topics = await self._topics_out(session, reader, ids)
         cancelled = await self._cancelled(session, ids, reader)
+        if off_rule is None:
+            off_rule = await off_rule_meetings(session, series, reader, now)
         return [
             MeetingSeriesOut(
                 id=s.id,
@@ -209,6 +224,7 @@ class MeetingSeriesService:
                 topics=topics.get(s.id, []),
                 hidden_topics=hidden_topics.get(s.id, 0),
                 next_occurrence_at=self._next(s, now, cancelled.get(s.id, set())),
+                off_rule_meetings=[m.number for m in off_rule.get(s.id, [])],
                 lock_version=s.lock_version,
                 created_at=s.created_at,
                 updated_at=s.updated_at,

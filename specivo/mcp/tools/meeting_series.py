@@ -1,5 +1,9 @@
 """MCP tool of the ``meetings`` toolset for a meeting series' speaker memory: list it, forget one label.
 
+``op='list'`` also names the series' prepared meetings that its current rule
+no longer has (``meeting_series_off_rule``), as the series page and the REST
+``off_rule_meetings`` do.
+
 Thin over ``meeting_series_memory``, as the REST routes
 ``/projects/{key}/meeting-series/{id}/speakers/`` are: the series is found as
 there (``meeting_series_access.open_series``: the project within the key's
@@ -16,11 +20,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from specivo.core.exceptions import ValidationError
+from specivo.core.utils import utcnow
 from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.tools.meeting_common import person, project_for_meetings
 from specivo.mcp.untrusted import one_line
+from specivo.services.entity_link_types import meeting_ref
 from specivo.services.meeting_series_access import open_series
 from specivo.services.meeting_series_memory import forget, speakers_out
+from specivo.services.meeting_series_off_rule import off_rule_meetings
 from specivo.services.meeting_service import principal_details
 from specivo.services.permission_service import Permission
 from specivo.services.security_audit_service import AuditEvent
@@ -60,9 +67,14 @@ async def _series_speakers(
         await _log_tool(session, user, AuditEvent.RESOURCE_ACCESS, "series_speakers", details, project_id=project.id)
         return f"Forgot remembered speaker #{memory_id} of series {series.id}: the next import asks who it is."
     out = await speakers_out(session, series, user)
+    off_rule = (await off_rule_meetings(session, [series], user, utcnow())).get(series.id, [])
     await _log_tool(session, user, AuditEvent.RESOURCE_ACCESS, "series_speakers", details, project_id=project.id)
-    if not out.items:
-        return f"Remembered speakers of series {series.id}: none."
-    return "\n".join(
+    lines = (
         [f"Remembered speakers of series {series.id}: {len(out.items)}", *(_speaker_line(i) for i in out.items)]
+        if out.items
+        else [f"Remembered speakers of series {series.id}: none."]
     )
+    if off_rule:
+        refs = ", ".join(meeting_ref(project.key, m.number) for m in off_rule)
+        lines.append(f"Prepared meetings off the series' current rule (move or delete them): {refs}")
+    return "\n".join(lines)

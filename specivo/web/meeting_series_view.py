@@ -8,6 +8,9 @@
 - :func:`occurrence_rows` gives each occurrence its time for the reader
   (``meeting_view.when_at``: the reader's zone, the series' own in brackets
   when it is another) and what can be done with it.
+- :func:`off_rule_rows` gives each prepared meeting the rule no longer has
+  (``meeting_series_off_rule``) its time for the reader and whether the page
+  offers Delete for it.
 """
 
 from __future__ import annotations
@@ -20,7 +23,8 @@ from babel.dates import get_day_names
 
 from specivo.core.i18n import LOCALE_ERRORS, format_date, get_locale, ngettext, recipient_timezone
 from specivo.core.i18n import gettext as _
-from specivo.web.meeting_view import When, date_tile_at, when_at
+from specivo.services.meeting_series_off_rule import can_delete
+from specivo.web.meeting_view import When, date_tile_at, when, when_at
 from specivo.web.recurrence_phrases import (
     days_frame,
     nth_weekday_fallback,
@@ -30,6 +34,7 @@ from specivo.web.recurrence_phrases import (
 )
 
 if TYPE_CHECKING:
+    from specivo.models.meeting import Meeting
     from specivo.schemas.meeting_series import AgendaOut, MeetingSeriesOut, OccurrenceOut
 
 #: The weekday codes of a rule, Monday first.
@@ -190,6 +195,32 @@ def occurrence_rows(items: list[OccurrenceOut], series_zone: str, reader_zone: s
             )
         )
     return rows
+
+
+@dataclass(frozen=True, slots=True)
+class OffRuleRow:
+    """A prepared meeting the series' rule no longer has, as the series page's notice lists it."""
+
+    number: int
+    title: str
+    when: When
+    tile: tuple[str, str]
+    #: Nothing recorded or imported would go with it (the reader still needs ``delete_meetings``).
+    deletable: bool
+
+
+def off_rule_rows(meetings: list[Meeting], reader_zone: str | None) -> list[OffRuleRow]:
+    """The notice's rows of *meetings*, in the reader's zone with the meeting's own beside it."""
+    return [
+        OffRuleRow(
+            number=m.number,
+            title=m.title,
+            when=when(m, reader_zone),
+            tile=date_tile_at(m.starts_at, reader_zone),
+            deletable=can_delete(m),
+        )
+        for m in meetings
+    ]
 
 
 def agenda_when(agenda: AgendaOut | None, series_zone: str, reader_zone: str | None) -> When | None:

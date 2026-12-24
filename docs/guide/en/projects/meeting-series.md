@@ -43,6 +43,11 @@ there are.
 
 The page shows:
 
+- **Prepared meetings off the schedule**, only when there are some: meetings prepared for a time the
+  series' rule no longer has (after you changed the rule, say from Monday to Tuesday). Specivo never
+  moves or cancels them; until you act, both they and the new schedule's meetings show on the
+  calendar. For each: open it, **Edit** it to move it, or **Delete** it if you may delete meetings
+  and it has no transcript or recording. Saving the series says how many there are.
 - **Next meetings**, in your time zone, with the series' own time in brackets when its zone differs.
   For each:
     - **Prepare** creates the meeting from the series and opens it (**Open** once it exists);
