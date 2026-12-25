@@ -20,6 +20,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.mail_reply_token import ReplyTokenKeys, Verdict, issue, verify
 from specivo.core.utils import utcnow
 from specivo.models.auth import EmailChangeToken, PasswordResetToken, RefreshToken
 from specivo.models.scim import ScimResource
@@ -37,6 +38,7 @@ pytestmark = pytest.mark.integration
 ME_EMAIL = "/api/v1/auth/me/email/"
 CONFIRM = "/api/v1/auth/confirm-email/"
 DELAY = "specivo.tasks.notifications.send_notification_email.delay"
+_REPLY_KEYS = ReplyTokenKeys("example-secret-for-email-change-tests")
 _TOKEN_RE = re.compile(r"/confirm-email/\?token=([A-Za-z0-9_\-]+)")
 
 
@@ -100,6 +102,9 @@ async def test_request_then_confirm_swaps_the_address(
 ) -> None:
     user: User = auth_client.state.user  # type: ignore[attr-defined]
     old_email = user.email
+    today = utcnow()
+    reply = issue(user.id, 1, 0, user.mail_reply_epoch, today, _REPLY_KEYS)
+    assert verify(reply, user.mail_reply_epoch, today, 90, _REPLY_KEYS) == Verdict.OK
     await _second_session(client, user.login)
     reset = PasswordResetToken(user_id=user.id, token_hash="a" * 64, expires_at=utcnow() + timedelta(hours=1))
     db_session.add(reset)
@@ -117,6 +122,7 @@ async def test_request_then_confirm_swaps_the_address(
     # Nothing changes until the link is used.
     await db_session.refresh(user)
     assert user.email == old_email
+    assert verify(reply, user.mail_reply_epoch, today, 90, _REPLY_KEYS) == Verdict.OK
     state = (await auth_client.get(ME_EMAIL)).json()
     assert state["email"] == old_email and state["pending"]["new_email"] == "emc-new@example.com"
 
@@ -127,6 +133,7 @@ async def test_request_then_confirm_swaps_the_address(
 
     await db_session.refresh(user)
     assert user.email == "emc-new@example.com"
+    assert verify(reply, user.mail_reply_epoch, today, 90, _REPLY_KEYS) == Verdict.BAD_MAC
     assert user.email_verified_at is not None
     # The old address hears about it, with the new one masked.
     [notice] = _mails(delay)
@@ -400,6 +407,7 @@ async def test_admin_change_audits_and_notifies_both_addresses(
     assert resp.status_code == 200, resp.text
     await db_session.refresh(target)
     assert target.email == "emc-target-new@example.com"
+    assert target.mail_reply_epoch == 1
     assert target.email_verified_at is not None
     assert {m["to"] for m in _mails(delay)} == {"emc-target-old@example.com", "emc-target-new@example.com"}
     [event] = await _events(db_session, AuditEvent.EMAIL_CHANGED)

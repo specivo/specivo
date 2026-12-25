@@ -214,8 +214,22 @@ async def test_trusted_verified_email_change_marks_the_new_address_verified(
 
     await db_session.refresh(user)
     assert user.email == "prv-addr-new@example.com"
+    assert user.mail_reply_epoch == 1
     assert user.email_verified_at is not None
     assert user.email_verified_at != VERIFIED_AT
+
+
+async def test_case_only_email_change_keeps_reply_epoch(db_session: AsyncSession, sso_provider: SsoProvider) -> None:
+    sso_provider.trust_email_verified = True
+    user = await _user(db_session, login="prvcase", email="PRV-Case@example.com")
+    await link_identity(db_session, user, sso_provider, subject=SUB)
+
+    await _resolve(db_session, sso_provider, email="prv-case@example.com")
+
+    await db_session.refresh(user)
+    assert user.email == "prv-case@example.com"
+    assert user.mail_reply_epoch == 0
+    assert user.email_verified_at == VERIFIED_AT
 
 
 async def test_verified_flag_is_never_carried_to_a_new_address(

@@ -83,6 +83,7 @@ from specivo.services.account_recovery_links import invalidate_email_changes, in
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.auth_utils import verify_password
 from specivo.services.calendar_feed_revocation import lock_owner, revoke_all_feeds
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.session_service import SessionService
 from specivo.tasks.notifications import send_notification_email
@@ -694,6 +695,7 @@ class EmailChangeService:
         now = utcnow()
         savepoint = await db.begin_nested()
         try:
+            await bump_mail_reply_epoch(db, user.id)
             user.email = new_email
             user.email_verified_at = now
             row.confirmed_at = now
@@ -808,6 +810,7 @@ class EmailChangeService:
         now = utcnow()
         savepoint = await db.begin_nested()
         try:
+            await bump_mail_reply_epoch(db, target.id)
             target.email = address
             target.email_verified_at = now
             await db.flush()

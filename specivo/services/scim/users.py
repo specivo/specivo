@@ -62,6 +62,7 @@ from specivo.models.user_group import UserGroupMember
 from specivo.realtime.control import access_changed
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.calendar_feed_revocation import revoke_all_feeds
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.scim import events
 from specivo.services.scim.config_service import scim_base_url
@@ -293,6 +294,7 @@ class ScimUserService:
         await db.flush()
         # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
         feeds = await revoke_all_feeds(db, user.id)
+        await bump_mail_reply_epoch(db, user.id)
         sessions = await SessionService().revoke_user_sessions(
             db,
             user.id,
@@ -496,6 +498,7 @@ class ScimUserService:
             owner = await self._user_with(db, User.email, attrs.email)
             if owner is not None and owner.id != user.id:
                 raise ScimError.uniqueness("Another account has this email address.")
+            await bump_mail_reply_epoch(db, user.id)
             user.email = attrs.email
             user.email_verified_at = utcnow()
             changed.append("emails")

@@ -47,6 +47,7 @@ from specivo.services.auth_utils import (
     validate_password_policy,
     verify_password,
 )
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.session_service import SessionService
 from specivo.tasks.notifications import send_notification_email
 
@@ -647,7 +648,7 @@ class AuthService:
         session: AsyncSession,
         user_id: int,
     ) -> int:
-        """Revoke every session and calendar feed of *user_id*. Returns the number of refresh rows deleted.
+        """Revoke sessions, feeds and reply addresses of *user_id*. Return the number of refresh rows deleted.
 
         "Sign out everywhere" is what a person does when a device or a
         credential got away from them, so the feed URLs (long-lived read
@@ -657,6 +658,7 @@ class AuthService:
         from specivo.services.calendar_feed_revocation import revoke_all_feeds
 
         feeds = await revoke_all_feeds(session, user_id)
+        await bump_mail_reply_epoch(session, user_id)
         return await _sessions.revoke_user_sessions(
             session,
             user_id,
@@ -877,6 +879,7 @@ class AuthService:
         # Feeds first: the sweep locks the account's row, so no feed is created meanwhile. Then a
         # pending email-change link: started before the reset, it could still move the account.
         feeds = await revoke_all_feeds(session, user.id)
+        await bump_mail_reply_epoch(session, user.id)
         email_changes = await invalidate_email_changes(session, user.id)
 
         # Update password
@@ -983,6 +986,8 @@ class AuthService:
         await lock_owner(session, user.id)
         await invalidate_email_changes(session, user.id)
         await invalidate_password_resets(session, user.id)
+        if user.must_change_password:
+            await bump_mail_reply_epoch(session, user.id)
 
         # The current password verified. If it was stored under a legacy or
         # outdated hash, record that it is being upgraded — here by the new
@@ -997,8 +1002,6 @@ class AuthService:
         # this code path at all.
         user.failed_login_count = 0
         user.locked_until = None
-        # The password is now one the owner chose, which is the whole point of
-        # the flag. This is the way out of a forced change.
         user.must_change_password = False
 
         await session.flush()

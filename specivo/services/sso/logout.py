@@ -65,6 +65,7 @@ from specivo.core.redis import get_redis
 from specivo.models.auth import RefreshToken
 from specivo.models.sso import SsoProvider, UserIdentity
 from specivo.services.auth_service import ID_TOKEN_PURPOSE
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.session_service import SessionService
 from specivo.services.sso import events
 from specivo.services.sso.discovery import get_provider_metadata
@@ -346,15 +347,23 @@ async def _revoke_named_sessions(db: AsyncSession, provider: SsoProvider, claims
 
     ``revoke_session``: the sessions of the IdP session (``sid``), or every
     session of the identity when the token has ``sub`` only.
-    ``revoke_all_sessions``: every session of the identity, whatever ``sid``.
-    ``deprovision``: as ``revoke_all_sessions``, and for an account that signs
-    in only through SSO (no password; never a service account, never an
-    administrator) every session of the user and all their API keys switched
-    off. The account itself stays active. A repeated token finds nothing left to end and records nothing.
+    ``revoke_all_sessions``: every session of the identity and the owner's reply addresses.
+    ``deprovision``: the identity's sessions. For an SSO-only person who is not
+    an administrator, also end all their sessions, API keys and reply addresses.
+    The account itself stays active.
     """
     sessions = SessionService()
     identity_ids = await _named_identities(db, provider, claims)
     action = provider.backchannel_action
+    if action == "revoke_all_sessions" and identity_ids:
+        owners = await db.scalars(
+            select(UserIdentity.user_id)
+            .where(UserIdentity.id.in_(identity_ids))
+            .distinct()
+            .order_by(UserIdentity.user_id)
+        )
+        for user_id in owners:
+            await bump_mail_reply_epoch(db, user_id)
     revoked = 0
     for identity_id in identity_ids:
         if action == "revoke_session" and claims.sid is not None:
@@ -403,6 +412,7 @@ async def _deprovision(db: AsyncSession, provider: SsoProvider, identity_id: int
 
     # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
     feeds = await revoke_all_feeds(db, user.id)
+    await bump_mail_reply_epoch(db, user.id)
     revoked = await sessions.revoke_user_sessions(db, user.id, reason=DEPROVISION_REASON)
     keys = await ApiKeyService().deactivate_all(db, user.id)
     if revoked or keys or feeds:

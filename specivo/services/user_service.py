@@ -41,6 +41,7 @@ from specivo.services.account_recovery_links import invalidate_email_changes, in
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.calendar_feed_revocation import ensure_admin_session, revoke_all_feeds
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.session_service import SessionService
 
 if TYPE_CHECKING:
@@ -209,6 +210,7 @@ class UserService:
         if user.is_admin and user.status == "active" and not await another_active_admin_exists(db, user.id):
             raise LastActiveAdminError()
 
+        await bump_mail_reply_epoch(db, user.id)
         user.status = "deactivated"
         user.deactivation_reason = reason[:64]
         await db.flush()
@@ -235,7 +237,7 @@ class UserService:
     async def revoke_sessions_and_feeds(
         self, db: AsyncSession, user_id: int, *, reason: str, actor_id: int | None = None
     ) -> AccessRevoked:
-        """End every session, calendar feed and pending recovery link of *user_id*.
+        """End all sessions, calendar feeds, reply addresses and pending recovery links of *user_id*.
 
         Compromise recovery (an administrator's or an operator's password reset, expired legacy
         passwords, an administrator's "sign out everywhere"): the feeds are swept first, under the
@@ -244,6 +246,7 @@ class UserService:
         counts go into the ``SESSIONS_REVOKED`` entry.
         """
         feeds = await revoke_all_feeds(db, user_id)
+        await bump_mail_reply_epoch(db, user_id)
         email_changes = await invalidate_email_changes(db, user_id)
         password_resets = await invalidate_password_resets(db, user_id)
         sessions = await SessionService().revoke_user_sessions(
