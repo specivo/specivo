@@ -107,9 +107,9 @@ async def update_mail_source(
     db: DbSession,
 ) -> MailSourceOut:
     """Rename or switch off with a key; switching a source on needs a signed-in session."""
-    if body.is_active:
-        require_browser_session(admin.id)
     source = await _service.get(db, source_id)
+    if body.is_active and not source.is_active:
+        require_browser_session(admin.id)
     await _service.update(db, source, actor=admin, name=body.name, is_active=body.is_active, request=request)
     return MailSourceOut.model_validate(source)
 

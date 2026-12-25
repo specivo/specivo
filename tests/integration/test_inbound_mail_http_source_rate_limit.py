@@ -87,10 +87,11 @@ async def test_a_source_is_limited_per_hour(
     minted = await http_source(db_session)
     other = await http_source(db_session, "Other")
 
-    statuses = [(await post_mail(client, minted.token, _mail(i), minted.secret)).status_code for i in range(3)]
+    answers = [await post_mail(client, minted.token, _mail(i), minted.secret) for i in range(3)]
     elsewhere = await post_mail(client, other.token, _mail(9), other.secret)
 
-    assert statuses == [202, 202, 429]
+    assert [a.status_code for a in answers] == [202, 202, 429]
+    assert int(answers[2].headers["Retry-After"]) > 0
     assert elsewhere.status_code == 202
     assert await _stored(db_session) == 3
 

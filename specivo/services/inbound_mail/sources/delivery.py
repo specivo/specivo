@@ -7,22 +7,37 @@ next poll or the next process start:
 1. Incoming mail is on (``mail_in.enabled``). While it is off nothing is
    stored, so no backlog of ``received`` rows waits to be processed the
    moment it is switched on: :class:`MailInOffError`.
-2. The source still exists and is active: :class:`SourceUnavailableError`.
-3. The source's hourly budget (``MAIL_IN_SOURCE_MESSAGES_PER_HOUR``, every
-   delivery counted, duplicates included): :class:`SourceBudgetError`. Kept
-   in Valkey; without Valkey the budget is not enforced (the limiter fails
-   open, and without Valkey no message is processed anyway).
-4. The storage quota (``MAIL_IN_STORAGE_QUOTA_MB``, the raw files still kept):
-   :class:`StorageFullError`. A message over the size cap stores nothing, so it
-   is never refused for the quota.
+2. The source still exists and is active: :class:`SourceUnavailableError`;
+   and, for a caller that authenticated with the source's secret before
+   reading the message, the secret is still the one it checked (not rotated
+   meanwhile): :class:`SourceCredentialChangedError`.
+3. The storage quota (``MAIL_IN_STORAGE_QUOTA_MB``, the raw files still kept):
+   :class:`StorageFullError`. A message over the size cap, and a redelivery of
+   bytes already stored, store nothing and are never refused for it. The check
+   and the store are serialised by a transaction-level advisory lock held until
+   ``accept()`` commits, so deliveries that run at once cannot all pass the
+   same total.
+4. The source's hourly budget (``MAIL_IN_SOURCE_MESSAGES_PER_HOUR``): every
+   delivery that got this far counts, a redelivery included (a source that
+   keeps sending the same message is still a source sending too much). Kept in
+   Valkey; without Valkey, or with ``RATE_LIMIT_ENABLED`` off, it is not
+   enforced. :class:`SourceBudgetError`.
 
 The first two are final for this delivery; the last two are temporary
 (:attr:`DeliveryRefusedError.temporary`): the origin keeps the message and
-tries again later. Then ``accept()``, which commits.
+tries again later. Then ``accept()``, which commits. A refusal leaves the
+transaction open (with the quota lock, when taken): the caller rolls back.
+
+Call it on a session with no other pending work, as ``accept()``: the source
+row is read again with ``populate_existing``, and ``accept()`` commits whatever
+else the session holds. A poller keeps its own bookkeeping (a source's state,
+its UID cursor) in a session of its own.
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 from collections.abc import Sequence
 
@@ -30,6 +45,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.rate_limit import RateLimiter
 from specivo.models.inbound_mail import InboundMessage, MailSource
 from specivo.services.inbound_mail.intake import Accepted, accept, max_message_bytes
@@ -64,6 +80,12 @@ class SourceUnavailableError(DeliveryRefusedError):
     reason = "inactive_source"
 
 
+class SourceCredentialChangedError(DeliveryRefusedError):
+    """The source's secret changed after the caller was checked against it."""
+
+    reason = "secret_changed"
+
+
 class SourceBudgetError(DeliveryRefusedError):
     """The source delivered its hourly budget of messages."""
 
@@ -82,11 +104,13 @@ class StorageFullError(DeliveryRefusedError):
     temporary = True
 
 
-async def _fresh_source(session: AsyncSession, source_id: int) -> MailSource:
+async def _fresh_source(session: AsyncSession, source_id: int, expected_secret: str | None) -> MailSource:
     stmt = select(MailSource).where(MailSource.id == source_id).execution_options(populate_existing=True)
     source = (await session.execute(stmt)).scalar_one_or_none()
     if source is None or not source.is_active:
         raise SourceUnavailableError(f"mail source {source_id} is not active")
+    if expected_secret is not None and source.secret != expected_secret:
+        raise SourceCredentialChangedError(f"mail source {source_id} has a new secret")
     return source
 
 
@@ -109,11 +133,21 @@ async def stored_bytes(session: AsyncSession) -> int:
     return int(total or 0)
 
 
-async def _check_quota(session: AsyncSession, size: int) -> None:
-    if size > max_message_bytes():
+async def _already_stored(session: AsyncSession, raw: bytes) -> bool:
+    digest = await asyncio.to_thread(lambda: hashlib.sha256(raw).hexdigest())
+    found = await session.scalar(select(InboundMessage.id).where(InboundMessage.raw_sha256 == digest).limit(1))
+    return found is not None
+
+
+async def _check_quota(session: AsyncSession, raw: bytes) -> None:
+    """Refuse when storing *raw* would pass the quota; holds the quota lock until the transaction ends."""
+    if len(raw) > max_message_bytes():
         return  # recorded as too large from its headers; nothing is stored
+    await session.execute(select(func.pg_advisory_xact_lock(int(LockNamespace.MAIL_IN_STORAGE_QUOTA), 0)))
+    if await _already_stored(session, raw):
+        return  # a redelivery: accept() stores nothing
     quota = get_settings().mail_in_storage_quota_mb * _MB
-    if await stored_bytes(session) + size > quota:
+    if await stored_bytes(session) + len(raw) > quota:
         logger.warning("Incoming mail storage is at its quota (MAIL_IN_STORAGE_QUOTA_MB); deliveries wait")
         raise StorageFullError("storage quota reached")
 
@@ -122,21 +156,25 @@ async def deliver(
     session: AsyncSession,
     raw: bytes,
     *,
-    source: MailSource | None,
+    source_id: int | None,
     envelope_from: str | None = None,
     envelope_to: Sequence[str] = (),
+    expected_secret: str | None = None,
 ) -> Accepted:
     """Run the delivery checks (module docstring), then :func:`accept` *raw*. Commits.
 
-    *source* is None for a file fed in by hand (no source, no budget). Raises a
-    :class:`DeliveryRefusedError` with nothing stored, or what ``accept()``
-    raises when storing failed.
+    *source_id* is None for a file fed in by hand (no source, no budget).
+    *expected_secret* is the source's stored secret (the ``secret_box`` token)
+    as it was when the caller was checked against it, for a caller that read
+    the message after that. Raises a :class:`DeliveryRefusedError` with
+    nothing stored, or what ``accept()`` raises when storing failed.
     """
     if not await mail_in_enabled(session):
         raise MailInOffError("incoming mail is off")
-    fresh: MailSource | None = None
+    source: MailSource | None = None
+    if source_id is not None:
+        source = await _fresh_source(session, source_id, expected_secret)
+    await _check_quota(session, raw)
     if source is not None:
-        fresh = await _fresh_source(session, source.id)
-        await _spend_budget(fresh.id)
-    await _check_quota(session, len(raw))
-    return await accept(session, raw, source=fresh, envelope_from=envelope_from, envelope_to=envelope_to)
+        await _spend_budget(source.id)
+    return await accept(session, raw, source=source, envelope_from=envelope_from, envelope_to=envelope_to)

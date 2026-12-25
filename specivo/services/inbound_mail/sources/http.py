@@ -8,15 +8,20 @@ limit first; :func:`authenticate` then refuses, in order:
 
 1. incoming mail switched off (``disabled``), an unknown token or one of
    another kind of source (``unknown_source``), a switched-off source
-   (``inactive_source``): all 404, so the answer does not say which tokens exist;
+   (``inactive_source``): the route answers all three alike (404);
 2. no bearer secret (``missing_secret``), a wrong one (``invalid_secret``), or
    one that can no longer be read after a ``SECRET_KEY`` change
-   (``secret_unreadable``): all 401.
+   (``secret_unreadable``): answered alike (401), so a token without its secret
+   learns only that its source is live. So is a secret rotated while the message
+   was being read (``secret_changed``, found by ``deliver()``).
+
+The route maps the reasons to answers.
 
 Each refusal is audited as ``mail_in_source_rejected``, at most once a minute
 per client address, reason and source, the rest counted
 (``audit_throttle.write_per_address``). Neither the token nor the secret is
-ever logged or audited.
+ever audited, and the log filter and nginx cut the token in a logged URL to
+its first 8 characters (``specivo.core.logging.redact_feed_tokens``).
 """
 
 from __future__ import annotations
@@ -25,7 +30,6 @@ import hmac
 import logging
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,35 +59,28 @@ _BEARER = re.compile(r"Bearer[ \t]+([^\s]+)[ \t]*", re.IGNORECASE)
 _SECRET_MAX = 256
 
 
-@dataclass(frozen=True, slots=True)
-class Refusal:
-    """How a refusal is answered."""
-
-    status: int
-    code: str
-    message: str
-
-
-_NOT_FOUND = Refusal(404, "not_found", "Not found")
-_UNAUTHORIZED = Refusal(401, "invalid_credentials", "Missing or wrong source secret")
-
-REFUSALS: dict[str, Refusal] = {
-    "disabled": _NOT_FOUND,
-    "unknown_source": _NOT_FOUND,
-    "inactive_source": _NOT_FOUND,
-    "missing_secret": _UNAUTHORIZED,
-    "invalid_secret": _UNAUTHORIZED,
-    "secret_unreadable": _UNAUTHORIZED,
-}
+#: Every reason a delivery is refused for before the message is read (see the module docstring).
+REASONS = frozenset(
+    {
+        "disabled",
+        "unknown_source",
+        "inactive_source",
+        "missing_secret",
+        "invalid_secret",
+        "secret_unreadable",
+        "secret_changed",
+    }
+)
 
 
 class SourceRefusedError(Exception):
     """A delivery the HTTP source refused before reading the message (already audited)."""
 
     def __init__(self, reason: str) -> None:
+        if reason not in REASONS:
+            raise ValueError(f"unknown refusal reason {reason!r}")
         super().__init__(reason)
         self.reason = reason
-        self.refusal = REFUSALS[reason]
 
 
 def inbound_path(token: str) -> str:
@@ -145,10 +142,10 @@ async def find_by_token(session: AsyncSession, token: str) -> MailSource | None:
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
-async def _reject(
-    session: AsyncSession, reason: str, source: MailSource | None, request_info: Mapping[str, str | None]
+async def reject(
+    session: AsyncSession, reason: str, source_id: int | None, request_info: Mapping[str, str | None]
 ) -> SourceRefusedError:
-    source_id = source.id if source is not None else None
+    """Audit a refused delivery (throttled per address) and return the error to raise."""
     logger.info("Mail source delivery refused: %s (source %s)", reason, source_id if source_id is not None else "-")
     details: dict[str, object] = {"reason": reason}
     if source_id is not None:
@@ -173,20 +170,20 @@ async def authenticate(
 ) -> MailSource:
     """The active HTTP source *token* names, proven by the bearer secret; else raise :class:`SourceRefusedError`."""
     if not await mail_in_enabled(session):
-        raise await _reject(session, "disabled", None, request_info)
+        raise await reject(session, "disabled", None, request_info)
     source = await find_by_token(session, token)
     if source is None:
-        raise await _reject(session, "unknown_source", None, request_info)
+        raise await reject(session, "unknown_source", None, request_info)
     if not source.is_active:
-        raise await _reject(session, "inactive_source", source, request_info)
+        raise await reject(session, "inactive_source", source.id, request_info)
     given = bearer_secret(authorization)
     if given is None:
-        raise await _reject(session, "missing_secret", source, request_info)
+        raise await reject(session, "missing_secret", source.id, request_info)
     try:
         expected = read_secret(source)
     except secret_box.SecretUnreadableError:
         logger.warning("Mail source %d secret unreadable (SECRET_KEY changed?); rotate the secret", source.id)
-        raise await _reject(session, "secret_unreadable", source, request_info) from None
+        raise await reject(session, "secret_unreadable", source.id, request_info) from None
     if not secret_matches(expected, given):
-        raise await _reject(session, "invalid_secret", source, request_info)
+        raise await reject(session, "invalid_secret", source.id, request_info)
     return source

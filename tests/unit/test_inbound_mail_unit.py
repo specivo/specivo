@@ -205,6 +205,12 @@ class TestEnvironmentSettings:
                 **{**get_settings().model_dump(), "mail_in_raw_retention_days": 60, "mail_in_log_retention_days": 45}
             )
 
+    def test_the_storage_quota_must_hold_the_largest_message(self):
+        with pytest.raises(ValidationError, match="MAIL_IN_STORAGE_QUOTA_MB"):
+            Settings(**{**get_settings().model_dump(), "mail_in_max_message_mb": 50, "mail_in_storage_quota_mb": 40})
+        equal = Settings(**{**get_settings().model_dump(), "mail_in_storage_quota_mb": 25})
+        assert equal.mail_in_storage_quota_mb == 25
+
 
 # ---------------------------------------------------------------------------
 # Message-ID and headers

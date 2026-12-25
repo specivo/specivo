@@ -99,7 +99,7 @@ async def ingest(session: AsyncSession, raw: bytes, *, source_ref: str | None, w
         logger.error("%s", exc)
         return EXIT_FAILED
     try:
-        accepted = await deliver(session, raw, source=source)
+        accepted = await deliver(session, raw, source_id=source.id if source is not None else None)
     except DeliveryRefusedError as exc:
         await session.rollback()
         logger.error("Refused: %s%s", exc.reason, " (temporary: try again later)" if exc.temporary else "")

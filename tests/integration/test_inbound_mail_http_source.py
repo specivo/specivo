@@ -224,7 +224,7 @@ async def test_a_source_switched_off_after_it_was_loaded_delivers_nothing(db_ses
     minted.source.is_active = True  # what a long-running poller would still hold
 
     with pytest.raises(SourceUnavailableError):
-        await deliver(db_session, _mail(), source=minted.source)
+        await deliver(db_session, _mail(), source_id=minted.source.id)
     assert await _messages(db_session) == []
 
 
@@ -233,9 +233,9 @@ async def test_incoming_mail_switched_off_delivers_nothing(db_session: AsyncSess
     await enable_mail_in(db_session, enabled=False)
 
     with pytest.raises(MailInOffError):
-        await deliver(db_session, _mail(), source=minted.source)
+        await deliver(db_session, _mail(), source_id=minted.source.id)
     with pytest.raises(MailInOffError):
-        await deliver(db_session, _mail(), source=None)
+        await deliver(db_session, _mail(), source_id=None)
     assert await _messages(db_session) == []
 
 
@@ -255,7 +255,7 @@ async def test_the_storage_quota_refuses_as_temporary(
     assert second.headers["Retry-After"]
     assert len(await _messages(db_session)) == 1
     with pytest.raises(StorageFullError) as refused:
-        await deliver(db_session, _mail(3, body=half), source=None)
+        await deliver(db_session, _mail(3, body=half), source_id=None)
     assert refused.value.temporary
 
 
@@ -323,6 +323,7 @@ async def test_a_utf8_envelope_address_is_read_as_utf8(client: AsyncClient, db_s
         content=_mail(),
         headers=[
             ("Authorization", f"Bearer {minted.secret}"),
+            ("Content-Type", "message/rfc822"),
             ("X-Specivo-Envelope-To", "สมชาย@example.com".encode()),
         ],
     )
@@ -350,10 +351,72 @@ async def test_the_answer_does_not_depend_on_the_content(client: AsyncClient, db
         _mail(1),
         build_message(message_id="<http-2@mail.example.com>", subject="Re: [NOPE-999] reply+forged@tracker"),
         b"not a mail at all \x00\xff",
-        b"",
     ]
     answers = [await post_mail(client, minted.token, raw, minted.secret) for raw in bodies]
     assert {(a.status_code, a.text) for a in answers} == {(202, '{"status":"accepted"}')}
+
+
+@pytest.mark.usefixtures("mail_on")
+async def test_an_empty_body_is_400_not_a_message(client: AsyncClient, db_session: AsyncSession) -> None:
+    # A pipe that forgot --data-binary sends nothing each time: storing that would answer every later
+    # empty post "duplicate", and the MTA would drop the real mail.
+    minted = await http_source(db_session)
+    first = await post_mail(client, minted.token, b"", minted.secret)
+    again = await post_mail(client, minted.token, b"", minted.secret)
+    assert (first.status_code, again.status_code) == (400, 400)
+    assert first.json()["errors"][0]["code"] == "empty_body"
+    assert await _messages(db_session) == []
+
+
+@pytest.mark.usefixtures("mail_on")
+@pytest.mark.parametrize("content_type", [None, "application/x-www-form-urlencoded", "application/json"])
+async def test_a_body_that_is_not_raw_mail_is_415(
+    client: AsyncClient, db_session: AsyncSession, content_type: str | None
+) -> None:
+    minted = await http_source(db_session)
+    headers = {"Authorization": f"Bearer {minted.secret}"}
+    if content_type is not None:
+        headers["Content-Type"] = content_type
+    resp = await client.post(f"/api/v1/mail/inbound/{minted.token}/", content=_mail(), headers=headers)
+    assert resp.status_code == 415, resp.text
+    assert await _messages(db_session) == []
+
+
+@pytest.mark.usefixtures("mail_on")
+async def test_octet_stream_and_parameters_are_accepted(client: AsyncClient, db_session: AsyncSession) -> None:
+    minted = await http_source(db_session)
+    for n, content_type in enumerate(("application/octet-stream", "Message/RFC822; charset=utf-8")):
+        resp = await client.post(
+            f"/api/v1/mail/inbound/{minted.token}/",
+            content=_mail(n),
+            headers={"Authorization": f"Bearer {minted.secret}", "Content-Type": content_type},
+        )
+        assert resp.status_code == 202, resp.text
+
+
+@pytest.mark.usefixtures("mail_on")
+async def test_an_unreadable_secret_is_401_and_audited(client: AsyncClient, db_session: AsyncSession) -> None:
+    minted = await http_source(db_session)
+    minted.source.secret = "not-a-secret-box-token"
+    await db_session.commit()
+
+    resp = await post_mail(client, minted.token, _mail(), minted.secret)
+
+    assert resp.status_code == 401
+    [row] = await _rejections(db_session)
+    assert row.details == {"reason": "secret_unreadable", "source_id": minted.source.id}
+
+
+@pytest.mark.usefixtures("mail_on")
+async def test_a_redelivery_is_not_refused_for_the_quota(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_storage_quota_mb", 1)
+    raw = _mail(body="z" * (700 * 1024))
+    first = await deliver(db_session, raw, source_id=None)
+    # The quota is now too full for these bytes again, but they are already stored: a duplicate, not a refusal.
+    again = await deliver(db_session, raw, source_id=None)
+    assert again.duplicate and again.message_id == first.message_id
 
 
 async def test_secret_comparison() -> None:
@@ -439,13 +502,26 @@ async def test_a_login_token_cannot_mint_or_reopen_a_source(
     refused = [
         await admin_client.post("/api/v1/admin/mail-sources/", json={"name": "minted by a token"}),
         await admin_client.post(f"/api/v1/admin/mail-sources/{sid}/rotate-secret/"),
-        await admin_client.patch(f"/api/v1/admin/mail-sources/{sid}/", json={"is_active": True}),
     ]
-    assert [(r.status_code, r.json()["errors"][0]["code"]) for r in refused] == [(403, "api_key_not_allowed")] * 3
+    assert [(r.status_code, r.json()["errors"][0]["code"]) for r in refused] == [(403, "api_key_not_allowed")] * 2
     assert await db_session.scalar(select(func.count()).select_from(MailSource)) == 1
     # Taking access away stays possible.
     off = await admin_client.patch(f"/api/v1/admin/mail-sources/{sid}/", json={"is_active": False})
     assert off.status_code == 200, off.text
+    # Switching it on again reopens a way in.
+    reopen = await admin_client.patch(f"/api/v1/admin/mail-sources/{sid}/", json={"is_active": True})
+    assert (reopen.status_code, reopen.json()["errors"][0]["code"]) == (403, "api_key_not_allowed")
+
+
+async def test_a_key_may_send_is_active_true_for_a_source_that_is_already_on(
+    admin_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    minted = await http_source(db_session)
+    resp = await admin_client.patch(
+        f"/api/v1/admin/mail-sources/{minted.source.id}/", json={"name": "Renamed", "is_active": True}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["name"] == "Renamed"
 
 
 async def test_a_person_cannot_use_the_admin_routes(auth_client: AsyncClient, db_session: AsyncSession) -> None:
@@ -536,3 +612,75 @@ def test_the_parser_reads_the_ingest_command() -> None:
         True,
         60.0,
     )
+
+
+# ---------------------------------------------------------------------------
+# The credential and the clock while the body is read
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("mail_on")
+async def test_a_secret_rotated_during_the_upload_is_refused(client: AsyncClient, db_session: AsyncSession) -> None:
+    from specivo.services.inbound_mail.sources.admin import MailSourceService
+
+    minted = await http_source(db_session)
+    raw = _mail()
+
+    async def body():
+        yield raw[:100]
+        # An administrator rotates the secret while the MTA is still sending.
+        await MailSourceService().rotate_secret(db_session, minted.source, actor=None)
+        await db_session.commit()
+        yield raw[100:]
+
+    resp = await client.post(
+        f"/api/v1/mail/inbound/{minted.token}/",
+        content=body(),
+        headers={"Authorization": f"Bearer {minted.secret}", "Content-Type": "message/rfc822"},
+    )
+
+    assert resp.status_code == 401, resp.text
+    assert await _messages(db_session) == []
+    reasons = [r.details["reason"] for r in await _rejections(db_session)]
+    assert reasons == ["secret_changed"]
+
+
+@pytest.mark.usefixtures("mail_on")
+async def test_deliver_refuses_when_the_secret_is_no_longer_the_one_checked(db_session: AsyncSession) -> None:
+    from specivo.services.inbound_mail.sources.admin import MailSourceService
+    from specivo.services.inbound_mail.sources.delivery import SourceCredentialChangedError
+
+    minted = await http_source(db_session)
+    checked = minted.source.secret
+    await MailSourceService().rotate_secret(db_session, minted.source, actor=None)
+    await db_session.commit()
+
+    with pytest.raises(SourceCredentialChangedError):
+        await deliver(db_session, _mail(), source_id=minted.source.id, expected_secret=checked)
+    assert await _messages(db_session) == []
+
+
+@pytest.mark.usefixtures("mail_on")
+async def test_a_body_that_takes_too_long_is_408(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    monkeypatch.setattr(get_settings(), "mail_in_http_read_seconds", 0.2)
+    minted = await http_source(db_session)
+    raw = _mail()
+
+    async def slow():
+        yield raw[:50]
+        await asyncio.sleep(1)
+        yield raw[50:]
+
+    resp = await client.post(
+        f"/api/v1/mail/inbound/{minted.token}/",
+        content=slow(),
+        headers={"Authorization": f"Bearer {minted.secret}", "Content-Type": "message/rfc822"},
+    )
+
+    assert resp.status_code == 408, resp.text
+    assert resp.json()["errors"][0]["code"] == "request_timeout"
+    assert await _messages(db_session) == []
