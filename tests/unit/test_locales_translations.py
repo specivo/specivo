@@ -111,6 +111,45 @@ def test_expected_native_translations():
             deactivate()
 
 
+@pytest.mark.parametrize(
+    "msgid",
+    [
+        "Person",
+        "Search people…",
+        "A person or a name",
+        "Per person",
+        "End every session of that person from this provider",
+        "Choose an active person (not a service account) for the agent to work for.",
+        "That person is not among the people you can see. Showing everyone.",
+    ],
+)
+def test_russian_calls_an_account_a_user(msgid: str):
+    """Russian says «пользователь» for an account, never «человек» or «сотрудник» (see the catalog's notes)."""
+    from specivo.core.i18n import activate, deactivate, gettext
+
+    activate("ru")
+    try:
+        translated = gettext(msgid).lower()
+    finally:
+        deactivate()
+    assert "пользовател" in translated, translated
+    assert "челов" not in translated and "люд" not in translated and "сотрудник" not in translated, translated
+
+
+def test_russian_keeps_a_person_for_a_human_and_for_counts():
+    """«Человек» stays where the English means a human rather than an account, and in counts of people."""
+    from specivo.core.i18n import activate, deactivate, gettext, ngettext
+
+    activate("ru")
+    try:
+        signed_in = gettext("Only a person signed in can mark a transcript verified; API keys cannot.")
+        counted = ngettext("%(num)d person", "%(num)d people", 5) % {"num": 5}
+    finally:
+        deactivate()
+    assert "человек, вошедший в систему" in signed_in
+    assert counted == "5 человек"
+
+
 def test_context_keeps_same_english_words_apart():
     """A msgctxt gives a word its own translation where it sits."""
     from specivo.core.i18n import activate, deactivate, gettext, pgettext
