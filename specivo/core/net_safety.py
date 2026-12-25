@@ -36,17 +36,24 @@ class UnresolvableHostError(OSError):
     """The host name did not resolve; may be temporary."""
 
 
+def unwrap_ipv4(ip: IPAddress) -> IPAddress:
+    """Return the embedded IPv4 address if present, or the original address."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = ip.ipv4_mapped or ip.sixtofour
+        if embedded is not None:
+            return embedded
+        # The IPv6 unspecified and loopback addresses keep their own meaning.
+        if ip in _NAT64_WELL_KNOWN or (ip in _IPV4_COMPATIBLE and int(ip) > 1):
+            return ipaddress.IPv4Address(ip.packed[-4:])
+    return ip
+
+
 def is_public_address(ip: IPAddress) -> bool:
     """Whether *ip* is a globally routable unicast address."""
-    if isinstance(ip, ipaddress.IPv6Address):
-        # RFC 8215 reserves the local-use block without a fixed IPv4 layout.
-        if ip.is_site_local or ip in _NAT64_LOCAL_USE:
-            return False
-        embedded = ip.ipv4_mapped or ip.sixtofour
-        if embedded is None and (ip in _IPV4_COMPATIBLE or ip in _NAT64_WELL_KNOWN):
-            embedded = ipaddress.IPv4Address(ip.packed[-4:])
-        if embedded is not None:
-            return is_public_address(embedded)
+    # RFC 8215 reserves the local-use block without a fixed IPv4 layout.
+    if isinstance(ip, ipaddress.IPv6Address) and (ip.is_site_local or ip in _NAT64_LOCAL_USE):
+        return False
+    ip = unwrap_ipv4(ip)
     return ip.is_global and not ip.is_multicast
 
 

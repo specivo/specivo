@@ -14,6 +14,8 @@ targets never are (:func:`target_problem`):
 * plain ``http`` to a public address: only ``https`` leaves the operator's
   network.
 
+These checks use the embedded IPv4 address when an IPv6 address carries one.
+
 A check when the URL is saved is not enough, because the name's DNS records
 can change afterwards. :class:`PinnedTransport` resolves the host once per
 request, refuses the request when any answer is a target above, and connects
@@ -31,7 +33,7 @@ from typing import Any
 import httpx
 
 from specivo.core.config import get_settings
-from specivo.core.net_safety import IPAddress, Resolver, is_public_address, system_resolver
+from specivo.core.net_safety import IPAddress, Resolver, is_public_address, system_resolver, unwrap_ipv4
 from specivo.services.sso.http import is_blocked_address
 
 
@@ -41,13 +43,6 @@ class BlockedTargetError(httpx.TransportError):
 
 def loopback_allowed() -> bool:
     return bool(get_settings().speech_allow_loopback)
-
-
-def _carried(ip: IPAddress) -> IPAddress:
-    """The IPv4 address an IPv4-mapped IPv6 address carries, else *ip*."""
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        return ip.ipv4_mapped
-    return ip
 
 
 #: What :func:`target_problem` found, for logs and error messages.
@@ -64,12 +59,12 @@ def target_problem(addresses: list[IPAddress], scheme: str, *, allow_loopback: b
     if not addresses:
         return "no_address"
     for address in addresses:
-        ip = _carried(address)
-        if is_blocked_address(str(address)) or ip.is_unspecified or ip.is_multicast:
+        ip = unwrap_ipv4(address)
+        if is_blocked_address(str(ip)) or ip.is_unspecified or ip.is_multicast:
             return "blocked"
         if ip.is_loopback and not allow_loopback:
             return "loopback"
-        if scheme == "http" and is_public_address(address):
+        if scheme == "http" and is_public_address(ip):
             return "public_http"
     return None
 
