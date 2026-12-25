@@ -51,7 +51,9 @@ _AUTH_PREFIX = "/api/v1/auth/"
 # body's signature are the proof, and an unknown token answers 404 (Hermes treats
 # every 4xx as final). Covered by test_hermes_events.py. The speech service posts its job events the same way:
 # no session or key, the Standard Webhooks signature over the raw body is the proof (test_speech_webhook.py).
-_SIGNED_RECEIVER_PREFIX = "/api/v1/hermes/events/"
+# An MTA posts raw mail to an HTTP mail source with the source's own bearer secret, not a session or key; an
+# unknown source or incoming mail switched off answers 404 (test_inbound_mail_http_source.py).
+_SIGNED_RECEIVER_PREFIX = ("/api/v1/hermes/events/", "/api/v1/mail/inbound/")
 _SIGNED_RECEIVER_PATHS = frozenset({"/api/v1/integrations/speech/webhook", "/api/v1/integrations/speech/webhook/"})
 
 _PATH_PARAM = re.compile(r"\{[^}]+\}")
@@ -167,7 +169,7 @@ def _mutating_api_routes() -> list[tuple[str, str]]:
     for route in iter_api_routes(_test_app):
         if not route.path.startswith("/api/v1"):
             continue
-        if route.path.startswith((_AUTH_PREFIX, _SIGNED_RECEIVER_PREFIX)) or route.path in _SIGNED_RECEIVER_PATHS:
+        if route.path.startswith((_AUTH_PREFIX, *_SIGNED_RECEIVER_PREFIX)) or route.path in _SIGNED_RECEIVER_PATHS:
             continue
         for method in sorted(route.methods - {"GET", "HEAD", "OPTIONS"}):
             out.append((method, _PATH_PARAM.sub("1", route.path)))

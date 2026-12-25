@@ -64,6 +64,9 @@ class LockNamespace(enum.IntEnum):
     #: The final quota check of a meeting recording upload (``meeting_media_limits``, the second key is
     #: the project id).
     MEETING_MEDIA_QUOTA = 0x5350_0007
+    #: The incoming mail storage quota check and the store that follows it (``inbound_mail.sources.delivery``,
+    #: the second key is 0: one quota for the instance).
+    MAIL_IN_STORAGE_QUOTA = 0x5350_0020
 
 
 __all__ = ["LockNamespace"]

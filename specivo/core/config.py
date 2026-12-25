@@ -385,6 +385,18 @@ class Settings(BaseSettings):
     mail_in_max_message_mb: int = Field(default=25, ge=1, le=100)
     mail_in_raw_retention_days: int = Field(default=30, ge=1, le=365)
     mail_in_log_retention_days: int = Field(default=400, ge=30, le=3650)
+    # Mail sources (``specivo.services.inbound_mail.sources``): requests per
+    # minute per client address on the HTTP source, messages delivered per
+    # source per hour (the HTTP source answers 429 over it, the IMAP poller
+    # stops for the run), and the most raw mail kept on disk at once (a
+    # delivery that would pass it is refused as temporary, so the origin keeps
+    # the mail and retries; at least MAIL_IN_MAX_MESSAGE_MB).
+    mail_in_http_rate_limit_per_minute: int = Field(default=120, ge=1)
+    mail_in_source_messages_per_hour: int = Field(default=600, ge=1)
+    mail_in_storage_quota_mb: int = Field(default=10240, ge=1)
+    # The longest the HTTP source waits for a message's body, in seconds (408
+    # after it): a sender that trickles its body cannot hold a worker.
+    mail_in_http_read_seconds: float = Field(default=120.0, gt=0, le=3600)
 
     # Custom themes — directory for user-provided theme overrides.
     # Relative to app root, inside the data mount. Missing dir is silently ignored.
@@ -791,6 +803,16 @@ class Settings(BaseSettings):
                 f"{setting} names the bundled {host} service with no password, a published one or one shorter "
                 f"than {MIN_SERVICE_PASSWORD_CHARS} characters. Set a generated password in .env "
                 "(run 'make configure'; see 'Upgrading to 0.16.0' in the upgrade guide)."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def mail_in_quota_holds_a_message(self) -> Settings:
+        if self.mail_in_storage_quota_mb < self.mail_in_max_message_mb:
+            raise ValueError(
+                f"MAIL_IN_STORAGE_QUOTA_MB ({self.mail_in_storage_quota_mb}) must be at least "
+                f"MAIL_IN_MAX_MESSAGE_MB ({self.mail_in_max_message_mb}): a message the quota cannot hold "
+                "would be refused as temporary forever"
             )
         return self
 
