@@ -16,7 +16,7 @@ from specivo.core.locales import get_available_locales
 from specivo.core.mail_text import HtmlTextExtractor, normalize_html_text
 from specivo.core.notification_templates import EMAIL_REPLY_FOOTER
 from specivo.services.inbound_mail.charsets import decode_bytes
-from specivo.services.inbound_mail.mime_parts import iter_parts
+from specivo.services.inbound_mail.mime_parts import disposition, filename, iter_parts
 from specivo.services.markdown_budget import MAX_MARKDOWN_CHARS
 
 _BODY_TYPES = ("text/plain", "text/html")
@@ -85,7 +85,7 @@ def _choose_body(mail: Message) -> tuple[str, bool]:
     html = None
     for part in iter_parts(mail, body_only=True):
         content_type = part.get_content_type()
-        if content_type not in _BODY_TYPES or part.get_content_disposition() == "attachment" or part.get_filename():
+        if content_type not in _BODY_TYPES or disposition(part) == "attachment" or filename(part):
             continue
         if content_type == "text/plain":
             text = _decode(part)

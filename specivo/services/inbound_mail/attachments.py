@@ -12,6 +12,8 @@ from tempfile import SpooledTemporaryFile
 from specivo.core.constants import MAX_FILES_PER_COMMENT
 from specivo.services.attachment_policy import attachment_upload_refusal
 from specivo.services.attachment_service import attachment_size_limit
+from specivo.services.inbound_mail.mime_parts import disposition as part_disposition
+from specivo.services.inbound_mail.mime_parts import filename as part_filename
 from specivo.services.inbound_mail.mime_parts import iter_parts
 
 _FILENAME_LIMIT = 255
@@ -122,9 +124,9 @@ def select_attachments(
     kept: list[MailAttachment] = []
     skipped: list[SkippedAttachment] = []
     for part in iter_parts(mail):
-        raw_filename = part.get_filename()
+        raw_filename = part_filename(part)
         filename = safe_filename(raw_filename)
-        disposition = part.get_content_disposition()
+        disposition = part_disposition(part)
         content_type = part.get_content_type()
         reason = _structural_refusal(part, filename, disposition)
         if reason is None:
