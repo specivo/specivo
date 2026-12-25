@@ -15,6 +15,7 @@ from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
@@ -64,6 +65,7 @@ async def _mail_row(db: AsyncSession, sender: User, *, source_id: int | None, re
         classification="normal",
         sender_user_id=sender.id,
         details=dict(_DETAILS),
+        auth_results=dict(_AUTH),
         processed_at=received,
     )
     db.add(row)
@@ -71,8 +73,26 @@ async def _mail_row(db: AsyncSession, sender: User, *, source_id: int | None, re
     return row
 
 
+_AUTH = {
+    "trusted": True,
+    "authserv_id": "mx.example.org",
+    "dmarc": "fail",
+    "dkim": [["pass", "mailer.example.net"], ["fail", "example.com"]],
+    "spf": ["softfail", "bounce.example.net"],
+    "aligned_pass": False,
+}
+
+
 def _assert_cleared(row: InboundMessage, before: dict[str, object]) -> None:
     assert row.raw_path is None
+    assert row.message_id is None
+    assert row.auth_results == {
+        "trusted": True,
+        "dmarc": "fail",
+        "dkim": ["pass", "fail"],
+        "spf": "softfail",
+        "aligned_pass": False,
+    }
     assert (row.subject, row.from_name, row.from_address, row.envelope_from) == (None, None, None, None)
     assert row.envelope_to == []
     assert "salaries" not in str(row.details).lower()
@@ -118,3 +138,34 @@ async def test_purging_one_sources_raw_mail_clears_the_mail_fields(
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"files": 1}
     _assert_cleared(await db_session.get_one(InboundMessage, row.id, populate_existing=True), before)
+
+
+async def test_a_row_logged_from_its_headers_only_is_cleared_after_the_raw_retention(db_session: AsyncSession) -> None:
+    sender = UserFactory.build()
+    db_session.add(sender)
+    await db_session.flush()
+    days = get_settings().mail_in_raw_retention_days
+    old = await _mail_row(db_session, sender, source_id=None, received_days_ago=days + 1)
+    young = await _mail_row(db_session, sender, source_id=None, received_days_ago=1)
+    for row in (old, young):
+        storage.delete_raw(str(row.raw_path))
+    # Over the size cap: never had a file.
+    await db_session.execute(
+        update(InboundMessage)
+        .where(InboundMessage.id.in_([old.id, young.id]))
+        .values(raw_path=None, reason="too_large")
+        .execution_options(synchronize_session=False)
+    )
+    await db_session.commit()
+    before = _kept(await db_session.get_one(InboundMessage, old.id, populate_existing=True))
+
+    result = await purge_inbound_mail(db_session, now=utcnow())
+
+    assert result.rows_cleared == 1
+    _assert_cleared(await db_session.get_one(InboundMessage, old.id, populate_existing=True), before)
+    kept = await db_session.get_one(InboundMessage, young.id, populate_existing=True)
+    assert (kept.subject, kept.from_address, kept.message_id) == (
+        "Salaries for the northern team",
+        "alex@example.com",
+        "figures-1@mail.example.com",
+    )

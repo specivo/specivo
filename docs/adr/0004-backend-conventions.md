@@ -828,7 +828,7 @@ author and to administrators, the latter audited. The daily purge writes `inboun
 before deleting a reply row whose address may still verify, keeps a tombstone (`inbound_reply_tombstones`: handler,
 sender, dedupe key) that the reply handler treats as already handled until the reply token lifetime passes (kept for
 good with lifetime 0); the lifetime may not exceed `MAIL_IN_LOG_RETENTION_DAYS`. Clearing the header fields along with
-the raw file is the rule (`retention.raw_purged_values`, both purge paths): subject, addresses, names and attachment file names go; timestamps, source, status, reason, size, hashes and the linked user, issue and comment stay. Administrator alerts (`health`: a source failing
+the raw file is the rule (`retention.raw_purged_values`, both purge paths): `Message-ID`, subject, addresses, names, attachment file names and the domains in `auth_results` go (its pass/fail verdicts stay); timestamps, source, status, reason, size, hashes, the error class and the linked user, issue and comment stay. A row logged from its headers only (`too_large`, `unreadable`) is cleared the same way once older than `MAIL_IN_RAW_RETENTION_DAYS`; migration 0230 clears rows purged before it. Administrator alerts (`health`: a source failing
 three polls in a row, once until it recovers; a message ending `failed`; over 50 `token_invalid` in ten minutes, at most
 hourly) are in-app `system` notifications with the `administrator` reason, taken once through `inbound_mail_alerts`.
 

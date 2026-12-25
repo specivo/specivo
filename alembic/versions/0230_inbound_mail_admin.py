@@ -10,6 +10,11 @@
   arrived, so the pipeline never reads it from a source that changed or was
   deleted since. Rows already waiting take their source's value; a row
   without a source is not trusted.
+- rows whose raw file is already gone lose what they still hold from the mail
+  (``Message-ID``, subject, addresses, names, attachment file names, the
+  domains in ``auth_results``), as ``retention.raw_purged_values`` does from now
+  on. Messages logged from their headers only (``too_large``, ``unreadable``)
+  keep theirs until the daily purge clears them after the raw retention.
 - ``inbound_reply_tombstones``: the replay record of a reply whose message row
   the log retention deleted while its reply address may still be valid.
 - ``inbound_mail_alerts``: when an administrator alert was last sent, so each
@@ -24,6 +29,34 @@ revision = "0230"
 down_revision = "0228"
 branch_labels = None
 depends_on = None
+
+
+# The same values as ``retention.raw_purged_values`` (copied: a migration does not import the app).
+_DETAILS_WITHOUT_FILENAMES = (
+    "CASE WHEN jsonb_typeof(inbound_messages.details -> 'skipped_attachments') = 'array' "
+    "THEN jsonb_set(inbound_messages.details - 'skipped_filenames' - 'filenames', '{skipped_attachments}', "
+    "(SELECT coalesce(jsonb_agg(item - 'filename'), '[]'::jsonb) "
+    "FROM jsonb_array_elements(inbound_messages.details -> 'skipped_attachments') AS item)) "
+    "ELSE inbound_messages.details - 'skipped_filenames' - 'filenames' END"
+)
+_AUTH_VERDICTS = (
+    "CASE WHEN inbound_messages.auth_results IS NULL THEN NULL ELSE jsonb_build_object("
+    "'trusted', inbound_messages.auth_results -> 'trusted', "
+    "'dmarc', inbound_messages.auth_results -> 'dmarc', "
+    "'dkim', (SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(item) = 'array' THEN item -> 0 ELSE item END), "
+    "'[]'::jsonb) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(inbound_messages.auth_results -> 'dkim') = "
+    "'array' THEN inbound_messages.auth_results -> 'dkim' ELSE '[]'::jsonb END) AS item), "
+    "'spf', CASE WHEN jsonb_typeof(inbound_messages.auth_results -> 'spf') = 'array' "
+    "THEN inbound_messages.auth_results -> 'spf' -> 0 ELSE inbound_messages.auth_results -> 'spf' END, "
+    "'aligned_pass', inbound_messages.auth_results -> 'aligned_pass') END"
+)
+_CLEAR_PURGED_ROWS = (
+    "UPDATE inbound_messages SET message_id = NULL, subject = NULL, from_name = NULL, from_address = NULL, "
+    "envelope_from = NULL, envelope_to = '[]'::jsonb, "
+    f"auth_results = {_AUTH_VERDICTS}, details = {_DETAILS_WITHOUT_FILENAMES} "
+    "WHERE raw_path IS NULL AND coalesce(reason, '') NOT IN ('too_large', 'unreadable') "
+    "AND (status IN ('processed', 'rejected', 'ignored') OR (status = 'failed' AND next_attempt_at IS NULL))"
+)
 
 
 def upgrade() -> None:
@@ -46,6 +79,7 @@ def upgrade() -> None:
         "UPDATE inbound_messages AS m SET trust_auth_results = true FROM mail_sources AS s "
         "WHERE s.id = m.source_id AND s.trust_auth_results AND m.status IN ('received', 'processing', 'failed')"
     )
+    op.execute(_CLEAR_PURGED_ROWS)
 
     op.create_table(
         "inbound_reply_tombstones",
