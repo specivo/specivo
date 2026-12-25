@@ -171,12 +171,34 @@ async def fill(session: AsyncSession, reader: User, pairs: Iterable[tuple[_RawEd
             rows[(prefix, row.id)] = row
     people = shows_people(reader)
     names = await _Names.load(session, rows.values(), reader=reader)
+    passage_names = await _passage_names(
+        session, reader, [r for r in rows.values() if isinstance(r, PassageLink)], names
+    )
     for (prefix, row_id), row in rows.items():
-        shape = shape_of(row, names, people=people)
+        shape = shape_of(row, passage_names[row_id] if prefix == EDGE_PREFIX_PASSAGE_LINK else names, people=people)
         for edge in by_prefix[prefix][row_id]:
             edge.provenance = shape
             # Kept on the edge, not in the shape: the person may be hidden from this reader.
             edge.confirmed_for_person = row.confirmed_on_behalf_of_id is not None
+
+
+async def _passage_names(
+    session: AsyncSession, reader: User, links: list[PassageLink], names: _Names
+) -> dict[int, _Names]:
+    """The graph's passage provenance uses the source meeting's project for every edge."""
+    from specivo.services.meeting_participants import actor_roles
+    from specivo.services.nameable_users import names_members
+    from specivo.services.passage_link_reads import links_by_meeting_project
+
+    out = dict.fromkeys((link.id for link in links), _Names())
+    groups = await links_by_meeting_project(session, links)
+    for project_id, group in groups.items():
+        visible = names
+        if not await names_members(session, project_id, reader, allow_public=True):
+            visible = _Names()
+            visible.logins = await actor_roles(session, reader, {uid for link in group for uid in _people_of(link)})
+        out.update(dict.fromkeys((link.id for link in group), visible))
+    return out
 
 
 async def shape_for(session: AsyncSession, reader: User, row: Any) -> dict[str, Any]:

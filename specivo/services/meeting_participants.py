@@ -387,9 +387,12 @@ async def people_out(session: AsyncSession, reader: User, user_ids: set[int]) ->
 
 
 async def actors_out(
-    session: AsyncSession, reader: User, project_id: int, user_ids: set[int]
+    session: AsyncSession, reader: User, project_id: int, user_ids: set[int], *, allow_public: bool = False
 ) -> dict[int, ParticipantUserOut]:
-    """Who did something in the project, as *reader* sees them: :func:`people_out` for a reader inside it.
+    """Who did something in the project, as *reader* sees them.
+
+    With *allow_public*, public projects also use :func:`people_out` for readers
+    outside the project.
 
     A reader outside the project (``nameable_users.names_members``) gets no
     id, login or name: "a project member", or "an agent" for a service
@@ -398,10 +401,16 @@ async def actors_out(
     """
     if not user_ids:
         return {}
-    if await names_members(session, project_id, reader):
+    if await names_members(session, project_id, reader, allow_public=allow_public):
         return await people_out(session, reader, user_ids)
+    roles = await actor_roles(session, reader, user_ids)
+    return {uid: ParticipantUserOut(id=None, login=None, name=role) for uid, role in roles.items()}
+
+
+async def actor_roles(session: AsyncSession, reader: User, user_ids: set[int]) -> dict[int, str]:
+    """Neutral actor labels for provenance shown outside the project."""
     listed = await listable_by_viewers(session, reader, user_ids)
-    return {uid: ParticipantUserOut(id=None, login=None, name=_role_of(listed.get(uid))) for uid in user_ids}
+    return {uid: _role_of(listed.get(uid)) for uid in user_ids}
 
 
 def _role_of(user: User | None) -> str:

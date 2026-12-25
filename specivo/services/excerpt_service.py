@@ -149,11 +149,11 @@ async def referenced(session: AsyncSession, ids: Iterable[int]) -> set[int]:
 
 
 async def excerpts_out(
-    session: AsyncSession, reader: User, refs: Sequence[conversations.ExcerptRef]
+    session: AsyncSession, reader: User, project_id: int, refs: Sequence[conversations.ExcerptRef]
 ) -> list[ExcerptOut]:
-    """*refs* as *reader* sees them (people they may not list are "Someone")."""
+    """*refs* as *reader* sees them, with actor names scoped to the meeting's project."""
     ids = {uid for ref in refs for uid in (ref.created_by_id, ref.created_on_behalf_of_id) if uid is not None}
-    people = await meeting_participants.people_out(session, reader, ids)
+    people = await meeting_participants.actors_out(session, reader, project_id, ids, allow_public=True)
     return [
         ExcerptOut(
             id=ref.id,
@@ -214,12 +214,12 @@ class ExcerptService:
             limit=limit,
             exclude=await hidden_excerpt_ids(session, meeting, reader),
         )
-        return await excerpts_out(session, reader, refs), total
+        return await excerpts_out(session, reader, meeting.project_id, refs), total
 
     async def get(self, session: AsyncSession, meeting: Meeting, excerpt_id: int, reader: User) -> ExcerptOut:
         """One excerpt; 404 when its every use is hidden from *reader* (``excerpt_visibility``)."""
         excerpt = await visible_excerpt(session, meeting, excerpt_id, reader)
-        return (await excerpts_out(session, reader, [excerpt]))[0]
+        return (await excerpts_out(session, reader, meeting.project_id, [excerpt]))[0]
 
     async def _begin_write(self, session: AsyncSession, meeting: Meeting, actor: User) -> None:
         await guard(session, actor, Permission.MANAGE_MEETINGS, meeting.project_id, meeting=meeting)

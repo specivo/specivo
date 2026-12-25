@@ -140,6 +140,11 @@ The page has four tabs:
 - **History**: who changed the transcript, and how (see
   [Reviewing a transcript](meeting-review.md#the-history-tab)).
 
+In private projects, **Created by** and the names of people who linked a passage or made an excerpt
+follow the project membership rule. A reader outside the project sees a role such as “a project
+member” where provenance is shown. In public projects, these names follow the user directory
+visibility rules.
+
 ![A meeting page with its transcript and the recording player](../../assets/img/meeting-page.webp)
 
 ### Reading a transcript
