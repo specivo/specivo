@@ -86,6 +86,8 @@ class FakeServer:
         self.stray_uids: list[int] = []
         #: Fail the test past this many ``UID SEARCH`` commands (a runaway search loop).
         self.search_limit: int | None = None
+        #: The ``lifetime`` each connection was opened with.
+        self.lifetimes: list[float | None] = []
 
     def add(self, raw: bytes, folder: str = "INBOX") -> int:
         box = self.folders[folder]
@@ -108,9 +110,15 @@ class FakeServer:
 
     def connector(self) -> Callable[[ImapConfig, float], FakeConnection]:
         def connect(
-            config: ImapConfig, timeout: float, address: str, *, command_seconds: float | None = None
+            config: ImapConfig,
+            timeout: float,
+            address: str,
+            *,
+            command_seconds: float | None = None,
+            lifetime: float | None = None,
         ) -> FakeConnection:
             assert timeout > 0
+            self.lifetimes.append(lifetime)
             if self.connect_error is not None:
                 raise self.connect_error
             self.connected_to.append(address)

@@ -24,6 +24,15 @@ One run of one source (:func:`poll_source`):
    run reads it again, finds it a duplicate, and applies the action.
 4. A temporary refusal (budget, quota) ends the run for this source without
    counting as a failure; the rest waits for the next run.
+5. A message the server will not give (an error answer, a form the poller
+   cannot read, more than a command may take) fails the run. After
+   :data:`STUCK_AFTER` such runs in a row on the same message, each with the
+   whole run for it, the poller passes it: marked seen, never moved or
+   deleted, named in the source's note, and the cursor moves on. Network
+   failures never count against a message.
+
+Each connection lives at most the run's time budget plus
+:data:`CONNECTION_GRACE_SECONDS`, TLS handshake and logout included.
 
 Bookkeeping on the source row (written with ``UPDATE`` on the same session,
 committed before each ``deliver()``, which needs a session with no pending
@@ -38,6 +47,7 @@ every message (``deliver(source_id=...)``), so per-source rules apply to it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import imaplib
 import logging
 import time
@@ -62,6 +72,7 @@ from specivo.services.inbound_mail.parsing import delivered_to, header_block
 from specivo.services.inbound_mail.settings import mail_in_enabled
 from specivo.services.inbound_mail.sources.delivery import DeliveryRefusedError, deliver
 from specivo.services.inbound_mail.sources.imap_client import (
+    CommandDeadlineError,
     Connector,
     ImapConfig,
     ImapError,
@@ -83,6 +94,12 @@ BACKOFF_AFTER = 3
 BACKOFF_MAX_SECONDS = 3600
 #: The longest one command of "test connection" may take (it runs in the API process), in seconds.
 CHECK_COMMAND_SECONDS = 20.0
+#: The longest the whole "test connection" may take, in seconds.
+CHECK_LIFETIME_SECONDS = 60.0
+#: How long a connection may outlive the run's time budget (the command running then, the logout), in seconds.
+CONNECTION_GRACE_SECONDS = 30.0
+#: Runs in a row failing on the same message after which the poller passes it.
+STUCK_AFTER = 3
 
 Clock = Callable[[], float]
 
@@ -104,13 +121,15 @@ class PollResult:
     skipped: str | None = None
     #: The failure recorded on the source.
     error: str | None = None
+    #: UIDs passed after failing :data:`STUCK_AFTER` runs in a row (left in the mailbox, marked seen).
+    passed: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class _Snapshot:
     id: int
     config: ImapConfig
-    password: str
+    password: str = field(repr=False)
     state: dict[str, Any]
 
 
@@ -123,8 +142,13 @@ class _Run:
     deadline: float
     clock: Clock
     result: PollResult
+    #: When every connection of the run must be over (``time.monotonic``).
+    end: float
     mailbox: Mailbox | None = None
     state: dict[str, Any] = field(default_factory=dict)
+    #: The message being taken, and the first one this run took.
+    current_uid: int | None = None
+    first_uid: int | None = None
 
     @property
     def box(self) -> Mailbox:
@@ -144,6 +168,7 @@ class _Run:
             timeout=get_settings().mail_in_imap_timeout_seconds,
             address=self.address,
             connect=self.connect,
+            lifetime=max(self.end - time.monotonic(), 1.0),
         )
 
     async def close(self) -> None:
@@ -300,10 +325,13 @@ def _no_headers(run: _Run, uid: int) -> bytes:
 async def _header(run: _Run, uid: int) -> bytes | None:
     """The header block of message *uid*; a stand-in when the server sent more than a header may be."""
     try:
-        return await asyncio.to_thread(run.box.fetch_header, uid)
+        header = await asyncio.to_thread(run.box.fetch_header, uid)
     except LiteralTooLargeError:
         await _reopen(run)
         return _no_headers(run, uid)
+    if header is None and await asyncio.to_thread(run.box.exists, uid):  # there, but not in a form we read
+        return _no_headers(run, uid)
+    return header
 
 
 async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) -> None:
@@ -328,6 +356,49 @@ async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) ->
         else:
             await asyncio.to_thread(run.box.after_fetch, run.snapshot.config, uid)
     run.state["last_uid"] = uid
+    run.state.pop("stuck", None)
+    await _save_cursor(session, run)
+
+
+def _attempts(run: _Run, uid: int) -> int:
+    """How many runs in a row failed on message *uid*."""
+    stuck = run.state.get("stuck")
+    if isinstance(stuck, dict) and stuck.get("uid") == uid:
+        return int(stuck.get("attempts", 0))
+    return 0
+
+
+def _counts_against_message(exc: BaseException) -> bool:
+    """A failure of the message itself, not of the network or the folder."""
+    if isinstance(exc, LiteralTooLargeError | CommandDeadlineError):
+        return True
+    return isinstance(exc, ImapError) and exc.reason == "imap_error"
+
+
+async def _count_failure(session: AsyncSession, run: _Run, exc: BaseException) -> None:
+    """Count *exc* against the message it happened on, when the run had all its time for it."""
+    uid = run.current_uid
+    if uid is None or uid != run.first_uid or not _counts_against_message(exc):
+        return
+    run.state["stuck"] = {"uid": uid, "attempts": _attempts(run, uid) + 1}
+    await session.rollback()
+    await _save_cursor(session, run)
+
+
+async def _pass(session: AsyncSession, run: _Run, uid: int) -> None:
+    """Move the cursor past message *uid*, which failed :data:`STUCK_AFTER` runs in a row; it stays in the mailbox."""
+    with contextlib.suppress(ImapError):  # the note says it was passed; marking it is only a courtesy
+        await asyncio.to_thread(run.box.mark_seen, uid)
+    logger.warning(
+        "Mail source %d: passed UID %d after %d failed runs",
+        run.snapshot.id,
+        uid,
+        STUCK_AFTER,
+        extra={"source_id": run.snapshot.id},
+    )
+    run.result.passed.append(uid)
+    run.state["last_uid"] = uid
+    run.state.pop("stuck", None)
     await _save_cursor(session, run)
 
 
@@ -348,12 +419,18 @@ async def _read_folder(session: AsyncSession, run: _Run) -> None:
         if run.clock() >= run.deadline:
             run.result.stopped = "time"
             return
+        if _attempts(run, uid) >= STUCK_AFTER:
+            await _pass(session, run, uid)
+            continue
+        run.current_uid = uid
+        run.first_uid = uid if run.first_uid is None else run.first_uid
         try:
             await _take(session, run, uid, sizes.get(uid))
         except DeliveryRefusedError as exc:
             await session.rollback()
             run.result.stopped = exc.reason
             return
+        run.current_uid = None
 
 
 def _refusal_note(reason: str | None) -> str | None:
@@ -365,27 +442,44 @@ def _refusal_note(reason: str | None) -> str | None:
     return notes.get(reason or "")
 
 
+def _note(result: PollResult) -> str | None:
+    note = _refusal_note(result.stopped)
+    if note is None and result.passed:
+        uids = ", ".join(map(str, result.passed))
+        note = f"Passed UID {uids} after {STUCK_AFTER} failed runs; left in the mailbox, marked seen"
+    return note
+
+
 async def _poll(
-    session: AsyncSession, snapshot: _Snapshot, result: PollResult, *, deadline: float, clock: Clock, connect: Connector
+    session: AsyncSession,
+    snapshot: _Snapshot,
+    result: PollResult,
+    *,
+    deadline: float,
+    clock: Clock,
+    connect: Connector,
+    lifetime: float,
 ) -> None:
     await _set(session, snapshot.id, last_polled_at=utcnow())
     run: _Run | None = None
     try:
         address = await resolve_address(snapshot.config)
-        run = _Run(snapshot, address, connect, deadline, clock, result)
+        run = _Run(snapshot, address, connect, deadline, clock, result, time.monotonic() + lifetime)
         await run.open()
         await _read_folder(session, run)
     except StoreFailedError as exc:
         result.error = str(exc)
     except _MAILBOX_ERRORS as exc:
         result.error = describe_failure(exc, snapshot.config, snapshot.password)
+        if run is not None:
+            await _count_failure(session, run, exc)
     finally:
         if run is not None:
             await run.close()
     if result.error is not None:
         await _record_failure(session, snapshot.id, result.error)
     elif result.stopped not in ("disabled", "inactive_source"):
-        await _record_success(session, snapshot.id, _refusal_note(result.stopped))
+        await _record_success(session, snapshot.id, _note(result))
 
 
 async def poll_source(
@@ -407,15 +501,25 @@ async def poll_source(
     stub). A failure of the mailbox is recorded on the source and returned in
     :attr:`PollResult.error`; a database error is raised.
     """
-    budget = clock() + get_settings().mail_in_poll_source_seconds
+    now = clock()
+    budget = now + get_settings().mail_in_poll_source_seconds
     until = budget if deadline is None else min(budget, deadline)
+    lifetime = until - now + CONNECTION_GRACE_SECONDS
     # The lock first, then the read: a snapshot taken before it could hold a cursor another poll moved since.
     async with try_advisory_lock(lock_engine, int(LockNamespace.MAIL_IN_SOURCE_POLL), source_id) as acquired:
         if not acquired:
             return PollResult(source_id=source_id, skipped="busy")
         snapshot, result = await _start(session, source_id, force=force)
         if snapshot is not None:
-            await _poll(session, snapshot, result, deadline=until, clock=clock, connect=connect or open_connection)
+            await _poll(
+                session,
+                snapshot,
+                result,
+                deadline=until,
+                clock=clock,
+                connect=connect or open_connection,
+                lifetime=lifetime,
+            )
     return result
 
 
@@ -514,6 +618,7 @@ async def check_connection(source: MailSource, *, connect: Connector | None = No
             address=address,
             connect=connect or open_connection,
             command_seconds=CHECK_COMMAND_SECONDS,
+            lifetime=CHECK_LIFETIME_SECONDS,
         )
         try:
             _uidvalidity, count = mailbox.select(config.folder)

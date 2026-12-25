@@ -30,7 +30,8 @@ _PURGE_LOCK_KEY = "specivo:purge_inbound_mail"
 _PURGE_LOCK_TIMEOUT = 3600
 _POLL_LOCK_KEY = "specivo:poll_mail_sources"
 _POLL_LOCK_TIMEOUT = 600
-#: A run stops starting sources after this long; the lock outlives it by the longest single step.
+#: A run stops starting sources after this long. Each IMAP connection ends at most
+#: ``imap.CONNECTION_GRACE_SECONDS`` (30) later, so the lock outlives the run.
 POLL_RUN_SECONDS = 480
 
 

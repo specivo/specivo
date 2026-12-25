@@ -39,6 +39,8 @@ class ScriptedImapServer:
         self.flood: set[int] = set()
         self.drip: set[int] = set()
         self.drip_delay = 0.05
+        #: Bytes of an unsolicited ``* XJUNK`` literal sent ahead of every answer.
+        self.junk_size = 0
         self.seen: set[int] = set()
         self.logins = 0
         self.commands: list[bytes] = []
@@ -72,6 +74,8 @@ class ScriptedImapServer:
                     return
                 tag, _, rest = line.rstrip(b"\r\n").partition(b" ")
                 self.commands.append(rest)
+                if self.junk_size:
+                    connection.sendall(f"* XJUNK {{{self.junk_size}}}\r\n".encode() + b"j" * self.junk_size + b"\r\n")
                 if not self._answer(connection, reader, tag, rest):
                     return
 

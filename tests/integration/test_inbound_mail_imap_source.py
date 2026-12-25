@@ -944,3 +944,69 @@ async def test_an_empty_uid_range_moves_the_cursor_and_the_next_run_goes_on(
     second = await _poll(db_session, db_engine, server, source.id)
     assert (second.stored, second.stopped) == (1, None)
     assert (await _source(db_session, source.id)).state["last_uid"] == 60
+
+
+async def test_an_oversized_message_whose_header_cannot_be_read_is_recorded_not_skipped(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    server.lie_about_size[1] = 2 * _MB
+    server.unreadable.add(1)  # the header fetch comes back without a literal
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.too_large, result.error) == (1, None)
+    [row] = await _messages(db_session)
+    assert (row.reason, row.subject) == ("too_large", None)
+    assert server.message(1).flags == {"\\Seen"}
+
+
+async def test_a_message_that_fails_again_and_again_is_passed_and_left_in_the_mailbox(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session, after_fetch="delete")
+    server.add(_mail(1))
+    server.add(_mail(2))
+    server.unreadable.add(1)
+
+    failures = [await _poll(db_session, db_engine, server, source.id, force=True) for _ in range(imap.STUCK_AFTER)]
+    passed = await _poll(db_session, db_engine, server, source.id, force=True)
+
+    assert all(f.error is not None and f.stored == 0 for f in failures)
+    assert (passed.error, passed.stored, passed.passed) == (None, 1, [1])
+    fresh = await _source(db_session, source.id)
+    assert fresh.state["last_uid"] == 2
+    assert "stuck" not in fresh.state
+    assert "UID 1" in (fresh.last_error or "")
+    kept = server.message(1)
+    assert kept is not None and kept.flags == {"\\Seen"}  # never deleted, only marked seen
+
+
+async def test_a_network_failure_never_counts_against_a_message(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    for _ in range(imap.STUCK_AFTER + 1):
+        server.fail_once["UID FETCH 1 (BODY"] = imaplib.IMAP4.abort("connection reset")
+        await _poll(db_session, db_engine, server, source.id, force=True)
+
+    result = await _poll(db_session, db_engine, server, source.id, force=True)
+
+    assert (result.stored, result.passed) == (1, [])
+
+
+async def test_each_connection_lives_no_longer_than_the_run(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_poll_source_seconds", 40)
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+
+    await _poll(db_session, db_engine, server, source.id)
+
+    [lifetime] = server.lifetimes
+    assert lifetime is not None
+    assert 40 < lifetime <= 40 + imap.CONNECTION_GRACE_SECONDS

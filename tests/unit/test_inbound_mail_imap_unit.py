@@ -14,7 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from specivo.services.inbound_mail.parsing import delivered_to
-from specivo.services.inbound_mail.sources import imap_client
+from specivo.services.inbound_mail.sources import imap_client, imap_wire
 from specivo.services.inbound_mail.sources.imap import BACKOFF_AFTER, BACKOFF_MAX_SECONDS, next_poll_at
 from specivo.services.inbound_mail.sources.imap_client import (
     ImapError,
@@ -122,6 +122,7 @@ class _Recorder:
         ssl_context: ssl.SSLContext,
         timeout: float,
         command_seconds: float,
+        lifetime: float | None = None,
     ) -> object:
         assert ssl_context.verify_mode == ssl.CERT_REQUIRED
         assert ssl_context.check_hostname
@@ -129,7 +130,15 @@ class _Recorder:
         return SimpleNamespace(capabilities=())
 
     def plain_class(
-        self, host: str, port: int, *, address: str, max_literal: int, timeout: float, command_seconds: float
+        self,
+        host: str,
+        port: int,
+        *,
+        address: str,
+        max_literal: int,
+        timeout: float,
+        command_seconds: float,
+        lifetime: float | None = None,
     ) -> object:
         self.calls.append(("IMAP4", (host, port, address, timeout)))
         recorder = self
@@ -540,11 +549,20 @@ def scripted():
         server.close()
 
 
-def _open_real(port: int, *, timeout: float = 5.0, command_seconds: float | None = None) -> Mailbox:
+def _open_real(
+    port: int, *, timeout: float = 5.0, command_seconds: float | None = None, lifetime: float | None = None
+) -> Mailbox:
     from tests.fixtures import imap_socket_server as wire
 
     config = imap_config(host="imap.example.com", port=port, tls="none", username=wire.USERNAME)
-    mailbox = Mailbox.open(config, wire.PASSWORD, timeout=timeout, address="127.0.0.1", command_seconds=command_seconds)
+    mailbox = Mailbox.open(
+        config,
+        wire.PASSWORD,
+        timeout=timeout,
+        address="127.0.0.1",
+        command_seconds=command_seconds,
+        lifetime=lifetime,
+    )
     mailbox.select("INBOX")
     return mailbox
 
@@ -564,7 +582,7 @@ def test_many_short_lines_past_the_cap_end_the_command(scripted, monkeypatch: py
     from specivo.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
-    monkeypatch.setattr(imap_client, "ANSWER_ALLOWANCE", 1024)
+    monkeypatch.setattr(imap_wire, "ANSWER_ALLOWANCE", 1024)
     server = scripted({1: _SMALL})
     server.flood.add(1)  # 3000 lines of 1 KB, each far under the cap
     mailbox = _open_real(server.port)
@@ -634,7 +652,7 @@ async def test_plain_text_is_refused_for_a_public_host() -> None:
 def test_a_non_ascii_password_without_auth_plain_is_a_config_error() -> None:
     server = FakeServer(capabilities=("IMAP4REV1",))
 
-    def connect(config, timeout, address, *, command_seconds=None):
+    def connect(config, timeout, address, *, command_seconds=None, lifetime=None):
         connection = server.connector()(config, timeout, address)
 
         def login(user: str, password: str):
@@ -834,3 +852,128 @@ def test_starttls_drops_what_was_learnt_before_tls_and_asks_again() -> None:
         connection.sock.close()
     assert sent == ["STARTTLS", "CAPABILITY"]
     assert connection.capabilities == ("IMAP4REV1", "AUTH=PLAIN", "UIDPLUS")
+
+
+# ---------------------------------------------------------------------------
+# Whole-connection bounds: kept answers, lifetime, logout, malformed answers
+# ---------------------------------------------------------------------------
+
+
+def test_unsolicited_answers_are_not_kept_from_one_command_to_the_next(scripted) -> None:
+    server = scripted({1: _SMALL})
+    server.junk_size = 4096  # an untagged literal nobody asked for, ahead of every answer
+    mailbox = _open_real(server.port)
+    for _ in range(5):
+        mailbox.uids_after(0, 10)
+    kept = mailbox._connection.untagged_responses.get("XJUNK", [])  # type: ignore[attr-defined]
+    assert len([literal for literal in kept if isinstance(literal, tuple)]) <= 1  # the last command's only
+
+
+def test_the_connection_lifetime_ends_a_command_with_time_left_on_its_own_deadline(scripted) -> None:
+    server = scripted({1: _SMALL})
+    server.drip.add(1)
+    mailbox = _open_real(server.port, timeout=5.0, command_seconds=100.0, lifetime=1.0)
+    started = time.monotonic()
+    with pytest.raises(imap_client.CommandDeadlineError):
+        mailbox.fetch(1)
+    assert time.monotonic() - started < 4
+
+
+def test_the_lifetime_watchdog_cuts_a_socket_stuck_outside_any_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    shut: list[int] = []
+
+    class _Socket:
+        def shutdown(self, how: int) -> None:
+            shut.append(how)
+
+        def settimeout(self, value: float | None) -> None:
+            pass
+
+    monkeypatch.setattr(imap_client.socket, "create_connection", lambda address, timeout=None: _Socket())
+    connection = object.__new__(imap_client._PlainConnection)
+    connection.port = 143
+    connection._setup("8.8.4.4", 100, 5.0, 100.0, 0.05)
+    connection._connect_socket(5.0)
+    time.sleep(0.3)
+    assert shut == [socket.SHUT_RDWR]
+    assert connection.refusal == "deadline"
+
+
+def test_after_a_refusal_close_sends_no_logout(scripted) -> None:
+    server = scripted({1: _SMALL})
+    server.huge.add(1)
+    mailbox = _open_real(server.port)
+    with pytest.raises(imap_client.LiteralTooLargeError):
+        mailbox.fetch(1)
+    started = time.monotonic()
+    mailbox.close()
+    assert time.monotonic() - started < 1
+    assert not [c for c in server.commands if c.upper().startswith(b"LOGOUT")]
+
+
+def test_each_command_starts_with_the_full_socket_timeout() -> None:
+    timeouts: list[float | None] = []
+    connection = object.__new__(imap_client._PlainConnection)
+    connection._setup("8.8.4.4", 100, 7.0, 100.0)
+    connection.sock = SimpleNamespace(settimeout=timeouts.append)  # type: ignore[assignment]
+    connection._start_budget()
+    assert timeouts == [7.0]
+
+
+def test_a_second_literal_past_the_budget_is_refused_before_it_is_read() -> None:
+    connection = object.__new__(imap_client._PlainConnection)
+    connection._setup("8.8.4.4", 100, 5.0, 100.0)
+    connection._readbuf = []
+    connection._spent = 100 + imap_wire.ANSWER_ALLOWANCE - 10
+    with pytest.raises(imap_client.LiteralTooLargeError):
+        connection.read(50)  # no socket: reading anything would fail differently
+
+
+def test_a_uid_past_32_bits_from_an_open_ended_search_is_dropped() -> None:
+    server = FakeServer()
+    server.no_uidnext = True
+    server.stray_uids = [2**40]
+    mailbox = _mailbox(server)
+    assert mailbox.uids_after(0, 10) == []
+
+
+def test_a_huge_number_in_an_answer_is_no_size_not_a_crash() -> None:
+    server = FakeServer()
+    server.add(b"Subject: one\r\n\r\nbody\r\n")
+    mailbox = _mailbox(server)
+    mailbox._connection.uid = lambda *args: ("OK", [b"1 (UID 1 RFC822.SIZE " + b"9" * 5000 + b")"])  # type: ignore[method-assign]
+    assert mailbox.sizes([1]) == {}  # no size: the fetch is bounded anyway
+
+
+def test_a_uidnext_sent_as_a_literal_is_a_malformed_answer_not_a_crash() -> None:
+    server = FakeServer()
+    mailbox = Mailbox.open(imap_config(), PASSWORD, timeout=5.0, address="8.8.4.4", connect=server.connector())
+    answer = mailbox._connection.response
+
+    def response(code: str):
+        return (code, [(b"UIDNEXT {2}", b"12")]) if code == "UIDNEXT" else answer(code)
+
+    mailbox._connection.response = response  # type: ignore[method-assign]
+    with pytest.raises(ImapError):
+        mailbox.select("INBOX")
+
+
+def test_an_answer_imaplib_cannot_parse_is_a_malformed_answer_not_a_crash() -> None:
+    server = FakeServer()
+    server.add(b"Subject: one\r\n\r\nbody\r\n")
+    mailbox = _mailbox(server)
+
+    def uid(*args: str):
+        raise ValueError("Exceeds the limit (4300 digits) for integer string conversion")
+
+    mailbox._connection.uid = uid  # type: ignore[method-assign]
+    with pytest.raises(ImapError) as refused:
+        mailbox.uids_after(0, 10)
+    assert refused.value.reason == "imap_error"
+
+
+def test_the_snapshot_repr_never_shows_the_password() -> None:
+    from specivo.services.inbound_mail.sources.imap import _Snapshot
+
+    snapshot = _Snapshot(1, imap_config(), PASSWORD, {})
+    assert PASSWORD not in repr(snapshot)
