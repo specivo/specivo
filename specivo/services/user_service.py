@@ -41,6 +41,7 @@ from specivo.services.account_recovery_links import invalidate_email_changes, in
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.calendar_feed_revocation import ensure_admin_session, revoke_all_feeds
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.session_service import SessionService
 
 if TYPE_CHECKING:
@@ -209,6 +210,7 @@ class UserService:
         if user.is_admin and user.status == "active" and not await another_active_admin_exists(db, user.id):
             raise LastActiveAdminError()
 
+        await bump_mail_reply_epoch(db, user)
         user.status = "deactivated"
         user.deactivation_reason = reason[:64]
         await db.flush()

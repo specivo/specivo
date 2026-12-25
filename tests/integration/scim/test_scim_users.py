@@ -263,6 +263,7 @@ async def test_entra_patch_attributes(scim: ScimClient, db_session: AsyncSession
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["emails"][0]["value"] == "updatedEmail@example.com"
+    assert await db_session.scalar(select(User.mail_reply_epoch).where(User.email == body["emails"][0]["value"])) == 1
     assert body["displayName"] == "givenName updatedFamilyName"
 
 

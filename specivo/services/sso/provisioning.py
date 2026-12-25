@@ -77,6 +77,7 @@ from specivo.core.utils import utcnow
 from specivo.models.scim import ScimResource
 from specivo.models.sso import SsoProvider, UserIdentity
 from specivo.models.user import User
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.sso import events
 from specivo.services.sso.claims import email_verified as _email_verified
 from specivo.services.sso.claims import read_groups
@@ -313,6 +314,7 @@ async def _refresh_profile(
         elif await _email_taken(db, email, except_user_id=user.id):
             logger.info("sso.profile.email_conflict provider=%s user_id=%s sub=%s", provider.slug, user.id, sub_hash)
         else:
+            await bump_mail_reply_epoch(db, user)
             user.email = email
             user.email_verified_at = utcnow()
 

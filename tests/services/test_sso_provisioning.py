@@ -214,6 +214,7 @@ async def test_trusted_verified_email_change_marks_the_new_address_verified(
 
     await db_session.refresh(user)
     assert user.email == "prv-addr-new@example.com"
+    assert user.mail_reply_epoch == 1
     assert user.email_verified_at is not None
     assert user.email_verified_at != VERIFIED_AT
 
