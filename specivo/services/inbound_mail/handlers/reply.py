@@ -15,6 +15,7 @@ from starlette.datastructures import Headers
 
 from specivo.core import mail_reply_token, utils
 from specivo.core.config import get_settings
+from specivo.core.constants import MAX_FILES_PER_COMMENT
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.models.inbound_mail import InboundMessage, InboundReason, InboundStatus
 from specivo.models.issue import Issue
@@ -60,6 +61,16 @@ class _Reply:
     trust: str = "capability"
     issue: Issue | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    skipped_filenames: list[str] = field(default_factory=list)
+
+    def notice(self, template: str) -> Notice:
+        return Notice(
+            self.owner.id,
+            template,
+            issue_id=self.payload.issue_id,
+            owner_epoch=self.owner.mail_reply_epoch,
+            skipped_filenames=tuple(self.skipped_filenames[:MAX_FILES_PER_COMMENT]),
+        )
 
 
 class ReplyHandler(InboundHandler):
@@ -72,6 +83,17 @@ class ReplyHandler(InboundHandler):
         addresses = (*mail.envelope_to, *mail.delivered_to, *mail.to, *mail.cc)
         candidates = mail_reply_token.find_tokens(addresses, references, mail.reply_address_template)
         return Claim({"token": candidates[0][0]}) if candidates else None
+
+    async def core_refusal_notice(
+        self, session: AsyncSession, mail: ParsedMail, message: InboundMessage, reason: InboundReason
+    ) -> Notice | None:
+        claim = self.claim(mail, message)
+        if claim is None:
+            return None
+        reply = await _authenticate(session, claim.data.get("token"))
+        if isinstance(reply, Outcome):
+            return None
+        return await _notice(session, reply, reason)
 
     @override
     async def process(self, session: AsyncSession, mail: ParsedMail, message: InboundMessage, claim: Claim) -> Outcome:
@@ -272,7 +294,7 @@ async def _notice(session: AsyncSession, reply: _Reply, reason: InboundReason) -
             previous = previous.where(InboundMessage.project_id == project_id)
         if await session.scalar(previous.limit(1)) is not None:
             return None
-    return Notice(to_user_id=reply.owner.id, template=reason)
+    return reply.notice(reason)
 
 
 async def _refuse(session: AsyncSession, reply: _Reply, message_id: int, reason: InboundReason) -> Outcome:
@@ -295,6 +317,7 @@ def _uploads(mail: EmailMessage, stack: ExitStack, reply: _Reply) -> list[Upload
     selected, skipped = select_attachments(mail, max_file_size=limit)
     # Reasons are safe to store. Filenames are uncontrolled mail content.
     refusals = [{"reason": part.reason} for part in skipped]
+    reply.skipped_filenames.extend(part.filename for part in skipped[:MAX_FILES_PER_COMMENT])
     uploads = []
     for part in selected:
         file = stack.enter_context(part.open())
@@ -302,6 +325,7 @@ def _uploads(mail: EmailMessage, stack: ExitStack, reply: _Reply) -> list[Upload
         file.seek(0)
         if reason := attachment_upload_refusal(part.content_type, size, limit):
             refusals.append({"reason": reason})
+            reply.skipped_filenames.append(part.filename)
         else:
             uploads.append(
                 UploadFile(
@@ -342,7 +366,7 @@ async def _create_comment(
             issue_id=issue.id,
             journal_id=saved.journal.id,
             notice=(
-                Notice(reply.owner.id, "skipped_attachments")
+                reply.notice("skipped_attachments")
                 if "skipped_attachments" in reply.details and reply.settings.rejection_notices == "on"
                 else None
             ),

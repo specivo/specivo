@@ -208,6 +208,10 @@ class InboundMessage(Base):
         ),
         CheckConstraint("attempts >= 0", name="ck_inbound_messages_attempts"),
         CheckConstraint("raw_size >= 0", name="ck_inbound_messages_raw_size"),
+        CheckConstraint(
+            "notice_sent_at IS NULL OR (processed_at IS NOT NULL AND classification IS NOT DISTINCT FROM 'normal')",
+            name="ck_inbound_messages_notice_sent",
+        ),
         # The log (newest first) and the retention purges (oldest first). A B-tree, not a BRIN:
         # the purges delete in batches, and a BRIN bitmap scan would read the deleted ranges again.
         Index("ix_inbound_messages_received_at", "received_at", "id"),

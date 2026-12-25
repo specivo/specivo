@@ -62,6 +62,8 @@ def send_notification_email(
     body_html: str,
     body_plain: str | None = None,
     headers: dict[str, str] | None = None,
+    *,
+    inbound_notice: tuple[int, int, int | None] | None = None,
 ) -> None:
     """Send a notification email via SMTP.
 
@@ -79,6 +81,9 @@ def send_notification_email(
     # Celery's eager execution builds a fresh request without the publish options.
     self.request.argsrepr = _EMAIL_ARGUMENTS_REPR
     self.request.kwargsrepr = _EMAIL_KEYWORD_ARGUMENTS_REPR
+
+    if inbound_notice is not None and not run_async(_notice_still_deliverable(*inbound_notice, to_email=to_email)):
+        return
 
     sent = False
     try:
@@ -105,6 +110,7 @@ def send_notification_email(
         # cannot chain an SMTP response that quoted the message.
         failure = exc
     else:
+        _record_notice_delivery(inbound_notice)
         logger.info("Notification email sent to %s: %s", to_email, msg["Subject"])
         return
 
@@ -114,6 +120,7 @@ def send_notification_email(
     error = NotificationEmailError(type(failure).__name__) if protected else failure
     if sent:
         # The server accepted the mail. Retrying would deliver it a second time.
+        _record_notice_delivery(inbound_notice)
         logger.warning("Email to %s sent, but closing the SMTP session failed: %s", to_email, error)
         return
     if not _is_transient(failure):
@@ -121,6 +128,34 @@ def send_notification_email(
         raise error
     logger.warning("Failed to send email to %s: %s", to_email, error)
     raise self.retry(exc=error)
+
+
+async def _notice_still_deliverable(message_id: int, epoch: int, issue_id: int | None, *, to_email: str) -> bool:
+    from specivo.services.inbound_mail.notices import still_deliverable
+
+    try:
+        async with task_session() as session:
+            return await still_deliverable(session, message_id, epoch, issue_id, to_email)
+    except Exception as exc:  # noqa: BLE001 - eligibility must fail closed
+        logger.warning("Inbound notice %d eligibility check failed (%s)", message_id, type(exc).__name__)
+        return False
+
+
+def _record_notice_delivery(inbound_notice: tuple[int, int, int | None] | None) -> None:
+    if inbound_notice is None:
+        return
+    message_id = inbound_notice[0]
+
+    async def record() -> None:
+        from specivo.services.inbound_mail.notices import record_sent
+
+        async with task_session() as session:
+            await record_sent(session, message_id)
+
+    try:
+        run_async(record())
+    except Exception as exc:  # noqa: BLE001 - SMTP already accepted the notice, so do not retry
+        logger.warning("Inbound notice %d timestamp could not be saved (%s)", message_id, type(exc).__name__)
 
 
 def _is_transient(exc: BaseException) -> bool:

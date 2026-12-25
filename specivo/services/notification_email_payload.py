@@ -90,7 +90,7 @@ class IssueMail:
         return max(0, self.event_count - len(self.events))
 
 
-def _render_email(template_name: str, **context: object) -> str:
+def render_email(template_name: str, **context: object) -> str:
     """Render an email body from a Jinja2 template in ``_shared/email/``."""
     template = _email_env.get_template(f"email/{template_name}")
     return template.render(**context)
@@ -168,8 +168,8 @@ def build_payload(mail: IssueMail) -> NotificationPayload:
         actor_id=mail.actor_id or 0,
         title=str(title.format(**ctx)),
         body_plain=body_plain,
-        body_html=_render_email("issue_event.html", **body),
-        body_text=_render_email("issue_event.txt", **body),
+        body_html=render_email("issue_event.html", **body),
+        body_text=render_email("issue_event.txt", **body),
         issue_key=mail.issue_key,
         issue_subject=mail.issue_subject,
         comment_text=last_comment.comment_text if last_comment is not None else None,

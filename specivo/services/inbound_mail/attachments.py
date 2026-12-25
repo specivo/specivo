@@ -60,7 +60,8 @@ class SkippedAttachment:
     reason: str
 
 
-def _safe_filename(raw: str | None) -> str:
+def safe_filename(raw: str | None) -> str:
+    """Give an incoming filename a bounded, single-component display name."""
     basename = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
     clean = "".join(char for char in basename if unicodedata.category(char) not in _FILENAME_CONTROLS)
     name = unicodedata.normalize("NFC", clean.strip())
@@ -122,7 +123,7 @@ def select_attachments(
     skipped: list[SkippedAttachment] = []
     for part in iter_parts(mail):
         raw_filename = part.get_filename()
-        filename = _safe_filename(raw_filename)
+        filename = safe_filename(raw_filename)
         disposition = part.get_content_disposition()
         content_type = part.get_content_type()
         reason = _structural_refusal(part, filename, disposition)

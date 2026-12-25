@@ -1,0 +1,10 @@
+{{ sentence }}
+{% if filenames %}
+{% for filename in filenames -%}
+{{ filename }}
+{% endfor %}
+{% endif %}
+{% if issue_key %}
+{{ issue_key }}{% if url %}
+{{ url }}{% endif %}
+{% endif %}

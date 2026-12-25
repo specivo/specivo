@@ -141,6 +141,7 @@ PREFIXED_URL_EXPRESSIONS: dict[str, str] = {
     "sign_in_url()": "login_url_for() prefixes the login page; next is the request path",
     "_shared/email/account_notice.html:action_url": "absolute: public_url() (APP_URL + prefix)",
     "_shared/email/issue_event.html:url": "absolute: public_url() (APP_URL + prefix)",
+    "_shared/email/inbound_notice.html:url": "absolute: public_url() (APP_URL + prefix)",
     "_shared/email/password_reset.html:reset_url": "absolute: public_url() (APP_URL + prefix)",
     "themes/default/base.html:canonical_url": "absolute: APP_URL + the request path",
     "themes/default/components/app_url_warning.html:notice.guide_url": "absolute: the online guide",

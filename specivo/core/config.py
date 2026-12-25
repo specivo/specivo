@@ -385,6 +385,8 @@ class Settings(BaseSettings):
     mail_in_max_message_mb: int = Field(default=25, ge=1, le=100)
     mail_in_reply_user_per_hour: int = Field(default=30, ge=1)
     mail_in_reply_issue_per_hour: int = Field(default=60, ge=1)
+    mail_in_notice_per_hour: int = Field(default=3, ge=1)
+    mail_in_notice_per_day: int = Field(default=10, ge=1)
     mail_in_raw_retention_days: int = Field(default=30, ge=1, le=365)
     mail_in_log_retention_days: int = Field(default=400, ge=30, le=3650)
     # Mail sources (``specivo.services.inbound_mail.sources``): requests per

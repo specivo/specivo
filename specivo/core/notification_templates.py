@@ -86,6 +86,23 @@ MENTION_IN_APP_TITLE = _l("[{issue_key}] {actor_name} mentioned you")
 EMAIL_VIEW_ISSUE = _l("View issue")
 EMAIL_VIEW_COMMENT = _l("View comment")
 EMAIL_REPLY_FOOTER = _l("Reply to this e-mail to add a comment.")
+
+# Reply-by-email feedback to the token owner.
+INBOUND_NOTICE_SUBJECT = _l("Your reply by email")
+INBOUND_NOTICE_TOKEN_EXPIRED = _l("Your reply address has expired.")
+INBOUND_NOTICE_SENDER_MISMATCH = _l("Your reply was refused because it came from {sender}.")
+INBOUND_NOTICE_SENDER_UNKNOWN = _l("Your reply was refused because it did not identify a single sender.")
+INBOUND_NOTICE_AUTH_FAILED = _l("Your reply did not pass email authentication.")
+INBOUND_NOTICE_FEATURE_OFF = _l("Reply by email is turned off.")
+INBOUND_NOTICE_ISSUE_UNAVAILABLE = _l("The issue is no longer available to you.")
+INBOUND_NOTICE_PERMISSION_DENIED = _l("You no longer have permission to comment on this issue.")
+INBOUND_NOTICE_RATE_LIMITED = _l("You have reached the limit for replies by email.")
+INBOUND_NOTICE_EMPTY_REPLY = _l("Your reply did not contain a comment or an accepted attachment.")
+INBOUND_NOTICE_INVALID_CONTENT = _l("Your reply could not be added because its content was invalid.")
+INBOUND_NOTICE_TOO_LARGE = _l("Your reply was too large to process.")
+INBOUND_NOTICE_FAILED = _l("Your reply could not be processed, so please comment on the web.")
+INBOUND_NOTICE_SKIPPED_ATTACHMENTS = _l("Your comment was added with the following attachments skipped.")
+
 # Heads the list of files sent with a comment.
 EMAIL_ATTACHED_FILES = _l("Attached files:")
 # Closes a mail that covers more events than the notification still keeps.
