@@ -77,7 +77,9 @@ async def _stored(
 
 
 async def _raw_reads(db: AsyncSession) -> list[SecurityAuditLog]:
-    stmt = only_own_audit_rows(select(SecurityAuditLog).where(SecurityAuditLog.event_type == "inbound_message_raw_read"))
+    stmt = only_own_audit_rows(
+        select(SecurityAuditLog).where(SecurityAuditLog.event_type == "inbound_message_raw_read")
+    )
     return list((await db.scalars(stmt)).all())
 
 
@@ -129,7 +131,9 @@ async def test_trusting_a_source_later_does_not_trust_mail_it_already_delivered(
     await _trust_settings(db_session)
     minted = await http_source(db_session)
     accepted = await accept(db_session, build_message(headers=[AUTH_HEADER]), source=minted.source)
-    await db_session.execute(update(MailSource).where(MailSource.id == minted.source.id).values(trust_auth_results=True))
+    await db_session.execute(
+        update(MailSource).where(MailSource.id == minted.source.id).values(trust_auth_results=True)
+    )
     await db_session.commit()
 
     await run_pipeline(db_session, accepted.message_id)
@@ -192,6 +196,31 @@ async def test_the_detail_never_shows_a_reply_token_in_a_recipient(
     listed = await admin_client.get("/api/v1/admin/inbound-mail/messages/")
     assert listed.status_code == 200, listed.text
     assert TOKEN not in listed.text
+
+
+@pytest.mark.parametrize(
+    ("template", "address", "shown"),
+    [
+        # The template changed since the mail arrived: an old glued token still never shows.
+        ("replies+{token}@example.org", f"reply{TOKEN}@example.org", "***@example.org"),
+        ("replies+{token}@example.org", f"Reply{TOKEN.upper()}x9@example.org", "***@example.org"),
+        ("replies+{token}@example.org", f"a.reply{TOKEN}z.b@example.org", "a.***.b@example.org"),
+        # The template in force renders it: only the token goes.
+        ("reply{token}@example.org", f"reply{TOKEN}@example.org", "reply***@example.org"),
+        ("replies+{token}@example.org", "tracker@example.com", "tracker@example.com"),
+    ],
+)
+async def test_a_glued_or_old_template_token_is_redacted_too(
+    admin_client: AsyncClient, db_session: AsyncSession, template: str, address: str, shown: str
+) -> None:
+    await SettingsService().set_many(db_session, {ADDRESS_TEMPLATE: template})
+    row = await _stored(db_session, build_message(), envelope_to=[address])
+
+    resp = await admin_client.get(f"/api/v1/admin/inbound-mail/messages/{row.id}/")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["envelope_to"] == [shown]
+    assert TOKEN not in resp.text.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -266,29 +295,51 @@ async def _mail_comment(db: AsyncSession, author: User) -> tuple[Issue, Journal]
     db.add(issue)
     await db.flush()
     journal = Journal(
-        issue_id=issue.id, project_id=project.id, user_id=author.id, notes="Confirmed by mail.", sequence=1, source="email"
+        issue_id=issue.id,
+        project_id=project.id,
+        user_id=author.id,
+        notes="Confirmed by mail.",
+        sequence=1,
+        source="email",
     )
     db.add(journal)
     await db.commit()
     return issue, journal
 
 
-async def test_an_admin_opening_someone_elses_original_mail_is_audited(
-    admin_client: AsyncClient, db_session: AsyncSession
-) -> None:
+async def _someone_elses_mail_comment(db: AsyncSession) -> tuple[Issue, Journal, bytes]:
     author = UserFactory.build()
-    db_session.add(author)
-    await db_session.flush()
-    issue, journal = await _mail_comment(db_session, author)
-    raw = build_message(body="Confirmed by mail.\n")
-    await _stored(db_session, raw, journal_id=journal.id)
+    db.add(author)
+    await db.flush()
+    issue, journal = await _mail_comment(db, author)
+    raw = build_message(body=f"Confirmed by mail. replies+{TOKEN}@example.org\n")
+    await _stored(db, raw, journal_id=journal.id)
+    return issue, journal, raw
 
-    resp = await admin_client.get(f"/api/v1/issues/{issue.display_key}/journals/{journal.id}/original-message/")
+
+async def test_a_signed_in_admin_opening_someone_elses_original_mail_is_audited(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    issue, journal, raw = await _someone_elses_mail_comment(db_session)
+
+    resp = await admin_browser_client.get(f"/api/v1/issues/{issue.display_key}/journals/{journal.id}/original-message/")
 
     assert resp.status_code == 200, resp.text
     assert resp.content == raw
     [audit] = await _raw_reads(db_session)
-    assert audit.user_id == admin_client.state.user.id  # type: ignore[attr-defined]
+    assert audit.user_id == admin_browser_client.state.user.id  # type: ignore[attr-defined]
+
+
+async def test_an_admin_key_or_login_token_cannot_open_someone_elses_original_mail(
+    admin_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    issue, journal, _raw = await _someone_elses_mail_comment(db_session)
+
+    resp = await admin_client.get(f"/api/v1/issues/{issue.display_key}/journals/{journal.id}/original-message/")
+
+    assert (resp.status_code, resp.json()["errors"][0]["code"]) == (403, "api_key_not_allowed")
+    assert TOKEN not in resp.text
+    assert await _raw_reads(db_session) == []
 
 
 async def test_the_author_opening_their_own_original_mail_is_not_audited(

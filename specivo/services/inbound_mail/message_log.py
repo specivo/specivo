@@ -38,6 +38,7 @@ from specivo.models.inbound_mail import InboundMessage, InboundReason, InboundSt
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
 from specivo.models.user import User
+from specivo.services.browser_session import require_browser_session
 from specivo.services.inbound_mail import hand_off, storage
 from specivo.services.inbound_mail.intake import max_message_bytes
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
@@ -207,9 +208,10 @@ async def original_for_journal(
 ) -> bytes:
     """The raw message comment *journal_id* was created from, for its author or an administrator.
 
-    An administrator reading someone else's mail is audited like the log's raw
-    download (``inbound_message_raw_read``; the caller commits); the author
-    reading their own is not. Anyone else gets ``PermissionDeniedError``, a
+    An administrator reading someone else's mail needs a browser session and is
+    audited, like the log's raw download (``inbound_message_raw_read``; the
+    caller commits); the author reading their own, also with an API key, is not.
+    Anyone else gets ``PermissionDeniedError``, a
     comment that came by no mail ``NotFoundError``, and a purged file
     :class:`RawGoneError`.
     """
@@ -229,6 +231,8 @@ async def original_for_journal(
         return await _read(message)
     if not is_admin:
         raise PermissionDeniedError(_("Only the comment's author and administrators can open the original message"))
+    # Someone else's mail, with their reply token in it: like the log's raw download, a browser session only.
+    require_browser_session(reader.id)
     return await open_raw(session, message, actor=reader, request=request)
 
 

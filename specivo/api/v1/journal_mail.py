@@ -5,7 +5,8 @@ message the comment was created from, as a download, while it is kept
 (``MAIL_IN_RAW_RETENTION_DAYS``). Only for the comment's author and global
 administrators, and only for a comment the caller may read; anyone else gets
 403, a comment that did not come by mail and a purged file 404. An
-administrator opening someone else's mail is audited
+administrator opening someone else's mail needs a signed-in browser session
+(403 ``api_key_not_allowed`` otherwise) and is audited
 (``inbound_message_raw_read``). The logic is
 in ``specivo.services.inbound_mail.message_log``.
 """
