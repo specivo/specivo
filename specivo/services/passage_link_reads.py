@@ -24,8 +24,8 @@ reader may not see is left out in SQL, before paging and counting
 tells of it. Quotes need no such filter: their one target is the item the
 reader asked for and may see, and the meeting's rule is in their SQL.
 
-People in provenance are named as the reader may list them
-(``meeting_participants.people_out``: "Someone" otherwise).
+People in provenance are named by ``meeting_participants.actors_out``,
+with the membership gate in private projects.
 
 Excerpts and passages are in schema ``conv``: their text and reading order
 come from the conversations facade. The statements that page links in the
@@ -38,6 +38,7 @@ excerpt id.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any, cast
 
@@ -76,33 +77,58 @@ QUOTE_MAX_CHARS = 600
 cut_quote = conversations.cut_quote
 
 
+async def links_by_meeting_project(session: AsyncSession, links: Sequence[PassageLink]) -> dict[int, list[PassageLink]]:
+    """Group links by the meeting's project, regardless of which projects their targets belong to."""
+    if not links:
+        return {}
+    conversations = {link.conversation_id for link in links}
+    rows = await session.execute(
+        select(Meeting.conversation_id, Meeting.project_id).where(Meeting.conversation_id.in_(conversations))
+    )
+    projects = dict(rows.tuples().all())
+    grouped: dict[int, list[PassageLink]] = defaultdict(list)
+    for link in links:
+        if (project_id := projects.get(link.conversation_id)) is not None:
+            grouped[project_id].append(link)
+    return grouped
+
+
+async def _people_by_project(
+    session: AsyncSession, reader: User, links: Sequence[PassageLink]
+) -> dict[int, dict[int, ParticipantUserOut]]:
+    """The provenance names for each link, scoped to its meeting's project."""
+    out: dict[int, dict[int, ParticipantUserOut]] = {}
+    for project_id, group in (await links_by_meeting_project(session, links)).items():
+        ids = {
+            uid
+            for link in group
+            for uid in (link.created_by_id, link.created_on_behalf_of_id, link.confirmed_by_id)
+            if uid is not None
+        }
+        people = await meeting_participants.actors_out(session, reader, project_id, ids, allow_public=True)
+        for link in group:
+            out[link.id] = people
+    return out
+
+
 async def provenance_out(
     session: AsyncSession, reader: User, links: Sequence[PassageLink]
 ) -> dict[int, LinkProvenanceOut]:
     """The provenance of each link as *reader* sees its people."""
-    ids = {
-        uid
-        for link in links
-        for uid in (link.created_by_id, link.created_on_behalf_of_id, link.confirmed_by_id)
-        if uid is not None
-    }
-    people = await meeting_participants.people_out(session, reader, ids)
-
-    def person(uid: int | None) -> ParticipantUserOut | None:
-        return people.get(uid) if uid is not None else None
-
+    people_by_link = await _people_by_project(session, reader, links)
     out: dict[int, LinkProvenanceOut] = {}
     for link in links:
+        people = people_by_link.get(link.id, {})
         described = provenance.describe(link)
         out[link.id] = LinkProvenanceOut(
             origin=described["origin"],
             detail=described["detail"],
             acting=described["acting"],
             confirmation=described["confirmation"],
-            created_by=person(link.created_by_id),
-            on_behalf_of=person(link.created_on_behalf_of_id),
+            created_by=people.get(link.created_by_id) if link.created_by_id is not None else None,
+            on_behalf_of=people.get(link.created_on_behalf_of_id) if link.created_on_behalf_of_id is not None else None,
             via_api_key=link.created_via_api_key_id is not None,
-            confirmed_by=person(link.confirmed_by_id),
+            confirmed_by=people.get(link.confirmed_by_id) if link.confirmed_by_id is not None else None,
             created_at=link.created_at,
         )
     return out

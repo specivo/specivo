@@ -272,19 +272,18 @@ class MeetingService:
 
         Who verified the transcript and who deleted the recording acted on the meeting's record, so they are
         named as the transcript's history names people (``meeting_participants.actors_out``): only to
-        readers inside the project. The author, like an issue's author, and the participants follow the
-        reader's user listing.
+        readers inside the project. A private project's meeting author follows the same rule.
+        Public project authors and participants follow the reader's user listing.
         """
         authors = {m.author_id for m in meetings if m.author_id is not None}
         participants, people = await meeting_participants.participants_out(
-            session, reader, [m.id for m in meetings], authors
+            session, reader, [m.id for m in meetings], authors if project.is_public else None
         )
-        actors = await meeting_participants.actors_out(
-            session,
-            reader,
-            project.id,
-            {uid for m in meetings for uid in (m.verified_by_id, m.media_deleted_by_id) if uid is not None},
-        )
+        actor_ids = {uid for m in meetings for uid in (m.verified_by_id, m.media_deleted_by_id) if uid is not None}
+        if not project.is_public:
+            actor_ids.update(authors)
+        actors = await meeting_participants.actors_out(session, reader, project.id, actor_ids)
+        author_names = people if project.is_public else actors
         media = await media_out(session, project.key, meetings)
         return [
             MeetingOut(
@@ -310,7 +309,7 @@ class MeetingService:
                 sprint_id=m.sprint_id,
                 series_id=m.series_id,
                 occurrence_at=m.occurrence_at,
-                author=people.get(m.author_id) if m.author_id is not None else None,
+                author=author_names.get(m.author_id) if m.author_id is not None else None,
                 media=media.get(m.id),
                 media_url=m.media_url,
                 media_offset_ms=m.media_offset_ms,

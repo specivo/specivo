@@ -77,7 +77,7 @@ async def listable_by_viewers(session: AsyncSession, reader: User, user_ids: Ite
     return {u.id: u for u in (await session.execute(stmt)).scalars()}
 
 
-async def names_members(session: AsyncSession, project_id: int, reader: User) -> bool:
+async def names_members(session: AsyncSession, project_id: int, reader: User, *, allow_public: bool = False) -> bool:
     """Whether *reader* may see who did something in the project by name (see the module docstring).
 
     Every viewer (:func:`viewers`: the reader, and the person an agent acts
@@ -85,11 +85,15 @@ async def names_members(session: AsyncSession, project_id: int, reader: User) ->
     reach it in this call (``admin_reaches``: not through a key limited to
     other projects, not an administrator's agent working for a person who is
     no administrator). An anonymous reader never is. An agent whose person is
-    inactive is refused (``viewers`` fails closed).
+    inactive is refused (``viewers`` fails closed). With *allow_public*, a
+    public project skips the membership gate and still uses the directory
+    rule when resolving names.
     """
     project = await session.get(Project, project_id)
     if project is None:
         return False
+    if allow_public and project.is_public:
+        return True
     for viewer in await viewers(session, reader):
         if viewer.is_anonymous:
             return False
