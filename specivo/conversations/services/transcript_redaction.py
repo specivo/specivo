@@ -83,6 +83,11 @@ Imports: a transcript import into a meeting with redactions needs ``force_redact
 brings the hidden words back under new numbers. That is an undo by another
 route, so it also needs the undo right (``redaction_undo.can_undo``; 403
 ``transcript_redactions_forbidden`` for anyone else, audited), in every mode.
+Once a redaction of the meeting was purged (:func:`has_purged_redactions`) no
+import is taken at all, from anyone, administrators included, in either mode
+and whatever the flags (403 ``transcript_purged_redactions``, audited): the
+purge made the words unrecoverable and the undo refuses it, so an import,
+which would bring them back from the original file, must refuse it too.
 
 Span offsets go stale when the passage changes, so a span needs the
 passage's ``lock_version`` (409 when it changed); a whole passage does not.
@@ -106,9 +111,11 @@ text. A second purge of the same redaction writes nothing. Nothing else
 holds the words: ``passages`` and ``passage_revisions`` hold the placeholder
 since the redaction, glossary mentions of the passage went with it, links
 and excerpts keep no copy, and there is no passage search index or
-embedding. What a purge cannot reach: old row versions until PostgreSQL
-vacuums them, the WAL and backups (the operator guide says how to age them
-out), the meeting's recording (the audio still holds the words), and an
+embedding; a copy kept elsewhere (the speech service's transcript waiting
+for an import) is dropped by the hook registered for it
+(``passage_hooks.register_purged``). What a purge cannot reach: old row
+versions until PostgreSQL vacuums them, the WAL and backups (the operator
+guide says how to age them out), the meeting's recording (the audio still holds the words), and an
 issue made with "Copy the quote".
 
 Undo (:mod:`specivo.conversations.services.redaction_undo`): an instance
@@ -161,7 +168,7 @@ from specivo.conversations.policy import (
     policy_for,
 )
 from specivo.conversations.schemas.transcript_review import PassageRedactionOut
-from specivo.conversations.services import passage_revisions
+from specivo.conversations.services import passage_hooks, passage_revisions
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 
@@ -230,6 +237,16 @@ async def has_redactions(session: AsyncSession, conversation_id: int) -> bool:
     """Whether the conversation has any redaction (a meeting's recording is then for privileged readers only)."""
     found = await session.scalar(
         select(PassageRedaction.id).where(PassageRedaction.conversation_id == conversation_id).limit(1)
+    )
+    return found is not None
+
+
+async def has_purged_redactions(session: AsyncSession, conversation_id: int) -> bool:
+    """Whether a redaction of the conversation was purged: its words are gone, so no import may bring them back."""
+    found = await session.scalar(
+        select(PassageRedaction.id)
+        .where(PassageRedaction.conversation_id == conversation_id, PassageRedaction.purged_at.is_not(None))
+        .limit(1)
     )
     return found is not None
 
@@ -657,4 +674,5 @@ async def purge(
         },
     )
     await session.flush()
+    await passage_hooks.purged(session, conversation.id)
     return True

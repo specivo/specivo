@@ -181,6 +181,7 @@ class SpeechImportIn(BaseModel):
         default=False,
         description=(
             "Confirms that the import brings redacted text back. Only an instance administrator in a browser "
-            "may import over redactions (else 403 transcript_redactions_forbidden)."
+            "may import over redactions (else 403 transcript_redactions_forbidden); after a purge of a "
+            "redaction nobody may (403 transcript_purged_redactions)."
         ),
     )

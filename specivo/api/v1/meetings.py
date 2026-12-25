@@ -371,6 +371,8 @@ async def import_transcript(
     Importing over a transcript with redactions brings the hidden words back, so only an instance
     administrator signed in in a browser may do it: anyone else (API keys, agents, login tokens)
     gets 403 ``transcript_redactions_forbidden`` whatever the flags, after the 409 (audited).
+    Once a redaction of the meeting was purged, nobody may import, administrators included:
+    403 ``transcript_purged_redactions`` whatever the flags, before the 409 (audited).
     """
     _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     await conversations.release_connection(db)  # no pooled connection is held while the body arrives

@@ -174,6 +174,7 @@ async def speech_import(
 
     Into a meeting with redactions only an instance administrator in a browser may import
     (403 ``transcript_redactions_forbidden`` for anyone else, after the 409 confirmations).
+    A purge of a redaction ends the meeting's waiting transcripts (``transcript_purged_redactions``).
     """
     _project, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     job = await pending_imports.pending_job(db, meeting, job_id, current_user)

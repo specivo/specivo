@@ -53,6 +53,12 @@ After an import (:data:`Imported`)
     stored its passages, so derived data (the issue-key rule of passage
     links, later the search index) can follow.
 
+After a purge (:data:`Purged`)
+    Called with the conversation's id once a redaction of it was purged, in
+    the purge's transaction, so a copy of the transcript kept outside this
+    package (the speech service's transcript waiting for an import) goes with
+    the words. A purged redaction also refuses every later import.
+
 Search (:data:`Reindex`)
     Called after every change with the ids of the passages changed or added
     and of those removed, so the search index can follow. Passage search
@@ -131,9 +137,13 @@ Reindex = Callable[[AsyncSession, int, Sequence[uuid.UUID], Sequence[uuid.UUID],
 #: passages of *written*.
 Imported = Callable[[AsyncSession, int, "User", Written], Awaitable[None]]
 
+#: A redaction of the conversation was purged: ``(session, conversation_id)``.
+Purged = Callable[[AsyncSession, int], Awaitable[None]]
+
 _link_hooks: list[PassageLinkHooks] = []
 _reindex: list[Reindex] = []
 _imported: list[Imported] = []
+_purged: list[Purged] = []
 
 
 def _registered[H](hooks: list[H]) -> list[H]:
@@ -176,6 +186,18 @@ def unregister_imported(hook: Imported) -> None:
     """Remove a hook registered with :func:`register_imported` (tests)."""
     if hook in _imported:
         _imported.remove(hook)
+
+
+def register_purged(hook: Purged) -> None:
+    """Call *hook* after every purge of a redaction."""
+    if hook not in _purged:
+        _purged.append(hook)
+
+
+def unregister_purged(hook: Purged) -> None:
+    """Remove a hook registered with :func:`register_purged` (tests)."""
+    if hook in _purged:
+        _purged.remove(hook)
 
 
 async def has_links(session: AsyncSession, passage_id: uuid.UUID) -> bool:
@@ -246,3 +268,8 @@ async def reindex(
 async def imported(session: AsyncSession, conversation_id: int, actor: User, written: Written) -> None:
     for hook in _registered(_imported):
         await hook(session, conversation_id, actor, written)
+
+
+async def purged(session: AsyncSession, conversation_id: int) -> None:
+    for hook in _registered(_purged):
+        await hook(session, conversation_id)

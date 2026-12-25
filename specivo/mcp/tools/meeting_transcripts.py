@@ -273,11 +273,13 @@ async def _import_transcript(session: AsyncSession, user: User, ref: str, data: 
         raise _meeting_not_found(ref) from None
     upload = _upload(data)
     outcome = "preview" if data.dry_run else "imported"
+    conversation = await conversations.get(session, meeting.conversation_id)
     try:
         if data.dry_run:
+            # A purged redaction refuses every import: the dry run says so instead of a report.
+            await conversations.refuse_purged_import(session, conversation)
             lines = _preview_text(await _transcripts.preview(session, upload), data)
         else:
-            conversation = await conversations.get(session, meeting.conversation_id)
             lines = _import_text(await _transcripts.import_(session, conversation, user, upload), parsed.text)
     except AppError as exc:
         if exc.code != CODE_TRANSCRIPT_INVALID:

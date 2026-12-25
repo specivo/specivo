@@ -20,7 +20,10 @@ Both steps go through the services the REST routes use
   ``transcript_redactions_forbidden``: the meeting has redactions and only
   an instance administrator in a browser may import over them (the
   service's check), which the dialog says instead of offering Import. The
-  preview says it up front (``redactions_forbidden``).
+  preview says it up front (``redactions_forbidden``). The same goes for
+  ``transcript_purged_redactions``: a redaction of the meeting was purged, so
+  nobody may import, administrators included (``redactions_purged``, which
+  the dialog names instead).
 
 Parser codes stay codes here; the templates name them.
 """
@@ -52,6 +55,7 @@ CODE_HAS_LINKS = "transcript_has_links"
 CODE_HAS_REDACTIONS = "transcript_has_redactions"
 CODE_NEEDS_CONFIRMATION = "transcript_needs_confirmation"
 CODE_REDACTIONS_FORBIDDEN = conversations.CODE_REDACTIONS_FORBIDDEN
+CODE_PURGED_REDACTIONS = conversations.CODE_PURGED_REDACTIONS
 #: The consequence each refusal code is about, as the dialog names them.
 _CONFIRMATION_CODES = {CODE_HAS_LINKS: "links", CODE_HAS_REDACTIONS: "redactions"}
 CODE_INVALID = "transcript_invalid"
@@ -85,6 +89,8 @@ class ImportPreview:
     ``redactions`` (parts of the transcript were redacted).
     ``redactions_forbidden``: the transcript has redactions and the person
     may not import over them (not an instance administrator in a browser).
+    ``redactions_purged``: a redaction was purged, so nobody may import
+    (``redactions_forbidden`` is then set too).
     """
 
     report: TranscriptPreviewOut | None = None
@@ -98,6 +104,7 @@ class ImportPreview:
     has_links: bool = False
     has_redactions: bool = False
     redactions_forbidden: bool = False
+    redactions_purged: bool = False
     force_needed: list[str] = field(default_factory=list)
 
 
@@ -158,6 +165,7 @@ class TranscriptImportPages:
         existing = await _transcripts.count(session, conversation)
         # Redactions outlive the passages they hid (they hang off the history), so no passage count here.
         redacted = await conversations.has_redactions(session, conversation.id)
+        purged = redacted and await conversations.has_purged_redactions(session, conversation.id)
         return ImportPreview(
             report=report,
             speakers=await _speakers.propose(session, conversation, actor, labels),
@@ -166,7 +174,8 @@ class TranscriptImportPages:
             has_links=existing > 0 and await conversations.transcript_has_links(session, conversation.id),
             # Any import of a redacted transcript brings the file's text back: said before Import, not after.
             has_redactions=redacted,
-            redactions_forbidden=redacted and not conversations.can_undo_redaction(actor),
+            redactions_forbidden=purged or (redacted and not conversations.can_undo_redaction(actor)),
+            redactions_purged=purged,
         )
 
     async def import_(
@@ -183,9 +192,10 @@ class TranscriptImportPages:
             # The import writes in its own savepoint and ends the read transaction itself (no outer one here).
             result = await _transcripts.import_(session, conversation, actor, upload, request)
         except AppError as exc:
-            if exc.code == CODE_REDACTIONS_FORBIDDEN:
+            if exc.code in (CODE_REDACTIONS_FORBIDDEN, CODE_PURGED_REDACTIONS):
                 again = await self.preview(session, meeting, actor, upload)
                 again.has_redactions = again.redactions_forbidden = True
+                again.redactions_purged = again.redactions_purged or exc.code == CODE_PURGED_REDACTIONS
                 return again
             needed = unconfirmed(exc)
             if needed:

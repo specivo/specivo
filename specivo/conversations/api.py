@@ -130,6 +130,7 @@ from specivo.conversations.services.passage_hooks import (
     Written,
     register_imported,
     register_link_hooks,
+    register_purged,
     register_reindex,
 )
 from specivo.conversations.services.passage_reads import (
@@ -163,12 +164,18 @@ from specivo.conversations.services.speaker_service import (
     register_mapping_listener,
     register_series_memory,
 )
-from specivo.conversations.services.transcript_redaction import can_see_redacted, has_redactions, redacted_numbers
+from specivo.conversations.services.transcript_redaction import (
+    can_see_redacted,
+    has_purged_redactions,
+    has_redactions,
+    redacted_numbers,
+)
 from specivo.conversations.services.transcript_redaction import lineage_of as passage_lineage
 from specivo.conversations.services.transcript_redaction import list_for_reader as redactions_for_reader
 from specivo.conversations.services.transcript_review import CODE_HAS_LINKS as PASSAGE_HAS_LINKS
 from specivo.conversations.services.transcript_review import TranscriptReviewService
 from specivo.conversations.services.transcript_service import (
+    CODE_PURGED_REDACTIONS,
     CODE_REDACTIONS_FORBIDDEN,
     PassageFilters,
     TranscriptService,
@@ -177,6 +184,9 @@ from specivo.conversations.services.transcript_service import (
     register_link_check,
     release_connection,
     transcript_has_links,
+)
+from specivo.conversations.services.transcript_service import (
+    refuse_purged as refuse_purged_import,
 )
 from specivo.conversations.services.transcript_text import (
     BadSpanError,
@@ -191,6 +201,7 @@ __all__ = [
     "ACCESS_MEMBERS",
     "ACCESS_PROJECT",
     "EVENT_SPEAKER_MAPPED",
+    "CODE_PURGED_REDACTIONS",
     "CODE_REDACTIONS_FORBIDDEN",
     "EVENT_TRANSCRIPT_IMPORT_REFUSED",
     "EVENT_TRANSCRIPT_IMPORTED",
@@ -252,6 +263,7 @@ __all__ = [
     "REF_EXTERNAL_PARTICIPANT",
     "REF_USER",
     "get",
+    "has_purged_redactions",
     "has_redactions",
     "ids_of_project",
     "last_passage_ms",
@@ -276,9 +288,11 @@ __all__ = [
     "purge_project",
     "redaction_span",
     "redacted_numbers",
+    "refuse_purged_import",
     "redactions_for_reader",
     "register_forced_clear_check",
     "register_imported",
+    "register_purged",
     "register_link_check",
     "register_link_hooks",
     "register_mapping_listener",
