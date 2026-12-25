@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 from datetime import timedelta
 
 import pytest
@@ -30,6 +31,7 @@ from specivo.models.journal import Journal
 from specivo.models.project import EnabledModule
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
+from specivo.services.api_key_service import ApiKeyService
 from specivo.services.inbound_mail import message_log, storage, tombstones
 from specivo.services.inbound_mail.intake import accept
 from specivo.services.inbound_mail.settings import AUTH_RESULTS_KEY, AUTHSERV_IDS_KEY
@@ -42,6 +44,8 @@ from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFacto
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
 from tests.fixtures.inbound_mail_http import http_source
+from tests.integration.browser_session import browser_headers
+from tests.integration.inbound_mail_pages_world import person, project_with_comments
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="function"),
@@ -346,18 +350,39 @@ async def test_an_admin_key_or_login_token_cannot_open_someone_elses_original_ma
     assert await _raw_reads(db_session) == []
 
 
-async def test_the_author_opening_their_own_original_mail_is_not_audited(
-    admin_client: AsyncClient, db_session: AsyncSession
+@pytest.mark.parametrize("channel", ["personal_key", "agent_key", "browser"])
+async def test_original_mail_requires_a_browser_even_for_the_author(
+    client: AsyncClient, agent_client: AsyncClient, db_session: AsyncSession, channel: str
 ) -> None:
-    author = admin_client.state.user  # type: ignore[attr-defined]
-    issue, journal = await _mail_comment(db_session, author)
-    raw = build_message(body="Confirmed by mail.\n")
+    author = await person(db_session)
+    agent = agent_client.state.user
+    agent.works_for_id = author.id
+    issue, journal, _ = await project_with_comments(db_session, author, [agent])
+    raw = build_message(
+        to=f"replies+{TOKEN}@example.org",
+        headers=[("References", f"<specivo-reply.{TOKEN}@example.org>")],
+    )
     await _stored(db_session, raw, journal_id=journal.id)
 
-    resp = await admin_client.get(f"/api/v1/issues/{issue.display_key}/journals/{journal.id}/original-message/")
+    if channel == "browser":
+        headers = await browser_headers(client, author.login)
+    elif channel == "personal_key":
+        _, key = await ApiKeyService().create_key(db_session, user_id=author.id, name="Issue reader")
+        await db_session.commit()
+        headers = {"Authorization": f"Bearer {key}"}
+    else:
+        headers = {"Authorization": agent_client.headers["Authorization"]}
+    issue_url = f"/api/v1/issues/{issue.display_key}/"
+    readable = await client.get(issue_url, headers=headers)
+    assert readable.status_code == 200, readable.text
+    resp = await client.get(f"{issue_url}journals/{journal.id}/original-message/", headers=headers)
 
-    assert resp.status_code == 200, resp.text
-    assert resp.content == raw
+    if channel == "browser":
+        assert resp.status_code == 200, resp.text
+        assert resp.content == raw
+    else:
+        assert re.search(rb"[a-z2-7]{45,}", resp.content, re.IGNORECASE) is None
+        assert (resp.status_code, resp.json()["errors"][0]["code"]) == (403, "api_key_not_allowed")
     assert await _raw_reads(db_session) == []
 
 

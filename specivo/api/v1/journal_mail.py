@@ -5,9 +5,9 @@ message the comment was created from, as a download, while it is kept
 (``MAIL_IN_RAW_RETENTION_DAYS``). Only for the comment's author and global
 administrators, and only for a comment the caller may read; anyone else gets
 403, a comment that did not come by mail and a purged file 404. An
-administrator opening someone else's mail needs a signed-in browser session
-(403 ``api_key_not_allowed`` otherwise) and is audited
-(``inbound_message_raw_read``). The logic is
+author or administrator needs a signed-in browser session (403
+``api_key_not_allowed`` otherwise). An administrator opening someone else's
+mail is audited (``inbound_message_raw_read``). The logic is
 in ``specivo.services.inbound_mail.message_log``.
 """
 
@@ -35,7 +35,7 @@ router = APIRouter(tags=["journals"])
     response_class=Response,
     responses={
         200: {"content": {"message/rfc822": {}}},
-        403: {"description": "Neither the comment's author nor an administrator"},
+        403: {"description": "A signed-in browser session as the comment's author or an administrator is required"},
         404: {"description": "No such comment, it did not come by e-mail, or the message is no longer kept"},
     },
 )
