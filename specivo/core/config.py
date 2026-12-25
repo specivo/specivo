@@ -385,6 +385,15 @@ class Settings(BaseSettings):
     mail_in_max_message_mb: int = Field(default=25, ge=1, le=100)
     mail_in_raw_retention_days: int = Field(default=30, ge=1, le=365)
     mail_in_log_retention_days: int = Field(default=400, ge=30, le=3650)
+    # Mail sources (``specivo.services.inbound_mail.sources``): requests per
+    # minute per client address on the HTTP source, messages delivered per
+    # source per hour (the HTTP source answers 429 over it, the IMAP poller
+    # stops for the run), and the most raw mail kept on disk at once (a
+    # delivery that would pass it is refused as temporary, so the origin keeps
+    # the mail and retries).
+    mail_in_http_rate_limit_per_minute: int = Field(default=120, ge=1)
+    mail_in_source_messages_per_hour: int = Field(default=600, ge=1)
+    mail_in_storage_quota_mb: int = Field(default=10240, ge=1)
 
     # Custom themes — directory for user-provided theme overrides.
     # Relative to app root, inside the data mount. Missing dir is silently ignored.

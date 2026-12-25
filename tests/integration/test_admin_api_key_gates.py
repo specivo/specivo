@@ -215,6 +215,9 @@ SESSION_ONLY_ROUTES: list[tuple[str, str, str]] = [
     ("specivo.api.v1.admin.users", "POST", "/admin/users/{user_id}/reactivate/"),
     ("specivo.api.v1.admin.users", "POST", "/admin/users/{user_id}/api-keys/"),
     ("specivo.api.v1.admin.users", "POST", "/admin/users/{user_id}/hermes-receivers/"),
+    # A mail source is a way in for mail that becomes comments: minting or re-keying one needs a session.
+    ("specivo.api.v1.admin.mail_sources", "POST", "/admin/mail-sources/"),
+    ("specivo.api.v1.admin.mail_sources", "POST", "/admin/mail-sources/{source_id}/rotate-secret/"),
     # Who an agent works for decides what an administrator agent may do.
     ("specivo.api.v1.admin.users", "PUT", "/admin/users/{user_id}/works-for/"),
     # Ending another person's sessions and feeds is incident response by a person, not a key.

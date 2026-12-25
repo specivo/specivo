@@ -531,6 +531,18 @@ class AuditEvent(StrEnum):
     # ``missing_headers``, ``invalid_signature``, ``stale``, ``invalid_payload``). Anyone can send these, so
     # written at most once a minute per client address and reason, the rest counted.
     SPEECH_WEBHOOK_REJECTED = "speech_webhook_rejected"
+    # A mail source was created, changed (``changes``: the fields; ``is_active`` when switched), had its
+    # secret rotated, or was deleted by an administrator (``source_id``, ``name``, ``kind``). Never the
+    # URL token or the secret.
+    MAIL_SOURCE_CREATED = "mail_source_created"
+    MAIL_SOURCE_UPDATED = "mail_source_updated"
+    MAIL_SOURCE_SECRET_ROTATED = "mail_source_secret_rotated"  # noqa: S105 - an event name, not a secret
+    MAIL_SOURCE_DELETED = "mail_source_deleted"
+    # A delivery the HTTP mail source refused (``reason``: ``disabled``, ``unknown_source``,
+    # ``inactive_source``, ``missing_secret``, ``invalid_secret``, ``secret_unreadable``; ``source_id``
+    # when the source is known). Anyone can send these, so written at most once a minute per client
+    # address and reason (and source), the rest counted.
+    MAIL_IN_SOURCE_REJECTED = "mail_in_source_rejected"
     # A meeting's recording was sent to the speech service (``kind`` transcribe or convert, ``job_id``,
     # ``number``, ``media_sent_external``: true, ``size_bytes``, ``duration_ms``, ``service_host``,
     # ``automatic`` for an upload's auto transcription, and who asked for whom).
@@ -945,6 +957,11 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED,
             AuditEvent.SPEECH_CONNECTION_CHANGED,
             AuditEvent.SPEECH_WEBHOOK_REJECTED,
+            AuditEvent.MAIL_SOURCE_CREATED,
+            AuditEvent.MAIL_SOURCE_UPDATED,
+            AuditEvent.MAIL_SOURCE_SECRET_ROTATED,
+            AuditEvent.MAIL_SOURCE_DELETED,
+            AuditEvent.MAIL_IN_SOURCE_REJECTED,
             AuditEvent.AUDIT_PARTITION_DROPPED,
             AuditEvent.AUDIT_ROWS_PRUNED,
             AuditEvent.AUDIT_RETENTION_FAILED,
