@@ -92,6 +92,19 @@ class TimelinePage:
             " const d = c.state.chart.getOption().dataZoom[0]; return [d.startValue, d.endValue]; }"
         )
 
+    def wait_panned(self, before: list[float]) -> None:
+        """Wait until the dataZoom window is no longer *before* (zoom_window()): a press-and-move panned the chart.
+
+        The positive signal that the chart handled the gesture, before a test asserts that nothing else happened.
+        """
+        self.page.wait_for_function(
+            "([a, b]) => { const z = document.querySelector('[data-sp-timeline]');"
+            " const c = window.spTimeline.controllers().find((x) => x.el === z);"
+            " if (!c || !c.state.chart) return false;"
+            " const d = c.state.chart.getOption().dataZoom[0]; return d.startValue !== a || d.endValue !== b; }",
+            arg=before,
+        )
+
     def today_ms(self) -> float:
         """The chart's today (the start of the day, in the reader's time zone, as UTC milliseconds)."""
         return self.page.evaluate("() => window.spTimeline.controllers()[0].state.model.todayMs")

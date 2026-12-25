@@ -165,6 +165,24 @@ button.sp-tl-seg { gap: var(--sp-space-xs); font: inherit; font-size: var(--sp-f
 .sp-tl-none { color: var(--sp-text-secondary); }
 .sp-tl-markers .sp-cal-marker { margin: 0 var(--sp-space-xs) var(--sp-space-xs) 0; }
 .sp-tl-table td.sp-tl-actions { text-align: right; }
+/* While the table scrolls sideways (481px and up, whenever it is wider than its box), Edit dates
+   stays in view at the right edge. The cell needs an opaque background, the row's hover colour too,
+   so the scrolled cells pass under it; the line on its left marks the edge. */
+@media (min-width: 481px) {
+  .sp-tl-table th.sp-tl-actions-h, .sp-tl-table td.sp-tl-actions {
+    position: sticky; right: 0; z-index: 1; background: var(--sp-bg-surface); box-shadow: inset 1px 0 0 var(--sp-border);
+  }
+  .sp-tl-table tr.sp-tl-row:hover > td.sp-tl-actions, .sp-tl-table tr:hover > th.sp-tl-actions-h { background: var(--sp-bg-input); }
+  /* The cell covers the row's focus outline where it sits: draw that part of the ring on the cell. */
+  .sp-tl-table tr.sp-tl-row:focus-visible > td.sp-tl-actions {
+    box-shadow: inset 1px 0 0 var(--sp-border), inset 0 2px 0 var(--sp-border-focus),
+      inset 0 -2px 0 var(--sp-border-focus), inset -2px 0 0 var(--sp-border-focus);
+  }
+}
+@media (min-width: 481px) and (forced-colors: active) {
+  /* Forced colours drop box shadows: outline the covering cell instead. */
+  .sp-tl-table tr.sp-tl-row:focus-visible > td.sp-tl-actions { outline: 2px solid CanvasText; outline-offset: -2px; }
+}
 /* Rows take the focus (Enter opens their date form): show it on the whole row. */
 .sp-tl-row:focus { outline: none; }
 .sp-tl-row:focus-visible { outline: var(--sp-focus-ring); outline-offset: -2px; }

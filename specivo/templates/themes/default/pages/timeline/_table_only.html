@@ -1,0 +1,5 @@
+{#- The table section alone, for a request that targets it (specivo.web.pages.timeline, TABLE_ID): the
+    refresh after a reschedule replaces only the table. Nothing when no dated issue is left, so the page
+    keeps the table it shows (as when the whole body comes back without one). -#}
+{% set rows = timeline.rows if timeline else [] %}
+{% if rows %}{% include "pages/timeline/_table.html" %}{% endif %}
