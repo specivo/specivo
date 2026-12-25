@@ -38,6 +38,9 @@ def short_page(browser: Browser, e2e_server: str, _admin_auth) -> Generator[Page
 def _visible_modal(page: Page) -> Locator:
     modal = page.locator(".sp-modal:visible", has=page.locator("form"))
     expect(modal).to_have_count(1)
+    # The dialog moves the focus to its first field once it is laid out, which scrolls that field
+    # into view; wait for it so a scroll the test makes afterwards stays put.
+    expect(modal.locator(":focus")).to_have_count(1)
     return modal
 
 

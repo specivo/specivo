@@ -37,7 +37,7 @@ body {
 .sp-modal-header, .sp-modal-footer { flex-shrink: 0; }
 .sp-modal-header { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-space-lg) var(--sp-space-xl); border-bottom: 1px solid var(--sp-border); }
 .sp-modal-header h2 { font-size: var(--sp-font-size-lg); font-weight: 700; font-family: var(--sp-font-display); margin: 0; }
-.sp-modal-close { background: none; border: none; font-size: 24px; color: var(--sp-text-muted); cursor: pointer; padding: 0; line-height: 1; }
+.sp-modal-close { background: none; border: none; font-size: 24px; color: var(--sp-text-muted); cursor: pointer; padding: 0; line-height: 1; min-width: 32px; min-height: 32px; }  /* 32 px, above the 24 px minimum target of WCAG 2.5.8 */
 .sp-modal-close:hover { color: var(--sp-text-primary); }
 .sp-modal-body { padding: var(--sp-space-xl); flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: var(--sp-space-md); }
 .sp-modal-footer { display: flex; justify-content: flex-end; gap: var(--sp-space-sm); padding: var(--sp-space-md) var(--sp-space-xl); border-top: 1px solid var(--sp-border); }

@@ -27,54 +27,55 @@
 {% if user is defined and user and user.is_admin %}
 <div class="sp-scrim" x-show="showCreate" x-transition.opacity @click="showCreate = false" style="display:none"></div>
 <div class="sp-modal" x-show="showCreate" @click.stop style="display:none"
+     role="dialog" aria-modal="true" aria-labelledby="sp-np-title" x-dialog="showCreate"
      x-data='projectCreateModal({ colors: {{ project_colors | tojson }}, allProjects: {{ all_projects | tojson }}, i18n: {{ {
        "createFailed": _("Failed to create project"),
        "connectFailed": _("Unable to connect.")
      } | tojson }} })'>
     <div class="sp-modal-header">
-      <h2>{% trans %}New Project{% endtrans %}</h2>
-      <button class="sp-modal-close" @click="showCreate = false">&times;</button>
+      <h2 id="sp-np-title">{% trans %}New Project{% endtrans %}</h2>
+      <button type="button" class="sp-modal-close" @click="showCreate = false" aria-label="{{ _('Close') }}">&times;</button>
     </div>
     <form @submit.prevent="submit()">
       <div class="sp-modal-body">
         <div x-show="error" class="flash flash-error sp-mb-md" role="alert" x-text="error"></div>
         <div class="form-group" style="margin-bottom:var(--sp-space-lg)">
-          <label class="form-label">{% trans %}Project name{% endtrans %}</label>
-          <input class="form-input" type="text" x-model="name" @input="onNameInput()" required autofocus placeholder="{% trans %}e.g. Backend API{% endtrans %}">
+          <label class="form-label" for="sp-np-name">{% trans %}Project name{% endtrans %}</label>
+          <input class="form-input" id="sp-np-name" type="text" x-model="name" @input="onNameInput()" required autofocus placeholder="{% trans %}e.g. Backend API{% endtrans %}">
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-space-md);margin-bottom:var(--sp-space-lg)">
           <div class="form-group">
-            <label class="form-label">{% trans %}Identifier{% endtrans %}</label>
-            <input class="form-input" type="text" x-model="identifier" required placeholder="backend-api">
+            <label class="form-label" for="sp-np-identifier">{% trans %}Identifier{% endtrans %}</label>
+            <input class="form-input" id="sp-np-identifier" type="text" x-model="identifier" required placeholder="backend-api">
           </div>
           <div class="form-group">
-            <label class="form-label">{% trans %}Project key{% endtrans %}</label>
-            <input class="form-input" type="text" x-model="key" required placeholder="BACK" maxlength="128" style="text-transform:uppercase">
-            <span style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-top:var(--sp-space-xs);display:block">{% trans %}2-128 uppercase letters/digits{% endtrans %}</span>
+            <label class="form-label" for="sp-np-key">{% trans %}Project key{% endtrans %}</label>
+            <input class="form-input" id="sp-np-key" type="text" x-model="key" required placeholder="BACK" maxlength="128" style="text-transform:uppercase" aria-describedby="sp-np-key-hint">
+            <span id="sp-np-key-hint" style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-top:var(--sp-space-xs);display:block">{% trans %}2-128 uppercase letters/digits{% endtrans %}</span>
           </div>
         </div>
 
         <div class="form-group" style="margin-bottom:var(--sp-space-lg)">
-          <label class="form-label">{% trans %}Description{% endtrans %} <span style="color:var(--sp-text-muted);font-weight:normal">({% trans %}optional{% endtrans %})</span></label>
-          <textarea class="form-input" x-model="description" rows="3" placeholder="{% trans %}Brief project description...{% endtrans %}"></textarea>
+          <label class="form-label" for="sp-np-description">{% trans %}Description{% endtrans %} <span style="color:var(--sp-text-muted);font-weight:normal">({% trans %}optional{% endtrans %})</span></label>
+          <textarea class="form-input" id="sp-np-description" x-model="description" rows="3" placeholder="{% trans %}Brief project description...{% endtrans %}"></textarea>
         </div>
 
-        <div class="form-group" style="margin-bottom:var(--sp-space-lg)">
-          <label class="form-label">{% trans %}Color{% endtrans %}</label>
+        <fieldset class="form-group sp-fieldset-plain" style="margin-bottom:var(--sp-space-lg)">
+          <legend class="form-label">{% trans %}Color{% endtrans %}</legend>
           <div class="color-swatches">
-            <template x-for="c in colors" :key="c">
-              <div class="color-swatch"
-                   :class="{ 'selected': color === c }"
-                   :style="'background:' + c"
-                   @click="color = c"></div>
-            </template>
+            {% for c, color_name in project_color_names.items() %}
+            <label class="sp-color-swatch-option">
+              <input type="radio" class="sp-visually-hidden sp-color-swatch-radio" name="sp-np-color" value="{{ c }}" x-model="color" aria-label="{{ color_name }}">
+              <span class="color-swatch" style="background:{{ c }}" aria-hidden="true"></span>
+            </label>
+            {% endfor %}
           </div>
-        </div>
+        </fieldset>
 
         <div class="form-group" style="margin-bottom:var(--sp-space-lg)">
-          <label class="form-label">{% trans %}Parent project{% endtrans %}</label>
-          <select class="form-input" x-model="parentKey">
+          <label class="form-label" for="sp-np-parent">{% trans %}Parent project{% endtrans %}</label>
+          <select class="form-input" id="sp-np-parent" x-model="parentKey">
             <option value="">{% trans %}(none -- root project){% endtrans %}</option>
             <template x-for="proj in allProjects" :key="proj.key">
               <option :value="proj.key" x-text="proj.name + ' (' + proj.key + ')'"></option>
@@ -82,15 +83,15 @@
           </select>
         </div>
 
-        <div class="form-group">
-          <label class="form-label">{% trans %}Modules{% endtrans %}</label>
+        <fieldset class="form-group sp-fieldset-plain" aria-describedby="sp-np-modules-hint">
+          <legend class="form-label">{% trans %}Modules{% endtrans %}</legend>
           <div style="display:flex;flex-direction:column;gap:var(--sp-space-sm)">
             <label class="checkbox-row"><input type="checkbox" checked disabled> {% trans %}Issues{% endtrans %}</label>
             <label class="checkbox-row"><input type="checkbox" x-model="moduleWiki"> {% trans %}Wiki{% endtrans %}</label>
             <label class="checkbox-row"><input type="checkbox" x-model="moduleTime"> {% trans %}Time tracking{% endtrans %}</label>
           </div>
-          <span style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-top:var(--sp-space-sm);display:block">{% trans %}You can change this later in project settings.{% endtrans %}</span>
-        </div>
+          <span id="sp-np-modules-hint" style="font-size:var(--sp-font-size-xs);color:var(--sp-text-muted);margin-top:var(--sp-space-sm);display:block">{% trans %}You can change this later in project settings.{% endtrans %}</span>
+        </fieldset>
 
       </div>
       <div class="sp-modal-footer">

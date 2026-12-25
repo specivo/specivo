@@ -53,8 +53,12 @@
 .color-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .color-swatch { width: 28px; height: 28px; border-radius: 50%; cursor: pointer; border: 2px solid transparent; transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s; position: relative; display: flex; align-items: center; justify-content: center; }
 .color-swatch:hover { transform: scale(1.15); }
-.color-swatch.selected { border-color: var(--sp-text-primary); box-shadow: 0 0 0 2px var(--sp-bg-surface), 0 0 0 4px var(--sp-text-primary); }
-.color-swatch.selected::after { content: '\2713'; color: #fff; font-size: 13px; font-weight: 700; line-height: 1; }
+.color-swatch.selected, .sp-color-swatch-radio:checked + .color-swatch { border-color: var(--sp-text-primary); box-shadow: 0 0 0 2px var(--sp-bg-surface), 0 0 0 4px var(--sp-text-primary); }
+.color-swatch.selected::after, .sp-color-swatch-radio:checked + .color-swatch::after { content: '\2713'; color: #fff; font-size: 13px; font-weight: 700; line-height: 1; }
+/* Each swatch is a visually hidden radio button with its circle as the label, so the colour can be
+   chosen with the arrow keys; the ring shows where the keyboard focus is. */
+.sp-color-swatch-option { position: relative; display: inline-flex; cursor: pointer; }
+.sp-color-swatch-radio:focus-visible + .color-swatch { outline: var(--sp-focus-ring); outline-offset: 5px; }
 /* Checkbox rows (module selector) — .checkbox-row defined once in pages/wiki.css */
 
 

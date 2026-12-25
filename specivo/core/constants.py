@@ -3,6 +3,8 @@
 Single source of truth -- import from here, never duplicate values.
 """
 
+from specivo.core.i18n import gettext_lazy as _l
+
 # Authentication
 API_KEY_PREFIX = "spv_"
 API_KEY_MIN_LENGTH = 20  # fast reject for obviously invalid keys (prefix + some entropy)
@@ -117,19 +119,27 @@ DEFAULT_AVATAR_PALETTE = [
     "#5F6F80",
 ]
 
-# Project colors — default palette for project card borders
-DEFAULT_PROJECT_COLORS = [
-    "#c49a3c",  # gold
-    "#7C3AED",  # violet
-    "#D97706",  # amber
-    "#2563EB",  # blue
-    "#E11D48",  # rose
-    "#0D9488",  # teal
-    "#4F46E5",  # indigo
-    "#059669",  # emerald
-    "#64748B",  # slate
-    "#EA580C",  # orange
-]
+# Project colors — default palette for project card borders, with the names screen readers say
+# for each swatch in the project dialogs.
+DEFAULT_PROJECT_COLOR_NAMES = {
+    "#c49a3c": _l("Gold"),
+    "#7C3AED": _l("Violet"),
+    "#D97706": _l("Amber"),
+    "#2563EB": _l("Blue"),
+    "#E11D48": _l("Rose"),
+    "#0D9488": _l("Teal"),
+    "#4F46E5": _l("Indigo"),
+    "#059669": _l("Emerald"),
+    "#64748B": _l("Slate"),
+    "#EA580C": _l("Orange"),
+}
+DEFAULT_PROJECT_COLORS = list(DEFAULT_PROJECT_COLOR_NAMES)
+
+
+def project_color_names() -> dict[str, str]:
+    """The palette's colour names in the current locale, keyed by colour."""
+    return {color: str(name) for color, name in DEFAULT_PROJECT_COLOR_NAMES.items()}
+
 
 # Outgoing webhooks
 # Response body kept on a delivery for the log (an excerpt, in characters).
