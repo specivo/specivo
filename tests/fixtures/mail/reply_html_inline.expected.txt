@@ -1,7 +1,7 @@
 One answer.
 
-Old question.
+> Old question.
 
 Another answer.
 
-Another old question.
+> Another old question.
