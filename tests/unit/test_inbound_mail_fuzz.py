@@ -21,9 +21,8 @@ handler acts on it:
 
 Every call is timed with ``time.monotonic``. The parser stops each input at
 its own limits (``bounded_parser``) long before any of them grows large: the
-slowest call of the seeded inputs takes about 0.1 s (``read_headers`` aside,
-see below), so a call in this process gets :data:`CALL_SECONDS`, twenty
-times that. The child gets the deadline the pipeline gives it
+slowest call of the seeded inputs takes about 0.1 s, so a call in this
+process gets :data:`CALL_SECONDS`, twenty times that. The child gets the deadline the pipeline gives it
 (``PARSE_SECONDS``) plus its start-up.
 
 What the fuzzer found and the code does not handle yet is listed in
@@ -574,11 +573,8 @@ def _run_case(case: FuzzCase) -> list[tuple[str, str, str]]:
 
 #: An RFC 2231 ``filename*`` in a charset whose decoder fails on the bytes, or that is no text codec.
 _BAD_RFC2231_CHARSET = ("wrong_charset:18", "wrong_charset:49")
-#: A folded ``Content-Type`` of tens of KB that intake's header-only parse reads with the lazy parser.
-_SLOW_CONTENT_TYPE = ("huge_header:2", "mixed:147")
 KNOWN_FAILURES = frozenset(
     {(seed, stage) for seed in _BAD_RFC2231_CHARSET for stage in ("extract_reply", "select_attachments")}
-    | {(seed, stage) for seed in _SLOW_CONTENT_TYPE for stage in ("read_headers", "delivered_to")}
 )
 
 #: The smallest input of the first finding: ``parse_mail`` accepts it, the part walkers then raise.
@@ -608,6 +604,11 @@ def test_select_attachments_survives_a_hostile_rfc2231_charset(header: bytes) ->
     assert isinstance(select_attachments(_rfc2231_message(header), max_file_size=1024), tuple)
 
 
+# ---------------------------------------------------------------------------
+# The tests
+# ---------------------------------------------------------------------------
+
+
 def _folded_content_type(size: int) -> bytes:
     value = (b"<x@example.com> " * (size // 16 + 1))[:size]
     folded = b"\r\n ".join(value[i : i + 70] for i in range(0, len(value), 70))
@@ -623,22 +624,18 @@ def _best_of_two(fn: Callable[[bytes], object], raw: bytes) -> float:
     return min(times)
 
 
-@pytest.mark.xfail(strict=True, reason="read_headers parses Content-Type with policy.default: quadratic in its size")
-def test_read_headers_time_grows_linearly_with_a_folded_content_type() -> None:
-    """Seeds huge_header:2 and mixed:147: four times the header must cost about four times the time.
+@pytest.mark.parametrize("reader", [read_headers, delivered_to], ids=["read_headers", "delivered_to"])
+def test_intake_header_time_grows_linearly_with_a_folded_content_type(reader: Callable[[bytes], object]) -> None:
+    """Regression for seeds huge_header:2 and mixed:147: four times the header costs about four times the time.
 
     A ratio, not a wall-clock bound, so the result does not depend on the machine.
-    Today 32 KB take ~0.09 s and 128 KB ~1.4 s (a ratio of ~15; 256 KB, intake's
-    whole header block, ~5 s).
+    Under ``policy.default`` 32 KB took ~0.09 s and 128 KB ~1.4 s (a ratio of ~15;
+    256 KB, intake's whole header block, ~5 s). The floor keeps a loaded worker
+    from failing on a few milliseconds.
     """
-    small = _best_of_two(read_headers, _folded_content_type(32 * 1024))
-    large = _best_of_two(read_headers, _folded_content_type(128 * 1024))
-    assert large < 8 * max(small, 0.001), f"32 KB: {small:.3f}s, 128 KB: {large:.3f}s"
-
-
-# ---------------------------------------------------------------------------
-# The tests
-# ---------------------------------------------------------------------------
+    small = _best_of_two(reader, _folded_content_type(64 * 1024))
+    large = _best_of_two(reader, _folded_content_type(256 * 1024))
+    assert large < 8 * max(small, 0.005), f"64 KB: {small:.3f}s, 256 KB: {large:.3f}s"
 
 
 @pytest.mark.parametrize("kind", [*sorted(MUTATIONS), "mixed"])
