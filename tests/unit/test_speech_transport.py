@@ -84,12 +84,15 @@ async def test_the_next_answer_is_tried_only_when_connecting_fails(seen: list[ht
         ["10.0.0.5", "169.254.169.254"],
         ["fd00:ec2::254"],
         ["::ffff:169.254.169.254"],
-        ["64:ff9b::a9fe:a9fe"],  # NAT64 form of 169.254.169.254
+        ["64:ff9b::a9fe:a9fe"],  # NAT64 link-local
+        ["::a9fe:1"],  # IPv4-compatible link-local
         ["100.100.100.200"],
         ["fe80::1"],
         ["0.0.0.0"],
         ["::"],
+        ["64:ff9b::"],  # NAT64 unspecified
         ["224.0.0.1"],
+        ["2002:e000:1::"],  # 6to4 multicast
         ["127.0.0.1"],
         ["::1"],
     ],
@@ -106,6 +109,26 @@ async def test_loopback_is_allowed_when_switched_on(seen: list[httpx.Request], l
     assert (await _get(transport, "http://127.0.0.1:8100/v1/capabilities")).status_code == 200
     with pytest.raises(BlockedTargetError):
         await _get(transport, "http://169.254.169.254/v1/capabilities")
+
+
+@pytest.fixture(params=["::1", "::7f00:1", "::ffff:7f00:1", "64:ff9b::7f00:1", "2002:7f00:1::"])
+def ipv6_loopback_transport(seen: list[httpx.Request], request: pytest.FixtureRequest) -> PinnedTransport:
+    return _transport(seen, {"speech.example.test": [request.param]})
+
+
+async def test_ipv6_loopback_http_is_refused_when_switched_off(
+    seen: list[httpx.Request], ipv6_loopback_transport: PinnedTransport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "speech_allow_loopback", False)
+    with pytest.raises(BlockedTargetError, match="loopback address"):
+        await _get(ipv6_loopback_transport, "http://speech.example.test/v1/capabilities")
+    assert seen == []
+
+
+async def test_ipv6_loopback_http_is_allowed_when_switched_on(
+    ipv6_loopback_transport: PinnedTransport, loopback: None
+) -> None:
+    assert (await _get(ipv6_loopback_transport, "http://speech.example.test/v1/capabilities")).status_code == 200
 
 
 @pytest.mark.parametrize(("url", "ok"), [("http://10.0.0.5", True), ("http://93.184.215.14", False)])
