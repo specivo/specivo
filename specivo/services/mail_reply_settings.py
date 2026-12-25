@@ -10,7 +10,10 @@ from specivo.core.config import get_settings
 from specivo.core.mail_reply_token import ReplyTokenKeys, validate_template
 from specivo.models.setting import Setting
 from specivo.services.inbound_mail.settings import (
+    AUTH_RESULTS_KEY,
     ENABLED_KEY,
+    FROM_MATCH_KEY,
+    REJECTION_NOTICES_KEY,
     REPLY_ADDRESS_TEMPLATE_KEY,
     REPLY_ENABLED_KEY,
     REPLY_KEY_GENERATION_KEY,
@@ -25,8 +28,15 @@ TTL_DAYS = REPLY_TOKEN_TTL_DAYS_KEY
 KEY_GENERATION = REPLY_KEY_GENERATION_KEY
 PREVIOUS_UNTIL = REPLY_KEY_PREVIOUS_UNTIL_KEY
 PROJECT_REPLY_BY_EMAIL = "reply_by_email"
-_SWITCH_KEYS = (ENABLED_KEY, REPLY_ENABLED_KEY, REPLY_PROJECT_DEFAULT_KEY)
-_REPLY_KEYS = (ADDRESS_TEMPLATE, TTL_DAYS, KEY_GENERATION, PREVIOUS_UNTIL, *_SWITCH_KEYS)
+_POLICY_KEYS = (
+    ENABLED_KEY,
+    REPLY_ENABLED_KEY,
+    REPLY_PROJECT_DEFAULT_KEY,
+    FROM_MATCH_KEY,
+    AUTH_RESULTS_KEY,
+    REJECTION_NOTICES_KEY,
+)
+_REPLY_KEYS = (ADDRESS_TEMPLATE, TTL_DAYS, KEY_GENERATION, PREVIOUS_UNTIL, *_POLICY_KEYS)
 
 
 @dataclass(frozen=True)
@@ -37,6 +47,13 @@ class ReplyTokenSettings:
     enabled: bool = False
     reply_enabled: bool = False
     reply_project_default: str = "off"
+    from_match: str = "required"
+    auth_results: str = "when_present"
+    rejection_notices: str = "on"
+
+    def project_enabled(self, project_settings: dict | None) -> bool:
+        choice = project_reply_by_email(project_settings)
+        return self.reply_project_default == "on" if choice is None else choice
 
 
 def project_reply_by_email(settings: dict | None) -> bool | None:
@@ -78,7 +95,7 @@ async def get_reply_token_settings(db: AsyncSession) -> ReplyTokenSettings:
     rows = (await db.execute(select(Setting.key, Setting.value).where(Setting.key.in_(_REPLY_KEYS)))).all()
     settings = {key: value for key, value in rows}
     template = settings.get(ADDRESS_TEMPLATE) or ""
-    switches = parse_mail_in_settings({key: settings.get(key) for key in _SWITCH_KEYS})
+    policy = parse_mail_in_settings(settings)
     return ReplyTokenSettings(
         keys=ReplyTokenKeys(
             secret_key=get_settings().secret_key,
@@ -87,7 +104,10 @@ async def get_reply_token_settings(db: AsyncSession) -> ReplyTokenSettings:
         ),
         ttl_days=_ttl_days(settings.get(TTL_DAYS)),
         address_template=template if validate_template(template) else "",
-        enabled=switches.enabled,
-        reply_enabled=switches.reply_enabled,
-        reply_project_default=switches.reply_project_default,
+        enabled=policy.enabled,
+        reply_enabled=policy.reply_enabled,
+        reply_project_default=policy.reply_project_default,
+        from_match=policy.from_match,
+        auth_results=policy.auth_results,
+        rejection_notices=policy.rejection_notices,
     )

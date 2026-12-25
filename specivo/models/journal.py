@@ -21,6 +21,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from specivo.models.base import Base, TimestampMixin
 
+JOURNAL_SOURCE_WEB = "web"
+JOURNAL_SOURCE_EMAIL = "email"
+
 
 class Journal(Base, TimestampMixin):
     """A single entry in the activity stream for an issue or wiki page.
@@ -54,6 +57,7 @@ class Journal(Base, TimestampMixin):
     __tablename__ = "journals"
 
     __table_args__ = (
+        CheckConstraint("source IN ('web', 'api', 'mcp', 'import', 'email')", name="ck_journals_source"),
         # C3 fix: exactly one parent entity must be set
         CheckConstraint(
             "(issue_id IS NOT NULL)::int + (wiki_page_id IS NOT NULL)::int = 1",
@@ -76,6 +80,9 @@ class Journal(Base, TimestampMixin):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=JOURNAL_SOURCE_WEB, server_default=JOURNAL_SOURCE_WEB
+    )
 
     # ------------------------------------------------------------------
     # Parent entity (typed FKs — exactly one must be set)

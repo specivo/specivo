@@ -496,6 +496,7 @@ async def emit_issue_commented(session: AsyncSession, issue: Issue, journal: Jou
             user=IdName(id=actor.id, name=actor.display_name),
             notes=journal.notes,
             is_private=journal.is_private,
+            source=journal.source,
             reply_to_id=journal.reply_to_id,
             is_resolved=journal.is_resolved,
             created_at=journal.created_at,

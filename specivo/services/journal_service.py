@@ -21,6 +21,7 @@ from specivo.models.issue import Issue
 from specivo.models.journal import (
     ATTACHMENT_DETAIL,
     FIELD_DETAILS,
+    JOURNAL_SOURCE_WEB,
     RECURRING_DETAIL,
     SPRINT_DETAIL,
     SPRINT_EVENTS,
@@ -525,6 +526,8 @@ class JournalService:
         notes: str,
         api_key_id: int | None = None,
         reply_to_id: int | None = None,
+        *,
+        source: str = JOURNAL_SOURCE_WEB,
     ) -> Journal:
         """Add a comment (notes-only journal, no field changes).
 
@@ -563,6 +566,7 @@ class JournalService:
             sequence=sequence,
             api_key_id=api_key_id,
             reply_to_id=reply_to_id,
+            source=source,
         )
         session.add(journal)
         await session.flush()

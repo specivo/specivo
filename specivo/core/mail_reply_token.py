@@ -191,10 +191,8 @@ def find_tokens(addresses: Iterable[str], references: str, template: str) -> lis
     The handler uses only the first candidate. Recipient addresses win over the
     combined In-Reply-To and References headers, even if the first token fails verification.
     """
-    if not validate_template(template):
-        return []
     tokens: dict[str, TokenSource] = {}
-    if isinstance(addresses, Iterable):
+    if validate_template(template) and isinstance(addresses, Iterable):
         for token in _address_tokens(addresses, template):
             if parse(token) is not None:
                 tokens[token.lower()] = TokenSource.ADDRESS

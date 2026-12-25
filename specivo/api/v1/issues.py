@@ -1088,6 +1088,7 @@ def _journal_out(
         user=IdName(id=j.user_id, name=j.user.display_name),
         notes=j.notes,
         is_private=j.is_private,
+        source=j.source,
         details=[
             JournalDetailOut(
                 id=d.id,

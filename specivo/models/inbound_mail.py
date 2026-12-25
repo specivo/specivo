@@ -80,7 +80,21 @@ FINAL_STATUSES: frozenset[InboundStatus] = frozenset(
 
 
 class InboundReason(enum.StrEnum):
-    """The reason codes the core itself writes. Handlers add their own (same format)."""
+    """Machine-readable inbound mail reasons used by the core and its reply handler."""
+
+    TOKEN_MALFORMED = "token_malformed"  # noqa: S105 - a reason code
+    TOKEN_INVALID = "token_invalid"  # noqa: S105 - a reason code
+    TOKEN_EXPIRED = "token_expired"  # noqa: S105 - a reason code
+    SENDER_MISMATCH = "sender_mismatch"
+    AUTH_FAILED = "auth_failed"
+    USER_INACTIVE = "user_inactive"
+    FEATURE_OFF = "feature_off"
+    ISSUE_UNAVAILABLE = "issue_unavailable"
+    PERMISSION_DENIED = "permission_denied"
+    RATE_LIMITED = "rate_limited"
+    EMPTY_REPLY = "empty_reply"
+    INVALID_CONTENT = "invalid_content"
+    DUPLICATE = "duplicate"
 
     #: Larger than ``MAIL_IN_MAX_MESSAGE_MB``: only the header fields were kept.
     TOO_LARGE = "too_large"

@@ -63,6 +63,30 @@ def build_message(
     return message.as_bytes()
 
 
+def build_reply(
+    notification_subject: str,
+    notification_headers: dict[str, str],
+    *,
+    from_addr: str,
+    body: str = "Thanks, that works.",
+    message_id: str = "<reply-1@mail.example.com>",
+    headers: Sequence[tuple[str, str]] = (),
+) -> bytes:
+    """Reply as a mail client would, using the rendered notification's headers."""
+    return build_message(
+        message_id=message_id,
+        from_addr=from_addr,
+        to=notification_headers["Reply-To"],
+        subject=f"Re: {notification_subject}",
+        body=body,
+        headers=(
+            ("In-Reply-To", notification_headers["Message-ID"]),
+            ("References", f"{notification_headers['References']} {notification_headers['Message-ID']}"),
+            *headers,
+        ),
+    )
+
+
 async def ingest(
     session: AsyncSession,
     raw: bytes,
@@ -102,6 +126,7 @@ def registered_handlers(*handlers: InboundHandler) -> Iterator[None]:
 
 __all__ = [
     "build_message",
+    "build_reply",
     "enable_mail_in",
     "ingest",
     "registered_handlers",

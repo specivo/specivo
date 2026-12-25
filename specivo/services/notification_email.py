@@ -73,7 +73,7 @@ from specivo.models.notification import Notification, NotificationKind, category
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.channels.base import NotificationChannel, NotificationPayload
-from specivo.services.mail_reply_settings import ReplyTokenSettings, get_reply_token_settings, project_reply_by_email
+from specivo.services.mail_reply_settings import ReplyTokenSettings, get_reply_token_settings
 from specivo.services.notification_email_payload import IssueMail, MailEvent, build_payload
 from specivo.services.notification_email_payload import issue_url as issue_url
 from specivo.services.permission_service import Permission, clear_role_cache, projects_granting
@@ -513,16 +513,11 @@ async def _reply_delivery(
         user = users[uid]
         if user.locked_until is not None and user.locked_until > now:
             continue
-        enabled = [project for project in projects.values() if _reply_enabled(project, settings)]
+        enabled = [project for project in projects.values() if settings.project_enabled(project.settings)]
         if enabled:
             permitted = await projects_granting(session, user, enabled, Permission.ADD_ISSUE_NOTES)
             allowed.update((uid, pid) for pid in permitted)
     return _ReplyDelivery(settings, allowed)
-
-
-def _reply_enabled(project: Project, settings: ReplyTokenSettings) -> bool:
-    choice = project_reply_by_email(project.settings)
-    return settings.reply_project_default == "on" if choice is None else choice
 
 
 def _assemble(

@@ -44,7 +44,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import ColumnElement, Select, and_, event, or_, select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from specivo.core.error_text import describe_error
 from specivo.core.utils import utcnow
@@ -141,12 +143,11 @@ async def process(session: AsyncSession, message_id: int, *, now: datetime | Non
         return await _run(session, message_id, attempt)
     except _HandlerFailedError as failure:
         return await _fail(session, message_id, attempt, failure.reason or InboundReason.HANDLER_ERROR, failure)
-    except Exception as exc:  # recorded on the row and retried, never lost
+    except Exception as exc:  # noqa: BLE001 - record the failed attempt and retry
         error = describe_error(exc)
         logger.warning(
             "Inbound message %d: pipeline failed (%s)", message_id, error, extra={"inbound_message_id": message_id}
         )
-        logger.debug("Inbound message %d: pipeline failure", message_id, exc_info=True)
         return await _fail(session, message_id, attempt, InboundReason.PIPELINE_ERROR, _HandlerFailedError("", error))
 
 
@@ -267,8 +268,7 @@ async def _run(session: AsyncSession, message_id: int, attempt: int) -> ProcessR
     handler, claim = picked
     row.handler = handler.key
     outcome = await _run_handler(session, handler, mail, row, claim)
-    _apply(row, outcome)
-    await session.commit()
+    await _commit_outcome(session, row, outcome)
     _log_end(message_id, row.status, row.reason, row.handler)
     return ProcessResult(status=row.status, reason=row.reason, handler=row.handler)
 
@@ -308,7 +308,7 @@ async def _classified(session: AsyncSession, mail: ParsedMail, row: InboundMessa
         return _Final(InboundStatus.IGNORED, InboundReason(classification.kind.value))
     auth = read_auth_results(mail, settings.authserv_ids)
     row.auth_results = auth.to_json()
-    return dataclasses.replace(mail, auth=auth)
+    return dataclasses.replace(mail, auth=auth, reply_address_template=settings.reply_address_template)
 
 
 def _pick_handler(mail: ParsedMail, row: InboundMessage) -> tuple[InboundHandler, Claim] | None:
@@ -347,8 +347,9 @@ class _HandlerCommitError(RuntimeError):
 def _commits_refused(session: AsyncSession) -> Iterator[None]:
     """Make a ``commit()`` inside the block raise (before anything is written), so the attempt fails."""
 
-    def refuse(_session: object) -> None:
-        raise _HandlerCommitError("a handler may not commit")
+    def refuse(sync_session: Session) -> None:
+        if not sync_session.in_nested_transaction():
+            raise _HandlerCommitError("a handler may not commit")
 
     event.listen(session.sync_session, "before_commit", refuse)
     try:
@@ -373,7 +374,6 @@ async def _run_handler(
             error,
             extra={"inbound_message_id": row.id, "handler": handler.key},
         )
-        logger.debug("Inbound message %d: handler failure", row.id, exc_info=True)
         raise _HandlerFailedError(handler.key, error) from exc
     if session.sync_session.get_transaction() is not transaction:
         # It rolled back (or began anew): the row lock and the fence are gone with that transaction.
@@ -383,6 +383,21 @@ async def _run_handler(
     if outcome.status == "failed":
         raise _HandlerFailedError(handler.key, "handler reported a failure", outcome.reason)
     return outcome
+
+
+async def _commit_outcome(session: AsyncSession, row: InboundMessage, outcome: Outcome) -> None:
+    try:
+        _apply(row, outcome)
+        await session.commit()
+    except BaseException as exc:
+        # A lost commit acknowledgement can leave a committed row. Keep its file
+        # and let the attachment sweep remove it if the transaction did roll back.
+        uncertain = isinstance(exc, asyncio.CancelledError) or (
+            isinstance(exc, DBAPIError) and exc.connection_invalidated
+        )
+        if outcome.on_rollback is not None and not uncertain:
+            outcome.on_rollback()
+        raise
 
 
 def _apply(row: InboundMessage, outcome: Outcome) -> None:

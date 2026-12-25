@@ -103,7 +103,7 @@ class HeaderView:
         return self.first(name) is not None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class ParsedMail:
     """A parsed message, as handlers see it. Header values are as the sender wrote them.
 
@@ -138,6 +138,8 @@ class ParsedMail:
     envelope_to: tuple[str, ...] = ()
     #: The trusted ``Authentication-Results`` (:mod:`.auth_results`); untrusted until the pipeline reads them.
     auth: AuthResults = field(default=UNTRUSTED, compare=False)
+    #: The operator's recipient template, supplied by the pipeline for token detection.
+    reply_address_template: str = field(default="", compare=False)
     #: The parsed message, for the body and attachment helpers. Read headers through the fields above.
     message: EmailMessage | None = field(default=None, compare=False, repr=False)
 
