@@ -98,6 +98,15 @@ a change of speaker, a split, a merge, a delete, or a verification.
 - A change of speaker shows "Old → New".
 - A split shows the second part; a merge shows the text after it.
 
+Names show only to members of the project (a membership through a group counts) and to
+administrators. Other readers of a public project see "a project member", or "an agent" for an
+agent, in place of each name. The same holds for `GET .../meetings/12/revisions/`: there
+`user` and `on_behalf_of` come without an id or login for those readers, and `own_key` says when
+a person used their own API key. An agent sees names only while the person it works for would too.
+The same rule names who verified the transcript ("Verified by", `verified_by`), who deleted the
+recording (`media_deleted_by`), who redacted or purged (`GET .../redactions/`) and who mapped a
+speaker ("Mapped by", `mapped_by_user` and `on_behalf_of` in `GET .../speakers/`).
+
 To follow one passage, type its number in **Passage number** and select **Show its changes** (or use
 **History** on the passage in review mode). Its changes page the same way, and the pager keeps the
 passage. **All changes** shows everything again.

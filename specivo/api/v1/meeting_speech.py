@@ -106,7 +106,7 @@ async def _submit(
     )
     await db.commit()
     # The submitter holds manage_meetings (and so does an agent's person: the submit's guard checked it).
-    return job_status.job_out(job, details=True)
+    return job_status.job_out(job, details=True, ids=None)  # the ids are the submitter and its person
 
 
 @router.post(

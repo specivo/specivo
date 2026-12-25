@@ -16,7 +16,8 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
   conversations of a kind in (``view_meetings`` with the module on for
   meetings, within the API key's project limit, and, for an agent acting
   for a person, the projects both may open), module state, one permission.
-- :class:`CorePeople`: display names as a reader may list them, the
+- :class:`CorePeople`: display names as a reader may list them (who did
+  something in a project only to readers inside it), the
   candidates of speaker matching, and the external participant directory.
 - :class:`CoreTargets`: issue and wiki page visibility and edit rights.
 - :class:`CoreProjectFacts`: key and search language of projects (no per-project
@@ -151,6 +152,11 @@ class CorePeople:
         self, session: AsyncSession, reader: User, user_ids: set[int]
     ) -> dict[int, ParticipantUserOut]:
         return await meeting_participants.people_out(session, reader, user_ids)
+
+    async def actors_out(
+        self, session: AsyncSession, reader: User, project_id: int, user_ids: set[int]
+    ) -> dict[int, ParticipantUserOut]:
+        return await meeting_participants.actors_out(session, reader, project_id, user_ids)
 
     async def lock_users(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
         wanted = sorted({int(uid) for uid in user_ids})

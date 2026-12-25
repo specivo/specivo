@@ -74,8 +74,16 @@ def test_an_agent_acting_for_a_person_names_both() -> None:
 
 
 def test_a_persons_own_key_reads_as_the_person() -> None:
-    row = history_row(_rev(on_behalf_of=ALEX, via_api_key=True), "Someone")
+    row = history_row(_rev(on_behalf_of=ALEX, via_api_key=True, own_key=True), "Someone")
     assert (row.who, row.on_behalf_of, row.via_agent) == ("Alex Kim", "", False)
+
+
+def test_an_agent_and_its_person_without_ids_still_read_as_two() -> None:
+    """A reader outside the project gets roles without ids: the ids cannot tell an own key from an agent."""
+    member = ParticipantUserOut(id=None, login=None, name="a project member")
+    agent = ParticipantUserOut(id=None, login=None, name="an agent")
+    row = history_row(_rev(user=agent, on_behalf_of=member, via_api_key=True), "Someone")
+    assert (row.who, row.on_behalf_of, row.via_agent) == ("an agent", "a project member", True)
 
 
 def test_an_autonomous_agent_and_a_hidden_user() -> None:

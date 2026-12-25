@@ -119,9 +119,9 @@ def _actor(rev: PassageRevisionOut, someone: str) -> tuple[str, str, bool]:
     who = rev.user.name if rev.user else someone
     acting_for = rev.on_behalf_of
     # A person's own key names that person as the one acted for: that is the person, not an agent.
-    own_key = acting_for is not None and rev.user is not None and acting_for.id == rev.user.id
-    on_behalf = acting_for.name if acting_for is not None and not own_key else ""
-    return who, on_behalf, rev.via_api_key and not own_key
+    # Told by the reader (``own_key``), not by the ids: a user the reader may not see has none.
+    on_behalf = acting_for.name if acting_for is not None and not rev.own_key else ""
+    return who, on_behalf, rev.via_api_key and not rev.own_key
 
 
 def history_row(rev: PassageRevisionOut, someone: str) -> HistoryRow:

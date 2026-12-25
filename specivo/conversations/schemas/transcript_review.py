@@ -191,7 +191,9 @@ class PassageRevisionOut(BaseModel):
     """One change to a meeting's transcript, oldest first.
 
     ``user`` made it, through an API key when ``via_api_key``; ``on_behalf_of``
-    is the person an agent acted for (a person's own key names that person);
+    is the person an agent acted for (a person's own key names that person,
+    ``own_key``); both are named only to a reader inside the project who may
+    list them, others read a role or "Someone" without an id;
     ``autonomous`` an agent that acts for nobody. ``details`` holds the numbers
     involved (``numbers``) and what else the action changed: for a split the
     new number and the second part's text, for a merge the merged number and
@@ -218,6 +220,10 @@ class PassageRevisionOut(BaseModel):
     user: ParticipantUserOut | None
     on_behalf_of: ParticipantUserOut | None
     via_api_key: bool
+    own_key: bool = Field(
+        default=False,
+        description="Made through the person's own API key: on_behalf_of is the same person as user, not an agent's.",
+    )
     autonomous: bool
     created_at: datetime
     redacted: bool = False

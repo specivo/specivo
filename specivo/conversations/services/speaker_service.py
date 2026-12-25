@@ -612,9 +612,11 @@ class SpeakerService:
         if limit is not None:
             stmt = stmt.limit(limit)
         rows = (await session.execute(stmt)).all()
-        people, externals = await _people_of(session, reader, [speaker for speaker, *_rest in rows])
+        people, actors, externals = await _people_of(
+            session, reader, conversation.project_id, [speaker for speaker, *_rest in rows]
+        )
         return [
-            _speaker_out(speaker, _external(externals, speaker), int(passages or 0), sample, people)
+            _speaker_out(speaker, _external(externals, speaker), int(passages or 0), sample, people, actors)
             for speaker, passages, sample in rows
         ], total
 
@@ -629,18 +631,22 @@ class SpeakerService:
 
 
 async def _people_of(
-    session: AsyncSession, reader: User, speakers: Sequence[Speaker]
-) -> tuple[dict[int, ParticipantUserOut], dict[int, ExternalParticipantOut]]:
-    """The users (as *reader* sees them) and the external participants *speakers* name."""
-    user_ids = {
-        uid
-        for speaker in speakers
-        for uid in (speaker.user_id, speaker.mapped_by_id, speaker.mapped_on_behalf_of_id)
-        if uid is not None
-    }
+    session: AsyncSession, reader: User, project_id: int, speakers: Sequence[Speaker]
+) -> tuple[dict[int, ParticipantUserOut], dict[int, ParticipantUserOut], dict[int, ExternalParticipantOut]]:
+    """The users *speakers* are (as *reader* sees them), who mapped them, and the external participants.
+
+    Who mapped a label, and for whom, changed the transcript: named as its history names people
+    (``People.actors_out``, only to readers inside the project).
+    """
+    user_ids = {s.user_id for s in speakers if s.user_id is not None}
+    actor_ids = {uid for s in speakers for uid in (s.mapped_by_id, s.mapped_on_behalf_of_id) if uid is not None}
     external_ids = {s.external_participant_id for s in speakers if s.external_participant_id is not None}
     people = ports.people()
-    return await people.people_out(session, reader, user_ids), await people.externals_out(session, external_ids)
+    return (
+        await people.people_out(session, reader, user_ids),
+        await people.actors_out(session, reader, project_id, actor_ids),
+        await people.externals_out(session, external_ids),
+    )
 
 
 async def _names_of_keys(session: AsyncSession, reader: User, keys: set[PersonKey]) -> dict[PersonKey, str]:
@@ -674,6 +680,7 @@ def _speaker_out(
     passages: int,
     sample: int | None,
     people: dict[int, ParticipantUserOut],
+    actors: dict[int, ParticipantUserOut],
 ) -> SpeakerOut:
     user = _person(people, speaker.user_id)
     return SpeakerOut(
@@ -685,8 +692,8 @@ def _speaker_out(
         user=user,
         external=external,
         mapped_by=cast("MappedBy | None", speaker.mapped_by),
-        mapped_by_user=_person(people, speaker.mapped_by_id),
-        on_behalf_of=_person(people, speaker.mapped_on_behalf_of_id),
+        mapped_by_user=_person(actors, speaker.mapped_by_id),
+        on_behalf_of=_person(actors, speaker.mapped_on_behalf_of_id),
         via_api_key=speaker.mapped_via_api_key_id is not None,
         updated_at=speaker.updated_at,
     )
