@@ -30,6 +30,7 @@ from specivo.web.pages.dashboard import router as dashboard_pages
 from specivo.web.pages.decision_actions import router as decision_action_pages
 from specivo.web.pages.decisions import router as decision_pages
 from specivo.web.pages.email_change import router as email_change_pages
+from specivo.web.pages.external_image_copies import router as external_image_copies_pages
 from specivo.web.pages.glossary import router as glossary_pages
 from specivo.web.pages.glossary_actions import router as glossary_action_pages
 from specivo.web.pages.hermes_receivers import router as hermes_receiver_pages
@@ -115,6 +116,7 @@ web_router.include_router(admin_pages)
 web_router.include_router(admin_audit_pages)
 web_router.include_router(admin_settings_pages)
 web_router.include_router(admin_external_images_pages)
+web_router.include_router(external_image_copies_pages)
 web_router.include_router(admin_agent_issue_pages)
 web_router.include_router(admin_role_pages)
 web_router.include_router(admin_sso_pages)

@@ -120,7 +120,7 @@ async def test_a_save_that_changes_nothing_writes_no_audit_entry(
 
 @pytest.mark.parametrize(
     ("mode", "sites"),
-    [("allowlist", ""), ("allowlist", "*"), ("allowlist", "https://*.com"), ("copy", ""), ("blocked", "github.com")],
+    [("allowlist", ""), ("allowlist", "*"), ("allowlist", "https://*.com"), ("proxy", ""), ("blocked", "github.com")],
 )
 async def test_refused_input_comes_back_with_the_reason_and_saves_nothing(
     admin_browser_client: AsyncClient, db_session: AsyncSession, mode: str, sites: str
@@ -149,7 +149,7 @@ async def test_the_api_reads_and_writes_the_policy(admin_browser_client: AsyncCl
 
     refused = await admin_browser_client.put(API_URL, json={"mode": "allowlist", "sites": ["*"]})
     assert refused.status_code == 422
-    assert (await admin_browser_client.put(API_URL, json={"mode": "copy", "sites": []})).status_code == 422
+    assert (await admin_browser_client.put(API_URL, json={"mode": "proxy", "sites": []})).status_code == 422
     # The generic key/value API cannot set the policy around the audit entry.
     patch = await admin_browser_client.patch(
         "/api/v1/admin/settings/", json={external_images.SETTING_KEY: '{"mode": "allowlist", "sites": ["*"]}'}

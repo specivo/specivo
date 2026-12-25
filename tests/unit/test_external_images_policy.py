@@ -95,7 +95,7 @@ def test_the_list_is_capped() -> None:
 
 
 def test_the_input_needs_a_known_mode_and_a_site_for_the_allowlist() -> None:
-    assert policy_from_input("copy", "")[0] is None
+    assert policy_from_input("proxy", "")[0] is None
     policy, parsed = policy_from_input("allowlist", "")
     assert policy is None and parsed.errors
     policy, parsed = policy_from_input("allowlist", "https://a.example.com\nbad")

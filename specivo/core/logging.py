@@ -222,6 +222,16 @@ _LOG_MAX_BYTES = 1024 * 1024 * 1024  # 1 GB per file
 _LOG_BACKUP_COUNT = 5  # keep 5 rotated files (5 GB total)
 
 
+#: HTTP client libraries that log each request URL at INFO or DEBUG; URLs can carry tokens.
+_HTTP_CLIENT_LOGGERS = ("httpx", "httpcore")
+
+
+def quiet_http_client_logs() -> None:
+    """Keep httpx and httpcore at WARNING, so no request URL (with a token in its query) is logged."""
+    for name in _HTTP_CLIENT_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def setup_logging(debug: bool = False) -> None:
     """Configure root logger.
 
@@ -271,4 +281,5 @@ def setup_logging(debug: bool = False) -> None:
     # Quiet noisy libraries
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    quiet_http_client_logs()
     install_feed_token_redaction()

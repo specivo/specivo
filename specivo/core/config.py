@@ -435,6 +435,14 @@ class Settings(BaseSettings):
     # Attachments
     attachment_upload_dir: str = "data/attachments"
     attachment_max_size_mb: int = 50
+    # Images from other sites that Specivo copies (the "copy" mode of the external images
+    # setting, ``specivo.services.external_image_copies``): the total size of all copies.
+    # A download that would pass it is not stored (status ``over_quota``). Each copy is also
+    # held to ``attachment_max_size_mb``.
+    external_image_copy_quota_mb: int = Field(default=1024, ge=0)
+    # Downloads the beat dispatcher hands to the worker each minute (``dispatch_external_image_copies``):
+    # the drain rate of waiting copies, kept small so they never crowd out mail and notifications.
+    external_image_copy_batch: int = Field(default=10, ge=1, le=100)
     # Nightly sweep of attachment files no row points at (``sweep_orphan_attachments``,
     # ``specivo.services.attachment_file_sweep``): "delete" moves them to
     # ``<upload dir>/.sweep-trash/<day>/``, "dry_run" only logs each one, "off"

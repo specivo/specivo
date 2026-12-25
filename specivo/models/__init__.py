@@ -28,6 +28,7 @@ from specivo.models.currency import Currency
 from specivo.models.decision import Decision, DecisionDecider, DecisionLink
 from specivo.models.entity_link import EntityLink
 from specivo.models.exchange_rate import ExchangeRate
+from specivo.models.external_image_copy import ExternalImageCopy
 from specivo.models.hermes_receiver import HermesDelivery, HermesReceiver
 from specivo.models.import_id_map import ImportIdMapping
 from specivo.models.inbound_mail import InboundMessage, MailSource
@@ -182,6 +183,7 @@ __all__ = [
     "ConceptExtractionSource",
     "ProjectAiProvider",
     "ExchangeRate",
+    "ExternalImageCopy",
     "ExternalParticipant",
     "ProjectKeyAlias",
     "ProjectKeyRefreshRequest",

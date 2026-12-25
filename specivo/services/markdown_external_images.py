@@ -13,6 +13,13 @@ decides whether to contact that site. Only an http(s) URL becomes a link,
 so a blocked value can never turn into a ``javascript:`` link. An image
 already inside a link becomes the same text without a link of its own,
 since links do not nest.
+
+In ``copy`` mode such an image instead loads from Specivo's copy
+(:func:`specivo.services.external_image_keys.copy_src`); the browser never
+contacts the other site. Until the worker has the copy, that route answers
+404 (as it does for one that could not be copied), and
+``external-image-copy.js`` swaps the image for the same placeholder the
+blocked mode shows, built from the ``data-`` attributes set here.
 """
 
 from __future__ import annotations
@@ -22,10 +29,19 @@ import re
 from urllib.parse import urlsplit
 
 from specivo.core.i18n import gettext as _
-from specivo.services.external_images import ExternalImagesPolicy, current_policy, external_target, own_origin
+from specivo.services.external_image_keys import copy_src
+from specivo.services.external_images import (
+    ExternalImagesMode,
+    ExternalImagesPolicy,
+    current_policy,
+    external_target,
+    own_origin,
+)
 
 # An opening or closing ``<a>`` tag, or an ``<img>`` tag, in nh3 output.
 _TAG_RE = re.compile(r"<(/?)(a|img)\b([^>]*)>")
+#: Attributes a copied image keeps from the original.
+_KEPT = ("alt", "title", "width", "height")
 _ATTR_RE = re.compile(r'([a-z-]+)="([^"]*)"')
 
 
@@ -45,6 +61,8 @@ def apply_image_policy(markup: str, policy: ExternalImagesPolicy, own_origin: st
         target = external_target(values.get("src", ""), own_origin)
         if target is None or (target and policy.allows(target)):
             return match[0]
+        if target and policy.mode is ExternalImagesMode.COPY:
+            return _copied(target, values)
         return _placeholder(target, values.get("alt", ""), inside_link=depth > 0)
 
     return _TAG_RE.sub(replace, markup)
@@ -53,6 +71,17 @@ def apply_image_policy(markup: str, policy: ExternalImagesPolicy, own_origin: st
 def apply_current_image_policy(markup: str) -> str:
     """:func:`apply_image_policy` with the policy of the current request and this instance's URL."""
     return apply_image_policy(markup, current_policy(), own_origin())
+
+
+def _copied(url: str, values: dict[str, str]) -> str:
+    """The image, loaded from Specivo's copy of *url* (other attributes kept)."""
+    host = urlsplit(url).hostname or ""
+    kept = "".join(f' {name}="{html.escape(value)}"' for name, value in values.items() if name in _KEPT)
+    note = _("External image from %(host)s, not copied") % {"host": host}
+    return (
+        f'<img src="{html.escape(copy_src(url))}"{kept} data-external-copy="{html.escape(url)}"'
+        f' data-external-copy-note="{html.escape(note)}">'
+    )
 
 
 def _placeholder(url: str, alt: str, *, inside_link: bool) -> str:

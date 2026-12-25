@@ -1,5 +1,5 @@
 ---
-description: External images in Specivo — why images stored on other sites are blocked by default, how readers see them, and how an administrator allows images from named sites.
+description: External images in Specivo — why images stored on other sites are blocked by default, how readers see them, and how an administrator allows images from named sites or has Specivo copy them.
 ---
 
 # External images
@@ -75,6 +75,63 @@ and look at the address bar, then allow that exact host.
     (`*.github.io`). Anyone could then serve a tracking image from it. The form warns about every
     wildcard; prefer exact hosts.
 
+## Copy images into Specivo
+
+Choose **Copied into Specivo** to show images from other sites without readers ever contacting
+those sites. Specivo downloads each image once, on its own server, and pages show that copy.
+Images from the sites under **Sites** still load straight from there; leave the list empty to copy
+everything.
+
+How it works:
+
+- The first time a page with a new image is shown, the reader sees the same link as in the
+  blocked mode, reading *not copied*. Once a minute Specivo hands a small batch of waiting
+  images to the background worker (`EXTERNAL_IMAGE_COPY_BATCH`, default 10), which downloads
+  them; once it has the copy, the image shows the next time the page is loaded. The batch keeps
+  copies from crowding out mail and notifications on the same worker. The web server itself never
+  downloads anything.
+- One copy serves every page that shows the same image address.
+- Only PNG, JPEG, GIF and WebP images are copied. Specivo checks the file itself, not what the
+  other site says it is. SVG images are never copied, because they can hold scripts.
+- The worker connects only to public internet addresses. An address on your own network (private,
+  loopback, link-local or cloud metadata addresses) is refused, also when a redirect leads there
+  or the host name resolves there. Only the web ports (80, 443, 8080 and 8443) are used. It follows
+  at most five redirects, sends no cookies, accepts no compressed answers and gives up after 30
+  seconds.
+- Each image is held to the attachment size limit (`ATTACHMENT_MAX_SIZE_MB`). All copies together
+  are held to `EXTERNAL_IMAGE_COPY_QUOTA_MB` (default 1024). Once the quota is full, new images stay
+  links and are tried again a day later.
+- A site that answers *too many requests* (429) or fails for a moment is tried again later, up to
+  four times, waiting longer each time (1, 4 and 16 minutes, or as long as the site asks, up to an
+  hour). After the fourth failure the image stays a link: a site that is down for longer than about
+  20 minutes when an image is first copied is not tried again; only a changed image address is
+  copied anew.
+- Copies are served only to signed-in readers, and to visitors without an account where
+  anonymous access (**Admin → Settings → Anonymous access**) is on. A copy can only be fetched with
+  the address of the page's image, which only someone who read that page knows. That address does
+  not expire: a reader who saw it keeps it after losing access to the project, and anyone who can
+  write Markdown can tell whether a page somewhere already shows a given image (its copy then
+  appears at once).
+- New image addresses are taken more slowly than the batch drains them: at most 5 a minute per
+  reader (per address for visitors without an account), and at most one batch a minute in all.
+  No new address is taken while 50 of the reader's own, 100 from the same site, or 500 in all
+  wait for their download; addresses waiting for a later retry do not count. An image not taken
+  stays a link and is asked for again the next time its page is loaded.
+- A copy that no page has shown for 30 days, and whose site no issue, comment, wiki page,
+  decision, version, meeting or recurring task text (including earlier versions) names any more,
+  is deleted by a nightly task. The check is by site, not by full address, so a copy is never
+  deleted while a page may still show it. Copies are stored under `external-images/` in the attachments directory.
+
+The **External images** settings page shows how much of the quota is used and lists the latest
+images that could not be copied (site and path, without the query, which may carry a token), with
+the reason. Each image that ends up not shown is also
+recorded in the [audit log](audit-log.md) as `external_image_copy_failed`, with its host (not its
+full address, which may carry a token) and the reason.
+
+Turning copying on lets anyone who can write Markdown make your server download from an address
+they choose. The checks above keep those downloads to public images, but if your server must not
+contact the internet at all, keep images blocked.
+
 ## Audit and timing
 
 Every change of the mode or the list is recorded in the [audit log](audit-log.md) as
@@ -99,9 +156,9 @@ Administrators can read and change the setting with
 {"mode": "allowlist", "sites": ["https://images.example.com"]}
 ```
 
-`mode` is `blocked` or `allowlist`. A site that the rules above refuse, or `allowlist` with no
-site, gets a `422` answer. Allowing images from more sites (turning the allowlist on, or adding a
-site, also to the list kept while images are blocked) needs a signed-in browser session; with an API key or a login token it is refused with `403`
+`mode` is `blocked`, `allowlist` or `copy`. A site that the rules above refuse, or `allowlist`
+with no site, gets a `422` answer. Allowing images from more sites (turning the allowlist or
+copying on, or adding a site, also to the list kept while images are blocked) needs a signed-in browser session; with an API key or a login token it is refused with `403`
 (`api_key_not_allowed`). Blocking images, or removing sites, works with an API key, so incident
 automation can always tighten the policy. The general settings endpoint (`PATCH /api/v1/admin/settings/`) does not
 accept this setting.

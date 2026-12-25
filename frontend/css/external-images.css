@@ -29,3 +29,7 @@ a.sp-external-image:focus-visible .sp-external-image-note { text-decoration: und
 .sp-ext-img-list { margin: 0; padding-left: 1.25em; }
 .sp-ext-img-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); }
 .sp-ext-img-hint p { margin: 0 0 var(--sp-space-xs); }
+
+/* Copy mode: storage use and the images that were not copied. */
+.sp-ext-img-caption { caption-side: top; text-align: left; font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); padding-bottom: var(--sp-space-xs); }
+.sp-ext-img-url { font-family: var(--sp-font-mono); font-size: var(--sp-font-size-sm); overflow-wrap: anywhere; }

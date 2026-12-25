@@ -986,4 +986,5 @@ def test_the_web_allowlist_is_the_set_that_was_reviewed() -> None:
         "/projects/{project_key}/wiki/",
         "/projects/{project_key}/wiki/{slug}/",
         "/search/",
+        "/external-images/{key}/",
     }
