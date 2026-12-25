@@ -17,10 +17,10 @@ from email.message import EmailMessage
 from email.policy import EmailPolicy
 from email.utils import formatdate, parseaddr
 from html import escape
-from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 from specivo.core.config import get_settings, is_mail_domain
+from specivo.core.mail_text import html_to_text
 
 # Header names a caller may set on top of From/To/Subject/Date.
 ALLOWED_HEADERS = frozenset(
@@ -188,45 +188,9 @@ def build_message(
         msg[name] = strip_crlf(value)
 
     if body_plain is None:
-        body_plain = _html_to_text(body_html or "")
+        body_plain = html_to_text(body_html or "")
     if body_html is None:
         body_html = "".join(f"<p>{escape(p)}</p>" for p in body_plain.split("\n\n") if p.strip())
     msg.set_content(body_plain)
     msg.add_alternative(body_html, subtype="html")
     return msg
-
-
-class _TextExtractor(HTMLParser):
-    _BLOCKS = frozenset({"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "blockquote", "pre"})
-    _SKIP = frozenset({"head", "style", "script", "title"})
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
-        self._skipping = 0
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:  # noqa: ARG002
-        if tag in self._SKIP:
-            self._skipping += 1
-        elif tag in self._BLOCKS:
-            self.parts.append("\n")
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in self._SKIP:
-            self._skipping = max(0, self._skipping - 1)
-        elif tag in self._BLOCKS:
-            self.parts.append("\n")
-
-    def handle_data(self, data: str) -> None:
-        if not self._skipping:
-            self.parts.append(data)
-
-
-def _html_to_text(body_html: str) -> str:
-    """The text of an HTML body, one paragraph per block, for the text part."""
-    parser = _TextExtractor()
-    parser.feed(body_html)
-    parser.close()
-    lines = [" ".join(line.split()) for line in "".join(parser.parts).splitlines()]
-    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-    return text + "\n" if text else ""

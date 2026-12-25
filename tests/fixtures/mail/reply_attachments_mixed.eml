@@ -1,0 +1,70 @@
+From: sender@example.com
+To: notifications@example.org
+Date: Fri, 25 Dec 2026 10:00:00 +0000
+Subject: Re: [DEMO-24] Review the report
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="files"
+
+--files
+Content-Type: text/plain
+
+See the attached report.
+--files
+Content-Type: application/pdf
+Content-Disposition: attachment; filename=report.pdf
+Content-Transfer-Encoding: base64
+
+U3ludGhldGljIHJlcG9ydC4K
+--files
+Content-Type: text/plain; name=notes.txt
+
+Synthetic notes.
+--files
+Content-Type: text/html
+Content-Disposition: attachment; filename=page.html
+
+<p>Synthetic sample.</p>
+--files
+Content-Type: application/octet-stream
+Content-Disposition: attachment
+
+Unnamed file.
+--files
+Content-Type: image/png
+Content-Disposition: inline; filename=logo.png
+
+Synthetic image.
+--files
+Content-Type: application/pgp-signature
+Content-Disposition: attachment; filename=signature.asc
+
+Synthetic signature.
+--files
+Content-Type: application/pkcs7-signature
+Content-Disposition: attachment; filename=smime.p7s
+
+Synthetic signature.
+--files
+Content-Type: text/calendar
+Content-Disposition: attachment; filename=event.ics
+
+BEGIN:VCALENDAR
+END:VCALENDAR
+--files
+Content-Type: message/rfc822
+Content-Disposition: attachment; filename=forward.eml
+
+From: sender@example.com
+
+Embedded mail.
+--files
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename=winmail.dat
+
+Synthetic wrapper.
+--files
+Content-Type: text/plain
+Content-Disposition: inline; filename=inline.txt
+
+Inline file.
+--files--

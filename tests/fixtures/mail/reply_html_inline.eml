@@ -1,0 +1,9 @@
+From: sender@example.com
+To: notifications@example.org
+Date: Fri, 25 Dec 2026 10:00:00 +0000
+Subject: Re: [DEMO-24] Review the report
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+<div>One answer.</div><blockquote><div>Old question.</div></blockquote><div>Another answer.</div><blockquote>Another old question.</blockquote>
