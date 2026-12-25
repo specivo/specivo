@@ -1,0 +1,31 @@
+Date: Tue, 01 Dec 2026 09:30:00 +0000
+To: specivo+abc123@example.com
+From: MAILER-DAEMON@mail.example.com (Mail Delivery System)
+Subject: Undelivered Mail Returned to Sender
+Message-ID: <dsn-1@mail.example.com>
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status;
+ boundary="dsn"
+
+--dsn
+Content-Type: text/plain; charset=utf-8
+
+This is the mail system at host mail.example.com.
+Your message could not be delivered to nobody@example.org.
+
+--dsn
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mail.example.com
+
+Final-Recipient: rfc822; nobody@example.org
+Action: failed
+Status: 5.1.1
+
+--dsn
+Content-Type: text/rfc822-headers
+
+From: Specivo <noreply@example.com>
+Subject: [ACME-1] Login page
+
+--dsn--

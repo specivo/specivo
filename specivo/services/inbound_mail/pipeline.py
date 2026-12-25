@@ -36,6 +36,7 @@ subjects, bodies or a handler's claim data.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -52,14 +53,14 @@ from specivo.models.inbound_mail import (
     InboundMessage,
     InboundReason,
     InboundStatus,
-    MailClassification,
 )
 from specivo.services.inbound_mail import parse_guard, registry, storage
-from specivo.services.inbound_mail.classify import classify
+from specivo.services.inbound_mail.auth_results import read_auth_results
+from specivo.services.inbound_mail.classify import classify, load_own_marks
 from specivo.services.inbound_mail.intake import max_message_bytes
 from specivo.services.inbound_mail.parsing import ParsedMail, UnparseableMailError
 from specivo.services.inbound_mail.registry import Claim, HandlerError, InboundHandler, Outcome
-from specivo.services.inbound_mail.settings import mail_in_enabled
+from specivo.services.inbound_mail.settings import load_mail_in_settings, mail_in_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -257,11 +258,9 @@ async def _run(session: AsyncSession, message_id: int, attempt: int) -> ProcessR
     loaded = await _load(row)
     if isinstance(loaded, _Final):
         return await _finish(session, row, loaded.status, loaded.reason)
-    mail = loaded
-    classification = classify(mail, envelope_from=row.envelope_from)
-    row.classification = classification.value
-    if classification is not MailClassification.NORMAL:
-        return await _finish(session, row, InboundStatus.IGNORED, InboundReason(classification.value))
+    mail = await _classified(session, loaded, row)
+    if isinstance(mail, _Final):
+        return await _finish(session, row, mail.status, mail.reason)
     picked = _pick_handler(mail, row)
     if picked is None:
         return await _finish(session, row, InboundStatus.IGNORED, InboundReason.UNMATCHED)
@@ -292,6 +291,24 @@ async def _load(row: InboundMessage) -> ParsedMail | _Final:
     except UnparseableMailError as exc:
         logger.info("Inbound message %d is unparseable: %s", row.id, exc, extra={"inbound_message_id": row.id})
         return _Final(InboundStatus.REJECTED, InboundReason.UNPARSEABLE)
+
+
+async def _classified(session: AsyncSession, mail: ParsedMail, row: InboundMessage) -> ParsedMail | _Final:
+    """*mail* with its envelope and trusted authentication results, or ``ignored`` when it is not ``normal``.
+
+    The class (and the signal that decided it) is recorded on *row* either way;
+    a message that is not ``normal`` is never offered to a handler.
+    """
+    settings = await load_mail_in_settings(session)
+    mail = dataclasses.replace(mail, envelope_from=row.envelope_from, envelope_to=tuple(row.envelope_to or ()))
+    classification = classify(mail, await load_own_marks(session, settings))
+    row.classification = classification.kind.value
+    if not classification.is_normal:
+        row.details = {**(row.details or {}), "classified_by": classification.signal}
+        return _Final(InboundStatus.IGNORED, InboundReason(classification.kind.value))
+    auth = read_auth_results(mail, settings.authserv_ids)
+    row.auth_results = auth.to_json()
+    return dataclasses.replace(mail, auth=auth)
 
 
 def _pick_handler(mail: ParsedMail, row: InboundMessage) -> tuple[InboundHandler, Claim] | None:

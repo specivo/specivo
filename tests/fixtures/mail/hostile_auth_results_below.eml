@@ -1,0 +1,11 @@
+Date: Tue, 01 Dec 2026 09:30:00 +0000
+To: specivo+abc123@example.com
+Authentication-Results: mx.example.com; dmarc=fail (p=reject) header.from=example.com; spf=fail smtp.mailfrom=alex@example.com
+Received: from relay.example.net by mx.example.com; Tue, 01 Dec 2026 09:30:00 +0000
+Authentication-Results: mx.example.com; dmarc=pass header.from=example.com; dkim=pass header.d=example.com
+From: Alex Doe <alex@example.com>
+Subject: Re: [ACME-1] Login page
+Message-ID: <ar-below-1@mail.example.net>
+Content-Type: text/plain; charset=utf-8
+
+Hello.
