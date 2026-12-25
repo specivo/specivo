@@ -36,6 +36,13 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from specivo.services.inbound_mail.charsets import ASCII_SPACE, UNREADABLE
+
+try:  # IDNA 2008 with UTS #46 (installed with httpx); without it a Unicode domain is none.
+    import idna as _idna
+except ImportError:  # pragma: no cover - the package ships with the web stack
+    _idna = None  # type: ignore[assignment]
+
 if TYPE_CHECKING:
     from specivo.services.inbound_mail.parsing import ParsedMail
 
@@ -43,8 +50,11 @@ if TYPE_CHECKING:
 RESULTS_MAX = 50
 #: Properties read per result at most.
 PROPERTIES_MAX = 20
-#: The longest domain or value kept.
+#: The longest authserv-id read.
 VALUE_MAX = 255
+#: The longest domain and label (RFC 1035).
+DOMAIN_MAX = 253
+LABEL_MAX = 63
 #: Result values RFC 8601 and its method registries define; anything else reads as absent.
 RESULT_VALUES = frozenset(
     {"pass", "fail", "softfail", "neutral", "none", "temperror", "permerror", "policy", "hardfail"}
@@ -169,6 +179,11 @@ def _ascii_lower(value: str) -> str | None:
     return value.lower() if value.isascii() else None
 
 
+def _ascii_words(value: str) -> list[str]:
+    """*value* split on ASCII white space only (``str.split`` also splits on U+00A0, U+3000, ...)."""
+    return [w for w in ASCII_SPACE.split(value) if w]
+
+
 def _id_token(word: str) -> str | None:
     token = _ascii_lower(_unquote(word).strip())
     return token if token and _TOKEN.match(token) and len(token) <= VALUE_MAX else None
@@ -176,7 +191,7 @@ def _id_token(word: str) -> str | None:
 
 def _authserv_id(first: str) -> str | None:
     """The ``authserv-id`` of the header's first segment (an optional version may follow it)."""
-    words = first.split()
+    words = _ascii_words(first)
     if not words or len(words) > 2:
         return None
     return _id_token(words[0])
@@ -189,13 +204,15 @@ def candidate_authserv_id(value: str) -> str | None:
     parse is not skipped for a lower one.
     """
     head = _LEADING_COMMENTS.sub("", value.split(";", 1)[0])
-    words = head.split()
+    if UNREADABLE.search(head):
+        return None
+    words = _ascii_words(head)
     return _id_token(words[0]) if words else None
 
 
 def _words(segment: str) -> list[str]:
     """The white-space separated words of *segment*, quoted strings kept whole."""
-    return [w for w in _split_outside_quotes(" ".join(segment.split()), " ") if w]
+    return [w for w in _split_outside_quotes(" ".join(_ascii_words(segment)), " ") if w]
 
 
 def _result(segment: str) -> _Result | None:
@@ -216,12 +233,21 @@ def _result(segment: str) -> _Result | None:
             continue
         key = _ascii_lower(name.strip())
         if key:
-            properties.setdefault(key, _unquote(value).strip()[:VALUE_MAX])
+            # Never cut: a cut value could compare equal to what it is not. The header is
+            # at most HEADER_VALUE_MAX long, and normalize_domain refuses an over-long domain.
+            properties.setdefault(key, _unquote(value).strip())
     return _Result(match.group(1), result, properties)
 
 
 def _parse(value: str) -> tuple[str, list[_Result]] | None:
-    """The ``authserv-id`` and results of one header value, or None when it cannot be read."""
+    """The ``authserv-id`` and results of one header value, or None when it cannot be read.
+
+    A value holding a control, white space outside ASCII or a zero-width mark
+    is unreadable as a whole: a word boundary there is one a mail server would
+    not see, so no part of it can be trusted.
+    """
+    if UNREADABLE.search(value):
+        return None
     text = _strip_comments(value)
     if text is None:
         return None
@@ -275,16 +301,26 @@ def normalize_domain(value: str | None, *, idn: bool = False) -> str | None:
         return None
     domain = part.strip().rstrip(".")
     if not domain.isascii():
-        if not idn:
+        converted = _a_labels(domain) if idn else None
+        if converted is None:
             return None
-        try:
-            domain = domain.encode("idna").decode("ascii")
-        except UnicodeError:
-            return None
+        domain = converted
     domain = domain.lower()
-    if not domain or len(domain) > VALUE_MAX or not _DOMAIN.match(domain):
+    if not domain or len(domain) > DOMAIN_MAX or not _DOMAIN.match(domain):
+        return None
+    if any(len(label) > LABEL_MAX for label in domain.split(".")):
         return None
     return domain
+
+
+def _a_labels(domain: str) -> str | None:
+    """*domain* in A-labels by IDNA 2008 (non-transitional UTS #46: ``ß`` stays apart from ``ss``); None if invalid."""
+    if _idna is None or len(domain) > 4 * DOMAIN_MAX:
+        return None
+    try:
+        return _idna.encode(domain, uts46=True, transitional=False).decode("ascii")
+    except _idna.IDNAError, UnicodeError, ValueError:
+        return None
 
 
 def _is_same_or_parent(signing: str, from_domain: str) -> bool:

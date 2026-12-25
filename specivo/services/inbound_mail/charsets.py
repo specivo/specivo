@@ -50,6 +50,16 @@ MAIL_CODECS = frozenset(
 
 _SURROGATES = re.compile("[\ud800-\udfff]")
 
+#: ASCII white space, the only characters a machine-readable header is split on.
+ASCII_SPACE = re.compile(r"[ \t\r\n]+")
+#: Characters that make a machine-readable header value unreadable: controls other than
+#: folding white space, white space outside ASCII (``str.split`` would split on it, a mail
+#: server would not), zero-width and bidi marks, and U+FFFD (what the header view puts there).
+UNREADABLE = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\xa0\u061c\u1680\u2000-\u200f\u2028-\u202f"
+    "\u205f-\u2064\u2066-\u206f\u3000\ufeff\ufffd]"
+)
+
 
 def mail_codec(charset: str | None) -> str | None:
     """The Python codec for the mail charset *charset*, or None when it is unknown or not a mail charset."""
