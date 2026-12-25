@@ -18,12 +18,17 @@ from httpx import AsyncClient, Response
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations.models.passage import Speaker
+from specivo.mcp.register.meetings import specivo_meeting_speakers, specivo_show_meeting
 from specivo.models.meeting import ExternalParticipant
 from specivo.models.role import USERS_VISIBILITY_MEMBERS, Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.permission_service import clear_role_cache
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.user import UserFactory
+from tests.integration import mcp_meeting_world
+from tests.integration.browser_session import browser_headers
+from tests.integration.mcp_meeting_world import use_test_session  # noqa: F401
 from tests.integration.meeting_world import World, build_world, call, create_meeting, forget_audit_throttle, join
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
@@ -164,7 +169,7 @@ async def test_patch_variants(client: AsyncClient, world: World, db_session: Asy
     nobody = await _patch(client, world, number, second, "author")
     assert nobody.status_code == 200
     assert nobody.json()["external"] is None and nobody.json()["name"] == "SPEAKER_02"
-    assert nobody.json()["mapped_by"] == "agent"
+    assert nobody.json()["mapped_by"] == "person"
 
 
 async def test_criterion_4_a_new_external_name_is_created_once_and_reused(
@@ -194,7 +199,7 @@ async def test_criterion_5_replace_keeps_hand_made_mappings(client: AsyncClient,
     after = await _speakers(client, world, number)
     assert set(after) == {"SPEAKER_01", "SPEAKER_03"}
     assert after["SPEAKER_01"]["user"]["id"] == world.user("member").id
-    assert after["SPEAKER_01"]["mapped_by"] == "agent"
+    assert after["SPEAKER_01"]["mapped_by"] == "person"
 
 
 async def test_validation(client: AsyncClient, world: World, db_session: AsyncSession) -> None:
@@ -244,7 +249,7 @@ async def test_a_mapping_is_audited_without_names(client: AsyncClient, world: Wo
     assert len(rows) == 1
     details = rows[0].details
     assert details["number"] == number and details["speaker_id"] == speaker_id
-    assert details["target"] == "external" and details["mapped_by"] == "agent"
+    assert details["target"] == "external" and details["mapped_by"] == "person"
     assert SECRET_LABEL not in str(details) and "Somchai" not in str(details)
 
 
@@ -358,27 +363,76 @@ async def test_a_user_the_reader_may_not_list_is_not_named(
 # ---------------------------------------------------------------------------
 
 
-async def test_a_persons_own_key_records_that_person_on_behalf(client: AsyncClient, world: World) -> None:
+@pytest.mark.parametrize("channel", ["own_key", "agent_key", "session"])
+@pytest.mark.usefixtures("tool_engine", "use_test_session")
+async def test_mapping_provenance_across_surfaces(
+    client: AsyncClient, world: World, db_session: AsyncSession, channel: str
+) -> None:
     number = await _meeting_with(client, world, ("SPEAKER_01", "One."))
     speaker_id = (await _speakers(client, world, number))["SPEAKER_01"]["id"]
-    resp = await _patch(client, world, number, speaker_id, "author", user_id=world.user("member").id)
-    body = resp.json()
+    agent = channel == "agent_key"
+    actor = world.user("agent_for_author" if agent else "author")
     author = world.user("author")
-    assert body["mapped_by"] == "agent" and body["via_api_key"] is True
-    assert body["mapped_by_user"]["id"] == author.id
-    assert body["on_behalf_of"]["id"] == author.id
+    principal_id = author.id if agent else None
+    target = world.user("member")
+    web_url = f"/projects/{world.project.key}/meetings/{number}/speakers/"
+    how = "agent" if agent else "person"
 
+    if channel == "session":
+        saved = await client.post(
+            f"{web_url}{speaker_id}/",
+            data={"target": f"u:{target.id}"},
+            headers={**await browser_headers(client, actor.login), "HX-Request": "true"},
+        )
+    else:
+        saved = await _patch(
+            client, world, number, speaker_id, "agent_for_author" if agent else "author", user_id=target.id
+        )
+    assert saved.status_code == 200, saved.text
+    if channel != "session":
+        assert (saved.json()["on_behalf_of"] or {}).get("id") == principal_id
 
-async def test_an_agent_records_its_account_and_its_person(client: AsyncClient, world: World) -> None:
-    number = await _meeting_with(client, world, ("SPEAKER_01", "One."))
-    speaker_id = (await _speakers(client, world, number))["SPEAKER_01"]["id"]
-    resp = await _patch(client, world, number, speaker_id, "agent_for_author", external_name="Kanya Srisuk")
-    assert resp.status_code == 200, resp.text
     body = (await _speakers(client, world, number, "member"))["SPEAKER_01"]
-    assert body["mapped_by"] == "agent" and body["via_api_key"] is True
-    assert body["mapped_by_user"]["id"] == world.user("agent_for_author").id
-    assert body["on_behalf_of"]["id"] == world.user("author").id
-    assert body["name"] == "Kanya Srisuk"
+    assert body["mapped_by"] == how
+    assert body["via_api_key"] is (channel != "session")
+    assert body["own_key"] is (channel == "own_key")
+    assert body["mapped_by_user"]["id"] == actor.id
+    assert (body["on_behalf_of"] or {}).get("id") == principal_id
+    assert body["user"]["id"] == target.id
+
+    speaker = await db_session.get(Speaker, speaker_id, populate_existing=True)
+    assert speaker is not None
+    assert (speaker.mapped_by, speaker.mapped_by_id, speaker.mapped_on_behalf_of_id) == (how, actor.id, principal_id)
+    assert (speaker.mapped_via_api_key_id is not None) is (channel != "session")
+
+    page = await client.get(web_url, headers=await browser_headers(client, target.login))
+    assert page.status_code == 200, page.text
+    byline = page.text.split('data-testid="speaker-how">', 1)[1].split("</span>", 1)[0].strip()
+    expected = f"Mapped by {actor.display_name}"
+    if agent:
+        expected += f" on behalf of {author.display_name}"
+    assert byline == expected
+
+    ref = f"meeting:{world.project.key}/{number}"
+    byline = f"mapped by {actor.display_name} ({actor.login})"
+    if agent:
+        byline += f" for {author.display_name} ({author.login})"
+    for tool, kwargs in [(specivo_meeting_speakers, {}), (specivo_show_meeting, {"include": ["speakers"]})]:
+        result = await mcp_meeting_world.call(world, "member", tool, ref=ref, **kwargs)
+        assert any(line.endswith(byline) for line in result.splitlines()), result
+
+    audit = await db_session.scalar(
+        only_own_audit_rows(
+            select(SecurityAuditLog).where(
+                SecurityAuditLog.project_id == world.project.id,
+                SecurityAuditLog.event_type == "meeting_speaker_mapped",
+                SecurityAuditLog.user_id == actor.id,
+            )
+        )
+    )
+    assert audit is not None
+    assert audit.details["mapped_by"] == how
+    assert audit.details.get("on_behalf_of") == principal_id
 
 
 async def test_an_agent_whose_person_lacks_manage_meetings_is_refused(client: AsyncClient, world: World) -> None:

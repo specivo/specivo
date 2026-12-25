@@ -284,7 +284,7 @@ Each row shows:
   link to the passage;
 - **Mapped to**: the person, and how they were chosen: **Matched automatically**, **Remembered from
   the meeting series**, **Mapped by** a person, **Mapped by** an agent **on behalf of** a person, or
-  mapped through an API key.
+  mapped through an API key. A mapping made with someone's own API key shows **Mapped by** that person.
 
 To map a label, pick a person in its row. The list offers the meeting's **Participant**s, project
 **Member**s and **Guest**s, plus:

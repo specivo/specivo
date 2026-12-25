@@ -377,17 +377,23 @@ async def people_out(session: AsyncSession, reader: User, user_ids: set[int]) ->
     listed = await listable_by_viewers(session, reader, user_ids)
     someone = _("Someone")
     return {
-        uid: (
-            ParticipantUserOut(id=uid, login=listed[uid].login, name=listed[uid].display_name or listed[uid].login)
-            if uid in listed
-            else ParticipantUserOut(id=None, login=None, name=someone)
-        )
+        uid: (_named_person(listed[uid]) if uid in listed else ParticipantUserOut(id=None, login=None, name=someone))
         for uid in user_ids
     }
 
 
+def _named_person(user: User) -> ParticipantUserOut:
+    return ParticipantUserOut(id=user.id, login=user.login, name=user.display_name or user.login)
+
+
 async def actors_out(
-    session: AsyncSession, reader: User, project_id: int, user_ids: set[int], *, allow_public: bool = False
+    session: AsyncSession,
+    reader: User,
+    project_id: int,
+    user_ids: set[int],
+    *,
+    allow_public: bool = False,
+    include_unlistable: bool = True,
 ) -> dict[int, ParticipantUserOut]:
     """Who did something in the project, as *reader* sees them.
 
@@ -397,14 +403,22 @@ async def actors_out(
     A reader outside the project (``nameable_users.names_members``) gets no
     id, login or name: "a project member", or "an agent" for a service
     account, for a user the reader may list (as a member would), else
-    "Someone", as :func:`people_out` says it.
+    "Someone", as :func:`people_out` says it. Callers with their own fallback
+    text may omit unlistable users by setting *include_unlistable* to false.
     """
     if not user_ids:
         return {}
-    if await names_members(session, project_id, reader, allow_public=allow_public):
-        return await people_out(session, reader, user_ids)
-    roles = await actor_roles(session, reader, user_ids)
-    return {uid: ParticipantUserOut(id=None, login=None, name=role) for uid, role in roles.items()}
+    named = await names_members(session, project_id, reader, allow_public=allow_public)
+    listed = await listable_by_viewers(session, reader, user_ids)
+    actors = {
+        uid: _named_person(user) if named else ParticipantUserOut(id=None, login=None, name=_role_of(user))
+        for uid, user in listed.items()
+    }
+    if include_unlistable:
+        actors.update(
+            {uid: ParticipantUserOut(id=None, login=None, name=_("Someone")) for uid in user_ids - listed.keys()}
+        )
+    return actors
 
 
 async def actor_roles(session: AsyncSession, reader: User, user_ids: set[int]) -> dict[int, str]:

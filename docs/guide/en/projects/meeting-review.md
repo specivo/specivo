@@ -105,7 +105,8 @@ agent, in place of each name. The same holds for `GET .../meetings/12/revisions/
 a person used their own API key. An agent sees names only while the person it works for would too.
 The same rule names who verified the transcript ("Verified by", `verified_by`), who deleted the
 recording (`media_deleted_by`), who redacted or purged (`GET .../redactions/`) and who mapped a
-speaker ("Mapped by", `mapped_by_user` and `on_behalf_of` in `GET .../speakers/`).
+speaker ("Mapped by", `mapped_by_user` and `on_behalf_of` in `GET .../speakers/`). On a speaker
+mapping made with a person's own API key, `own_key` is true and `on_behalf_of` is null.
 
 To follow one passage, type its number in **Passage number** and select **Show its changes** (or use
 **History** on the passage in review mode). Its changes page the same way, and the pager keeps the
