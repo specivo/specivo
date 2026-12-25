@@ -1,6 +1,7 @@
 """Instance settings and the audited manual revocation service."""
 
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -8,9 +9,12 @@ from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core import mail_reply_token
 from specivo.core.exceptions import AppError, PermissionDeniedError
+from specivo.core.utils import utcnow
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services import acting_principal
+from specivo.services.inbound_mail.settings_admin import SettingsChange, save
 from specivo.services.mail_reply_revocation import revoke_mail_reply_addresses
 from specivo.services.mail_reply_settings import (
     ADDRESS_TEMPLATE,
@@ -66,6 +70,38 @@ async def test_read_rotation_settings(db_session: AsyncSession) -> None:
     assert settings.keys.previous_until == datetime(2026, 8, 15, 8, tzinfo=UTC)
     assert settings.ttl_days == 0
     assert settings.address_template == template
+
+
+async def test_rotating_without_confirming_grace_revokes_the_previous_key(db_session: AsyncSession) -> None:
+    admin = AdminUserFactory.build()
+    db_session.add(admin)
+    await db_session.flush()
+    now = utcnow()
+    first = SettingsChange(
+        enabled=True,
+        reply_enabled=True,
+        reply_address_template="replies+{token}@example.org",
+        reply_project_default="off",
+        reply_token_ttl_days=90,
+        from_match="required",
+        auth_results="when_present",
+        authserv_ids=("mx.example.org",),
+        rejection_notices="on",
+        reply_key_generation=2,
+        reply_key_previous_until=now + timedelta(days=7),
+        confirm_previous_key_grace=True,
+    )
+    assert not (await save(db_session, first, actor=admin)).errors
+    issued = await get_reply_token_settings(db_session)
+    assert issued.keys.previous_until == first.reply_key_previous_until
+    token = mail_reply_token.issue(admin.id, 1, 0, 0, now, issued.keys)
+    assert token is not None
+
+    rotation = replace(first, reply_key_generation=3, confirm_previous_key_grace=False)
+    assert not (await save(db_session, rotation, actor=admin)).errors
+    current = await get_reply_token_settings(db_session)
+    assert mail_reply_token.verify(token, 0, now, current.ttl_days, current.keys) == mail_reply_token.Verdict.BAD_MAC
+    assert current.keys.previous_until is None
 
 
 async def test_manual_revocation_is_authorized_and_audited(db_session: AsyncSession) -> None:

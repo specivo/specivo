@@ -25446,3 +25446,16 @@ msgstr ""
 #: specivo/services/meeting_proposal_accept.py:157
 msgid "This proposal was already decided."
 msgstr ""
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:130
+msgid "Moving to the next key generation stops replies to previously sent addresses immediately unless you confirm a grace deadline below."
+msgstr "Moving to the next key generation stops replies to previously sent addresses immediately unless you confirm a grace deadline below."
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:148
+#, python-format
+msgid "In your time zone, %(zone)s. Clear the date to end grace immediately. To set or change the date, confirm it below."
+msgstr "In your time zone, %(zone)s. Clear the date to end grace immediately. To set or change the date, confirm it below."
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:151
+msgid "Keep previous-generation reply addresses valid until this date"
+msgstr "Keep previous-generation reply addresses valid until this date"

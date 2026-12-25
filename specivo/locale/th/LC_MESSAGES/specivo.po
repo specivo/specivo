@@ -28456,3 +28456,16 @@ msgstr "ฟอร์มไม่ถูกต้อง"
 #~ msgid "Replace anyway"
 #~ msgstr "แทนที่ต่อไป"
 
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:130
+msgid "Moving to the next key generation stops replies to previously sent addresses immediately unless you confirm a grace deadline below."
+msgstr "เมื่อเปลี่ยนไปใช้คีย์รุ่นถัดไป ที่อยู่ตอบกลับที่ส่งไปแล้วจะใช้ไม่ได้ทันที เว้นแต่คุณจะยืนยันวันและเวลาสิ้นสุดระยะผ่อนผันด้านล่าง"
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:148
+#, python-format
+msgid "In your time zone, %(zone)s. Clear the date to end grace immediately. To set or change the date, confirm it below."
+msgstr "ตามเขตเวลาของคุณ (%(zone)s) ล้างวันที่เพื่อสิ้นสุดระยะผ่อนผันทันที หากต้องการกำหนดหรือเปลี่ยนวันที่ โปรดยืนยันด้านล่าง"
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:151
+msgid "Keep previous-generation reply addresses valid until this date"
+msgstr "ให้ที่อยู่ตอบกลับของคีย์รุ่นก่อนหน้ายังใช้ได้จนถึงวันที่นี้"

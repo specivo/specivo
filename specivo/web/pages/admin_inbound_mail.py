@@ -87,6 +87,7 @@ class SettingsForm:
     reply_key_generation: str = "1"
     reply_key_previous_until: str = ""
     confirm_generation_jump: bool = False
+    confirm_previous_key_grace: bool = False
     errors: dict[str, str] = field(default_factory=dict)
 
 
@@ -141,6 +142,7 @@ def posted_form(data: Any) -> SettingsForm:
         reply_key_generation=text("reply_key_generation", 20),
         reply_key_previous_until=text("reply_key_previous_until", 40),
         confirm_generation_jump=data.get("confirm_generation_jump") == "1",
+        confirm_previous_key_grace=data.get("confirm_previous_key_grace") == "1",
     )
 
 
@@ -166,6 +168,7 @@ def change_of(form: SettingsForm, zone: ZoneInfo) -> settings_admin.SettingsChan
         reply_key_generation=-1 if generation is None else generation,
         reply_key_previous_until=until,
         confirm_generation_jump=form.confirm_generation_jump,
+        confirm_previous_key_grace=form.confirm_previous_key_grace,
     )
 
 

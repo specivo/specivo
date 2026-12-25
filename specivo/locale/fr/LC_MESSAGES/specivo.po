@@ -29560,3 +29560,16 @@ msgstr "Le formulaire n'est pas valide."
 #~ msgid "Replace anyway"
 #~ msgstr "Remplacer quand même"
 
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:130
+msgid "Moving to the next key generation stops replies to previously sent addresses immediately unless you confirm a grace deadline below."
+msgstr "Le passage à la génération de clés suivante désactive immédiatement les adresses de réponse déjà envoyées, sauf si vous confirmez ci-dessous une date de fin du délai de grâce."
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:148
+#, python-format
+msgid "In your time zone, %(zone)s. Clear the date to end grace immediately. To set or change the date, confirm it below."
+msgstr "Dans votre fuseau horaire, %(zone)s. Effacez la date pour mettre fin immédiatement au délai de grâce. Pour définir ou modifier la date, confirmez-la ci-dessous."
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:151
+msgid "Keep previous-generation reply addresses valid until this date"
+msgstr "Maintenir la validité des adresses de réponse de la génération précédente jusqu’à cette date"

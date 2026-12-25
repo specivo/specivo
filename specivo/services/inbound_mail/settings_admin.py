@@ -16,7 +16,8 @@ codec cannot know:
   longer than ``MAIL_IN_LOG_RETENTION_DAYS``: the log row is the replay record
   of a reply (a lifetime of 0 is allowed, reply tombstones then keep the
   record);
-- the previous key generation's end is a date and time with a time zone;
+- the previous key generation's end is a date and time with a time zone,
+  and setting it requires explicit confirmation;
 - the key generation moves by one at a time unless the caller confirms a jump
   (a jump leaves older reply addresses no grace window).
 
@@ -28,7 +29,7 @@ message reads the new values.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parseaddr
 from typing import TYPE_CHECKING
@@ -73,11 +74,13 @@ class SettingsChange:
     reply_key_previous_until: datetime | None
     #: Confirms a key generation that moves by more than one.
     confirm_generation_jump: bool = False
+    #: Explicitly applies the submitted deadline to the selected generation's predecessor.
+    confirm_previous_key_grace: bool = False
 
 
 @dataclass(slots=True)
 class SettingsCheck:
-    """What :func:`check` found: refusals per field, and warnings that do not stop a save."""
+    """Refusals per field, and warnings that do not stop a save."""
 
     errors: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -230,9 +233,8 @@ def warnings_for(values: mail_in.MailInSettings) -> list[str]:
     return found
 
 
-async def check(session: AsyncSession, change: SettingsChange) -> SettingsCheck:
+async def _check(session: AsyncSession, change: SettingsChange, current: mail_in.MailInSettings) -> SettingsCheck:
     """Validate *change* against the current settings; nothing is written."""
-    current = await mail_in.load_mail_in_settings(session)
     result = SettingsCheck()
     result.errors.update(_choice_errors(change))
     template_error = await _template_error(session, change.reply_address_template.strip())
@@ -246,7 +248,7 @@ async def check(session: AsyncSession, change: SettingsChange) -> SettingsCheck:
     return result
 
 
-def _stored(change: SettingsChange) -> dict[str, str]:
+def _stored(change: SettingsChange | mail_in.MailInSettings) -> dict[str, str]:
     """The text each key is stored as."""
     until = change.reply_key_previous_until
     return {
@@ -264,23 +266,13 @@ def _stored(change: SettingsChange) -> dict[str, str]:
     }
 
 
-async def _stored_now(session: AsyncSession) -> dict[str, str]:
-    current = await mail_in.load_mail_in_settings(session)
-    return _stored(
-        SettingsChange(
-            enabled=current.enabled,
-            reply_enabled=current.reply_enabled,
-            reply_address_template=current.reply_address_template,
-            reply_project_default=current.reply_project_default,
-            reply_token_ttl_days=current.reply_token_ttl_days,
-            from_match=current.from_match,
-            auth_results=current.auth_results,
-            authserv_ids=current.authserv_ids,
-            rejection_notices=current.rejection_notices,
-            reply_key_generation=current.reply_key_generation,
-            reply_key_previous_until=current.reply_key_previous_until,
-        )
-    )
+def _previous_key_deadline(change: SettingsChange, current: mail_in.MailInSettings) -> datetime | None:
+    if change.confirm_previous_key_grace or change.reply_key_previous_until is None:
+        return change.reply_key_previous_until
+    if change.reply_key_generation != current.reply_key_generation:
+        return None
+    # A retry of an unconfirmed rotation must not restore the submitted deadline.
+    return current.reply_key_previous_until
 
 
 async def save(
@@ -291,11 +283,16 @@ async def save(
     request: Request | None = None,
 ) -> SettingsCheck:
     """Validate and store *change*; returns the check (with errors, nothing was written). Does not commit."""
-    result = await check(session, change)
+    # Serialize settings writers so validation and grace policy use the generation being replaced.
+    await session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(mail_in.REPLY_KEY_GENERATION_KEY, 0)))
+    )
+    current = await mail_in.load_mail_in_settings(session)
+    result = await _check(session, change, current)
     if result.errors:
         return result
-    before = await _stored_now(session)
-    after = _stored(change)
+    before = _stored(current)
+    after = _stored(replace(change, reply_key_previous_until=_previous_key_deadline(change, current)))
     changed = {key: value for key, value in after.items() if before.get(key) != value}
     if changed:
         await SettingsService().set_many(session, dict(changed))

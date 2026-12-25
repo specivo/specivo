@@ -27240,3 +27240,16 @@ msgstr "表单无效。"
 #~ msgid "Replace anyway"
 #~ msgstr "仍然替换"
 
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:130
+msgid "Moving to the next key generation stops replies to previously sent addresses immediately unless you confirm a grace deadline below."
+msgstr "切换到下一代密钥后，已发送的回复地址会立即失效，除非您在下方确认宽限期的截止时间。"
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:148
+#, python-format
+msgid "In your time zone, %(zone)s. Clear the date to end grace immediately. To set or change the date, confirm it below."
+msgstr "使用您的时区 %(zone)s。清空日期即可立即结束宽限期。要设置或更改日期，请在下方确认。"
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:151
+msgid "Keep previous-generation reply addresses valid until this date"
+msgstr "允许上一代密钥的回复地址继续使用至此日期"

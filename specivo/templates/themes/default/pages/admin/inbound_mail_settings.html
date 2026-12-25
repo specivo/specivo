@@ -127,7 +127,7 @@ aria-describedby="{% if hint %}im-{{ name }}-hint{% endif %}{% if form.errors[na
 
   <section class="card sp-card-pad sp-im-card" aria-labelledby="im-keys-title">
     <h2 class="sp-card-h3" id="im-keys-title">{% trans %}Reply address keys{% endtrans %}</h2>
-    <p class="sp-text-muted sp-im-card-lead">{% trans %}Moving to the next key generation stops the reply addresses already sent, after the grace period below. Use it when addresses may have leaked.{% endtrans %}</p>
+    <p class="sp-text-muted sp-im-card-lead">{% trans %}Moving to the next key generation stops replies to previously sent addresses immediately unless you confirm a grace deadline below.{% endtrans %}</p>
     <div class="sp-im-pair">
       <div class="form-group">
         <label class="form-label" for="im-generation">{% trans %}Key generation{% endtrans %}</label>
@@ -145,7 +145,11 @@ aria-describedby="{% if hint %}im-{{ name }}-hint{% endif %}{% if form.errors[na
         <label class="form-label" for="im-previous-until">{% trans %}Previous generation works until (optional){% endtrans %}</label>
         <input class="form-input" type="datetime-local" id="im-previous-until" name="reply_key_previous_until" value="{{ form.reply_key_previous_until }}" {{ described('reply_key_previous_until') }} data-testid="im-previous-until">
         {{ field_error('reply_key_previous_until') }}
-        <div class="form-hint" id="im-reply_key_previous_until-hint">{% trans zone=zone_name %}In your time zone, %(zone)s. Empty: the previous generation stops at once.{% endtrans %}</div>
+        <div class="form-hint" id="im-reply_key_previous_until-hint">{% trans zone=zone_name %}In your time zone, %(zone)s. Clear the date to end grace immediately. To set or change the date, confirm it below.{% endtrans %}</div>
+        <label class="sp-im-check sp-im-confirm">
+          <input type="checkbox" name="confirm_previous_key_grace" value="1" class="sp-checkbox-accent-pointer"{% if form.confirm_previous_key_grace %} checked{% endif %} data-testid="im-confirm-previous-key-grace">
+          {% trans %}Keep previous-generation reply addresses valid until this date{% endtrans %}
+        </label>
       </div>
     </div>
   </section>

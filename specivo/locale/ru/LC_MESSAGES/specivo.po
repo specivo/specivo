@@ -29434,3 +29434,16 @@ msgstr "Форма заполнена неверно."
 #~ msgid "Replace anyway"
 #~ msgstr "Всё равно заменить"
 
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:130
+msgid "Moving to the next key generation stops replies to previously sent addresses immediately unless you confirm a grace deadline below."
+msgstr "При переходе на следующее поколение ключей ранее отправленные адреса для ответа перестанут работать сразу, если вы не подтвердите ниже дату окончания льготного периода."
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:148
+#, python-format
+msgid "In your time zone, %(zone)s. Clear the date to end grace immediately. To set or change the date, confirm it below."
+msgstr "В вашем часовом поясе (%(zone)s). Очистите поле даты, чтобы сразу завершить льготный период. Чтобы задать или изменить дату, подтвердите её ниже."
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:151
+msgid "Keep previous-generation reply addresses valid until this date"
+msgstr "Оставить адреса для ответа предыдущего поколения действительными до указанной даты"

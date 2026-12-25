@@ -92,6 +92,7 @@ def change_of(body: MailInSettingsIn) -> settings_admin.SettingsChange:
         reply_key_generation=body.reply_key_generation,
         reply_key_previous_until=body.reply_key_previous_until,
         confirm_generation_jump=body.confirm_generation_jump,
+        confirm_previous_key_grace=body.confirm_previous_key_grace,
     )
 
 

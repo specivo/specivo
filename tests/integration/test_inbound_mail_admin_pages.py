@@ -177,6 +177,36 @@ async def test_a_key_generation_jump_needs_the_confirm_box(
     assert (await load_mail_in_settings(db_session)).reply_key_generation == 3
 
 
+async def test_rotating_from_the_settings_page_clears_an_unconfirmed_grace_deadline(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    admin = admin_browser_client.state.user  # type: ignore[attr-defined]
+    admin.timezone = "Asia/Bangkok"
+    await db_session.commit()
+    deadline = (utcnow() + timedelta(days=7, hours=7)).strftime("%Y-%m-%dT%H:%M")
+    first = await admin_browser_client.post(
+        SECTION,
+        data=_settings_form(
+            reply_key_generation="2", reply_key_previous_until=deadline, confirm_previous_key_grace="1"
+        ),
+        follow_redirects=False,
+    )
+    assert first.status_code == 303, first.text
+    page = await admin_browser_client.get(SECTION)
+    assert f'value="{deadline}"' in page.text
+
+    rotated = await admin_browser_client.post(
+        SECTION,
+        data=_settings_form(reply_key_generation="3", reply_key_previous_until=deadline),
+        follow_redirects=False,
+    )
+    assert rotated.status_code == 303, rotated.text
+    settings = await load_mail_in_settings(db_session)
+    assert (settings.reply_key_generation, settings.reply_key_previous_until) == (3, None)
+    page = await admin_browser_client.get(SECTION)
+    assert f'value="{deadline}"' not in page.text
+
+
 async def test_the_previous_generation_end_is_read_in_the_administrators_zone(
     admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
@@ -186,7 +216,11 @@ async def test_the_previous_generation_end_is_read_in_the_administrators_zone(
 
     resp = await admin_browser_client.post(
         SECTION,
-        data=_settings_form(reply_key_generation="2", reply_key_previous_until="2026-12-31T07:00"),
+        data=_settings_form(
+            reply_key_generation="2",
+            reply_key_previous_until="2026-12-31T07:00",
+            confirm_previous_key_grace="1",
+        ),
         follow_redirects=False,
     )
 
