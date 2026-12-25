@@ -30,6 +30,7 @@ from specivo.services.security_audit_service import AuditCategory
 from specivo.services.settings_service import SettingsService
 from specivo.services.version_service import VersionService
 from specivo.services.workflow_service import WorkflowService
+from specivo.web.admin_inbound_mail_card import inbound_mail_card_context
 from specivo.web.admin_media_card import media_card_context
 from specivo.web.deps import get_current_user_optional, get_templates, redirect_to
 from specivo.web.pages.admin_audit_view import user_audit_link, viewer_zone
@@ -125,6 +126,7 @@ async def admin_dashboard(
             "stats": stats,
             "database": database,
             **await media_card_context(db, request),
+            **await inbound_mail_card_context(db),
             "conversation_partitions": partitions,
             "usage_rollup": usage_rollup,
             "usage_rollup_age_minutes": usage_rollup.age_minutes(now) if usage_rollup else None,
@@ -302,6 +304,10 @@ def _account_messages() -> dict[str, str]:
         ),
         "feeds_revoked": _(
             "Calendar feeds revoked. Their addresses stop working at once; the person can create new ones."
+        ),
+        "reply_revoked": _(
+            "Reply addresses revoked. Replies to the notifications sent so far are refused; "
+            "new notifications carry new ones."
         ),
         "signed_out": _(
             "Signed out everywhere. Every session of the person has ended and their calendar feeds are revoked."

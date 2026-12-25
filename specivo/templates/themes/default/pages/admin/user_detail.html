@@ -249,6 +249,24 @@
   </section>
   {% endif %}
 
+  {# --- Reply addresses: revoke every reply address sent so far (server-rendered; plain form) --- #}
+  {% if not target_user.is_system and not target_user.is_service_account %}
+  <section class="card sp-card-pad sp-mb-lg" style="max-width: 720px;" aria-labelledby="sp-admin-reply-heading" data-testid="admin-user-mail-reply">
+    <h2 id="sp-admin-reply-heading">{% trans %}Reply addresses{% endtrans %}</h2>
+    {% if account_code == "reply_revoked" and account_message %}
+    <div class="flash flash-success sp-mb-md" role="status" data-testid="admin-user-mail-reply-revoked">{{ account_message }}</div>
+    {% endif %}
+    <p class="sp-text-muted sp-mb-md">
+      {% trans %}Every issue notification mailed to this person carries a reply address that posts a comment as them. Revoking stops all the addresses sent so far at once; notifications sent afterwards carry new ones. Use it when the person's mailbox or forwarded mail may be read by someone else.{% endtrans %}
+    </p>
+    <form method="post" action="{{ base }}/admin/users/{{ target_user.id }}/mail-reply/revoke/">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="sp-btn sp-btn-danger sp-btn-auto" data-testid="admin-user-revoke-reply"
+              data-confirm="{% trans %}Revoke this person's reply addresses? Replies to every notification sent so far are refused from now on. This cannot be undone.{% endtrans %}">{% trans %}Revoke reply addresses{% endtrans %}</button>
+    </form>
+  </section>
+  {% endif %}
+
   {# --- Connected SSO accounts (server-rendered; plain forms) --- #}
   {% if not target_user.is_service_account %}
   <section class="card sp-connected" style="margin-top: 0; margin-bottom: var(--sp-space-lg); max-width: 720px;" aria-labelledby="sp-admin-connected-heading">

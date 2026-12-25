@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% from "pages/admin/_inbound_mail_macros.html" import health_chip, reveal_field %}
+
+{# Administration → Incoming mail → one source (specivo.web.pages.admin_inbound_mail_sources).
+   Neither the HTTP token and secret nor the IMAP password is ever rendered back; a rotated secret
+   appears in the answer to the rotation only. #}
+
+{% macro general_error(name) -%}
+{% if shown.general_errors[name] %}<div class="form-error" id="im-src-{{ name }}-error" data-testid="im-src-error-{{ name }}">{{ shown.general_errors[name] }}</div>{% endif %}
+{%- endmacro %}
+
+{% block title %}{{ source.name }} - {% trans %}Incoming mail{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+<div data-sp-mail-page="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/">
+{% include "pages/admin/_inbound_mail_head.html" %}
+
+<header class="sp-im-source-head">
+  <h2 class="sp-im-source-name">{{ source.name }}</h2>
+  <span class="sp-im-kind">{% if is_imap %}IMAP{% else %}HTTP{% endif %}</span>
+  {{ health_chip(health) }}
+</header>
+
+{% if notice == "saved" %}<div class="flash flash-success" role="status" data-testid="im-notice">{% trans %}Source saved.{% endtrans %}</div>
+{% elif notice == "purged" %}<div class="flash flash-success" role="status" data-testid="im-purged">{% trans count=purged or 0 %}Removed {{ count }} stored message file. The log keeps its lines.{% pluralize %}Removed {{ count }} stored message files. The log keeps their lines.{% endtrans %}</div>{% endif %}
+{% if shown.problem %}<div class="flash flash-error" role="alert" data-testid="im-problem">{{ shown.problem }}</div>{% endif %}
+{% if shown.check %}
+{% if shown.check.ok %}<div class="flash flash-success" role="status" data-testid="im-check-ok">{% if shown.check.messages is not none %}{% trans count=shown.check.messages %}Connected. The folder holds {{ count }} message.{% pluralize %}Connected. The folder holds {{ count }} messages.{% endtrans %}{% else %}{% trans %}Connected.{% endtrans %}{% endif %} {% trans %}Nothing was fetched.{% endtrans %}</div>
+{% else %}<div class="flash flash-error" role="alert" data-testid="im-check-failed">{% trans %}The connection failed:{% endtrans %} {{ shown.check.error or shown.check.reason or _('no reason given') }}</div>{% endif %}
+{% endif %}
+
+{% if shown.secret %}
+<section class="card sp-card-pad sp-im-reveal" aria-labelledby="im-reveal-title" data-sp-mail-reveal data-testid="im-rotated">
+  <h3 class="sp-card-h3" id="im-reveal-title" tabindex="-1" data-sp-mail-reveal-heading>{% trans %}New secret{% endtrans %}</h3>
+  <p class="sp-im-reveal-lead"><strong>{% trans %}Copy it now: this is the only time it is shown.{% endtrans %}</strong> {% trans %}The old secret has stopped working: put the new one in your mail server's settings. The URL stays the same.{% endtrans %}</p>
+  <div class="form-group">{{ reveal_field("im-rotated-secret", _("Secret"), shown.secret, "im-rotated-secret") }}</div>
+  <p class="sp-im-copy-status" role="status" aria-live="polite" data-sp-mail-copy-status></p>
+</section>
+{% endif %}
+
+<section class="sp-im-health" aria-label="{{ _('Health') }}" data-testid="im-source-health">
+  <dl class="sp-im-facts">
+    <div><dt>{% trans %}Last success{% endtrans %}</dt><dd>{% if source.last_success_at %}{{ source.last_success_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd></div>
+    {% if is_imap %}<div><dt>{% trans %}Last poll{% endtrans %}</dt><dd>{% if source.last_polled_at %}{{ source.last_polled_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd></div>{% endif %}
+    <div><dt>{% trans %}Failures in a row{% endtrans %}</dt><dd>{{ source.consecutive_failures }}</dd></div>
+    <div><dt>{% trans %}Stored mail{% endtrans %}</dt><dd data-testid="im-source-stored">{% trans used=stored_bytes | filesizeformat, share=share_bytes | filesizeformat %}%(used)s of %(share)s{% endtrans %}</dd></div>
+    <div class="sp-im-facts-wide"><dt>{% trans %}Last error{% endtrans %}</dt><dd data-testid="im-source-last-error">{% if source.last_error %}{{ source.last_error }}{% else %}{% trans %}None{% endtrans %}{% endif %}</dd></div>
+  </dl>
+  <p class="sp-im-facts-link"><a href="{{ base }}/admin/incoming-mail/messages/?source={{ source.id }}">{% trans %}Messages from this source{% endtrans %}</a></p>
+</section>
+
+<div class="sp-im-grid">
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="im-src-general-title">
+    <h3 class="sp-card-h3" id="im-src-general-title">{% trans %}Source{% endtrans %}</h3>
+    <form method="post" action="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/" data-testid="im-src-form" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group">
+        <label class="form-label" for="im-src-name">{% trans %}Name{% endtrans %}</label>
+        <input class="form-input" type="text" id="im-src-name" name="name" value="{{ source.name }}" maxlength="100" required{% if shown.general_errors.name %} aria-invalid="true" aria-describedby="im-src-name-error"{% endif %} data-testid="im-src-name">
+        {{ general_error('name') }}
+      </div>
+      <div class="form-group">
+        <label class="sp-im-check">
+          <input type="checkbox" name="is_active" value="1" class="sp-checkbox-accent-pointer"{% if source.is_active %} checked{% endif %} aria-describedby="im-src-active-hint" data-testid="im-src-active">
+          {% trans %}Source on{% endtrans %}
+        </label>
+        <div class="form-hint" id="im-src-active-hint">{% if is_imap %}{% trans %}Off, the mailbox is not polled.{% endtrans %}{% else %}{% trans %}Off, the URL refuses every message.{% endtrans %}{% endif %}</div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="im-src-share">{% trans %}Storage share in MB (optional){% endtrans %}</label>
+        <input class="form-input" type="number" id="im-src-share" name="storage_share_mb" value="{{ source.storage_share_mb if source.storage_share_mb is not none else '' }}" min="0" max="{{ quota_mb }}" inputmode="numeric"
+               aria-describedby="im-src-share-hint{% if shown.general_errors.storage_share_mb %} im-src-storage_share_mb-error{% endif %}"{% if shown.general_errors.storage_share_mb %} aria-invalid="true"{% endif %} data-testid="im-src-share">
+        {{ general_error('storage_share_mb') }}
+        <div class="form-hint" id="im-src-share-hint">{% trans quota=quota_mb %}Empty: an equal share of the %(quota)s MB quota (MAIL_IN_STORAGE_QUOTA_MB). When the share is full, the source's new mail waits.{% endtrans %}</div>
+      </div>
+      <div class="form-group">
+        <label class="sp-im-check">
+          <input type="checkbox" name="trust_auth_results" value="1" class="sp-checkbox-accent-pointer"{% if source.trust_auth_results %} checked{% endif %} aria-describedby="im-src-trust-hint" data-testid="im-src-trust">
+          {% trans %}Trust its Authentication-Results headers{% endtrans %}
+        </label>
+        <div class="form-hint" id="im-src-trust-hint">{% trans %}Only when your own receiving server writes them and removes any the sender wrote. Anyone who holds an HTTP source's secret can write one.{% endtrans %}</div>
+      </div>
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="im-src-save">{% trans %}Save{% endtrans %}</button>
+    </form>
+  </section>
+
+  <div class="sp-im-side">
+    {% if is_imap %}
+    <section class="card sp-card-pad sp-im-card" aria-labelledby="im-src-imap-title">
+      <h3 class="sp-card-h3" id="im-src-imap-title">{% trans %}Mailbox{% endtrans %}</h3>
+      <form method="post" action="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/imap/" data-testid="im-src-imap-form" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% set prefix = "im-src" %}{% set with_name = false %}{% set password_stored = true %}
+        {% include "pages/admin/_inbound_mail_imap_fields.html" %}
+        <button type="submit" class="sp-btn sp-btn-primary" data-testid="im-src-imap-save">{% trans %}Save mailbox{% endtrans %}</button>
+      </form>
+      <form method="post" action="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/test/" class="sp-im-inline-action">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sp-btn sp-btn-ghost" aria-describedby="im-src-test-hint" data-testid="im-src-test">{% trans %}Test connection{% endtrans %}</button>
+        <p class="form-hint" id="im-src-test-hint">{% trans %}Logs in with the stored settings and opens the folder. Nothing is fetched.{% endtrans %}</p>
+      </form>
+    </section>
+    {% else %}
+    <section class="card sp-card-pad sp-im-card" aria-labelledby="im-src-secret-title">
+      <h3 class="sp-card-h3" id="im-src-secret-title">{% trans %}URL and secret{% endtrans %}</h3>
+      <p class="sp-text-muted sp-im-card-lead">{% trans %}They were shown once, when the source was added, and are never shown again. Rotating gives a new secret at once; the URL stays.{% endtrans %}</p>
+      <form method="post" action="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/rotate/">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sp-btn sp-btn-ghost" data-testid="im-src-rotate"
+                data-confirm="{{ _('Rotate the secret? The current one stops working at once, so mail from your server is refused until you put the new one in.') }}">{% trans %}Rotate secret{% endtrans %}</button>
+      </form>
+    </section>
+    {% endif %}
+
+    <section class="card sp-card-pad sp-im-card sp-im-danger-zone" aria-labelledby="im-src-danger-title">
+      <h3 class="sp-card-h3" id="im-src-danger-title">{% trans %}Remove data{% endtrans %}</h3>
+      <p class="sp-text-muted sp-im-card-lead">{% trans days=raw_retention_days %}Stored mail is removed on its own after %(days)s days. Purging removes the stored files of this source's finished messages now and frees its share; their log lines stay. Messages still waiting keep their files.{% endtrans %}</p>
+      <form method="post" action="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/purge/" class="sp-im-inline-action">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sp-btn sp-btn-danger" data-testid="im-src-purge"
+                data-confirm="{% trans name=source.name, used=stored_bytes | filesizeformat %}Remove the stored mail of “%(name)s” (%(used)s) now? The original messages cannot be downloaded or processed again afterwards. This cannot be undone.{% endtrans %}">{% trans %}Purge stored raw mail{% endtrans %}</button>
+      </form>
+      <form method="post" action="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/delete/" class="sp-im-inline-action">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="sp-btn sp-btn-danger" aria-describedby="im-src-delete-hint" data-testid="im-src-delete"
+                data-confirm="{% trans name=source.name %}Delete the source “%(name)s”? Mail stops coming in through it at once. Its messages stay in the log. This cannot be undone.{% endtrans %}">{% trans %}Delete source{% endtrans %}</button>
+        <p class="form-hint" id="im-src-delete-hint">{% trans %}Its messages stay in the log, without a source.{% endtrans %}</p>
+      </form>
+    </section>
+  </div>
+</div>
+</div>
+{% endblock %}

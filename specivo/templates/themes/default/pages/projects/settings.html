@@ -157,6 +157,7 @@
     </div>
 
     {% include "pages/projects/_concept_extraction.html" %}
+    {% if reply_by_email is defined %}{% include "pages/projects/_reply_by_email.html" %}{% endif %}
 
     {% if user.is_admin and project.is_public %}
     <!-- Anonymous access: instance administrators only, public projects only -->

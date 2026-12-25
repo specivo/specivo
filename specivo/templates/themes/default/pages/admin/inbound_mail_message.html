@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% from "pages/admin/_inbound_mail_macros.html" import status_chip %}
+
+{# Administration → Incoming mail → one message (specivo.web.pages.admin_inbound_mail_messages).
+   Every header value is the sender's text: rendered escaped, as text only, never |safe.
+   Recipient addresses come without their reply token (message_detail_out). #}
+
+{% macro fact(label, value, testid='', mono=false) -%}
+<div><dt>{{ label }}</dt><dd{% if testid %} data-testid="{{ testid }}"{% endif %}{% if mono %} class="sp-im-mono"{% endif %}>{% if value is not none and value != '' %}{{ value }}{% else %}<span class="sp-text-muted">{% trans %}None{% endtrans %}</span>{% endif %}</dd></div>
+{%- endmacro %}
+
+{% block title %}{% trans %}Message{% endtrans %} - {% trans %}Incoming mail{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_inbound_mail_head.html" %}
+
+<header class="sp-im-source-head">
+  <h2 class="sp-im-source-name sp-im-wrap" data-testid="im-msg-subject">{{ message.subject or _('(no subject)') }}</h2>
+  {{ status_chip(message.status) }}
+</header>
+
+{% if notice == "reprocessed" %}<div class="flash flash-success" role="status" data-testid="im-notice">{% trans %}The message is queued to be processed again.{% endtrans %}</div>
+{% elif notice == "gone" %}<div class="flash flash-warning" role="status" data-testid="im-notice">{% trans %}The original message is no longer kept.{% endtrans %}</div>{% endif %}
+{% if problem %}<div class="flash flash-error" role="alert" data-testid="im-problem">{{ problem }}</div>{% endif %}
+
+<div class="sp-im-actions-row">
+  {% if message.raw_kept %}
+  <a href="{{ base }}/admin/incoming-mail/messages/{{ message.id }}/raw/" class="sp-btn sp-btn-ghost" download data-testid="im-msg-raw">{% trans %}Download raw{% endtrans %}</a>
+  {% endif %}
+  {% if message.can_reprocess %}
+  <form method="post" action="{{ base }}/admin/incoming-mail/messages/{{ message.id }}/reprocess/">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="im-msg-reprocess"
+            data-confirm="{{ _('Process this message again from the start? If it now succeeds, it acts like new mail: a reply becomes a comment.') }}">{% trans %}Process again{% endtrans %}</button>
+  </form>
+  {% endif %}
+  {% if message.issue_key %}
+  <a href="{{ base }}/issue/{{ message.issue_key }}/{% if message.journal_id %}#journal-{{ message.journal_id }}{% endif %}" class="sp-btn sp-btn-ghost" data-testid="im-msg-issue">{% if message.journal_id %}{% trans key=message.issue_key %}Open the comment on %(key)s{% endtrans %}{% else %}{% trans key=message.issue_key %}Open %(key)s{% endtrans %}{% endif %}</a>
+  {% endif %}
+</div>
+
+<div class="sp-im-grid">
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="im-msg-headers-title">
+    <h3 class="sp-card-h3" id="im-msg-headers-title">{% trans %}Headers{% endtrans %}</h3>
+    <dl class="sp-im-facts sp-im-facts-stack" data-testid="im-msg-headers">
+      {{ fact(_("From"), (message.from_name ~ " <" ~ message.from_address ~ ">") if message.from_name and message.from_address else (message.from_address or message.from_name), "im-msg-from") }}
+      {{ fact(_("Subject"), message.subject) }}
+      {{ fact(_("Message-ID"), message.message_id, "im-msg-message-id", true) }}
+      {{ fact(_("Envelope sender"), message.envelope_from, "im-msg-envelope-from", true) }}
+      {{ fact(_("Envelope recipients"), message.envelope_to | join(", "), "im-msg-envelope-to", true) }}
+      {{ fact(_("Received"), message.received_at | localdt(user.timezone)) }}
+      {{ fact(_("Source"), message.source_name or (_("Deleted source") if message.source_id is none else none)) }}
+      {{ fact(_("Size"), message.raw_size | filesizeformat) }}
+    </dl>
+  </section>
+
+  <div class="sp-im-side">
+    <section class="card sp-card-pad sp-im-card" aria-labelledby="im-msg-outcome-title">
+      <h3 class="sp-card-h3" id="im-msg-outcome-title">{% trans %}Outcome{% endtrans %}</h3>
+      <dl class="sp-im-facts sp-im-facts-stack" data-testid="im-msg-outcome">
+        {{ fact(_("Class"), message.classification, "im-msg-class", true) }}
+        {{ fact(_("Reason"), message.reason, "im-msg-reason", true) }}
+        {{ fact(_("Handler"), message.handler, "im-msg-handler", true) }}
+        {{ fact(_("Sender"), message.sender_name) }}
+        {{ fact(_("Attempts"), message.attempts) }}
+        {% if message.next_attempt_at %}{{ fact(_("Next attempt"), message.next_attempt_at | localdt(user.timezone)) }}{% endif %}
+        {% if message.processed_at %}{{ fact(_("Processed"), message.processed_at | localdt(user.timezone)) }}{% endif %}
+        {% if message.error %}<div class="sp-im-facts-wide"><dt>{% trans %}Error{% endtrans %}</dt><dd class="sp-im-mono" data-testid="im-msg-error">{{ message.error }}</dd></div>{% endif %}
+      </dl>
+      {% if skipped %}
+      <h4 class="sp-im-h4">{% trans %}Attachments left out{% endtrans %}</h4>
+      <ul class="sp-im-list" data-testid="im-msg-skipped">{% for reason in skipped %}<li><code>{{ reason }}</code></li>{% endfor %}</ul>
+      {% endif %}
+    </section>
+
+    <section class="card sp-card-pad sp-im-card" aria-labelledby="im-msg-auth-title">
+      <h3 class="sp-card-h3" id="im-msg-auth-title">{% trans %}Authentication{% endtrans %}</h3>
+      <dl class="sp-im-facts sp-im-facts-stack" data-testid="im-msg-auth">
+        {{ fact(_("Trust"), message.trust_level, "im-msg-trust", true) }}
+        {% if message.auth_results %}
+        {% for key, value in message.auth_results | dictsort %}{{ fact(key, value, mono=true) }}{% endfor %}
+        {% else %}
+        {{ fact(_("Authentication-Results"), none) }}
+        {% endif %}
+      </dl>
+    </section>
+
+    {% if notes %}
+    <section class="card sp-card-pad sp-im-card" aria-labelledby="im-msg-notes-title">
+      <h3 class="sp-card-h3" id="im-msg-notes-title">{% trans %}Notes{% endtrans %}</h3>
+      <dl class="sp-im-facts sp-im-facts-stack" data-testid="im-msg-notes">
+        {% for key, value in notes | dictsort %}{{ fact(key, value, mono=true) }}{% endfor %}
+      </dl>
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

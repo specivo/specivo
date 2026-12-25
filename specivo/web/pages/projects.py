@@ -41,6 +41,7 @@ from specivo.web.deps import (
     get_web_reader,
     refuse_anonymous_web,
 )
+from specivo.web.project_reply_mail import reply_by_email_context
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -631,6 +632,7 @@ async def project_settings(
     integrations = await _settings_integrations(db, project, user)
     switches = await _settings_instance_switches(db, project, user)
     speech = await _settings_speech(db, project)
+    reply_mail = await reply_by_email_context(db, project)
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -654,6 +656,7 @@ async def project_settings(
             **switches,
             **integrations,
             **speech,
+            **reply_mail,
         },
     )
 
