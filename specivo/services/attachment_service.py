@@ -28,6 +28,8 @@ from specivo.models.user import User
 from specivo.services import issue_ownership
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.attachment_files import THUMBNAIL_DIR, unlink_stored_file
+from specivo.services.attachment_policy import ALLOWED_CONTENT_TYPES as ALLOWED_CONTENT_TYPES
+from specivo.services.attachment_policy import attachment_upload_refusal
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -81,46 +83,12 @@ def _get_upload_dir() -> Path:
     return _upload_dir
 
 
-def _get_max_file_size() -> int:
+def attachment_size_limit() -> int:
+    """Configured per-file upload limit in bytes."""
     global _max_file_size
     if _max_file_size is None:
         _max_file_size = get_settings().attachment_max_size_mb * 1024 * 1024
     return _max_file_size
-
-
-# Allowed MIME type allowlist (per Tracker_Attachments Section 5)
-ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset(
-    {
-        # Images
-        "image/png",
-        "image/jpeg",
-        "image/gif",
-        "image/webp",
-        # image/svg+xml removed: SVG can contain embedded JavaScript (XSS risk)
-        # Documents
-        "application/pdf",
-        "text/plain",
-        "text/markdown",
-        "text/csv",
-        # Archives
-        "application/zip",
-        "application/gzip",
-        # Code / data
-        "text/x-python",
-        "text/x-ruby",
-        "text/x-yaml",
-        "text/yaml",
-        "application/json",
-        "text/xml",
-        # text/html removed: inline HTML rendering enables XSS via uploaded files
-        # Office
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        # Catch-all for tests / binary uploads
-        "application/octet-stream",
-    }
-)
 
 
 _audit = SecurityAuditService()
@@ -335,11 +303,12 @@ class AttachmentService:
         content = await file.read()
         filesize = len(content)
 
-        if filesize > _get_max_file_size():
-            raise ValueError(f"File size {filesize} exceeds maximum {_get_max_file_size()} bytes (50 MB)")
-
         content_type = file.content_type or "application/octet-stream"
-        if content_type not in ALLOWED_CONTENT_TYPES:
+        limit = attachment_size_limit()
+        refusal = attachment_upload_refusal(content_type, filesize, limit)
+        if refusal == "too_large":
+            raise ValueError(f"File size {filesize} exceeds maximum {limit} bytes (50 MB)")
+        if refusal == "unsupported_type":
             raise ValueError(
                 f"Content type {content_type!r} is not allowed. "
                 f"See attachment upload documentation for the allowed list."

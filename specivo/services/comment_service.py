@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from specivo.core.constants import MAX_FILES_PER_COMMENT as MAX_FILES_PER_COMMENT
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.attachment import Attachment
@@ -36,9 +37,6 @@ if TYPE_CHECKING:
     from specivo.models.user import User
 
 logger = logging.getLogger(__name__)
-
-#: Most files one comment save may carry.
-MAX_FILES_PER_COMMENT = 20
 
 
 @dataclass

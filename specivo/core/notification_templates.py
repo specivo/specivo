@@ -85,6 +85,7 @@ MENTION_IN_APP_TITLE = _l("[{issue_key}] {actor_name} mentioned you")
 # --- Link at the end of every issue mail ---
 EMAIL_VIEW_ISSUE = _l("View issue")
 EMAIL_VIEW_COMMENT = _l("View comment")
+EMAIL_REPLY_FOOTER = _l("Reply to this e-mail to add a comment.")
 # Heads the list of files sent with a comment.
 EMAIL_ATTACHED_FILES = _l("Attached files:")
 # Closes a mail that covers more events than the notification still keeps.

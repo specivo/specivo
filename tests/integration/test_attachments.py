@@ -226,9 +226,9 @@ async def test_upload_file_too_large_rejected(
     )
 
     # Create a file that is exactly 1 byte over the limit
-    from specivo.services.attachment_service import _get_max_file_size
+    from specivo.services.attachment_service import attachment_size_limit
 
-    big_content = b"x" * (_get_max_file_size() + 1)
+    big_content = b"x" * (attachment_size_limit() + 1)
 
     resp = await _upload_file(
         client,

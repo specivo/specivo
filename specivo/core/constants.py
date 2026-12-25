@@ -453,3 +453,6 @@ MEDIA_PROBE_KEPT_DOWNLOAD_ONLY = "download_only"
 
 #: The largest value an INTEGER column holds; a larger id in a form or URL names nothing.
 MAX_DB_INT = 2_147_483_647
+
+#: Most files one comment save may carry.
+MAX_FILES_PER_COMMENT = 20
