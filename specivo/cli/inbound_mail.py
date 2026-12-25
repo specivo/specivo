@@ -5,7 +5,10 @@ be on; the storage quota) and stores the message as the HTTP source would,
 then queues it for processing. It prints the message id, or that the message
 was a duplicate. ``--source`` names the source it is recorded as coming
 through (its id or its name; the source must be active, and its hourly budget
-counts), else none. ``--wait`` then waits for the worker to finish it and
+counts), else none. A message fed in without a source has its
+``Authentication-Results`` headers ignored unless ``--trust-auth-results`` is
+given (only for mail that came through the operator's own receiving server; a
+source uses its own setting). ``--wait`` then waits for the worker to finish it and
 prints the outcome (status and reason), for at most ``--timeout`` seconds.
 ``-`` reads the message from standard input.
 
@@ -20,6 +23,7 @@ was refused, a source failed or the run failed; 2 when the wait timed out.
 Usage:
     python -m specivo.cli.inbound_mail ingest message.eml
     python -m specivo.cli.inbound_mail ingest message.eml --source "Postfix pipe" --wait
+    python -m specivo.cli.inbound_mail ingest message.eml --trust-auth-results
     python -m specivo.cli.inbound_mail poll --source "Support mailbox"
 """
 
@@ -95,7 +99,15 @@ async def _wait(session: AsyncSession, message_id: int, wait_seconds: float) -> 
         await asyncio.sleep(_POLL_SECONDS)
 
 
-async def ingest(session: AsyncSession, raw: bytes, *, source_ref: str | None, wait: bool, wait_seconds: float) -> int:
+async def ingest(
+    session: AsyncSession,
+    raw: bytes,
+    *,
+    source_ref: str | None,
+    wait: bool,
+    wait_seconds: float,
+    trust_auth_results: bool = False,
+) -> int:
     """Deliver *raw* on *session* (module docstring; commits); returns the exit status."""
     from specivo.services.inbound_mail.sources.delivery import DeliveryRefusedError, deliver
 
@@ -105,7 +117,12 @@ async def ingest(session: AsyncSession, raw: bytes, *, source_ref: str | None, w
         logger.error("%s", exc)
         return EXIT_FAILED
     try:
-        accepted = await deliver(session, raw, source_id=source.id if source is not None else None)
+        accepted = await deliver(
+            session,
+            raw,
+            source_id=source.id if source is not None else None,
+            trust_auth_results=trust_auth_results,
+        )
     except DeliveryRefusedError as exc:
         await session.rollback()
         logger.error("Refused: %s%s", exc.reason, " (temporary: try again later)" if exc.temporary else "")
@@ -163,11 +180,13 @@ async def poll(session: AsyncSession, *, source_ref: str | None, lock_engine: As
     return EXIT_FAILED if any(r.error for r in results) else EXIT_OK
 
 
-async def _main(raw: bytes, *, source_ref: str | None, wait: bool, wait_seconds: float) -> int:
+async def _main(raw: bytes, *, source_ref: str | None, wait: bool, wait_seconds: float, trust: bool) -> int:
     from specivo.core.database import get_session_factory
 
     async with get_session_factory()() as session:
-        return await ingest(session, raw, source_ref=source_ref, wait=wait, wait_seconds=wait_seconds)
+        return await ingest(
+            session, raw, source_ref=source_ref, wait=wait, wait_seconds=wait_seconds, trust_auth_results=trust
+        )
 
 
 async def _main_poll(source_ref: str | None) -> int:
@@ -185,6 +204,15 @@ def build_parser() -> argparse.ArgumentParser:
     feed.add_argument("--source", help="The source (id or name) to record it as coming through.")
     feed.add_argument("--wait", action="store_true", help="Wait for the worker and print the outcome.")
     feed.add_argument("--timeout", type=float, default=60.0, help="Seconds to wait with --wait (default 60).")
+    feed.add_argument(
+        "--trust-auth-results",
+        action="store_true",
+        help=(
+            "Read the message's Authentication-Results headers (from the servers named in the settings). "
+            "Off by default; only for mail that came through your own receiving server. Not with --source: "
+            "a source uses its own setting."
+        ),
+    )
     run = commands.add_parser("poll", help="Poll the IMAP sources once.")
     run.add_argument("--source", help="Poll only this source (id or name), even while it backs off.")
     return parser
@@ -192,7 +220,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "ingest" and args.trust_auth_results and args.source:
+        parser.error("--trust-auth-results is for a message without --source: a source uses its own setting")
     if args.command == "poll":
         run = _main_poll(args.source)
     else:
@@ -201,7 +232,9 @@ def main(argv: list[str] | None = None) -> None:
         except OSError as exc:
             logger.error("Cannot read %s: %s", args.file, exc.strerror or type(exc).__name__)
             sys.exit(EXIT_FAILED)
-        run = _main(raw, source_ref=args.source, wait=args.wait, wait_seconds=args.timeout)
+        run = _main(
+            raw, source_ref=args.source, wait=args.wait, wait_seconds=args.timeout, trust=args.trust_auth_results
+        )
     try:
         sys.exit(asyncio.run(run))
     except Exception as exc:  # pragma: no cover - CLI surface

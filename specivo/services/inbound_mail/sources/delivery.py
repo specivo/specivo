@@ -268,10 +268,13 @@ async def deliver(
     envelope_to: Sequence[str] = (),
     expected_secret: str | None = None,
     size: int | None = None,
+    trust_auth_results: bool = False,
 ) -> Accepted:
     """Run the delivery checks (module docstring), then :func:`accept` *raw*. Commits.
 
-    *source_id* is None for a file fed in by hand (no source, no budget).
+    *source_id* is None for a file fed in by hand (no source, no budget);
+    *trust_auth_results* then says whether its ``Authentication-Results``
+    headers are read (a source's own setting applies otherwise).
     *expected_secret* is the source's stored secret (the ``secret_box`` token)
     as it was when the caller was checked against it, for a caller that read
     the message after that. *size* is the whole message's size when *raw*
@@ -291,5 +294,11 @@ async def deliver(
         if source is not None:
             await _spend_budget(source.id)
         return await accept(
-            session, raw, source=source, envelope_from=envelope_from, envelope_to=envelope_to, size=size
+            session,
+            raw,
+            source=source,
+            envelope_from=envelope_from,
+            envelope_to=envelope_to,
+            size=size,
+            trust_auth_results=trust_auth_results,
         )
