@@ -24,6 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from specivo.core.config import get_settings
 from specivo.models.inbound_mail import InboundMessage, MailSource
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.setting import Setting
+from specivo.services.inbound_mail.settings import ENABLED_KEY
 from specivo.services.inbound_mail.sources.admin import MailSourceService
 from specivo.services.inbound_mail.sources.imap import poll_source
 from specivo.services.inbound_mail.sources.imap_client import ImapConfig
@@ -83,8 +85,9 @@ async def session(db_engine: AsyncEngine):
             )
         )
         await db.execute(delete(MailSource).where(MailSource.id.in_(created)))
+        # Remove the switch row itself: a serial test that adds it again must not meet a leftover.
+        await db.execute(delete(Setting).where(Setting.key == ENABLED_KEY))
         await db.commit()
-        await enable_mail_in(db, enabled=False)
 
 
 async def _source(db: AsyncSession, created: list[int], password: str) -> MailSource:
@@ -111,7 +114,7 @@ async def test_a_message_appended_to_the_mailbox_is_stored_once(session, db_engi
     assert first.error is None, first.error
     assert second.error is None, second.error
     rows = (await db.execute(select(InboundMessage).where(InboundMessage.source_id == source.id))).scalars().all()
-    mine = [r for r in rows if r.message_id == f"<imap-e2e-{marker}@mail.example.com>"]
+    mine = [r for r in rows if r.message_id == f"imap-e2e-{marker}@mail.example.com"]
     assert len(mine) == 1
     assert second.stored == 0
 

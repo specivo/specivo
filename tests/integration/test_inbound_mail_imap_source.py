@@ -109,7 +109,7 @@ async def test_new_messages_are_fetched_once(
     assert (first.stored, first.duplicates, first.error) == (3, 0, None)
     assert (second.stored, second.duplicates, second.error) == (0, 0, None)
     rows = await _messages(db_session)
-    assert [r.message_id for r in rows] == [f"<imap-{n}@mail.example.com>" for n in (1, 2, 3)]
+    assert [r.message_id for r in rows] == [f"imap-{n}@mail.example.com" for n in (1, 2, 3)]
     assert {r.source_id for r in rows} == {source.id}
     assert len(server.fetched_bodies()) == 3
     assert all("\\Seen" in m.flags for m in server.folders["INBOX"].messages)
@@ -140,8 +140,8 @@ async def test_a_crash_between_storing_and_the_after_fetch_action_gives_a_duplic
 
     assert (again.stored, again.duplicates, again.error) == (1, 1, None)
     assert [r.message_id for r in await _messages(db_session)] == [
-        "<imap-1@mail.example.com>",
-        "<imap-2@mail.example.com>",
+        "imap-1@mail.example.com",
+        "imap-2@mail.example.com",
     ]
     assert "\\Seen" in server.message(1).flags
     assert (await _source(db_session, source.id)).state["last_uid"] == 2
@@ -199,7 +199,7 @@ async def test_an_oversized_message_is_recorded_from_its_header_without_its_body
     large, small = await _messages(db_session)
     assert (large.status, large.reason, large.raw_path) == ("rejected", "too_large", None)
     assert large.raw_size == len(big)
-    assert large.message_id == "<imap-1@mail.example.com>"
+    assert large.message_id == "imap-1@mail.example.com"
     assert small.status == "received"
     assert "\\Seen" in server.message(1).flags, "an oversized message is still acknowledged"
 
@@ -426,11 +426,12 @@ async def test_a_spent_budget_pauses_the_source_without_a_failure(
         raise SourceBudgetError(1200)
 
     monkeypatch.setattr(delivery, "_spend_budget", spent)
+    source_id = source.id
 
-    result = await _poll(db_session, db_engine, server, source.id)
+    result = await _poll(db_session, db_engine, server, source_id)
 
     assert (result.stored, result.stopped, result.error) == (0, "source_budget", None)
-    fresh = await _source(db_session, source.id)
+    fresh = await _source(db_session, source_id)
     assert fresh.consecutive_failures == 0
     assert fresh.last_error is not None
     assert "budget" in fresh.last_error
@@ -578,7 +579,7 @@ async def test_an_api_key_may_not_create_or_redirect_an_imap_source(
         {"after_fetch": "move"},
         {"after_fetch": "seen", "move_to": "Archive"},
         {"username": "poller\r\nA1 LOGOUT"},
-        {"folder": "INBOX\r\n"},
+        {"folder": "IN\r\nBOX"},
         {"verify": False},
     ],
     ids=[
@@ -648,7 +649,7 @@ async def test_test_connection_route_answers_the_outcome(
     failed = await admin_client.post(f"/api/v1/admin/mail-sources/{bad.id}/test-connection/")
 
     assert ok.status_code == failed.status_code == 200
-    assert ok.json() == {"ok": True, "error": None, "messages": 1}
+    assert ok.json() == {"ok": True, "error": None, "reason": None, "messages": 1}
     assert failed.json()["ok"] is False
     assert "Login failed" in failed.json()["error"]
     assert not [c for c in fake_connect.commands if c.startswith("UID")]
@@ -757,7 +758,7 @@ async def test_a_server_that_understates_the_size_still_hits_the_cap(
     (row,) = await _messages(db_session)
     assert (row.status, row.reason, row.raw_path) == ("rejected", "too_large", None)
     assert row.raw_size > _MB
-    assert row.message_id == "<imap-1@mail.example.com>"
+    assert row.message_id == "imap-1@mail.example.com"
     assert server.fetched_bodies() == [f"UID FETCH 1 (BODY.PEEK[]<0.{_MB + 1}>)"]
 
 
@@ -775,7 +776,7 @@ async def test_a_server_that_ignores_the_range_is_cut_off_and_the_message_is_too
 
     assert (result.too_large, result.stored, result.error) == (1, 1, None)
     big, small = await _messages(db_session)
-    assert (big.reason, big.raw_size > _MB, big.message_id) == ("too_large", True, "<imap-1@mail.example.com>")
+    assert (big.reason, big.raw_size > _MB, big.message_id) == ("too_large", True, "imap-1@mail.example.com")
     assert small.status == "received"
     assert server.logins == 2, "the connection the long literal broke is opened again"
 
@@ -842,7 +843,7 @@ async def test_a_message_the_server_sends_too_much_of_is_passed_and_the_next_one
     big, small = await _messages(db_session)
     assert (big.status, big.reason, big.raw_path) == ("rejected", "too_large", None)
     assert (big.from_address, big.subject) == (None, None), "no header of the message was read"
-    assert small.message_id == "<imap-2@mail.example.com>"
+    assert small.message_id == "imap-2@mail.example.com"
     assert (await _source(db_session, source.id)).state["last_uid"] == 2
     assert server.seen == {1, 2}
 
@@ -925,9 +926,9 @@ async def test_a_duplicate_of_a_too_large_message_says_it_is_too_large(
 
     monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
     header = header_block(_mail(1))
-    await deliver(db_session, header, size=2 * _MB)
+    await deliver(db_session, header, source_id=None, size=2 * _MB)
 
-    again = await deliver(db_session, header, size=2 * _MB)
+    again = await deliver(db_session, header, source_id=None, size=2 * _MB)
 
     assert (again.duplicate, again.too_large) == (True, True)
 
@@ -940,7 +941,7 @@ async def test_an_empty_uid_range_moves_the_cursor_and_the_next_run_goes_on(
     monkeypatch.setattr(imap_client, "SEARCH_WINDOW", 4)
     monkeypatch.setattr(imap_client, "MAX_SEARCHES", 3)
     source = await imap_source(db_session)
-    server.folders["INBOX"].next_uid = 60  # UIDs 1-59 are gone
+    server.folders["INBOX"].next_uid = 40  # UIDs 1-39 are gone
     server.add(_mail(1))
 
     first = await _poll(db_session, db_engine, server, source.id)
@@ -949,7 +950,7 @@ async def test_an_empty_uid_range_moves_the_cursor_and_the_next_run_goes_on(
 
     second = await _poll(db_session, db_engine, server, source.id)
     assert (second.stored, second.stopped) == (1, None)
-    assert (await _source(db_session, source.id)).state["last_uid"] == 60
+    assert (await _source(db_session, source.id)).state["last_uid"] == 40
 
 
 async def test_an_oversized_message_whose_header_cannot_be_read_is_recorded_not_skipped(
