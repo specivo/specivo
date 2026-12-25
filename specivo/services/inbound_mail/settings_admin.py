@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core import mail_reply_token
 from specivo.core.config import get_settings
 from specivo.core.i18n import gettext as _
+from specivo.core.i18n import ngettext
 from specivo.models.user import User
 from specivo.services.inbound_mail import settings as mail_in
 from specivo.services.inbound_mail import tombstones
@@ -164,9 +165,12 @@ def _ttl_error(days: int) -> str | None:
     retention = get_settings().mail_in_log_retention_days
     # A token works to the end of its issue day plus the lifetime: the log must outlast that.
     if days + tombstones.TOKEN_MARGIN_DAYS > retention:
-        return _(
+        return ngettext(
             "A reply address cannot stay valid longer than the message log is kept "
-            "(MAIL_IN_LOG_RETENTION_DAYS, %(days)d days): the log is what stops a reply being posted twice"
+            "(MAIL_IN_LOG_RETENTION_DAYS, %(days)d day): the log is what stops a reply being posted twice",
+            "A reply address cannot stay valid longer than the message log is kept "
+            "(MAIL_IN_LOG_RETENTION_DAYS, %(days)d days): the log is what stops a reply being posted twice",
+            retention,
         ) % {"days": retention}
     return None
 

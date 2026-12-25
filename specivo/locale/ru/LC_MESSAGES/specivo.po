@@ -22,7 +22,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-25 23:19+0100\n"
+"POT-Creation-Date: 2026-12-25 23:28+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <l10n@specivo.local>\n"
 "Language: ru\n"
@@ -2598,7 +2598,7 @@ msgstr ""
 "Выдержка связана или цитируется. Сначала удалите её связи, источник "
 "решения и пункты действий."
 
-#: specivo/services/external_images.py:211
+#: specivo/services/external_images.py:212
 #, python-format
 msgid ""
 "%(value)s is not a site. Write the scheme and the host only, like "
@@ -2607,12 +2607,12 @@ msgstr ""
 "%(value)s — не сайт. Укажите только схему и хост, например "
 "https://images.example.com."
 
-#: specivo/services/external_images.py:225
+#: specivo/services/external_images.py:226
 #, python-format
 msgid "%(value)s has an invalid port."
 msgstr "%(value)s: неверный порт."
 
-#: specivo/services/external_images.py:233
+#: specivo/services/external_images.py:234
 #, python-format
 msgid ""
 "%(value)s: a wildcard may only stand for the subdomains of a site, as in "
@@ -2621,35 +2621,38 @@ msgstr ""
 "%(value)s: подстановочный знак может обозначать только поддомены сайта, "
 "например https://*.example.com."
 
-#: specivo/services/external_images.py:238
+#: specivo/services/external_images.py:239
 #, python-format
 msgid "%(value)s would allow images from a whole top-level domain. Name the site."
 msgstr ""
 "%(value)s разрешит изображения со всего домена верхнего уровня. Укажите "
 "конкретный сайт."
 
-#: specivo/services/external_images.py:244
-#: specivo/services/external_images.py:247
+#: specivo/services/external_images.py:245
+#: specivo/services/external_images.py:248
 #, python-format
 msgid "%(value)s does not name a valid host."
 msgstr "%(value)s не содержит корректного имени хоста."
 
-#: specivo/services/external_images.py:266
+#: specivo/services/external_images.py:267
 #, python-format
 msgid "An entry is longer than %(count)d characters."
 msgstr "Запись длиннее %(count)d символов."
 
-#: specivo/services/external_images.py:276
-#, python-format
-msgid "%(count)d more entries are not sites."
-msgstr "Ещё записей, не являющихся сайтами: %(count)d."
-
 #: specivo/services/external_images.py:278
+#, python-format
+msgid "%(count)d more entry is not a site."
+msgid_plural "%(count)d more entries are not sites."
+msgstr[0] "Ещё %(count)d запись — не сайт."
+msgstr[1] "Ещё %(count)d записи — не сайты."
+msgstr[2] "Ещё %(count)d записей — не сайты."
+
+#: specivo/services/external_images.py:282
 #, python-format
 msgid "The list may hold at most %(count)d sites."
 msgstr "В списке может быть не больше %(count)d сайтов."
 
-#: specivo/services/external_images.py:288
+#: specivo/services/external_images.py:292
 #, python-format
 msgid ""
 "%(site)s is plain http: readers on https pages get a mixed-content "
@@ -2659,7 +2662,7 @@ msgstr ""
 "предупреждение о смешанном содержимом, а изображение можно подменить по "
 "пути."
 
-#: specivo/services/external_images.py:296
+#: specivo/services/external_images.py:300
 #, python-format
 msgid ""
 "%(site)s allows every subdomain of %(domain)s. If others can create "
@@ -2670,15 +2673,15 @@ msgstr ""
 "поддомены другие (облачные хранилища, хостинг страниц), изображения с "
 "него сможет отдавать кто угодно; лучше указывать точные хосты."
 
-#: specivo/services/external_images.py:315
+#: specivo/services/external_images.py:319
 msgid "Choose what happens to images from other sites."
 msgstr "Выберите, что делать с изображениями с других сайтов."
 
-#: specivo/services/external_images.py:318
+#: specivo/services/external_images.py:322
 msgid "Name at least one site, or block images from other sites."
 msgstr "Укажите хотя бы один сайт или заблокируйте изображения с других сайтов."
 
-#: specivo/services/external_images.py:452
+#: specivo/services/external_images.py:456
 msgid "Allowing images from more sites needs a signed-in browser session."
 msgstr ""
 "Чтобы разрешить изображения с новых сайтов, нужно войти в систему в "
@@ -2827,7 +2830,7 @@ msgstr "Повторно обработать можно только письм
 msgid "This message is still waiting for its next attempt"
 msgstr "Это письмо ещё ждёт следующей попытки"
 
-#: specivo/services/inbound_mail/settings_admin.py:147
+#: specivo/services/inbound_mail/settings_admin.py:148
 #, python-brace-format
 msgid ""
 "Use one address with {token} once in the part before the @, for example "
@@ -2836,7 +2839,7 @@ msgstr ""
 "Укажите один адрес с {token} один раз в части до @, например "
 "reply+{token}@example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:153
+#: specivo/services/inbound_mail/settings_admin.py:154
 msgid ""
 "A reply address must not be the address notifications are sent from "
 "(SMTP_FROM)"
@@ -2844,7 +2847,7 @@ msgstr ""
 "Адрес для ответа не должен совпадать с адресом, с которого отправляются "
 "уведомления (SMTP_FROM)"
 
-#: specivo/services/inbound_mail/settings_admin.py:157
+#: specivo/services/inbound_mail/settings_admin.py:158
 msgid ""
 "A reply address must not be a person's address: replies would go to their"
 " mailbox"
@@ -2852,37 +2855,49 @@ msgstr ""
 "Адрес для ответа не должен быть адресом пользователя: ответы попадут в "
 "его почтовый ящик"
 
-#: specivo/services/inbound_mail/settings_admin.py:163
+#: specivo/services/inbound_mail/settings_admin.py:164
 #, python-format
 msgid "Enter a whole number of days from 0 to %(max)d"
 msgstr "Введите целое число дней от 0 до %(max)d"
 
-#: specivo/services/inbound_mail/settings_admin.py:168
+#: specivo/services/inbound_mail/settings_admin.py:169
 #, python-format
 msgid ""
 "A reply address cannot stay valid longer than the message log is kept "
+"(MAIL_IN_LOG_RETENTION_DAYS, %(days)d day): the log is what stops a reply"
+" being posted twice"
+msgid_plural ""
+"A reply address cannot stay valid longer than the message log is kept "
 "(MAIL_IN_LOG_RETENTION_DAYS, %(days)d days): the log is what stops a "
 "reply being posted twice"
-msgstr ""
+msgstr[0] ""
 "Адрес для ответа не может действовать дольше, чем хранится журнал писем "
-"(MAIL_IN_LOG_RETENTION_DAYS, %(days)d дн.): именно журнал не даёт "
+"(MAIL_IN_LOG_RETENTION_DAYS, %(days)d день): именно журнал не даёт "
+"опубликовать ответ дважды"
+msgstr[1] ""
+"Адрес для ответа не может действовать дольше, чем хранится журнал писем "
+"(MAIL_IN_LOG_RETENTION_DAYS, %(days)d дня): именно журнал не даёт "
+"опубликовать ответ дважды"
+msgstr[2] ""
+"Адрес для ответа не может действовать дольше, чем хранится журнал писем "
+"(MAIL_IN_LOG_RETENTION_DAYS, %(days)d дней): именно журнал не даёт "
 "опубликовать ответ дважды"
 
-#: specivo/services/inbound_mail/settings_admin.py:176
+#: specivo/services/inbound_mail/settings_admin.py:180
 #, python-format
 msgid "Enter at most %(count)d server names"
 msgstr "Укажите не больше %(count)d имён серверов"
 
-#: specivo/services/inbound_mail/settings_admin.py:178
+#: specivo/services/inbound_mail/settings_admin.py:182
 msgid "Enter host names separated by commas, for example mx.example.com"
 msgstr "Введите имена хостов через запятую, например mx.example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:186
+#: specivo/services/inbound_mail/settings_admin.py:190
 #, python-format
 msgid "Enter a whole number from 1 to %(max)d"
 msgstr "Введите целое число от 1 до %(max)d"
 
-#: specivo/services/inbound_mail/settings_admin.py:191
+#: specivo/services/inbound_mail/settings_admin.py:195
 msgid ""
 "Moving the key generation back makes reply addresses that were revoked "
 "work again. Confirm it to save it."
@@ -2890,7 +2905,7 @@ msgstr ""
 "Возврат к предыдущему поколению ключей снова включит отозванные адреса "
 "для ответа. Подтвердите это, чтобы сохранить."
 
-#: specivo/services/inbound_mail/settings_admin.py:195
+#: specivo/services/inbound_mail/settings_admin.py:199
 msgid ""
 "Moving the key generation by more than one gives older reply addresses no"
 " grace period. Confirm the jump to save it."
@@ -2898,17 +2913,17 @@ msgstr ""
 "Переход больше чем на одно поколение ключей оставит старые адреса для "
 "ответа без льготного периода. Подтвердите переход, чтобы сохранить."
 
-#: specivo/services/inbound_mail/settings_admin.py:200
+#: specivo/services/inbound_mail/settings_admin.py:204
 msgid "Enter a date and time with a time zone"
 msgstr "Введите дату и время с часовым поясом"
 
-#: specivo/services/inbound_mail/settings_admin.py:211
+#: specivo/services/inbound_mail/settings_admin.py:215
 #: specivo/web/pages/admin_inbound_mail_sources.py:68
 #: specivo/web/pages/admin_inbound_mail_sources.py:71
 msgid "Choose one of the options"
 msgstr "Выберите один из вариантов"
 
-#: specivo/services/inbound_mail/settings_admin.py:218
+#: specivo/services/inbound_mail/settings_admin.py:222
 msgid ""
 "Replies are on but no reply address template is set: notifications carry "
 "no reply address."
@@ -2916,7 +2931,7 @@ msgstr ""
 "Ответы включены, но шаблон адреса для ответа не задан: в уведомлениях нет"
 " адреса для ответа."
 
-#: specivo/services/inbound_mail/settings_admin.py:222
+#: specivo/services/inbound_mail/settings_admin.py:226
 msgid ""
 "No receiving server is named: no Authentication-Results header is "
 "trusted, and no reply is verified by it."
@@ -2924,7 +2939,7 @@ msgstr ""
 "Принимающий сервер не указан: ни одному заголовку Authentication-Results "
 "нет доверия, и ни один ответ им не проверяется."
 
-#: specivo/services/inbound_mail/settings_admin.py:227
+#: specivo/services/inbound_mail/settings_admin.py:231
 msgid ""
 "A reply is accepted even when its From address is not the user's own "
 "address."
@@ -2932,7 +2947,7 @@ msgstr ""
 "Ответ принимается, даже если его адрес From не совпадает с адресом "
 "пользователя."
 
-#: specivo/services/inbound_mail/settings_admin.py:229
+#: specivo/services/inbound_mail/settings_admin.py:233
 msgid ""
 "APP_URL is a local address: links in notifications will not work for "
 "others."
@@ -11488,11 +11503,25 @@ msgstr "Удаление данных"
 #: specivo/templates/themes/default/pages/admin/inbound_mail_source.html:119
 #, python-format
 msgid ""
+"Stored mail is removed on its own after %(days)s day. Purging removes the"
+" stored files of this source's finished messages now and frees its share;"
+" their log lines stay. Messages still waiting keep their files."
+msgid_plural ""
 "Stored mail is removed on its own after %(days)s days. Purging removes "
 "the stored files of this source's finished messages now and frees its "
 "share; their log lines stay. Messages still waiting keep their files."
-msgstr ""
-"Сохранённая почта удаляется автоматически через %(days)s дн. Очистка "
+msgstr[0] ""
+"Сохранённая почта удаляется автоматически через %(days)s день. Очистка "
+"сразу удаляет сохранённые файлы обработанных писем этого источника и "
+"освобождает его долю; строки в журнале остаются. Письма, которые ещё "
+"ждут, сохраняют свои файлы."
+msgstr[1] ""
+"Сохранённая почта удаляется автоматически через %(days)s дня. Очистка "
+"сразу удаляет сохранённые файлы обработанных писем этого источника и "
+"освобождает его долю; строки в журнале остаются. Письма, которые ещё "
+"ждут, сохраняют свои файлы."
+msgstr[2] ""
+"Сохранённая почта удаляется автоматически через %(days)s дней. Очистка "
 "сразу удаляет сохранённые файлы обработанных писем этого источника и "
 "освобождает его долю; строки в журнале остаются. Письма, которые ещё "
 "ждут, сохраняют свои файлы."
@@ -31258,4 +31287,35 @@ msgstr "Форма заполнена неверно."
 
 #~ msgid "Replace anyway"
 #~ msgstr "Всё равно заменить"
+
+#~ msgid "%(count)d more entries are not sites."
+#~ msgstr "Ещё записей, не являющихся сайтами: %(count)d."
+
+#~ msgid ""
+#~ "A reply address cannot stay valid "
+#~ "longer than the message log is "
+#~ "kept (MAIL_IN_LOG_RETENTION_DAYS, %(days)d days):"
+#~ " the log is what stops a reply"
+#~ " being posted twice"
+#~ msgstr ""
+#~ "Адрес для ответа не может действовать"
+#~ " дольше, чем хранится журнал писем "
+#~ "(MAIL_IN_LOG_RETENTION_DAYS, %(days)d дн.): именно"
+#~ " журнал не даёт опубликовать ответ "
+#~ "дважды"
+
+#~ msgid ""
+#~ "Stored mail is removed on its own"
+#~ " after %(days)s days. Purging removes "
+#~ "the stored files of this source's "
+#~ "finished messages now and frees its "
+#~ "share; their log lines stay. Messages"
+#~ " still waiting keep their files."
+#~ msgstr ""
+#~ "Сохранённая почта удаляется автоматически "
+#~ "через %(days)s дн. Очистка сразу удаляет"
+#~ " сохранённые файлы обработанных писем этого"
+#~ " источника и освобождает его долю; "
+#~ "строки в журнале остаются. Письма, "
+#~ "которые ещё ждут, сохраняют свои файлы."
 

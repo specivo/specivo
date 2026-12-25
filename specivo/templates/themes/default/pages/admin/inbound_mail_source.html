@@ -116,7 +116,7 @@
 
     <section class="card sp-card-pad sp-im-card sp-im-danger-zone" aria-labelledby="im-src-danger-title">
       <h3 class="sp-card-h3" id="im-src-danger-title">{% trans %}Remove data{% endtrans %}</h3>
-      <p class="sp-text-muted sp-im-card-lead">{% trans days=raw_retention_days %}Stored mail is removed on its own after %(days)s days. Purging removes the stored files of this source's finished messages now and frees its share; their log lines stay. Messages still waiting keep their files.{% endtrans %}</p>
+      <p class="sp-text-muted sp-im-card-lead">{% trans days=raw_retention_days %}Stored mail is removed on its own after {{ days }} day. Purging removes the stored files of this source's finished messages now and frees its share; their log lines stay. Messages still waiting keep their files.{% pluralize days %}Stored mail is removed on its own after {{ days }} days. Purging removes the stored files of this source's finished messages now and frees its share; their log lines stay. Messages still waiting keep their files.{% endtrans %}</p>
       <form method="post" action="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/purge/" class="sp-im-inline-action">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="sp-btn sp-btn-danger" data-testid="im-src-purge"
