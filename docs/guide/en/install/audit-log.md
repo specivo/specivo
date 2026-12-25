@@ -125,7 +125,7 @@ one click and keep the other filters:
 |---|---|
 | People only | A person's account acting without an agent: in the browser, or with their own key outside an agent session. |
 | Agents only | Service accounts, and any account acting through MCP or in an agent session. |
-| Denied | Refusals and failures: `access_denied`, `auth_failure`, `login_failure`, `sso_login_failure`, `sso_session_rejected`, `scim_request_refused`, `on_behalf_of_refused`, `recurring_author_refused`, `hermes_event_rejected`, `speech_webhook_rejected`. |
+| Denied | Refusals and failures: `access_denied`, `auth_failure`, `login_failure`, `sso_login_failure`, `sso_session_rejected`, `scim_request_refused`, `on_behalf_of_refused`, `recurring_author_refused`, `hermes_event_rejected`, `speech_webhook_rejected`, `meeting_transcript_import_refused`, `mail_in_source_rejected`. |
 
 The address carries it as `who=people`, `who=agents` or `who=denied`. An MCP call refused a
 project permission writes `access_denied` with the call's agent session and key (`api_key_id`,
@@ -636,6 +636,26 @@ The row names the trail (`credential_audit_log`, no id) and is in the **Administ
 A project setting change is in the **Access** category, the purge in **Administration**. Only a
 person signed in may make a project start storing impressions: through an API key that is 403
 `api_key_not_allowed`.
+
+### Incoming mail
+
+See [Incoming mail](incoming-mail/index.md).
+
+| Event | Account | Details |
+|---|---|---|
+| `mail_in_settings_changed` | the administrator who saved **Admin → Incoming mail → Settings** | `changes`: for each changed setting, its `old` and `new` value |
+| `mail_source_created`, `mail_source_updated`, `mail_source_secret_rotated`, `mail_source_deleted` | the administrator | `source_id`, `name`, `kind` (`http` or `imap`); an update adds `changes`, the names of the fields changed |
+| `mail_source_raw_purged` | the administrator who clicked **Purge stored raw mail** | the source fields above and `files`, the number of files removed |
+| `mail_in_source_rejected` | none (an HTTP source refused a request; at most one a minute per address, reason and source) | `reason`: `disabled`, `unknown_source`, `inactive_source`, `missing_secret`, `invalid_secret`, `secret_unreadable` or `secret_changed`; `source_id` when known |
+| `mail_reply_accepted`, `mail_reply_rejected` | the person whose reply address was used | `inbound_message_id`, the comment's journal id when one was added, the `reason` of a refusal, the trust level and `sender_mismatch` |
+| `mail_reply_addresses_revoked` | the administrator | the person whose reply addresses were revoked |
+| `project_reply_by_email_changed` | the person who changed the project's **Replies by e-mail** choice | `project_key`, `old` and `new` (`true`, `false`, or `null`: follow the instance default) |
+| `inbound_message_raw_read` | the administrator who downloaded a raw message or opened someone's original message | `inbound_message_id`, `source_id` |
+| `inbound_message_reprocessed` | the administrator who clicked **Process again** | `inbound_message_id`, `previous_reason` |
+| `inbound_mail_purged` | none (the daily clean-up) | `raw_files`, `orphan_files`, `rows`, `rows_cleared`, `tombstones_kept`, `tombstones_dropped`, `raw_retention_days`, `log_retention_days` |
+
+Replies and revocations are in the **Sign-in** category, the project choice in **Access**, and the
+rest in **Administration**. A refused delivery is also in **Denied**.
 
 ## Personal data
 

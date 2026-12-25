@@ -897,8 +897,10 @@ host of `APP_URL` is used.
 
 ## Incoming mail {#incoming-mail}
 
-Specivo can also receive mail. It is off until an administrator turns it on, and nothing is stored
-or processed before that. The limits and paths are set in `.env`:
+Specivo can receive mail, so people can answer issue notifications by e-mail. It is off until an
+administrator turns it on under **Admin → Incoming mail**, and nothing is stored or processed before
+that. Setting it up, the sources and the settings page are described in
+[Incoming mail](incoming-mail/index.md). The limits and paths are set in `.env`:
 
 ```bash
 # .env
@@ -908,37 +910,48 @@ MAIL_IN_RAW_RETENTION_DAYS=30
 MAIL_IN_LOG_RETENTION_DAYS=400
 ```
 
-| Variable | Meaning |
-|---|---|
-| `MAIL_IN_STORAGE_DIR` | Where each received message is kept as it arrived, one file per message, readable only by the app. Keep it on the data volume (the default `data/mail_in` is). |
-| `MAIL_IN_MAX_MESSAGE_MB` | The largest message accepted, `1` to `100`, default `25`. A larger one is logged from its headers only and refused. |
-| `MAIL_IN_RAW_RETENTION_DAYS` | Days a received message is kept, `1` to `365`, default `30`. It holds quoted text and personal data, so a daily job deletes it after that. |
-| `MAIL_IN_LOG_RETENTION_DAYS` | Days the log entry of a message is kept, `30` to `3650`, default `400`, and at least `MAIL_IN_RAW_RETENTION_DAYS`. The entry holds no message body. While the received message is kept it also shows the subject, sender and recipients; once the message is deleted (after `MAIL_IN_RAW_RETENTION_DAYS`, or when an administrator purges a source's stored mail) those go too, with the Message-ID, any attachment file names and the domains in the authentication results, and the entry keeps only its times, source, status and reason, the pass/fail verdicts of the authentication checks, size and checksums, and the user, issue and comment it led to. An entry for a message that was too large to keep is cleared the same way after `MAIL_IN_RAW_RETENTION_DAYS`. It lets Specivo recognise a message that is sent again. |
+**Storage and retention**
 
-A message delivered again with the same bytes, through one source or two, is stored and processed once. Two jobs
-the bundled `celery-beat` runs keep it moving: `specivo.tasks.inbound_mail.sweep_inbound_messages`
-(every minute: messages whose processing was lost or is due for a retry) and
-`specivo.tasks.inbound_mail.purge_inbound_mail` (daily). If you run your own beat scheduler, schedule both.
-
-### Replying to notification email
-
-When incoming mail and reply-by-email are enabled, a project can opt in to adding replies to issue
-notifications as top-level comments. Use the notification's reply address and send from your
-registered email address. Specivo checks that you can still see the issue and add comments when
-it processes the reply. The issue's journal API reports `source: email` for the resulting comment.
-
-By default, the sender address must match and a DMARC failure reported by a trusted receiving
-server prevents the reply from being added. Reply addresses expire after 90 days by default.
-Mail containing a private note has no reply address. The same reply delivered through several
-routes creates one comment while its inbound log entry is retained.
-
-Reply limits apply across all inbound sources. Each limit counts comments successfully added in
-the previous hour, including replies with attachments.
-
-| Variable | Default | Scope |
+| Variable | Default | Meaning |
 |---|---|---|
-| `MAIL_IN_REPLY_USER_PER_HOUR` | `30` | Replies by one account |
-| `MAIL_IN_REPLY_ISSUE_PER_HOUR` | `60` | Replies on one issue |
+| `MAIL_IN_STORAGE_DIR` | `data/mail_in` | Where each received message is kept as it arrived, one file per message, readable only by the app. Keep it on the data volume (the default is). |
+| `MAIL_IN_MAX_MESSAGE_MB` | `25` | The largest message accepted, `1` to `100`. A larger one is logged from its headers only and refused. |
+| `MAIL_IN_STORAGE_QUOTA_MB` | `10240` | Raw mail kept on disk at once, shared by all sources (each gets an equal share unless an administrator sets one). At least `MAIL_IN_MAX_MESSAGE_MB`. When it is full, sources are told to try again later. |
+| `MAIL_IN_RAW_RETENTION_DAYS` | `30` | Days a received message is kept, `1` to `365`. It holds quoted text and personal data, so a daily job deletes it after that. |
+| `MAIL_IN_LOG_RETENTION_DAYS` | `400` | Days the log line of a message is kept, `30` to `3650`, and at least `MAIL_IN_RAW_RETENTION_DAYS` (Specivo refuses to start otherwise). Once the raw message is deleted, the line keeps only metadata (no subject or addresses); it lets Specivo recognise a reply that is sent again, so the reply address lifetime cannot exceed it. |
+
+**Sources**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAIL_IN_HTTP_RATE_LIMIT_PER_MINUTE` | `120` | Requests per minute to HTTP sources from one client address. More get `429`. Kept in Valkey, so it applies only with `RATE_LIMIT_ENABLED` on. |
+| `MAIL_IN_SOURCE_MESSAGES_PER_HOUR` | `600` | Messages per source per hour. Kept in Valkey, so it applies only with `RATE_LIMIT_ENABLED` on. |
+| `MAIL_IN_HTTP_READ_SECONDS` | `120` | How long an HTTP source waits for the whole message, up to `3600`. |
+| `MAIL_IN_DELIVERY_CONCURRENCY` | `4` | Messages stored at once per process, `1` to `64`. |
+| `MAIL_IN_POLL_INTERVAL_SECONDS` | `60` | Time between IMAP polls, `10` to `3600`. |
+| `MAIL_IN_POLL_BATCH` | `50` | Most messages fetched per mailbox per poll, up to `1000`. |
+| `MAIL_IN_POLL_SOURCE_SECONDS` | `60` | Time budget per mailbox per poll, `5` to `600`. |
+| `MAIL_IN_IMAP_TIMEOUT_SECONDS` | `30` | Timeout of each IMAP network step, up to `300`. |
+| `MAIL_IN_IMAP_COMMAND_SECONDS` | `300` | Longest time one IMAP command may take, up to `3600`. |
+| `MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS` | `false` | Let IMAP sources reach mail servers on private or loopback addresses (and plain-text IMAP). See [Mail servers on your own network](incoming-mail/imap-source.md#mail-servers-on-your-own-network). |
+
+**Replies**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAIL_IN_REPLY_USER_PER_HOUR` | `30` | Replies one person can add by e-mail in an hour, across all issues. |
+| `MAIL_IN_REPLY_ISSUE_PER_HOUR` | `60` | Replies one issue can receive by e-mail in an hour. |
+| `MAIL_IN_NOTICE_PER_HOUR` | `3` | Refusal notices one person can receive in an hour. |
+| `MAIL_IN_NOTICE_PER_DAY` | `10` | Refusal notices one person can receive in a day. |
+
+The reply limits count replies that became comments. The attachment size limit of mailed attachments
+is `ATTACHMENT_MAX_SIZE_MB`, as for uploads.
+
+A message delivered again with the same bytes, through one source or two, is stored and processed
+once. Jobs the bundled `celery-beat` runs keep it moving: `specivo.tasks.inbound_mail.sweep_inbound_messages`
+(every minute: messages whose processing was lost or is due for a retry), `specivo.tasks.inbound_mail.poll_mail_sources` (every
+`MAIL_IN_POLL_INTERVAL_SECONDS`) and `specivo.tasks.inbound_mail.purge_inbound_mail` (daily, 02:45 UTC:
+raw files and log lines past their retention). If you run your own beat scheduler, schedule all three.
 
 ## Public address (APP_URL)
 

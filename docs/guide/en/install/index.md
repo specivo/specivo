@@ -77,6 +77,7 @@ files are not in the image: you download them once. See
 
 - [Quick start with Docker](docker.md) — get a working instance in a few minutes.
 - [Configuration](configuration.md) — environment variables, external database, SMTP, secrets.
+- [Incoming mail](incoming-mail/index.md) — let people answer issue notifications by e-mail: sources, sender checks, the message log and security.
 - [Single sign-on](single-sign-on/index.md) — let people sign in through Keycloak, authentik, Microsoft Entra ID and other OpenID Connect providers.
 - [Backup & restore](backup-restore.md) — protect your data before you depend on it.
 - [Importing from another tracker](importing.md) — load the projects, issues, history, wiki and attachments of another system, such as Jira, with a migration tool and an import bundle.
