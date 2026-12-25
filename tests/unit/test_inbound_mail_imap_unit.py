@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import imaplib
 import socket
 import ssl
@@ -20,6 +21,7 @@ from specivo.services.inbound_mail.sources.imap_client import (
     describe_failure,
     encode_folder,
     open_connection,
+    resolve_address,
 )
 from tests.fixtures.inbound_mail_imap import PASSWORD, FakeServer, imap_config
 
@@ -109,14 +111,16 @@ class _Recorder:
     def __init__(self) -> None:
         self.calls: list[tuple[str, object]] = []
 
-    def ssl_class(self, host: str, port: int, *, ssl_context: ssl.SSLContext, timeout: float) -> object:
+    def ssl_class(
+        self, host: str, port: int, *, address: str, max_literal: int, ssl_context: ssl.SSLContext, timeout: float
+    ) -> object:
         assert ssl_context.verify_mode == ssl.CERT_REQUIRED
         assert ssl_context.check_hostname
-        self.calls.append(("IMAP4_SSL", (host, port, timeout)))
+        self.calls.append(("IMAP4_SSL", (host, port, address, timeout)))
         return SimpleNamespace(capabilities=())
 
-    def plain_class(self, host: str, port: int, *, timeout: float) -> object:
-        self.calls.append(("IMAP4", (host, port, timeout)))
+    def plain_class(self, host: str, port: int, *, address: str, max_literal: int, timeout: float) -> object:
+        self.calls.append(("IMAP4", (host, port, address, timeout)))
         recorder = self
 
         class _Plain:
@@ -139,30 +143,30 @@ class _Recorder:
 @pytest.fixture
 def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
     recorder = _Recorder()
-    monkeypatch.setattr(imap_client.imaplib, "IMAP4_SSL", recorder.ssl_class)
-    monkeypatch.setattr(imap_client.imaplib, "IMAP4", recorder.plain_class)
+    monkeypatch.setattr(imap_client, "_TlsConnection", recorder.ssl_class)
+    monkeypatch.setattr(imap_client, "_PlainConnection", recorder.plain_class)
     return recorder
 
 
 def test_the_default_connects_with_tls(recorder: _Recorder) -> None:
-    open_connection(imap_config(), 12.0)
-    assert recorder.calls == [("IMAP4_SSL", ("imap.example.com", 993, 12.0))]
+    open_connection(imap_config(), 12.0, "8.8.4.4")
+    assert recorder.calls == [("IMAP4_SSL", ("imap.example.com", 993, "8.8.4.4", 12.0))]
 
 
 def test_starttls_upgrades_and_never_falls_back_to_plain_text(recorder: _Recorder) -> None:
-    open_connection(imap_config(tls="starttls"), 5.0)
+    open_connection(imap_config(tls="starttls"), 5.0, "8.8.4.4")
     assert [c[0] for c in recorder.calls] == ["IMAP4", "STARTTLS"]
 
     recorder.calls.clear()
     recorder.starttls_error = _IMAP_ERROR("STARTTLS extension not supported by server.")
     with pytest.raises(_IMAP_ERROR):
-        open_connection(imap_config(tls="starttls"), 5.0)
+        open_connection(imap_config(tls="starttls"), 5.0, "8.8.4.4")
     assert [c[0] for c in recorder.calls] == ["IMAP4", "STARTTLS", "LOGOUT"]
 
 
 def test_plain_text_only_with_tls_none(recorder: _Recorder) -> None:
-    open_connection(imap_config(tls="none"), 5.0)
-    assert recorder.calls == [("IMAP4", ("imap.example.com", 143, 5.0))]
+    open_connection(imap_config(tls="none"), 5.0, "8.8.4.4")
+    assert recorder.calls == [("IMAP4", ("imap.example.com", 143, "8.8.4.4", 5.0))]
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +175,7 @@ def test_plain_text_only_with_tls_none(recorder: _Recorder) -> None:
 
 
 def _mailbox(server: FakeServer) -> Mailbox:
-    mailbox = Mailbox.open(imap_config(), PASSWORD, timeout=5.0, connect=server.connector())
+    mailbox = Mailbox.open(imap_config(), PASSWORD, timeout=5.0, address="8.8.4.4", connect=server.connector())
     mailbox.select("INBOX")
     return mailbox
 
@@ -238,19 +242,19 @@ def test_a_refused_command_is_an_imap_error() -> None:
 def test_a_password_with_a_line_break_is_never_sent() -> None:
     server = FakeServer()
     with pytest.raises(ImapError, match="control characters"):
-        Mailbox.open(imap_config(), "line\r\nA1 LOGOUT", timeout=5.0, connect=server.connector())
+        Mailbox.open(imap_config(), "line\r\nA1 LOGOUT", timeout=5.0, address="8.8.4.4", connect=server.connector())
     assert not [c for c in server.commands if c.startswith(("AUTHENTICATE", "LOGIN"))]
 
 
 def test_logindisabled_without_auth_plain_is_refused() -> None:
     server = FakeServer(capabilities=("IMAP4REV1", "LOGINDISABLED"))
     with pytest.raises(ImapError, match="LOGINDISABLED"):
-        Mailbox.open(imap_config(), PASSWORD, timeout=5.0, connect=server.connector())
+        Mailbox.open(imap_config(), PASSWORD, timeout=5.0, address="8.8.4.4", connect=server.connector())
 
 
 def test_a_username_is_sent_quoted_with_login() -> None:
     server = FakeServer(capabilities=("IMAP4REV1",))
-    Mailbox.open(imap_config(), PASSWORD, timeout=5.0, connect=server.connector())
+    Mailbox.open(imap_config(), PASSWORD, timeout=5.0, address="8.8.4.4", connect=server.connector())
     assert server.logins == 1
 
 
@@ -306,3 +310,166 @@ def test_delivered_to_reads_both_headers_once_each() -> None:
     )
     assert delivered_to(raw) == ("tracker+r1@example.com", "tracker@example.com")
     assert delivered_to(b"\xff\xfe") == ()
+
+
+# ---------------------------------------------------------------------------
+# Where the poller connects, and what it reads
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def public_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "mail_in_imap_allow_private_networks", False)
+
+
+def _resolver(*addresses: str):
+    async def resolve(host: str, port: int) -> list[str]:
+        return list(addresses)
+
+    return resolve
+
+
+@pytest.mark.usefixtures("public_only")
+@pytest.mark.parametrize(
+    ("host", "addresses"),
+    [
+        ("127.0.0.1", ()),
+        ("10.20.30.40", ()),
+        ("imap.example.com", ("192.168.1.5",)),
+        ("imap.example.com", ("8.8.4.4", "169.254.169.254")),
+        ("imap.example.com", ("::ffff:127.0.0.1",)),
+    ],
+    ids=["loopback", "private-literal", "private-record", "one-bad-record", "mapped-loopback"],
+)
+async def test_a_host_that_is_or_resolves_to_a_private_address_is_refused(
+    host: str, addresses: tuple[str, ...]
+) -> None:
+    with pytest.raises(ImapError) as refused:
+        await resolve_address(imap_config(host=host), _resolver(*addresses))
+    assert refused.value.reason == "blocked_address"
+    assert "MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS" in str(refused.value)
+
+
+@pytest.mark.usefixtures("public_only")
+async def test_a_public_host_gives_the_checked_address_to_connect_to() -> None:
+    assert await resolve_address(imap_config(), _resolver("8.8.4.4")) == "8.8.4.4"
+    with pytest.raises(ImapError) as missing:
+        await resolve_address(imap_config(), _resolver())
+    assert missing.value.reason == "unresolvable"
+
+
+async def test_an_internal_mail_server_needs_the_operator_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "mail_in_imap_allow_private_networks", True)
+    assert await resolve_address(imap_config(host="10.20.30.40"), _resolver()) == "10.20.30.40"
+
+
+def test_the_allow_private_networks_setting_is_off_by_default() -> None:
+    from specivo.core.config import Settings
+
+    assert Settings.model_fields["mail_in_imap_allow_private_networks"].default is False
+
+
+class _OneShotServer:
+    """A TCP server on 127.0.0.1 that sends *greeting* to the first client, then keeps the line open."""
+
+    def __init__(self, greeting: bytes) -> None:
+        import threading
+
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(1)
+        self.port = self.listener.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, args=(greeting,), daemon=True)
+        self.thread.start()
+
+    def _serve(self, greeting: bytes) -> None:
+        connection, _ = self.listener.accept()
+        with connection:
+            connection.sendall(greeting)
+            connection.settimeout(2)
+            with contextlib.suppress(OSError):
+                line = connection.recv(1024)
+                if greeting.startswith(b"* OK") and b"CAPABILITY" in line:
+                    tag = line.split(b" ", 1)[0]
+                    connection.sendall(b"* CAPABILITY IMAP4rev1\r\n" + tag + b" OK done\r\n")
+                    connection.recv(1024)
+
+    def close(self) -> None:
+        self.listener.close()
+        self.thread.join(timeout=3)
+
+
+def test_the_connection_goes_to_the_checked_address_not_the_name() -> None:
+    server = _OneShotServer(b"* OK IMAP4rev1 ready\r\n")
+    try:
+        # The name does not resolve; only the checked address is dialled.
+        config = imap_config(host="imap.invalid", port=server.port, tls="none")
+        connection = open_connection(config, 5.0, "127.0.0.1")
+        connection.shutdown()  # type: ignore[attr-defined]
+    finally:
+        server.close()
+
+
+def test_a_server_that_is_not_imap_is_reported_without_its_text() -> None:
+    server = _OneShotServer(b"HTTP/1.1 400 Bad Request\r\nX-Internal: secret-internal-banner\r\n\r\n")
+    try:
+        with pytest.raises(ImapError) as refused:
+            open_connection(imap_config(host="imap.example.com", port=server.port, tls="none"), 5.0, "127.0.0.1")
+    finally:
+        server.close()
+    assert refused.value.reason == "not_imap"
+    assert "secret-internal-banner" not in str(refused.value)
+    assert "HTTP" not in describe_failure(refused.value, imap_config(), PASSWORD)
+
+
+def test_tls_checks_the_certificate_against_the_host_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    dialled: list[tuple[str, int]] = []
+    wrapped: list[str | None] = []
+    sentinel = object()
+
+    def create_connection(address: tuple[str, int], timeout: float | None = None) -> object:
+        dialled.append(address)
+        return sentinel
+
+    class _Context:
+        def wrap_socket(self, sock: object, server_hostname: str | None = None) -> object:
+            assert sock is sentinel
+            wrapped.append(server_hostname)
+            return sock
+
+    monkeypatch.setattr(imap_client.socket, "create_connection", create_connection)
+    connection = object.__new__(imap_client._TlsConnection)
+    connection.host, connection.port, connection._address = "imap.example.com", 993, "8.8.4.4"
+    connection.ssl_context = _Context()  # type: ignore[assignment]
+
+    assert connection._create_socket(5.0) is sentinel
+    assert dialled == [("8.8.4.4", 993)]
+    assert wrapped == ["imap.example.com"]
+
+
+def test_a_literal_past_the_cap_is_refused_before_it_is_read() -> None:
+    connection = object.__new__(imap_client._PlainConnection)
+    connection._max_literal = 100
+    with pytest.raises(imap_client.LiteralTooLargeError):
+        connection.read(101)
+
+
+def test_a_server_ignoring_the_range_is_caught_after_the_read() -> None:
+    mailbox = Mailbox(_Answers([(b"1 (UID 4 BODY[HEADER] {300000}", b"h" * 300_000), b")"]))
+    with pytest.raises(imap_client.LiteralTooLargeError):
+        mailbox.fetch_header(4)
+
+
+def test_fetches_ask_for_a_bounded_range() -> None:
+    server = FakeServer()
+    server.add(b"Subject: a\r\n\r\nbody\r\n")
+    mailbox = _mailbox(server)
+    mailbox.fetch(1)
+    mailbox.fetch_header(1)
+    limit = imap_client.literal_limit()
+    assert f"UID FETCH 1 (BODY.PEEK[]<0.{limit}>)" in server.commands
+    assert f"UID FETCH 1 (BODY.PEEK[HEADER]<0.{imap_client.HEADER_FETCH_MAX}>)" in server.commands

@@ -37,6 +37,8 @@ services:
   # Opt-in (profile "imap"): an IMAP server for the IMAP mail source's end-to-end
   # test and manual checks. GreenMail keeps its mail in memory; one mailbox,
   # user "poller", password "poller-pass" (tls mode "none" on the plain port).
+  # It is on loopback, so the tests that use it set MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS
+  # (the poller connects only to public addresses otherwise).
   # SPECIVO_TEST_IMAP_PORT moves the port.
   #   docker compose -f docker-compose.test.yml --profile imap up -d test-imap
   test-imap:

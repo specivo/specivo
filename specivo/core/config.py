@@ -409,6 +409,11 @@ class Settings(BaseSettings):
     mail_in_poll_batch: int = Field(default=50, ge=1, le=1000)
     mail_in_poll_source_seconds: int = Field(default=60, ge=5, le=600)
     mail_in_imap_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+    # The IMAP poller connects only to public addresses (it resolves the host
+    # right before connecting); an internal mail server (a local Dovecot, a
+    # server on the LAN) needs this on. An operator setting, not an admin one:
+    # an administrator could otherwise point the poller at internal services.
+    mail_in_imap_allow_private_networks: bool = False
 
     # Custom themes — directory for user-provided theme overrides.
     # Relative to app root, inside the data mount. Missing dir is silently ignored.

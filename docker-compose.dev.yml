@@ -146,7 +146,8 @@ services:
     restart: unless-stopped
 
   # Opt-in IMAP server (profile "imap") to try the IMAP mail source: add a source
-  # with host "imap", port 3143, tls "none", user "poller", password "poller-pass".
+  # with host "imap", port 3143, tls "none", user "poller", password "poller-pass",
+  # and set MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS=true in .env (it is on the compose network).
   # Put mail in with any IMAP client on SPECIVO_IMAP_PORT (IMAP APPEND).
   imap:
     image: greenmail/standalone:2.1.3

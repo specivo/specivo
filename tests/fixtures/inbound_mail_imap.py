@@ -66,6 +66,14 @@ class FakeServer:
         self.fail_once: dict[str, BaseException] = {}
         #: Raised by the connector instead of connecting.
         self.connect_error: BaseException | None = None
+        #: The addresses connected to.
+        self.connected_to: list[str] = []
+        #: ``RFC822.SIZE`` answered instead of the real size, per UID.
+        self.lie_about_size: dict[int, int] = {}
+        #: Answer no ``RFC822.SIZE`` at all.
+        self.no_sizes = False
+        #: Send the whole message even when only a part was asked for.
+        self.ignore_partial = False
 
     def add(self, raw: bytes, folder: str = "INBOX") -> int:
         box = self.folders[folder]
@@ -87,16 +95,17 @@ class FakeServer:
         return next((m for m in self.folders[folder].messages if m.uid == uid), None)
 
     def connector(self) -> Callable[[ImapConfig, float], FakeConnection]:
-        def connect(config: ImapConfig, timeout: float) -> FakeConnection:
+        def connect(config: ImapConfig, timeout: float, address: str) -> FakeConnection:
             assert timeout > 0
             if self.connect_error is not None:
                 raise self.connect_error
+            self.connected_to.append(address)
             return FakeConnection(self)
 
         return connect
 
     def fetched_bodies(self) -> list[str]:
-        """The FETCH commands that downloaded a whole message."""
+        """The FETCH commands that downloaded a message body (bounded or not)."""
         return [c for c in self.commands if c.startswith("UID FETCH") and "BODY.PEEK[]" in c]
 
 
@@ -172,6 +181,17 @@ class FakeConnection:
             found = [max(uids)]  # "n:*" matches the highest UID even below n (RFC 3501)
         return "OK", [" ".join(map(str, found)).encode()]
 
+    def _literal(self, message: FakeMessage, items: str) -> tuple[str, bytes]:
+        match = re.fullmatch(r"\(BODY\.PEEK\[(HEADER)?\](?:<0\.(\d+)>)?\)", items)
+        assert match, items
+        section = match.group(1) or ""
+        data = message.raw
+        if section:
+            data = re.split(rb"\r?\n\r?\n", message.raw, maxsplit=1)[0] + b"\r\n\r\n"
+        if match.group(2) is not None and not self.server.ignore_partial:
+            data = data[: int(match.group(2))]
+        return f"BODY[{section}]<0>" if match.group(2) is not None else f"BODY[{section}]", data
+
     def _uid_fetch(self, uids: str, items: str) -> tuple[str, list[object]]:
         wanted = _uid_set(uids)
         data: list[object] = []
@@ -179,14 +199,14 @@ class FakeConnection:
             if message.uid not in wanted:
                 continue
             if items == "(RFC822.SIZE)":
-                data.append(f"{seq} (UID {message.uid} RFC822.SIZE {len(message.raw)})".encode())
-            elif items == "(BODY.PEEK[])":
-                data += [(f"{seq} (UID {message.uid} BODY[] {{{len(message.raw)}}}".encode(), message.raw), b")"]
-            elif items == "(BODY.PEEK[HEADER])":
-                header = re.split(rb"\r?\n\r?\n", message.raw, maxsplit=1)[0] + b"\r\n\r\n"
-                data += [(f"{seq} (UID {message.uid} BODY[HEADER] {{{len(header)}}}".encode(), header), b")"]
-            else:
-                raise AssertionError(items)
+                if self.server.no_sizes:
+                    data.append(f"{seq} (UID {message.uid})".encode())
+                    continue
+                size = self.server.lie_about_size.get(message.uid, len(message.raw))
+                data.append(f"{seq} (UID {message.uid} RFC822.SIZE {size})".encode())
+                continue
+            name, literal = self._literal(message, items)
+            data += [(f"{seq} (UID {message.uid} {name} {{{len(literal)}}}".encode(), literal), b")"]
         return "OK", data or [None]
 
     def _uid_store(self, uids: str, mode: str, flags: str) -> tuple[str, list[object]]:

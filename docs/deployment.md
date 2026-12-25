@@ -699,6 +699,16 @@ bundled nginx and Specivo's own logs cut that token too; in your proxy, add a se
 `/api/v1/mail/inbound/` like the one above (with `client_max_body_size` at least
 `MAIL_IN_MAX_MESSAGE_MB`). In Caddy, `log_skip /api/v1/mail/inbound/*`.
 
+### Incoming mail from an IMAP mailbox on your own network
+
+An IMAP mail source connects only to public addresses: the worker resolves the
+host right before each connection and refuses a private, loopback, link-local
+or reserved address, so an administrator cannot point the poller at internal
+services. A mail server on your own network (a local Dovecot, a server on the
+LAN or on the compose network) needs the operator setting
+`MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS=true` in `.env`, then a restart of the
+worker. TLS still checks the certificate against the host name you entered.
+
 ### Option 2: Caddy (auto-HTTPS)
 
 ```Caddyfile

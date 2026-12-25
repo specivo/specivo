@@ -111,5 +111,8 @@ class MailSourceConnectionCheck(BaseModel):
 
     ok: bool
     error: str | None = None
+    #: Machine code of the failure: ``not_imap``, ``blocked_address``, ``unresolvable``, ``login_failed``,
+    #: ``tls``, ``timeout``, ``refused``, ``network``, ``imap_error``, ``config``.
+    reason: str | None = None
     #: How many messages the folder holds.
     messages: int | None = None

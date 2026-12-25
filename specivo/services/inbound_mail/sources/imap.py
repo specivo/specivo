@@ -58,16 +58,19 @@ from specivo.core.locks import try_advisory_lock
 from specivo.core.utils import utcnow
 from specivo.models.inbound_mail import MailSource, MailSourceKind
 from specivo.services.inbound_mail.intake import max_message_bytes
-from specivo.services.inbound_mail.parsing import delivered_to
+from specivo.services.inbound_mail.parsing import delivered_to, header_block
 from specivo.services.inbound_mail.settings import mail_in_enabled
 from specivo.services.inbound_mail.sources.delivery import DeliveryRefusedError, deliver
 from specivo.services.inbound_mail.sources.imap_client import (
     Connector,
     ImapConfig,
     ImapError,
+    LiteralTooLargeError,
     Mailbox,
     describe_failure,
+    failure_reason,
     open_connection,
+    resolve_address,
 )
 
 logger = logging.getLogger(__name__)
@@ -112,11 +115,39 @@ class _Snapshot:
 @dataclass
 class _Run:
     snapshot: _Snapshot
-    mailbox: Mailbox
+    #: The checked address connected to (:func:`resolve_address`).
+    address: str
+    connect: Connector
     deadline: float
     clock: Clock
     result: PollResult
+    mailbox: Mailbox | None = None
     state: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def box(self) -> Mailbox:
+        if self.mailbox is None:
+            raise ImapError("The connection to the mailbox is gone", "network")
+        return self.mailbox
+
+    async def open(self) -> None:
+        """Connect and log in (again, after a connection a refused literal ended)."""
+        if self.mailbox is not None:
+            await asyncio.to_thread(self.mailbox.close)
+            self.mailbox = None
+        self.mailbox = await asyncio.to_thread(
+            Mailbox.open,
+            self.snapshot.config,
+            self.snapshot.password,
+            timeout=get_settings().mail_in_imap_timeout_seconds,
+            address=self.address,
+            connect=self.connect,
+        )
+
+    async def close(self) -> None:
+        if self.mailbox is not None:
+            await asyncio.to_thread(self.mailbox.close)
+            self.mailbox = None
 
 
 class SourceConfigError(Exception):
@@ -208,7 +239,7 @@ async def _save_cursor(session: AsyncSession, run: _Run) -> None:
 
 async def _open_folder(session: AsyncSession, run: _Run) -> None:
     config = run.snapshot.config
-    uidvalidity, _count = await asyncio.to_thread(run.mailbox.select, config.folder)
+    uidvalidity, _count = await asyncio.to_thread(run.box.select, config.folder)
     stored = run.snapshot.state
     if stored.get("mailbox") == config.mailbox_key and stored.get("uidvalidity") == uidvalidity:
         run.state = dict(stored)
@@ -223,11 +254,32 @@ async def _open_folder(session: AsyncSession, run: _Run) -> None:
     await _save_cursor(session, run)
 
 
+async def _reopen(run: _Run) -> None:
+    """A new connection on the same folder, after the server sent a literal past the cap (that one cannot go on)."""
+    await run.open()
+    uidvalidity, _count = await asyncio.to_thread(run.box.select, run.snapshot.config.folder)
+    if uidvalidity != run.state.get("uidvalidity"):
+        raise ImapError("The folder changed while it was read; the next run reads it again", "folder_changed")
+
+
 async def _read(run: _Run, uid: int, size: int | None) -> tuple[bytes | None, int | None]:
-    """Message *uid*: the whole of it, or only its header block (and its size) when it is over the cap."""
-    if size is not None and size > max_message_bytes():
-        return await asyncio.to_thread(run.mailbox.fetch_header, uid), size
-    return await asyncio.to_thread(run.mailbox.fetch, uid), None
+    """Message *uid*: the whole of it, or only its header block and its size when it is over the cap.
+
+    *size* is what the server announced (``RFC822.SIZE``), None when it did
+    not: never trusted to be small. The fetch is bounded either way; a
+    message that turns out longer is too large.
+    """
+    cap = max_message_bytes()
+    if size is not None and size > cap:
+        return await asyncio.to_thread(run.box.fetch_header, uid), size
+    try:
+        raw = await asyncio.to_thread(run.box.fetch, uid)
+    except LiteralTooLargeError:  # the server ignored the range and sent more
+        await _reopen(run)
+        return await asyncio.to_thread(run.box.fetch_header, uid), max(size or 0, cap + 1)
+    if raw is not None and len(raw) > cap:  # larger than announced
+        return header_block(raw), max(len(raw), size or 0)
+    return raw, None
 
 
 async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) -> None:
@@ -246,7 +298,7 @@ async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) ->
             run.result.too_large += 1
         else:
             run.result.stored += 1
-        await asyncio.to_thread(run.mailbox.after_fetch, run.snapshot.config, uid)
+        await asyncio.to_thread(run.box.after_fetch, run.snapshot.config, uid)
     run.state["last_uid"] = uid
     await _save_cursor(session, run)
 
@@ -254,10 +306,10 @@ async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) ->
 async def _read_folder(session: AsyncSession, run: _Run) -> None:
     await _open_folder(session, run)
     batch = get_settings().mail_in_poll_batch
-    uids = await asyncio.to_thread(run.mailbox.uids_after, int(run.state.get("last_uid", 0)))
+    uids = await asyncio.to_thread(run.box.uids_after, int(run.state.get("last_uid", 0)))
     if len(uids) > batch:
         uids, run.result.stopped = uids[:batch], "batch"
-    sizes = await asyncio.to_thread(run.mailbox.sizes, uids)
+    sizes = await asyncio.to_thread(run.box.sizes, uids)
     for uid in uids:
         if run.clock() >= run.deadline:
             run.result.stopped = "time"
@@ -282,25 +334,20 @@ def _refusal_note(reason: str | None) -> str | None:
 async def _poll(
     session: AsyncSession, snapshot: _Snapshot, result: PollResult, *, deadline: float, clock: Clock, connect: Connector
 ) -> None:
-    settings = get_settings()
     await _set(session, snapshot.id, last_polled_at=utcnow())
-    mailbox: Mailbox | None = None
+    run: _Run | None = None
     try:
-        mailbox = await asyncio.to_thread(
-            Mailbox.open,
-            snapshot.config,
-            snapshot.password,
-            timeout=settings.mail_in_imap_timeout_seconds,
-            connect=connect,
-        )
-        await _read_folder(session, _Run(snapshot, mailbox, deadline, clock, result))
+        address = await resolve_address(snapshot.config)
+        run = _Run(snapshot, address, connect, deadline, clock, result)
+        await run.open()
+        await _read_folder(session, run)
     except StoreFailedError as exc:
         result.error = str(exc)
     except _MAILBOX_ERRORS as exc:
         result.error = describe_failure(exc, snapshot.config, snapshot.password)
     finally:
-        if mailbox is not None:
-            await asyncio.to_thread(mailbox.close)
+        if run is not None:
+            await run.close()
     if result.error is not None:
         await _record_failure(session, snapshot.id, result.error)
     elif result.stopped not in ("disabled", "inactive_source"):
@@ -393,6 +440,8 @@ class ConnectionCheck:
 
     ok: bool
     error: str | None = None
+    #: Machine code of the failure (``imap_client.failure_reason``).
+    reason: str | None = None
     #: How many messages the folder holds.
     messages: int | None = None
 
@@ -403,11 +452,15 @@ async def check_connection(source: MailSource, *, connect: Connector | None = No
         config = config_of(source)
         password = password_of(source)
     except SourceConfigError as exc:
-        return ConnectionCheck(ok=False, error=str(exc))
+        return ConnectionCheck(ok=False, error=str(exc), reason="config")
     timeout = get_settings().mail_in_imap_timeout_seconds
+    try:
+        address = await resolve_address(config)
+    except ImapError as exc:
+        return ConnectionCheck(ok=False, error=describe_failure(exc, config, password), reason=exc.reason)
 
     def _check() -> int:
-        mailbox = Mailbox.open(config, password, timeout=timeout, connect=connect or open_connection)
+        mailbox = Mailbox.open(config, password, timeout=timeout, address=address, connect=connect or open_connection)
         try:
             _uidvalidity, count = mailbox.select(config.folder)
             return count
@@ -417,5 +470,5 @@ async def check_connection(source: MailSource, *, connect: Connector | None = No
     try:
         count = await asyncio.to_thread(_check)
     except _MAILBOX_ERRORS as exc:
-        return ConnectionCheck(ok=False, error=describe_failure(exc, config, password))
+        return ConnectionCheck(ok=False, error=describe_failure(exc, config, password), reason=failure_reason(exc))
     return ConnectionCheck(ok=True, messages=count)

@@ -51,6 +51,22 @@ def server() -> FakeServer:
     return FakeServer()
 
 
+@pytest.fixture(autouse=True)
+def _internal_server_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stub stands for any server: no DNS lookup of imap.example.com (the address tests switch this off)."""
+    monkeypatch.setattr(get_settings(), "mail_in_imap_allow_private_networks", True)
+
+
+def _resolving_to(monkeypatch: pytest.MonkeyPatch, *addresses: str) -> None:
+    from specivo.core import net_safety
+
+    async def resolve(host: str, port: int) -> list[str]:
+        return list(addresses)
+
+    monkeypatch.setattr(get_settings(), "mail_in_imap_allow_private_networks", False)
+    monkeypatch.setattr(net_safety, "system_resolver", resolve)
+
+
 def _mail(n: int, *, body: str = "The shipment left the port this morning.\n", headers=()) -> bytes:
     return build_message(message_id=f"<imap-{n}@mail.example.com>", body=body, headers=headers)
 
@@ -172,8 +188,8 @@ async def test_an_oversized_message_is_recorded_from_its_header_without_its_body
     result = await _poll(db_session, db_engine, server, source.id)
 
     assert (result.too_large, result.stored) == (1, 1)
-    assert server.fetched_bodies() == ["UID FETCH 2 (BODY.PEEK[])"]
-    assert "UID FETCH 1 (BODY.PEEK[HEADER])" in server.commands
+    assert server.fetched_bodies() == [f"UID FETCH 2 (BODY.PEEK[]<0.{_MB + 1}>)"]
+    assert "UID FETCH 1 (BODY.PEEK[HEADER]<0.262144>)" in server.commands
     large, small = await _messages(db_session)
     assert (large.status, large.reason, large.raw_path) == ("rejected", "too_large", None)
     assert large.raw_size == len(big)
@@ -657,3 +673,117 @@ async def test_the_poll_command_fails_when_a_source_fails_or_mail_is_off(
     off = await cli.poll(db_session, source_ref=None, lock_engine=db_engine)
 
     assert failed == off == cli.EXIT_FAILED
+
+
+# ---------------------------------------------------------------------------
+# Where the poller connects
+# ---------------------------------------------------------------------------
+
+
+async def test_a_host_on_a_private_address_is_refused_without_connecting(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _resolving_to(monkeypatch, "10.20.30.40")
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+
+    result = await _poll(db_session, db_engine, server, source.id)
+    check = await check_connection(source, connect=server.connector())
+
+    assert result.error is not None
+    assert "MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS" in result.error
+    assert (check.ok, check.reason) == (False, "blocked_address")
+    assert server.connected_to == []
+    assert (await _source(db_session, source.id)).consecutive_failures == 1
+
+
+async def test_the_poller_connects_to_the_address_it_checked(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _resolving_to(monkeypatch, "8.8.4.4")
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.stored, result.error) == (1, None)
+    assert server.connected_to == ["8.8.4.4"]
+
+
+async def test_test_connection_gives_a_reason_code(
+    admin_client: AsyncClient, db_session: AsyncSession, fake_connect: FakeServer
+) -> None:
+    bad = await imap_source(db_session, password="Not the password 9")
+
+    resp = await admin_client.post(f"/api/v1/admin/mail-sources/{bad.id}/test-connection/")
+
+    assert resp.json()["reason"] == "login_failed"
+
+
+# ---------------------------------------------------------------------------
+# The size cap holds whatever the server says
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def one_mb_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
+
+
+def _big(n: int) -> bytes:
+    return _mail(n, body="y" * (_MB + 5000) + "\n")
+
+
+@pytest.mark.usefixtures("one_mb_cap")
+async def test_a_server_that_understates_the_size_still_hits_the_cap(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    uid = server.add(_big(1))
+    server.lie_about_size[uid] = 900
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.too_large, result.stored, result.error) == (1, 0, None)
+    (row,) = await _messages(db_session)
+    assert (row.status, row.reason, row.raw_path) == ("rejected", "too_large", None)
+    assert row.raw_size > _MB
+    assert row.message_id == "<imap-1@mail.example.com>"
+    assert server.fetched_bodies() == [f"UID FETCH 1 (BODY.PEEK[]<0.{_MB + 1}>)"]
+
+
+@pytest.mark.usefixtures("one_mb_cap")
+async def test_a_server_that_ignores_the_range_is_cut_off_and_the_message_is_too_large(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    uid = server.add(_big(1))
+    server.add(_mail(2))
+    server.lie_about_size[uid] = 900
+    server.ignore_partial = True
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.too_large, result.stored, result.error) == (1, 1, None)
+    big, small = await _messages(db_session)
+    assert (big.reason, big.raw_size > _MB, big.message_id) == ("too_large", True, "<imap-1@mail.example.com>")
+    assert small.status == "received"
+    assert server.logins == 2, "the connection the long literal broke is opened again"
+
+
+@pytest.mark.usefixtures("one_mb_cap")
+async def test_a_server_that_gives_no_size_is_read_with_a_bounded_fetch(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_big(1))
+    server.add(_mail(2))
+    server.no_sizes = True
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.too_large, result.stored, result.error) == (1, 1, None)
+    assert server.fetched_bodies() == [
+        f"UID FETCH 1 (BODY.PEEK[]<0.{_MB + 1}>)",
+        f"UID FETCH 2 (BODY.PEEK[]<0.{_MB + 1}>)",
+    ]

@@ -21,6 +21,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from specivo.core.config import get_settings
 from specivo.models.inbound_mail import InboundMessage, MailSource
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.inbound_mail.sources.admin import MailSourceService
@@ -50,9 +51,11 @@ def _server_up() -> bool:
 
 
 @pytest.fixture
-def imap_server() -> None:
+def imap_server(monkeypatch: pytest.MonkeyPatch) -> None:
     if not _server_up():
         pytest.skip(f"no IMAP server on {_HOST}:{_PORT} (docker compose --profile imap up -d test-imap)")
+    # The test server is on loopback: an internal mail server, which the operator setting allows.
+    monkeypatch.setattr(get_settings(), "mail_in_imap_allow_private_networks", True)
 
 
 def _append(raw: bytes) -> None:

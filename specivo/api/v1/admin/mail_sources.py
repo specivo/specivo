@@ -194,7 +194,7 @@ async def test_mail_source_connection(
         raise ValidationError(_("Only an IMAP source has a mailbox to test"), field="kind")
     await db.commit()  # the check can take a while: hold no transaction meanwhile
     check = await check_connection(source)
-    return MailSourceConnectionCheck(ok=check.ok, error=check.error, messages=check.messages)
+    return MailSourceConnectionCheck(ok=check.ok, error=check.error, reason=check.reason, messages=check.messages)
 
 
 @router.post(
