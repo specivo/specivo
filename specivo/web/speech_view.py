@@ -8,7 +8,8 @@ is ``pending_imports.latest_pending`` (with its redaction rule).
 The meeting panel (``pages/meetings/_speech_panel.html``) shows, to every
 reader of the meeting, the newest job of each kind with its status, and "How
 was this transcript made" for a transcript the service made: who asked by
-name only to project members and administrators (``job_status.sees_names``),
+name only as a transcript's history names people
+(``meeting_participants.actors_out``),
 the service's error text, warnings and models only to people who manage
 meetings (as ``job_status.sees_service_details`` does for REST and MCP). To people who
 manage meetings it adds Transcribe and Convert when the service would take
@@ -43,7 +44,7 @@ from specivo.models.speech_job import (
     STATUS_SUCCEEDED,
     SpeechJob,
 )
-from specivo.models.user import User
+from specivo.services import meeting_participants
 from specivo.services.speech import job_status, meeting_jobs, pending_imports
 from specivo.services.speech.connection import get_connection, service_host
 
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
 
     from specivo.models.meeting import Meeting
     from specivo.models.project import Project
+    from specivo.models.user import User
 
 #: Seconds between two polls of an open job's status.
 POLL_SECONDS = 4
@@ -220,25 +222,20 @@ class SpeechPanel:
         return any(job.status in OPEN_STATUSES for job in self.latest)
 
 
-async def _name(db: AsyncSession, user_id: int | None, *, names: bool) -> str | None:
-    """Who *user_id* is for this reader: the display name with *names* (``job_status.sees_names``), else a role."""
-    if user_id is None:
-        return None
-    user = await db.get(User, user_id)
-    if user is None:
-        return None
-    if names:
-        return user.display_name
-    return _("an agent") if user.is_service_account else _("a project member")
-
-
-async def _provenance(db: AsyncSession, job: SpeechJob | None, *, names: bool) -> Provenance | None:
+async def _provenance(db: AsyncSession, reader: User, project: Project, job: SpeechJob | None) -> Provenance | None:
+    """Who asked for *job* and for whom, as *reader* sees them (``meeting_participants.actors_out``)."""
     if job is None:
         return None
+    ids = {uid for uid in (job.created_by_id, job.created_on_behalf_of_id) if uid is not None}
+    people = await meeting_participants.actors_out(db, reader, project.id, ids)
+
+    def name(user_id: int | None) -> str | None:
+        return people[user_id].name if user_id is not None and user_id in people else None
+
     return Provenance(
         job=job,
-        requester=await _name(db, job.created_by_id, names=names),
-        on_behalf_of=await _name(db, job.created_on_behalf_of_id, names=names),
+        requester=name(job.created_by_id),
+        on_behalf_of=name(job.created_on_behalf_of_id),
         origin=origin_label(job.origin),
     )
 
@@ -284,12 +281,11 @@ async def speech_panel(
         manage=manage,
         url=url,
         restricted=meeting.visibility == VISIBILITY_PARTICIPANTS,
-        host=service_host(connection.base_url) if connection is not None else None,
+        # The host only for who may start a job (its confirmation names it), like the REST availability.
+        host=service_host(connection.base_url) if manage and connection is not None else None,
         processing=processing_label(meeting_jobs.processing_of(connection)),
         latest=list(job_status.latest_by_kind(jobs).values()),
-        made=await _provenance(
-            db, job_status.transcript_maker(jobs), names=await job_status.sees_names(db, project, user)
-        ),
+        made=await _provenance(db, user, project, job_status.transcript_maker(jobs)),
         error=error,
         notice=notice,
     )

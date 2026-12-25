@@ -22,7 +22,10 @@ being a participant grants nothing without ``view_meetings`` in the project
 
 Reading names users the same way: a user is named only when the reader, and
 the person an agent acts for, may both list them (:func:`people_out`);
-anyone else is "Someone".
+anyone else is "Someone". Who did something in the project (a transcript's
+history, who asked the speech service) is named only to readers inside the
+project as well (:func:`actors_out`); others read "a project member", or "an
+agent" for a service account.
 """
 
 from __future__ import annotations
@@ -48,7 +51,13 @@ from specivo.schemas.meeting import (
 )
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.external_participant_service import ExternalParticipantService, lock_guest_changes
-from specivo.services.nameable_users import listable_by_viewers, usable_by_viewers, usable_users, viewers
+from specivo.services.nameable_users import (
+    listable_by_viewers,
+    names_members,
+    usable_by_viewers,
+    usable_users,
+    viewers,
+)
 from specivo.services.provenance import stamp
 from specivo.services.user_listing import visible_users_clause
 
@@ -375,6 +384,32 @@ async def people_out(session: AsyncSession, reader: User, user_ids: set[int]) ->
         )
         for uid in user_ids
     }
+
+
+async def actors_out(
+    session: AsyncSession, reader: User, project_id: int, user_ids: set[int]
+) -> dict[int, ParticipantUserOut]:
+    """Who did something in the project, as *reader* sees them: :func:`people_out` for a reader inside it.
+
+    A reader outside the project (``nameable_users.names_members``) gets no
+    id, login or name: "a project member", or "an agent" for a service
+    account; "Someone" for a user who no longer exists.
+    """
+    if not user_ids:
+        return {}
+    if await names_members(session, project_id, reader):
+        return await people_out(session, reader, user_ids)
+    agents = dict(
+        (await session.execute(select(User.id, User.is_service_account).where(User.id.in_(user_ids)))).tuples().all()
+    )
+    return {uid: ParticipantUserOut(id=None, login=None, name=_role_of(agents.get(uid))) for uid in user_ids}
+
+
+def _role_of(is_service_account: bool | None) -> str:
+    """The neutral name of a user for a reader outside the project; None for a user who no longer exists."""
+    if is_service_account is None:
+        return _("Someone")
+    return _("an agent") if is_service_account else _("a project member")
 
 
 async def participants_out(

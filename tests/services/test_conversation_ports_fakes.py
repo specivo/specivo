@@ -47,6 +47,12 @@ class FakePeople:
             for uid in user_ids
         }
 
+    async def actors_out(
+        self, session: AsyncSession, reader: User, project_id: int, user_ids: set[int]
+    ) -> dict[int, Any]:
+        self.asked.append("actors_out")
+        return await self.people_out(session, reader, user_ids)
+
     async def lock_users(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
         return set(user_ids) & {NOBODY_IN_CORE}
 

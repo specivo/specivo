@@ -10,15 +10,17 @@ checks them.
 
 Two things depend on who reads:
 
-- **The service's details** (``error_message``, ``warnings``, ``models``)
+- **The service's details** (``error_message``, ``warnings``, ``models``,
+  a job's ``delivery_note``, and the service's host in the availability)
   can echo what was said or name the instance's setup: only a reader who
   holds ``manage_meetings`` in the project gets them
   (:func:`sees_service_details`; an agent only while its person holds it
   too, ``agent_read_guard.holds``). Others get them empty.
 - **Who asked, by name** ("How was this transcript made" on the meeting
-  page): only members of the project and instance administrators
-  (:func:`sees_names`). Anyone else reads "a project member", or "an agent"
-  for a service account. REST and MCP give ids only.
+  page): the rule of a transcript's history
+  (``meeting_participants.actors_out``): only readers inside the project,
+  and only users they may list. Anyone else reads "a project member", or
+  "an agent" for a service account. REST and MCP give ids only.
 """
 
 from __future__ import annotations
@@ -31,8 +33,7 @@ from specivo.models.meeting import VISIBILITY_PARTICIPANTS
 from specivo.models.speech_job import KIND_CONVERT, KIND_TRANSCRIBE, RESULT_IMPORTED, SpeechJob
 from specivo.schemas.speech_jobs import SpeechAvailabilityOut, SpeechJobOut, SpeechStatusOut
 from specivo.services import agent_read_guard
-from specivo.services.api_key_scope import admin_reaches
-from specivo.services.permission_service import Permission, membership_roles
+from specivo.services.permission_service import Permission
 from specivo.services.speech import meeting_jobs
 from specivo.services.speech.connection import get_connection, service_host
 
@@ -52,13 +53,6 @@ async def sees_service_details(session: AsyncSession, project: Project, reader: 
     return await agent_read_guard.holds(session, reader, Permission.MANAGE_MEETINGS, project.id)
 
 
-async def sees_names(session: AsyncSession, project: Project, reader: User) -> bool:
-    """Whether *reader* sees who asked for a job by name: a project member or an administrator (module docstring)."""
-    if reader.is_anonymous:
-        return False
-    return admin_reaches(reader, project.id) or await membership_roles(session, reader, project) is not None
-
-
 def job_out(job: SpeechJob, *, details: bool) -> SpeechJobOut:
     """The job as REST and MCP give it; *details* (:func:`sees_service_details`) adds the service's own text."""
     receipts = [
@@ -76,7 +70,7 @@ def job_out(job: SpeechJob, *, details: bool) -> SpeechJobOut:
         warnings=list(job.warnings or []) if details else [],
         models=list(job.models or []) if details else [],
         delivery=job.delivery,
-        delivery_note=job.delivery_note,
+        delivery_note=job.delivery_note if details else None,
         options=dict(job.options or {}),
         media_size_bytes=job.media_size_bytes,
         media_duration_ms=job.media_duration_ms,
@@ -119,8 +113,13 @@ async def kind_refusals(
     return refusals
 
 
-async def availability(session: AsyncSession, project: Project, meeting: Meeting, actor: User) -> SpeechAvailabilityOut:
-    """Whether a transcription and a conversion may start now (confirmation aside); see the module."""
+async def availability(
+    session: AsyncSession, project: Project, meeting: Meeting, actor: User, *, details: bool
+) -> SpeechAvailabilityOut:
+    """Whether a transcription and a conversion may start now (confirmation aside); see the module.
+
+    The service's host only with *details* (:func:`sees_service_details`).
+    """
     connection = await get_connection(session)
     refusals = await kind_refusals(session, project, meeting, actor)
     reason = next((code for code in refusals.values() if code is not None and code != meeting_jobs.CODE_OPEN), None)
@@ -128,7 +127,7 @@ async def availability(session: AsyncSession, project: Project, meeting: Meeting
         transcribe=refusals[KIND_TRANSCRIBE] is None,
         convert=refusals[KIND_CONVERT] is None,
         reason=reason,
-        service_host=service_host(connection.base_url) if connection is not None and connection.base_url else None,
+        service_host=service_host(connection.base_url) if details and connection is not None else None,
         processing=meeting_jobs.processing_of(connection),
         restricted=meeting.visibility == VISIBILITY_PARTICIPANTS,
     )
@@ -137,7 +136,7 @@ async def availability(session: AsyncSession, project: Project, meeting: Meeting
 async def status(session: AsyncSession, project: Project, meeting: Meeting, actor: User) -> SpeechStatusOut:
     details = await sees_service_details(session, project, actor)
     return SpeechStatusOut(
-        availability=await availability(session, project, meeting, actor),
+        availability=await availability(session, project, meeting, actor, details=details),
         jobs=[job_out(job, details=details) for job in await jobs_of(session, meeting)],
     )
 

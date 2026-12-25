@@ -2,13 +2,16 @@
 
 Two rules (``specivo.services.speech.job_status``):
 
-- **The service's details** (``error_message``, ``warnings``, ``models``):
+- **The service's details** (``error_message``, ``warnings``, ``models``,
+  ``delivery_note``, the service's host; host and note in
+  ``test_transcript_history_names``):
   only for a reader who holds ``manage_meetings`` (an agent only while the
   person it works for holds it too). Everyone else who may open the meeting
   gets the status, kind, result, error code and times, with those fields
   empty.
 - **Who asked, by name** ("How was this transcript made" on the meeting
-  page): only for members of the project and instance administrators; any
+  page): only for members of the project and instance administrators (the
+  rule of a transcript's history, ``meeting_participants.actors_out``); any
   other reader of a public project reads "a project member", and "an agent"
   for a service account. REST and MCP give ids only.
 
