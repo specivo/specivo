@@ -26,6 +26,7 @@ from specivo.api.v1.admin.settings import router as admin_settings_router
 from specivo.api.v1.admin.speech import router as admin_speech_router
 from specivo.api.v1.admin.sso import router as admin_sso_router
 from specivo.api.v1.admin.user_groups import router as admin_user_groups_router
+from specivo.api.v1.admin.user_mail import router as admin_user_mail_router
 from specivo.api.v1.admin.users import router as admin_users_router
 from specivo.api.v1.admin.workflows import router as admin_workflows_router
 from specivo.api.v1.admin_ai_usage import router as admin_ai_usage_router
@@ -167,6 +168,7 @@ api_router.include_router(speech_webhook_router)
 api_router.include_router(inbound_mail_router)
 api_router.include_router(admin_mail_sources_router)
 api_router.include_router(admin_inbound_mail_router)
+api_router.include_router(admin_user_mail_router)
 api_router.include_router(journal_mail_router)
 api_router.include_router(hermes_receivers_router)
 api_router.include_router(admin_users_router)

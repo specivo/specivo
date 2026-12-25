@@ -20,8 +20,8 @@
 
 Global administrators only. Creating a source, rotating its secret,
 switching it on and changing an IMAP source's settings or password mint,
-reopen or redirect a way in, as does trusting a source's
-``Authentication-Results`` headers, so they need a signed-in browser session
+reopen or redirect a way in, as does changing whether a source's
+``Authentication-Results`` headers are trusted, so they need a signed-in browser session
 (``require_admin_session_api``); renaming, switching off, deleting and testing
 the connection stay possible with an admin API key. Every change is
 audited (``mail_source_*``). The logic is in
@@ -146,9 +146,10 @@ async def update_mail_source(
     admin: Annotated[User, Depends(require_admin_api)],
     db: DbSession,
 ) -> MailSourceOut:
-    """Rename, switch off or set the share with a key; switching on or trusting headers needs a session."""
+    """Rename, switch off or set the share with a key; switching on, or any change of header trust, needs a session."""
     source = await _service.get(db, source_id)
-    if (body.is_active and not source.is_active) or (body.trust_auth_results and not source.trust_auth_results):
+    trust_changes = body.trust_auth_results is not None and body.trust_auth_results != source.trust_auth_results
+    if (body.is_active and not source.is_active) or trust_changes:
         require_browser_session(admin.id)
     share: object = body.storage_share_mb if "storage_share_mb" in body.model_fields_set else KEEP
     await _service.update(

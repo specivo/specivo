@@ -202,11 +202,16 @@ async def open_raw(
     return raw
 
 
-async def original_for_journal(session: AsyncSession, journal_id: int, *, reader: User, is_admin: bool) -> bytes:
+async def original_for_journal(
+    session: AsyncSession, journal_id: int, *, reader: User, is_admin: bool, request: Request | None = None
+) -> bytes:
     """The raw message comment *journal_id* was created from, for its author or an administrator.
 
-    Anyone else gets ``PermissionDeniedError``, a comment that came by no mail
-    ``NotFoundError``, and a purged file :class:`RawGoneError`.
+    An administrator reading someone else's mail is audited like the log's raw
+    download (``inbound_message_raw_read``; the caller commits); the author
+    reading their own is not. Anyone else gets ``PermissionDeniedError``, a
+    comment that came by no mail ``NotFoundError``, and a purged file
+    :class:`RawGoneError`.
     """
     found = (
         await session.execute(
@@ -220,9 +225,11 @@ async def original_for_journal(session: AsyncSession, journal_id: int, *, reader
     if found is None:
         raise NotFoundError(_("This comment did not come by e-mail"))
     message, author_id = found
-    if not is_admin and author_id != reader.id:
+    if author_id == reader.id:
+        return await _read(message)
+    if not is_admin:
         raise PermissionDeniedError(_("Only the comment's author and administrators can open the original message"))
-    return await _read(message)
+    return await open_raw(session, message, actor=reader, request=request)
 
 
 async def reprocess(

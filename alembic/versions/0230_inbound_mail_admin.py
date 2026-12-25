@@ -6,6 +6,10 @@
   headers are read on mail from this source. Existing IMAP sources get it on
   (the operator's own receiving server adds the header), HTTP sources off
   (a holder of the source secret could write one).
+- ``inbound_messages.trust_auth_results``: that choice, taken when the message
+  arrived, so the pipeline never reads it from a source that changed or was
+  deleted since. Rows already waiting take their source's value; a row
+  without a source is not trusted.
 - ``inbound_reply_tombstones``: the replay record of a reply whose message row
   the log retention deleted while its reply address may still be valid.
 - ``inbound_mail_alerts``: when an administrator alert was last sent, so each
@@ -34,6 +38,14 @@ def upgrade() -> None:
         sa.Column("trust_auth_results", sa.Boolean(), nullable=False, server_default=sa.text("false")),
     )
     op.execute("UPDATE mail_sources SET trust_auth_results = true WHERE kind = 'imap'")
+    op.add_column(
+        "inbound_messages",
+        sa.Column("trust_auth_results", sa.Boolean(), nullable=False, server_default=sa.text("false")),
+    )
+    op.execute(
+        "UPDATE inbound_messages AS m SET trust_auth_results = true FROM mail_sources AS s "
+        "WHERE s.id = m.source_id AND s.trust_auth_results AND m.status IN ('received', 'processing', 'failed')"
+    )
 
     op.create_table(
         "inbound_reply_tombstones",
@@ -65,6 +77,7 @@ def downgrade() -> None:
     op.drop_table("inbound_mail_alerts")
     op.drop_index("ix_inbound_reply_tombstones_processed_at", table_name="inbound_reply_tombstones")
     op.drop_table("inbound_reply_tombstones")
+    op.drop_column("inbound_messages", "trust_auth_results")
     op.drop_column("mail_sources", "trust_auth_results")
     op.drop_constraint("ck_mail_sources_storage_share_mb", "mail_sources", type_="check")
     op.drop_column("mail_sources", "storage_share_mb")

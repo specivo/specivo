@@ -5,7 +5,8 @@ Security first:
 - incoming mail switched off, an unknown token and a switched-off source are
   all 404, store nothing and are audited (throttled per address); no or a
   wrong secret (another source's, a rotated one, another scheme) is 401;
-- a body over the size cap is 413, by Content-Length and while reading;
+- a body over the size cap is 413, by Content-Length and while reading, and
+  leaves a metadata-only ``too_large`` row;
 - the delivery checks run again on every message: a source switched off, or
   incoming mail switched off, after the caller was let in stores nothing;
 - the storage quota and a storage failure are 503 with ``Retry-After`` and
@@ -195,7 +196,10 @@ async def test_a_body_over_the_cap_is_413_by_length_and_while_reading(
         headers={"Authorization": f"Bearer {minted.secret}", "Content-Type": "message/rfc822"},
     )
     assert declared.status_code == streamed.status_code == 413
-    assert await _messages(db_session) == []
+    # The log keeps a metadata-only row (the same message twice: one row), never the body.
+    [row] = await _messages(db_session)
+    assert (row.status, row.reason, row.raw_path) == ("rejected", "too_large", None)
+    assert row.raw_size > _MB
 
 
 @pytest.mark.usefixtures("mail_on")

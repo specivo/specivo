@@ -4,7 +4,9 @@
 message the comment was created from, as a download, while it is kept
 (``MAIL_IN_RAW_RETENTION_DAYS``). Only for the comment's author and global
 administrators, and only for a comment the caller may read; anyone else gets
-403, a comment that did not come by mail and a purged file 404. The logic is
+403, a comment that did not come by mail and a purged file 404. An
+administrator opening someone else's mail is audited
+(``inbound_message_raw_read``). The logic is
 in ``specivo.services.inbound_mail.message_log``.
 """
 
@@ -12,7 +14,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from specivo.api.v1.admin.inbound_mail import raw_response
 from specivo.core.database import DbSession
@@ -39,13 +41,15 @@ router = APIRouter(tags=["journals"])
 async def download_original_message(
     issue_ref: str,
     journal_id: int,
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: DbSession,
 ) -> Response:
-    """The raw message, never rendered by the browser."""
+    """The raw message, never rendered by the browser; an administrator reading another's is audited."""
     issue = await IssueService().get_by_display_key(db, issue_ref, user=current_user)
     journal = await CommentService().get_comment(db, issue, journal_id, current_user)
     raw = await message_log.original_for_journal(
-        db, journal.id, reader=current_user, is_admin=is_global_admin(current_user)
+        db, journal.id, reader=current_user, is_admin=is_global_admin(current_user), request=request
     )
+    await db.commit()  # the audit row, before the file leaves
     return raw_response(raw, f"comment-{journal.id}.eml")

@@ -94,6 +94,30 @@ def _template_pattern(template: str) -> re.Pattern[str]:
     return re.compile(f"{re.escape(before)}{_TOKEN_PATTERN}{re.escape(after)}@{re.escape(domain)}")
 
 
+#: A token-shaped run in a local part, standing alone (a template changed since may have rendered it).
+_LOOSE_TOKEN = re.compile(rf"(?<![a-z0-9]){_TOKEN_PATTERN}(?![a-z0-9])", re.IGNORECASE)
+REDACTED = "***"
+
+
+def redact_address(address: str, template: str) -> str:
+    """*address* with a reply token in it replaced by ``***`` (``reply+***@example.com``).
+
+    A reply address is a credential for as long as it is valid: the log shows
+    where mail went, never the token. An address the *template* renders loses
+    its token whatever its shape around it; any other address loses a
+    token-shaped run of its local part.
+    """
+    local, at, domain = address.rpartition("@")
+    if not at:
+        return address
+    if mail_reply_token.validate_template(template):
+        t_local, _at, _domain = template.lower().rpartition("@")
+        before, _tok, after = t_local.partition("{token}")
+        if _template_pattern(template).fullmatch(address.lower()):
+            return f"{local[: len(before)]}{REDACTED}{local[len(local) - len(after) :]}@{domain}"
+    return f"{_LOOSE_TOKEN.sub(REDACTED, local)}@{domain}"
+
+
 def _base_address(template: str) -> str:
     """*template* without the token and the character joining it: where plus-addressed mail lands."""
     local, _at, domain = template.lower().rpartition("@")

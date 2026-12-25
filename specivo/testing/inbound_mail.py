@@ -94,9 +94,21 @@ async def ingest(
     source: MailSource | None = None,
     envelope_from: str | None = None,
     envelope_to: Sequence[str] = (),
+    trust_auth_results: bool = True,
 ) -> Accepted:
-    """``accept()`` *raw* on *session* (commits), then wait for the patched hand-off."""
-    accepted = await accept(session, raw, source=source, envelope_from=envelope_from, envelope_to=envelope_to)
+    """``accept()`` *raw* on *session* (commits), then wait for the patched hand-off.
+
+    Without a *source* the message is fed in by hand, its ``Authentication-Results``
+    trusted unless *trust_auth_results* is False (``accept`` itself trusts them only when asked).
+    """
+    accepted = await accept(
+        session,
+        raw,
+        source=source,
+        envelope_from=envelope_from,
+        envelope_to=envelope_to,
+        trust_auth_results=trust_auth_results,
+    )
     wait_for_hand_offs()
     return accepted
 

@@ -7,15 +7,17 @@
 - ``GET  /admin/inbound-mail/messages/``: the log, newest first, filtered by
   ``status``, ``reason``, ``source_id``, ``since``, ``until`` (days, UTC), with a
   ``cursor``.
-- ``GET  /admin/inbound-mail/messages/{message_id}/``: one message.
+- ``GET  /admin/inbound-mail/messages/{message_id}/``: one message (a reply
+  token in a recipient address shows as ``***``).
 - ``GET  /admin/inbound-mail/messages/{message_id}/raw/``: the raw message
   while it is kept (``inbound_message_raw_read``); 404 once purged.
 - ``POST /admin/inbound-mail/messages/{message_id}/reprocess/``: process a
   ``failed`` message again (``inbound_message_reprocessed``); 422 for any other.
 
-Global administrators only. Saving the settings and "Process again" need a
-signed-in browser session (they turn a way of acting as users on, or put
-mail through it again); reading works with an admin API key. The logic is in
+Global administrators only. Saving the settings, "Process again" and the raw
+download need a signed-in browser session (they turn a way of acting as users
+on, put mail through it again, or hand out reply tokens); reading the log
+works with an admin API key. The logic is in
 ``specivo.services.inbound_mail.settings_admin`` and ``.message_log``, shared
 with the pages.
 """
@@ -155,15 +157,15 @@ def message_out(row: message_log.LogRow) -> InboundMessageOut:
     )
 
 
-def message_detail_out(row: message_log.LogRow) -> InboundMessageDetailOut:
-    """A message with everything the log holds (shared with the pages)."""
+def message_detail_out(row: message_log.LogRow, reply_template: str) -> InboundMessageDetailOut:
+    """A message with everything the log holds, reply tokens redacted (shared with the pages)."""
     message = row.message
     details = {key: value for key, value in (message.details or {}).items() if key not in _INTERNAL_DETAILS}
     return InboundMessageDetailOut(
         **message_out(row).model_dump(),
         message_id=message.message_id,
         envelope_from=message.envelope_from,
-        envelope_to=list(message.envelope_to or []),
+        envelope_to=[settings_admin.redact_address(item, reply_template) for item in message.envelope_to or []],
         auth_results=message.auth_results,
         trust_level=message.trust_level,
         project_id=message.project_id,
@@ -209,8 +211,9 @@ async def read_inbound_message(
     admin: Annotated[User, Depends(require_admin_api)],
     db: DbSession,
 ) -> InboundMessageDetailOut:
-    """Everything the log holds about the message."""
-    return message_detail_out(await message_log.get_message(db, message_id))
+    """Everything the log holds about the message; a reply token in a recipient shows as ``***``."""
+    row = await message_log.get_message(db, message_id)
+    return message_detail_out(row, (await load_mail_in_settings(db)).reply_address_template)
 
 
 def raw_response(raw: bytes, name: str) -> Response:
@@ -229,17 +232,17 @@ def raw_response(raw: bytes, name: str) -> Response:
 
 @router.get(
     "/messages/{message_id}/raw/",
-    summary="Download an incoming message as received",
+    summary="Download an incoming message as received (signed-in session)",
     response_class=Response,
     responses={**_FORBIDDEN, **_NOT_FOUND, 200: {"content": {"message/rfc822": {}}}},
 )
 async def download_inbound_message(
     message_id: int,
     request: Request,
-    admin: Annotated[User, Depends(require_admin_api)],
+    admin: Annotated[User, Depends(require_admin_session_api)],
     db: DbSession,
 ) -> Response:
-    """The raw message while it is kept; the download is audited."""
+    """The raw message while it is kept; the download is audited. Not with an API key: it holds reply tokens."""
     row = await message_log.get_message(db, message_id)
     raw = await message_log.open_raw(db, row.message, actor=admin, request=request)
     await db.commit()
@@ -262,4 +265,5 @@ async def reprocess_inbound_message(
     row = await message_log.get_message(db, message_id)
     await message_log.reprocess(db, row.message, actor=admin, request=request)
     await db.commit()
-    return message_detail_out(await message_log.get_message(db, message_id))
+    row = await message_log.get_message(db, message_id)
+    return message_detail_out(row, (await load_mail_in_settings(db)).reply_address_template)

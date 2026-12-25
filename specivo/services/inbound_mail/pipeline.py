@@ -55,7 +55,6 @@ from specivo.models.inbound_mail import (
     InboundMessage,
     InboundReason,
     InboundStatus,
-    MailSource,
 )
 from specivo.services.inbound_mail import health, notices, parse_guard, registry, storage
 from specivo.services.inbound_mail.auth_results import read_auth_results
@@ -306,17 +305,6 @@ async def _load(row: InboundMessage) -> ParsedMail | _Final:
         return _Final(InboundStatus.REJECTED, InboundReason.UNPARSEABLE)
 
 
-async def _source_trusts_auth_results(session: AsyncSession, source_id: int | None) -> bool:
-    """Whether ``Authentication-Results`` are read on mail from *source_id* (``trust_auth_results``).
-
-    Mail fed in by hand (no source: the operator's own command) is read as before.
-    """
-    if source_id is None:
-        return True
-    trusted = await session.scalar(select(MailSource.trust_auth_results).where(MailSource.id == source_id))
-    return bool(trusted)
-
-
 async def _classified(session: AsyncSession, mail: ParsedMail, row: InboundMessage) -> ParsedMail | _Final:
     """*mail* with its envelope and trusted authentication results, or ``ignored`` when it is not ``normal``.
 
@@ -329,7 +317,8 @@ async def _classified(session: AsyncSession, mail: ParsedMail, row: InboundMessa
     if not classification.is_normal:
         row.details = {**(row.details or {}), "classified_by": classification.signal}
         return _Final(InboundStatus.IGNORED, InboundReason(classification.kind.value))
-    trusted_ids = settings.authserv_ids if await _source_trusts_auth_results(session, row.source_id) else ()
+    # Fixed when the message arrived (``intake.accept``), never read from a source changed or deleted since.
+    trusted_ids = settings.authserv_ids if row.trust_auth_results else ()
     auth = read_auth_results(mail, trusted_ids)
     row.auth_results = auth.to_json()
     row.from_address, row.from_name = mail.from_address, mail.from_name

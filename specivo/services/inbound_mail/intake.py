@@ -103,6 +103,7 @@ def _row_values(
     raw: bytes,
     *,
     source_id: int | None,
+    trust_auth_results: bool,
     envelope_from: str | None,
     envelope_to: Sequence[str],
     size: int | None = None,
@@ -113,6 +114,7 @@ def _row_values(
     too_large = full_size > max_message_bytes()
     values: dict[str, object] = {
         "source_id": source_id,
+        "trust_auth_results": trust_auth_results,
         "received_at": utcnow(),
         "message_id_hash": message_id_hash(headers.message_id, raw),
         "message_id": headers.message_id,
@@ -210,6 +212,7 @@ async def accept(
     envelope_from: str | None = None,
     envelope_to: Sequence[str] = (),
     size: int | None = None,
+    trust_auth_results: bool = False,
 ) -> Accepted:
     """Store *raw* as a new inbound message, or recognise it as a duplicate. Commits.
 
@@ -219,7 +222,10 @@ async def accept(
     null sender, which classifies the message as a bounce. *size* is the
     whole message's size when *raw* holds only its header block, for a
     message the source knows to be over the cap without downloading it; it
-    must then be over the cap (``ValueError`` otherwise). Raises
+    must then be over the cap (``ValueError`` otherwise). Whether the
+    message's ``Authentication-Results`` headers are read is fixed now: the
+    source's ``trust_auth_results``, or for a file fed in by hand
+    *trust_auth_results* (off unless the operator says so). Raises
     :class:`InactiveSourceError` for a switched-off source, and the storage or
     database error when the message could not be stored (the source must then
     not acknowledge it, so its origin delivers it again).
@@ -233,6 +239,7 @@ async def accept(
         _row_values,
         raw,
         source_id=source.id if source is not None else None,
+        trust_auth_results=source.trust_auth_results if source is not None else trust_auth_results,
         envelope_from=envelope_from,
         envelope_to=list(itertools.islice(envelope_to, ENVELOPE_TO_MAX)),
         size=size,

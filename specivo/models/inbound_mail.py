@@ -268,6 +268,11 @@ class InboundMessage(Base):
     reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
     handler: Mapped[str | None] = mapped_column(String(40), nullable=True)
     trust_level: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: Whether its ``Authentication-Results`` headers are read: the delivering source's
+    #: ``trust_auth_results`` when it arrived (no source: only when the operator says so).
+    trust_auth_results: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     sender_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
     issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="SET NULL"), nullable=True)
