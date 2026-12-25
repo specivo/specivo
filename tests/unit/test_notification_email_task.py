@@ -278,7 +278,9 @@ def test_celery_task_message_omits_header_representations(reply_mail):
 
     token, headers = reply_mail
     with patch.object(send_notification_email.app, "send_task") as send_task:
-        send_notification_email.delay("reader@example.org", "Hello", "<p>Hi</p>", "Hi", headers)
+        # The suite's autouse fixture replaces delay() to prevent broker calls.
+        send_notification_email.apply_async(args=("reader@example.org", "Hello", "<p>Hi</p>", "Hi", headers))
+    send_task.assert_called_once()
     options = send_task.call_args.kwargs
     for value in (options["argsrepr"], options["kwargsrepr"]):
         assert token not in value and headers["Reply-To"] not in value
