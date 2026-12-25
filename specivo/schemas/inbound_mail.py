@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator
+
+from specivo.services.inbound_mail.sources.imap_client import ImapConfig
 
 
 class InboundDeliveryOut(BaseModel):
@@ -56,6 +58,8 @@ class MailSourceOut(BaseModel):
     name: str
     kind: str
     is_active: bool
+    #: The mailbox settings of an IMAP source (no password); empty for an HTTP source.
+    config: dict[str, Any]
     last_polled_at: datetime | None
     last_success_at: datetime | None
     last_error: str | None
@@ -76,3 +80,39 @@ class MailSourceSecretRotated(MailSourceOut):
     """An HTTP source after a secret rotation, with the new secret (shown once)."""
 
     secret: str
+
+
+class ImapSourceCreate(BaseModel):
+    """A new IMAP source: its name, mailbox settings and password (never read back)."""
+
+    name: str = Field(min_length=1, max_length=100)
+    config: ImapConfig
+    password: SecretStr = Field(min_length=1, max_length=1024)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        return _strip(value) or value
+
+
+class ImapSourceUpdate(BaseModel):
+    """New mailbox settings (all of them), a new password, or both.
+
+    New settings that send the password to another host, port, TLS mode or
+    user name need the password too.
+    """
+
+    config: ImapConfig | None = None
+    password: SecretStr | None = Field(default=None, min_length=1, max_length=1024)
+
+
+class MailSourceConnectionCheck(BaseModel):
+    """The answer of "test connection": logged in and selected the folder, or the error; nothing was fetched."""
+
+    ok: bool
+    error: str | None = None
+    #: Machine code of the failure: ``not_imap``, ``blocked_address``, ``unresolvable``, ``login_failed``,
+    #: ``tls``, ``timeout``, ``refused``, ``network``, ``imap_error``, ``config``.
+    reason: str | None = None
+    #: How many messages the folder holds.
+    messages: int | None = None

@@ -401,6 +401,27 @@ class Settings(BaseSettings):
     # The longest the HTTP source waits for a message's body, in seconds (408
     # after it): a sender that trickles its body cannot hold a worker.
     mail_in_http_read_seconds: float = Field(default=120.0, gt=0, le=3600)
+    # How many deliveries one process runs at once (the quota check and the
+    # store); one more waits at most a few seconds, holding no database
+    # connection, and is then refused as temporary.
+    mail_in_delivery_concurrency: int = Field(default=4, ge=1, le=64)
+    # The IMAP poller (``sources.imap``, task ``poll_mail_sources``): how often
+    # it runs (seconds), the most messages and the longest time it spends on
+    # one mailbox per run (the rest waits for the next run), and the timeout
+    # of each network step (connect, every read and write) in seconds.
+    mail_in_poll_interval_seconds: int = Field(default=60, ge=10, le=3600)
+    mail_in_poll_batch: int = Field(default=50, ge=1, le=1000)
+    mail_in_poll_source_seconds: int = Field(default=60, ge=5, le=600)
+    mail_in_imap_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+    # The longest one IMAP command may take in all (a 25 MB fetch on a slow
+    # line included), in seconds: a server that answers a byte at a time, each
+    # within the timeout above, cannot hold the poller.
+    mail_in_imap_command_seconds: float = Field(default=300.0, gt=0, le=3600)
+    # The IMAP poller connects only to public addresses (it resolves the host
+    # right before connecting); an internal mail server (a local Dovecot, a
+    # server on the LAN) needs this on. An operator setting, not an admin one:
+    # an administrator could otherwise point the poller at internal services.
+    mail_in_imap_allow_private_networks: bool = False
 
     # Custom themes — directory for user-provided theme overrides.
     # Relative to app root, inside the data mount. Missing dir is silently ignored.

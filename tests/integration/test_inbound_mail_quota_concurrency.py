@@ -100,10 +100,9 @@ async def test_a_delivery_waits_only_briefly_for_the_quota_lock(db_engine, monke
         assert busy.value.temporary
         await waiter.rollback()
         await holder.rollback()
-        # Once the lock is free, the same message goes through, and the wait setting did not stay behind.
+        # Once the lock is free, the same message goes through.
         accepted = await deliver(waiter, build_message(message_id="<quota-busy@mail.example.com>"), source_id=None)
         assert not accepted.duplicate
-        assert await waiter.scalar(text("SELECT current_setting('lock_timeout')")) in ("0", "0ms")
     finally:
         await holder.rollback()
         await waiter.rollback()
@@ -115,3 +114,89 @@ async def test_a_delivery_waits_only_briefly_for_the_quota_lock(db_engine, monke
             )
             await cleanup.execute(delete(Setting).where(Setting.key == ENABLED_KEY))
             await cleanup.commit()
+
+
+async def test_the_quota_lock_puts_the_transactions_lock_timeout_back(db_engine) -> None:
+    """The short wait is for the lock statement only: the transaction's own ``lock_timeout`` is back after it."""
+    from sqlalchemy import text
+
+    from specivo.services.inbound_mail.sources import delivery
+
+    async with AsyncSession(db_engine) as session:
+        await session.execute(text("SET LOCAL lock_timeout = '2s'"))
+        await delivery._take_quota_lock(session)
+        assert await session.scalar(text("SELECT current_setting('lock_timeout')")) == "2s"
+        await session.rollback()
+
+
+@pytest.fixture
+async def pooled_engine():
+    """An engine with a real pool, so a test can count the connections checked out."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from specivo.testing.conftest_base import TEST_DB_URL
+
+    engine = create_async_engine(TEST_DB_URL, pool_size=2, max_overflow=0)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+async def test_a_delivery_waiting_for_a_slot_holds_no_connection(
+    pooled_engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services.inbound_mail.sources import delivery
+
+    monkeypatch.setattr(get_settings(), "mail_in_delivery_concurrency", 1)
+    session = AsyncSession(pooled_engine, expire_on_commit=False)
+    try:
+        async with AsyncSession(pooled_engine) as setup:
+            setup.add(Setting(key=ENABLED_KEY, value="true"))
+            await setup.commit()
+        await session.scalar(select(func.count()).select_from(Setting))  # the caller left a transaction open
+        slots = delivery.delivery_slots()
+        await slots.acquire()  # another delivery holds the only slot
+        try:
+            waiting = asyncio.create_task(
+                deliver(session, build_message(message_id="<quota-slot-1@mail.example.com>"), source_id=None)
+            )
+            await asyncio.sleep(0.3)
+            assert not waiting.done()
+            assert pooled_engine.pool.checkedout() == 0
+        finally:
+            slots.release()
+        accepted = await asyncio.wait_for(waiting, timeout=30)
+        assert not accepted.duplicate
+    finally:
+        await session.rollback()
+        await session.close()
+        async with AsyncSession(pooled_engine) as cleanup:
+            await cleanup.execute(
+                delete(InboundMessage).where(InboundMessage.message_id.like("%quota-%@mail.example.com%"))
+            )
+            await cleanup.execute(delete(Setting).where(Setting.key == ENABLED_KEY))
+            await cleanup.commit()
+
+
+async def test_a_delivery_with_no_free_slot_is_refused_as_temporary(db_engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.services.inbound_mail.sources import delivery
+    from specivo.services.inbound_mail.sources.delivery import StorageBusyError
+
+    monkeypatch.setattr(get_settings(), "mail_in_delivery_concurrency", 1)
+    monkeypatch.setattr(delivery, "QUOTA_LOCK_WAIT_MS", 200)
+    slots = delivery.delivery_slots()
+    await slots.acquire()
+    try:
+        async with AsyncSession(db_engine) as session:
+            with pytest.raises(StorageBusyError) as busy:
+                await deliver(session, build_message(message_id="<quota-slot-2@mail.example.com>"), source_id=None)
+            assert busy.value.temporary
+            assert (
+                await session.scalar(
+                    select(func.count()).where(InboundMessage.message_id == "<quota-slot-2@mail.example.com>")
+                )
+                == 0
+            )
+    finally:
+        slots.release()

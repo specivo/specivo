@@ -29,6 +29,8 @@ _WEBHOOK_SWEEP_INTERVAL_SECONDS = 60
 _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS = 60
 # How often inbound mail whose hand-off was lost, whose retry is due or whose claim went stale is queued.
 _INBOUND_MAIL_SWEEP_INTERVAL_SECONDS = 60
+# Mirrors Settings.mail_in_poll_interval_seconds (default 60), read from the environment for the same reason.
+_MAIL_IN_POLL_INTERVAL_SECONDS = int(os.environ.get("MAIL_IN_POLL_INTERVAL_SECONDS", "60"))
 # Mirrors specivo.tasks.agent_sessions.REFRESH_INTERVAL_SECONDS; a literal for the same reason.
 _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 #: How often the AI usage deltas are folded into the daily rollup. Reads are exact without it;
@@ -215,6 +217,12 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.inbound_mail.sweep_inbound_messages",
                 "schedule": _INBOUND_MAIL_SWEEP_INTERVAL_SECONDS,
                 "options": {"expires": _INBOUND_MAIL_SWEEP_INTERVAL_SECONDS - 10},
+            },
+            # IMAP mail sources, each active one once per run. Does nothing while incoming mail is off.
+            "poll-mail-sources": {
+                "task": "specivo.tasks.inbound_mail.poll_mail_sources",
+                "schedule": _MAIL_IN_POLL_INTERVAL_SECONDS,
+                "options": {"expires": max(_MAIL_IN_POLL_INTERVAL_SECONDS - 5, 5)},
             },
             # Raw inbound mail past MAIL_IN_RAW_RETENTION_DAYS, log rows past MAIL_IN_LOG_RETENTION_DAYS.
             "purge-inbound-mail": {
