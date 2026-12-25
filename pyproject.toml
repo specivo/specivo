@@ -19,6 +19,8 @@ dependencies = [
     "PyJWT[crypto]>=2.13.0",
     "python-multipart>=0.0.31",
     "httpx>=0.28",
+    # IDNA 2008 / UTS #46 for mail domains (specivo/services/inbound_mail/auth_results.py).
+    "idna>=3.10",
     "celery[redis]>=5.4",
     "redis>=5.2",
     "bcrypt>=5.0.0",

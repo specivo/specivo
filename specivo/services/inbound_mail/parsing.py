@@ -46,7 +46,7 @@ from email.utils import getaddresses
 from specivo.models.inbound_mail import ADDRESS_MAX, MESSAGE_ID_MAX, NAME_MAX, SUBJECT_MAX
 from specivo.services.inbound_mail.auth_results import UNTRUSTED, AuthResults
 from specivo.services.inbound_mail.bounded_parser import HEADER_VALUE_MAX, MailLimitError, parse_bounded
-from specivo.services.inbound_mail.charsets import from_wire, mail_codec, strip_surrogates
+from specivo.services.inbound_mail.charsets import ASCII_SPACE, UNREADABLE, from_wire, mail_codec, strip_surrogates
 
 #: The largest header block read; intake ignores the rest of a longer one, :func:`parse_mail` refuses it.
 HEADER_BLOCK_MAX = 256 * 1024
@@ -78,7 +78,9 @@ class HeaderView:
     """The top-level headers of a message, in order from the top, as the sender wrote them.
 
     Names are lower-cased. Each value is decoded from the wire (8-bit bytes as
-    UTF-8), every run of white space, folding and control characters turned into one space, and
+    UTF-8), every run of ASCII white space (folding included) turned into one
+    space, every other control, non-ASCII white space or zero-width character
+    into U+FFFD (never a new word break), and
     cut to :data:`HEADER_VALUE_MAX`; encoded words are **not** decoded (a
     machine-readable header has none). A header present with an empty value
     reads as ``""``, so presence and value stay apart.
@@ -399,7 +401,10 @@ def _header_view(message: Message) -> HeaderView:
         text = from_wire(str(value))
         if len(text) > HEADER_VALUE_MAX:
             continue
-        items.append((str(key).strip().lower(), " ".join(_CONTROL.sub(" ", text).split())))
+        # Folding white space becomes one space; anything else a reader could take for a word
+        # break (a control, white space outside ASCII, a zero-width or bidi mark) becomes U+FFFD,
+        # so the view never creates a token the receiving server did not see.
+        items.append((str(key).strip().lower(), UNREADABLE.sub("\ufffd", ASCII_SPACE.sub(" ", text)).strip(" ")))
     return HeaderView(tuple(items))
 
 

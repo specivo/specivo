@@ -243,3 +243,47 @@ class TestHardening:
     def test_a_unicode_lookalike_method_is_not_read(self):
         result = _read("mx.example.com; d\u212aim=pass header.d=example.com")
         assert result.trusted and result.dkim == ()
+
+
+class TestSecondHardening:
+    """Truncation, Unicode white space and IDNA differentials found in the second review."""
+
+    def test_an_over_long_header_d_is_never_cut_down_to_the_from_domain(self):
+        domain = ".".join(["a" * 63] * 4)  # 255 characters: VALUE_MAX
+        result = _read(f"mx.example.com; dkim=pass header.d={domain}.evil.test", from_addr=f"alex@{domain}")
+        assert not result.aligned_pass
+        assert result.dkim == (("pass", None),)
+
+    def test_an_over_long_header_from_is_never_cut_down_to_the_from_domain(self):
+        domain = ".".join(["a" * 63] * 4)  # 255 characters: VALUE_MAX
+        result = _read(f"mx.example.com; dmarc=pass header.from={domain}.evil.test", from_addr=f"alex@{domain}")
+        assert result.dmarc == "pass" and not result.aligned_pass
+
+    @pytest.mark.parametrize("space", [" ", " ", "　", " ", "\x0b", "\x1c"])
+    def test_non_ascii_white_space_in_the_id_is_unreadable(self, space):
+        result = _read(f"mx.example.com{space}forged; dmarc=pass header.from=example.com")
+        assert result == UNTRUSTED
+
+    @pytest.mark.parametrize("space", [" ", " ", "　"])
+    def test_non_ascii_white_space_cannot_inject_a_property(self, space):
+        genuine = f"mx.example.com; dkim=pass header.i=x{space}header.d=example.com@evil.test"
+        assert not _read(genuine).aligned_pass
+
+    @pytest.mark.parametrize("space", [" ", " "])
+    def test_non_ascii_white_space_cannot_hide_a_dmarc_fail(self, space):
+        genuine = f"mx.example.com; dmarc=fail{space}header.from=example.com; dkim=pass header.d=example.com"
+        assert not _read(genuine).aligned_pass
+
+    def test_the_header_view_never_turns_non_ascii_white_space_into_a_word_break(self):
+        raw = "From: a@example.com\r\nAuthentication-Results: mx.example.com x; dmarc=pass\r\n\r\nb".encode()
+        value = parse_mail(raw).headers.first("Authentication-Results")
+        assert value is not None and "mx.example.com x" not in value
+
+    def test_idna2008_keeps_sharp_s_apart_from_ss(self):
+        result = _read("mx.example.com; dkim=pass header.d=strasse.de", from_addr="victim@straße.de")
+        assert not result.aligned_pass
+        assert normalize_domain("victim@straße.de", idn=True) == "xn--strae-oqa.de"
+
+    @pytest.mark.parametrize("domain", ["exa‍mple.com", "-bad.example", "xn--.example"])
+    def test_an_invalid_unicode_domain_is_none(self, domain):
+        assert normalize_domain(f"a@{domain}", idn=True) is None
