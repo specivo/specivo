@@ -44,27 +44,20 @@ _USERNAME_PATTERN = re.compile(
 )
 
 
-# The secret token in a calendar feed URL (``/calendar/feeds/<token>.ics``): only
-# its first eight characters, the prefix the owner's feed list shows, may reach a log.
-# The token part is possessive and must not already end in "...": the filter runs on the logger and on each of
-# its handlers, and a second pass must leave a cut token as it is.
-_FEED_TOKEN_PATTERN = re.compile(r"(/calendar/feeds/)([A-Za-z0-9_-]{1,8}+)(?!\.\.\.)[A-Za-z0-9_%-]*")
+# Keep only the first eight characters of tokens carried in request paths.
+# The token prefix is possessive so the lookahead makes redaction idempotent
+# when the record passes through both the logger and its handlers.
 FEED_PATH_MARKER = "/calendar/feeds/"
-# The same for an HTTP mail source (``/api/v1/mail/inbound/<token>/``): its URL token names the source.
-_MAIL_SOURCE_TOKEN_PATTERN = re.compile(r"(/mail/inbound/)([A-Za-z0-9_-]{1,8}+)(?!\.\.\.)[A-Za-z0-9_%-]*")
 MAIL_SOURCE_PATH_MARKER = "/mail/inbound/"
+_TOKEN_PATH_MARKERS = (FEED_PATH_MARKER, MAIL_SOURCE_PATH_MARKER, "/hermes/events/")
+_TOKEN_PATH_PATTERN = re.compile(
+    "(" + "|".join(map(re.escape, _TOKEN_PATH_MARKERS)) + r")([A-Za-z0-9_-]{1,8}+)(?!\.\.\.)[A-Za-z0-9_%-]*"
+)
 
 
 def redact_feed_tokens(text: str) -> str:
-    """*text* with every calendar feed and mail source token cut to its prefix.
-
-    ``/calendar/feeds/AbCdEfGh....ics``, ``/api/v1/mail/inbound/AbCdEfGh.../``.
-    """
-    if FEED_PATH_MARKER in text:
-        text = _FEED_TOKEN_PATTERN.sub(r"\1\2...", text)
-    if MAIL_SOURCE_PATH_MARKER in text:
-        text = _MAIL_SOURCE_TOKEN_PATTERN.sub(r"\1\2...", text)
-    return text
+    """Cut calendar feed, HTTP mail source and Hermes receiver tokens to their prefixes."""
+    return _TOKEN_PATH_PATTERN.sub(r"\1\2...", text)
 
 
 # PostgreSQL's DETAIL of a check or partition violation repeats the whole row ("Failing row contains (...)"),
@@ -90,11 +83,11 @@ def _redact(text: str) -> str:
 
 
 def _needs_redaction(text: str) -> bool:
-    return FEED_PATH_MARKER in text or MAIL_SOURCE_PATH_MARKER in text or _FAILING_ROW_MARKER in text
+    return _FAILING_ROW_MARKER in text or any(marker in text for marker in _TOKEN_PATH_MARKERS)
 
 
 class FeedTokenFilter(logging.Filter):
-    """Redact calendar feed tokens and database row details in a record's message (and its arguments).
+    """Redact URL path tokens and database row details in a record's message (and its arguments).
 
     A row detail is the "Failing row contains (...)" PostgreSQL adds to a
     check or partition violation: it can carry a passage's text.
@@ -122,7 +115,7 @@ def _redact_traceback(record: logging.LogRecord) -> None:
     """Format the record's traceback now and keep it redacted in ``exc_text``.
 
     A filter runs before any formatter, when ``exc_text`` is still empty, so
-    the traceback is formatted here. When it names a feed URL, ``exc_info``
+    the traceback is formatted here. When it names a URL carrying a token, ``exc_info``
     is dropped: every formatter then writes the redacted ``exc_text`` instead
     of formatting the exception again.
     """
