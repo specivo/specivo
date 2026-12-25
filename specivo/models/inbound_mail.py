@@ -299,9 +299,8 @@ class InboundMessage(Base):
 class InboundReplyTombstone(Base):
     """The replay record of a reply whose message row the log retention deleted.
 
-    Kept while the reply address the mail answered may still be valid
-    (``mail_in.reply_token_ttl_days`` after ``processed_at``; for ever with no
-    expiry), so the same mail sent again is still recognised. Metadata only.
+    Kept until the sender account is deleted because changing the token lifetime
+    can make an old reply address valid again. Metadata only.
     """
 
     __tablename__ = "inbound_reply_tombstones"

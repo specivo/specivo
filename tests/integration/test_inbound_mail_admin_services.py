@@ -7,7 +7,7 @@
   summary; how an alert reads to an administrator and to a former one; and the
   hooks (IMAP poller, pipeline) that raise them;
 - reply tombstones and the retention purge: a deleted reply row leaves its
-  replay record while its reply address may still work; the purge is audited;
+  replay record across token lifetime changes; the purge is audited;
   removing a raw file clears the mail's fields too (``test_inbound_mail_purge_clears.py``);
 - per-source storage share and "purge raw mail" of one source.
 """
@@ -37,7 +37,7 @@ from specivo.services.inbound_mail import health, storage, tombstones
 from specivo.services.inbound_mail.handlers.reply import _already_handled
 from specivo.services.inbound_mail.registry import Claim, Outcome
 from specivo.services.inbound_mail.retention import purge_inbound_mail
-from specivo.services.inbound_mail.settings import REPLY_ENABLED_KEY, REPLY_TOKEN_TTL_DAYS_KEY
+from specivo.services.inbound_mail.settings import REPLY_ENABLED_KEY, REPLY_TOKEN_TTL_DAYS_KEY, TOKEN_TTL_MAX_DAYS
 from specivo.services.inbound_mail.sources import admin as source_admin
 from specivo.services.inbound_mail.sources import imap
 from specivo.services.inbound_mail.sources.admin import MailSourceService
@@ -546,18 +546,20 @@ async def test_a_reply_row_deleted_by_the_log_retention_leaves_a_tombstone_while
     )
 
 
-async def test_a_row_processed_longer_ago_than_the_token_lifetime_leaves_no_tombstone(
+async def test_a_row_older_than_the_maximum_finite_lifetime_still_leaves_a_tombstone(
     db_session: AsyncSession,
 ) -> None:
     now = utcnow()
     sender = await _user(db_session)
     old = now - (get_settings().mail_in_log_retention_days + 1) * DAY
-    await _reply_row(db_session, sender, _key("expired"), received_at=old, processed_at=now - 150 * DAY)
+    await _reply_row(
+        db_session, sender, _key("old"), received_at=old, processed_at=now - (TOKEN_TTL_MAX_DAYS + 3) * DAY
+    )
 
     result = await purge_inbound_mail(db_session, now=now)
 
-    assert (result.rows, result.tombstones_kept) == (1, 0)
-    assert await _tombstones(db_session) == []
+    assert (result.rows, result.tombstones_kept) == (1, 1)
+    assert [t.dedupe_key for t in await _tombstones(db_session)] == [_key("old")]
 
 
 async def test_only_rows_that_hold_a_reply_dedupe_key_leave_tombstones(db_session: AsyncSession) -> None:
@@ -596,21 +598,21 @@ async def test_the_reply_handler_treats_a_tombstoned_dedupe_key_as_already_handl
     assert await _already_handled(db_session, for_other, message_id) is False  # type: ignore[arg-type]
 
 
-async def test_tombstones_go_after_the_token_lifetime_and_stay_with_a_lifetime_of_zero(
+async def test_existing_tombstones_survive_every_token_lifetime(
     db_session: AsyncSession,
 ) -> None:
     now = utcnow()
     sender_id = (await _user(db_session)).id
     db_session.add_all(
         InboundReplyTombstone(handler="reply", sender_user_id=sender_id, dedupe_key=_key(label), processed_at=at)
-        for label, at in (("old", now - (90 + tombstones.TOKEN_MARGIN_DAYS + 1) * DAY), ("recent", now - 10 * DAY))
+        for label, at in (("old", now - (TOKEN_TTL_MAX_DAYS + 3) * DAY), ("recent", now - 10 * DAY))
     )
     await db_session.commit()
 
     result = await purge_inbound_mail(db_session, now=now)
 
-    assert result.tombstones_dropped == 1
-    assert [t.dedupe_key for t in await _tombstones(db_session)] == [_key("recent")]
+    assert result.tombstones_dropped == 0
+    assert {t.dedupe_key for t in await _tombstones(db_session)} == {_key("old"), _key("recent")}
 
     db_session.add(
         InboundReplyTombstone(
@@ -621,7 +623,7 @@ async def test_tombstones_go_after_the_token_lifetime_and_stay_with_a_lifetime_o
     result = await purge_inbound_mail(db_session, now=now)
 
     assert result.tombstones_dropped == 0
-    assert {t.dedupe_key for t in await _tombstones(db_session)} == {_key("recent"), _key("ancient")}
+    assert {t.dedupe_key for t in await _tombstones(db_session)} == {_key("old"), _key("recent"), _key("ancient")}
 
 
 async def test_with_a_lifetime_of_zero_every_reply_row_leaves_a_tombstone(db_session: AsyncSession) -> None:
@@ -658,7 +660,7 @@ async def test_a_purge_that_removed_something_writes_one_audit_event_with_the_co
     assert event.user_id is None
     assert event.details["rows"] == result.rows == 2
     assert event.details["tombstones_kept"] == result.tombstones_kept == 1
-    assert event.details["tombstones_dropped"] == result.tombstones_dropped == 1
+    assert event.details["tombstones_dropped"] == result.tombstones_dropped == 0
     assert event.details["raw_files"] == 0
     assert event.details["log_retention_days"] == get_settings().mail_in_log_retention_days
 

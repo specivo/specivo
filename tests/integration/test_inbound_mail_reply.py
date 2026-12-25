@@ -30,12 +30,14 @@ from specivo.models.watcher import Watcher
 from specivo.services import attachment_service
 from specivo.services.email_change_service import EmailChangeService
 from specivo.services.inbound_mail import pipeline, registry
+from specivo.services.inbound_mail.retention import purge_inbound_mail
 from specivo.services.inbound_mail.settings import (
     AUTH_RESULTS_KEY,
     AUTHSERV_IDS_KEY,
     ENABLED_KEY,
     FROM_MATCH_KEY,
     REPLY_ENABLED_KEY,
+    TOKEN_TTL_MAX_DAYS,
 )
 from specivo.services.journal_service import JournalService
 from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
@@ -202,6 +204,32 @@ async def test_real_reply_creates_one_top_level_email_comment_and_notifies_watch
         world.project.id,
     )
     assert audit.issue_ids == [world.issue.id]
+
+
+@pytest.mark.parametrize("ttl_at_first_purge", [0, 10])
+async def test_restoring_no_expiry_keeps_a_purged_reply_a_duplicate(world, ttl_at_first_purge):
+    await _settings(world.db, {TTL_DAYS: "0"})
+    raw = world.reply()
+    original = await world.deliver(raw)
+    assert original.status == "processed"
+    original_id = original.id
+    purge_at = utcnow() + timedelta(days=max(TOKEN_TTL_MAX_DAYS, get_settings().mail_in_log_retention_days) + 4)
+
+    await _settings(world.db, {TTL_DAYS: str(ttl_at_first_purge)})
+    await purge_inbound_mail(world.db, now=purge_at)
+    assert await world.db.get(InboundMessage, original_id, populate_existing=True) is None
+    await _settings(world.db, {TTL_DAYS: "10"})
+    await purge_inbound_mail(world.db, now=purge_at)
+    await _settings(world.db, {TTL_DAYS: "0"})
+
+    replay = await ingest(world.db, raw)
+    assert replay.message_id != original_id
+    with patch("specivo.core.utils.utcnow", return_value=purge_at):
+        await run_pipeline(world.db, replay.message_id, now=purge_at)
+    row = await world.db.get_one(InboundMessage, replay.message_id, populate_existing=True)
+    assert (row.status, row.reason) == ("ignored", "duplicate")
+    assert len(await world.comments()) == 1
+    assert [audit.event_type for audit in await _audits(world.db)] == ["mail_reply_accepted"]
 
 
 async def test_familiar_headers_without_token_do_not_authorize(world):

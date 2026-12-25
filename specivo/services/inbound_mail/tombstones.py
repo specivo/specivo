@@ -6,18 +6,16 @@ A reply is stopped from posting twice by its dedupe key (issue and
 the reply address may still be valid then (the token lifetime, or never
 expiring). So when the purge deletes such a row it keeps a tombstone (handler,
 sender user, dedupe key, ``processed_at``; nothing from the mail), and the
-handler checks tombstones too. A tombstone goes once ``mail_in.reply_token_ttl_days``
-have passed since ``processed_at`` (the current setting: raising the lifetime
-also lengthens how long older addresses work); with a lifetime of 0 it stays.
+handler checks tombstones too. The current lifetime cannot bound retention:
+changing it to 0 later can make any previously issued address valid again.
+Keep the replay record until the account is deleted.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
-from typing import Any
 
-from sqlalchemy import ColumnElement, Delete, and_, delete, func, select, true
+from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,15 +28,8 @@ DEDUPE_KEY = "reply_dedupe_key"
 TOKEN_MARGIN_DAYS = 2
 
 
-def _still_valid(processed_at: Any, ttl_days: int, now: datetime) -> ColumnElement[bool]:
-    if ttl_days == 0:
-        return true()
-    valid: ColumnElement[bool] = processed_at > now - timedelta(days=ttl_days + TOKEN_MARGIN_DAYS)
-    return valid
-
-
-async def keep_for(session: AsyncSession, message_ids: Sequence[int], *, ttl_days: int, now: datetime) -> int:
-    """Write a tombstone for each row of *message_ids* whose reply address may still be valid; returns how many."""
+async def keep_for(session: AsyncSession, message_ids: Sequence[int]) -> int:
+    """Keep the replay records of the given inbound messages. Return how many were inserted."""
     dedupe_key = InboundMessage.details[DEDUPE_KEY].astext
     source = select(
         InboundMessage.handler,
@@ -52,7 +43,6 @@ async def keep_for(session: AsyncSession, message_ids: Sequence[int], *, ttl_day
         InboundMessage.processed_at.is_not(None),
         InboundMessage.details.has_key(DEDUPE_KEY),
         func.length(dedupe_key) == 64,
-        _still_valid(InboundMessage.processed_at, ttl_days, now),
     )
     stmt = (
         pg_insert(InboundReplyTombstone)
@@ -61,21 +51,6 @@ async def keep_for(session: AsyncSession, message_ids: Sequence[int], *, ttl_day
         .returning(InboundReplyTombstone.id)
     )
     return len((await session.execute(stmt)).scalars().all())
-
-
-def expired_statement(*, ttl_days: int, now: datetime, batch_size: int) -> Delete | None:
-    """One batch of tombstones past the token lifetime, or None when they never expire (lifetime 0)."""
-    if ttl_days == 0:
-        return None
-    batch = (
-        select(InboundReplyTombstone.id)
-        .where(InboundReplyTombstone.processed_at <= now - timedelta(days=ttl_days + TOKEN_MARGIN_DAYS))
-        .order_by(InboundReplyTombstone.processed_at)
-        .limit(batch_size)
-        .with_for_update(skip_locked=True)
-        .scalar_subquery()
-    )
-    return delete(InboundReplyTombstone).where(InboundReplyTombstone.id.in_(batch))
 
 
 async def tombstoned(session: AsyncSession, *, handler: str, sender_user_id: int, dedupe_key: str) -> bool:

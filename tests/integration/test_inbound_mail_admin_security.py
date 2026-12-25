@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -30,7 +29,7 @@ from specivo.models.journal import Journal
 from specivo.models.project import EnabledModule
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services.inbound_mail import message_log, storage, tombstones
+from specivo.services.inbound_mail import message_log, storage
 from specivo.services.inbound_mail.intake import accept
 from specivo.services.inbound_mail.settings import AUTH_RESULTS_KEY, AUTHSERV_IDS_KEY
 from specivo.services.mail_reply_settings import ADDRESS_TEMPLATE, KEY_GENERATION
@@ -362,7 +361,7 @@ async def test_the_author_opening_their_own_original_mail_is_not_audited(
 
 
 # ---------------------------------------------------------------------------
-# Audit round 3: settings, tombstone margin, reprocess lock, log robustness
+# Audit round 3: settings, reprocess lock, log robustness
 # ---------------------------------------------------------------------------
 
 
@@ -428,26 +427,6 @@ async def test_moving_the_key_generation_back_needs_a_confirmation(
     assert "reply_key_generation" in _field_errors(refused)
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["reply_key_generation"] == 2
-
-
-async def test_a_reply_processed_just_over_the_lifetime_ago_still_gets_a_tombstone(db_session: AsyncSession) -> None:
-    sender = UserFactory.build()
-    db_session.add(sender)
-    await db_session.flush()
-    now = utcnow()
-    # The token was issued on the day before, so it still works until the end of today.
-    row = await _stored(db_session, build_message(message_id="<late-reply@mail.example.com>"))
-    row.handler, row.sender_user_id = "reply", sender.id
-    row.details = {tombstones.DEDUPE_KEY: "c" * 64}
-    row.processed_at = now - timedelta(days=90, hours=1)
-    await db_session.commit()
-
-    kept = await tombstones.keep_for(db_session, [row.id], ttl_days=90, now=now)
-    assert kept == 1
-    assert await tombstones.tombstoned(db_session, handler="reply", sender_user_id=sender.id, dedupe_key="c" * 64)
-    assert tombstones.expired_statement(ttl_days=90, now=now, batch_size=10) is not None
-    await db_session.execute(tombstones.expired_statement(ttl_days=90, now=now, batch_size=10))  # type: ignore[arg-type]
-    assert await tombstones.tombstoned(db_session, handler="reply", sender_user_id=sender.id, dedupe_key="c" * 64)
 
 
 async def test_process_again_rereads_the_row_so_a_purge_in_between_wins(
