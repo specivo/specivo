@@ -29,13 +29,25 @@ body {
    children are still defined per-feature (base/metadata) — consolidating them
    is deferred (see ADR-0001). */
 .sp-scrim { display: none; position: fixed; inset: 0; z-index: 1050; background: rgba(0, 0, 0, 0.5); align-items: center; justify-content: center; }
-.sp-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1055; display: flex; flex-direction: column; background: var(--sp-bg-surface); border-radius: var(--sp-border-radius-lg); box-shadow: var(--sp-shadow-lg); padding: var(--sp-space-2xl); width: 100%; max-width: 580px; max-height: 90vh; overflow: hidden; }
+.sp-modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1055; display: flex; flex-direction: column; background: var(--sp-bg-surface); border-radius: var(--sp-border-radius-lg); box-shadow: var(--sp-shadow-lg); padding: var(--sp-space-2xl); width: calc(100% - 2 * var(--sp-space-lg)); max-width: 580px; max-height: 90vh; max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; }
+/* Scrolling: the header and footer keep their height and the body takes the rest and scrolls,
+   also when a <form> wraps body and footer (the form joins the flex column). A dialog without
+   .sp-modal-body scrolls as a whole (overflow-y on .sp-modal above). */
+.sp-modal > form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.sp-modal-header, .sp-modal-footer { flex-shrink: 0; }
 .sp-modal-header { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-space-lg) var(--sp-space-xl); border-bottom: 1px solid var(--sp-border); }
 .sp-modal-header h2 { font-size: var(--sp-font-size-lg); font-weight: 700; font-family: var(--sp-font-display); margin: 0; }
+/* sprints.css gives a bare `.sp-modal h2` a bottom margin; a title in the header stays centred. */
+.sp-modal .sp-modal-header h2 { margin: 0; }
 .sp-modal-close { background: none; border: none; font-size: 24px; color: var(--sp-text-muted); cursor: pointer; padding: 0; line-height: 1; }
 .sp-modal-close:hover { color: var(--sp-text-primary); }
-.sp-modal-body { padding: var(--sp-space-xl); }
+.sp-modal-body { padding: var(--sp-space-xl); flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .sp-modal-footer { display: flex; justify-content: flex-end; gap: var(--sp-space-sm); padding: var(--sp-space-md) var(--sp-space-xl); border-top: 1px solid var(--sp-border); }
+/* Short screens (a 13" laptop leaves about 640px): less frame around the dialog, more room for
+   the fields. */
+@media (max-height: 720px) {
+  .sp-modal { padding: var(--sp-space-md); max-height: calc(100vh - 2 * var(--sp-space-md)); max-height: calc(100dvh - 2 * var(--sp-space-md)); }
+}
 .btn-close { filter: none; opacity: 0.5; }
 .btn-close:hover { opacity: 1; }
 
