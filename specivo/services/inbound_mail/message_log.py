@@ -100,7 +100,10 @@ def decode_cursor(cursor: str) -> tuple[datetime, int]:
         at = datetime.fromisoformat(stamp)
         if at.tzinfo is None:
             raise ValueError("naive")
-        return at, int(row_id)
+        position = int(row_id)
+        if not 0 < position < 2**63:
+            raise ValueError("out of range")
+        return at, position
     except (binascii.Error, UnicodeDecodeError, ValueError) as exc:
         raise ValidationError(_("This page link is not valid any more"), field="cursor") from exc
 
@@ -114,7 +117,7 @@ def _filtered(stmt: Select[Any], wanted: LogFilter) -> Select[Any]:
         stmt = stmt.where(InboundMessage.source_id == wanted.source_id)
     if wanted.since is not None:
         stmt = stmt.where(InboundMessage.received_at >= datetime.combine(wanted.since, time.min, tzinfo=UTC))
-    if wanted.until is not None:
+    if wanted.until is not None and wanted.until < date.max:  # the last day there is: no upper bound
         end = datetime.combine(wanted.until, time.min, tzinfo=UTC) + timedelta(days=1)
         stmt = stmt.where(InboundMessage.received_at < end)
     return stmt
@@ -241,8 +244,10 @@ async def reprocess(
 ) -> None:
     """Process a final ``failed`` *message* again from the start; audited. Does not commit.
 
-    Raises ``ValidationError`` for any other message.
+    Raises ``ValidationError`` for any other message. The row is locked first,
+    so a purge of its raw file at the same time cannot slip in between.
     """
+    await session.refresh(message, with_for_update=True)
     if not can_reprocess(message):
         if message.status != InboundStatus.FAILED.value:
             raise ValidationError(_("Only a failed message can be processed again"), field="status")

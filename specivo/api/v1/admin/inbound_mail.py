@@ -172,7 +172,7 @@ def message_detail_out(row: message_log.LogRow, reply_template: str) -> InboundM
         attempts=message.attempts,
         next_attempt_at=message.next_attempt_at,
         processed_at=message.processed_at,
-        error=message.error,
+        error=settings_admin.redact_text(message.error),
         details=details,
     )
 

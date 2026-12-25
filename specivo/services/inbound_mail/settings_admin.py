@@ -30,6 +30,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from email.utils import parseaddr
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
@@ -40,6 +41,7 @@ from specivo.core.config import get_settings
 from specivo.core.i18n import gettext as _
 from specivo.models.user import User
 from specivo.services.inbound_mail import settings as mail_in
+from specivo.services.inbound_mail import tombstones
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.settings_service import SettingsService
 
@@ -111,13 +113,18 @@ def redact_address(address: str, template: str) -> str:
     """
     local, at, domain = address.rpartition("@")
     if not at:
-        return address
+        return _LOOSE_TOKEN.sub(REDACTED, address)
     if mail_reply_token.validate_template(template):
         t_local, _at, _domain = template.lower().rpartition("@")
         before, _tok, after = t_local.partition("{token}")
         if _template_pattern(template).fullmatch(address.lower()):
             return f"{local[: len(before)]}{REDACTED}{local[len(local) - len(after) :]}@{domain}"
-    return f"{_LOOSE_TOKEN.sub(REDACTED, local)}@{domain}"
+    return _LOOSE_TOKEN.sub(REDACTED, f"{local}@{domain}")
+
+
+def redact_text(text: str | None) -> str | None:
+    """*text* (an error line, say) with every token-shaped run replaced by ``***``."""
+    return None if text is None else _LOOSE_TOKEN.sub(REDACTED, text)
 
 
 def _base_address(template: str) -> str:
@@ -139,11 +146,12 @@ async def _template_error(session: AsyncSession, template: str) -> str | None:
     if not mail_reply_token.validate_template(template):
         return _("Use one address with {token} once in the part before the @, for example reply+{token}@example.com")
     pattern = _template_pattern(template)
-    smtp_from = get_settings().smtp_from.strip().lower()
-    if pattern.fullmatch(smtp_from):
+    base = _base_address(template)
+    smtp_from = parseaddr(get_settings().smtp_from)[1].strip().lower()
+    # Plus-addressing into the sending mailbox would deliver every reply (a credential) and every bounce there.
+    if smtp_from and (smtp_from == base or pattern.fullmatch(smtp_from)):
         return _("A reply address must not be the address notifications are sent from (SMTP_FROM)")
     domain = template.lower().rpartition("@")[2]
-    base = _base_address(template)
     for email in await _person_addresses(session, domain):
         if email == base or pattern.fullmatch(email):
             return _("A reply address must not be a person's address: replies would go to their mailbox")
@@ -154,7 +162,8 @@ def _ttl_error(days: int) -> str | None:
     if type(days) is not int or not 0 <= days <= mail_in.TOKEN_TTL_MAX_DAYS:
         return _("Enter a whole number of days from 0 to %(max)d") % {"max": mail_in.TOKEN_TTL_MAX_DAYS}
     retention = get_settings().mail_in_log_retention_days
-    if days > retention:
+    # A token works to the end of its issue day plus the lifetime: the log must outlast that.
+    if days + tombstones.TOKEN_MARGIN_DAYS > retention:
         return _(
             "A reply address cannot stay valid longer than the message log is kept "
             "(MAIL_IN_LOG_RETENTION_DAYS, %(days)d days): the log is what stops a reply being posted twice"
@@ -177,7 +186,11 @@ def _generation_errors(change: SettingsChange, current: mail_in.MailInSettings) 
         errors["reply_key_generation"] = _("Enter a whole number from 1 to %(max)d") % {
             "max": mail_in.KEY_GENERATION_MAX
         }
-    elif abs(generation - current.reply_key_generation) > 1 and not change.confirm_generation_jump:
+    elif generation < current.reply_key_generation and not change.confirm_generation_jump:
+        errors["reply_key_generation"] = _(
+            "Moving the key generation back makes reply addresses that were revoked work again. Confirm it to save it."
+        )
+    elif generation - current.reply_key_generation > 1 and not change.confirm_generation_jump:
         errors["reply_key_generation"] = _(
             "Moving the key generation by more than one gives older reply addresses no grace period. "
             "Confirm the jump to save it."

@@ -12,13 +12,17 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.config import get_settings
+from specivo.core.exceptions import ValidationError
 from specivo.core.utils import utcnow
 from specivo.models.inbound_mail import InboundMessage, MailSource
 from specivo.models.issue import Issue
@@ -26,10 +30,10 @@ from specivo.models.journal import Journal
 from specivo.models.project import EnabledModule
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.user import User
-from specivo.services.inbound_mail import storage
+from specivo.services.inbound_mail import message_log, storage, tombstones
 from specivo.services.inbound_mail.intake import accept
 from specivo.services.inbound_mail.settings import AUTH_RESULTS_KEY, AUTHSERV_IDS_KEY
-from specivo.services.mail_reply_settings import ADDRESS_TEMPLATE
+from specivo.services.mail_reply_settings import ADDRESS_TEMPLATE, KEY_GENERATION
 from specivo.services.settings_service import SettingsService
 from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.testing.inbound_mail import build_message, enable_mail_in, run_pipeline
@@ -46,7 +50,7 @@ pytestmark = [
 ]
 
 TEMPLATE = "replies+{token}@example.org"
-TOKEN = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklm"  # noqa: S105 - token-shaped sample, 45 chars
+TOKEN = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklm"
 AUTH_HEADER = ("Authentication-Results", "mx.example.org; dmarc=pass header.from=example.com")
 
 
@@ -355,3 +359,115 @@ async def test_the_author_opening_their_own_original_mail_is_not_audited(
     assert resp.status_code == 200, resp.text
     assert resp.content == raw
     assert await _raw_reads(db_session) == []
+
+
+# ---------------------------------------------------------------------------
+# Audit round 3: settings, tombstone margin, reprocess lock, log robustness
+# ---------------------------------------------------------------------------
+
+
+async def _put_settings(client: AsyncClient, **values: object):
+    return await client.put("/api/v1/admin/inbound-mail/settings/", json=values)
+
+
+def _field_errors(resp) -> dict[str, str]:
+    return resp.json()["errors"][0]["details"]["errors"]
+
+
+@pytest.mark.parametrize("smtp_from", ["noreply@example.com", "Specivo <NoReply@example.com>"])
+async def test_a_template_plus_addressed_into_smtp_from_is_refused(
+    admin_browser_client: AsyncClient, monkeypatch: pytest.MonkeyPatch, smtp_from: str
+) -> None:
+    monkeypatch.setattr(get_settings(), "smtp_from", smtp_from)
+
+    resp = await _put_settings(admin_browser_client, reply_address_template="noreply+{token}@example.com")
+
+    assert resp.status_code == 422, resp.text
+    assert "SMTP_FROM" in _field_errors(resp)["reply_address_template"]
+
+
+async def test_a_token_lifetime_the_log_cannot_outlast_by_two_days_is_refused(
+    admin_browser_client: AsyncClient,
+) -> None:
+    retention = get_settings().mail_in_log_retention_days
+
+    refused = await _put_settings(admin_browser_client, reply_token_ttl_days=retention - 1)
+    allowed = await _put_settings(admin_browser_client, reply_token_ttl_days=retention - 2)
+
+    assert refused.status_code == 422, refused.text
+    assert "reply_token_ttl_days" in _field_errors(refused)
+    assert allowed.status_code == 200, allowed.text
+
+
+async def test_moving_the_key_generation_back_needs_a_confirmation(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await SettingsService().set_many(db_session, {KEY_GENERATION: "3"})
+    await db_session.commit()
+
+    refused = await _put_settings(admin_browser_client, reply_key_generation=2)
+    confirmed = await _put_settings(admin_browser_client, reply_key_generation=2, confirm_generation_jump=True)
+
+    assert refused.status_code == 422, refused.text
+    assert "reply_key_generation" in _field_errors(refused)
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["reply_key_generation"] == 2
+
+
+async def test_a_reply_processed_just_over_the_lifetime_ago_still_gets_a_tombstone(db_session: AsyncSession) -> None:
+    sender = UserFactory.build()
+    db_session.add(sender)
+    await db_session.flush()
+    now = utcnow()
+    # The token was issued on the day before, so it still works until the end of today.
+    row = await _stored(db_session, build_message(message_id="<late-reply@mail.example.com>"))
+    row.handler, row.sender_user_id = "reply", sender.id
+    row.details = {tombstones.DEDUPE_KEY: "c" * 64}
+    row.processed_at = now - timedelta(days=90, hours=1)
+    await db_session.commit()
+
+    kept = await tombstones.keep_for(db_session, [row.id], ttl_days=90, now=now)
+    assert kept == 1
+    assert await tombstones.tombstoned(db_session, handler="reply", sender_user_id=sender.id, dedupe_key="c" * 64)
+    assert tombstones.expired_statement(ttl_days=90, now=now, batch_size=10) is not None
+    await db_session.execute(tombstones.expired_statement(ttl_days=90, now=now, batch_size=10))  # type: ignore[arg-type]
+    assert await tombstones.tombstoned(db_session, handler="reply", sender_user_id=sender.id, dedupe_key="c" * 64)
+
+
+async def test_process_again_rereads_the_row_so_a_purge_in_between_wins(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    row = await _stored(db_session, build_message(message_id="<failed@mail.example.com>"))
+    row.status, row.reason = "failed", "pipeline_error"
+    await db_session.commit()
+    # A purge removes the file after the row was loaded, behind the loaded object's back.
+    await db_session.execute(update(InboundMessage).where(InboundMessage.id == row.id).values(raw_path=None))
+
+    with pytest.raises(ValidationError):
+        await message_log.reprocess(db_session, row, actor=admin_browser_client.state.user)  # type: ignore[attr-defined]
+
+    assert (await db_session.get_one(InboundMessage, row.id, populate_existing=True)).status == "failed"
+
+
+async def test_token_shaped_text_is_redacted_in_odd_recipients_and_the_error(
+    admin_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    await SettingsService().set_many(db_session, {ADDRESS_TEMPLATE: TEMPLATE})
+    row = await _stored(db_session, build_message(), envelope_to=[f"undisclosed {TOKEN}", f"x@{TOKEN}.example.org"])
+    row.error = f"SMTP said: unknown user replies+{TOKEN}"
+    await db_session.commit()
+
+    resp = await admin_client.get(f"/api/v1/admin/inbound-mail/messages/{row.id}/")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["envelope_to"] == ["undisclosed ***", "x@***.example.org"]
+    assert TOKEN not in resp.text
+
+
+async def test_extreme_log_filters_answer_without_a_server_error(admin_client: AsyncClient) -> None:
+    far = await admin_client.get("/api/v1/admin/inbound-mail/messages/", params={"until": "9999-12-31"})
+    huge = base64.urlsafe_b64encode(f"{utcnow().isoformat()}|{2**70}".encode()).decode().rstrip("=")
+    cursor = await admin_client.get("/api/v1/admin/inbound-mail/messages/", params={"cursor": huge})
+
+    assert far.status_code == 200, far.text
+    assert cursor.status_code == 422, cursor.text

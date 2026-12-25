@@ -25,12 +25,15 @@ from specivo.models.inbound_mail import InboundMessage, InboundReplyTombstone
 
 #: The ``details`` key a handler records its dedupe key under.
 DEDUPE_KEY = "reply_dedupe_key"
+#: Days added to the token lifetime: a token works to the end of its issue day (UTC) plus the
+#: lifetime, and the reply may have been processed up to a day after it was issued (clock skew).
+TOKEN_MARGIN_DAYS = 2
 
 
 def _still_valid(processed_at: Any, ttl_days: int, now: datetime) -> ColumnElement[bool]:
     if ttl_days == 0:
         return true()
-    valid: ColumnElement[bool] = processed_at > now - timedelta(days=ttl_days)
+    valid: ColumnElement[bool] = processed_at > now - timedelta(days=ttl_days + TOKEN_MARGIN_DAYS)
     return valid
 
 
@@ -66,7 +69,7 @@ def expired_statement(*, ttl_days: int, now: datetime, batch_size: int) -> Delet
         return None
     batch = (
         select(InboundReplyTombstone.id)
-        .where(InboundReplyTombstone.processed_at <= now - timedelta(days=ttl_days))
+        .where(InboundReplyTombstone.processed_at <= now - timedelta(days=ttl_days + TOKEN_MARGIN_DAYS))
         .order_by(InboundReplyTombstone.processed_at)
         .limit(batch_size)
         .with_for_update(skip_locked=True)
