@@ -363,6 +363,8 @@ class _Bounded:
 
 
 class _PlainConnection(_Bounded, imaplib.IMAP4):
+    _tls_established: bool
+
     def __init__(
         self, host: str, port: int, *, address: str, max_literal: int, timeout: float, command_seconds: float
     ) -> None:
@@ -371,6 +373,37 @@ class _PlainConnection(_Bounded, imaplib.IMAP4):
 
     def _create_socket(self, timeout: float | None) -> socket.socket:
         return self._connect_socket(timeout)
+
+    def starttls(self, ssl_context: ssl.SSLContext | None = None) -> tuple[Literal["OK"], list[None]]:
+        """Upgrade to TLS; nothing read in plain text outlives the upgrade.
+
+        Bytes the server sent after its ``OK`` (still in the read buffer) would
+        be read as if they came over TLS, so they end the connection. What was
+        learnt before TLS (untagged answers, capabilities) is dropped, and the
+        capabilities are asked for again over TLS.
+        """
+        if self._tls_established:
+            raise self.abort("TLS session already established")
+        if "STARTTLS" not in self.capabilities:
+            raise self.abort("TLS not supported by server")
+        context = ssl_context or ssl.create_default_context()
+        typ, data = self._simple_command("STARTTLS")
+        if typ != "OK":
+            raise self.error("Couldn't establish TLS session")
+        if any(self._readbuf):
+            raise ImapError("The server sent more in plain text after accepting STARTTLS", "tls")
+        self._readbuf = []
+        self.untagged_responses = {}
+        self.capabilities = ()
+        self.sock = context.wrap_socket(self.sock, server_hostname=self.host)
+        self._file = self.sock.makefile("rb")
+        self._tls_established = True
+        typ, data = self._simple_command("CAPABILITY")
+        _typ, answer = self._untagged_response(typ, data, "CAPABILITY")
+        if typ != "OK" or not answer or answer[-1] is None:
+            raise self.error("no CAPABILITY response from server")
+        self.capabilities = tuple(str(answer[-1], "ascii", "replace").upper().split())
+        return "OK", [None]
 
 
 class _TlsConnection(_Bounded, imaplib.IMAP4_SSL):

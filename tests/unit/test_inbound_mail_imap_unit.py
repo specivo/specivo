@@ -721,3 +721,116 @@ def test_a_search_that_finds_mail_reports_no_empty_range(monkeypatch: pytest.Mon
     assert mailbox.uids_after(0, 10) == [1]
     assert (mailbox.search_stopped, mailbox.empty_through) == (None, None)
 
+
+# ---------------------------------------------------------------------------
+# STARTTLS: nothing read in plain text may outlive the upgrade
+# ---------------------------------------------------------------------------
+
+
+class _StartTlsServer:
+    """Offers STARTTLS on 127.0.0.1; with *pipeline*, sends a forged CAPABILITY right after its OK."""
+
+    def __init__(self, *, pipeline: bool) -> None:
+        import threading
+
+        self.pipeline = pipeline
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(1)
+        self.port = self.listener.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self) -> None:
+        connection, _ = self.listener.accept()
+        with connection, contextlib.suppress(OSError):
+            connection.settimeout(3)
+            connection.sendall(b"* OK IMAP4rev1 ready\r\n")
+            reader = connection.makefile("rb")
+            while line := reader.readline():
+                tag, _, command = line.strip().partition(b" ")
+                if command.upper() == b"CAPABILITY":
+                    connection.sendall(b"* CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED\r\n" + tag + b" OK done\r\n")
+                elif command.upper() == b"STARTTLS":
+                    forged = b"* CAPABILITY IMAP4rev1 AUTH=PLAIN\r\n" if self.pipeline else b""
+                    connection.sendall(tag + b" OK begin TLS now\r\n" + forged)
+                    reader.read(1)  # the client's TLS hello, or nothing
+                    return
+                else:
+                    connection.sendall(tag + b" BAD unexpected\r\n")
+
+    def close(self) -> None:
+        self.listener.close()
+        self.thread.join(timeout=5)
+
+
+class _StopAtWrapError(Exception):
+    pass
+
+
+@pytest.fixture
+def tls_wraps(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
+    """Records each TLS wrap (its server name) and stops there: the test servers speak no TLS."""
+    wrapped: list[str | None] = []
+
+    class _Context:
+        def wrap_socket(self, sock: object, server_hostname: str | None = None) -> object:
+            wrapped.append(server_hostname)
+            raise _StopAtWrapError
+
+    monkeypatch.setattr(imap_client.ssl, "create_default_context", _Context)
+    return wrapped
+
+
+def test_starttls_aborts_when_plain_text_follows_its_ok(tls_wraps: list[str | None]) -> None:
+    server = _StartTlsServer(pipeline=True)
+    try:
+        config = imap_config(host="imap.example.com", port=server.port, tls="starttls")
+        with pytest.raises(ImapError) as refused:
+            open_connection(config, 5.0, "127.0.0.1")
+    finally:
+        server.close()
+    assert refused.value.reason == "tls"
+    assert tls_wraps == []  # never upgraded on top of the forged answer
+
+
+def test_starttls_upgrades_with_the_host_name_when_nothing_follows_its_ok(tls_wraps: list[str | None]) -> None:
+    server = _StartTlsServer(pipeline=False)
+    try:
+        config = imap_config(host="imap.example.com", port=server.port, tls="starttls")
+        with pytest.raises(_StopAtWrapError):
+            open_connection(config, 5.0, "127.0.0.1")
+    finally:
+        server.close()
+    assert tls_wraps == ["imap.example.com"]
+
+
+def test_starttls_drops_what_was_learnt_before_tls_and_asks_again() -> None:
+    connection = object.__new__(imap_client._PlainConnection)
+    sent: list[str] = []
+    connection.capabilities = ("IMAP4REV1", "STARTTLS")
+    connection.untagged_responses = {"CAPABILITY": [b"IMAP4rev1 AUTH=PLAIN"]}
+    connection._readbuf = [b""]
+    connection._tls_established = False
+    connection.debug = 0
+    connection.host = "imap.example.com"
+    connection.sock = socket.socket()
+
+    def simple_command(name: str, *args: str) -> tuple[str, list[bytes]]:
+        sent.append(name)
+        if name == "CAPABILITY":
+            assert connection.untagged_responses == {}, "a plain-text answer survived the upgrade"
+            connection.untagged_responses["CAPABILITY"] = [b"IMAP4rev1 AUTH=PLAIN UIDPLUS"]
+        return "OK", [b"done"]
+
+    class _Context:
+        def wrap_socket(self, sock: socket.socket, server_hostname: str | None = None) -> socket.socket:
+            return sock
+
+    connection._simple_command = simple_command  # type: ignore[method-assign]
+    try:
+        connection.starttls(ssl_context=_Context())  # type: ignore[arg-type]
+    finally:
+        connection.sock.close()
+    assert sent == ["STARTTLS", "CAPABILITY"]
+    assert connection.capabilities == ("IMAP4REV1", "AUTH=PLAIN", "UIDPLUS")
