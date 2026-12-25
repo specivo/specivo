@@ -2915,10 +2915,17 @@ msgstr "提出此提议后转录稿已更改，请重新提议"
 msgid "A cited passage was redacted since this was proposed; reject it"
 msgstr "提出此提议后，其引用的某个段落已被遮蔽，请驳回它"
 
-#: specivo/services/meeting_proposal_accept.py:155
-#, python-format
-msgid "This proposal was already %(status)s"
-msgstr "此提议的状态已是 %(status)s"
+#: specivo/services/meeting_proposal_accept.py:154
+msgid "This proposal was already accepted."
+msgstr "此提议已被接受。"
+
+#: specivo/services/meeting_proposal_accept.py:156
+msgid "This proposal was already rejected."
+msgstr "此提议已被驳回。"
+
+#: specivo/services/meeting_proposal_accept.py:157
+msgid "This proposal was already decided."
+msgstr "此提议已处理。"
 
 #: specivo/services/meeting_proposal_accept.py:202
 msgid "The assignee is not a user you may name"

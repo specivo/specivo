@@ -3123,10 +3123,17 @@ msgstr ""
 "Цитируемый фрагмент скрыли после того, как это предложили; отклоните "
 "предложение"
 
-#: specivo/services/meeting_proposal_accept.py:155
-#, python-format
-msgid "This proposal was already %(status)s"
-msgstr "Это предложение уже обработано (%(status)s)"
+#: specivo/services/meeting_proposal_accept.py:154
+msgid "This proposal was already accepted."
+msgstr "Это предложение уже принято."
+
+#: specivo/services/meeting_proposal_accept.py:156
+msgid "This proposal was already rejected."
+msgstr "Это предложение уже отклонено."
+
+#: specivo/services/meeting_proposal_accept.py:157
+msgid "This proposal was already decided."
+msgstr "По этому предложению уже принято решение."
 
 #: specivo/services/meeting_proposal_accept.py:202
 msgid "The assignee is not a user you may name"
