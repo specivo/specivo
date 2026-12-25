@@ -27,7 +27,8 @@ One run of one source (:func:`poll_source`):
 5. A message the server will not give (a ``NO`` to its fetch, a form the
    poller cannot read, more than one command may take) fails the run. After
    :data:`STUCK_AFTER` such runs in a row on the same message, each with the
-   whole run for it, the poller passes it: marked seen, never moved or
+   whole run for it, and at least :data:`STUCK_MIN_SECONDS` after the first,
+   the poller passes it: marked seen, never moved or
    deleted, named in the source's note and kept in ``state["passed"]``, and
    the cursor moves on. Only the read of the message counts: never the
    network, the run's time running out, a server-side refusal (``BAD``, RFC
@@ -106,6 +107,9 @@ CHECK_LIFETIME_SECONDS = 60.0
 CONNECTION_GRACE_SECONDS = 30.0
 #: Runs in a row failing on the same message after which the poller passes it.
 STUCK_AFTER = 3
+#: And at least this long after the first of those runs, in seconds: a short outage, a slow
+#: spell or a loop of ``poll`` commands never passes a message.
+STUCK_MIN_SECONDS = 6 * 3600
 #: Passed UIDs kept in the source's ``state``, the latest last.
 PASSED_KEPT = 20
 
@@ -290,11 +294,16 @@ async def _open_folder(session: AsyncSession, run: _Run) -> None:
 
 
 async def _reopen(run: _Run) -> None:
-    """A new connection on the same folder, after the server sent a literal past the cap (that one cannot go on)."""
+    """A new connection on the same folder, after the server sent a literal past the cap (that one cannot go on).
+
+    Its failures are the connection's, never the message's.
+    """
+    uid, run.current_uid = run.current_uid, None
     await run.open()
     uidvalidity, _count = await asyncio.to_thread(run.box.select, run.snapshot.config.folder)
     if uidvalidity != run.state.get("uidvalidity"):
         raise ImapError("The folder changed while it was read; the next run reads it again", "folder_changed")
+    run.current_uid = uid
 
 
 async def _read(run: _Run, uid: int, size: int | None) -> tuple[bytes | None, int | None]:
@@ -378,6 +387,17 @@ def _attempts(run: _Run, uid: int) -> int:
     return 0
 
 
+def _due_to_pass(run: _Run, uid: int) -> bool:
+    """Message *uid* failed :data:`STUCK_AFTER` runs in a row, the first :data:`STUCK_MIN_SECONDS` ago."""
+    if _attempts(run, uid) < STUCK_AFTER:
+        return False
+    try:
+        since = datetime.fromisoformat(str(run.state["stuck"]["since"]))
+    except KeyError, ValueError:
+        return False
+    return (utcnow() - since).total_seconds() >= STUCK_MIN_SECONDS
+
+
 def _counts_against_message(exc: BaseException) -> bool:
     """A failure of the message itself, not of the network, the server, the folder or the run's time."""
     if isinstance(exc, LifetimeOverError):
@@ -392,7 +412,9 @@ async def _count_failure(session: AsyncSession, run: _Run, exc: BaseException) -
     uid = run.current_uid
     if uid is None or uid != run.first_uid or not _counts_against_message(exc):
         return
-    run.state["stuck"] = {"uid": uid, "attempts": _attempts(run, uid) + 1}
+    attempts = _attempts(run, uid)
+    since = run.state["stuck"].get("since") if attempts else None
+    run.state["stuck"] = {"uid": uid, "attempts": attempts + 1, "since": since or utcnow().isoformat()}
     await session.rollback()
     await _save_cursor(session, run)
 
@@ -432,7 +454,7 @@ async def _read_folder(session: AsyncSession, run: _Run) -> None:
         if run.clock() >= run.deadline:
             run.result.stopped = "time"
             return
-        if _attempts(run, uid) >= STUCK_AFTER:
+        if _due_to_pass(run, uid):
             await _pass(session, run, uid)
             continue
         run.first_uid = uid if run.first_uid is None else run.first_uid

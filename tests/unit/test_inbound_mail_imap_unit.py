@@ -508,7 +508,9 @@ def test_tls_checks_the_certificate_against_the_host_name(monkeypatch: pytest.Mo
 
 def test_a_literal_past_the_cap_is_refused_before_it_is_read() -> None:
     connection = object.__new__(imap_client._PlainConnection)
-    connection._max_literal = 100
+    connection._setup("8.8.4.4", 100, 5.0, 100.0)
+    connection.allow(1000)  # never more than the message cap
+    connection._start_budget()
     with pytest.raises(imap_client.LiteralTooLargeError):
         connection.read(101)
 
@@ -928,6 +930,8 @@ def test_each_command_starts_with_the_full_socket_timeout() -> None:
 def test_a_second_literal_past_the_budget_is_refused_before_it_is_read() -> None:
     connection = object.__new__(imap_client._PlainConnection)
     connection._setup("8.8.4.4", 100, 5.0, 100.0)
+    connection.allow(100)
+    connection._start_budget()
     connection._readbuf = []
     connection._spent = 100 + imap_wire.ANSWER_ALLOWANCE - 10
     with pytest.raises(imap_client.LiteralTooLargeError):
@@ -1109,3 +1113,152 @@ def test_a_refusal_says_whether_it_is_about_the_message(answer: tuple[str, list[
     with pytest.raises(ImapError) as refused:
         imap_client._ok(answer, "UID FETCH")
     assert refused.value.reason == reason
+
+
+# ---------------------------------------------------------------------------
+# Per-command budgets, refusals as imaplib raises them, redaction of encoded forms
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reason"),
+    [
+        (b"BAD Error in IMAP command", "bad_command"),
+        (b"BAD [SERVERBUG] internal error", "server_busy"),
+        (b"NO [UNAVAILABLE] try later", "server_busy"),
+        (b"NO Some messages could not be FETCHed", "imap_error"),
+    ],
+)
+def test_a_refused_fetch_is_classified_as_imaplib_raises_it(scripted, refusal: bytes, reason: str) -> None:
+    server = scripted({1: _SMALL})
+    server.fetch_refusal = refusal
+    mailbox = _open_real(server.port)
+    with pytest.raises(ImapError) as refused:
+        mailbox.fetch(1)
+    assert refused.value.reason == reason
+
+
+def test_a_command_other_than_the_body_fetch_gets_a_small_budget(scripted) -> None:
+    server = scripted({1: _SMALL})
+    server.select_flood = 300 * 1024  # far under the message cap, far over what SELECT needs
+    from tests.fixtures import imap_socket_server as wire
+
+    config = imap_config(host="imap.example.com", port=server.port, tls="none", username=wire.USERNAME)
+    mailbox = Mailbox.open(config, wire.PASSWORD, timeout=5.0, address="127.0.0.1")
+    with pytest.raises(imap_client.LiteralTooLargeError):
+        mailbox.select("INBOX")
+
+
+def test_the_body_fetch_still_gets_the_message_cap(scripted) -> None:
+    big = _SMALL.replace(b"body", b"b" * (300 * 1024))
+    server = scripted({1: big})
+    mailbox = _open_real(server.port)
+    assert mailbox.fetch(1) == big
+
+
+def test_too_many_untagged_lines_in_one_answer_end_the_command(scripted) -> None:
+    server = scripted({1: _SMALL})
+    server.many_untagged = 20_000  # 100 KB: inside the byte budget, far too many entries
+    mailbox = _open_real(server.port)
+    with pytest.raises(imap_client.LiteralTooLargeError):
+        mailbox.fetch(1)
+
+
+def test_a_huge_uidvalidity_or_message_count_is_malformed_not_a_crash() -> None:
+    server = FakeServer()
+    mailbox = Mailbox.open(imap_config(), PASSWORD, timeout=5.0, address="8.8.4.4", connect=server.connector())
+    answer = mailbox._connection.response
+
+    def response(code: str):
+        return (code, [b"9" * 5000]) if code == "UIDVALIDITY" else answer(code)
+
+    mailbox._connection.response = response  # type: ignore[method-assign]
+    with pytest.raises(ImapError):
+        mailbox.select("INBOX")
+
+    mailbox = Mailbox.open(imap_config(), PASSWORD, timeout=5.0, address="8.8.4.4", connect=server.connector())
+    select = mailbox._connection.select
+    mailbox._connection.select = lambda folder: (select(folder)[0], [b"9" * 5000])  # type: ignore[method-assign]
+    with pytest.raises(ImapError):
+        mailbox.select("INBOX")
+
+
+def test_a_line_past_imaplibs_limit_ends_the_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(imap_wire, "_MAXLINE", 10)
+    connection = object.__new__(imap_client._PlainConnection)
+    connection._setup("8.8.4.4", 100, 5.0, 100.0)
+    connection._readbuf = [b"x" * 50 + b"\r\n"]
+    with pytest.raises(imap_client.LiteralTooLargeError):
+        connection.readline()
+    assert connection.refusal == "literal"
+
+
+def test_the_password_is_cut_out_in_the_forms_it_is_sent_in() -> None:
+    import base64 as b64
+
+    password = 'Tide"pool\\42'
+    config = imap_config()
+    quoted = '"Tide\\"pool\\\\42"'
+    plain = b64.b64encode(f"\0{config.username}\0{password}".encode()).decode()
+    for echoed in (quoted, plain, 'Tide"pool\r\n\\42'):
+        text = describe_failure(ImapError(f"NO you sent {echoed} which is wrong"), config, password)
+        assert "pool" not in text, echoed
+        assert plain not in text
+
+
+def test_a_refused_starttls_never_shows_the_servers_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+
+    def serve() -> None:
+        connection, _ = listener.accept()
+        with connection, contextlib.suppress(OSError):
+            connection.settimeout(3)
+            connection.sendall(b"* OK [CAPABILITY IMAP4rev1 STARTTLS] ready\r\n")
+            reader = connection.makefile("rb")
+            while line := reader.readline():
+                tag, _, command = line.strip().partition(b" ")
+                if command.upper() == b"STARTTLS":
+                    connection.sendall(tag + b" BAD evil-banner-text\r\n")
+                else:
+                    connection.sendall(b"* CAPABILITY IMAP4rev1 STARTTLS\r\n" + tag + b" OK done\r\n")
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(ImapError) as refused:
+            open_connection(imap_config(host="imap.example.com", port=port, tls="starttls"), 5.0, "127.0.0.1")
+    finally:
+        listener.close()
+        thread.join(timeout=5)
+    assert refused.value.reason == "tls"
+    assert "evil" not in str(refused.value)
+
+
+def test_a_failed_handshake_closes_the_tls_socket() -> None:
+    closed: list[bool] = []
+
+    class _Tls:
+        def settimeout(self, value: float | None) -> None:
+            pass
+
+        def do_handshake(self) -> None:
+            raise ssl.SSLError("handshake failed")
+
+        def close(self) -> None:
+            closed.append(True)
+
+    class _Context:
+        def wrap_socket(self, sock: object, **kwargs: object) -> object:
+            return _Tls()
+
+    connection = object.__new__(imap_client._PlainConnection)
+    connection._setup("8.8.4.4", 100, 5.0, 100.0)
+    connection.host = "imap.example.com"
+    with pytest.raises(ssl.SSLError):
+        connection._wrap_tls(object(), _Context())  # type: ignore[arg-type]
+    assert closed == [True]

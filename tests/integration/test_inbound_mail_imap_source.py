@@ -57,6 +57,12 @@ def _internal_server_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "mail_in_imap_allow_private_networks", True)
 
 
+@pytest.fixture
+def quick_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message may be passed as soon as it failed often enough (no wait of hours)."""
+    monkeypatch.setattr(imap, "STUCK_MIN_SECONDS", 0)
+
+
 def _resolving_to(monkeypatch: pytest.MonkeyPatch, *addresses: str) -> None:
     from specivo.core import net_safety
 
@@ -963,6 +969,7 @@ async def test_an_oversized_message_whose_header_cannot_be_read_is_recorded_not_
     assert server.message(1).flags == {"\\Seen"}
 
 
+@pytest.mark.usefixtures("quick_pass")
 async def test_a_message_that_fails_again_and_again_is_passed_and_left_in_the_mailbox(
     db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
 ) -> None:
@@ -1053,6 +1060,7 @@ async def test_a_server_side_refusal_never_counts_against_the_message(
     assert "stuck" not in (await _source(db_session, source.id)).state
 
 
+@pytest.mark.usefixtures("quick_pass")
 async def test_a_pass_is_noted_even_when_a_later_message_fails(
     db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
 ) -> None:
@@ -1085,6 +1093,7 @@ async def test_a_refused_size_batch_does_not_stall_the_mailbox(
     assert (result.stored, result.error) == (1, None)
 
 
+@pytest.mark.usefixtures("quick_pass")
 async def test_a_pass_whose_mark_seen_fails_still_moves_the_cursor(
     db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1104,3 +1113,40 @@ async def test_a_pass_whose_mark_seen_fails_still_moves_the_cursor(
 
     assert result.passed == [1]
     assert (await _source(db_session, source.id)).state["last_uid"] == 1
+
+
+async def test_a_message_is_not_passed_before_it_failed_for_hours(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    server.unreadable.add(1)
+
+    results = [await _poll(db_session, db_engine, server, source.id, force=True) for _ in range(imap.STUCK_AFTER + 2)]
+
+    assert all(r.passed == [] for r in results)
+    stuck = (await _source(db_session, source.id)).state["stuck"]
+    assert (stuck["uid"], stuck["attempts"]) == (1, imap.STUCK_AFTER + 2)
+
+
+@pytest.mark.usefixtures("quick_pass")
+async def test_a_failed_reconnect_never_counts_against_the_message(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
+    source = await imap_source(db_session)
+    server.add(_big(1))
+    server.lie_about_size[1] = 900
+    server.ignore_partial = True  # the body fetch is cut off, then the poller reconnects
+    connector = server.connector()
+
+    def connect(config, timeout, address, *, command_seconds=None, lifetime=None):
+        if server.lifetimes:  # the reconnect: its SELECT is refused
+            server.fail_once["SELECT"] = imaplib.IMAP4.error("SELECT command error: NO [b'try again']")
+        return connector(config, timeout, address, command_seconds=command_seconds, lifetime=lifetime)
+
+    for _ in range(imap.STUCK_AFTER + 1):
+        server.lifetimes.clear()
+        result = await poll_source(db_session, source.id, lock_engine=db_engine, connect=connect, force=True)
+        assert result.error is not None and result.passed == []
+    assert "stuck" not in (await _source(db_session, source.id)).state

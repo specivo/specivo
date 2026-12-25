@@ -47,13 +47,17 @@ ANSWER_ALLOWANCE = 64 * 1024
 _MAXLINE: int = getattr(imaplib, "_MAXLINE", 1_000_000)
 #: Seconds a ``LOGOUT`` may take: the run is over, nothing is waited for.
 LOGOUT_SECONDS = 5.0
+#: Untagged answers one command may get (a sizes batch has one per message).
+MAX_UNTAGGED = 5000
 
 
 class _Bounded:
     """Connects to a fixed address (the host name stays for TLS) and bounds what each command may cost.
 
-    Per command (and for the greeting): at most :func:`literal_limit` plus
-    :data:`ANSWER_ALLOWANCE` bytes read, across every literal and line, and a
+    Per command (and for the greeting): at most what the command was allowed
+    (:meth:`allow`, else :data:`ANSWER_ALLOWANCE`; only a body fetch gets the
+    message cap) plus :data:`ANSWER_ALLOWANCE` bytes read, across every
+    literal and line, at most :data:`MAX_UNTAGGED` untagged answers, and a
     wall-clock deadline; every single read also waits at most the socket
     timeout. Past either, the connection is ended (it cannot be resynchronised)
     and :attr:`refusal` says why, since ``imaplib`` wraps the error it raised.
@@ -80,6 +84,10 @@ class _Bounded:
     #: The socket the watchdog shuts down: the plain one, then the TLS one wrapping it.
     _live: socket.socket | None = None
     is_readonly: bool
+    #: What the running command may read beyond :data:`ANSWER_ALLOWANCE`, and its largest literal.
+    _limit: int = 0
+    _next_limit: int | None = None
+    _entries: int = 0
 
     untagged_responses: dict[str, list[Any]]
 
@@ -105,10 +113,17 @@ class _Bounded:
             return self._io_timeout
         return min(self._io_timeout, max(self._end - time.monotonic(), 0.01))
 
+    def allow(self, size: int) -> None:
+        """Let the next command read up to *size* bytes more (a literal that large), at most the message cap."""
+        self._next_limit = min(size, self._max_literal)
+
     def _start_budget(self) -> None:
         deadline = time.monotonic() + self._command_seconds
         self._deadline = deadline if self._end is None else min(deadline, self._end)
         self._spent = 0
+        self._entries = 0
+        self._limit = ANSWER_ALLOWANCE if self._next_limit is None else self._next_limit
+        self._next_limit = None
         sock = getattr(self, "sock", None)
         if sock is not None:  # the last read of the previous command may have shortened it
             sock.settimeout(self._io_bound())
@@ -148,10 +163,12 @@ class _Bounded:
         """TLS on *raw*, the certificate checked against the host name; the handshake within the lifetime."""
         tls = context.wrap_socket(raw, server_hostname=self.host, do_handshake_on_connect=False)
         self._track(tls)
-        tls.settimeout(self._io_bound())
         try:
+            tls.settimeout(self._io_bound())
             tls.do_handshake()
         except OSError:
+            with contextlib.suppress(OSError):
+                tls.close()
             if self.refusal == "lifetime":
                 raise LifetimeOverError("the TLS handshake took longer than the connection may live") from None
             raise
@@ -200,8 +217,14 @@ class _Bounded:
 
     def _spend(self, count: int) -> None:
         self._spent += count
-        if self._spent > self._max_literal + ANSWER_ALLOWANCE:
-            self._refuse("literal", f"the server sent more than {self._max_literal + ANSWER_ALLOWANCE} bytes")
+        if self._spent > self._limit + ANSWER_ALLOWANCE:
+            self._refuse("literal", f"the server sent more than {self._limit + ANSWER_ALLOWANCE} bytes")
+
+    def _append_untagged(self, typ: str, dat: bytes) -> None:
+        self._entries += 1
+        if self._entries > MAX_UNTAGGED:
+            self._refuse("literal", f"the server sent more than {MAX_UNTAGGED} untagged answers")
+        super()._append_untagged(typ, dat)  # type: ignore[misc]
 
     def _recv(self) -> bytes:
         remaining = self._check_time()
@@ -226,10 +249,10 @@ class _Bounded:
 
     def read(self, size: int) -> bytes:
         """Read a literal of *size* bytes (``imaplib``'s own loop, with the bounds)."""
-        if size > self._max_literal:
-            self._refuse("literal", f"the server announced a literal of {size} bytes, more than {self._max_literal}")
-        if self._spent + size > self._max_literal + ANSWER_ALLOWANCE:
-            self._refuse("literal", f"the server sent more than {self._max_literal + ANSWER_ALLOWANCE} bytes")
+        if size > self._limit:
+            self._refuse("literal", f"the server announced a literal of {size} bytes, more than {self._limit}")
+        if self._spent + size > self._limit + ANSWER_ALLOWANCE:
+            self._refuse("literal", f"the server sent more than {self._limit + ANSWER_ALLOWANCE} bytes")
         parts: list[bytes] = []
         wanted = size
         while wanted > 0:
@@ -263,8 +286,8 @@ class _Bounded:
             length += len(chunk)
         line = b"".join(parts)
         self._spend(len(line))
-        if len(line) > _MAXLINE:
-            raise imaplib.IMAP4.error(f"got more than {_MAXLINE} bytes")
+        if len(line) > _MAXLINE:  # the stream is out of step after it: the connection ends
+            self._refuse("literal", f"the server sent a line of more than {_MAXLINE} bytes")
         return line
 
 
@@ -301,9 +324,12 @@ class _PlainConnection(_Bounded, imaplib.IMAP4):
         if "STARTTLS" not in self.capabilities:
             raise self.abort("TLS not supported by server")
         context = ssl_context or ssl.create_default_context()
-        typ, data = self._simple_command("STARTTLS")
-        if typ != "OK":
-            raise self.error("Couldn't establish TLS session")
+        try:
+            typ, data = self._simple_command("STARTTLS")
+        except imaplib.IMAP4.error:
+            typ = "NO"
+        if typ != "OK":  # whatever the server said in plain text, unchecked, is not repeated
+            raise ImapError("The server refused STARTTLS", "tls")
         if any(self._readbuf):
             raise ImapError("The server sent more in plain text after accepting STARTTLS", "tls")
         self._readbuf = []

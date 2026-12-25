@@ -41,6 +41,12 @@ class ScriptedImapServer:
         self.drip_delay = 0.05
         #: Bytes of an unsolicited ``* XJUNK`` literal sent ahead of every answer.
         self.junk_size = 0
+        #: The tagged answer to every ``UID FETCH`` instead of the data (``BAD ...``, ``NO ...``).
+        self.fetch_refusal: bytes | None = None
+        #: Bytes of untagged lines sent ahead of the SELECT answer.
+        self.select_flood = 0
+        #: Short untagged lines sent ahead of every body fetch answer.
+        self.many_untagged = 0
         self.seen: set[int] = set()
         self.logins = 0
         self.commands: list[bytes] = []
@@ -94,6 +100,10 @@ class ScriptedImapServer:
                 send(tag + b" NO [AUTHENTICATIONFAILED] " + password + b" is wrong\r\n")
         elif upper.startswith(b"SELECT"):
             next_uid = max(self.messages, default=0) + 1
+            if self.select_flood:
+                send(b"* OK " + b"s" * 1000 + b"\r\n" * 1)
+                for _ in range(self.select_flood // 1000):
+                    send(b"* OK " + b"s" * 1000 + b"\r\n")
             send(
                 f"* {len(self.messages)} EXISTS\r\n* OK [UIDVALIDITY {UIDVALIDITY}] ok\r\n"
                 f"* OK [UIDNEXT {next_uid}] ok\r\n".encode()
@@ -102,6 +112,8 @@ class ScriptedImapServer:
             )
         elif upper.startswith(b"UID SEARCH"):
             send(b"* SEARCH " + " ".join(map(str, sorted(self.messages))).encode() + b"\r\n" + tag + b" OK done\r\n")
+        elif upper.startswith(b"UID FETCH") and self.fetch_refusal is not None:
+            send(tag + b" " + self.fetch_refusal + b"\r\n")
         elif upper.startswith(b"UID FETCH"):
             return self._fetch(connection, tag, rest)
         elif upper.startswith(b"UID STORE"):
@@ -142,6 +154,8 @@ class ScriptedImapServer:
                         connection.sendall(bytes([byte]))
                         time.sleep(self.drip_delay)
                 return True
+            if self.many_untagged and b"BODY.PEEK[]" in items.upper():
+                connection.sendall(b"* A\r\n" * self.many_untagged)
             part = _PARTIAL.search(items)
             assert part, items
             data = raw.split(b"\r\n\r\n", 1)[0] + b"\r\n\r\n" if part.group(1) else raw

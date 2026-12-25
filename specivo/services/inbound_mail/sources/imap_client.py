@@ -44,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from specivo.core import net_safety
 from specivo.core.config import get_settings
 from specivo.services.inbound_mail.sources.imap_wire import (
+    ANSWER_ALLOWANCE,
     CommandDeadlineError,
     ImapError,
     LifetimeOverError,
@@ -295,7 +296,9 @@ def _close_quietly(connection: object) -> None:
 
 
 #: Response codes of a refusal that is about the server, not the message (RFC 5530).
-_SERVER_CODES = re.compile(r"^\[(UNAVAILABLE|LIMIT|INUSE|SERVERBUG|OVERQUOTA|CONTACTADMIN)\b", re.IGNORECASE)
+_SERVER_CODES = re.compile(r"\[(UNAVAILABLE|LIMIT|INUSE|SERVERBUG|OVERQUOTA|CONTACTADMIN)\b", re.IGNORECASE)
+#: How ``imaplib`` words a tagged ``BAD`` it raises.
+_BAD = re.compile(r"command error: BAD\b")
 
 
 def _ok(result: tuple[str, Any], what: str, reason: str = "imap_error") -> list[Any]:
@@ -310,7 +313,7 @@ def _ok(result: tuple[str, Any], what: str, reason: str = "imap_error") -> list[
         text = _server_text(data)
         if typ == "BAD":
             reason = "bad_command"
-        elif _SERVER_CODES.match(text):
+        elif _SERVER_CODES.search(text):
             reason = "server_busy"
         raise ImapError(f"{what} failed: {text}", reason)
     return list(data or [])
@@ -337,10 +340,22 @@ def _uid_value(values: list[Any] | None) -> int | None:
         raise ImapError(_MALFORMED)
     if not first.isdigit():
         return None
+    if len(first) > 10:  # past 32 bits whatever it is (and int() refuses past 4300 digits)
+        raise ImapError(_MALFORMED)
     value = int(first)
     if value > UID_MAX:
         raise ImapError(f"The server sent a UID value past 32 bits ({str(value)[:20]})")
     return value
+
+
+def _count(data: list[Any]) -> int:
+    """The message count a SELECT answered (its ``EXISTS``), 0 when it gave none."""
+    first = data[0] if data else None
+    if not isinstance(first, bytes) or not first.isdigit():
+        return 0
+    if len(first) > 10:
+        raise ImapError(_MALFORMED)
+    return int(first)
 
 
 def _has(capabilities: Iterable[str], name: str) -> bool:
@@ -348,8 +363,20 @@ def _has(capabilities: Iterable[str], name: str) -> bool:
 
 
 def _error_reason(exc: imaplib.IMAP4.error) -> str:
-    """``network`` for a broken connection (``abort``), else ``imap_error`` (the server refused)."""
-    return "network" if isinstance(exc, imaplib.IMAP4.abort) else "imap_error"
+    """The reason code of an error ``imaplib`` raised for a command.
+
+    ``network`` for a broken connection (``abort``); for a refusal (imaplib
+    raises a tagged ``BAD``, and ``NO`` of some commands) ``bad_command`` or
+    ``server_busy`` when it is about the server, else ``imap_error``.
+    """
+    if isinstance(exc, imaplib.IMAP4.abort):
+        return "network"
+    text = str(exc)
+    if _SERVER_CODES.search(text):
+        return "server_busy"
+    if _BAD.search(text):
+        return "bad_command"
+    return "imap_error"
 
 
 #: An answer ``imaplib`` or the poller could not take apart.
@@ -442,7 +469,7 @@ class Mailbox:
             raise ImapError(f"The server gave no usable UIDVALIDITY for the folder {folder!r}")
         _code, following = self._connection.response("UIDNEXT")
         self.uidnext = _uid_value(following)
-        count = int(data[0]) if data and data[0] and bytes(data[0]).isdigit() else 0
+        count = _count(data)
         return uidvalidity, count
 
     def _refusal(self) -> None:
@@ -464,11 +491,25 @@ class Mailbox:
         except ValueError, TypeError:  # imaplib could not parse the answer
             raise ImapError(_MALFORMED) from None
 
-    def _search(self, criteria: str, above: int) -> list[int]:
+    def _allow(self, size: int) -> None:
+        """Let the next command read *size* bytes (at least an ordinary answer's) more; a stub may not bound it."""
+        allow = getattr(self._connection, "allow", None)
+        if allow is not None:
+            allow(max(size, ANSWER_ALLOWANCE))
+
+    def _search(self, criteria: str, above: int, high: int = UID_MAX) -> list[int]:
+        # An answer is at most 11 bytes per UID in the range searched.
+        self._allow(11 * min(high - above, SEARCH_WINDOW * 2**8))
         data = self._uid("SEARCH", criteria)
-        found = {int(n.group()) for part in data if isinstance(part, bytes) for n in _NUMBER.finditer(part)}
-        # "n:*" also matches the highest UID when it is below n; past 32 bits is no UID.
-        return sorted(uid for uid in found if above < uid <= UID_MAX)
+        # "n:*" also matches the highest UID when it is below n; past the range (or 32 bits) is no UID asked for.
+        found = {
+            uid
+            for part in data
+            if isinstance(part, bytes)
+            for uid in map(int, _NUMBER.findall(part))
+            if above < uid <= min(high, UID_MAX)
+        }
+        return sorted(found)
 
     def uids_after(self, last_uid: int, limit: int, *, seconds: float | None = None) -> list[int]:
         """Up to *limit* UIDs above *last_uid* not flagged ``\\Deleted``, ascending.
@@ -492,7 +533,7 @@ class Mailbox:
                 self.search_stopped = "searches" if searches >= MAX_SEARCHES else "time"
                 break
             high = min(low + window - 1, self.uidnext - 1)
-            batch = [uid for uid in self._search(f"UID {low}:{high} UNDELETED", low - 1) if uid <= high]
+            batch = self._search(f"UID {low}:{high} UNDELETED", low - 1, high)
             searches += 1
             found.extend(batch)
             window = window if batch else window * 2
@@ -506,6 +547,7 @@ class Mailbox:
         if not uids:
             return {}
         sizes: dict[int, int] = {}
+        self._allow(64 * len(uids))
         for part in self._uid("FETCH", ",".join(map(str, uids)), "(RFC822.SIZE)"):
             line = part[0] if isinstance(part, tuple) else part
             if not isinstance(line, bytes):
@@ -516,6 +558,7 @@ class Mailbox:
         return sizes
 
     def _fetch(self, uid: int, item: str, limit: int) -> bytes | None:
+        self._allow(limit)
         for part in self._uid("FETCH", str(uid), f"(BODY.PEEK[{item}]<0.{limit}>)"):
             if isinstance(part, tuple) and len(part) >= 2 and isinstance(part[1], bytes):
                 uid_match = _UID.search(part[0])
@@ -635,6 +678,20 @@ def describe_failure(exc: BaseException, config: ImapConfig, password: str | Non
     """
     _reason, text = _classify(exc, f"{config.host}:{config.effective_port}")
     if password:
-        text = text.replace(password, "***")
+        for form in _password_forms(config.username, password):
+            text = text.replace(form, "***")
+        joined = _CONTROL.sub("", text)  # a password split by a line break the server put in
+        if password in joined:
+            text = joined.replace(password, "***")
     text = _CONTROL.sub(" ", text).strip()
     return text[:ERROR_MAX]
+
+
+def _password_forms(username: str, password: str) -> list[str]:
+    """*password* as sent: as is, inside LOGIN's quoted string, and in the AUTHENTICATE PLAIN blob."""
+    quoted = password.replace("\\", "\\\\").replace('"', '\\"')
+    try:
+        plain = base64.b64encode(f"\0{username}\0{password}".encode()).decode()
+    except UnicodeEncodeError:
+        plain = ""
+    return [form for form in (plain, quoted, password) if form]
