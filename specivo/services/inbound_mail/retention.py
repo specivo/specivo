@@ -22,8 +22,8 @@ on where this one stopped):
 A run that removed anything writes one ``inbound_mail_purged`` audit event
 with the counts. Removing a raw file changes its row through one function,
 :func:`raw_purged_values`, also used by an administrator's purge of one
-source (``sources.admin``): whether the row's subject and addresses go with
-the file is decided there (:data:`CLEAR_HEADERS_WITH_RAW`).
+source (``sources.admin``): the row's subject, addresses and attachment file
+names go with the file.
 
 Runs whether or not incoming mail is switched on: retention applies to what
 was stored.
@@ -37,9 +37,9 @@ import os
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
 
-from sqlalchemy import ColumnElement, delete, func, select, update
+from sqlalchemy import delete, literal_column, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
@@ -63,9 +63,18 @@ PURGE_MAX_BATCHES = 2000
 PARTIAL_MAX_AGE_SECONDS = 86400
 
 
-#: Whether removing a raw file also clears what its row holds from the mail: the subject, the sender's
-#: name, the recipients, and the addresses cut to their domain. Off: the owner has not decided yet.
-CLEAR_HEADERS_WITH_RAW = False
+#: ``details`` keys that may hold attachment file names (the mail's text), dropped with the raw file.
+FILENAME_DETAIL_KEYS: tuple[str, ...] = ("skipped_filenames", "filenames")
+
+#: ``details`` with the file names gone: the keys above, and ``filename`` in each skipped attachment.
+_DETAILS_WITHOUT_FILENAMES = literal_column(
+    "CASE WHEN jsonb_typeof(inbound_messages.details -> 'skipped_attachments') = 'array' "
+    "THEN jsonb_set(inbound_messages.details - 'skipped_filenames' - 'filenames', '{skipped_attachments}', "
+    "(SELECT coalesce(jsonb_agg(item - 'filename'), '[]'::jsonb) "
+    "FROM jsonb_array_elements(inbound_messages.details -> 'skipped_attachments') AS item)) "
+    "ELSE inbound_messages.details - 'skipped_filenames' - 'filenames' END",
+    type_=JSONB,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,22 +92,23 @@ class PurgeResult:
         return bool(self.raw_files or self.orphan_files or self.rows or self.tombstones_kept or self.tombstones_dropped)
 
 
-def _domain_of(column: Any) -> ColumnElement[str | None]:
-    return func.nullif(func.split_part(column, "@", 2), "")
-
-
 def raw_purged_values() -> dict[str, object]:
-    """The column values of a row whose raw file was just removed (the one place that decides them)."""
-    values: dict[str, object] = {"raw_path": None}
-    if CLEAR_HEADERS_WITH_RAW:
-        values |= {
-            "subject": None,
-            "from_name": None,
-            "from_address": _domain_of(InboundMessage.from_address),
-            "envelope_from": _domain_of(InboundMessage.envelope_from),
-            "envelope_to": [],
-        }
-    return values
+    """The column values of a row whose raw file was just removed (the one place that decides them).
+
+    What came from the mail goes with it: the subject, the sender's and the
+    recipients' addresses and names, and attachment file names in ``details``.
+    The row keeps its timestamps, source, status, reason, class, size, hashes
+    and the linked user, project, issue and comment.
+    """
+    return {
+        "raw_path": None,
+        "subject": None,
+        "from_name": None,
+        "from_address": None,
+        "envelope_from": None,
+        "envelope_to": [],
+        "details": _DETAILS_WITHOUT_FILENAMES,
+    }
 
 
 def _cutoff(days: int, now: datetime) -> datetime:
