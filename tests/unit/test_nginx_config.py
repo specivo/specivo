@@ -80,9 +80,11 @@ def test_only_the_meeting_media_route_lifts_the_body_limit():
 
     ceiling_mb = 2 * 1024
     assert Settings.model_fields["meeting_media_max_size_mb"].metadata[-1].le < ceiling_mb
-    # Everything else keeps the server-wide limit, but MCP, which lowers it (below).
+    # Everything else keeps the server-wide limit, but MCP, which lowers it (below), and the
+    # inbound mail route, which takes a whole message up to its own ceiling.
     text = _CONF.read_text()
-    assert text.count("client_max_body_size") == 3
+    assert text.count("client_max_body_size") == 4
+    assert re.search(r"location \$\{STEALTH_PREFIX\}/api/v1/mail/inbound/ \{[^}]*client_max_body_size 101m;", text)
     assert re.search(r"server \{[^{]*client_max_body_size 50M;", text)
     route = re.compile(r"^/api/v[0-9]+/projects/[^/]+/meetings/[0-9]+/media/?$")
     assert route.match("/api/v1/projects/ACME/meetings/12/media/")
