@@ -322,8 +322,8 @@ async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) ->
             run.result.too_large += 1
         else:
             run.result.stored += 1
-        if accepted.too_large:
-            # Its body was never stored: only mark it seen, never move or delete it.
+        if declared is not None or accepted.too_large:
+            # Only its header was read (a duplicate too): never move or delete it, only mark it seen.
             await asyncio.to_thread(run.box.mark_seen, uid)
         else:
             await asyncio.to_thread(run.box.after_fetch, run.snapshot.config, uid)

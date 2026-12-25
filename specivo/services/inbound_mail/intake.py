@@ -70,7 +70,8 @@ class Accepted:
     #: The message's row: the new one, or the first copy's for a duplicate.
     message_id: int
     duplicate: bool = False
-    #: Recorded as ``rejected / too_large`` (nothing stored, nothing queued).
+    #: Over the cap: recorded as ``rejected / too_large`` (nothing stored, nothing queued).
+    #: Also set on a duplicate, from this copy's size.
     too_large: bool = False
 
 
@@ -235,7 +236,7 @@ async def accept(
     if duplicate:
         await session.commit()
         logger.info("Inbound message is a duplicate of %d", row_id, extra={"inbound_message_id": row_id})
-        return Accepted(message_id=row_id, duplicate=True)
+        return Accepted(message_id=row_id, duplicate=True, too_large=values["raw_path"] is None)
     if values["raw_path"] is None:
         await session.commit()
         logger.info(

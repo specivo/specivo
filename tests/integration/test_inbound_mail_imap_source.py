@@ -892,3 +892,35 @@ async def test_a_large_mailbox_is_searched_in_windows(
     assert (first.stored, first.stopped) == (3, "batch")
     searches = [c for c in server.commands if "SEARCH" in c]
     assert searches == ["UID SEARCH UID 1:4 UNDELETED"]
+
+
+async def test_a_too_large_message_read_again_as_a_duplicate_is_not_deleted(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
+    source = await imap_source(db_session, after_fetch="delete")
+    server.add(_mail(1, body="z" * (_MB + 10) + "\n"))
+    first = await _poll(db_session, db_engine, server, source.id)
+
+    server.renumber()  # a new UIDVALIDITY: the same message is read again
+    second = await _poll(db_session, db_engine, server, source.id)
+
+    assert (first.too_large, second.duplicates) == (1, 1)
+    kept = server.message(1)
+    assert kept is not None, "a message whose body was never stored was deleted"
+    assert "\\Deleted" not in kept.flags
+
+
+async def test_a_duplicate_of_a_too_large_message_says_it_is_too_large(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services.inbound_mail.parsing import header_block
+    from specivo.services.inbound_mail.sources.delivery import deliver
+
+    monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
+    header = header_block(_mail(1))
+    await deliver(db_session, header, size=2 * _MB)
+
+    again = await deliver(db_session, header, size=2 * _MB)
+
+    assert (again.duplicate, again.too_large) == (True, True)
