@@ -13,11 +13,13 @@ from specivo.models.project import EnabledModule
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.models.setting import Setting
 from specivo.services import external_images
+from specivo.services.api_key_service import ApiKeyService
 from specivo.services.security_audit_service import AuditEvent
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
+from tests.factories.user import AdminUserFactory
 
 pytestmark = pytest.mark.integration
 
@@ -171,14 +173,84 @@ async def test_the_preview_follows_the_policy(admin_browser_client: AsyncClient)
     assert f'src="{SCREENSHOT}"' in allowed
 
 
-async def test_another_worker_follows_once_its_copy_runs_out(
-    admin_browser_client: AsyncClient, db_session: AsyncSession
+async def test_a_worker_without_a_copy_reads_the_stored_policy_for_page_and_header(
+    admin_browser_client: AsyncClient, issue: Issue, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A worker that did not make the change keeps its copy until it expires, then reads the setting.
-    await admin_browser_client.put(API_URL, json={"mode": "allowlist", "sites": ["https://images.example.com"]})
-    external_images.keep_policy(external_images.BLOCKED)  # this worker's stale copy
-    resp = await admin_browser_client.get("/admin/settings/")
-    assert _img_src(resp.headers["content-security-policy"]) == "img-src 'self' data:"
-    external_images.invalidate_policy()  # the copy ran out
-    assert await external_images.cached_policy(db_session) == await external_images.read_policy(db_session)
-    assert (await external_images.read_policy(db_session)).csp_sources() == ("https://images.example.com",)
+    # The middleware reads with a session of its own, which a test transaction hides
+    # from it; the stored value is stood in for here, the path to page and header is real.
+    stored = external_images.ExternalImagesPolicy(
+        external_images.ExternalImagesMode.ALLOWLIST, (external_images.parse_site("https://images.example.com"),)
+    )
+    reads: list[int] = []
+
+    async def read(_session: AsyncSession) -> external_images.ExternalImagesPolicy:
+        reads.append(1)
+        return stored
+
+    monkeypatch.setattr(external_images, "read_policy", read)
+    external_images.invalidate_policy()
+    for _ in range(2):
+        resp = await admin_browser_client.get(f"/issue/{issue.display_key}/")
+        assert f'<img alt="Login screen" src="{SCREENSHOT}"' in resp.text
+        assert _img_src(resp.headers["content-security-policy"]) == "img-src 'self' data: https://images.example.com"
+    assert len(reads) == 1  # the second request used the worker's copy
+
+
+async def test_a_failed_read_blocks_and_is_not_retried_on_every_request(
+    admin_browser_client: AsyncClient, issue: Issue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[int] = []
+
+    async def read(_session: AsyncSession) -> external_images.ExternalImagesPolicy:
+        reads.append(1)
+        raise ConnectionError("database away")
+
+    monkeypatch.setattr(external_images, "read_policy", read)
+    external_images.invalidate_policy()
+    for _ in range(2):
+        resp = await admin_browser_client.get(f"/issue/{issue.display_key}/")
+        assert resp.status_code == 200
+        assert f'href="{SCREENSHOT}"' in resp.text
+        assert _img_src(resp.headers["content-security-policy"]) == "img-src 'self' data:"
+    assert len(reads) == 1
+
+
+async def _admin_key_headers(db: AsyncSession, login: str) -> dict[str, str]:
+    admin = AdminUserFactory.build(login=login, status="active")
+    db.add(admin)
+    await db.flush()
+    _key, raw = await ApiKeyService().create_key(db, admin.id, "incident-bot")
+    await db.commit()
+    return {"Authorization": f"Bearer {raw}"}
+
+
+async def test_an_admin_key_may_tighten_the_policy_but_not_widen_it(
+    client: AsyncClient, admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    headers = await _admin_key_headers(db_session, "extimg_key_admin")
+    widen = {"mode": "allowlist", "sites": ["https://images.example.com"]}
+    refused = await client.put(API_URL, json=widen, headers=headers)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["errors"][0]["code"] == "api_key_not_allowed"
+    assert (await external_images.read_policy(db_session)).csp_sources() == ()
+
+    # In a browser session the same change is fine.
+    two = {"mode": "allowlist", "sites": ["https://images.example.com", "https://cdn.example.org"]}
+    assert (await admin_browser_client.put(API_URL, json=two)).status_code == 200
+
+    # Adding a site with a key is widening too; removing one, or blocking, is not.
+    more = {"mode": "allowlist", "sites": [*two["sites"], "https://more.example.net"]}
+    assert (await client.put(API_URL, json=more, headers=headers)).status_code == 403
+    fewer = await client.put(API_URL, json=widen, headers=headers)
+    assert fewer.status_code == 200, fewer.text
+    blocked = await client.put(API_URL, json={"mode": "blocked", "sites": widen["sites"]}, headers=headers)
+    assert blocked.status_code == 200, blocked.text
+    assert (await external_images.read_policy(db_session)).csp_sources() == ()
+    # Turning the kept list back on with a key would widen it again.
+    assert (await client.put(API_URL, json=widen, headers=headers)).status_code == 403
+
+
+async def test_a_login_token_cannot_widen_the_policy(admin_client: AsyncClient) -> None:
+    resp = await admin_client.put(API_URL, json={"mode": "allowlist", "sites": ["https://images.example.com"]})
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == "api_key_not_allowed"

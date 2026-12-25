@@ -65,7 +65,9 @@ def _placeholder(url: str, alt: str, *, inside_link: bool) -> str:
     body = f'{label}<span class="sp-external-image-note">{html.escape(notice)}</span>'
     if inside_link or not url:
         return f'<span class="sp-external-image" data-testid="external-image-blocked">{body}</span>'
+    new_tab = html.escape(_("(opens in a new tab)"))
     return (
         f'<a class="sp-external-image" data-testid="external-image-blocked" href="{html.escape(url)}"'
-        f' target="_blank" rel="noopener noreferrer nofollow">{body}</a>'
+        f' target="_blank" rel="noopener noreferrer nofollow">{body}'
+        f'<span class="sp-visually-hidden"> {new_tab}</span></a>'
     )

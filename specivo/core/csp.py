@@ -97,4 +97,6 @@ async def _load_policy() -> ExternalImagesPolicy:
             return await external_images.cached_policy(session)
     except Exception:  # a broken read must not break every page: block, as by default
         logger.warning("Could not read the external images policy; blocking images from other sites", exc_info=True)
+        # Not on every request while the database is away: try again after a short while.
+        external_images.keep_policy(external_images.BLOCKED, external_images.RETRY_SECONDS)
         return external_images.BLOCKED

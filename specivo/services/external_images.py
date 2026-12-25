@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
+import idna
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +42,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.setting import Setting
 from specivo.models.user import User
 from specivo.services.api_key_scope import is_global_admin
+from specivo.services.browser_session import require_browser_session
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 logger = logging.getLogger(__name__)
@@ -48,6 +50,10 @@ logger = logging.getLogger(__name__)
 SETTING_KEY = "external_images"
 # How many sites the allowlist may hold: each one goes into every page's CSP header.
 MAX_SITES = 50
+# The longest entry read: a scheme, a full-length host name and a port.
+MAX_SITE_LENGTH = 300
+# How many refused entries one answer names; the rest are counted.
+MAX_ERRORS_SHOWN = 10
 # How long a worker keeps the policy it read before reading the setting again.
 TTL_SECONDS = 30.0
 
@@ -118,10 +124,9 @@ class ExternalImagesPolicy:
             return False
         try:
             parts = urlsplit(url)
-            host = (parts.hostname or "").rstrip(".")
-            port = parts.port or _DEFAULT_PORTS[parts.scheme]
-            host = host.encode("idna").decode("ascii")
-        except ValueError, KeyError, UnicodeError:
+            port = parts.port if parts.port is not None else _DEFAULT_PORTS[parts.scheme]
+            host = _ascii_host(parts.hostname or "")
+        except ValueError, KeyError, UnicodeError, idna.IDNAError:
             return False
         return any(site.matches(parts.scheme, host, port) for site in sites)
 
@@ -130,6 +135,12 @@ class ExternalImagesPolicy:
 
 
 BLOCKED = ExternalImagesPolicy()
+
+
+def _ascii_host(host: str) -> str:
+    """*host* as browsers send it: UTS-46 mapped and punycoded, without a trailing dot."""
+    host = host.rstrip(".")
+    return host if host.isascii() else idna.encode(host, uts46=True).decode("ascii")
 
 
 def own_origin() -> str | None:
@@ -149,7 +160,11 @@ def external_target(src: str, own_origin: str | None) -> str | None:
     ``https:`` scheme here). Any other scheme gives ``""``: another site, with
     no URL safe to link to.
     """
-    cleaned = re.sub(r"[\t\n\r]", "", src).strip().replace("\\", "/")
+    cleaned = re.sub(r"[\t\n\r]", "", src).strip(
+        "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c\x0e\x0f"
+        "\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f "
+    )
+    cleaned = cleaned.replace("\\", "/")
     if cleaned.startswith("//"):
         cleaned = "https:" + cleaned
     try:
@@ -170,8 +185,9 @@ def _origin(url: str) -> tuple[str, str, int] | None:
     try:
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
-        return scheme, (parts.hostname or "").rstrip("."), parts.port or _DEFAULT_PORTS[scheme]
-    except ValueError, KeyError:
+        port = parts.port if parts.port is not None else _DEFAULT_PORTS[scheme]
+        return scheme, _ascii_host(parts.hostname or ""), port
+    except ValueError, KeyError, UnicodeError, idna.IDNAError:
         return None
 
 
@@ -199,7 +215,7 @@ def parse_site(text: str) -> AllowedSite:
 
 
 def _port(text: str, value: str) -> int:
-    if not text.isdigit() or not 0 < int(text) < 65536:
+    if re.fullmatch(r"[0-9]{1,5}", text) is None or not 0 < int(text) < 65536:
         raise SiteError(_("%(value)s has an invalid port.") % {"value": value})
     return int(text)
 
@@ -240,24 +256,43 @@ def parse_sites(text: str) -> ParsedSites:
         if not entry:
             continue
         try:
+            if len(entry) > MAX_SITE_LENGTH:
+                raise SiteError(_("An entry is longer than %(count)d characters.") % {"count": MAX_SITE_LENGTH})
             site = parse_site(entry)
         except SiteError as error:
-            errors.append(str(error))
+            errors.append(str(error) if len(errors) < MAX_ERRORS_SHOWN else "")
             continue
         if site not in sites:
             sites.append(site)
+    hidden = errors.count("")
+    errors = [error for error in errors if error]
+    if hidden:
+        errors.append(_("%(count)d more entries are not sites.") % {"count": hidden})
     if len(sites) > MAX_SITES:
         errors.append(_("The list may hold at most %(count)d sites.") % {"count": MAX_SITES})
-    warnings = [
-        _(
-            "%(site)s is plain http: readers on https pages get a mixed-content warning,"
-            " and the image can be altered on its way."
-        )
-        % {"site": site.source}
-        for site in sites
-        if site.scheme == "http"
-    ]
-    return ParsedSites(tuple(sites), tuple(errors), tuple(warnings))
+    return ParsedSites(tuple(sites), tuple(errors), tuple(_site_warnings(sites)))
+
+
+def _site_warnings(sites: list[AllowedSite]) -> list[str]:
+    warnings = []
+    for site in sites:
+        if site.scheme == "http":
+            warnings.append(
+                _(
+                    "%(site)s is plain http: readers on https pages get a mixed-content warning,"
+                    " and the image can be altered on its way."
+                )
+                % {"site": site.source}
+            )
+        if site.host.startswith("*."):
+            warnings.append(
+                _(
+                    "%(site)s allows every subdomain of %(domain)s. If others can create subdomains there"
+                    " (cloud storage, hosted pages), anyone can serve images from it; prefer exact hosts."
+                )
+                % {"site": site.source, "domain": site.host[2:]}
+            )
+    return warnings
 
 
 def policy_from_input(mode: str, sites_text: str) -> tuple[ExternalImagesPolicy | None, ParsedSites]:
@@ -288,14 +323,17 @@ def policy_from_setting(raw: str | None) -> ExternalImagesPolicy:
     """
     try:
         data = json.loads(raw) if raw else {}
-        mode = ExternalImagesMode(data.get("mode", ExternalImagesMode.BLOCKED))
         entries = data.get("sites") or []
     except ValueError, TypeError, AttributeError:
         return BLOCKED
+    try:
+        mode = ExternalImagesMode(data.get("mode", ExternalImagesMode.BLOCKED))
+    except ValueError, TypeError:  # a mode of a later version: blocked, keeping its list
+        mode = ExternalImagesMode.BLOCKED
     sites: list[AllowedSite] = []
     for entry in entries[:MAX_SITES] if isinstance(entries, list) else ():
         try:
-            site = parse_site(str(entry))
+            site = parse_site(str(entry)[:MAX_SITE_LENGTH])
         except SiteError:
             continue
         if site not in sites:
@@ -307,8 +345,11 @@ def policy_from_setting(raw: str | None) -> ExternalImagesPolicy:
 # The worker's copy, and the snapshot of the current request
 # ---------------------------------------------------------------------------
 
+# How long a worker that could not read the setting serves the blocked policy before trying again.
+RETRY_SECONDS = 5.0
+
 _cached: ExternalImagesPolicy | None = None
-_loaded_at = 0.0
+_expires_at = 0.0
 _current: ContextVar[ExternalImagesPolicy] = ContextVar("external_images_policy", default=BLOCKED)
 
 
@@ -320,7 +361,7 @@ async def read_policy(session: AsyncSession) -> ExternalImagesPolicy:
 
 def fresh_cached_policy() -> ExternalImagesPolicy | None:
     """This worker's copy of the policy if it is younger than :data:`TTL_SECONDS`, else None."""
-    if _cached is not None and time.monotonic() - _loaded_at < TTL_SECONDS:
+    if _cached is not None and time.monotonic() < _expires_at:
         return _cached
     return None
 
@@ -334,10 +375,10 @@ async def cached_policy(session: AsyncSession) -> ExternalImagesPolicy:
     return policy
 
 
-def keep_policy(policy: ExternalImagesPolicy) -> None:
-    """Make *policy* this worker's copy, as just read or just saved."""
-    global _cached, _loaded_at
-    _cached, _loaded_at = policy, time.monotonic()
+def keep_policy(policy: ExternalImagesPolicy, seconds: float | None = None) -> None:
+    """Make *policy* this worker's copy for *seconds* (:data:`TTL_SECONDS`), as just read or just saved."""
+    global _cached, _expires_at
+    _cached, _expires_at = policy, time.monotonic() + (TTL_SECONDS if seconds is None else seconds)
 
 
 def invalidate_policy() -> None:
@@ -360,6 +401,11 @@ def current_policy() -> ExternalImagesPolicy:
     return _current.get()
 
 
+def widens(old: ExternalImagesPolicy, new: ExternalImagesPolicy) -> bool:
+    """Whether *new* loads images from a site *old* did not: allowlist turned on, or a site added."""
+    return not set(new.active_sites) <= set(old.active_sites)
+
+
 async def set_policy(
     session: AsyncSession,
     mode: ExternalImagesMode,
@@ -370,7 +416,10 @@ async def set_policy(
     """Save the policy and write an audit entry; returns the saved policy.
 
     The caller commits, then gives the result to :func:`keep_policy` so this
-    worker follows it at once. Instance administrators only. The setting row is locked, so two saves at
+    worker follows it at once. Instance administrators only; a change that
+    :func:`widens` the policy needs a browser session (403
+    ``api_key_not_allowed`` through an API key or a login token), while
+    blocking or removing sites stays open to keys, for incident automation. The setting row is locked, so two saves at
     once audit one real change each; a save that changes nothing writes nothing.
     """
     if not is_global_admin(actor):
@@ -383,6 +432,11 @@ async def set_policy(
     old = policy_from_setting(raw)
     if old == new:
         return new
+    if widens(old, new):
+        # Like turning calendar feeds on: an API key or a login token may tighten, not widen.
+        require_browser_session(
+            actor.id, _("Allowing images from more sites needs a signed-in browser session."), in_request=False
+        )
     await session.execute(
         insert(Setting)
         .values(key=SETTING_KEY, value=new.to_json())

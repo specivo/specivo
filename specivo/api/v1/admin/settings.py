@@ -237,7 +237,10 @@ async def get_external_images(
 @router.put(
     "/admin/settings/external-images/",
     response_model=ExternalImagesSettings,
-    responses={422: {"description": "A site that cannot go on the allowlist, or allowlist mode with no site"}},
+    responses={
+        403: {"description": "Not an administrator, or allowing more sites with an API key or a login token"},
+        422: {"description": "A site that cannot go on the allowlist, or allowlist mode with no site"},
+    },
 )
 async def update_external_images(
     data: ExternalImagesSettings,
@@ -249,7 +252,10 @@ async def update_external_images(
 
     Sites are normalised (lower case, default port dropped, duplicates
     removed). Every change is written to the security audit log
-    (``external_images_policy_changed``).
+    (``external_images_policy_changed``). Allowing images from more sites (turning the
+    allowlist on, or adding a site) needs a browser session: an API key or a
+    login token gets 403 ``api_key_not_allowed``. Blocking, or removing sites,
+    works with a key too, for incident automation.
     """
     policy, parsed = policy_from_input(data.mode.value, "\n".join(data.sites))
     if policy is None:

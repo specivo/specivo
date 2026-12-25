@@ -73,6 +73,8 @@ def test_a_site_is_read_and_normalised(written: str, source: str) -> None:
         "https://-bad.example.com",
         "https://*.192.0.2.10",
         "https://exa mple.com",
+        "https://images.example.com:\u00b2",
+        "https://images.example.com:\u0661\u0662",
     ],
 )
 def test_anything_but_a_site_is_refused(written: str) -> None:
@@ -128,6 +130,9 @@ def test_the_input_needs_a_known_mode_and_a_site_for_the_allowlist() -> None:
         ("http://intranet:8080/c.png", True),
         ("https://intranet:8080/c.png", True),
         ("http://intranet/c.png", False),
+        ("https://github.com:0/a.png", False),
+        ("https://xn--bcher-kva.example.com/a.png", True),
+        ("https://B\u00fccher.example.com/a.png", True),
     ],
 )
 def test_an_image_url_matches_like_csp(url: str, allowed: bool) -> None:
@@ -153,6 +158,7 @@ def test_blocked_mode_allows_nothing_and_adds_nothing_to_the_csp() -> None:
         ("\\\\images.example.com/a.png", "https://images.example.com/a.png"),
         (" /\t/images.example.com/a.png", "https://images.example.com/a.png"),
         ("mailto:someone@example.com", ""),
+        ("\x01https://images.example.com/a.png", "https://images.example.com/a.png"),
     ],
 )
 def test_the_target_of_an_image(src: str, target: str | None) -> None:
@@ -169,10 +175,31 @@ def test_the_stored_value_round_trips() -> None:
     assert policy_from_setting(policy.to_json()) == policy
 
 
-@pytest.mark.parametrize("raw", [None, "", "not json", "[]", '{"mode": "copy"}', '{"mode": 3}'])
+@pytest.mark.parametrize("raw", [None, "", "not json", "[]", '{"mode": "later"}', '{"mode": 3}'])
 def test_an_unreadable_or_unknown_value_reads_as_blocked(raw: str | None) -> None:
     assert policy_from_setting(raw).mode is ExternalImagesMode.BLOCKED
     assert policy_from_setting(raw).csp_sources() == ()
+
+
+def test_a_mode_of_a_later_version_reads_as_blocked_and_keeps_the_list() -> None:
+    policy = policy_from_setting('{"mode": "later", "sites": ["https://images.example.com"]}')
+    assert policy == ExternalImagesPolicy(ExternalImagesMode.BLOCKED, (parse_site("https://images.example.com"),))
+
+
+def test_wildcards_get_a_warning_and_long_or_many_bad_entries_are_summed_up() -> None:
+    assert any("*.example.com" in warning for warning in parse_sites("https://*.example.com").warnings)
+    assert parse_sites("https://" + "a" * 400 + ".example.com").errors
+    many = parse_sites(" ".join(f"bad{i}" for i in range(external_images.MAX_ERRORS_SHOWN + 5)))
+    assert len(many.errors) == external_images.MAX_ERRORS_SHOWN + 1
+
+
+def test_widening_is_turning_the_allowlist_on_or_adding_a_site() -> None:
+    one, two = _allow("https://a.example.com"), _allow("https://a.example.com", "https://b.example.com")
+    kept = ExternalImagesPolicy(ExternalImagesMode.BLOCKED, one.sites)
+    assert external_images.widens(BLOCKED, one) and external_images.widens(one, two)
+    assert external_images.widens(kept, one)
+    assert not external_images.widens(two, one) and not external_images.widens(one, kept)
+    assert not external_images.widens(BLOCKED, kept)
 
 
 def test_a_hand_edited_value_cannot_widen_the_csp() -> None:
@@ -188,6 +215,9 @@ def test_a_worker_copy_is_read_again_after_its_time(monkeypatch: pytest.MonkeyPa
     external_images.keep_policy(_allow("https://github.com"))
     assert external_images.fresh_cached_policy() is not None
     clock[0] += external_images.TTL_SECONDS + 1
+    assert external_images.fresh_cached_policy() is None
+    external_images.keep_policy(BLOCKED, external_images.RETRY_SECONDS)
+    clock[0] += external_images.RETRY_SECONDS + 1
     assert external_images.fresh_cached_policy() is None
     external_images.keep_policy(BLOCKED)
     external_images.invalidate_policy()
@@ -237,6 +267,17 @@ def test_an_image_inside_a_link_becomes_text_without_a_second_link() -> None:
     html = str(render_wiki_markdown("[![badge](https://images.example.com/b.svg)](https://ci.example.com/)"))
     assert html.count("<a ") == 1 and 'href="https://ci.example.com/"' in html
     assert '<span class="sp-external-image" data-testid="external-image-blocked">' in html
+
+
+def test_the_real_sanitizer_output_is_read_correctly() -> None:
+    # nh3 escapes ">" inside attribute values; the pass relies on it, so pin it through the real pipeline.
+    html = str(render_wiki_markdown('<img alt="a>b" title="x>y" src="https://images.example.com/a.png">'))
+    assert "<img" not in html and 'data-testid="external-image-blocked"' in html
+
+
+def test_the_placeholder_link_says_it_opens_a_new_tab() -> None:
+    html = str(render_wiki_markdown("![a](https://images.example.com/a.png)"))
+    assert '<span class="sp-visually-hidden"> (opens in a new tab)</span></a>' in html
 
 
 def test_alt_text_stays_escaped() -> None:

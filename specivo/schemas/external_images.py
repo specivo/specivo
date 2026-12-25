@@ -1,8 +1,10 @@
 """The external images policy as the admin API reads and writes it."""
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated
 
-from specivo.services.external_images import MAX_SITES, ExternalImagesMode
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from specivo.services.external_images import MAX_SITE_LENGTH, MAX_SITES, ExternalImagesMode
 
 
 class ExternalImagesSettings(BaseModel):
@@ -17,4 +19,6 @@ class ExternalImagesSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     mode: ExternalImagesMode = ExternalImagesMode.BLOCKED
-    sites: list[str] = Field(default_factory=list, max_length=MAX_SITES * 2)
+    sites: list[Annotated[str, StringConstraints(max_length=MAX_SITE_LENGTH)]] = Field(
+        default_factory=list, max_length=MAX_SITES * 2
+    )

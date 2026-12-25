@@ -243,15 +243,21 @@ def pinned_lookup_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     starts empty, so the warm-up fills it, and never expires; a test that changes a
     lookup table still calls ``invalidate_lookups()`` itself. It is emptied again at
     teardown, so no copy leaks into the next test.
+
+    The external images policy, read once per worker by the middleware of every
+    request, is pinned the same way: blocked, as a test database has it.
     """
     from specivo.core import lookup_cache
+    from specivo.services import external_images
 
     lookup_cache.invalidate_lookups()
     monkeypatch.setattr(lookup_cache, "TTL_SECONDS", float("inf"))
+    external_images.keep_policy(external_images.BLOCKED, float("inf"))
     try:
         yield
     finally:
         lookup_cache.invalidate_lookups()
+        external_images.invalidate_policy()
 
 
 @pytest.fixture

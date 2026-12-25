@@ -65,9 +65,15 @@ Choosing **Blocked** again keeps the list, so you can switch back later without 
 
 The browser also checks every redirect against the list. Many image links redirect to another
 host, and the image only shows if that final host is allowed too. Attachment links on GitHub, for
-example, are on `github.com` but redirect to a storage host under `s3.amazonaws.com`, so allowing
+example, are on `github.com` but redirect to a separate storage host, so allowing
 `https://github.com` alone does not show them. To find the final host, open the image in a new tab
-and look at the address bar.
+and look at the address bar, then allow that exact host.
+
+!!! warning "Wildcards over shared hosting"
+    Do not allow a wildcard over a domain where anyone can create a subdomain, such as a cloud
+    storage domain (`*.s3.amazonaws.com`, `*.blob.core.windows.net`) or a hosted-pages domain
+    (`*.github.io`). Anyone could then serve a tracking image from it. The form warns about every
+    wildcard; prefer exact hosts.
 
 ## Audit and timing
 
@@ -75,7 +81,8 @@ Every change of the mode or the list is recorded in the [audit log](audit-log.md
 `external_images_policy_changed`, with the old and the new values.
 
 The worker that saves a change applies it at once. If you run more than one API worker, the others
-follow within 30 seconds.
+follow within 30 seconds. A page that is already open keeps the policy it was loaded with until it is
+reloaded, so content added to it afterwards can show a newly allowed image as broken.
 
 ## Email and agents
 
@@ -93,5 +100,8 @@ Administrators can read and change the setting with
 ```
 
 `mode` is `blocked` or `allowlist`. A site that the rules above refuse, or `allowlist` with no
-site, gets a `422` answer. The general settings endpoint (`PATCH /api/v1/admin/settings/`) does not
+site, gets a `422` answer. Allowing images from more sites (turning the allowlist on, or adding a
+site) needs a signed-in browser session; with an API key or a login token it is refused with `403`
+(`api_key_not_allowed`). Blocking images, or removing sites, works with an API key, so incident
+automation can always tighten the policy. The general settings endpoint (`PATCH /api/v1/admin/settings/`) does not
 accept this setting.

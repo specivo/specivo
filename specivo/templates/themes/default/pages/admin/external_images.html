@@ -53,7 +53,7 @@
                 placeholder="https://images.example.com">{{ sites_text }}</textarea>
       <div class="form-hint sp-ext-img-hint" id="external-images-sites-hint">
         <p>{% trans count=max_sites %}One site per line, with its scheme: https://images.example.com. https://*.example.com allows every subdomain of example.com, but not example.com itself. Paths, and wildcards for the whole web, are not accepted. At most {{ count }} sites.{% endtrans %}</p>
-        <p>{% trans %}The browser checks every redirect too. Many image links redirect to another host, so allow the host the image finally loads from. For example, GitHub attachment links on github.com redirect to a storage host under s3.amazonaws.com, and allowing github.com alone does not show them.{% endtrans %}</p>
+        <p>{% trans %}The browser checks every redirect too. Many image links redirect to another host, so allow the host the image finally loads from. For example, GitHub attachment links on github.com redirect to a separate storage host, and allowing github.com alone does not show them. Allow exact hosts: a wildcard over cloud storage or hosted pages lets anyone serve images.{% endtrans %}</p>
         <p>{% trans %}The list is kept while images are blocked.{% endtrans %}</p>
       </div>
     </div>
