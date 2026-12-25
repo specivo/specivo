@@ -18,7 +18,13 @@ from specivo.core import notification_templates as tpl
 from specivo.models.inbound_mail import MailSource
 from specivo.models.notification import Notification, NotificationKind
 from specivo.models.user import User
-from specivo.services.inbound_mail.health import FAILED_SUBJECT, PROBE_SUBJECT, SOURCE_SUBJECT, SUBJECT_TYPES
+from specivo.services.inbound_mail.health import (
+    FAILED_SUBJECT,
+    PROBE_SUBJECT,
+    SOURCE_FAILURES,
+    SOURCE_SUBJECT,
+    SUBJECT_TYPES,
+)
 
 if TYPE_CHECKING:
     from specivo.services.notification_render import NotificationView
@@ -73,7 +79,11 @@ def _view(view: NotificationView, row: Notification, admin: bool, names: dict[in
     view.accessible = True
     if kind == SOURCE_SUBJECT:
         name = names.get(subject_id)
-        view.title = tpl.MAIL_SOURCE_FAILING.format(name=name) if name else str(tpl.MAIL_SOURCE_FAILING_UNNAMED)
+        view.title = (
+            tpl.MAIL_SOURCE_FAILING.format(name=name, count=SOURCE_FAILURES)
+            if name
+            else tpl.MAIL_SOURCE_FAILING_UNNAMED.format(count=SOURCE_FAILURES)
+        )
         url = SOURCES_URL
     elif kind == FAILED_SUBJECT:
         view.title = (

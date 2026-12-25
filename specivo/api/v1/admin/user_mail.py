@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.api.v1.admin import require_admin_session_api
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
+from specivo.core.i18n import gettext as _
 from specivo.models.user import User
 from specivo.services.anonymous_user_service import refuse_system_user
 from specivo.services.mail_reply_revocation import revoke_mail_reply_addresses
@@ -41,7 +42,7 @@ async def revoke_user_reply_addresses(
     """Every reply address in the person's earlier notifications stops working; new ones work."""
     target = await db.get(User, user_id)
     if target is None:
-        raise NotFoundError(message="User not found")
+        raise NotFoundError(message=_("User not found"))
     refuse_system_user(target)
     await revoke_mail_reply_addresses(db, target, admin, request)
     await db.commit()

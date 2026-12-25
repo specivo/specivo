@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import secret_box
@@ -33,10 +34,8 @@ from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.inbound_mail import (
-    FINAL_STATUSES,
     InboundMailAlert,
     InboundMessage,
-    InboundStatus,
     MailSource,
     MailSourceKind,
 )
@@ -60,6 +59,8 @@ NAME_MAX = 100
 PASSWORD_MAX = 1024
 #: Rows per batch of a source's raw mail purge.
 PURGE_BATCH = 500
+#: How long one purge request may run; the rest of the files go with the next one.
+PURGE_REQUEST_SECONDS = 20
 
 #: Leave the storage share as it is (``update()``); None sets an equal share.
 KEEP = object()
@@ -111,14 +112,6 @@ def _apply_name(source: MailSource, name: str | None) -> list[str]:
         return []
     source.name = cleaned
     return ["name"]
-
-
-def _finished():
-    """Messages whose file nothing will read again: final, or failed with no retry waiting."""
-    return or_(
-        InboundMessage.status.in_([status.value for status in FINAL_STATUSES]),
-        and_(InboundMessage.status == InboundStatus.FAILED.value, InboundMessage.next_attempt_at.is_(None)),
-    )
 
 
 @dataclass(frozen=True)
@@ -289,17 +282,27 @@ class MailSourceService:
     async def purge_raw(
         self, session: AsyncSession, source: MailSource, *, actor: User | None, request: Request | None = None
     ) -> int:
-        """Remove the stored raw mail of *source*'s finished messages; returns how many files. Does not commit.
+        """Remove the stored raw mail of *source*'s finished messages; returns how many files.
 
-        A message still waiting to be processed keeps its file. The rows stay,
-        changed as the retention purge changes them (``retention.raw_purged_values``).
+        Commits after each batch, so a file removed from disk never leaves its
+        row pointing at it for longer than one batch, and stops after
+        ``PURGE_REQUEST_SECONDS``: the rest goes with the next purge. The audit
+        event is added last and left for the caller to commit. A message still
+        waiting to be processed keeps its file. The rows stay, changed as the
+        retention purge changes them (``retention.raw_purged_values``).
         """
+        source_id = source.id
+        deadline = time.monotonic() + PURGE_REQUEST_SECONDS
         removed = 0
-        while True:
+        while time.monotonic() < deadline:
             rows = (
                 await session.execute(
                     select(InboundMessage.id, InboundMessage.raw_path)
-                    .where(InboundMessage.source_id == source.id, InboundMessage.raw_path.is_not(None), _finished())
+                    .where(
+                        InboundMessage.source_id == source_id,
+                        InboundMessage.raw_path.is_not(None),
+                        retention.finished(),
+                    )
                     .order_by(InboundMessage.id)
                     .limit(PURGE_BATCH)
                     .with_for_update(skip_locked=True)
@@ -316,9 +319,11 @@ class MailSourceService:
                     .values(**retention.raw_purged_values())
                     .execution_options(synchronize_session=False)
                 )
+            await session.commit()
             removed += len(ids)
             if len(ids) < len(rows) or len(rows) < PURGE_BATCH:
                 break
+        await session.refresh(source)
         await self._audit(session, AuditEvent.MAIL_SOURCE_RAW_PURGED, source, actor, request, {"files": removed})
         return removed
 

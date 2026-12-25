@@ -274,6 +274,14 @@ def _holds_mail_fields() -> ColumnElement[bool]:
     )
 
 
+def finished() -> ColumnElement[bool]:
+    """Messages nothing will process again: final, or failed with no retry waiting."""
+    return or_(
+        InboundMessage.status.in_([status.value for status in FINAL_STATUSES]),
+        and_(InboundMessage.status == InboundStatus.FAILED.value, InboundMessage.next_attempt_at.is_(None)),
+    )
+
+
 async def clear_fileless_rows(session: AsyncSession, cutoff: datetime, *, deadline: float) -> int:
     """Clear the mail's fields of finished rows without a file received before *cutoff*; returns how many.
 
@@ -282,7 +290,6 @@ async def clear_fileless_rows(session: AsyncSession, cutoff: datetime, *, deadli
     same fields once it is as old as a purged one would be.
     """
     cleared = 0
-    final = [status.value for status in FINAL_STATUSES]
     for _ in range(PURGE_MAX_BATCHES):
         ids = list(
             (
@@ -291,13 +298,7 @@ async def clear_fileless_rows(session: AsyncSession, cutoff: datetime, *, deadli
                     .where(
                         InboundMessage.raw_path.is_(None),
                         InboundMessage.received_at < cutoff,
-                        or_(
-                            InboundMessage.status.in_(final),
-                            and_(
-                                InboundMessage.status == InboundStatus.FAILED.value,
-                                InboundMessage.next_attempt_at.is_(None),
-                            ),
-                        ),
+                        finished(),
                         _holds_mail_fields(),
                     )
                     .order_by(InboundMessage.received_at)

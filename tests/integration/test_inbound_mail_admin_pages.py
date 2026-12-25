@@ -297,13 +297,16 @@ async def test_editing_a_source_saves_its_share_and_trust_and_refuses_a_bad_shar
         data={"name": "Relay", "is_active": "1", "storage_share_mb": "50", "trust_auth_results": "1"},
         follow_redirects=False,
     )
-    refused = await admin_browser_client.post(
-        path, data={"name": "Relay", "is_active": "1", "storage_share_mb": "lots"}
-    )
+    refused = await admin_browser_client.post(path, data={"name": "Relay mailbox", "storage_share_mb": "lots"})
 
     assert saved.status_code == 303, saved.text
     assert refused.status_code == 422, refused.text
     assert 'data-testid="im-src-error-storage_share_mb"' in refused.text
+    # The refused form shows what was typed, not the stored values.
+    assert 'value="Relay mailbox"' in refused.text
+    assert 'value="lots"' in refused.text
+    form = refused.text.split('data-testid="im-src-form"', 1)[1].split("</form>", 1)[0]
+    assert "checked" not in form
     await db_session.refresh(source)
     assert (source.storage_share_mb, source.trust_auth_results) == (50, True)
 

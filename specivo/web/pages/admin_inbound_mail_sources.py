@@ -159,6 +159,8 @@ class _Shown:
     check: dict[str, Any] | None = None
     problem: str = ""
     general_errors: dict[str, str] = field(default_factory=dict)
+    #: The source form as posted, shown again after a refused save.
+    posted: dict[str, Any] | None = None
 
 
 async def _apply(db: AsyncSession, run: Callable[[], Awaitable[Any]]) -> tuple[Any, AppError | None]:
@@ -315,24 +317,29 @@ async def update_source(
     """Rename, switch on or off, set the storage share or the header trust."""
     source = await _service.get(db, source_id)
     data = await request.form()
-    share = _share_of(str(data.get("storage_share_mb") or "")[:20])
+    name = str(data.get("name") or "")[:200]
+    is_active = data.get("is_active") == "1"
+    share_text = str(data.get("storage_share_mb") or "")[:20]
+    trust = data.get("trust_auth_results") == "1"
+    posted = {"name": name, "is_active": is_active, "storage_share_mb": share_text, "trust_auth_results": trust}
+    share = _share_of(share_text)
 
     async def run() -> None:
         await _service.update(
             db,
             source,
             actor=user,
-            name=str(data.get("name") or "")[:200],
-            is_active=data.get("is_active") == "1",
+            name=name,
+            is_active=is_active,
             storage_share_mb=share if "storage_share_mb" in data else KEEP,
-            trust_auth_results=data.get("trust_auth_results") == "1",
+            trust_auth_results=trust,
             request=request,
         )
 
     _done, exc = await _apply(db, run)
     if exc is not None:
         await db.refresh(source)
-        shown = _Shown(general_errors={exc.field or "name": exc.message})
+        shown = _Shown(general_errors={exc.field or "name": exc.message}, posted=posted)
         return await _source_page(request, db, user, source, shown=shown, status_code=422)
     await db.commit()
     return redirect_to(f"{SOURCES}{source_id}/?notice=saved", 303)

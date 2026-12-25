@@ -263,6 +263,11 @@ async def reprocess(
     message.claimed_at = None
     message.queued_at = None
     message.processed_at = None
+    # What the failed attempt decided; the new run decides again (an earlier end leaves none behind).
+    message.handler = None
+    message.trust_level = None
+    message.sender_user_id = None
+    message.project_id = None
     await session.flush()
     hand_off.queue_after_commit(session, [message.id])
     await SecurityAuditService().log_event(

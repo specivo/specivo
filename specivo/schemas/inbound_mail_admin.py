@@ -11,22 +11,26 @@ from specivo.services.inbound_mail.settings import AUTHSERV_IDS_MAX
 
 
 class MailInSettingsIn(BaseModel):
-    """Every incoming mail setting, as an administrator saves them."""
+    """Every incoming mail setting, as an administrator saves them.
 
-    enabled: StrictBool = False
-    reply_enabled: StrictBool = False
-    reply_address_template: str = Field(default="", max_length=320)
-    reply_project_default: Literal["on", "off"] = "off"
+    The body replaces the settings as a whole, so every setting is required: a
+    field left out is refused rather than reset to a default.
+    """
+
+    enabled: StrictBool
+    reply_enabled: StrictBool
+    reply_address_template: str = Field(max_length=320)
+    reply_project_default: Literal["on", "off"]
     #: Days a reply address stays valid; 0 never expires.
-    reply_token_ttl_days: StrictInt = 90
-    from_match: Literal["required", "warn", "off"] = "required"
-    auth_results: Literal["when_present", "required", "off"] = "when_present"
+    reply_token_ttl_days: StrictInt
+    from_match: Literal["required", "warn", "off"]
+    auth_results: Literal["when_present", "required", "off"]
     #: The ``authserv-id``s of the operator's own receiving servers.
-    authserv_ids: list[str] = Field(default_factory=list, max_length=AUTHSERV_IDS_MAX)
-    rejection_notices: Literal["on", "off"] = "on"
-    reply_key_generation: StrictInt = 1
-    #: Until when reply addresses of the previous key generation still work (with a time zone).
-    reply_key_previous_until: datetime | None = None
+    authserv_ids: list[str] = Field(max_length=AUTHSERV_IDS_MAX)
+    rejection_notices: Literal["on", "off"]
+    reply_key_generation: StrictInt
+    #: Until when reply addresses of the previous key generation still work (with a time zone); null for none.
+    reply_key_previous_until: datetime | None
     #: Confirms a key generation that moves by more than one (older addresses then get no grace period).
     confirm_generation_jump: StrictBool = False
 

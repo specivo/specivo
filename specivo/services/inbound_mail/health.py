@@ -185,7 +185,7 @@ class HealthSummary:
 
 
 async def summary(session: AsyncSession, *, now: datetime | None = None) -> HealthSummary:
-    """Failing active sources, messages failed for good in the last week, and messages stuck unprocessed."""
+    """Failing active sources, messages that failed for good in the last week, and messages left waiting."""
     at = now or utcnow()
     failing = await session.scalar(
         select(func.count())
@@ -198,14 +198,17 @@ async def summary(session: AsyncSession, *, now: datetime | None = None) -> Heal
         .where(
             InboundMessage.status == InboundStatus.FAILED.value,
             InboundMessage.next_attempt_at.is_(None),
-            InboundMessage.received_at > at - FAILED_WINDOW,
+            # When it failed for good, not when it came in: an old message can fail today.
+            func.coalesce(InboundMessage.processed_at, InboundMessage.received_at) > at - FAILED_WINDOW,
         )
     )
     stuck = await session.scalar(
         select(func.count())
         .select_from(InboundMessage)
         .where(
-            InboundMessage.status.in_([InboundStatus.RECEIVED.value, InboundStatus.PROCESSING.value]),
+            # Waiting rows only, as the tile's link filters them; a row a dead worker left
+            # in ``processing`` is claimed again by the sweeper.
+            InboundMessage.status == InboundStatus.RECEIVED.value,
             InboundMessage.received_at < at - STUCK_AFTER,
         )
     )

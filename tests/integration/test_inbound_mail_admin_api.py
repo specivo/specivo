@@ -219,6 +219,43 @@ async def test_a_refused_save_changes_and_audits_nothing(
     assert await _audit(db_session, "mail_in_settings_changed") == []
 
 
+@pytest.mark.parametrize("missing", ["from_match", "auth_results", "reply_key_previous_until", "authserv_ids"])
+async def test_a_body_that_leaves_out_a_setting_is_refused_and_resets_nothing(
+    admin_browser_client: AsyncClient, db_session: AsyncSession, missing: str
+) -> None:
+    saved = await admin_browser_client.put(
+        SETTINGS_URL,
+        json=_body(from_match="warn", auth_results="required", reply_key_previous_until="2030-01-01T00:00:00+00:00"),
+    )
+    assert saved.status_code == 200, saved.text
+    partial = _body(from_match="warn", auth_results="required", reply_key_previous_until="2030-01-01T00:00:00+00:00")
+    del partial[missing]
+
+    resp = await admin_browser_client.put(SETTINGS_URL, json=partial)
+
+    assert resp.status_code == 422, resp.text
+    in_force = await load_mail_in_settings(db_session)
+    assert in_force.from_match == "warn"
+    assert in_force.auth_results == "required"
+    assert in_force.authserv_ids == ("mx.example.org",)
+    assert in_force.reply_key_previous_until == datetime(2030, 1, 1, tzinfo=UTC)
+    assert len(await _audit(db_session, "mail_in_settings_changed")) == 1
+
+
+async def test_the_same_previous_key_end_in_another_time_zone_is_no_change(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    in_bangkok = _body(reply_key_previous_until="2030-01-01T07:00:00+07:00")
+    in_utc = _body(reply_key_previous_until="2030-01-01T00:00:00Z")
+    first = await admin_browser_client.put(SETTINGS_URL, json=in_bangkok)
+    again = await admin_browser_client.put(SETTINGS_URL, json=in_utc)
+
+    assert first.status_code == 200, first.text
+    assert again.status_code == 200, again.text
+    assert len(await _audit(db_session, "mail_in_settings_changed")) == 1
+    assert (await load_mail_in_settings(db_session)).reply_key_previous_until == datetime(2030, 1, 1, tzinfo=UTC)
+
+
 async def test_the_generic_settings_endpoint_refuses_mail_in_keys(admin_client: AsyncClient) -> None:
     resp = await admin_client.patch("/api/v1/admin/settings/", json={"mail_in.enabled": "true"})
 
@@ -571,7 +608,9 @@ async def test_a_failed_message_is_processed_again_from_the_start_and_audited(
     admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     await enable_mail_in(db_session)
-    row = await _failed_row(db_session)
+    sender = await _user(db_session)
+    # What the failed attempt left behind; the new run starts without it.
+    row = await _failed_row(db_session, handler="reply", trust_level="verified", sender_user_id=sender.id)
     listed = await admin_browser_client.get(MESSAGES_URL)
     assert next(item for item in listed.json()["items"] if item["id"] == row.id)["can_reprocess"] is True
 
@@ -589,6 +628,7 @@ async def test_a_failed_message_is_processed_again_from_the_start_and_audited(
         result = await run_pipeline(db_session, row.id)
     assert result is not None and result.status == "ignored"
     refreshed = await db_session.get_one(InboundMessage, row.id, populate_existing=True)
+    assert (refreshed.handler, refreshed.trust_level, refreshed.sender_user_id) == (None, None, None)
     assert refreshed.attempts == 1
 
 

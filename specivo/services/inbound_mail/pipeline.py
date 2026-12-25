@@ -278,10 +278,11 @@ async def _run(session: AsyncSession, message_id: int, attempt: int) -> ProcessR
     await _commit_outcome(session, row, outcome)
     result = ProcessResult(status=row.status, reason=row.reason, handler=row.handler)
     _log_end(message_id, result.status, result.reason, result.handler)
-    if result.reason == InboundReason.TOKEN_INVALID.value:
-        await health.token_rejected(session)
     if outcome.notice is not None:
         await notices.send_notice(session, row, outcome.notice)
+    # Last: a failed alert rolls the session back, which would expire ``row`` for the notice.
+    if result.reason == InboundReason.TOKEN_INVALID.value:
+        await health.token_rejected(session)
     return result
 
 

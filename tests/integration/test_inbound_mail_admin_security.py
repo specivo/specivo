@@ -366,8 +366,24 @@ async def test_the_author_opening_their_own_original_mail_is_not_audited(
 # ---------------------------------------------------------------------------
 
 
+#: A whole settings body (the API refuses one with a field left out); tests override single fields.
+_SETTINGS_BODY: dict[str, object] = {
+    "enabled": False,
+    "reply_enabled": False,
+    "reply_address_template": "",
+    "reply_project_default": "off",
+    "reply_token_ttl_days": 90,
+    "from_match": "required",
+    "auth_results": "when_present",
+    "authserv_ids": [],
+    "rejection_notices": "on",
+    "reply_key_generation": 1,
+    "reply_key_previous_until": None,
+}
+
+
 async def _put_settings(client: AsyncClient, **values: object):
-    return await client.put("/api/v1/admin/inbound-mail/settings/", json=values)
+    return await client.put("/api/v1/admin/inbound-mail/settings/", json=_SETTINGS_BODY | values)
 
 
 def _field_errors(resp) -> dict[str, str]:

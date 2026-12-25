@@ -815,7 +815,8 @@ carry ids, statuses and reasons, never addresses, subjects or bodies.
 
 **Inbound mail administration.** The `mail_in.*` settings are written only through
 `/api/v1/admin/inbound-mail/settings/` (`settings_admin.save()`: browser session, audited as
-`mail_in_settings_changed` with the changed keys; the generic settings endpoint refuses them). Whether a message's
+`mail_in_settings_changed` with the changed keys; the generic settings endpoint refuses them). The PUT body replaces
+the settings as a whole: a field left out is refused (422), never reset to a default. Whether a message's
 `Authentication-Results` are read is fixed at intake in `inbound_messages.trust_auth_results` from the delivering
 source's `trust_auth_results` (IMAP on, HTTP off by default); mail with no source is untrusted unless the caller asks.
 Each source may keep `storage_share_mb` of raw mail (NULL: an equal share of `MAIL_IN_STORAGE_QUOTA_MB` among the
@@ -829,7 +830,7 @@ before deleting a reply row whose address may still verify, keeps a tombstone (`
 sender, dedupe key) that the reply handler treats as already handled until the reply token lifetime passes (kept for
 good with lifetime 0); the lifetime may not exceed `MAIL_IN_LOG_RETENTION_DAYS`. Clearing the header fields along with
 the raw file is the rule (`retention.raw_purged_values`, both purge paths): `Message-ID`, subject, addresses, names, attachment file names and the domains in `auth_results` go (its pass/fail verdicts stay); timestamps, source, status, reason, size, hashes, the error class and the linked user, issue and comment stay. A row logged from its headers only (`too_large`, `unreadable`) is cleared the same way once older than `MAIL_IN_RAW_RETENTION_DAYS`; migration 0230 clears rows purged before it. Administrator alerts (`health`: a source failing
-three polls in a row, once until it recovers; a message ending `failed`; over 50 `token_invalid` in ten minutes, at most
+`SOURCE_FAILURES` (3) polls in a row, once until it recovers; a message ending `failed`; over 50 `token_invalid` in ten minutes, at most
 hourly) are in-app `system` notifications with the `administrator` reason, taken once through `inbound_mail_alerts`.
 
 **Every FK leads an index.** PostgreSQL does not auto-index foreign key columns, so every FK column is the leading column of some index: its own, a composite or unique one it leads, or a partial `WHERE col IS NOT NULL` one when the column is mostly null. No index duplicates another or is led by a longer one with the same predicate. `tests/integration/test_schema_guards.py` enforces both on the migrated catalogue; its allow-list names the foreign keys of small lookup tables that need no index.

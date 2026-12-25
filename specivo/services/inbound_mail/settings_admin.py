@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from email.utils import parseaddr
 from typing import TYPE_CHECKING
 
@@ -260,7 +260,7 @@ def _stored(change: SettingsChange) -> dict[str, str]:
         mail_in.AUTHSERV_IDS_KEY: ",".join(i.lower() for i in change.authserv_ids),
         mail_in.REJECTION_NOTICES_KEY: change.rejection_notices,
         mail_in.REPLY_KEY_GENERATION_KEY: str(change.reply_key_generation),
-        mail_in.REPLY_KEY_PREVIOUS_UNTIL_KEY: until.isoformat() if until is not None else "",
+        mail_in.REPLY_KEY_PREVIOUS_UNTIL_KEY: until.astimezone(UTC).isoformat() if until is not None else "",
     }
 
 
