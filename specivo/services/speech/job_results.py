@@ -33,6 +33,7 @@ The database transaction ends before every call to the service.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from datetime import timedelta
@@ -156,7 +157,15 @@ async def _fetch_transcript(args: tuple[str, str], transcript_id: str) -> bytes:
 
 
 async def _keep_pending(session: AsyncSession, job_id: int, meeting: Meeting, content: bytes) -> str:
-    """Keep the transcript for an import by hand (seven days)."""
+    """Keep the transcript for an import by hand (seven days).
+
+    The meeting's lock comes first, then the job's (the order of a purge, whose
+    hook ends the waiting transcripts): a redaction or purge then either
+    committed before the checks below or waits for this commit and finds the
+    transcript waiting.
+    """
+    with contextlib.suppress(AppError):  # deleted meanwhile: the job is failed below or by the sweep
+        await lock_meeting(session, meeting)
     job = await _relock(session, job_id)
     if job is None:
         await session.commit()

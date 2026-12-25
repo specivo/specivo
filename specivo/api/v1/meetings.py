@@ -341,8 +341,12 @@ async def preview_transcript(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> TranscriptPreviewOut:
-    """Parse a transcript and report what an import would store; nothing is stored."""
+    """Parse a transcript and report what an import would store; nothing is stored.
+
+    403 ``transcript_purged_redactions`` when a redaction of the meeting was purged: no import is taken then.
+    """
     _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
+    await conversations.refuse_purged_import(db, await _conversation(db, meeting))
     await conversations.release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)
     return await _transcripts.preview(db, upload)

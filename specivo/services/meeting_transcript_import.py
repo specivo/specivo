@@ -165,6 +165,7 @@ class TranscriptImportPages:
         existing = await _transcripts.count(session, conversation)
         # Redactions outlive the passages they hid (they hang off the history), so no passage count here.
         redacted = await conversations.has_redactions(session, conversation.id)
+        # A purged redaction is never undone, so it always counts among the redactions.
         purged = redacted and await conversations.has_purged_redactions(session, conversation.id)
         return ImportPreview(
             report=report,
@@ -202,7 +203,9 @@ class TranscriptImportPages:
                 again = await self.preview(session, meeting, actor, upload)
                 again.has_links = again.has_links or "links" in needed
                 again.has_redactions = again.has_redactions or "redactions" in needed
-                again.redactions_forbidden = again.has_redactions and not conversations.can_undo_redaction(actor)
+                again.redactions_forbidden = again.redactions_purged or (
+                    again.has_redactions and not conversations.can_undo_redaction(actor)
+                )
                 again.force_needed = needed
                 return again
             return _refusal(exc)

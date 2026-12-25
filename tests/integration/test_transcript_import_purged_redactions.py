@@ -101,6 +101,17 @@ async def test_nobody_imports_over_a_purged_redaction(
     assert "4417" not in str(row.details) and "call.vtt" not in str(row.details)
 
 
+async def test_the_rest_preview_reports_the_purge(client: AsyncClient, world: World) -> None:
+    number = await _purged_meeting(client, world)
+    files = {"file": ("call.vtt", VTT, "text/vtt")}
+    headers = await browser_headers(client, world.user("admin").login)
+
+    resp = await client.post(f"{world.base}{number}/transcript/preview/", files=files, headers=headers)
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["errors"][0]["code"] == PURGED
+
+
 async def test_unpurged_redactions_keep_the_administrator_import(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:

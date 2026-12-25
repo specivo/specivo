@@ -242,7 +242,8 @@ What a purge does:
   whether replacing the transcript or adding after it: the original file would bring the purged
   words back. The import dialog says so and offers no **Import** button (see
   [A meeting that already has a transcript](meetings.md#a-meeting-that-already-has-a-transcript)).
-  A speech service transcript waiting for an import is dropped, and its job shows why.
+  A speech service transcript waiting for an import is dropped, and its job shows why. This holds
+  for this meeting only: Specivo cannot recognise the same file imported into another meeting.
 
 !!! warning "A purge cannot be undone"
     There is no way to get purged text back from Specivo. Copies outside the transcript are not

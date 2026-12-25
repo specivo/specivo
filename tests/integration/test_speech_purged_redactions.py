@@ -177,4 +177,34 @@ async def test_the_sweep_ends_a_transcript_kept_while_the_purge_ran(
     assert await pending_imports.drop_redacted(db_session) == 1
     await db_session.commit()
 
-    assert _ended_purged(await _job(db_session, job.id))
+    job = await _job(db_session, job.id)
+    assert _ended_purged(job)
+    # Ended once by the purge, once more by the sweep: each end is audited with the code.
+    assert [d["error_code"] for d in await _failure_rows(db_session, job)] == [PURGED, PURGED]
+
+
+async def test_a_purge_between_the_first_check_and_keeping_it_pending_ends_the_job(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    world: World,
+    upload_dir: Path,
+    fake_speech: FakeSpeechService,
+    sends: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The meeting has passages, so the result would wait; a purge lands before it is kept."""
+    from specivo.services.speech import job_results
+
+    number, job = await _started(client, db_session, world)
+    assert job.service_job_id is not None
+    checks = iter([False])
+
+    async def purged_after_first_check(_session: AsyncSession, _conversation_id: int) -> bool:
+        return next(checks, True)
+
+    monkeypatch.setattr(job_results.conversations, "has_purged_redactions", purged_after_first_check)
+
+    assert await take(db_session, world, ended(fake_speech, job.service_job_id)) == PURGED
+    job = await _job(db_session, job.id)
+    assert _ended_purged(job) and job.cleanup_status in ("pending", "done")
+    assert [p.text for p in await passages_of(db_session, world, number)] == ["We ship on Friday."]
