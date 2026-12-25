@@ -59,6 +59,7 @@ import { issueDevelopment } from './components/issue-development';
 import { projectBranchName } from './components/project-branch-name';
 import { entityAutocomplete } from './components/entity-autocomplete';
 import { projectCreateModal } from './components/project-create-modal';
+import { dialogDirective } from './lib/dialog-focus';
 import { adminProjects } from './components/admin-projects';
 import { versionIssues } from './components/version-issues';
 import { adminVersions } from './components/admin-versions';
@@ -155,6 +156,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('projectBranchName', projectBranchName);
   Alpine.data('entityAutocomplete', entityAutocomplete);
   Alpine.data('projectCreateModal', projectCreateModal);
+  Alpine.directive('dialog', dialogDirective);
   Alpine.data('adminProjects', adminProjects);
   Alpine.data('versionIssues', versionIssues);
   Alpine.data('adminVersions', adminVersions);

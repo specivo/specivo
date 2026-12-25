@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import DEFAULT_PROJECT_COLORS
+from specivo.core.constants import DEFAULT_PROJECT_COLORS, project_color_names
 from specivo.core.database import DB_SESSION
 from specivo.models.issue import Issue
 from specivo.models.project import Project
@@ -154,6 +154,7 @@ async def projects_list(
             "children_by_parent": by_parent,
             "total": total,
             "project_colors": DEFAULT_PROJECT_COLORS,
+            "project_color_names": project_color_names(),
             "all_projects": all_projects_for_dropdown,
         },
     )

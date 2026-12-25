@@ -269,3 +269,17 @@ async def test_project_settings_webhooks_tab_lists_webhooks_without_secrets(
     assert "wiki.page.updated" in resp.text
     assert secret not in resp.text
     assert webhook.secret not in resp.text
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("url", ["/projects/", "/admin/projects/"])
+async def test_project_dialog_names_its_colour_swatches(admin_client: AsyncClient, url: str):
+    """The project dialog offers each colour as a named radio button and ties labels to fields."""
+    resp = await admin_client.get(url, cookies={"access_token": admin_client.state.token})
+    assert resp.status_code == 200
+    assert 'role="dialog"' in resp.text
+    assert 'value="#c49a3c" x-model=' in resp.text
+    assert 'aria-label="Gold"' in resp.text
+    assert 'aria-label="Orange"' in resp.text
+    assert resp.text.count('class="sp-visually-hidden sp-color-swatch-radio"') == 10
+    assert 'for="sp-' in resp.text
