@@ -254,3 +254,26 @@ async def test_a_login_token_cannot_widen_the_policy(admin_client: AsyncClient) 
     resp = await admin_client.put(API_URL, json={"mode": "allowlist", "sites": ["https://images.example.com"]})
     assert resp.status_code == 403, resp.text
     assert resp.json()["errors"][0]["code"] == "api_key_not_allowed"
+
+
+async def test_an_admin_key_cannot_plant_sites_in_the_kept_list(
+    client: AsyncClient, admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """While images are blocked the list is kept; a key adding to it would arm a later switch to the allowlist."""
+    headers = await _admin_key_headers(db_session, "extimg_plant_admin")
+    kept = ["https://images.example.com", "https://cdn.example.org"]
+    assert (await admin_browser_client.put(API_URL, json={"mode": "blocked", "sites": kept})).status_code == 200
+
+    planted = await client.put(
+        API_URL, json={"mode": "blocked", "sites": [*kept, "https://pixel.example.net"]}, headers=headers
+    )
+    assert planted.status_code == 403, planted.text
+    assert planted.json()["errors"][0]["code"] == "api_key_not_allowed"
+    swapped = await client.put(
+        API_URL, json={"mode": "blocked", "sites": ["https://pixel.example.net"]}, headers=headers
+    )
+    assert swapped.status_code == 403, swapped.text
+
+    removed = await client.put(API_URL, json={"mode": "blocked", "sites": kept[:1]}, headers=headers)
+    assert removed.status_code == 200, removed.text
+    assert [site.source for site in (await external_images.read_policy(db_session)).sites] == kept[:1]

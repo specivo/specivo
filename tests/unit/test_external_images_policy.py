@@ -199,7 +199,10 @@ def test_widening_is_turning_the_allowlist_on_or_adding_a_site() -> None:
     assert external_images.widens(BLOCKED, one) and external_images.widens(one, two)
     assert external_images.widens(kept, one)
     assert not external_images.widens(two, one) and not external_images.widens(one, kept)
-    assert not external_images.widens(BLOCKED, kept)
+    # Adding to the list kept while blocked counts too: a later switch would turn it on unseen.
+    assert external_images.widens(BLOCKED, kept)
+    assert external_images.widens(kept, ExternalImagesPolicy(ExternalImagesMode.BLOCKED, two.sites))
+    assert not external_images.widens(ExternalImagesPolicy(ExternalImagesMode.BLOCKED, two.sites), kept)
 
 
 def test_a_hand_edited_value_cannot_widen_the_csp() -> None:

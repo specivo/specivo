@@ -253,7 +253,8 @@ async def update_external_images(
     Sites are normalised (lower case, default port dropped, duplicates
     removed). Every change is written to the security audit log
     (``external_images_policy_changed``). Allowing images from more sites (turning the
-    allowlist on, or adding a site) needs a browser session: an API key or a
+    allowlist on, or adding a site, also to the list kept while blocked) needs
+    a browser session: an API key or a
     login token gets 403 ``api_key_not_allowed``. Blocking, or removing sites,
     works with a key too, for incident automation.
     """

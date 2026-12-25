@@ -21,7 +21,7 @@ a.sp-external-image:focus-visible .sp-external-image-note { text-decoration: und
 
 /* The external images settings form. */
 .sp-ext-img-modes { border: 0; margin: 0 0 var(--sp-space-md); padding: 0; }
-.sp-ext-img-modes legend { font-weight: 600; margin-bottom: var(--sp-space-sm); }
+.sp-ext-img-modes legend { font-size: var(--sp-font-size-sm); font-weight: 600; color: var(--sp-text-primary); margin-bottom: var(--sp-space-sm); }
 .sp-ext-img-sites { font-family: var(--sp-font-mono); }
 .sp-ext-img-choice { display: flex; align-items: flex-start; gap: var(--sp-space-sm); margin-bottom: var(--sp-space-sm); cursor: pointer; }
 .sp-ext-img-choice input { margin-top: 4px; accent-color: var(--sp-accent-strong); }

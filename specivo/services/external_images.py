@@ -402,8 +402,12 @@ def current_policy() -> ExternalImagesPolicy:
 
 
 def widens(old: ExternalImagesPolicy, new: ExternalImagesPolicy) -> bool:
-    """Whether *new* loads images from a site *old* did not: allowlist turned on, or a site added."""
-    return not set(new.active_sites) <= set(old.active_sites)
+    """Whether *new* loads images from a site *old* did not, or adds a site to the list in any mode.
+
+    A site added while images are blocked counts too: the list is kept, so a
+    later switch to the allowlist would turn on sites its author never saw added.
+    """
+    return not set(new.active_sites) <= set(old.active_sites) or not set(new.sites) <= set(old.sites)
 
 
 async def set_policy(
@@ -417,7 +421,8 @@ async def set_policy(
 
     The caller commits, then gives the result to :func:`keep_policy` so this
     worker follows it at once. Instance administrators only; a change that
-    :func:`widens` the policy needs a browser session (403
+    :func:`widens` the policy (allowlist on, or a site added to the list in
+    any mode) needs a browser session (403
     ``api_key_not_allowed`` through an API key or a login token), while
     blocking or removing sites stays open to keys, for incident automation. The setting row is locked, so two saves at
     once audit one real change each; a save that changes nothing writes nothing.

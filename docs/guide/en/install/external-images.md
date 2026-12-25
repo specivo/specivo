@@ -101,7 +101,7 @@ Administrators can read and change the setting with
 
 `mode` is `blocked` or `allowlist`. A site that the rules above refuse, or `allowlist` with no
 site, gets a `422` answer. Allowing images from more sites (turning the allowlist on, or adding a
-site) needs a signed-in browser session; with an API key or a login token it is refused with `403`
+site, also to the list kept while images are blocked) needs a signed-in browser session; with an API key or a login token it is refused with `403`
 (`api_key_not_allowed`). Blocking images, or removing sites, works with an API key, so incident
 automation can always tighten the policy. The general settings endpoint (`PATCH /api/v1/admin/settings/`) does not
 accept this setting.
