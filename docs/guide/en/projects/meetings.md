@@ -241,6 +241,10 @@ every one the preview shows:
   [Redacted text](meeting-review.md#redacted-text)). That works like undoing the redaction, so only
   an instance administrator signed in in a browser can do it; anyone else sees why and no **Import**
   button, whether replacing or adding after it.
+- **Redacted text of this transcript was purged.** The purged words are gone for good, so nobody can
+  import a transcript into this meeting any more, administrators included, whether replacing or
+  adding after it. The dialog says so and offers no confirmation and no **Import** button (see
+  [Purging redacted text permanently](meeting-review.md#purging-redacted-text-permanently)).
 
 Ticking one never confirms the other. Through the REST API or an agent the two are separate flags,
 `force_links` and `force_redactions`; an import that lacks one is refused with `409`, and the error
@@ -249,7 +253,11 @@ into a meeting with redactions through an API key, an agent or a login token is 
 (`transcript_redactions_forbidden`) whatever the flags say, and the refused attempt is recorded in the
 security audit log (`meeting_transcript_import_refused`). A meeting keeps counting as redacted after a
 replace and after a purge, until each redaction is undone, so every later import into it stays with the
-administrator.
+administrator. Once a redaction was purged, every import is refused with `403`
+(`transcript_purged_redactions`), from anyone, administrators in a browser included, in either mode
+and whatever the flags, and an agent's dry run gets the same answer. Refused imports are audited as
+above. A speech service transcript that comes back for such a meeting, or was waiting for an import
+when the purge ran, is not kept: its job ends **Failed** with `transcript_purged_redactions`.
 
 ![The import dialog asking to replace a linked transcript](../../assets/img/meeting-import-links.webp)
 

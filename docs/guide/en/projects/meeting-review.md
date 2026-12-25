@@ -179,7 +179,7 @@ Only an instance administrator can undo a redaction (see
 (`POST /api/v1/projects/ACME/meetings/12/passages/34/redact/`), by someone who may review the
 transcript; API keys cannot redact. Importing the transcript again into a meeting with redactions
 brings the file's text back, so the import dialog asks first, and only an instance administrator
-signed in in a browser may do it, as for an undo (see
+signed in in a browser may do it, as for an undo. After a purge nobody may (see
 [A meeting that already has a transcript](meetings.md#a-meeting-that-already-has-a-transcript)).
 
 ### Undoing a redaction
@@ -238,6 +238,11 @@ What a purge does:
 - The security audit log records who purged which redaction (`meeting_transcript_redaction_purged`),
   never the text.
 - Purging an already purged redaction changes nothing.
+- No transcript can be imported into the meeting any more, by anyone, administrators included,
+  whether replacing the transcript or adding after it: the original file would bring the purged
+  words back. The import dialog says so and offers no **Import** button (see
+  [A meeting that already has a transcript](meetings.md#a-meeting-that-already-has-a-transcript)).
+  A speech service transcript waiting for an import is dropped, and its job shows why.
 
 !!! warning "A purge cannot be undone"
     There is no way to get purged text back from Specivo. Copies outside the transcript are not
