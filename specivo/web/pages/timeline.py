@@ -303,10 +303,12 @@ async def project_timeline(
     redirect = _canonical_redirect(request, read, path)
     if redirect is not None:
         return redirect
-    chips = await _chips(db, user, project, read)
+    table_only = wants_body(request, TABLE_ID)
+    # The table alone shows no filter chips: skip their label queries.
+    chips = {} if table_only else await _chips(db, user, project, read)
     context = _context(user, project, read, chips, await _can_reschedule(db, user, project, read))
     templates = get_templates()
-    if wants_body(request, TABLE_ID):
+    if table_only:
         return finish(templates.TemplateResponse(request, "pages/timeline/_table_only.html", context=context))
     body_only = wants_body(request, BODY_ID)
     template = "pages/timeline/_body.html" if body_only else "pages/timeline/index.html"

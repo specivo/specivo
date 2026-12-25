@@ -314,8 +314,13 @@ def test_parents_closed_issues_and_viewers_cannot_drag(
         # Pressing on a mark that does not drag pans the chart, as anywhere else on it.
         tl.wait_panned(window)
         expect(admin_page.get_by_test_id("tl-ghost")).to_have_count(0)
-        dialog.expect_closed()
-    assert sent.previews == []
+    # A bar that drags opens the dialog: its preview is the only one asked, none for the presses above.
+    tl.drag(tl.mark("bar", site.refs["a"]), 1)
+    dialog.expect_open()
+    assert len(sent.previews) == 1 and sent.previews[0]["changes"][0]["issue"] == site.refs["a"]
+    dialog.cancel.click()
+    dialog.expect_closed()
+    assert sent.applies == []
     assert _dates(api_client, site.refs["x"]) == (_mar(1), _mar(3))
     assert _dates(api_client, site.refs["k"]) == (_mar(18), _mar(19))
     # The tooltip says why.
@@ -342,7 +347,9 @@ def test_parents_closed_issues_and_viewers_cannot_drag(
     auth_page.mouse.down()
     auth_page.mouse.move(box["x"] + box["width"] / 2 + 3 * viewer.per_day(), box["y"] + 4, steps=10)
     auth_page.mouse.up()
+    # The press was taken as a pan; then no request is left in flight (the page has no dialog to open).
     viewer.wait_panned(window)
+    auth_page.wait_for_load_state("networkidle")
     # The chart may pan, but the bar keeps its place against the others: its dates did not move.
     assert abs(viewer.box(other)["x"] - viewer.box(bar)["x"] - offset) <= 1
     expect(auth_page.get_by_test_id("tl-ghost")).to_have_count(0)
@@ -560,9 +567,10 @@ def test_on_a_phone_the_chart_does_not_drag_and_the_form_works(
     phone_page.mouse.down()
     phone_page.mouse.move(box["x"] + box["width"] / 2 + 40, box["y"] + 4, steps=8)
     phone_page.mouse.up()
-    # A pan through the toolbar finishing after the gesture is the positive signal that the page handled it.
+    # A toolbar pan after the gesture shows its mouseup handlers have run; then no request is left in flight.
     tl.pan_button("Later").click()
     tl.wait_panned(window)
+    phone_page.wait_for_load_state("networkidle")
     expect(phone_page.get_by_test_id("tl-ghost")).to_have_count(0)
     assert sent.previews == []
 

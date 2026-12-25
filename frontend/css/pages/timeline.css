@@ -172,7 +172,7 @@ button.sp-tl-seg { gap: var(--sp-space-xs); font: inherit; font-size: var(--sp-f
   .sp-tl-table th.sp-tl-actions-h, .sp-tl-table td.sp-tl-actions {
     position: sticky; right: 0; z-index: 1; background: var(--sp-bg-surface); box-shadow: inset 1px 0 0 var(--sp-border);
   }
-  .sp-tl-table tr.sp-tl-row:hover > td.sp-tl-actions { background: var(--sp-bg-input); }
+  .sp-tl-table tr.sp-tl-row:hover > td.sp-tl-actions, .sp-tl-table tr:hover > th.sp-tl-actions-h { background: var(--sp-bg-input); }
   /* The cell covers the row's focus outline where it sits: draw that part of the ring on the cell. */
   .sp-tl-table tr.sp-tl-row:focus-visible > td.sp-tl-actions {
     box-shadow: inset 1px 0 0 var(--sp-border), inset 0 2px 0 var(--sp-border-focus),

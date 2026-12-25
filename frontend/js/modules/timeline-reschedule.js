@@ -76,7 +76,14 @@ async function refreshTable() {
     if (window.location.href !== url || document.getElementById('sp-timeline') !== body) return;
     const table = fresh && fresh.getElementById(TABLE_ID);
     const current = document.getElementById(TABLE_ID);
-    if (table && current) current.replaceWith(table);
+    if (table && current) {
+        // Keep the sideways scroll, so a change made from the Edit dates column leaves the view where it was.
+        const wrap = current.querySelector('.sp-tl-table-wrap');
+        const left = wrap ? wrap.scrollLeft : 0;
+        current.replaceWith(table);
+        const freshWrap = table.querySelector('.sp-tl-table-wrap');
+        if (freshWrap && left) freshWrap.scrollLeft = left;
+    }
     document.dispatchEvent(new CustomEvent('sp:timeline-table'));
 }
 
