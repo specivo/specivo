@@ -148,11 +148,20 @@ async def _require_current(session: AsyncSession, meeting: Meeting, proposal: Me
         )
 
 
+def _already_decided_message(status: str) -> str:
+    """One whole sentence per status, so no stored status value lands inside a translated sentence."""
+    if status == STATUS_ACCEPTED:
+        return _("This proposal was already accepted.")
+    if status == STATUS_REJECTED:
+        return _("This proposal was already rejected.")
+    return _("This proposal was already decided.")
+
+
 def _require_open(proposal: MeetingProposal) -> None:
     if proposal.status != STATUS_PROPOSED:
         raise AppError(
             code=CODE_ALREADY_DECIDED,
-            message=_("This proposal was already %(status)s") % {"status": proposal.status},
+            message=_already_decided_message(proposal.status),
             status_code=409,
         )
 

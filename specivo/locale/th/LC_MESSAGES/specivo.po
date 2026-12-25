@@ -3020,10 +3020,17 @@ msgstr "บันทึกถอดความเปลี่ยนไปตั
 msgid "A cited passage was redacted since this was proposed; reject it"
 msgstr "ช่วงข้อความที่อ้างถึงถูกปกปิดไปหลังจากมีการเสนอ โปรดปฏิเสธข้อเสนอนี้"
 
-#: specivo/services/meeting_proposal_accept.py:155
-#, python-format
-msgid "This proposal was already %(status)s"
-msgstr "ข้อเสนอนี้มีสถานะ %(status)s แล้ว"
+#: specivo/services/meeting_proposal_accept.py:154
+msgid "This proposal was already accepted."
+msgstr "ข้อเสนอนี้ได้รับการยอมรับแล้ว"
+
+#: specivo/services/meeting_proposal_accept.py:156
+msgid "This proposal was already rejected."
+msgstr "ข้อเสนอนี้ถูกปฏิเสธแล้ว"
+
+#: specivo/services/meeting_proposal_accept.py:157
+msgid "This proposal was already decided."
+msgstr "ข้อเสนอนี้ได้รับการตัดสินแล้ว"
 
 #: specivo/services/meeting_proposal_accept.py:202
 msgid "The assignee is not a user you may name"

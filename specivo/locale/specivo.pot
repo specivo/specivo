@@ -2911,9 +2911,16 @@ msgstr ""
 msgid "A cited passage was redacted since this was proposed; reject it"
 msgstr ""
 
-#: specivo/services/meeting_proposal_accept.py:155
-#, python-format
-msgid "This proposal was already %(status)s"
+#: specivo/services/meeting_proposal_accept.py:154
+msgid "This proposal was already accepted."
+msgstr ""
+
+#: specivo/services/meeting_proposal_accept.py:156
+msgid "This proposal was already rejected."
+msgstr ""
+
+#: specivo/services/meeting_proposal_accept.py:157
+msgid "This proposal was already decided."
 msgstr ""
 
 #: specivo/services/meeting_proposal_accept.py:202

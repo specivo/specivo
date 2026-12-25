@@ -25431,3 +25431,14 @@ msgstr ""
 #~ msgid "on %(days)s"
 #~ msgstr ""
 
+#: specivo/services/meeting_proposal_accept.py:154
+msgid "This proposal was already accepted."
+msgstr ""
+
+#: specivo/services/meeting_proposal_accept.py:156
+msgid "This proposal was already rejected."
+msgstr ""
+
+#: specivo/services/meeting_proposal_accept.py:157
+msgid "This proposal was already decided."
+msgstr ""

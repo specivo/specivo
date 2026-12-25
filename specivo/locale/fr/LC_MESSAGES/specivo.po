@@ -3153,10 +3153,17 @@ msgstr ""
 msgid "A cited passage was redacted since this was proposed; reject it"
 msgstr "Un passage cité a été masqué depuis cette proposition ; rejetez-la"
 
-#: specivo/services/meeting_proposal_accept.py:155
-#, python-format
-msgid "This proposal was already %(status)s"
-msgstr "Cette proposition a déjà le statut %(status)s"
+#: specivo/services/meeting_proposal_accept.py:154
+msgid "This proposal was already accepted."
+msgstr "Cette proposition a déjà été acceptée."
+
+#: specivo/services/meeting_proposal_accept.py:156
+msgid "This proposal was already rejected."
+msgstr "Cette proposition a déjà été rejetée."
+
+#: specivo/services/meeting_proposal_accept.py:157
+msgid "This proposal was already decided."
+msgstr "Cette proposition a déjà été traitée."
 
 #: specivo/services/meeting_proposal_accept.py:202
 msgid "The assignee is not a user you may name"
