@@ -199,7 +199,9 @@ async def accept(
     """Store *raw* as a new inbound message, or recognise it as a duplicate. Commits.
 
     *source* is the source it came through (None for a file fed in by hand);
-    *envelope_from* / *envelope_to* are what the source's MTA reported. Raises
+    *envelope_from* / *envelope_to* are what the source's MTA reported. A source
+    that does not know the reverse path passes None: ``""`` and ``"<>"`` mean the
+    null sender, which classifies the message as a bounce. Raises
     :class:`InactiveSourceError` for a switched-off source, and the storage or
     database error when the message could not be stored (the source must then
     not acknowledge it, so its origin delivers it again).

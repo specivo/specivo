@@ -1,0 +1,26 @@
+Date: Tue, 01 Dec 2026 09:30:00 +0000
+From: Alex Doe <alex@example.com>
+To: "Specivo" <specivo+abc123@example.com>
+Subject: RE: [ACME-1] Login page
+Thread-Topic: [ACME-1] Login page
+Thread-Index: AQHbXyZ0aGVzdGluZy1vbmx5LXRocmVhZA==
+Message-ID: <AM0PR01MB0001EXAMPLE@AM0PR01MB0001.example.com>
+In-Reply-To: <specivo.1.comment.0123456789abcdef0123456789abcdef@example.com>
+References: <specivo-issue-1@example.com>
+Accept-Language: en-US
+Content-Language: en-US
+X-MS-Has-Attach:
+X-MS-TNEF-Correlator:
+X-MS-Exchange-Organization-AuthAs: Internal
+X-MS-Exchange-Organization-SCL: -1
+X-Auto-Response-Suppress: All
+MIME-Version: 1.0
+Content-Type: text/plain; charset="us-ascii"
+Content-Transfer-Encoding: quoted-printable
+
+The fix works on my machine too.
+
+________________________________
+From: Specivo <noreply@example.com>
+Sent: Tuesday, December 1, 2026 9:00 AM
+Subject: [ACME-1] Login page

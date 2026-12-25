@@ -24,6 +24,12 @@ too; callers depend only on the two functions and :class:`ParsedMail`.
 
 Values read here come from the sender and are **not trusted**: ``from_address``
 is what the mail says, never proof of who sent it.
+
+Handlers and the classifier read headers through :class:`ParsedMail` (its
+fields and :attr:`ParsedMail.headers`), never through ``message[...]``: that
+would go back to the lazy ``policy.default`` header objects and skip the
+cleaning done here. ``message`` stays available for the body and attachment
+helpers (:mod:`.reply_text`, :mod:`.attachments`), which walk the parts.
 """
 
 from __future__ import annotations
@@ -38,6 +44,7 @@ from email.parser import BytesHeaderParser
 from email.utils import getaddresses
 
 from specivo.models.inbound_mail import ADDRESS_MAX, MESSAGE_ID_MAX, NAME_MAX, SUBJECT_MAX
+from specivo.services.inbound_mail.auth_results import UNTRUSTED, AuthResults
 from specivo.services.inbound_mail.bounded_parser import HEADER_VALUE_MAX, MailLimitError, parse_bounded
 from specivo.services.inbound_mail.charsets import from_wire, mail_codec, strip_surrogates
 
@@ -67,8 +74,45 @@ class MailHeaders:
 
 
 @dataclass(frozen=True, slots=True)
+class HeaderView:
+    """The top-level headers of a message, in order from the top, as the sender wrote them.
+
+    Names are lower-cased. Each value is decoded from the wire (8-bit bytes as
+    UTF-8), every run of white space, folding and control characters turned into one space, and
+    cut to :data:`HEADER_VALUE_MAX`; encoded words are **not** decoded (a
+    machine-readable header has none). A header present with an empty value
+    reads as ``""``, so presence and value stay apart.
+    """
+
+    items: tuple[tuple[str, str], ...] = ()
+
+    def values(self, name: str) -> tuple[str, ...]:
+        """Every value of *name*, the top-most first."""
+        wanted = name.lower()
+        return tuple(value for key, value in self.items if key == wanted)
+
+    def first(self, name: str) -> str | None:
+        """The top-most value of *name*, or None when the header is absent."""
+        wanted = name.lower()
+        return next((value for key, value in self.items if key == wanted), None)
+
+    def has(self, name: str) -> bool:
+        """Whether *name* is present at all (with any value, empty included)."""
+        return self.first(name) is not None
+
+
+@dataclass(frozen=True, slots=True)
 class ParsedMail:
-    """A parsed message, as handlers see it. Header values are as the sender wrote them."""
+    """A parsed message, as handlers see it. Header values are as the sender wrote them.
+
+    ``from_address`` is set only when the message has exactly one ``From``
+    header holding exactly one well-formed address (``from_addresses`` lists
+    what the headers hold, up to :data:`RECIPIENTS_MAX`): a message "from" two
+    people, or with a malformed ``From``, has no sender a handler could match.
+    The envelope and ``auth`` come from the source and the operator's
+    receiving server; the pipeline fills them in before the classifier and the
+    handlers see the message.
+    """
 
     message_id: str | None
     from_address: str | None
@@ -78,7 +122,21 @@ class ParsedMail:
     cc: tuple[str, ...] = ()
     in_reply_to: str | None = None
     references: tuple[str, ...] = ()
-    #: The parsed message, for handlers that need more (body parts, other headers).
+    #: Every address in the ``From`` headers (more than one: ``from_address`` is None).
+    from_addresses: tuple[str, ...] = ()
+    #: ``Delivered-To`` and ``X-Original-To`` addresses, added by the receiving server at delivery.
+    delivered_to: tuple[str, ...] = ()
+    #: The top-level ``Content-Type`` (``type/subtype``, lower-case); ``text/plain`` when absent or unreadable.
+    content_type: str = "text/plain"
+    #: The top-level headers, for the classifier, the authentication reader and handlers.
+    headers: HeaderView = field(default_factory=HeaderView, compare=False, repr=False)
+    #: The reverse path the source reported: ``""`` for the null sender, None when the source did not say.
+    envelope_from: str | None = None
+    #: The recipients the source reported.
+    envelope_to: tuple[str, ...] = ()
+    #: The trusted ``Authentication-Results`` (:mod:`.auth_results`); untrusted until the pipeline reads them.
+    auth: AuthResults = field(default=UNTRUSTED, compare=False)
+    #: The parsed message, for the body and attachment helpers. Read headers through the fields above.
     message: EmailMessage | None = field(default=None, compare=False, repr=False)
 
 
@@ -296,14 +354,62 @@ def parse_mail(raw: bytes) -> ParsedMail:
         raise UnparseableMailError("no headers")
     fields = _header_fields(message)
     in_reply_to = normalize_message_id(_header(message, "In-Reply-To"))
+    from_address, from_name = _single_sender(message)
     return ParsedMail(
         message_id=fields.message_id,
-        from_address=fields.from_address,
-        from_name=fields.from_name,
+        from_address=from_address,
+        from_name=from_name,
         subject=fields.subject,
         to=_recipients(message, "To"),
         cc=_recipients(message, "Cc"),
         in_reply_to=in_reply_to[:MESSAGE_ID_MAX] if in_reply_to else None,
         references=_references(message),
+        from_addresses=_recipients(message, "From"),
+        delivered_to=(_recipients(message, "Delivered-To") + _recipients(message, "X-Original-To"))[:RECIPIENTS_MAX],
+        content_type=_content_type(message),
+        headers=_header_view(message),
         message=message,
     )
+
+
+def _single_sender(message: Message) -> tuple[str | None, str | None]:
+    """The sender: exactly one ``From`` header holding exactly one well-formed address; else none.
+
+    Two ``From`` headers, a second entry (even an empty or malformed one) or an
+    entry without ``local@domain`` all leave the message without a sender, so a
+    handler never matches a user on an ambiguous ``From``.
+    """
+    values = [v for key, v in message.raw_items() if key.lower() == "from"]
+    if len(values) != 1:
+        return None, None
+    text = from_wire(str(values[0]))
+    entries = _parse_addresses(text) if len(text) <= HEADER_VALUE_MAX else []
+    if len(entries) != 1:
+        return None, None
+    name, address = entries[0]
+    local, at, domain = address.rpartition("@")
+    if not (at and local and domain):
+        return None, None
+    return clean_text(address, ADDRESS_MAX), clean_text(_decoded(name) if name else None, NAME_MAX)
+
+
+def _header_view(message: Message) -> HeaderView:
+    items: list[tuple[str, str]] = []
+    for key, value in message.raw_items():
+        text = from_wire(str(value))
+        if len(text) > HEADER_VALUE_MAX:
+            continue
+        items.append((str(key).strip().lower(), " ".join(_CONTROL.sub(" ", text).split())))
+    return HeaderView(tuple(items))
+
+
+_MIME_TYPE = re.compile(r"^([a-z0-9!#$&^_.+-]+)/([a-z0-9!#$&^_.+-]+)$")
+
+
+def _content_type(message: Message) -> str:
+    """The top-level ``type/subtype``, read from the raw header (no lazy header object)."""
+    value = _header(message, "Content-Type")
+    if value is None:
+        return "text/plain"
+    essence = _CONTROL.sub("", value).split(";", 1)[0].strip().lower()
+    return essence if _MIME_TYPE.match(essence) else "text/plain"

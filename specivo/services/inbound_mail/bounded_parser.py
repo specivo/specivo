@@ -31,15 +31,15 @@ from email.policy import EmailPolicy
 from typing import Any
 
 #: MIME parts one message may have (the message itself counts as one).
-PARTS_MAX = 200
+PARTS_MAX = 100
 #: How deep parts may nest (the message itself is depth 1).
-PARTS_DEPTH_MAX = 20
+PARTS_DEPTH_MAX = 10
 #: The longest header (name, value and folded lines), in characters.
 HEADER_VALUE_MAX = 16 * 1024
 #: Headers in all parts together.
 HEADERS_MAX = 2000
-#: Header text in all parts together, in characters.
-HEADER_BYTES_MAX = 1024 * 1024
+#: Header text in all parts together, in characters (the top-level block alone is held to the same).
+HEADER_BYTES_MAX = 256 * 1024
 #: Lines a message may have.
 LINES_MAX = 1_000_000
 

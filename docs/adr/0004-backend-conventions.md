@@ -64,6 +64,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-21 — recorded the agent session on history entries, wiki versions and issues, and the evidence trail's read rule (§4).
 **Revised:** 2026-12-23 — recorded the speech service connection, its webhook receiver, the hand-off registry and the polling fallback (§4).
 **Revised:** 2026-12-25 — recorded the inbound mail core: sources, the message log, `accept()`, the pipeline and its handler registry (§4), and the `get_inbound_mail_handlers` plugin hook (§10).
+**Revised:** 2026-12-25 — recorded inbound mail classification and the trusted `Authentication-Results` reader (§4).
 **Status:** Accepted
 **Deciders:** Maintainers
 
@@ -798,11 +799,11 @@ and an earlier forged copy cannot suppress it), writes the raw file to `MAIL_IN_
 no body text (subject, addresses and names stay for the log); raw files go after `MAIL_IN_RAW_RETENTION_DAYS`, rows after `MAIL_IN_LOG_RETENTION_DAYS`
 (`purge_inbound_mail`). `pipeline.process()` claims a row in its own transaction (`FOR UPDATE SKIP LOCKED`,
 `processing`, `attempts + 1`), then locks it again for the attempt (fenced by the attempt number), parses
-(`bounded_parser` enforces part count, nesting depth, header length, count and text, and lines in every
+(`bounded_parser` enforces part count (100), nesting depth (10), header length and count, header text (256 KB in all), and lines in every
 part as it parses; `parse_guard` runs a trial parse in a killable child process with a wall-clock deadline
 before the in-process parse; header text is made storable: no control characters or lone surrogates, mail
 charsets only),
-classifies (anything but `normal` ends `ignored` and never reaches a handler), and asks the handlers of
+classifies (`classify.classify()`, pure: `loop` for our `X-Specivo-Loop`, our own `Message-ID` shape or a `From` that is `SMTP_FROM`, a source address or a reply address; then `bounce`, `auto_reply` (`Auto-Submitted` other than `no` after trimming and lower-casing; `X-Auto-Response-Suppress` is not a signal), `list`, `spam`; headers only, never subject text; anything but `normal` ends `ignored` with its class and the deciding signal in `details.classified_by`, and never reaches a handler), reads `Authentication-Results` for `normal` mail (`auth_results.read_auth_results()`: only the top-most header whose `authserv-id` is in `mail_in.authserv_ids`, none trusted without one, nothing trusted when that header cannot be read; stored on the row and handed to handlers as `ParsedMail.auth`), and asks the handlers of
 `registry.handlers()` in priority order: the first whose `claim()` (synchronous, no database) returns a `Claim`
 owns the message; none is `ignored / unmatched`. The handler's `process()` never commits: its writes and the
 `Outcome` commit together; a raise or a `failed` outcome rolls both back and retries with back-off, at most five

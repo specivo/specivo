@@ -1,0 +1,9 @@
+Date: Tue, 01 Dec 2026 09:30:00 +0000
+To: specivo+abc123@example.com
+Return-Path: <>
+From: Mail Delivery System <delivery@mail.example.com>
+Subject: Undelivered mail
+Message-ID: <bounce-1@mail.example.com>
+Content-Type: text/plain; charset=utf-8
+
+Your message could not be delivered.

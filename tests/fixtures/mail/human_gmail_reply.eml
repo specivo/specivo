@@ -1,0 +1,26 @@
+Date: Tue, 01 Dec 2026 09:30:00 +0000
+From: Priya Natarajan <priya.n@example.org>
+To: specivo+abc123@example.com
+Subject: Re: [ACME-1] Login page
+Message-ID: <CAexample0123456789abcdef@mail.example.org>
+In-Reply-To: <specivo.1.comment.0123456789abcdef0123456789abcdef@example.com>
+References: <specivo-issue-1@example.com>
+X-Gm-Message-State: AOJu0YwexampleOnly
+X-Google-Smtp-Source: AGHT+IExampleOnly
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="000000000000example"
+
+--000000000000example
+Content-Type: text/plain; charset="UTF-8"
+
+Looks good, thanks.
+
+On Tue, 1 Dec 2026 at 09:00, Specivo <noreply@example.com> wrote:
+> A new comment.
+
+--000000000000example
+Content-Type: text/html; charset="UTF-8"
+
+<div dir="ltr">Looks good, thanks.</div>
+
+--000000000000example--
