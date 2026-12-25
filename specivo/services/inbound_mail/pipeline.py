@@ -56,9 +56,9 @@ from specivo.models.inbound_mail import (
     InboundReason,
     InboundStatus,
 )
-from specivo.services.inbound_mail import parse_guard, registry, storage
+from specivo.services.inbound_mail import notices, parse_guard, registry, storage
 from specivo.services.inbound_mail.auth_results import read_auth_results
-from specivo.services.inbound_mail.classify import classify, load_own_marks
+from specivo.services.inbound_mail.classify import classify_delivery
 from specivo.services.inbound_mail.intake import max_message_bytes
 from specivo.services.inbound_mail.parsing import ParsedMail, UnparseableMailError
 from specivo.services.inbound_mail.registry import Claim, HandlerError, InboundHandler, Outcome
@@ -103,6 +103,7 @@ class _HandlerFailedError(Exception):
         self.handler = handler
         self.error = error
         self.reason = reason
+        self.mail: ParsedMail | None = None
 
 
 def backoff(attempts: int) -> timedelta:
@@ -267,10 +268,18 @@ async def _run(session: AsyncSession, message_id: int, attempt: int) -> ProcessR
         return await _finish(session, row, InboundStatus.IGNORED, InboundReason.UNMATCHED)
     handler, claim = picked
     row.handler = handler.key
-    outcome = await _run_handler(session, handler, mail, row, claim)
+    try:
+        outcome = await _run_handler(session, handler, mail, row, claim)
+    except _HandlerFailedError as failure:
+        if attempt >= MAX_ATTEMPTS and handler.key == "reply":
+            failure.mail = mail
+        raise
     await _commit_outcome(session, row, outcome)
-    _log_end(message_id, row.status, row.reason, row.handler)
-    return ProcessResult(status=row.status, reason=row.reason, handler=row.handler)
+    result = ProcessResult(status=row.status, reason=row.reason, handler=row.handler)
+    _log_end(message_id, result.status, result.reason, result.handler)
+    if outcome.notice is not None:
+        await notices.send_notice(session, row, outcome.notice)
+    return result
 
 
 async def _load(row: InboundMessage) -> ParsedMail | _Final:
@@ -300,14 +309,14 @@ async def _classified(session: AsyncSession, mail: ParsedMail, row: InboundMessa
     a message that is not ``normal`` is never offered to a handler.
     """
     settings = await load_mail_in_settings(session)
-    mail = dataclasses.replace(mail, envelope_from=row.envelope_from, envelope_to=tuple(row.envelope_to or ()))
-    classification = classify(mail, await load_own_marks(session, settings))
+    mail, classification = await classify_delivery(session, mail, row, settings)
     row.classification = classification.kind.value
     if not classification.is_normal:
         row.details = {**(row.details or {}), "classified_by": classification.signal}
         return _Final(InboundStatus.IGNORED, InboundReason(classification.kind.value))
     auth = read_auth_results(mail, settings.authserv_ids)
     row.auth_results = auth.to_json()
+    row.from_address, row.from_name = mail.from_address, mail.from_name
     return dataclasses.replace(mail, auth=auth, reply_address_template=settings.reply_address_template)
 
 
@@ -429,8 +438,11 @@ async def _finish(
     row.next_attempt_at = None
     row.processed_at = utcnow()
     await session.commit()
-    _log_end(row.id, row.status, row.reason, row.handler)
-    return ProcessResult(status=row.status, reason=row.reason, handler=row.handler)
+    result = ProcessResult(status=row.status, reason=row.reason, handler=row.handler)
+    _log_end(row.id, result.status, result.reason, result.handler)
+    if reason == InboundReason.TOO_LARGE and row.raw_path is not None:
+        await notices.send_core_refusal(session, row.id, reason, raw_path=row.raw_path)
+    return result
 
 
 async def _fail(
@@ -464,6 +476,8 @@ async def _fail(
     if not getattr(result, "rowcount", 0):
         return None
     _log_end(message_id, status, stored_reason, failure.handler or None)
+    if final and failure.mail is not None:
+        await notices.send_core_refusal(session, message_id, InboundReason.MAX_ATTEMPTS, mail=failure.mail)
     return ProcessResult(status=status, reason=stored_reason, handler=failure.handler or None)
 
 

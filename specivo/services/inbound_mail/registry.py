@@ -70,12 +70,16 @@ class Notice:
     """A rejection notice a handler asks for: always to a user id, never to an address from the mail.
 
     The notice rules (rate limits, loop-safe headers, silence for anything
-    unauthenticated) are the core's, so a handler only asks.
+    unauthenticated) are the core's, so a handler only asks. Supply the issue
+    id and owner epoch established during verification when requesting delivery.
     """
 
     to_user_id: int
     template: str
     context: dict[str, Any] = field(default_factory=dict)
+    issue_id: int | None = None
+    owner_epoch: int | None = None
+    skipped_filenames: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _check_code(self.template, "Notice template", required=True)

@@ -5,7 +5,7 @@ from datetime import timedelta
 from email import policy
 from email.parser import BytesParser
 from email.utils import parseaddr
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import delete, select
@@ -70,6 +70,7 @@ class ReplyWorld:
     role: Role
     subject: str
     headers: dict[str, str]
+    notice_mail: MagicMock
 
     @property
     def reply_address(self) -> str:
@@ -101,14 +102,18 @@ async def _settings(db: AsyncSession, values: dict[str, str]) -> None:
 async def world(db_session, monkeypatch, tmp_path):
     db = db_session
     monkeypatch.setattr(attachment_service, "_upload_dir", tmp_path / "uploads")
-    status = StatusFactory.build(name="Ready for review")
     project = ProjectFactory.build(is_public=False, settings={"reply_by_email": True})
-    priority = PriorityFactory.build()
-    role = Role(name="Reply collaborators", permissions=["view_issues", "add_issue_notes"], issues_visibility="all")
+    status = StatusFactory.build(name=f"Ready for review {project.key}")
+    priority = PriorityFactory.build(name=f"Reply priority {project.key}")
+    role = Role(
+        name=f"Reply collaborators {project.key}",
+        permissions=["view_issues", "add_issue_notes"],
+        issues_visibility="all",
+    )
     owner, watcher, new_mention, old_mention = [UserFactory.build() for _ in range(4)]
     db.add_all([status, project, priority, role, owner, watcher, new_mention, old_mention])
     await db.flush()
-    tracker = TrackerFactory.build(default_status_id=status.id)
+    tracker = TrackerFactory.build(name=f"Reply tracker {project.key}", default_status_id=status.id)
     db.add_all([tracker, EnabledModule(project_id=project.id, name="issue_tracking")])
     await db.flush()
     issue = IssueFactory.build(
@@ -131,10 +136,20 @@ async def world(db_session, monkeypatch, tmp_path):
     with patch("specivo.tasks.notifications.send_notification_email.delay") as send:
         await sweep_mail(db, later=timedelta(hours=1))
     [mail] = [call.args for call in send.call_args_list if call.args[0] == owner.email]
-    with registered_handlers():
+    with registered_handlers(), patch("specivo.tasks.notifications.send_notification_email.delay") as notice_mail:
         registry.register_core_handlers()
         yield ReplyWorld(
-            db, issue, project, owner, watcher, (new_mention, old_mention), members[0], role, mail[1], mail[4]
+            db,
+            issue,
+            project,
+            owner,
+            watcher,
+            (new_mention, old_mention),
+            members[0],
+            role,
+            mail[1],
+            mail[4],
+            notice_mail,
         )
 
 
@@ -157,6 +172,7 @@ async def _reject(world: ReplyWorld, row: InboundMessage, reason: str, *, notice
         assert row.details["notice"]["to_user_id"] == world.owner.id
     else:
         assert "notice" not in row.details
+        world.notice_mail.assert_not_called()
     assert await world.comments() == []
 
 
@@ -195,6 +211,7 @@ async def test_familiar_headers_without_token_do_not_authorize(world):
     row = await world.deliver(mail.as_bytes())
     assert (row.status, row.reason) == ("ignored", "unmatched")
     assert await world.comments() == []
+    world.notice_mail.assert_not_called()
 
 
 @pytest.mark.parametrize("change", ["tampered", "other_user", "unknown_user", "epoch", "generation", "address_change"])
@@ -410,6 +427,7 @@ async def test_retry_and_copy_through_another_source_create_one_comment(world):
         (("Auto-Submitted", "auto-replied"), "auto_reply"),
         (("Return-Path", "<>"), "bounce"),
         (("List-Id", "<checklist.example.org>"), "list"),
+        (("X-Spam-Flag", "YES"), "spam"),
         (None, "loop"),
     ],
 )
@@ -419,6 +437,7 @@ async def test_classified_mail_with_token_is_silent(world, header, classificatio
     row = await world.deliver(world.reply(headers=[header]))
     assert (row.status, row.reason) == ("ignored", classification)
     assert row.handler is None and "notice" not in row.details
+    world.notice_mail.assert_not_called()
     assert await world.comments() == []
 
 

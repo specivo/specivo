@@ -1,0 +1,11 @@
+<p>{{ sentence }}</p>
+{% if filenames %}
+<ul>
+{% for filename in filenames %}
+  <li>{{ filename }}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if issue_key %}
+<p>{% if url %}<a href="{{ url }}">{{ issue_key }}</a>{% else %}{{ issue_key }}{% endif %}</p>
+{% endif %}

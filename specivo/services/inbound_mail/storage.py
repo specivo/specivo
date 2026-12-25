@@ -104,13 +104,18 @@ def write_raw(raw: bytes, raw_sha256: str) -> tuple[str, bool]:
     return name, True
 
 
+def read_raw_prefix(name: str, *, limit: int) -> bytes:
+    """Read at most the first *limit* bytes without following symlinks. Blocking."""
+    with open_regular(_path(name)) as handle:
+        return handle.read(limit)
+
+
 def read_raw(name: str, *, limit: int) -> bytes:
     """The bytes of the stored message *name*, at most *limit* (raises :class:`RawFileTooLargeError` above it).
 
     Raises :class:`FileNotFoundError` when the file is gone. Blocking.
     """
-    with open_regular(_path(name)) as handle:
-        data = handle.read(limit + 1)
+    data = read_raw_prefix(name, limit=limit + 1)
     if len(data) > limit:
         raise RawFileTooLargeError("raw message larger than the limit")
     return data

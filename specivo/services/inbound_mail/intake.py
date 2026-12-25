@@ -229,6 +229,9 @@ async def accept(
             len(raw),
             extra={"inbound_message_id": row_id, "status": "rejected", "reason": "too_large"},
         )
+        from specivo.services.inbound_mail.notices import send_core_refusal
+
+        await send_core_refusal(session, row_id, InboundReason.TOO_LARGE, raw=raw)
         return Accepted(message_id=row_id, too_large=True)
     await _store_and_commit(session, raw, row_id, str(values["raw_sha256"]))
     logger.info(

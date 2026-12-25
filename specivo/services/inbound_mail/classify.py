@@ -43,7 +43,7 @@ the database.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from email.utils import parseaddr
 
 from sqlalchemy import select
@@ -51,7 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import mail_headers
 from specivo.core.config import get_settings
-from specivo.models.inbound_mail import MailClassification, MailSource
+from specivo.models.inbound_mail import InboundMessage, MailClassification, MailSource
 from specivo.services.inbound_mail.parsing import ParsedMail
 from specivo.services.inbound_mail.settings import MailInSettings
 
@@ -259,6 +259,14 @@ def _spam(mail: ParsedMail) -> str | None:
     if any(re.match(r"^\s*yes\b", v, re.IGNORECASE) for v in mail.headers.values("X-Spam-Status")):
         return "x_spam_status"
     return None
+
+
+async def classify_delivery(
+    session: AsyncSession, mail: ParsedMail, row: InboundMessage, settings: MailInSettings
+) -> tuple[ParsedMail, Classification]:
+    """Use the same envelope and classification rules for processing and core refusals."""
+    mail = replace(mail, envelope_from=row.envelope_from, envelope_to=tuple(row.envelope_to or ()))
+    return mail, classify(mail, await load_own_marks(session, settings))
 
 
 def classify(mail: ParsedMail, own: OwnMarks) -> Classification:
