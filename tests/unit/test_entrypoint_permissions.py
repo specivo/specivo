@@ -79,9 +79,10 @@ def test_root_owned_install_gets_its_app_directories(data: Path):
     assert _uid(data) == 0
     for rel in ("attachments", "attachments/old", "attachments/old/a.bin", "models", "models/m.onnx"):
         assert _uid(data / rel) == APP, rel
-    for rel in ("avatars", "state", "logs/app"):
+    for rel in ("avatars", "state", "mail_in", "logs/app"):
         assert (data / rel).is_dir() and _uid(data / rel) == APP, rel
     assert (data / "state").stat().st_mode & 0o777 == 0o700
+    assert (data / "mail_in").stat().st_mode & 0o777 == 0o700
     assert _uid(data / "logs") == 0
     assert _uid(data / "logs" / "nginx" / "access.log") == 0
     assert _uid(data / "postgresql") == DB

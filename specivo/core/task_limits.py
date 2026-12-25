@@ -112,6 +112,8 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}webhooks.sweep_webhook_deliveries": TaskFamily.EMAIL,
     f"{_T}repositories.process_repository_delivery": TaskFamily.EMAIL,
     f"{_T}repositories.sweep_repository_deliveries": TaskFamily.EMAIL,
+    f"{_T}inbound_mail.process_inbound_message": TaskFamily.EMAIL,
+    f"{_T}inbound_mail.sweep_inbound_messages": TaskFamily.EMAIL,
     # Partitions and retention.
     f"{_T}cleanup.ensure_audit_partitions": TaskFamily.RETENTION,
     f"{_T}conversations.ensure_conversation_partitions": TaskFamily.RETENTION,
@@ -122,6 +124,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}cleanup.purge_credential_audit_logs": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_search_impressions": TaskFamily.RETENTION,
     f"{_T}meetings.expire_meeting_media": TaskFamily.RETENTION,
+    f"{_T}inbound_mail.purge_inbound_mail": TaskFamily.RETENTION,
     # Cleanup.
     f"{_T}cleanup.cleanup_expired_tokens": TaskFamily.CLEANUP,
     f"{_T}cleanup.sweep_orphan_attachments": TaskFamily.CLEANUP,

@@ -337,6 +337,11 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
 
     register_core_channels()
 
+    # Register the core inbound mail handlers (plugin handlers come with ``bootstrap``)
+    from specivo.services.inbound_mail.registry import register_core_handlers
+
+    register_core_handlers()
+
     _plugin_manager = pm
 
     # Register plugin locale directories for i18n catalog merging.

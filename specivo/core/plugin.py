@@ -42,6 +42,8 @@ class PluginConfig(Protocol):
 
     def get_password_hashers(self) -> list: ...
 
+    def get_inbound_mail_handlers(self) -> list: ...
+
     def on_startup(self, app: Any) -> None: ...
 
 
@@ -96,6 +98,16 @@ class BasePluginConfig(ABC):
         ``specivo.services.password_hashers``. Registering one does not enable
         it: its ``algorithm`` must also be listed in
         ``LEGACY_PASSWORD_ALGORITHMS``.
+        """
+        return []
+
+    def get_inbound_mail_handlers(self) -> list:
+        """Return inbound mail handlers to register (``InboundHandler`` objects).
+
+        See ``specivo.services.inbound_mail.registry``. Collected by
+        ``plugin_manager.bootstrap()``, which runs in the web app and in the
+        Celery worker (the worker runs the pipeline; ``on_startup`` runs only
+        in the web app). A key must not clash with another handler's.
         """
         return []
 

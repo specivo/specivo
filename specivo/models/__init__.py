@@ -30,6 +30,7 @@ from specivo.models.entity_link import EntityLink
 from specivo.models.exchange_rate import ExchangeRate
 from specivo.models.hermes_receiver import HermesDelivery, HermesReceiver
 from specivo.models.import_id_map import ImportIdMapping
+from specivo.models.inbound_mail import InboundMessage, MailSource
 from specivo.models.issue import Issue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
@@ -121,6 +122,7 @@ __all__ = [
     "Base",
     "HermesDelivery",
     "HermesReceiver",
+    "InboundMessage",
     "LockVersionMixin",
     "TimestampMixin",
     "ActiveTimer",
@@ -172,6 +174,7 @@ __all__ = [
     "EntityLink",
     "EntitySuggestion",
     "LinkSourceDigest",
+    "MailSource",
     "MaintenanceJob",
     "EntityConcept",
     "ConceptMention",

@@ -10,8 +10,8 @@ Policy:
 - The data directory itself and ``logs/`` are not the app's. If an earlier
   build gave them to the app user they go back to root, and neither may be
   world-writable.
-- The app owns ``attachments``, ``avatars``, ``models``, ``state`` (0700) and
-  ``logs/app``. Missing ones are created.
+- The app owns ``attachments``, ``avatars``, ``models``, ``state`` (0700),
+  ``mail_in`` (0700, raw inbound mail) and ``logs/app``. Missing ones are created.
 - A managed directory whose top level already belongs to the app user is not
   walked, so restarts stay fast however many files it holds.
 - Otherwise its tree is walked and only directories, and regular files with a
@@ -53,7 +53,13 @@ from dataclasses import dataclass, field
 
 DEFAULT_DATA_DIR = "/app/data"
 # (name, mode) of the directories the app owns, relative to the data directory.
-MANAGED = (("attachments", 0o755), ("avatars", 0o755), ("models", 0o755), ("state", 0o700))
+MANAGED = (
+    ("attachments", 0o755),
+    ("avatars", 0o755),
+    ("models", 0o755),
+    ("state", 0o700),
+    ("mail_in", 0o700),
+)
 LOGS = "logs"
 LOGS_APP = ("app", 0o755)
 BOOTSTRAP_SRC = ".bootstrap.json"
