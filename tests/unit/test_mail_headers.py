@@ -12,12 +12,15 @@ Covers:
 from __future__ import annotations
 
 import re
+from datetime import date
+from email import message_from_bytes, policy
 from unittest.mock import patch
 
 import pytest
 
 from specivo.core.config import Settings
 from specivo.core.mail_headers import (
+    build_message,
     issue_email_subject,
     issue_thread_root,
     mail_domain,
@@ -25,6 +28,7 @@ from specivo.core.mail_headers import (
     new_message_id,
     notification_headers,
 )
+from specivo.core.mail_reply_token import ReplyTokenKeys, issue
 
 pytestmark = pytest.mark.unit
 
@@ -153,3 +157,42 @@ class TestNotificationHeaders:
         values = " ".join(self._headers().values())
         assert "@" not in values.replace("@mail.example.com", "")
         assert not any(k.lower() in {"x-mailer", "user-agent"} for k in self._headers())
+
+
+@pytest.mark.parametrize(
+    ("app_name", "key", "display_name"),
+    [
+        ("Specivo", "ACME-7", "Specivo ACME-7"),
+        ('Support, "North"', "ACME-7", 'Support, "North" ACME-7'),
+        (
+            "Support\r\nBcc: extra@example.org",
+            "ACME-7\r\nCc: more@example.org",
+            "Support Bcc: extra@example.org ACME-7 Cc: more@example.org",
+        ),
+    ],
+)
+def test_reply_to_identity_and_threading_survive_serialization(_patched_settings, app_name, key, display_name):
+    _patched_settings.return_value = _settings(app_name=app_name)
+    token = issue(1, 42, 0, 0, date(2026, 12, 25), ReplyTokenKeys("k" * 64))
+    assert token is not None
+    headers = notification_headers(
+        issue_id=42,
+        issue_key=key,
+        project_key="ACME",
+        event_type="comment",
+        reply_token=token,
+        reply_address_template="notifications+{token}@example.org",
+    )
+    mail = build_message(
+        from_addr="noreply@example.org",
+        to_addr="reader@example.org",
+        subject="Issue update",
+        body_plain="Comment",
+        headers=headers,
+    )
+    message = message_from_bytes(mail.as_bytes(), policy=policy.default)
+    assert message["Bcc"] is None and message["Cc"] is None
+    [address] = message["Reply-To"].addresses
+    assert (address.display_name, address.addr_spec) == (display_name, f"notifications+{token}@example.org")
+    assert message["In-Reply-To"] == "<specivo-issue-42@mail.example.com>"
+    assert message["References"] == f"<specivo-issue-42@mail.example.com> <specivo-reply.{token}@mail.example.com>"

@@ -40,6 +40,8 @@ class EmailChannel:
                 issue_key=payload.issue_key,
                 project_key=payload.project_key,
                 event_type=payload.event_type,
+                reply_token=payload.reply_token,
+                reply_address_template=payload.reply_address_template,
             )
             paragraphs = [payload.event_text or payload.title, subject, payload.comment_text]
         else:

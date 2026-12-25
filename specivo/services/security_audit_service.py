@@ -244,6 +244,7 @@ class AuditEvent(StrEnum):
     CROSS_PROJECT_SUGGESTIONS_CHANGED = "cross_project_suggestions_changed"
     # A project's ``search_impressions`` choice changed (details: ``project_key``, ``old``, ``new``, ``effective``).
     PROJECT_SEARCH_IMPRESSIONS_CHANGED = "project_search_impressions_changed"
+    PROJECT_REPLY_BY_EMAIL_CHANGED = "project_reply_by_email_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -752,6 +753,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
             AuditEvent.CROSS_PROJECT_SUGGESTIONS_CHANGED,
             AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
+            AuditEvent.PROJECT_REPLY_BY_EMAIL_CHANGED,
             AuditEvent.PROJECT_SPEECH_SETTINGS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,

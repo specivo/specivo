@@ -43,6 +43,7 @@ from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_self_grant import refuse_key_granting_self
 from specivo.services.link_suggestion_policy import keyword_threshold, suggestion_mode
 from specivo.services.link_suggestion_service import similarity_threshold
+from specivo.services.mail_reply_settings import project_reply_by_email
 from specivo.services.meeting_media_store import retention_days
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import Principal, ProjectService
@@ -162,6 +163,7 @@ def _detail_settings(project) -> dict[str, Any]:
         "graph_people_edges": list(people_edge_values(settings)),
         "meeting_media_retention_days": retention_days(settings),
         "ai_usage_payer_default": project_payer_default(settings),
+        "reply_by_email": project_reply_by_email(settings),
     }
 
 

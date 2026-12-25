@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import logging
 import smtplib
+from typing import Any
+
+from celery import Task
 
 from specivo.core.config import get_settings
 from specivo.core.constants import CELERY_MAX_RETRIES, CELERY_RETRY_DELAY_EMAIL
@@ -30,7 +33,28 @@ _SWEEP_LOCK_KEY = "specivo:sweep_notification_emails"
 _SWEEP_LOCK_TIMEOUT = 300
 
 
-@celery_app.task(bind=True, max_retries=CELERY_MAX_RETRIES, default_retry_delay=CELERY_RETRY_DELAY_EMAIL)
+_EMAIL_ARGUMENTS_REPR = "(notification email arguments omitted)"
+_EMAIL_KEYWORD_ARGUMENTS_REPR = "{notification email keyword arguments omitted}"
+
+
+class _NotificationEmailTask(Task):
+    """Keep mail headers out of Celery's task event and failure representations."""
+
+    def apply_async(self, args=None, kwargs=None, **options: Any):
+        options.update(argsrepr=_EMAIL_ARGUMENTS_REPR, kwargsrepr=_EMAIL_KEYWORD_ARGUMENTS_REPR)
+        return super().apply_async(args, kwargs, **options)
+
+
+class NotificationEmailError(Exception):
+    """A send failure whose details may have echoed the reply address or headers."""
+
+
+@celery_app.task(
+    base=_NotificationEmailTask,
+    bind=True,
+    max_retries=CELERY_MAX_RETRIES,
+    default_retry_delay=CELERY_RETRY_DELAY_EMAIL,
+)
 def send_notification_email(
     self,
     to_email: str,
@@ -52,17 +76,20 @@ def send_notification_email(
     """
     settings = get_settings()
 
-    msg = build_message(
-        from_addr=settings.smtp_from,
-        to_addr=to_email,
-        subject=subject,
-        body_html=body_html,
-        body_plain=body_plain,
-        headers=headers,
-    )
+    # Celery's eager execution builds a fresh request without the publish options.
+    self.request.argsrepr = _EMAIL_ARGUMENTS_REPR
+    self.request.kwargsrepr = _EMAIL_KEYWORD_ARGUMENTS_REPR
 
     sent = False
     try:
+        msg = build_message(
+            from_addr=settings.smtp_from,
+            to_addr=to_email,
+            subject=subject,
+            body_html=body_html,
+            body_plain=body_plain,
+            headers=headers,
+        )
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=settings.smtp_timeout) as server:
             if settings.smtp_tls:
                 import ssl
@@ -73,18 +100,27 @@ def send_notification_email(
                 server.login(settings.smtp_user, settings.smtp_password)
             server.sendmail(settings.smtp_from, [to_email], msg.as_string())
             sent = True
-    except (smtplib.SMTPException, OSError) as exc:
-        if sent:
-            # The server accepted the mail; only closing the session failed.
-            # Retrying would deliver it a second time.
-            logger.warning("Email to %s sent, but closing the SMTP session failed: %s", to_email, exc)
-            return
-        if not _is_transient(exc):
-            logger.error("Failed to send email to %s, not retrying: %s", to_email, exc)
-            raise
-        logger.warning("Failed to send email to %s: %s", to_email, exc)
-        raise self.retry(exc=exc)  # noqa: B904
-    logger.info("Notification email sent to %s: %s", to_email, msg["Subject"])
+    except Exception as exc:  # noqa: BLE001 - prevent exceptions quoting sensitive headers from escaping
+        # Keep the original error for retry classification, outside the except block so Celery
+        # cannot chain an SMTP response that quoted the message.
+        failure = exc
+    else:
+        logger.info("Notification email sent to %s: %s", to_email, msg["Subject"])
+        return
+
+    protected = bool(headers)
+    if not protected and not isinstance(failure, (smtplib.SMTPException, OSError)):
+        raise failure
+    error = NotificationEmailError(type(failure).__name__) if protected else failure
+    if sent:
+        # The server accepted the mail. Retrying would deliver it a second time.
+        logger.warning("Email to %s sent, but closing the SMTP session failed: %s", to_email, error)
+        return
+    if not _is_transient(failure):
+        logger.error("Failed to send email to %s, not retrying: %s", to_email, error)
+        raise error
+    logger.warning("Failed to send email to %s: %s", to_email, error)
+    raise self.retry(exc=error)
 
 
 def _is_transient(exc: BaseException) -> bool:

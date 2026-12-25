@@ -38,6 +38,7 @@ from specivo.services import acting_principal
 from specivo.services.cross_project_suggestions import audit_opt_in, project_opted_in
 from specivo.services.entity_link_people import people_edge_values
 from specivo.services.key_access_widening import refuse_key_widening_access
+from specivo.services.mail_reply_settings import PROJECT_REPLY_BY_EMAIL, project_reply_by_email
 from specivo.services.provenance import agent_confirm_allowed, refuse_key_enabling_agent_confirm
 from specivo.services.search_impressions import project_allows, project_setting
 from specivo.services.speech import project_settings as speech_settings
@@ -92,8 +93,12 @@ async def apply_audited_settings(
     impressions = project_setting(project.settings)
     cross_suggestions = project_opted_in(project.settings)
     speech = speech_settings.settings_of(project)
+    reply_by_email = project_reply_by_email(project.settings)
     # Reassign a new dict so SQLAlchemy marks the JSONB column dirty.
-    project.settings = {**(project.settings or {}), **changes}
+    settings = {**(project.settings or {}), **changes}
+    if PROJECT_REPLY_BY_EMAIL in changes and settings[PROJECT_REPLY_BY_EMAIL] is None:
+        settings.pop(PROJECT_REPLY_BY_EMAIL)
+    project.settings = settings
     await audit_agent_confirm_setting(session, project, agents_confirmed, actor, request)
     await audit_people_edges_setting(session, project, people, actor, request)
     await audit_search_impressions_setting(session, project, impressions, actor, request)
@@ -101,6 +106,7 @@ async def apply_audited_settings(
         session, cross_suggestions, project_opted_in(project.settings), actor, project=project, request=request
     )
     await speech_settings.audit_change(session, project, speech, actor, request)
+    await audit_reply_by_email_setting(session, project, reply_by_email, actor, request)
 
 
 def refuse_key_widening_people_edges(
@@ -165,5 +171,26 @@ async def audit_search_impressions_setting(
             "new": new,
             "effective": project_allows(project.is_public, project.settings),
         },
+        request=request,
+    )
+
+
+async def audit_reply_by_email_setting(
+    session: AsyncSession, project: Project, old: bool | None, actor: User | None, request: Any = None
+) -> None:
+    """Audit changes to the project's choice, including restoring the instance default."""
+    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+    new = project_reply_by_email(project.settings)
+    if new == old:
+        return
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.PROJECT_REPLY_BY_EMAIL_CHANGED,
+        user_id=actor.id if actor is not None else None,
+        resource_type="project",
+        resource_id=project.id,
+        project_id=project.id,
+        details={"project_key": project.key, "old": old, "new": new},
         request=request,
     )
