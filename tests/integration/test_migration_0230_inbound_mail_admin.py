@@ -6,6 +6,7 @@ tables the migration creates exist in the test schema already: they are
 dropped inside the test's own transaction first, which the rollback undoes.
 """
 
+from datetime import UTC, datetime
 from pathlib import Path
 from runpy import run_path
 
@@ -187,13 +188,13 @@ def _exercise_purged_rows(connection: Connection) -> None:
         (2, "failed", None, "raw_missing", None),  # failed for good without a file: cleared
         (3, "processed", "kept-file", None, None),  # still has its file: kept
         (4, "rejected", None, "too_large", None),  # logged from its headers only: kept for the daily purge
-        (5, "failed", None, "pipeline_error", "2030-01-01"),  # waiting for a retry: kept
+        (5, "failed", None, "pipeline_error", datetime(2030, 1, 1, tzinfo=UTC)),  # waiting for a retry: kept
     ):
         connection.execute(
             text(
                 "INSERT INTO pg_temp.inbound_messages (id, source_id, status, raw_path, reason, next_attempt_at, "
                 "message_id, subject, from_name, from_address, envelope_from, envelope_to, auth_results, details) "
-                "VALUES (:id, 1, :status, :raw_path, :reason, CAST(:retry AS timestamptz), 'm1@mail.example.com', "
+                "VALUES (:id, 1, :status, :raw_path, :reason, :retry, 'm1@mail.example.com', "
                 "'Quarterly plan', 'Alex Doe', 'alex@example.com', 'alex@example.com', "
                 "'[\"tracker@example.com\"]'::jsonb, CAST(:auth AS jsonb), CAST(:details AS jsonb))"
             ),

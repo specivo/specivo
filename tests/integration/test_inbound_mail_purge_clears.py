@@ -115,12 +115,12 @@ async def test_the_retention_purge_clears_the_mail_fields_with_the_raw_file(db_s
     row = await _mail_row(
         db_session, sender, source_id=None, received_days_ago=get_settings().mail_in_raw_retention_days + 1
     )
-    before = _kept(row)
+    before, row_id = _kept(row), row.id
 
     result = await purge_inbound_mail(db_session, now=utcnow())
 
     assert result.raw_files >= 1
-    _assert_cleared(await db_session.get_one(InboundMessage, row.id, populate_existing=True), before)
+    _assert_cleared(await db_session.get_one(InboundMessage, row_id, populate_existing=True), before)
 
 
 async def test_purging_one_sources_raw_mail_clears_the_mail_fields(
@@ -131,13 +131,13 @@ async def test_purging_one_sources_raw_mail_clears_the_mail_fields(
     await db_session.flush()
     source = (await http_source(db_session)).source
     row = await _mail_row(db_session, sender, source_id=source.id, received_days_ago=1)
-    before = _kept(row)
+    before, row_id, sid = _kept(row), row.id, source.id
 
-    resp = await admin_client.post(f"/api/v1/admin/mail-sources/{source.id}/purge-raw/")
+    resp = await admin_client.post(f"/api/v1/admin/mail-sources/{sid}/purge-raw/")
 
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"files": 1}
-    _assert_cleared(await db_session.get_one(InboundMessage, row.id, populate_existing=True), before)
+    _assert_cleared(await db_session.get_one(InboundMessage, row_id, populate_existing=True), before)
 
 
 async def test_a_row_logged_from_its_headers_only_is_cleared_after_the_raw_retention(db_session: AsyncSession) -> None:
@@ -147,23 +147,24 @@ async def test_a_row_logged_from_its_headers_only_is_cleared_after_the_raw_reten
     days = get_settings().mail_in_raw_retention_days
     old = await _mail_row(db_session, sender, source_id=None, received_days_ago=days + 1)
     young = await _mail_row(db_session, sender, source_id=None, received_days_ago=1)
+    old_id, young_id = old.id, young.id
     for row in (old, young):
         storage.delete_raw(str(row.raw_path))
     # Over the size cap: never had a file.
     await db_session.execute(
         update(InboundMessage)
-        .where(InboundMessage.id.in_([old.id, young.id]))
+        .where(InboundMessage.id.in_([old_id, young_id]))
         .values(raw_path=None, reason="too_large")
         .execution_options(synchronize_session=False)
     )
     await db_session.commit()
-    before = _kept(await db_session.get_one(InboundMessage, old.id, populate_existing=True))
+    before = _kept(await db_session.get_one(InboundMessage, old_id, populate_existing=True))
 
     result = await purge_inbound_mail(db_session, now=utcnow())
 
     assert result.rows_cleared == 1
-    _assert_cleared(await db_session.get_one(InboundMessage, old.id, populate_existing=True), before)
-    kept = await db_session.get_one(InboundMessage, young.id, populate_existing=True)
+    _assert_cleared(await db_session.get_one(InboundMessage, old_id, populate_existing=True), before)
+    kept = await db_session.get_one(InboundMessage, young_id, populate_existing=True)
     assert (kept.subject, kept.from_address, kept.message_id) == (
         "Salaries for the northern team",
         "alex@example.com",
