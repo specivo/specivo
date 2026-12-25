@@ -133,13 +133,17 @@ async def test_every_notice_goes_only_to_the_verified_owner(world, reason, sente
                 filename=f"../file-{index}-" + "a" * 280 + ".html",
             )
     languages = []
+    expected = []
     gettext = i18n.gettext
 
     def translate(message):
         if message.replace("{sender}", FROM) != sentence:
             return gettext(message)
         languages.append(i18n.get_locale())
-        return f"Translated for the recipient. {message}" if reason == "empty_reply" else gettext(message)
+        text = f"Translated for the recipient. {message}" if reason == "empty_reply" else gettext(message)
+        # The notice is in the owner's language: expect the sentence as the th catalogue gives it.
+        expected.append(text.replace("{sender}", FROM))
+        return text
 
     monkeypatch.setattr(i18n, "gettext", translate)
     if reason == "too_large":
@@ -162,7 +166,7 @@ async def test_every_notice_goes_only_to_the_verified_owner(world, reason, sente
     assert languages == ["th"]
     plain = notice.get_body(preferencelist=("plain",)).get_content()
     html = notice.get_body(preferencelist=("html",)).get_content()
-    assert sentence in plain and sentence in html
+    assert len(expected) == 1 and expected[0] in plain and expected[0] in html
     if reason == "empty_reply":
         assert "Translated for the recipient." in plain and "Translated for the recipient." in html
     assert BODY not in plain and BODY not in html and not list(notice.iter_attachments())

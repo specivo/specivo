@@ -568,21 +568,26 @@ def _run_case(case: FuzzCase) -> list[tuple[str, str, str]]:
 
 
 # ---------------------------------------------------------------------------
-# Known findings: each has a strict xfail reproducer below. Fix the code, then drop both.
+# Known findings: give each entry a strict xfail reproducer here. Fix the code, then drop both.
 # ---------------------------------------------------------------------------
 
-#: An RFC 2231 ``filename*`` in a charset whose decoder fails on the bytes, or that is no text codec.
-_BAD_RFC2231_CHARSET = ("wrong_charset:18", "wrong_charset:49")
-KNOWN_FAILURES = frozenset(
-    {(seed, stage) for seed in _BAD_RFC2231_CHARSET for stage in ("extract_reply", "select_attachments")}
-)
+#: (seed, stage) pairs the code does not handle yet. None are open.
+KNOWN_FAILURES: frozenset[tuple[str, str]] = frozenset()
 
-#: The smallest input of the first finding: ``parse_mail`` accepts it, the part walkers then raise.
+
+# ---------------------------------------------------------------------------
+# The tests
+# ---------------------------------------------------------------------------
+
+
+#: Regressions for seeds wrong_charset:18, wrong_charset:49 and mixed:221: ``parse_mail`` accepts these,
+#: and every read of their ``Content-Disposition`` used to raise in the part walkers.
 RFC2231_REPRODUCERS = {
-    "utf-16 odd length (seed wrong_charset:18)": b"Content-Disposition: attachment; filename*=utf-16''%00",
-    "utf-32 truncated (seed wrong_charset:49)": b"Content-Disposition: attachment; filename*=utf-32-be''%ff%fe%00",
+    "utf-16 odd length": b"Content-Disposition: attachment; filename*=utf-16''%00",
+    "utf-32 truncated": b"Content-Disposition: attachment; filename*=utf-32-be''%ff%fe%00",
     "not a text codec": b"Content-Disposition: attachment; filename*=idna''%ff",
-    "NUL in the charset (seed mixed:221)": b"Content-Disposition: attachment; filename*=\x00''x",
+    "NUL in the charset": b"Content-Disposition: attachment; filename*=\x00''x",
+    "inline, not a text codec": b"Content-Disposition: inline; filename*=idna''%ff",
 }
 
 
@@ -592,21 +597,44 @@ def _rfc2231_message(header: bytes) -> EmailMessage:
     return parsed.message
 
 
-@pytest.mark.xfail(strict=True, reason="email's RFC 2231 decoding raises on a hostile filename* charset")
 @pytest.mark.parametrize("header", RFC2231_REPRODUCERS.values(), ids=RFC2231_REPRODUCERS.keys())
-def test_extract_reply_survives_a_hostile_rfc2231_charset(header: bytes) -> None:
-    assert isinstance(extract_reply(_rfc2231_message(header)), ReplyText)
+def test_a_hostile_rfc2231_charset_reads_as_a_file_with_the_fallback_name(header: bytes) -> None:
+    """The part stays a file (never the reply body), named as a file whose name cannot be read."""
+    mail = _rfc2231_message(header)
+    assert extract_reply(mail).text == ""
+    kept, skipped = select_attachments(mail, max_file_size=1024)
+    assert [(file.filename, file.content_type) for file in kept] == [("attachment", "text/plain")]
+    assert skipped == []
 
 
-@pytest.mark.xfail(strict=True, reason="email's RFC 2231 decoding raises on a hostile filename* charset")
-@pytest.mark.parametrize("header", RFC2231_REPRODUCERS.values(), ids=RFC2231_REPRODUCERS.keys())
-def test_select_attachments_survives_a_hostile_rfc2231_charset(header: bytes) -> None:
-    assert isinstance(select_attachments(_rfc2231_message(header), max_file_size=1024), tuple)
+def test_a_hostile_rfc2231_part_beside_a_readable_body_is_the_only_file() -> None:
+    raw = (
+        b"From: alex@example.com\r\nTo: tracker@example.com\r\nMIME-Version: 1.0\r\n"
+        b'Content-Type: multipart/mixed; boundary="b1"\r\n\r\n'
+        b"--b1\r\nContent-Type: text/plain\r\n\r\nThe checklist is done.\r\n"
+        b"--b1\r\nContent-Type: text/plain\r\nContent-Disposition: inline; filename*=idna''%ff\r\n\r\nNotes.\r\n"
+        b"--b1--\r\n"
+    )
+    parsed = parse_mail(raw)
+    assert parsed.message is not None
+    assert extract_reply(parsed.message).text == "The checklist is done."
+    kept, skipped = select_attachments(parsed.message, max_file_size=1024)
+    assert [(file.filename, file.content_type) for file in kept] == [("attachment", "text/plain")]
+    assert skipped == []
 
 
-# ---------------------------------------------------------------------------
-# The tests
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("name", [None, "notes.txt"])
+def test_a_hostile_parameter_other_than_filename_keeps_the_body_a_body(name: str | None) -> None:
+    """Only an unreadable ``filename`` makes the part a file; the name falls back to ``Content-Type`` as usual."""
+    content_type = b"Content-Type: text/plain" + (f'; name="{name}"'.encode() if name else b"")
+    mail = _rfc2231_message(content_type + b"\r\nContent-Disposition: inline; foo*=idna''%ff")
+    kept, _skipped = select_attachments(mail, max_file_size=1024)
+    if name is None:
+        assert extract_reply(mail).text == "Hello."
+        assert kept == []
+    else:
+        assert extract_reply(mail).text == ""
+        assert [file.filename for file in kept] == [name]
 
 
 def _folded_content_type(size: int) -> bytes:
