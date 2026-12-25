@@ -21,6 +21,7 @@ incident: a failure to send it is logged and the work goes on.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, select
@@ -28,7 +29,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
-from specivo.models.inbound_mail import InboundMailAlert, InboundMessage, InboundReason
+from specivo.models.inbound_mail import InboundMailAlert, InboundMessage, InboundReason, InboundStatus, MailSource
 from specivo.models.notification import NotificationKind, NotificationReason
 from specivo.models.user import User
 
@@ -162,3 +163,50 @@ async def token_rejected(session: AsyncSession, *, now: datetime | None = None) 
             await _notify_admins(session, (PROBE_SUBJECT, 0), at)
 
     await _guarded(session, "token probe", work)
+
+
+#: A ``received`` message older than this is stuck (the pipeline should have taken it within seconds).
+STUCK_AFTER = timedelta(minutes=15)
+#: How far back the dashboard counts failed messages.
+FAILED_WINDOW = timedelta(days=7)
+
+
+@dataclass(frozen=True, slots=True)
+class HealthSummary:
+    """What the admin dashboard tile shows: nothing to show when every count is 0."""
+
+    failing_sources: int
+    failed_messages: int
+    stuck_messages: int
+
+    @property
+    def ok(self) -> bool:
+        return not (self.failing_sources or self.failed_messages or self.stuck_messages)
+
+
+async def summary(session: AsyncSession, *, now: datetime | None = None) -> HealthSummary:
+    """Failing active sources, messages failed for good in the last week, and messages stuck unprocessed."""
+    at = now or utcnow()
+    failing = await session.scalar(
+        select(func.count())
+        .select_from(MailSource)
+        .where(MailSource.is_active.is_(True), MailSource.consecutive_failures >= SOURCE_FAILURES)
+    )
+    failed = await session.scalar(
+        select(func.count())
+        .select_from(InboundMessage)
+        .where(
+            InboundMessage.status == InboundStatus.FAILED.value,
+            InboundMessage.next_attempt_at.is_(None),
+            InboundMessage.received_at > at - FAILED_WINDOW,
+        )
+    )
+    stuck = await session.scalar(
+        select(func.count())
+        .select_from(InboundMessage)
+        .where(
+            InboundMessage.status.in_([InboundStatus.RECEIVED.value, InboundStatus.PROCESSING.value]),
+            InboundMessage.received_at < at - STUCK_AFTER,
+        )
+    )
+    return HealthSummary(int(failing or 0), int(failed or 0), int(stuck or 0))

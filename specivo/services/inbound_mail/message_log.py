@@ -263,3 +263,15 @@ async def reprocess(
 #: The reasons the log's filter offers (the handlers may add their own; any code is accepted).
 KNOWN_REASONS: tuple[str, ...] = tuple(reason.value for reason in InboundReason)
 STATUSES: tuple[str, ...] = tuple(status.value for status in InboundStatus)
+
+
+async def originals_kept(session: AsyncSession, journal_ids: list[int]) -> set[int]:
+    """Of *journal_ids*, the comments whose original message is still kept (for the issue page's link)."""
+    if not journal_ids:
+        return set()
+    found = await session.execute(
+        select(InboundMessage.journal_id).where(
+            InboundMessage.journal_id.in_(journal_ids), InboundMessage.raw_path.is_not(None)
+        )
+    )
+    return {int(journal_id) for journal_id in found.scalars().all() if journal_id is not None}
