@@ -13,7 +13,8 @@ Two rules (``specivo.services.speech.job_status``):
   page): only for members of the project and instance administrators (the
   rule of a transcript's history, ``meeting_participants.actors_out``); any
   other reader of a public project reads "a project member", and "an agent"
-  for a service account. REST and MCP give ids only.
+  for a service account. REST and MCP give ids only, and only to readers
+  inside the project.
 
 Readers: ``manager`` (Manager role), ``member`` (Viewer, a member without
 ``manage_meetings``), ``outsider`` (no membership, reading a public project
@@ -200,9 +201,10 @@ async def test_the_rest_status_gives_the_services_details_to_meeting_managers_on
     assert set(jobs) == {made_id, failed_id}
     for job in jobs.values():
         _assert_details(job, shown=shown)
-    # Ids only, never names, for every reader.
-    assert jobs[made_id]["requested_by_id"] == world.user("agent_for_author").id
-    assert jobs[made_id]["on_behalf_of_id"] == world.user("author").id
+    # Ids only, never names; and the ids only for readers inside the project.
+    inside = who != "outsider"
+    assert jobs[made_id]["requested_by_id"] == (world.user("agent_for_author").id if inside else None)
+    assert jobs[made_id]["on_behalf_of_id"] == (world.user("author").id if inside else None)
     assert world.user("author").display_name not in resp.text
 
     for job_id in (made_id, failed_id):

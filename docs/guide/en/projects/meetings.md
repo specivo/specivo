@@ -389,7 +389,8 @@ Jobs can also start through the REST API
 tool `specivo_meeting_speech`; `GET .../speech/` says whether a job can start, and why not, and lists
 the meeting's jobs. Its `error_message`, `warnings`, `models` and `delivery_note`, and the service's
 host (`availability.service_host`), are filled in only for readers who manage meetings (an agent
-only while the person it works for does too); who asked is given by id. Whoever asked is notified when a job ends. Only one job of each kind runs per
+only while the person it works for does too); who asked is given by id (`requested_by_id`,
+`on_behalf_of_id`), and only to members of the project and administrators, others get null. Whoever asked is notified when a job ends. Only one job of each kind runs per
 meeting.
 
 Only the recording is sent, under a generic file name. The meeting's title, its participants,

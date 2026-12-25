@@ -14,7 +14,9 @@ The speech service's host (``availability.service_host``) and a job's
 Readers on top of the meetings world (a public project whose Non member role
 views meetings): ``grouped`` (a Viewer only through a group), ``admin_agent``
 (an administrator service account working for ``outsider``),
-``admin_limited`` (``admin`` with a key limited to the other project),
+``member_agent`` (an agent with a Viewer membership working for
+``outsider``), ``loose_agent`` (an agent without membership working for
+``member``), ``admin_limited`` (``admin`` with a key limited to the other project),
 ``admin_here`` (``admin`` with a key limited to this project) and
 ``agent_inactive`` (an agent whose person is locked).
 """
@@ -53,7 +55,7 @@ HTMX = {"HX-Request": "true"}
 #: Readers who see the names: members (own row or group), administrators reaching the project, member agents.
 NAMED = ("manager", "member", "grouped", "admin", "admin_here", "agent")
 #: Readers of the public project who see roles only.
-UNNAMED = ("outsider", "admin_agent")
+UNNAMED = ("outsider", "admin_agent", "member_agent", "loose_agent")
 
 
 @pytest.fixture
@@ -91,15 +93,37 @@ async def world(db_session: AsyncSession) -> World:
     agent_inactive = ServiceAccountFactory.build(
         login="thn_agent_inactive", display_name="THN agent inactive", status="active", works_for_id=gone.id
     )
-    db_session.add_all([admin_agent, agent_inactive])
+    member_agent = ServiceAccountFactory.build(
+        login="thn_member_agent",
+        display_name="THN member agent",
+        status="active",
+        works_for_id=world.user("outsider").id,
+    )
+    loose_agent = ServiceAccountFactory.build(
+        login="thn_loose_agent", display_name="THN loose agent", status="active", works_for_id=world.user("member").id
+    )
+    db_session.add_all([admin_agent, agent_inactive, member_agent, loose_agent])
     await db_session.flush()
-    world.users.update(grouped=grouped, gone=gone, admin_agent=admin_agent, agent_inactive=agent_inactive)
+    own = Member(user_id=member_agent.id, project_id=world.project.id)
+    db_session.add(own)
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=own.id, role_id=viewer.id))
+    world.users.update(
+        grouped=grouped,
+        gone=gone,
+        admin_agent=admin_agent,
+        agent_inactive=agent_inactive,
+        member_agent=member_agent,
+        loose_agent=loose_agent,
+    )
 
     service = ApiKeyService()
     keys = {
         "grouped": (grouped.id, None),
         "admin_agent": (admin_agent.id, None),
         "agent_inactive": (agent_inactive.id, None),
+        "member_agent": (member_agent.id, None),
+        "loose_agent": (loose_agent.id, None),
         "admin_limited": (world.user("admin").id, {"projects": [world.other.id]}),
         "admin_here": (world.user("admin").id, {"projects": [world.project.id]}),
     }
@@ -165,17 +189,39 @@ async def test_readers_outside_the_project_see_roles_without_ids(
         assert text not in str(body)
 
 
-async def test_an_admin_key_limited_to_another_project_names_nobody(
+async def test_an_admin_key_limited_to_another_project_cannot_open_the_history(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
     number = await _agent_import(client, db_session, world)
     resp = await call(client, world, "admin_limited", "GET", f"{world.base}{number}/revisions/")
+    assert resp.status_code == 404, resp.text
     agent, author = _names(world)
     assert agent not in resp.text and author not in resp.text
-    if resp.status_code == 200:  # read as a non-member of the public project
-        assert resp.json()["items"][0]["user"]["name"] == "an agent"
-    else:
-        assert resp.status_code in (403, 404), resp.text
+
+
+async def test_an_admin_out_of_the_keys_projects_is_outside_the_project(db_session: AsyncSession, world: World) -> None:
+    """The rule's own check (``admin_reaches``) when a limited key's scope leaves the project out."""
+    from specivo.services import api_key_scope
+    from specivo.services.nameable_users import names_members
+
+    admin = world.user("admin")
+    assert await names_members(db_session, world.project.id, admin) is True
+    with api_key_scope.bound_scope(api_key_scope.ProjectScope(frozenset({world.other.id}))):
+        assert await names_members(db_session, world.project.id, admin) is False
+        assert await names_members(db_session, world.other.id, admin) is True
+
+
+async def test_a_persons_own_key_reads_as_the_person(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    number = int((await create_meeting(client, world, title="Own key"))["number"])
+    files = {"file": ("call.vtt", VTT, "text/vtt")}
+    resp = await call(client, world, "author", "POST", f"{world.base}{number}/transcript/", files=files)
+    assert resp.status_code == 201, resp.text
+    await settle(db_session, world)
+    row = (await _revisions(client, world, "member", number))["items"][0]
+    assert row["own_key"] is True and row["user"]["id"] == world.user("author").id
+    assert await _history_who(client, world, "member", number) == world.user("author").display_name
 
 
 async def test_an_agent_whose_person_is_inactive_reads_no_names(
@@ -292,7 +338,7 @@ async def test_the_panel_hides_a_user_the_member_may_not_list(
     monkeypatch.setattr(meeting_participants, "listable_by_viewers", without_author)
     agent, author = _names(world)
     shown = await _requester(client, world, "member", number)
-    assert shown == f"{agent}, for Someone" and author not in shown
+    assert shown == f"{agent}, for someone" and author not in shown
 
 
 # ---------------------------------------------------------------------------
@@ -303,7 +349,7 @@ async def test_the_panel_hides_a_user_the_member_may_not_list(
 @pytest.mark.parametrize(
     ("who", "manages"),
     [("manager", True), ("admin", True), ("agent_for_author", True), ("member", False), ("outsider", False)]
-    + [("agent", False), ("grouped", False), ("admin_agent", False)],
+    + [("agent", False), ("grouped", False), ("admin_agent", False), ("member_agent", False)],
 )
 async def test_the_rest_status_gives_host_and_delivery_note_to_meeting_managers_only(
     client: AsyncClient, db_session: AsyncSession, world: World, who: str, manages: bool
@@ -318,6 +364,39 @@ async def test_the_rest_status_gives_host_and_delivery_note_to_meeting_managers_
     assert (HOST in resp.text) is manages
     one = await call(client, world, who, "GET", f"{world.base}{number}/speech/jobs/{body['jobs'][0]['id']}/")
     assert one.json()["delivery_note"] == (NOTE if manages else None)
+    # Who asked, by id, only for readers inside the project.
+    inside = who not in UNNAMED
+    for job in (body["jobs"][0], one.json()):
+        assert job["requested_by_id"] == (world.user("agent_for_author").id if inside else None)
+        assert job["on_behalf_of_id"] == (world.user("author").id if inside else None)
+
+
+@pytest.mark.parametrize(("who", "manages"), [("manager", True), ("member", False), ("outsider", False)])
+async def test_the_panel_names_the_host_to_meeting_managers_only(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str, manages: bool
+) -> None:
+    await connect(db_session)
+    number = await _made_by_agent(client, db_session, world)
+    headers = await browser_headers(client, world.user(who).login)
+    resp = await client.get(f"/projects/{world.project.key}/meetings/{number}/speech/", headers={**headers, **HTMX})
+    assert resp.status_code == 200, resp.text
+    assert (HOST in resp.text) is (manages and 'data-testid="speech-confirm-host"' in resp.text)
+    assert NOTE not in resp.text or manages
+
+
+@pytest.mark.usefixtures("tool_engine", "use_test_session")
+@pytest.mark.parametrize(("who", "manages"), [("agent_for_author", True), ("agent", False), ("member", False)])
+async def test_the_mcp_status_gives_the_delivery_note_to_managers_only(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str, manages: bool
+) -> None:
+    await connect(db_session)
+    number = await _made_by_agent(client, db_session, world)
+    status = await mcp_meeting_world.call(
+        world, who, specivo_meeting_speech, ref=f"meeting:{world.project.key}/{number}", op="status"
+    )
+    assert "transcribe succeeded" in status
+    assert (NOTE in status) is manages
+    assert HOST not in status  # not restricted: the host is printed only for a restricted meeting
 
 
 @pytest.mark.usefixtures("tool_engine", "use_test_session")
@@ -353,11 +432,17 @@ async def _verified_and_redacted(client: AsyncClient, db: AsyncSession, world: W
     assert redact.status_code in (200, 201), redact.text
     verify = await client.post(f"{world.base}{number}/verify/", headers=headers)
     assert verify.status_code == 200, verify.text
+    meeting = await meeting_of(db, world, number)
+    meeting.media_deleted_by_id = world.user("author").id  # as a recording's delete records it
+    meeting.media_deleted_at = datetime.now(UTC)
+    await db.commit()
     await settle(db, world)
     return number
 
 
-@pytest.mark.parametrize(("who", "named"), [("member", True), ("grouped", True), ("outsider", False)])
+@pytest.mark.parametrize(
+    ("who", "named"), [("member", True), ("grouped", True), ("outsider", False), ("member_agent", False)]
+)
 async def test_who_verified_and_who_redacted_follow_the_history_rule(
     client: AsyncClient, db_session: AsyncSession, world: World, who: str, named: bool
 ) -> None:
@@ -372,6 +457,14 @@ async def test_who_verified_and_who_redacted_follow_the_history_rule(
     meeting = await call(client, world, who, "GET", f"{world.base}{number}/")
     assert meeting.status_code == 200, meeting.text
     assert meeting.json()["verified_by"] == expected
+    assert meeting.json()["media_deleted_by"] == expected
+    if not world.user(who).is_service_account:  # an agent has no browser session
+        page = await client.get(
+            f"/projects/{world.project.key}/meetings/{number}/",
+            headers=await browser_headers(client, world.user(who).login),
+        )
+        assert page.status_code == 200, page.text
+        assert (f"Verified by {author.display_name}" in page.text) is named
 
     redactions = await call(client, world, who, "GET", f"{world.base}{number}/redactions/")
     assert redactions.status_code == 200, redactions.text
@@ -379,3 +472,55 @@ async def test_who_verified_and_who_redacted_follow_the_history_rule(
 
     rows = (await _revisions(client, world, who, number))["items"]
     assert {r["action"]: r["user"] for r in rows}["verify"] == expected
+
+
+# ---------------------------------------------------------------------------
+# Speaker mapping, the rule itself
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("who", "named"), [("member", True), ("outsider", False), ("member_agent", False)])
+async def test_who_mapped_a_speaker_follows_the_history_rule(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str, named: bool
+) -> None:
+    number = await _agent_import(client, db_session, world)
+    url = f"{world.base}{number}/speakers/"
+    speaker = (await call(client, world, "author", "GET", url)).json()["items"][0]
+    mapped = await call(
+        client, world, "agent_for_author", "PATCH", f"{url}{speaker['id']}/", json={"user_id": world.user("member").id}
+    )
+    assert mapped.status_code == 200, mapped.text
+    await settle(db_session, world)
+    row = (await call(client, world, who, "GET", url)).json()["items"][0]
+    agent, author = _names(world)
+    if named:
+        assert (row["mapped_by_user"]["name"], row["on_behalf_of"]["name"]) == (agent, author)
+    else:
+        assert row["mapped_by_user"] == {"id": None, "login": None, "name": "an agent"}
+        assert row["on_behalf_of"] == {"id": None, "login": None, "name": "a project member"}
+    # Who the label is follows the user listing, as before.
+    assert row["user"]["id"] == world.user("member").id
+
+
+async def test_the_rule_refuses_an_agent_whose_person_is_inactive(db_session: AsyncSession, world: World) -> None:
+    """``names_members`` itself fails closed, whatever authentication let through."""
+    from specivo.services import acting_principal
+    from specivo.services.acting_principal import ActingPrincipal, OnBehalfOfError
+    from specivo.services.nameable_users import names_members
+
+    agent = world.user("agent_inactive")
+    world.user("gone").status = "locked"
+    await db_session.commit()
+    await settle(db_session, world)
+    with acting_principal.bound(ActingPrincipal(actor_id=agent.id, on_behalf_of_id=agent.works_for_id)):
+        with pytest.raises(OnBehalfOfError):
+            await names_members(db_session, world.project.id, agent)
+
+
+async def test_a_user_who_is_gone_reads_as_someone(db_session: AsyncSession, world: World) -> None:
+    from specivo.services.meeting_participants import actors_out
+
+    gone_id = 2_000_000_000
+    for who in ("member", "outsider"):
+        out = await actors_out(db_session, world.user(who), world.project.id, {gone_id})
+        assert out[gone_id].model_dump() == {"id": None, "login": None, "name": "Someone"}

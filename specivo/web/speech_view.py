@@ -229,13 +229,22 @@ async def _provenance(db: AsyncSession, reader: User, project: Project, job: Spe
     ids = {uid for uid in (job.created_by_id, job.created_on_behalf_of_id) if uid is not None}
     people = await meeting_participants.actors_out(db, reader, project.id, ids)
 
-    def name(user_id: int | None) -> str | None:
-        return people[user_id].name if user_id is not None and user_id in people else None
+    hidden = _("Someone")
+
+    def name(user_id: int | None, fallback: str | None) -> str | None:
+        """The name or role; *fallback* for a user the reader may not see (the template words it then)."""
+        if user_id is None or user_id not in people:
+            return None
+        shown = people[user_id].name
+        return fallback if shown == hidden else shown
 
     return Provenance(
         job=job,
-        requester=name(job.created_by_id),
-        on_behalf_of=name(job.created_on_behalf_of_id),
+        requester=name(job.created_by_id, None),
+        # A person's own key names that person as the one acted for: that is the person alone.
+        on_behalf_of=None
+        if job.created_on_behalf_of_id == job.created_by_id
+        else name(job.created_on_behalf_of_id, _("someone")),
         origin=origin_label(job.origin),
     )
 

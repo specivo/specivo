@@ -270,15 +270,20 @@ class MeetingService:
     ) -> list[MeetingOut]:
         """The response of *meetings* as *reader* sees them (participants named per the reader's user listing).
 
-        Who verified the transcript made its ``verify`` revision, so it is named as the transcript's history
-        names people (``meeting_participants.actors_out``).
+        Who verified the transcript and who deleted the recording acted on the meeting's record, so they are
+        named as the transcript's history names people (``meeting_participants.actors_out``): only to
+        readers inside the project. The author, like an issue's author, and the participants follow the
+        reader's user listing.
         """
-        authors = {uid for m in meetings for uid in (m.author_id, m.media_deleted_by_id) if uid is not None}
+        authors = {m.author_id for m in meetings if m.author_id is not None}
         participants, people = await meeting_participants.participants_out(
             session, reader, [m.id for m in meetings], authors
         )
-        verifiers = await meeting_participants.actors_out(
-            session, reader, project.id, {m.verified_by_id for m in meetings if m.verified_by_id is not None}
+        actors = await meeting_participants.actors_out(
+            session,
+            reader,
+            project.id,
+            {uid for m in meetings for uid in (m.verified_by_id, m.media_deleted_by_id) if uid is not None},
         )
         media = await media_out(session, project.key, meetings)
         return [
@@ -294,7 +299,7 @@ class MeetingService:
                 location=m.location,
                 status=cast("MeetingStatus", m.status),
                 transcript_status=cast("TranscriptStatus", m.transcript_status),
-                verified_by=verifiers.get(m.verified_by_id) if m.verified_by_id is not None else None,
+                verified_by=actors.get(m.verified_by_id) if m.verified_by_id is not None else None,
                 verified_at=m.verified_at,
                 transcript_warning_counts=m.transcript_warning_counts,
                 visibility=cast("MeetingVisibility", m.visibility),
@@ -310,7 +315,7 @@ class MeetingService:
                 media_url=m.media_url,
                 media_offset_ms=m.media_offset_ms,
                 media_deleted_at=m.media_deleted_at,
-                media_deleted_by=people.get(m.media_deleted_by_id) if m.media_deleted_by_id is not None else None,
+                media_deleted_by=actors.get(m.media_deleted_by_id) if m.media_deleted_by_id is not None else None,
                 media_rejected=rejection(m) is not None,
                 media_rejected_reason=rejection(m),
                 participants=participants.get(m.id, []),

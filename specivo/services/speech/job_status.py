@@ -20,11 +20,14 @@ Two things depend on who reads:
   page): the rule of a transcript's history
   (``meeting_participants.actors_out``): only readers inside the project,
   and only users they may list. Anyone else reads "a project member", or
-  "an agent" for a service account. REST and MCP give ids only.
+  "an agent" for a service account. REST and MCP give ids only, and only
+  to readers inside the project (``nameable_users.names_members``); others
+  get them null.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -33,6 +36,7 @@ from specivo.models.meeting import VISIBILITY_PARTICIPANTS
 from specivo.models.speech_job import KIND_CONVERT, KIND_TRANSCRIBE, RESULT_IMPORTED, SpeechJob
 from specivo.schemas.speech_jobs import SpeechAvailabilityOut, SpeechJobOut, SpeechStatusOut
 from specivo.services import agent_read_guard
+from specivo.services.nameable_users import listable_by_viewers, names_members
 from specivo.services.permission_service import Permission
 from specivo.services.speech import meeting_jobs
 from specivo.services.speech.connection import get_connection, service_host
@@ -53,8 +57,28 @@ async def sees_service_details(session: AsyncSession, project: Project, reader: 
     return await agent_read_guard.holds(session, reader, Permission.MANAGE_MEETINGS, project.id)
 
 
-def job_out(job: SpeechJob, *, details: bool) -> SpeechJobOut:
-    """The job as REST and MCP give it; *details* (:func:`sees_service_details`) adds the service's own text."""
+async def shown_ids(session: AsyncSession, project: Project, reader: User, jobs: Iterable[SpeechJob]) -> set[int]:
+    """The ids of who asked for *jobs*, and for whom, that *reader* is given: as the history names people.
+
+    Only for a reader inside the project (``nameable_users.names_members``), and only users they may list
+    (``listable_by_viewers``), so an id never names someone the panel calls "Someone".
+    """
+    wanted = {uid for job in jobs for uid in (job.created_by_id, job.created_on_behalf_of_id) if uid is not None}
+    if not wanted or not await names_members(session, project.id, reader):
+        return set()
+    return set(await listable_by_viewers(session, reader, wanted))
+
+
+def job_out(job: SpeechJob, *, details: bool, ids: Collection[int] | None) -> SpeechJobOut:
+    """The job as REST and MCP give it; *details* (:func:`sees_service_details`) adds the service's own text.
+
+    Who asked and for whom go out by id when in *ids* (:func:`shown_ids`); None gives them all (the submitter's
+    own job).
+    """
+
+    def shown(user_id: int | None) -> int | None:
+        return user_id if ids is None or user_id in ids else None
+
     receipts = [
         str(entry["receipt_id"])
         for entry in job.deletion_receipts or []
@@ -74,8 +98,8 @@ def job_out(job: SpeechJob, *, details: bool) -> SpeechJobOut:
         options=dict(job.options or {}),
         media_size_bytes=job.media_size_bytes,
         media_duration_ms=job.media_duration_ms,
-        requested_by_id=job.created_by_id,
-        on_behalf_of_id=job.created_on_behalf_of_id,
+        requested_by_id=shown(job.created_by_id),
+        on_behalf_of_id=shown(job.created_on_behalf_of_id),
         origin=job.origin,
         pending_expires_at=job.pending_expires_at,
         imported_at=job.imported_at,
@@ -135,9 +159,11 @@ async def availability(
 
 async def status(session: AsyncSession, project: Project, meeting: Meeting, actor: User) -> SpeechStatusOut:
     details = await sees_service_details(session, project, actor)
+    jobs = await jobs_of(session, meeting)
+    ids = await shown_ids(session, project, actor, jobs)
     return SpeechStatusOut(
         availability=await availability(session, project, meeting, actor, details=details),
-        jobs=[job_out(job, details=details) for job in await jobs_of(session, meeting)],
+        jobs=[job_out(job, details=details, ids=ids) for job in jobs],
     )
 
 
@@ -148,7 +174,11 @@ async def one_job(
     job = await job_of(session, meeting, job_id)
     if job is None:
         return None
-    return job_out(job, details=await sees_service_details(session, project, actor))
+    return job_out(
+        job,
+        details=await sees_service_details(session, project, actor),
+        ids=await shown_ids(session, project, actor, [job]),
+    )
 
 
 def latest_by_kind(jobs: list[SpeechJob]) -> dict[str, SpeechJob]:

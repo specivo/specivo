@@ -393,23 +393,22 @@ async def actors_out(
 
     A reader outside the project (``nameable_users.names_members``) gets no
     id, login or name: "a project member", or "an agent" for a service
-    account; "Someone" for a user who no longer exists.
+    account, for a user the reader may list (as a member would), else
+    "Someone", as :func:`people_out` says it.
     """
     if not user_ids:
         return {}
     if await names_members(session, project_id, reader):
         return await people_out(session, reader, user_ids)
-    agents = dict(
-        (await session.execute(select(User.id, User.is_service_account).where(User.id.in_(user_ids)))).tuples().all()
-    )
-    return {uid: ParticipantUserOut(id=None, login=None, name=_role_of(agents.get(uid))) for uid in user_ids}
+    listed = await listable_by_viewers(session, reader, user_ids)
+    return {uid: ParticipantUserOut(id=None, login=None, name=_role_of(listed.get(uid))) for uid in user_ids}
 
 
-def _role_of(is_service_account: bool | None) -> str:
-    """The neutral name of a user for a reader outside the project (*is_service_account* None: the user is gone)."""
-    if is_service_account is None:
+def _role_of(user: User | None) -> str:
+    """The neutral name of *user* for a reader outside the project; None: one the reader may not list, or gone."""
+    if user is None:
         return _("Someone")
-    return _("an agent") if is_service_account else _("a project member")
+    return _("an agent") if user.is_service_account else _("a project member")
 
 
 async def participants_out(

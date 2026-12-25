@@ -130,8 +130,10 @@ class SpeechJobOut(BaseModel):
     options: dict[str, Any] = Field(description="The settings sent: language, diarization, processing, playback.")
     media_size_bytes: int | None
     media_duration_ms: int | None
-    requested_by_id: int | None
-    on_behalf_of_id: int | None
+    requested_by_id: int | None = Field(
+        description="Who asked; null for a reader outside the project (not a member or an administrator)."
+    )
+    on_behalf_of_id: int | None = Field(description="The person an agent asked for; null as requested_by_id.")
     origin: str
     pending_expires_at: datetime | None = Field(description="When a pending import is dropped.")
     imported_at: datetime | None
