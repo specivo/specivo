@@ -1,5 +1,5 @@
 import { apiErrorMessage } from '../lib/api-error';
-import { projectCreateBody } from '../lib/project-form';
+import { projectCreateBody, showModalError } from '../lib/project-form';
 
 export function projectCreateModal(initial) {
         initial = initial || {};
@@ -65,6 +65,7 @@ export function projectCreateModal(initial) {
                     this.error = i18n.connectFailed;
                 }
                 this.saving = false;
+                if (this.error) showModalError(this.$el);
             }
         };
     }
