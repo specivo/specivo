@@ -1150,3 +1150,43 @@ async def test_a_failed_reconnect_never_counts_against_the_message(
         result = await poll_source(db_session, source.id, lock_engine=db_engine, connect=connect, force=True)
         assert result.error is not None and result.passed == []
     assert "stuck" not in (await _source(db_session, source.id)).state
+
+
+async def test_noise_around_a_fetch_is_a_failure_not_a_message_too_large(
+    db_session: AsyncSession, db_engine: AsyncEngine, wire
+) -> None:
+    from tests.fixtures import imap_socket_server
+
+    server = wire({1: _mail(1)})
+    server.many_untagged = 6000  # another client expunged thousands of messages meanwhile
+    source = await imap_source(
+        db_session,
+        host="127.0.0.1",
+        port=server.port,
+        tls="none",
+        username=imap_socket_server.USERNAME,
+        password=imap_socket_server.PASSWORD,
+    )
+
+    result = await poll_source(db_session, source.id, lock_engine=db_engine)
+
+    assert (result.too_large, result.stored) == (0, 0)
+    assert result.error is not None
+    assert await _messages(db_session) == []
+    assert (await _source(db_session, source.id)).state.get("last_uid", 0) == 0
+
+
+async def test_a_naive_since_in_old_state_never_breaks_the_poll(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    await _poll(db_session, db_engine, server, source.id)
+    fresh = await _source(db_session, source.id)
+    fresh.state = {**fresh.state, "last_uid": 0, "stuck": {"uid": 1, "attempts": 9, "since": "2026-01-01T00:00:00"}}
+    await db_session.commit()
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert result.error is None
+    assert result.passed == []

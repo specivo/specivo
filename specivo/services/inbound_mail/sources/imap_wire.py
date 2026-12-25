@@ -37,6 +37,10 @@ class CommandDeadlineError(imaplib.IMAP4.abort):
     """The server took longer than a command may take; the connection cannot go on."""
 
 
+class AnswerFloodError(imaplib.IMAP4.abort):
+    """An answer past the command's byte or entry budget in lines (not one literal): noise, not the message."""
+
+
 class LifetimeOverError(CommandDeadlineError):
     """The connection's lifetime (the run's time) ran out, whatever was running then."""
 
@@ -77,7 +81,7 @@ class _Bounded:
     host: str
     port: int
     sock: socket.socket
-    #: ``literal``, ``deadline`` or ``lifetime`` once the connection was ended for it.
+    #: ``literal``, ``flood``, ``deadline`` or ``lifetime`` once the connection was ended for it.
     refusal: str | None = None
     _end: float | None = None
     _watchdog: threading.Timer | None = None
@@ -113,9 +117,12 @@ class _Bounded:
             return self._io_timeout
         return min(self._io_timeout, max(self._end - time.monotonic(), 0.01))
 
-    def allow(self, size: int) -> None:
-        """Let the next command read up to *size* bytes more (a literal that large), at most the message cap."""
-        self._next_limit = min(size, self._max_literal)
+    def allow(self, size: int | None) -> None:
+        """Let the next command read up to *size* bytes more (a literal that large), at most the message cap.
+
+        None takes back an allowance no command used.
+        """
+        self._next_limit = None if size is None else min(size, self._max_literal)
 
     def _start_budget(self) -> None:
         deadline = time.monotonic() + self._command_seconds
@@ -201,6 +208,8 @@ class _Bounded:
         self.refusal = refusal
         if refusal == "literal":
             raise LiteralTooLargeError(message)
+        if refusal == "flood":
+            raise AnswerFloodError(message)
         if refusal == "lifetime":
             raise LifetimeOverError(message)
         raise CommandDeadlineError(message)
@@ -218,12 +227,12 @@ class _Bounded:
     def _spend(self, count: int) -> None:
         self._spent += count
         if self._spent > self._limit + ANSWER_ALLOWANCE:
-            self._refuse("literal", f"the server sent more than {self._limit + ANSWER_ALLOWANCE} bytes")
+            self._refuse("flood", f"the server sent more than {self._limit + ANSWER_ALLOWANCE} bytes")
 
     def _append_untagged(self, typ: str, dat: bytes) -> None:
         self._entries += 1
         if self._entries > MAX_UNTAGGED:
-            self._refuse("literal", f"the server sent more than {MAX_UNTAGGED} untagged answers")
+            self._refuse("flood", f"the server sent more than {MAX_UNTAGGED} untagged answers")
         super()._append_untagged(typ, dat)  # type: ignore[misc]
 
     def _recv(self) -> bytes:
@@ -252,7 +261,7 @@ class _Bounded:
         if size > self._limit:
             self._refuse("literal", f"the server announced a literal of {size} bytes, more than {self._limit}")
         if self._spent + size > self._limit + ANSWER_ALLOWANCE:
-            self._refuse("literal", f"the server sent more than {self._limit + ANSWER_ALLOWANCE} bytes")
+            self._refuse("flood", f"the server sent more than {self._limit + ANSWER_ALLOWANCE} bytes")
         parts: list[bytes] = []
         wanted = size
         while wanted > 0:
@@ -287,7 +296,7 @@ class _Bounded:
         line = b"".join(parts)
         self._spend(len(line))
         if len(line) > _MAXLINE:  # the stream is out of step after it: the connection ends
-            self._refuse("literal", f"the server sent a line of more than {_MAXLINE} bytes")
+            self._refuse("flood", f"the server sent a line of more than {_MAXLINE} bytes")
         return line
 
 
@@ -326,6 +335,8 @@ class _PlainConnection(_Bounded, imaplib.IMAP4):
         context = ssl_context or ssl.create_default_context()
         try:
             typ, data = self._simple_command("STARTTLS")
+        except imaplib.IMAP4.abort:
+            raise  # the link or a bound, not a refusal
         except imaplib.IMAP4.error:
             typ = "NO"
         if typ != "OK":  # whatever the server said in plain text, unchecked, is not repeated

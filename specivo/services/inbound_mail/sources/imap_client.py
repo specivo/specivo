@@ -45,6 +45,7 @@ from specivo.core import net_safety
 from specivo.core.config import get_settings
 from specivo.services.inbound_mail.sources.imap_wire import (
     ANSWER_ALLOWANCE,
+    AnswerFloodError,
     CommandDeadlineError,
     ImapError,
     LifetimeOverError,
@@ -476,7 +477,9 @@ class Mailbox:
         """Raise what ended the connection, when the bounds did: ``imaplib`` wraps it in a generic error."""
         refusal = getattr(self._connection, "refusal", None)
         if refusal == "literal":
-            raise LiteralTooLargeError("the server sent more than a command may get")
+            raise LiteralTooLargeError("the server sent a literal past the size cap")
+        if refusal == "flood":
+            raise AnswerFloodError("the server sent more than a command may get")
         if refusal == "deadline":
             raise CommandDeadlineError("the server took too long to answer")
         if refusal == "lifetime":
@@ -490,6 +493,10 @@ class Mailbox:
             raise ImapError(f"UID {command} failed: {exc}", _error_reason(exc)) from None
         except ValueError, TypeError:  # imaplib could not parse the answer
             raise ImapError(_MALFORMED) from None
+        finally:  # an allowance the command never reached (imaplib refused it first) is not kept
+            allow = getattr(self._connection, "allow", None)
+            if allow is not None:
+                allow(None)
 
     def _allow(self, size: int) -> None:
         """Let the next command read *size* bytes (at least an ordinary answer's) more; a stub may not bound it."""
@@ -655,6 +662,8 @@ def _classify(exc: BaseException, where: str) -> tuple[str, str]:
         return _network_failure(exc, where)
     if isinstance(exc, LiteralTooLargeError):
         return "too_large_literal", f"The server at {where} sent more than the size cap allows"
+    if isinstance(exc, AnswerFloodError):
+        return "flood", f"The server at {where} sent more than one answer may hold"
     if isinstance(exc, CommandDeadlineError):
         return "timeout", f"The server at {where} took too long to answer"
     if isinstance(exc, imaplib.IMAP4.abort):
@@ -694,4 +703,5 @@ def _password_forms(username: str, password: str) -> list[str]:
         plain = base64.b64encode(f"\0{username}\0{password}".encode()).decode()
     except UnicodeEncodeError:
         plain = ""
-    return [form for form in (plain, quoted, password) if form]
+    in_repr = repr(password.encode())[2:-1]  # how imaplib quotes the server's bytes in its errors
+    return [form for form in (plain, quoted, in_repr, password) if form]

@@ -387,13 +387,20 @@ def _attempts(run: _Run, uid: int) -> int:
     return 0
 
 
+def _stuck_since(run: _Run) -> datetime | None:
+    """When the failed runs on the stuck message began; None when the state does not say it readably."""
+    stuck = run.state.get("stuck")
+    try:
+        since = datetime.fromisoformat(str(stuck["since"]))  # type: ignore[index]
+    except KeyError, TypeError, ValueError:
+        return None
+    return since if since.tzinfo is not None else None
+
+
 def _due_to_pass(run: _Run, uid: int) -> bool:
     """Message *uid* failed :data:`STUCK_AFTER` runs in a row, the first :data:`STUCK_MIN_SECONDS` ago."""
-    if _attempts(run, uid) < STUCK_AFTER:
-        return False
-    try:
-        since = datetime.fromisoformat(str(run.state["stuck"]["since"]))
-    except KeyError, ValueError:
+    since = _stuck_since(run)
+    if _attempts(run, uid) < STUCK_AFTER or since is None:
         return False
     return (utcnow() - since).total_seconds() >= STUCK_MIN_SECONDS
 
@@ -413,8 +420,8 @@ async def _count_failure(session: AsyncSession, run: _Run, exc: BaseException) -
     if uid is None or uid != run.first_uid or not _counts_against_message(exc):
         return
     attempts = _attempts(run, uid)
-    since = run.state["stuck"].get("since") if attempts else None
-    run.state["stuck"] = {"uid": uid, "attempts": attempts + 1, "since": since or utcnow().isoformat()}
+    since = _stuck_since(run) if attempts else None  # unreadable: the wait starts over now
+    run.state["stuck"] = {"uid": uid, "attempts": attempts + 1, "since": (since or utcnow()).isoformat()}
     await session.rollback()
     await _save_cursor(session, run)
 

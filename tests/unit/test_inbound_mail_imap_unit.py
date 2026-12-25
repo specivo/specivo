@@ -590,7 +590,7 @@ def test_many_short_lines_past_the_cap_end_the_command(scripted, monkeypatch: py
     server = scripted({1: _SMALL})
     server.flood.add(1)  # 3000 lines of 1 KB, each far under the cap
     mailbox = _open_real(server.port)
-    with pytest.raises(imap_client.LiteralTooLargeError):
+    with pytest.raises(imap_wire.AnswerFloodError):
         mailbox.fetch(1)
 
 
@@ -934,7 +934,7 @@ def test_a_second_literal_past_the_budget_is_refused_before_it_is_read() -> None
     connection._start_budget()
     connection._readbuf = []
     connection._spent = 100 + imap_wire.ANSWER_ALLOWANCE - 10
-    with pytest.raises(imap_client.LiteralTooLargeError):
+    with pytest.raises(imap_wire.AnswerFloodError):
         connection.read(50)  # no socket: reading anything would fail differently
 
 
@@ -1145,7 +1145,7 @@ def test_a_command_other_than_the_body_fetch_gets_a_small_budget(scripted) -> No
 
     config = imap_config(host="imap.example.com", port=server.port, tls="none", username=wire.USERNAME)
     mailbox = Mailbox.open(config, wire.PASSWORD, timeout=5.0, address="127.0.0.1")
-    with pytest.raises(imap_client.LiteralTooLargeError):
+    with pytest.raises(imap_wire.AnswerFloodError):
         mailbox.select("INBOX")
 
 
@@ -1160,7 +1160,7 @@ def test_too_many_untagged_lines_in_one_answer_end_the_command(scripted) -> None
     server = scripted({1: _SMALL})
     server.many_untagged = 20_000  # 100 KB: inside the byte budget, far too many entries
     mailbox = _open_real(server.port)
-    with pytest.raises(imap_client.LiteralTooLargeError):
+    with pytest.raises(imap_wire.AnswerFloodError):
         mailbox.fetch(1)
 
 
@@ -1188,9 +1188,9 @@ def test_a_line_past_imaplibs_limit_ends_the_connection(monkeypatch: pytest.Monk
     connection = object.__new__(imap_client._PlainConnection)
     connection._setup("8.8.4.4", 100, 5.0, 100.0)
     connection._readbuf = [b"x" * 50 + b"\r\n"]
-    with pytest.raises(imap_client.LiteralTooLargeError):
+    with pytest.raises(imap_wire.AnswerFloodError):
         connection.readline()
-    assert connection.refusal == "literal"
+    assert connection.refusal == "flood"
 
 
 def test_the_password_is_cut_out_in_the_forms_it_is_sent_in() -> None:
@@ -1262,3 +1262,48 @@ def test_a_failed_handshake_closes_the_tls_socket() -> None:
     with pytest.raises(ssl.SSLError):
         connection._wrap_tls(object(), _Context())  # type: ignore[arg-type]
     assert closed == [True]
+
+
+def test_a_flood_is_not_a_message_too_large() -> None:
+    from specivo.services.inbound_mail.sources import imap
+
+    assert not issubclass(imap_wire.AnswerFloodError, imap_wire.LiteralTooLargeError)
+    assert not imap._counts_against_message(imap_wire.AnswerFloodError("noise"))
+
+
+def test_an_allowance_never_outlives_its_command() -> None:
+    server = FakeServer()
+    server.add(b"Subject: one\r\n\r\nbody\r\n")
+    mailbox = _mailbox(server)
+    allowed: list[int | None] = []
+    mailbox._connection.allow = allowed.append  # type: ignore[attr-defined]
+
+    def uid(*args: str):
+        raise imaplib.IMAP4.error("command UID illegal in state AUTH")
+
+    mailbox._connection.uid = uid  # type: ignore[method-assign]
+    with pytest.raises(ImapError):
+        mailbox.fetch(1)
+    assert allowed[-1] is None
+
+
+def test_a_dropped_link_during_starttls_is_a_network_failure_not_tls() -> None:
+    connection = object.__new__(imap_client._PlainConnection)
+    connection._setup("8.8.4.4", 100, 5.0, 100.0)
+    connection.capabilities = ("IMAP4REV1", "STARTTLS")
+    connection._tls_established = False
+
+    def simple_command(name: str, *args: str):
+        raise imaplib.IMAP4.abort("socket error: EOF")
+
+    connection._simple_command = simple_command  # type: ignore[method-assign]
+    with pytest.raises(imaplib.IMAP4.abort):
+        connection.starttls()
+
+
+def test_the_password_is_cut_out_of_a_bytes_repr() -> None:
+    password = "Tide'pool\\42 ä"
+    config = imap_config()
+    echoed = repr(password.encode())[2:-1]
+    text = describe_failure(ImapError(f"UID command error: BAD [b'{echoed}']"), config, password)
+    assert "pool" not in text
