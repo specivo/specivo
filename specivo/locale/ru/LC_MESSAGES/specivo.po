@@ -3,6 +3,21 @@
 # This file is distributed under the same license as the PROJECT project.
 # FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
 #
+# Translation notes
+#
+# An account in Specivo is «пользователь»: someone you pick from a list,
+# assign, add to a project, sign out or deactivate, the one an agent works
+# for, whose sessions, calendar feeds, seats or billing accounts are meant,
+# and the "by person" columns of reports ("person", "people", "user").
+# Use «человек» / «люди» only where the English means a human rather than
+# an account: a person signed in, as opposed to an API key, an agent or a
+# service account ("only a person signed in can ...", "people's hours";
+# a picker of accounts that leaves out service accounts still says
+# «пользователь»);
+# counts of people ("3 people", "1 person"); and people who may have no
+# account (external meeting participants, speakers, "someone leaves").
+# «Сотрудник» only translates "employee" (the payer, as opposed to the
+# employer).
 msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
@@ -189,8 +204,8 @@ msgstr "У фрагмента есть связи. Удалите их, преж
 #: specivo/conversations/services/transcript_review.py:551
 msgid "Only a person signed in can mark a transcript verified; API keys cannot."
 msgstr ""
-"Отметить расшифровку как проверенную может только вошедший пользователь, "
-"не API-ключ."
+"Отметить расшифровку как проверенную может только человек, вошедший в "
+"систему, а не API-ключ."
 
 #: specivo/conversations/services/transcript_review.py:558
 msgid "The meeting has no transcript yet."
@@ -950,8 +965,8 @@ msgid ""
 "AI billing accounts belong to the instance or to a person, not to a "
 "project: connect with an unlimited API key to manage them."
 msgstr ""
-"Платёжные аккаунты ИИ принадлежат экземпляру или человеку, а не проекту: "
-"чтобы управлять ими, подключитесь с API-ключом без ограничений."
+"Платёжные аккаунты ИИ принадлежат экземпляру или пользователю, а не "
+"проекту: чтобы управлять ими, подключитесь с API-ключом без ограничений."
 
 #: specivo/mcp/ai_billing_account_tools.py:80
 msgid "Only administrators manage other people's AI billing accounts."
@@ -989,7 +1004,7 @@ msgstr ""
 
 #: specivo/mcp/ai_subscription_tools.py:195
 msgid "Only administrators manage other people's AI subscriptions."
-msgstr "Только администраторы управляют ИИ-подписками других людей."
+msgstr "Только администраторы управляют ИИ-подписками других пользователей."
 
 #: specivo/mcp/ai_subscription_tools.py:568
 msgid ""
@@ -1353,8 +1368,8 @@ msgid ""
 "Revoking another person's calendar feeds needs a signed-in browser "
 "session."
 msgstr ""
-"Чтобы отозвать календарные ленты другого человека, нужно войти в систему "
-"в браузере."
+"Чтобы отозвать календарные ленты другого пользователя, нужно войти в "
+"систему в браузере."
 
 #: specivo/services/calendar_feed_service.py:137
 msgid "Turning calendar feeds on needs a signed-in browser session."
@@ -4204,7 +4219,7 @@ msgid ""
 "Signing another person out everywhere needs a signed-in session; API keys"
 " cannot do it."
 msgstr ""
-"Чтобы завершить все сессии другого человека, нужно войти в систему; "
+"Чтобы завершить все сессии другого пользователя, нужно войти в систему; "
 "API-ключи этого не могут."
 
 #: specivo/services/user_service.py:291
@@ -5528,7 +5543,7 @@ msgstr "Понятие"
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:6
 #: specivo/templates/themes/default/pages/dashboard/_activity.html:37
 msgid "Person"
-msgstr "Сотрудник"
+msgstr "Пользователь"
 
 #: specivo/templates/themes/default/pages/_context_panel.html:47
 msgid ""
@@ -7461,8 +7476,9 @@ msgstr ""
 "Аккаунты компании для оплаты ИИ: корпоративные шлюзы и корпоративные "
 "тарифы. Использование, маршрут которого совпадает с шаблонами аккаунта "
 "или в записи которого указан его идентификатор, оплачивается через этот "
-"аккаунт — тем плательщиком, которого он задаёт. Свои аккаунты люди ведут "
-"в профиле. Изменения здесь записываются в журнал аудита."
+"аккаунт — тем плательщиком, которого он задаёт. Свои аккаунты "
+"пользователи ведут в профиле. Изменения здесь записываются в журнал "
+"аудита."
 
 #: specivo/templates/themes/default/pages/admin/ai_billing_accounts.html:19
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:19
@@ -7600,10 +7616,10 @@ msgid ""
 " threshold, once per month. A single account's budget is set on its page."
 msgstr ""
 "Месячный бюджет на всё, что компания платит за ИИ (переменные расходы "
-"плюс стоимость мест, по всем аккаунтам и проектам), или на всё, что люди "
-"оплачивают сами. Когда расходы за месяц достигают очередного порога, "
-"администраторы получают письмо — один раз в месяц. Бюджет отдельного "
-"аккаунта задаётся на его странице."
+"плюс стоимость мест, по всем аккаунтам и проектам), или на всё, что "
+"пользователи оплачивают сами. Когда расходы за месяц достигают очередного"
+" порога, администраторы получают письмо — один раз в месяц. Бюджет "
+"отдельного аккаунта задаётся на его странице."
 
 #: specivo/templates/themes/default/pages/admin/ai_billing_accounts.html:89
 msgid "Add a company account"
@@ -7655,7 +7671,7 @@ msgstr "Платёжный аккаунт"
 
 #: specivo/templates/themes/default/pages/admin/ai_company_plan.html:20
 msgid "Plan added. Now give people their seats."
-msgstr "Тариф добавлен. Теперь выдайте людям места."
+msgstr "Тариф добавлен. Теперь выдайте пользователям места."
 
 #: specivo/templates/themes/default/pages/admin/ai_company_plan.html:21
 msgid "Plan saved."
@@ -7794,7 +7810,7 @@ msgstr ""
 "Тарифы Team и Enterprise, которые оплачивает компания. У каждого "
 "участника одно место, и на него приходится равная доля платы за те дни, "
 "когда место за ним. Использование инструментов, которые покрывает тариф, "
-"списывается на тариф раньше личных подписок человека. Изменения "
+"списывается на тариф раньше личных подписок пользователя. Изменения "
 "записываются в журнал аудита."
 
 #: specivo/templates/themes/default/pages/admin/ai_company_plans.html:19
@@ -8244,8 +8260,8 @@ msgid ""
 "once the money is sent. You cannot decide on your own claims. Every step "
 "is recorded in the audit log."
 msgstr ""
-"Ежемесячные заявки сотрудников на возмещение расходов на ИИ, которые они "
-"оплатили сами в проектах компании. Одобрите или отклоните поданную "
+"Ежемесячные заявки пользователей на возмещение расходов на ИИ, которые "
+"они оплатили сами в проектах компании. Одобрите или отклоните поданную "
 "заявку, а когда деньги отправлены, отметьте её оплаченной. По своим "
 "заявкам решение принимать нельзя. Каждый шаг записывается в журнал "
 "аудита."
@@ -8316,7 +8332,7 @@ msgid ""
 "usage. Your changes to other people's subscriptions are recorded in the "
 "audit log."
 msgstr ""
-"Тарифы ИИ с фиксированной платой, которые оплачивают сотрудники. "
+"Тарифы ИИ с фиксированной платой, которые оплачивают пользователи. "
 "Использование инструментов, входящих в тариф, считается покрытым им, а "
 "отчёты о расходах распределяют плату по этому использованию. Ваши "
 "изменения чужих подписок записываются в журнал аудита."
@@ -8412,7 +8428,7 @@ msgstr "Кто может менять подписки"
 
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:96
 msgid "People can add and change their own subscriptions"
-msgstr "Сотрудники могут добавлять и менять свои подписки"
+msgstr "Пользователи могут добавлять и менять свои подписки"
 
 #: specivo/templates/themes/default/pages/admin/ai_subscriptions.html:97
 msgid ""
@@ -8420,7 +8436,7 @@ msgid ""
 "see their own."
 msgstr ""
 "Если выключено, подписки меняют только администраторы. Свои подписки "
-"сотрудники по-прежнему видят."
+"пользователи по-прежнему видят."
 
 #: specivo/templates/themes/default/pages/admin/ai_tools.html:18
 msgid ""
@@ -9207,8 +9223,8 @@ msgid ""
 "Approve people's monthly claims for AI usage they paid for, and mark them"
 " paid."
 msgstr ""
-"Одобряйте ежемесячные заявки на возмещение расходов на ИИ, которые люди "
-"оплатили сами, и отмечайте их оплаченными."
+"Одобряйте ежемесячные заявки на возмещение расходов на ИИ, которые "
+"пользователи оплатили сами, и отмечайте их оплаченными."
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:310
 #: specivo/templates/themes/default/pages/ai_usage/admin_entries.html:13
@@ -9224,8 +9240,8 @@ msgid ""
 "AI spend across the instance by person, model, tool and project, with "
 "subscription fees."
 msgstr ""
-"Расходы на ИИ по всему экземпляру: по людям, моделям, инструментам и "
-"проектам, с учётом подписок."
+"Расходы на ИИ по всему экземпляру: по пользователям, моделям, "
+"инструментам и проектам, с учётом подписок."
 
 #: specivo/templates/themes/default/pages/admin/dashboard.html:320
 #: specivo/templates/themes/default/pages/admin/metadata_presets.html:4
@@ -11806,9 +11822,9 @@ msgid ""
 "one renewal."
 msgstr ""
 "Specivo продлевает сессию каждые несколько минут. С включённой проверкой "
-"он сначала спрашивает провайдера, может ли человек по-прежнему входить, "
-"поэтому тот, кто был там отключён, удалён или вышел, теряет сессию в "
-"Specivo за одно продление."
+"он сначала спрашивает провайдера, может ли пользователь по-прежнему "
+"входить, поэтому тот, кто был там отключён, удалён или вышел, теряет "
+"сессию в Specivo за одно продление."
 
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:341
 msgid "Check sessions at the provider when they are renewed"
@@ -11869,7 +11885,7 @@ msgstr "Завершить соответствующую сессию Specivo"
 
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:368
 msgid "End every session of that person from this provider"
-msgstr "Завершить все сессии этого человека от этого провайдера"
+msgstr "Завершить все сессии этого пользователя от этого провайдера"
 
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:369
 msgid "End all of their sessions and switch off their API keys"
@@ -11898,8 +11914,8 @@ msgid ""
 " as soon as they are disabled at the provider."
 msgstr ""
 "Провайдер создаёт, обновляет и деактивирует учётные записи и группы "
-"Specivo через SCIM, поэтому люди появляются до первого входа и теряют "
-"доступ, как только их отключат у провайдера."
+"Specivo через SCIM, поэтому пользователи появляются до первого входа и "
+"теряют доступ, как только их отключат у провайдера."
 
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:382
 msgid "SCIM base URL"
@@ -11964,9 +11980,9 @@ msgid ""
 " SCIM, and an account deactivated in Specivo is not reactivated by the "
 "provider."
 msgstr ""
-"Деактивация или удаление человека у провайдера сразу деактивирует его "
-"учётную запись Specivo: все сессии завершаются, а ключи API отключаются. "
-"Сама учётная запись остаётся, поэтому у задач и истории сохраняется "
+"Деактивация или удаление пользователя у провайдера сразу деактивирует его"
+" учётную запись Specivo: все сессии завершаются, а ключи API отключаются."
+" Сама учётная запись остаётся, поэтому у задач и истории сохраняется "
 "автор. Администраторы и сервисные учётные записи никогда не "
 "деактивируются через SCIM, а учётную запись, деактивированную в Specivo, "
 "провайдер не активирует снова."
@@ -12244,8 +12260,8 @@ msgid ""
 "usage stays listed under the agent."
 msgstr ""
 "Использование ИИ, о котором сообщает этот агент, оплачивается через "
-"платёжные аккаунты и тарифы этого человека: его плательщик, бюджеты и "
-"подписки покрывают его. Использование остаётся в списке под агентом."
+"платёжные аккаунты и тарифы этого пользователя: его плательщик, бюджеты и"
+" подписки покрывают его. Использование остаётся в списке под агентом."
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:151
 msgid ""
@@ -12293,7 +12309,7 @@ msgstr "Заменить на"
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:173
 msgid "Search people…"
-msgstr "Поиск людей…"
+msgstr "Поиск пользователей…"
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:181
 msgid "Account status"
@@ -12343,8 +12359,8 @@ msgid ""
 "their calendar feeds. Use it when you suspect the account is compromised."
 " API keys, the password and the account status stay as they are."
 msgstr ""
-"Завершает все сессии этого человека на всех устройствах и отзывает все "
-"его календарные ленты. Используйте, если подозреваете, что аккаунт "
+"Завершает все сессии этого пользователя на всех устройствах и отзывает "
+"все его календарные ленты. Используйте, если подозреваете, что аккаунт "
 "взломан. API-ключи, пароль и статус аккаунта не меняются."
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:225
@@ -12352,16 +12368,16 @@ msgid ""
 "Sign this person out everywhere? Every session ends at once and every "
 "calendar feed address stops working. This cannot be undone."
 msgstr ""
-"Завершить все сессии этого человека? Все сессии сразу закончатся, и все "
-"адреса его календарных лент перестанут работать. Отменить это нельзя."
+"Завершить все сессии этого пользователя? Все сессии сразу закончатся, и "
+"все адреса его календарных лент перестанут работать. Отменить это нельзя."
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:238
 #, python-format
 msgid "This person has %(count)s active calendar feed."
 msgid_plural "This person has %(count)s active calendar feeds."
-msgstr[0] "У этого человека %(count)s активная календарная лента."
-msgstr[1] "У этого человека %(count)s активные календарные ленты."
-msgstr[2] "У этого человека %(count)s активных календарных лент."
+msgstr[0] "У этого пользователя %(count)s активная календарная лента."
+msgstr[1] "У этого пользователя %(count)s активные календарные ленты."
+msgstr[2] "У этого пользователя %(count)s активных календарных лент."
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:239
 msgid ""
@@ -12369,9 +12385,9 @@ msgid ""
 "signing in. Revoking stops every address at once; the person can create "
 "new feeds afterwards."
 msgstr ""
-"По адресу ленты любой, у кого он есть, может читать даты этого человека "
-"без входа в систему. Отзыв сразу отключает все адреса; потом человек "
-"может создать новые ленты."
+"По адресу ленты любой, у кого он есть, может читать даты этого "
+"пользователя без входа в систему. Отзыв сразу отключает все адреса; потом"
+" пользователь может создать новые ленты."
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:240
 msgid ""
@@ -12390,14 +12406,14 @@ msgid_plural ""
 "Revoke all %(count)s calendar feeds of this person? Their addresses stop "
 "working at once. This cannot be undone."
 msgstr[0] ""
-"Отозвать %(count)s календарную ленту этого человека? Её адрес сразу "
+"Отозвать %(count)s календарную ленту этого пользователя? Её адрес сразу "
 "перестанет работать. Отменить это нельзя."
 msgstr[1] ""
-"Отозвать все %(count)s календарные ленты этого человека? Их адреса сразу "
-"перестанут работать. Отменить это нельзя."
+"Отозвать все %(count)s календарные ленты этого пользователя? Их адреса "
+"сразу перестанут работать. Отменить это нельзя."
 msgstr[2] ""
-"Отозвать все %(count)s календарных лент этого человека? Их адреса сразу "
-"перестанут работать. Отменить это нельзя."
+"Отозвать все %(count)s календарных лент этого пользователя? Их адреса "
+"сразу перестанут работать. Отменить это нельзя."
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:246
 msgid "Revoke all calendar feeds"
@@ -13441,13 +13457,13 @@ msgstr[2] "%(count)s исключённых записей не учтено"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:110
 msgid "API-equivalent value by person"
-msgstr "API-эквивалент по сотрудникам"
+msgstr "API-эквивалент по пользователям"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:110
 #: specivo/templates/themes/default/pages/ai_usage/report.html:56
 #: specivo/templates/themes/default/pages/ai_usage/report.html:632
 msgid "Spend by person"
-msgstr "Расходы по сотрудникам"
+msgstr "Расходы по пользователям"
 
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:121
 #, python-format
@@ -14042,17 +14058,17 @@ msgid ""
 "the API-equivalent value of that subscription usage. Plan details stay "
 "with their holders and administrators."
 msgstr ""
-"По людям: доля стоимости подписки, которую несёт их использование в этом "
-"проекте, против стоимости этого использования по ценам API. Подробности "
-"тарифов видят только их владельцы и администраторы."
+"По пользователям: доля стоимости подписки, которую несёт их использование"
+" в этом проекте, против стоимости этого использования по ценам API. "
+"Подробности тарифов видят только их владельцы и администраторы."
 
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:291
 msgid ""
 "Per plan and per person: the plans' fees counted in this period, against "
 "the API-equivalent value of the usage they covered."
 msgstr ""
-"По тарифам и по людям: плата за тарифы, учтённая за этот период, против "
-"стоимости покрытого ими использования по ценам API."
+"По тарифам и по пользователям: плата за тарифы, учтённая за этот период, "
+"против стоимости покрытого ими использования по ценам API."
 
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:293
 msgid "Per plan"
@@ -14092,7 +14108,7 @@ msgstr[2] "Прочие (%(count)s тарифов)"
 
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:325
 msgid "Per person"
-msgstr "По людям"
+msgstr "По пользователям"
 
 #: specivo/templates/themes/default/pages/ai_usage/_macros.html:330
 msgid "Fees for the period"
@@ -15034,7 +15050,7 @@ msgstr[2] "Ещё %(count)s человек"
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:655
 msgid "Their spend together; the Person level lists each of them."
-msgstr "Их расходы вместе; на уровне «Сотрудник» виден каждый."
+msgstr "Их расходы вместе; на уровне «Пользователь» виден каждый."
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:674
 msgid "Budgets this month"
@@ -15440,7 +15456,7 @@ msgstr "Удалить бюджет"
 
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:8
 msgid "Choose a person"
-msgstr "Выберите сотрудника"
+msgstr "Выберите пользователя"
 
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:21
 msgid "Plan name"
@@ -15504,11 +15520,13 @@ msgid ""
 "plan, or end another person's seat first."
 msgstr ""
 "В некоторые из этих дней все места тарифа заняты. Добавьте в тариф места "
-"или сначала закройте место другого человека."
+"или сначала закройте место другого пользователя."
 
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_macros.html:12
 msgid "This person already holds a seat on this plan on some of these days."
-msgstr "У этого человека уже есть место в этом тарифе на некоторые из этих дней."
+msgstr ""
+"У этого пользователя уже есть место в этом тарифе на некоторые из этих "
+"дней."
 
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_macros.html:14
 msgid "Service accounts do not hold seats."
@@ -15963,8 +15981,8 @@ msgid ""
 "behalf of people is matched to those people's accounts."
 msgstr ""
 "У сервисных учётных записей нет платёжных аккаунтов ИИ. Использование, о "
-"котором они сообщают от имени людей, сопоставляется с аккаунтами этих "
-"людей."
+"котором они сообщают от имени пользователей, сопоставляется с аккаунтами "
+"этих пользователей."
 
 #: specivo/templates/themes/default/pages/auth/ai_billing_accounts.html:31
 msgid "Your accounts"
@@ -16201,8 +16219,8 @@ msgid ""
 "behalf of people is matched to those people's subscriptions."
 msgstr ""
 "У сервисных учётных записей нет подписок на ИИ. Использование, о котором "
-"они сообщают от имени сотрудников, сопоставляется с подписками этих "
-"сотрудников."
+"они сообщают от имени пользователей, сопоставляется с подписками этих "
+"пользователей."
 
 #: specivo/templates/themes/default/pages/auth/ai_subscriptions.html:55
 msgid "You have not added any AI subscriptions."
@@ -17872,7 +17890,7 @@ msgstr "Кто решил"
 
 #: specivo/templates/themes/default/pages/decisions/list.html:48
 msgid "A person or a name"
-msgstr "Человек или имя"
+msgstr "Пользователь или имя"
 
 #: specivo/templates/themes/default/pages/decisions/list.html:54
 #, python-format
@@ -24991,7 +25009,7 @@ msgid ""
 msgstr ""
 "Агенты (API-ключи и MCP) смогут подтверждать связи, созданные правилом "
 "или моделью. Их подтверждение показывается как подтверждение агента, а не"
-" человека. Включить это может только вошедший пользователь."
+" человека. Включить это может только человек, вошедший в систему."
 
 #: specivo/templates/themes/default/pages/projects/settings.html:117
 msgid "People in the link graph"
@@ -25023,7 +25041,7 @@ msgstr ""
 "По умолчанию выключено. Если включено, граф связей и «кто знает» "
 "показывают, кто работал над каждой задачей или страницей, — только "
 "вошедшим читателям и только по комментариям и записям времени, которые "
-"читателю видны. Включить это может только вошедший пользователь."
+"читателю видны. Включить это может только человек, вошедший в систему."
 
 #: specivo/templates/themes/default/pages/projects/settings.html:139
 #, python-format
@@ -25139,9 +25157,9 @@ msgid ""
 "Grant access to one person, or to a group so everyone in it gets the same"
 " roles. Start typing and pick an existing user or group from the list."
 msgstr ""
-"Дайте доступ одному человеку или группе — тогда все её участники получат "
-"одинаковые роли. Начните вводить и выберите существующего пользователя "
-"или группу из списка."
+"Дайте доступ одному пользователю или группе — тогда все её участники "
+"получат одинаковые роли. Начните вводить и выберите существующего "
+"пользователя или группу из списка."
 
 #: specivo/templates/themes/default/pages/projects/settings.html:223
 msgid "User or group"
@@ -26960,7 +26978,7 @@ msgstr "Показаны не все задачи."
 
 #: specivo/templates/themes/default/pages/timeline/_body.html:22
 msgid "That person is not among the people you can see. Showing everyone."
-msgstr "Этого человека нет среди видимых вам пользователей. Показаны все."
+msgstr "Этого пользователя нет среди тех, кого вы видите. Показаны все."
 
 #: specivo/templates/themes/default/pages/timeline/_body.html:25
 msgid "Some filters in the address could not be used, so they were left out."
@@ -27938,7 +27956,7 @@ msgstr "Выберите трекер для задачи."
 
 #: specivo/web/meeting_proposal_view.py:208
 msgid "The proposed person"
-msgstr "Предложенный человек"
+msgstr "Предложенный пользователь"
 
 #: specivo/web/meeting_series_form.py:223
 msgid "Enter the date of the first meeting."
@@ -28095,15 +28113,15 @@ msgid ""
 "Calendar feeds revoked. Their addresses stop working at once; the person "
 "can create new ones."
 msgstr ""
-"Календарные ленты отозваны. Их адреса сразу перестали работать; человек "
-"может создать новые."
+"Календарные ленты отозваны. Их адреса сразу перестали работать; "
+"пользователь может создать новые."
 
 #: specivo/web/pages/admin.py:307
 msgid ""
 "Signed out everywhere. Every session of the person has ended and their "
 "calendar feeds are revoked."
 msgstr ""
-"Выполнен выход везде. Все сессии этого человека завершены, а его "
+"Выполнен выход везде. Все сессии этого пользователя завершены, а его "
 "календарные ленты отозваны."
 
 #: specivo/web/pages/admin.py:309
@@ -28112,7 +28130,7 @@ msgid ""
 "and plans."
 msgstr ""
 "Сохранено. Использование ИИ агентом теперь оплачивается через аккаунты и "
-"тарифы этого человека."
+"тарифы этого пользователя."
 
 #: specivo/web/pages/admin.py:310
 msgid "Saved. The agent's AI usage is billed through its own accounts again."
@@ -28139,8 +28157,8 @@ msgstr "Это зарезервированная системная учётн�
 #: specivo/web/pages/admin.py:325
 msgid "Choose an active person (not a service account) for the agent to work for."
 msgstr ""
-"Выберите активного человека (не сервисный аккаунт), на которого работает "
-"агент."
+"Выберите активного пользователя (не сервисный аккаунт), от имени которого"
+" будет работать агент."
 
 #: specivo/web/pages/admin.py:326
 msgid "An administrator agent can work only for an administrator."
@@ -28510,7 +28528,7 @@ msgstr ""
 #: specivo/web/pages/ai_usage/filters.py:255 specivo/web/pages/issues.py:202
 #: specivo/web/pages/time.py:151
 msgid "Unknown person"
-msgstr "Неизвестный сотрудник"
+msgstr "Неизвестный пользователь"
 
 #: specivo/web/pages/issues.py:209
 msgid "Unknown tag"
