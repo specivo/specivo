@@ -539,6 +539,46 @@ async def test_an_import_over_redactions_needs_the_undo_right(
     assert [n for n, *_rest in await _passages(db_session, meeting)] == [1, 2, 3]
 
 
+@pytest.mark.parametrize("mode", ["replace", "append"])
+@pytest.mark.parametrize("flags", [{}, {"force_links": True, "force_redactions": True}], ids=["none", "both"])
+async def test_a_purged_redaction_refuses_every_import_before_the_confirmations(
+    db_session: AsyncSession, world, monkeypatch: pytest.MonkeyPatch, mode: str, flags: dict[str, bool]
+) -> None:
+    """The administrator in a browser, who may undo redactions, is refused too: no flag brings purged words back."""
+    _project, admin, meeting = world
+    await _import(db_session, meeting, admin, canonical(FIRST))
+
+    async def always(_session: AsyncSession, _conversation_id: int) -> bool:
+        return True
+
+    refusals: list[tuple[str, dict[str, Any]]] = []
+
+    async def audit_refusal(_self: Any, _session: AsyncSession, _owner: Any, _actor: User, event: str, details: dict):
+        refusals.append((event, details))
+
+    monkeypatch.setattr(transcript_service, "_link_checks", [always])
+    monkeypatch.setattr(transcript_service.transcript_redaction, "has_redactions", always)
+    monkeypatch.setattr(transcript_service.transcript_redaction, "has_purged_redactions", always)
+    monkeypatch.setattr(type(policy_for(KIND_MEETING)), "audit_refusal", audit_refusal)
+
+    with acting_principal.signed_in(admin.id), pytest.raises(AppError) as caught:
+        await _import(db_session, meeting, admin, canonical(SECOND), mode=mode, **flags)
+
+    assert (caught.value.status_code, caught.value.code) == (403, "transcript_purged_redactions")
+    assert refusals == [
+        (
+            "transcript_import_refused",
+            {
+                "code": "transcript_purged_redactions",
+                "mode": mode,
+                "force_links": bool(flags),
+                "force_redactions": bool(flags),
+            },
+        )
+    ]
+    assert [n for n, *_rest in await _passages(db_session, meeting)] == [1, 2, 3]
+
+
 # ---------------------------------------------------------------------------
 # Warnings and fatal errors
 # ---------------------------------------------------------------------------

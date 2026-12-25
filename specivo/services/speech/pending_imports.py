@@ -23,6 +23,15 @@ a meeting that already has redactions when the result comes back. Importing
 it into a meeting with redactions also needs the right to undo a redaction
 (an instance administrator in a browser), as any import does: the import
 service refuses anyone else (403 ``transcript_redactions_forbidden``).
+
+**Purged redactions.** Once a redaction of the meeting was purged, its words
+must be gone and no import is taken from anyone (the import service answers
+403 ``transcript_purged_redactions``). The waiting transcript holds them, so
+the purge ends it in its own transaction (:func:`end_purged`, registered as
+the purge hook): the job becomes ``failed`` with that code, its content
+dropped, audited as ``speech_job_failed`` and shown with the reason. The
+sweep (:func:`drop_redacted`) ends the same way one kept while the purge ran,
+and no waiting transcript is shown or imported meanwhile.
 """
 
 from __future__ import annotations
@@ -37,7 +46,14 @@ from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
-from specivo.models.speech_job import RESULT_EXPIRED, RESULT_IMPORTED, RESULT_PENDING, SpeechJob
+from specivo.models.speech_job import (
+    RESULT_DISCARDED,
+    RESULT_EXPIRED,
+    RESULT_IMPORTED,
+    RESULT_PENDING,
+    STATUS_FAILED,
+    SpeechJob,
+)
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.speech import job_runner
 
@@ -52,6 +68,9 @@ if TYPE_CHECKING:
 FORMAT = "speech-transcript"
 CODE_NOT_PENDING = "speech_import_not_pending"
 CODE_DONE = "speech_import_done"
+CODE_PURGED = conversations.CODE_PURGED_REDACTIONS
+#: The reason a speech job of a meeting with a purged redaction shows (stored as the job's error text).
+PURGED_MESSAGE = "Redacted text of this meeting was purged, so the speech transcript is not imported."
 
 
 def _not_pending() -> AppError:
@@ -61,9 +80,14 @@ def _not_pending() -> AppError:
 
 
 async def _redaction_refusal(session: AsyncSession, meeting: Meeting, actor: User) -> bool:
-    """Whether the meeting's transcript has redactions *actor* may not see past (its text would come back)."""
+    """Whether the meeting's transcript has redactions *actor* may not see past (its text would come back).
+
+    A purged redaction refuses everyone: nobody may import over it.
+    """
     if not await conversations.has_redactions(session, meeting.conversation_id):
         return False
+    if await conversations.has_purged_redactions(session, meeting.conversation_id):
+        return True
     return not await conversations.can_see_redacted(session, actor, meeting.project_id)
 
 
@@ -168,11 +192,58 @@ async def expire(session: AsyncSession, now: datetime | None = None) -> int:
     return len(result.scalars().all())
 
 
+async def end_purged_job(session: AsyncSession, job: SpeechJob, meeting: Meeting) -> None:
+    """End *job* (locked) with ``transcript_purged_redactions``: a redaction of its meeting was purged.
+
+    Its transcript, waiting or just fetched, is not kept; the job shows the
+    reason and is audited as failed. The caller commits.
+    """
+    job.status = STATUS_FAILED
+    job.result = RESULT_DISCARDED
+    job.pending_content = None
+    job.pending_expires_at = None
+    job.error_code = CODE_PURGED
+    job.error_message = PURGED_MESSAGE
+    if job.finished_at is None:
+        job.finished_at = utcnow()
+    await session.flush()
+    await job_runner.audit(session, AuditEvent.SPEECH_JOB_FAILED, job, meeting, error_code=CODE_PURGED)
+    await job_runner.notify(session, job, meeting, "speech_failed")
+
+
+async def end_purged(session: AsyncSession, conversation_id: int) -> None:
+    """End the waiting transcripts of the meeting of *conversation_id*, a redaction of which was just purged.
+
+    The purge hook (``conversations.register_purged``): it runs in the purge's
+    transaction, which holds the meeting's lock.
+    """
+    await _end_purged(session, conversation_id)
+
+
+async def _end_purged(session: AsyncSession, conversation_id: int) -> int:
+    from specivo.models.meeting import Meeting as MeetingModel
+
+    meeting = await session.scalar(select(MeetingModel).where(MeetingModel.conversation_id == conversation_id))
+    if meeting is None:
+        return 0
+    jobs = await session.scalars(
+        select(SpeechJob)
+        .where(SpeechJob.meeting_id == meeting.id, SpeechJob.result == RESULT_PENDING)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    ended = jobs.all()
+    for job in ended:
+        await end_purged_job(session, job, meeting)
+    return len(ended)
+
+
 async def drop_redacted(session: AsyncSession) -> int:
     """Drop the waiting transcripts of meetings redacted (or purged) since they came back; how many.
 
     The service's transcript holds what a redaction hid: once the meeting has
-    one, the transcript is not kept. The caller commits.
+    one, the transcript is not kept. One of a meeting with a purged redaction
+    ends with ``transcript_purged_redactions`` (:func:`end_purged`). The caller commits.
     """
     from specivo.models.meeting import Meeting as MeetingModel
 
@@ -181,13 +252,20 @@ async def drop_redacted(session: AsyncSession) -> int:
         .join(MeetingModel, MeetingModel.id == SpeechJob.meeting_id)
         .where(SpeechJob.result == RESULT_PENDING)
     )
-    dropped = [
-        job_id for job_id, conversation_id in rows.all() if await conversations.has_redactions(session, conversation_id)
-    ]
+    dropped: list[int] = []
+    purged: set[int] = set()
+    for job_id, conversation_id in rows.all():
+        if await conversations.has_purged_redactions(session, conversation_id):
+            purged.add(conversation_id)
+        elif await conversations.has_redactions(session, conversation_id):
+            dropped.append(job_id)
+    ended = 0
+    for conversation_id in purged:
+        ended += await _end_purged(session, conversation_id)
     if dropped:
         await session.execute(
             update(SpeechJob)
             .where(SpeechJob.id.in_(dropped), SpeechJob.result == RESULT_PENDING)
             .values(result=RESULT_EXPIRED, pending_content=None, pending_expires_at=None)
         )
-    return len(dropped)
+    return len(dropped) + ended

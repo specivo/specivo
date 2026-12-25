@@ -341,8 +341,12 @@ async def preview_transcript(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> TranscriptPreviewOut:
-    """Parse a transcript and report what an import would store; nothing is stored."""
+    """Parse a transcript and report what an import would store; nothing is stored.
+
+    403 ``transcript_purged_redactions`` when a redaction of the meeting was purged: no import is taken then.
+    """
     _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
+    await conversations.refuse_purged_import(db, await _conversation(db, meeting))
     await conversations.release_connection(db)  # no pooled connection is held while the body arrives
     upload = await read_upload(request)
     return await _transcripts.preview(db, upload)
@@ -371,6 +375,8 @@ async def import_transcript(
     Importing over a transcript with redactions brings the hidden words back, so only an instance
     administrator signed in in a browser may do it: anyone else (API keys, agents, login tokens)
     gets 403 ``transcript_redactions_forbidden`` whatever the flags, after the 409 (audited).
+    Once a redaction of the meeting was purged, nobody may import, administrators included:
+    403 ``transcript_purged_redactions`` whatever the flags, before the 409 (audited).
     """
     _project_row, meeting = await transcript_access.authorize(db, project_key, number, current_user, request)
     await conversations.release_connection(db)  # no pooled connection is held while the body arrives

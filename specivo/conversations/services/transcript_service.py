@@ -50,6 +50,15 @@ Import
       no text). This holds for an append too: the file appended may hold
       the very words a redaction hid (the original file, or the speech
       service's transcript of the recording), and nothing tells them apart.
+    - Once a redaction of the meeting was **purged**, no import is taken at
+      all: 403 ``transcript_purged_redactions`` for everyone, an instance
+      administrator in a browser included, in either mode and whatever the
+      flags, checked under the locks before the confirmations (no flag can
+      help, so none is asked for) and audited as the refusal above. A purge
+      makes the hidden words unrecoverable and the undo of a purged
+      redaction is refused; an import of the original file would bring them
+      back by another route. :func:`refuse_purged` gives the same answer to a
+      dry run, which stores nothing and so is not audited.
     - The two flags confirm different consequences, so neither implies the
       other. Both are checked under the locks before anything is written; a
       refusal lists every consequence still unconfirmed in
@@ -158,6 +167,7 @@ CODE_TOO_LONG = "transcript_too_long"
 CODE_HAS_REDACTIONS = "transcript_has_redactions"
 CODE_NEEDS_CONFIRMATION = "transcript_needs_confirmation"
 CODE_REDACTIONS_FORBIDDEN = "transcript_redactions_forbidden"
+CODE_PURGED_REDACTIONS = "transcript_purged_redactions"
 #: The option that confirms each consequence an import is refused for until it is confirmed.
 FLAG_LINKS = "force_links"
 FLAG_REDACTIONS = "force_redactions"
@@ -265,6 +275,50 @@ def _redactions_forbidden() -> AppError:
     )
 
 
+def purged_redactions_refusal() -> AppError:
+    """403 ``transcript_purged_redactions``: a redaction was purged, so nobody may import over the transcript."""
+    return AppError(
+        code=CODE_PURGED_REDACTIONS,
+        message=_(
+            "Redacted text of this transcript was purged: those words are gone for good, so no transcript "
+            "can be imported into this meeting, by anyone, administrators included."
+        ),
+        status_code=403,
+    )
+
+
+async def refuse_purged(session: AsyncSession, conversation: Conversation) -> None:
+    """Raise :func:`purged_redactions_refusal` when a redaction of *conversation* was purged (dry runs; no audit)."""
+    if await transcript_redaction.has_purged_redactions(session, conversation.id):
+        raise purged_redactions_refusal()
+
+
+def _refusal_details(code: str, upload: TranscriptUpload) -> dict[str, Any]:
+    """What the audit row of a refused import holds: codes and flags, never text or the file's name."""
+    return {
+        "code": code,
+        "mode": upload.mode,
+        "force_links": upload.force_links,
+        "force_redactions": upload.force_redactions,
+    }
+
+
+async def _check_not_purged(
+    session: AsyncSession,
+    policy: ConversationPolicy,
+    owner: TranscriptOwner,
+    actor: User,
+    conversation: Conversation,
+    upload: TranscriptUpload,
+) -> None:
+    """Refuse (403, audited) any import into a conversation with a purged redaction; see the module."""
+    if not await transcript_redaction.has_purged_redactions(session, conversation.id):
+        return
+    details = _refusal_details(CODE_PURGED_REDACTIONS, upload)
+    await policy.audit_refusal(session, owner, actor, EVENT_TRANSCRIPT_IMPORT_REFUSED, details)
+    raise purged_redactions_refusal()
+
+
 async def _check_may_restore(
     session: AsyncSession,
     policy: ConversationPolicy,
@@ -276,12 +330,7 @@ async def _check_may_restore(
     """Refuse (403, audited) an import over redactions by anyone who may not undo a redaction; see the module."""
     if not consequences.redactions or redaction_undo.can_undo(actor):
         return
-    details = {
-        "code": CODE_REDACTIONS_FORBIDDEN,
-        "mode": upload.mode,
-        "force_links": upload.force_links,
-        "force_redactions": upload.force_redactions,
-    }
+    details = _refusal_details(CODE_REDACTIONS_FORBIDDEN, upload)
     await policy.audit_refusal(session, owner, actor, EVENT_TRANSCRIPT_IMPORT_REFUSED, details)
     raise _redactions_forbidden()
 
@@ -440,6 +489,7 @@ class TranscriptService:
         result = await _parse(upload)
         _check_offset(result.passages, upload.offset_ms)
         owner = await policy.begin_import(session, conversation, actor, request)
+        await _check_not_purged(session, policy, owner, actor, conversation, upload)
         consequences = await self._consequences(session, conversation, upload)
         refusal = _needs_confirmation(consequences, upload)
         if refusal is not None:

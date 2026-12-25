@@ -15,7 +15,12 @@ its stages named are kept on the job ("how was this transcript made"). Then:
 - the meeting **has passages**, or the requester may no longer manage the
   meeting (a refused import): the transcript waits on the job as a **pending
   import** for seven days (``pending_imports``), shown with the usual preview;
-  someone who may manage the meeting imports it (replace or append).
+  someone who may manage the meeting imports it (replace or append);
+- the meeting has **redactions**: the transcript holds what they hide, so it
+  is not kept for anyone (``discarded``); and when one of them was **purged**
+  the job ends ``failed`` with ``transcript_purged_redactions`` instead
+  (``pending_imports.end_purged_job``): no import may bring purged words back,
+  and the job says why.
 
 **A conversion.** The playback copy is fetched and stored as the meeting's
 recording (``playback_copy``).
@@ -28,6 +33,7 @@ The database transaction ends before every call to the service.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from datetime import timedelta
@@ -53,7 +59,7 @@ from specivo.models.speech_job import (
 from specivo.services import transcript_access
 from specivo.services.meeting_access import lock_meeting
 from specivo.services.security_audit_service import AuditEvent
-from specivo.services.speech import job_runner, playback_copy
+from specivo.services.speech import job_runner, pending_imports, playback_copy
 from specivo.services.speech.client import SpeechError
 from specivo.services.speech.connection import get_connection, make_client, read_api_key
 from specivo.services.speech.requester import as_requester
@@ -151,12 +157,22 @@ async def _fetch_transcript(args: tuple[str, str], transcript_id: str) -> bytes:
 
 
 async def _keep_pending(session: AsyncSession, job_id: int, meeting: Meeting, content: bytes) -> str:
-    """Keep the transcript for an import by hand (seven days)."""
+    """Keep the transcript for an import by hand (seven days).
+
+    The meeting's lock comes first, then the job's (the order of a purge, whose
+    hook ends the waiting transcripts): a redaction or purge then either
+    committed before the checks below or waits for this commit and finds the
+    transcript waiting.
+    """
+    with contextlib.suppress(AppError):  # deleted meanwhile: the job is failed below or by the sweep
+        await lock_meeting(session, meeting)
     job = await _relock(session, job_id)
     if job is None:
         await session.commit()
         return "already_final"
     meeting = await job_runner.meeting_of(session, job) or meeting
+    if await conversations.has_purged_redactions(session, meeting.conversation_id):
+        return await _refuse_purged(session, job, meeting)
     if await conversations.has_redactions(session, meeting.conversation_id):
         # Redacted while the import was tried (it was refused for that): the words are not kept for anyone.
         await _finish(session, job, meeting, RESULT_DISCARDED, "speech_transcript")
@@ -168,6 +184,14 @@ async def _keep_pending(session: AsyncSession, job_id: int, meeting: Meeting, co
     await _finish(session, job, meeting, RESULT_PENDING, "speech_transcript")
     await session.commit()
     return RESULT_PENDING
+
+
+async def _refuse_purged(session: AsyncSession, job: SpeechJob, meeting: Meeting) -> str:
+    """End *job* (locked) with ``transcript_purged_redactions``: its transcript is not kept."""
+    job.cleanup_status = "pending"  # the service still holds the job and its transcript
+    await pending_imports.end_purged_job(session, job, meeting)
+    await session.commit()
+    return pending_imports.CODE_PURGED
 
 
 async def _fetched(args: tuple[str, str], resource: dict[str, Any]) -> tuple[str, bytes, Any] | tuple[str, str]:
@@ -206,6 +230,8 @@ async def _take_transcription(
         await job_runner.fail(session, job, "meeting_deleted", "The meeting was deleted.")
         await session.commit()
         return "meeting_gone"
+    if await conversations.has_purged_redactions(session, meeting.conversation_id):
+        return await _refuse_purged(session, job, meeting)
     if await conversations.has_redactions(session, meeting.conversation_id):
         # The service's transcript holds the words a redaction hides: it is not kept for anyone.
         await _finish(session, job, meeting, RESULT_DISCARDED, "speech_transcript")
