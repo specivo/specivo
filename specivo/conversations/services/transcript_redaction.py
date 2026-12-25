@@ -568,7 +568,10 @@ async def list_for_reader(
     ).all()
     privileged = bool(rows) and await can_see_redacted(session, reader, conversation.project_id)
     user_ids = {rev.user_id for _red, rev in rows} | {red.purged_by_id for red, _rev in rows}
-    people = await ports.people().people_out(session, reader, {i for i in user_ids if i is not None})
+    # Who redacted and who purged, named by the history's rule (``People.actors_out``): the same actors.
+    people = await ports.people().actors_out(
+        session, reader, conversation.project_id, {i for i in user_ids if i is not None}
+    )
     items = [_redaction_out(red, rev, people, privileged=privileged) for red, rev in rows]
     return items, total
 

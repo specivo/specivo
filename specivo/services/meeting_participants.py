@@ -406,7 +406,7 @@ async def actors_out(
 
 
 def _role_of(is_service_account: bool | None) -> str:
-    """The neutral name of a user for a reader outside the project; None for a user who no longer exists."""
+    """The neutral name of a user for a reader outside the project (*is_service_account* None: the user is gone)."""
     if is_service_account is None:
         return _("Someone")
     return _("an agent") if is_service_account else _("a project member")

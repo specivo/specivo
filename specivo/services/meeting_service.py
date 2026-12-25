@@ -268,12 +268,17 @@ class MeetingService:
     async def to_out(
         self, session: AsyncSession, project: Project, meetings: list[Meeting], reader: User
     ) -> list[MeetingOut]:
-        """The response of *meetings* as *reader* sees them (participants named per the reader's user listing)."""
-        authors = {
-            uid for m in meetings for uid in (m.author_id, m.verified_by_id, m.media_deleted_by_id) if uid is not None
-        }
+        """The response of *meetings* as *reader* sees them (participants named per the reader's user listing).
+
+        Who verified the transcript made its ``verify`` revision, so it is named as the transcript's history
+        names people (``meeting_participants.actors_out``).
+        """
+        authors = {uid for m in meetings for uid in (m.author_id, m.media_deleted_by_id) if uid is not None}
         participants, people = await meeting_participants.participants_out(
             session, reader, [m.id for m in meetings], authors
+        )
+        verifiers = await meeting_participants.actors_out(
+            session, reader, project.id, {m.verified_by_id for m in meetings if m.verified_by_id is not None}
         )
         media = await media_out(session, project.key, meetings)
         return [
@@ -289,7 +294,7 @@ class MeetingService:
                 location=m.location,
                 status=cast("MeetingStatus", m.status),
                 transcript_status=cast("TranscriptStatus", m.transcript_status),
-                verified_by=people.get(m.verified_by_id) if m.verified_by_id is not None else None,
+                verified_by=verifiers.get(m.verified_by_id) if m.verified_by_id is not None else None,
                 verified_at=m.verified_at,
                 transcript_warning_counts=m.transcript_warning_counts,
                 visibility=cast("MeetingVisibility", m.visibility),

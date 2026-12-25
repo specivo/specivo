@@ -338,3 +338,44 @@ async def test_the_mcp_status_names_the_host_of_a_restricted_meeting_to_managers
     )
     assert "Restricted meeting: a person must send it from the browser" in status
     assert (HOST in status) is manages
+
+
+# ---------------------------------------------------------------------------
+# The same actors through other routes: who verified, who redacted
+# ---------------------------------------------------------------------------
+
+
+async def _verified_and_redacted(client: AsyncClient, db: AsyncSession, world: World) -> int:
+    """The agent's import, then ``author`` (signed in) redacts passage 1 and verifies the transcript."""
+    number = await _agent_import(client, db, world)
+    headers = await browser_headers(client, world.user("author").login)
+    redact = await client.post(f"{world.base}{number}/passages/1/redact/", json={}, headers=headers)
+    assert redact.status_code in (200, 201), redact.text
+    verify = await client.post(f"{world.base}{number}/verify/", headers=headers)
+    assert verify.status_code == 200, verify.text
+    await settle(db, world)
+    return number
+
+
+@pytest.mark.parametrize(("who", "named"), [("member", True), ("grouped", True), ("outsider", False)])
+async def test_who_verified_and_who_redacted_follow_the_history_rule(
+    client: AsyncClient, db_session: AsyncSession, world: World, who: str, named: bool
+) -> None:
+    number = await _verified_and_redacted(client, db_session, world)
+    author = world.user("author")
+    expected = (
+        {"id": author.id, "login": author.login, "name": author.display_name}
+        if named
+        else {"id": None, "login": None, "name": "a project member"}
+    )
+
+    meeting = await call(client, world, who, "GET", f"{world.base}{number}/")
+    assert meeting.status_code == 200, meeting.text
+    assert meeting.json()["verified_by"] == expected
+
+    redactions = await call(client, world, who, "GET", f"{world.base}{number}/redactions/")
+    assert redactions.status_code == 200, redactions.text
+    assert redactions.json()["items"][0]["user"] == expected
+
+    rows = (await _revisions(client, world, who, number))["items"]
+    assert {r["action"]: r["user"] for r in rows}["verify"] == expected
