@@ -61,10 +61,10 @@ Mapping by hand (:meth:`SpeakerService.map`)
     external participant (by id, one they see), a new external participant by
     name (``ExternalParticipantService.find_or_create``: a visible namesake is
     reused, so two labels mapped to one new name share one person), or nobody.
-    The row records how and by whom: ``mapped_by`` ``person`` (no API key) or
-    ``agent`` (an API key; a person's own key too), ``mapped_by_id``,
-    ``mapped_via_api_key_id`` and ``mapped_on_behalf_of_id`` from the acting
-    principal. A restricted meeting that stops naming an external participant
+    The row records the actor as ``mapped_by_id`` and their kind as ``mapped_by``:
+    ``person`` for a signed-in person or their own API key, and ``agent`` for
+    an agent key. It keeps the key id separately and records whom the agent
+    acted for when that is another person. A restricted meeting that stops naming an external participant
     prunes them like a participant change
     (``ExternalParticipantService.prune_orphans``), after the listeners ran, so
     a guest the series' memory named until then goes too.
@@ -244,10 +244,35 @@ def _speaker_not_found() -> NotFoundError:
     return NotFoundError(_("Speaker not found"))
 
 
-def _mapped_by(actor: User) -> str:
-    """``agent`` for a call through an API key (a person's own key too), else ``person``."""
+def _legacy_own_key(speaker: Speaker) -> bool:
+    """Older mappings stored the actor again as the person the key acted for."""
+    return speaker.mapped_by_id is not None and speaker.mapped_by_id == speaker.mapped_on_behalf_of_id
+
+
+def _mapping_author(speaker: Speaker) -> str | None:
+    return MAPPED_PERSON if _legacy_own_key(speaker) else speaker.mapped_by
+
+
+@dataclass(frozen=True, slots=True)
+class _MappingProvenance:
+    kind: str
+    api_key_id: int | None = None
+    on_behalf_of_id: int | None = None
+
+    def matches(self, speaker: Speaker) -> bool:
+        """A repeated mapping via the same kind of channel keeps the original authorship."""
+        return self.kind == _mapping_author(speaker) and (
+            (self.api_key_id is None) == (speaker.mapped_via_api_key_id is None)
+        )
+
+
+def _mapping_provenance(actor: User) -> _MappingProvenance:
     principal = ports.access().principal(actor)
-    return MAPPED_AGENT if principal is not None and principal.api_key_id is not None else MAPPED_PERSON
+    if principal is None or principal.api_key_id is None:
+        return _MappingProvenance(MAPPED_PERSON)
+    if principal.on_behalf_of_id == actor.id:
+        return _MappingProvenance(MAPPED_PERSON, principal.api_key_id)
+    return _MappingProvenance(MAPPED_AGENT, principal.api_key_id, principal.on_behalf_of_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -476,9 +501,9 @@ class SpeakerService:
             # Before any guest row lock, as every meeting write that touches guests (no deadlock with a prune).
             await ports.people().lock_external_changes(session, project_id)
         target = await self._target(session, project_id, data, actor)
-        how = _mapped_by(actor)
-        if Target(speaker.user_id, speaker.external_participant_id) != target or speaker.mapped_by != how:
-            await self._change(session, scope, speaker, target, how, actor)
+        provenance = _mapping_provenance(actor)
+        if Target(speaker.user_id, speaker.external_participant_id) != target or not provenance.matches(speaker):
+            await self._change(session, scope, speaker, target, provenance, actor)
         if data.add_participant and target.key is not None:
             await policy.add_to_roster(session, owner, target.key, actor)
         await self._after_saving(session, scope, speaker, target, old_external, on_mapped)
@@ -503,26 +528,31 @@ class SpeakerService:
             await scope.policy.prune_external_people(session, scope.owner, [old_external])
 
     async def _change(
-        self, session: AsyncSession, scope: _Scope, speaker: Speaker, target: Target, how: str, actor: User
+        self,
+        session: AsyncSession,
+        scope: _Scope,
+        speaker: Speaker,
+        target: Target,
+        provenance: _MappingProvenance,
+        actor: User,
     ) -> None:
         """Store the mapping, audit and announce it (the caller prunes a guest it no longer names)."""
         if target.user_id is not None and target.user_id not in await ports.people().lock_users(
             session, [target.user_id]
         ):
             raise _unknown_user("user_id")  # deleted meanwhile; the lock keeps the others
-        self._record(speaker, target, how, actor)
+        self._record(speaker, target, provenance, actor)
         await session.flush()
         await self._log(session, scope, speaker, target, actor)
         await scope.policy.announce_speakers(session, scope.owner, actor)
 
-    def _record(self, speaker: Speaker, target: Target, how: str, actor: User) -> None:
-        principal = ports.access().principal(actor)
+    def _record(self, speaker: Speaker, target: Target, provenance: _MappingProvenance, actor: User) -> None:
         speaker.user_id = target.user_id
         speaker.external_participant_id = target.external_participant_id
-        speaker.mapped_by = how
+        speaker.mapped_by = provenance.kind
         speaker.mapped_by_id = actor.id
-        speaker.mapped_via_api_key_id = principal.api_key_id if principal else None
-        speaker.mapped_on_behalf_of_id = principal.on_behalf_of_id if principal else None
+        speaker.mapped_via_api_key_id = provenance.api_key_id
+        speaker.mapped_on_behalf_of_id = provenance.on_behalf_of_id
 
     async def _target(self, session: AsyncSession, project_id: int, data: SpeakerMappingIn, actor: User) -> Target:
         """The person *data* names, checked against what the actor (and the agent's person) may see."""
@@ -683,6 +713,8 @@ def _speaker_out(
     actors: dict[int, ParticipantUserOut],
 ) -> SpeakerOut:
     user = _person(people, speaker.user_id)
+    how = _mapping_author(speaker)
+    via_api_key = speaker.mapped_via_api_key_id is not None
     return SpeakerOut(
         id=speaker.id,
         label=speaker.label,
@@ -691,10 +723,11 @@ def _speaker_out(
         sample_passage_number=sample,
         user=user,
         external=external,
-        mapped_by=cast("MappedBy | None", speaker.mapped_by),
+        mapped_by=cast("MappedBy | None", how),
         mapped_by_user=_person(actors, speaker.mapped_by_id),
-        on_behalf_of=_person(actors, speaker.mapped_on_behalf_of_id),
-        via_api_key=speaker.mapped_via_api_key_id is not None,
+        on_behalf_of=None if _legacy_own_key(speaker) else _person(actors, speaker.mapped_on_behalf_of_id),
+        via_api_key=via_api_key,
+        own_key=_legacy_own_key(speaker) or (how == MAPPED_PERSON and via_api_key),
         updated_at=speaker.updated_at,
     )
 

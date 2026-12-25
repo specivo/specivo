@@ -224,7 +224,7 @@ async def test_from_the_last_release_up_down_and_up_and_a_transcript_reads_throu
         ([(2, None)], "discussed")
     ]
     speakers = (await call(client, world, "participant", "GET", f"{base}/speakers/")).json()["items"]
-    assert {s["label"]: s["mapped_by"] for s in speakers}["Alex Kim"] == "agent"
+    assert {s["label"]: s["mapped_by"] for s in speakers}["Alex Kim"] == "person"
 
 
 # ---------------------------------------------------------------------------

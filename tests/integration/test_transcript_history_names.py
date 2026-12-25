@@ -322,6 +322,16 @@ async def test_the_panel_names_who_asked_to_a_member_through_a_group(
     assert await _requester(client, world, "grouped", number) == f"{agent}, for {author}"
 
 
+async def test_the_panel_keeps_a_visible_users_name_someone(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    world.user("author").display_name = "Someone"
+    await db_session.commit()
+    number = await _made_by_agent(client, db_session, world)
+    agent, _author = _names(world)
+    assert await _requester(client, world, "member", number) == f"{agent}, for Someone"
+
+
 async def test_the_panel_hides_a_user_the_member_may_not_list(
     client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

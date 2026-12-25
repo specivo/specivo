@@ -218,7 +218,9 @@ async def test_speakers_list_and_map(world: World, db_session: AsyncSession) -> 
         label="SPEAKER_01",
         user=world.user("member").login,
     )
-    assert f'"SPEAKER_01" -> MMT member ({world.user("member").login})' in mapped and "mapped by agent" in mapped
+    assert f'"SPEAKER_01" -> MMT member ({world.user("member").login})' in mapped
+    author = world.user("author")
+    assert mapped.splitlines()[1].endswith(f"mapped by {author.display_name} ({author.login})")
     again = await call(
         world,
         "author",

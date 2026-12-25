@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.passage import Speaker
@@ -98,6 +98,12 @@ async def _meeting(client: AsyncClient, w: World, db: AsyncSession) -> int:
         client, w, "former", "PATCH", f"{url}speakers/{alex['id']}/", json={"user_id": w.user("former").id}
     )
     assert resp.status_code == 200, resp.text
+    # Exercise the stored form from older releases after the actor's name is hidden.
+    await db.execute(
+        update(Speaker)
+        .where(Speaker.id == alex["id"])
+        .values(mapped_by="agent", mapped_on_behalf_of_id=w.user("former").id)
+    )
     await db.execute(delete(Member).where(Member.user_id == w.user("former").id))
     await db.commit()
     clear_role_cache(db)
@@ -147,8 +153,8 @@ async def test_rest_reads_name_a_user_only_when_the_agents_person_may_list_them(
         alex = next(s for s in speakers if s["label"] == "Alex Kim")
         assert alex["user"] == {"id": None, "login": None, "name": "Someone"}, who
         assert alex["mapped_by_user"] == {"id": None, "login": None, "name": "Someone"}, who
-        # F's own key mapped the label, so F is also "on behalf of".
-        assert alex["on_behalf_of"] == {"id": None, "login": None, "name": "Someone"}, who
+        assert alex["mapped_by"] == "person" and alex["own_key"] is True, who
+        assert alex["on_behalf_of"] is None, who
         assert alex["name"] == "Alex Kim", who
         passages = await call(client, world, who, "GET", f"{url}passages/")
         assert passages.status_code == 200, passages.text
@@ -197,6 +203,8 @@ async def test_mcp_meeting_tools_name_a_user_only_when_the_agents_person_may_lis
             text = await mcp_meeting_world.call(world, who, tool, **kwargs)  # type: ignore[arg-type]
             if tool is not specivo_read_transcript:
                 assert "Someone" in text, (who, tool, text)
+            if tool is not specivo_read_transcript:
+                assert "mapped by Someone" in text and "for Someone" not in text, (who, tool, text)
             assert not _named(text), (who, tool, text)
         transcript = await mcp_meeting_world.call(world, who, specivo_read_transcript, ref=ref)
         assert "Alex Kim] The rollout" in transcript, transcript
