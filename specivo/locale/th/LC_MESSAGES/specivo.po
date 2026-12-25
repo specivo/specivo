@@ -18912,6 +18912,10 @@ msgstr ""
 "ตัวจับเวลาที่ %(target)s ถูกยกเลิกโดยไม่บันทึกเวลา "
 "เพราะคุณไม่มีสิทธิ์บันทึกเวลาที่นั่นแล้ว"
 
+#: specivo/templates/themes/default/pages/issues/_timer_start.html:14
+msgid "Timer started."
+msgstr "เริ่มจับเวลาแล้ว"
+
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:23
 msgid "Start timer"
 msgstr "เริ่มจับเวลา"

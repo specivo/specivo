@@ -18092,6 +18092,10 @@ msgid ""
 "longer log time there."
 msgstr "%(target)s 上的计时器已被放弃，未记录工时：你已无权在那里记录工时。"
 
+#: specivo/templates/themes/default/pages/issues/_timer_start.html:14
+msgid "Timer started."
+msgstr "计时器已启动。"
+
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:23
 msgid "Start timer"
 msgstr "启动计时器"

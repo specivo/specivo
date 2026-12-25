@@ -18109,6 +18109,10 @@ msgid ""
 "longer log time there."
 msgstr ""
 
+#: specivo/templates/themes/default/pages/issues/_timer_start.html:14
+msgid "Timer started."
+msgstr ""
+
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:23
 msgid "Start timer"
 msgstr ""

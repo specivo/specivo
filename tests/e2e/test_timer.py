@@ -122,6 +122,28 @@ def test_starting_with_a_timer_elsewhere_asks_first(
     assert _entries(api_client, project["key"]) == []
 
 
+def test_plain_start_confirms_through_the_shared_page_notice(admin_page: Page, issue: dict, no_timer: None) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    _start_on_issue_page(admin_page, issue)
+
+    text = admin_page.get_by_test_id("page-notice-text")
+    live = admin_page.get_by_test_id("page-notice-live")
+    expect(text).to_be_visible()
+    expect(text).to_have_text("Timer started.")
+    expect(live).to_have_attribute("aria-live", "polite")
+    expect(live).to_have_text("Timer started.")
+    expect(admin_page.locator(".sp-timer-start [role=status]")).to_have_count(0)
+
+    admin_page.get_by_role("button", name="Dismiss", exact=True).click()
+    expect(text).to_be_hidden()
+    expect(live).to_be_empty()
+    admin_page.reload()
+    wait_for_alpine(admin_page)
+    expect(text).to_be_hidden()
+    expect(live).to_be_empty()
+    tracker.assert_no_errors()
+
+
 def test_log_it_and_start_says_what_happened_to_the_running_timer(
     admin_page: Page, api_client: httpx.Client, project: dict, issue: dict, no_timer: None
 ) -> None:

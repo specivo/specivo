@@ -19539,6 +19539,10 @@ msgstr ""
 "Se descartó el temporizador de %(target)s sin registrar tiempo: ya no "
 "puedes registrar tiempo allí."
 
+#: specivo/templates/themes/default/pages/issues/_timer_start.html:14
+msgid "Timer started."
+msgstr "Se inició el temporizador."
+
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:23
 msgid "Start timer"
 msgstr "Iniciar temporizador"

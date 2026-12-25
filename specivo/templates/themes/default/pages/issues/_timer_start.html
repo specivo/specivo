@@ -1,8 +1,8 @@
 {# "Start timer" for a user who may log time on this issue. ``active_timer``
    is the user's running timer (see ``specivo.web.deps``): on this issue the
    button gives way to a note; elsewhere, starting asks first whether to log
-   or discard it. What became of the replaced timer is said after the reload by
-   the shared page notice of base.html. #}
+   or discard it. After the reload, the shared page notice of base.html confirms
+   a plain start or says what happened to the replaced timer. #}
 {% if active_timer and active_timer.issue_id == issue.id %}
   {% set _running = "here" %}
 {% elif active_timer %}
@@ -11,6 +11,7 @@
   {% set _running = "none" %}
 {% endif %}
 <div class="sp-timer-start" x-data="timerStart" data-project-id="{{ project.id }}" data-issue-id="{{ issue.id }}" data-running="{{ _running }}" data-i18n='{{ {
+  "started": _("Timer started."),
   "startFailed": _("Could not start the timer."),
   "connectFailed": _("Unable to connect."),
   "replacedLogged": _("The timer on %(target)s was stopped and %(hours)s h were logged with the default activity."),

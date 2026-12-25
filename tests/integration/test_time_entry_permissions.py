@@ -701,12 +701,13 @@ async def test_starting_a_timer_discards_a_running_one_that_can_no_longer_be_log
     assert timer is not None and timer.project_id == world["other"].id
 
 
-async def test_timer_start_reports_no_replaced_timer_when_none_ran(client: AsyncClient, world: dict) -> None:
+async def test_plain_timer_start_triggers_the_page_notice(client: AsyncClient, world: dict) -> None:
     resp = await client.post(
         "/api/v1/timer/start/", json={"project_id": world["other"].id}, headers=await _headers(client, "ttp_logger")
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["replaced"] is None
+    assert resp.headers["HX-Trigger"] == "sp-timer-started"
 
 
 async def test_timer_start_reports_a_replaced_timer_that_was_logged(
@@ -728,6 +729,7 @@ async def test_timer_start_reports_a_replaced_timer_that_was_logged(
     )
 
     assert resp.status_code == 201, resp.text
+    assert "HX-Trigger" not in resp.headers
     replaced = resp.json()["replaced"]
     entry = (
         await db_session.execute(select(TimeEntry).where(TimeEntry.user_id == user.id, TimeEntry.comments.is_(None)))
@@ -764,6 +766,7 @@ async def test_timer_start_reports_a_replaced_timer_that_was_discarded(
     )
 
     assert resp.status_code == 201, resp.text
+    assert "HX-Trigger" not in resp.headers
     assert resp.json()["replaced"] == {
         "outcome": "discarded",
         "project_id": world["project"].id,

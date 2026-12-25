@@ -7,8 +7,8 @@
 //
 // The server reports what became of the running timer (``replaced``: logged,
 // or discarded when the user may no longer log time where it ran). The page
-// reloads after a start, and the shared page notice (lib/page-notice.js) says
-// it once on the reloaded page.
+// reloads after a start. The shared page notice (lib/page-notice.js) confirms
+// a plain start or says what happened to the replaced timer.
 
 import { readI18n } from './header-timer';
 import { reloadWithNotice } from '../lib/page-notice';
@@ -35,6 +35,7 @@ export function timerStart() {
         init() {
             var data = this.$el.dataset;
             this.i18n = readI18n(this.$el, {
+                started: 'Timer started.',
                 startFailed: 'Could not start the timer.',
                 connectFailed: 'Unable to connect.',
                 replacedLogged: 'The timer on %(target)s was stopped and %(hours)s h were logged with the default activity.',
@@ -96,7 +97,11 @@ export function timerStart() {
                 });
                 if (res.ok) {
                     var started = await res.json().catch(function () { return {}; });
-                    reloadWithNotice(replacedNotice(started.replaced, this.i18n));
+                    var notice = replacedNotice(started.replaced, this.i18n);
+                    if (this.running === 'none' && res.headers.get('HX-Trigger') === 'sp-timer-started') {
+                        notice = this.i18n.started;
+                    }
+                    reloadWithNotice(notice);
                     return;
                 }
                 this.error = await this._message(res);
