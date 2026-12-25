@@ -16,7 +16,9 @@ next poll or the next process start:
    bytes already stored, store nothing and are never refused for it. The check
    and the store are serialised by a transaction-level advisory lock held until
    ``accept()`` commits, so deliveries that run at once cannot all pass the
-   same total.
+   same total; a delivery that cannot take it within :data:`QUOTA_LOCK_WAIT_MS`
+   is refused as temporary (:class:`StorageBusyError`), so waiting deliveries
+   cannot tie up the connection pool.
 4. The source's hourly budget (``MAIL_IN_SOURCE_MESSAGES_PER_HOUR``): every
    delivery that got this far counts, a redelivery included (a source that
    keeps sending the same message is still a source sending too much). Kept in
@@ -42,6 +44,7 @@ import logging
 from collections.abc import Sequence
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
@@ -57,6 +60,11 @@ _MB = 1024 * 1024
 _HOUR = 3600
 #: Valkey key prefix of the per-source budget (``rl:mail_in_source:<source id>``).
 BUDGET_PREFIX = "mail_in_source"
+#: The longest a delivery waits for the quota lock, in milliseconds: a burst of large messages must not tie up
+#: the connection pool while each waits for the others to store theirs.
+QUOTA_LOCK_WAIT_MS = 5000
+#: SQLSTATE ``lock_not_available``: ``lock_timeout`` ran out.
+_LOCK_NOT_AVAILABLE = "55P03"
 
 
 class DeliveryRefusedError(Exception):
@@ -95,6 +103,13 @@ class SourceBudgetError(DeliveryRefusedError):
     def __init__(self, retry_after: int) -> None:
         super().__init__(f"source budget spent; retry in {retry_after}s")
         self.retry_after = retry_after
+
+
+class StorageBusyError(DeliveryRefusedError):
+    """Other deliveries held the quota lock for longer than :data:`QUOTA_LOCK_WAIT_MS`."""
+
+    reason = "storage_busy"
+    temporary = True
 
 
 class StorageFullError(DeliveryRefusedError):
@@ -139,11 +154,29 @@ async def _already_stored(session: AsyncSession, raw: bytes) -> bool:
     return found is not None
 
 
+async def _take_quota_lock(session: AsyncSession) -> None:
+    """The quota lock for this transaction, waiting at most :data:`QUOTA_LOCK_WAIT_MS`; else :class:`StorageBusyError`.
+
+    The wait applies to this one statement: the transaction's own ``lock_timeout`` is put back afterwards.
+    """
+    previous = await session.scalar(select(func.current_setting("lock_timeout")))
+    await session.execute(select(func.set_config("lock_timeout", f"{int(QUOTA_LOCK_WAIT_MS)}ms", True)))
+    try:
+        await session.execute(select(func.pg_advisory_xact_lock(int(LockNamespace.MAIL_IN_STORAGE_QUOTA), 0)))
+    except DBAPIError as exc:
+        code = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+        if code == _LOCK_NOT_AVAILABLE:
+            logger.warning("Incoming mail: the storage quota lock is busy; the delivery waits for a retry")
+            raise StorageBusyError("quota lock busy") from None
+        raise
+    await session.execute(select(func.set_config("lock_timeout", str(previous), True)))
+
+
 async def _check_quota(session: AsyncSession, raw: bytes) -> None:
     """Refuse when storing *raw* would pass the quota; holds the quota lock until the transaction ends."""
     if len(raw) > max_message_bytes():
         return  # recorded as too large from its headers; nothing is stored
-    await session.execute(select(func.pg_advisory_xact_lock(int(LockNamespace.MAIL_IN_STORAGE_QUOTA), 0)))
+    await _take_quota_lock(session)
     if await _already_stored(session, raw):
         return  # a redelivery: accept() stores nothing
     quota = get_settings().mail_in_storage_quota_mb * _MB

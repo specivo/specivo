@@ -75,3 +75,43 @@ async def test_parallel_deliveries_stay_within_the_quota(db_engine, monkeypatch:
             )
             await cleanup.execute(delete(Setting).where(Setting.key == ENABLED_KEY))
             await cleanup.commit()
+
+
+async def test_a_delivery_waits_only_briefly_for_the_quota_lock(db_engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A burst of large messages must not tie up the pool: a delivery that cannot get the lock soon is temporary."""
+    from sqlalchemy import text
+
+    from specivo.core.lock_namespaces import LockNamespace
+    from specivo.services.inbound_mail.sources import delivery
+    from specivo.services.inbound_mail.sources.delivery import StorageBusyError
+
+    monkeypatch.setattr(delivery, "QUOTA_LOCK_WAIT_MS", 200)
+    holder = AsyncSession(db_engine, expire_on_commit=False)
+    waiter = AsyncSession(db_engine, expire_on_commit=False)
+    try:
+        async with AsyncSession(db_engine) as setup:
+            setup.add(Setting(key=ENABLED_KEY, value="true"))
+            await setup.commit()
+        await holder.execute(
+            text("SELECT pg_advisory_xact_lock(:ns, 0)"), {"ns": int(LockNamespace.MAIL_IN_STORAGE_QUOTA)}
+        )
+        with pytest.raises(StorageBusyError) as busy:
+            await deliver(waiter, build_message(message_id="<quota-busy@mail.example.com>"), source_id=None)
+        assert busy.value.temporary
+        await waiter.rollback()
+        await holder.rollback()
+        # Once the lock is free, the same message goes through, and the wait setting did not stay behind.
+        accepted = await deliver(waiter, build_message(message_id="<quota-busy@mail.example.com>"), source_id=None)
+        assert not accepted.duplicate
+        assert await waiter.scalar(text("SELECT current_setting('lock_timeout')")) in ("0", "0ms")
+    finally:
+        await holder.rollback()
+        await waiter.rollback()
+        await holder.close()
+        await waiter.close()
+        async with AsyncSession(db_engine) as cleanup:
+            await cleanup.execute(
+                delete(InboundMessage).where(InboundMessage.message_id.like("%quota-%@mail.example.com%"))
+            )
+            await cleanup.execute(delete(Setting).where(Setting.key == ENABLED_KEY))
+            await cleanup.commit()

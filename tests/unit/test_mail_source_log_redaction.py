@@ -65,3 +65,9 @@ def test_the_nginx_mail_source_location_writes_only_critical_errors() -> None:
     assert "X-Forwarded-For" in body
     # The largest message allowed (MAIL_IN_MAX_MESSAGE_MB is at most 100) gets through to the app's own check.
     assert re.search(r"^\s*client_max_body_size\s+101m;", body, re.M)
+    # nginx buffers the body before the app sees it: open posts per address are bounded, and nginx waits
+    # long enough for a store that waits on the quota lock.
+    assert re.search(r"^\s*limit_conn\s+specivo_mail_in\s+\d+;", body, re.M)
+    assert re.search(r"^\s*limit_conn_status\s+429;", body, re.M)
+    assert re.search(r"^\s*proxy_read_timeout\s+180s;", body, re.M)
+    assert re.search(r"^limit_conn_zone \$specivo_client_key zone=specivo_mail_in:", _CONF.read_text(), re.M)
