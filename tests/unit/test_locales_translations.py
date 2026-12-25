@@ -115,6 +115,8 @@ def test_expected_native_translations():
     "msgid",
     [
         "Person",
+        "Choose a person",
+        "Unknown person",
         "Search people…",
         "A person or a name",
         "Per person",

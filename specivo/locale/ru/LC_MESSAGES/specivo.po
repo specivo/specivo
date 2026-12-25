@@ -11,7 +11,9 @@
 # and the "by person" columns of reports ("person", "people", "user").
 # Use «человек» / «люди» only where the English means a human rather than
 # an account: a person signed in, as opposed to an API key, an agent or a
-# service account ("only a person signed in can ...", "people's hours");
+# service account ("only a person signed in can ...", "people's hours";
+# a picker of accounts that leaves out service accounts still says
+# «пользователь»);
 # counts of people ("3 people", "1 person"); and people who may have no
 # account (external meeting participants, speakers, "someone leaves").
 # «Сотрудник» only translates "employee" (the payer, as opposed to the
@@ -15041,7 +15043,7 @@ msgstr[2] "Ещё %(count)s человек"
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:655
 msgid "Their spend together; the Person level lists each of them."
-msgstr "Их расходы вместе; на уровне «Сотрудник» виден каждый."
+msgstr "Их расходы вместе; на уровне «Пользователь» виден каждый."
 
 #: specivo/templates/themes/default/pages/ai_usage/report.html:674
 msgid "Budgets this month"
@@ -15447,7 +15449,7 @@ msgstr "Удалить бюджет"
 
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:8
 msgid "Choose a person"
-msgstr "Выберите сотрудника"
+msgstr "Выберите пользователя"
 
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:21
 msgid "Plan name"
@@ -16210,8 +16212,8 @@ msgid ""
 "behalf of people is matched to those people's subscriptions."
 msgstr ""
 "У сервисных учётных записей нет подписок на ИИ. Использование, о котором "
-"они сообщают от имени сотрудников, сопоставляется с подписками этих "
-"сотрудников."
+"они сообщают от имени пользователей, сопоставляется с подписками этих "
+"пользователей."
 
 #: specivo/templates/themes/default/pages/auth/ai_subscriptions.html:55
 msgid "You have not added any AI subscriptions."
@@ -28148,8 +28150,8 @@ msgstr "Это зарезервированная системная учётн�
 #: specivo/web/pages/admin.py:325
 msgid "Choose an active person (not a service account) for the agent to work for."
 msgstr ""
-"Выберите активного пользователя (не сервисный аккаунт), на которого "
-"работает агент."
+"Выберите активного пользователя (не сервисный аккаунт), от имени которого"
+" будет работать агент."
 
 #: specivo/web/pages/admin.py:326
 msgid "An administrator agent can work only for an administrator."
@@ -28519,7 +28521,7 @@ msgstr ""
 #: specivo/web/pages/ai_usage/filters.py:255 specivo/web/pages/issues.py:202
 #: specivo/web/pages/time.py:151
 msgid "Unknown person"
-msgstr "Неизвестный сотрудник"
+msgstr "Неизвестный пользователь"
 
 #: specivo/web/pages/issues.py:209
 msgid "Unknown tag"
