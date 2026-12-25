@@ -123,13 +123,18 @@ def reply_shapes(template: str) -> tuple[tuple[str, str], ...]:
     """The ``(prefix, suffix)`` shapes of reply addresses made from *template*, lower-cased.
 
     ``specivo+{token}@example.com`` gives the shape around the token. Without
-    the placeholder (exactly ``{token}``, lower-case, once) the template names no reply address.
+    the placeholder (exactly ``{token}``, lower-case, once), or with nothing
+    before it, the template names no reply address shape.
     """
     text = template.strip()
     if text.count(TOKEN_PLACEHOLDER) != 1:
         return ()
     prefix, _placeholder, suffix = text.partition(TOKEN_PLACEHOLDER)
-    return ((prefix.lower(), suffix.lower()),) if "@" in suffix else ()
+    if not prefix or "@" not in suffix:
+        # ``{token}@domain`` would match every address of that domain, users included:
+        # such a setup relies on X-Specivo-Loop and our Message-ID for its loops.
+        return ()
+    return ((prefix.lower(), suffix.lower()),)
 
 
 def _template_mailbox(template: str) -> str | None:

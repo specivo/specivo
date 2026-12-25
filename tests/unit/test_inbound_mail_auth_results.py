@@ -129,7 +129,9 @@ class TestAlignedPass:
         [
             # The three cases.
             ("dmarc=pass header.from=example.com", True),
-            ("dmarc=pass", True),
+            ("dmarc=pass header.from=EXAMPLE.com.", True),
+            # DMARC aligns only for the server's own header.from.
+            ("dmarc=pass", False),
             ("dkim=pass header.d=example.com", True),
             ("spf=pass smtp.mailfrom=alex@example.com", True),
             ("spf=pass smtp.mailfrom=example.com", True),
@@ -158,7 +160,9 @@ class TestAlignedPass:
         assert result.aligned_pass
 
     def test_no_single_from_address_never_aligns(self):
-        result = _read("mx.example.com; dmarc=pass", from_addr="alex@example.com, mallory@example.net")
+        result = _read(
+            "mx.example.com; dmarc=pass header.from=example.com", from_addr="alex@example.com, mallory@example.net"
+        )
         assert result.trusted and not result.aligned_pass
 
 
@@ -176,3 +180,66 @@ class TestAlignedPass:
 )
 def test_normalize_domain(value, expected):
     assert normalize_domain(value) == expected
+
+
+class TestHardening:
+    """Parser differentials and fail-open paths found in review."""
+
+    def test_a_quoted_local_part_cannot_smuggle_a_domain(self):
+        result = _read('mx.example.com; spf=pass smtp.mailfrom="x@example.com y"@evil.test')
+        assert result.spf == ("pass", "evil.test") and not result.aligned_pass
+
+    def test_a_quoted_value_cannot_inject_a_property(self):
+        result = _read('mx.example.com; dkim=pass header.i="a header.d=example.com b"@evil.test')
+        assert result.dkim == (("pass", None),) and not result.aligned_pass
+
+    @pytest.mark.parametrize("value", ['"x@example.com', 'x"@example.com', 'a"b"@example.com"', '"unclosed'])
+    def test_stray_quotes_are_no_domain(self, value):
+        assert normalize_domain(value) is None
+
+    def test_a_quoted_local_part_keeps_its_real_domain(self):
+        assert normalize_domain('"a@b c"@Example.org') == "example.org"
+
+    def test_an_unparseable_trusted_header_hides_a_forged_pass_below(self):
+        result = _read("mx.example.com extra words; dmarc=fail", "mx.example.com; dmarc=pass header.from=example.com")
+        assert result == UNTRUSTED
+
+    def test_a_header_whose_id_cannot_be_read_stops_the_search(self):
+        result = _read("(unclosed; dmarc=fail", "mx.example.com; dmarc=pass header.from=example.com")
+        assert result == UNTRUSTED
+
+    @pytest.mark.parametrize("header_from", ["", " header.from=", " header.from=bad..example"])
+    def test_dmarc_pass_without_a_readable_header_from_is_not_aligned(self, header_from):
+        result = _read(f"mx.example.com; dmarc=pass{header_from}")
+        assert result.dmarc == "pass" and not result.aligned_pass
+
+    def test_idn_domains_compare_as_a_labels(self):
+        result = _read("mx.example.com; dmarc=pass header.from=xn--bcher-kva.example", from_addr="alex@bücher.example")
+        assert result.aligned_pass
+        assert normalize_domain("alex@Bücher.example", idn=True) == "xn--bcher-kva.example"
+        # Values in the header itself must already be A-labels.
+        assert normalize_domain("alex@Bücher.example") is None
+
+    def test_a_dmarc_or_spf_failure_after_many_results_is_still_read(self):
+        many = "; ".join(f"dkim=fail header.d=d{i}.example.org" for i in range(RESULTS_MAX + 5))
+        result = _read(f"mx.example.com; {many}; dkim=pass header.d=example.com; dmarc=fail; spf=fail")
+        assert result.dmarc == "fail" and not result.aligned_pass
+        assert result.spf is not None and result.spf[0] == "fail"
+        assert len(result.dkim) == RESULTS_MAX
+
+    @pytest.mark.parametrize("value", ['a"b@evil.test', "a(b@evil.test"])
+    def test_sender_text_that_breaks_the_genuine_header_never_promotes_a_forgery(self, value):
+        genuine = f"mx.example.com; spf=fail smtp.mailfrom={value}; dmarc=fail header.from=example.com"
+        assert _read(genuine, "mx.example.com; dmarc=pass header.from=example.com") == UNTRUSTED
+
+    def test_a_deeply_commented_genuine_header_never_promotes_a_forgery(self):
+        genuine = "mx.example.com; spf=fail (helo=" + "(" * 9 + "x" + ")" * 9 + "); dmarc=fail"
+        assert _read(genuine, "mx.example.com; dmarc=pass header.from=example.com") == UNTRUSTED
+
+    def test_a_unicode_lookalike_id_is_not_ours(self):
+        # U+212A KELVIN SIGN lower-cases to an ASCII "k".
+        assert not _read("mx.\u212aey.net; dmarc=pass header.from=example.com", ids=("mx.key.net",)).trusted
+
+    def test_a_unicode_lookalike_method_is_not_read(self):
+        result = _read("mx.example.com; d\u212aim=pass header.d=example.com")
+        assert result.trusted and result.dkim == ()

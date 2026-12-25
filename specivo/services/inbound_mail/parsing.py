@@ -105,12 +105,13 @@ class HeaderView:
 class ParsedMail:
     """A parsed message, as handlers see it. Header values are as the sender wrote them.
 
-    ``from_address`` is set only when the ``From`` headers hold exactly one
-    address (``from_addresses`` lists what they hold, up to
-    :data:`RECIPIENTS_MAX`): a message "from" two people has no sender a
-    handler could match. The envelope and ``auth`` come from the source and the
-    operator's receiving server; the pipeline fills them in before the
-    classifier and the handlers see the message.
+    ``from_address`` is set only when the message has exactly one ``From``
+    header holding exactly one well-formed address (``from_addresses`` lists
+    what the headers hold, up to :data:`RECIPIENTS_MAX`): a message "from" two
+    people, or with a malformed ``From``, has no sender a handler could match.
+    The envelope and ``auth`` come from the source and the operator's
+    receiving server; the pipeline fills them in before the classifier and the
+    handlers see the message.
     """
 
     message_id: str | None
@@ -353,23 +354,43 @@ def parse_mail(raw: bytes) -> ParsedMail:
         raise UnparseableMailError("no headers")
     fields = _header_fields(message)
     in_reply_to = normalize_message_id(_header(message, "In-Reply-To"))
-    from_addresses = _recipients(message, "From")
-    single = len(from_addresses) == 1
+    from_address, from_name = _single_sender(message)
     return ParsedMail(
         message_id=fields.message_id,
-        from_address=from_addresses[0] if single else None,
-        from_name=fields.from_name if single else None,
+        from_address=from_address,
+        from_name=from_name,
         subject=fields.subject,
         to=_recipients(message, "To"),
         cc=_recipients(message, "Cc"),
         in_reply_to=in_reply_to[:MESSAGE_ID_MAX] if in_reply_to else None,
         references=_references(message),
-        from_addresses=from_addresses,
+        from_addresses=_recipients(message, "From"),
         delivered_to=(_recipients(message, "Delivered-To") + _recipients(message, "X-Original-To"))[:RECIPIENTS_MAX],
         content_type=_content_type(message),
         headers=_header_view(message),
         message=message,
     )
+
+
+def _single_sender(message: Message) -> tuple[str | None, str | None]:
+    """The sender: exactly one ``From`` header holding exactly one well-formed address; else none.
+
+    Two ``From`` headers, a second entry (even an empty or malformed one) or an
+    entry without ``local@domain`` all leave the message without a sender, so a
+    handler never matches a user on an ambiguous ``From``.
+    """
+    values = [v for key, v in message.raw_items() if key.lower() == "from"]
+    if len(values) != 1:
+        return None, None
+    text = from_wire(str(values[0]))
+    entries = _parse_addresses(text) if len(text) <= HEADER_VALUE_MAX else []
+    if len(entries) != 1:
+        return None, None
+    name, address = entries[0]
+    local, at, domain = address.rpartition("@")
+    if not (at and local and domain):
+        return None, None
+    return clean_text(address, ADDRESS_MAX), clean_text(_decoded(name) if name else None, NAME_MAX)
 
 
 def _header_view(message: Message) -> HeaderView:

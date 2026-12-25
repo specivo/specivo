@@ -87,6 +87,8 @@ def _own_notification() -> bytes:
         ("auto_spam_flag.eml", MailClassification.SPAM, "x_spam_flag"),
         ("hostile_wrong_charset.eml", MailClassification.NORMAL, None),
         ("hostile_two_from.eml", MailClassification.NORMAL, None),
+        ("human_outlook_reply.eml", MailClassification.NORMAL, None),
+        ("human_gmail_reply.eml", MailClassification.NORMAL, None),
     ],
 )
 def test_the_automatic_mail_corpus(fixture, kind, signal):
@@ -158,6 +160,14 @@ class TestLoop:
         raw = build_message(message_id="<0f1e2d3c@example.com>", from_addr="alex@example.com")
         assert _classify(raw, marks=_marks(message_id_domain="example.com")).is_normal
 
+    def test_an_automatic_reply_is_not_reported_as_list_mail(self):
+        raw = build_message(headers=[("Precedence", "bulk"), ("Auto-Submitted", "auto-replied")])
+        assert _classify(raw) == Classification(MailClassification.AUTO_REPLY, "auto_submitted")
+
+    def test_a_bounce_is_not_reported_as_an_automatic_reply(self):
+        raw = build_message(headers=[("Auto-Submitted", "auto-replied"), ("X-Failed-Recipients", "a@example.org")])
+        assert _classify(raw).kind is MailClassification.BOUNCE
+
     def test_the_loop_check_runs_before_everything_else(self):
         raw = build_message(from_addr="support@example.com", headers=[("Auto-Submitted", "auto-replied")])
         assert _classify(raw, envelope_from="").kind is MailClassification.LOOP
@@ -168,7 +178,8 @@ class TestReplyShapes:
         ("template", "shapes"),
         [
             ("specivo+{token}@example.com", (("specivo+", "@example.com"),)),
-            ("{token}@reply.example.com", (("", "@reply.example.com"),)),
+            # No prefix: the shape would match every address of the domain, so it names none.
+            ("{token}@reply.example.com", ()),
             ("Reply-{TOKEN}@Example.com", ()),
             ("no-placeholder@example.com", ()),
             ("{token}{token}@example.com", ()),
@@ -179,10 +190,9 @@ class TestReplyShapes:
     def test_shapes(self, template, shapes):
         assert reply_shapes(template) == shapes
 
-    def test_the_bare_shape_never_matches_an_empty_token(self):
-        marks = OwnMarks(reply_shapes=(("", "@reply.example.com"),))
-        assert marks.is_own_address("abc@reply.example.com")
-        assert not marks.is_own_address("@reply.example.com")
+    def test_a_template_on_the_users_own_domain_does_not_drop_their_replies(self):
+        marks = own_marks(MailInSettings(reply_address_template="{token}@example.com"))
+        assert _classify(build_message(from_addr="alice@example.com"), marks=marks).is_normal
 
 
 # ---------------------------------------------------------------------------
@@ -362,6 +372,25 @@ class TestHostileInput:
         mail = parse_mail(_fixture(name))
         assert mail.from_address is None and mail.from_name is None
         assert mail.from_addresses == ("alex@example.com", "mallory@example.net")
+
+    @pytest.mark.parametrize(
+        "from_lines",
+        [
+            b"From: alex@example.com\r\nFrom: alex@example.com\r\n",
+            b"From: alex@example.com, garbage\r\n",
+            b"From: alex@example.com, <>\r\n",
+            b"From: alex@example.com,, \r\n",
+            b"From: undisclosed\r\n",
+        ],
+        ids=["duplicate_headers", "one_malformed_entry", "one_empty_entry", "empty_entries", "no_address"],
+    )
+    def test_no_sender_unless_one_from_header_holds_exactly_one_address(self, from_lines):
+        mail = parse_mail(from_lines + b"Subject: x\r\n\r\nBody.\r\n")
+        assert mail.from_address is None and mail.from_name is None
+
+    def test_one_from_header_with_one_address_is_the_sender(self):
+        mail = parse_mail(b"From: Alex Doe <alex@example.com>\r\nSubject: x\r\n\r\nBody.\r\n")
+        assert (mail.from_address, mail.from_name) == ("alex@example.com", "Alex Doe")
 
     def test_a_display_name_that_looks_like_an_address_is_only_a_name(self):
         mail = parse_mail(_fixture("hostile_display_name_address.eml"))

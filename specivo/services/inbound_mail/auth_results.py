@@ -12,8 +12,7 @@ configured nothing is trusted and nothing is inferred.
 the DKIM results with their signing domains, the SPF result with its
 ``MAIL FROM`` domain, and ``aligned_pass``, true only when
 
-- ``dmarc=pass`` (and the server's ``header.from``, when it names one, is the
-  ``From`` domain);
+- ``dmarc=pass`` and the server's ``header.from`` is the ``From`` domain;
 - or a ``dkim=pass`` whose ``header.d`` is the ``From`` domain or a parent
   domain of it (at least two labels, so never a bare top-level domain);
 - or an ``spf=pass`` whose ``smtp.mailfrom`` domain is the ``From`` domain;
@@ -22,9 +21,12 @@ and never when DMARC failed or the message has no single ``From`` address.
 The core only records this; what a failure means is the handler's decision.
 
 Pure: no database, no network, no DNS. The header is sender-controlled text,
-so the reader is linear, bounded (:data:`RESULTS_MAX` results, values cut to
-:data:`VALUE_MAX`) and never raises on malformed input: what it cannot read
-counts as absent.
+so the reader is linear, bounded (the header is at most ``HEADER_VALUE_MAX``
+long, values are cut to :data:`VALUE_MAX`), ASCII-only where it compares
+(``str.lower`` would fold lookalikes such as U+212A into ASCII), quote-aware
+(a quoted string never splits into words or hides a domain) and never raises
+on malformed input. What it cannot read counts as absent; a trusted header it
+cannot read means nothing is trusted.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from specivo.services.inbound_mail.parsing import ParsedMail
 
-#: Results read from the trusted header at most; the rest is ignored.
+#: DKIM results kept at most (DMARC and SPF are read from every result).
 RESULTS_MAX = 50
 #: Properties read per result at most.
 PROPERTIES_MAX = 20
@@ -52,6 +54,8 @@ _COMMENT_DEPTH_MAX = 8
 
 # An escaped character, a quote, a parenthesis, or a run of anything else.
 _PIECE = re.compile(r'\\.|["()]|[^\\"()]+', re.DOTALL)
+# Leading comments before the authserv-id (not nested).
+_LEADING_COMMENTS = re.compile(r"^\s*(?:\([^()]*\)\s*)*")
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]*$")
 _METHOD = re.compile(r"^([a-z0-9][a-z0-9_\-]*)(?:/\d+)?$")
 _DOMAIN = re.compile(r"^[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?)*$")
@@ -160,23 +164,49 @@ def _unquote(value: str) -> str:
     return value
 
 
+def _ascii_lower(value: str) -> str | None:
+    """*value* lower-cased, or None when it is not ASCII (``str.lower`` folds lookalikes such as U+212A to ASCII)."""
+    return value.lower() if value.isascii() else None
+
+
+def _id_token(word: str) -> str | None:
+    token = _ascii_lower(_unquote(word).strip())
+    return token if token and _TOKEN.match(token) and len(token) <= VALUE_MAX else None
+
+
 def _authserv_id(first: str) -> str | None:
     """The ``authserv-id`` of the header's first segment (an optional version may follow it)."""
     words = first.split()
     if not words or len(words) > 2:
         return None
-    token = _unquote(words[0]).strip().lower()
-    return token if _TOKEN.match(token) and len(token) <= VALUE_MAX else None
+    return _id_token(words[0])
+
+
+def candidate_authserv_id(value: str) -> str | None:
+    """The ``authserv-id`` a header names, read leniently (before comments and quotes are checked).
+
+    This decides which header is *the* trusted one; a header that then fails to
+    parse is not skipped for a lower one.
+    """
+    head = _LEADING_COMMENTS.sub("", value.split(";", 1)[0])
+    words = head.split()
+    return _id_token(words[0]) if words else None
+
+
+def _words(segment: str) -> list[str]:
+    """The white-space separated words of *segment*, quoted strings kept whole."""
+    return [w for w in _split_outside_quotes(" ".join(segment.split()), " ") if w]
 
 
 def _result(segment: str) -> _Result | None:
     """One ``method=result ptype.property=value ...`` segment, or None when it is not one."""
-    words = segment.split()
+    words = _words(segment)
     if not words or "=" not in words[0]:
         return None
     method, _eq, result = words[0].partition("=")
-    match = _METHOD.match(method.strip().lower())
-    result = _unquote(result).strip().lower()
+    method_name = _ascii_lower(method.strip())
+    match = _METHOD.match(method_name) if method_name else None
+    result = _ascii_lower(_unquote(result).strip()) or ""
     if match is None or result not in RESULT_VALUES:
         return None
     properties: dict[str, str] = {}
@@ -184,7 +214,9 @@ def _result(segment: str) -> _Result | None:
         name, eq, value = word.partition("=")
         if not eq or len(properties) >= PROPERTIES_MAX:
             continue
-        properties.setdefault(name.strip().lower(), _unquote(value).strip()[:VALUE_MAX])
+        key = _ascii_lower(name.strip())
+        if key:
+            properties.setdefault(key, _unquote(value).strip()[:VALUE_MAX])
     return _Result(match.group(1), result, properties)
 
 
@@ -197,14 +229,8 @@ def _parse(value: str) -> tuple[str, list[_Result]] | None:
     authserv_id = _authserv_id(segments[0])
     if authserv_id is None:
         return None
-    results: list[_Result] = []
-    for segment in segments[1:]:
-        result = _result(segment)
-        if result is not None:
-            results.append(result)
-            if len(results) >= RESULTS_MAX:
-                break
-    return authserv_id, results
+    # Every segment is read (the header is at most HEADER_VALUE_MAX long), so no failure hides behind a cap.
+    return authserv_id, [r for r in map(_result, segments[1:]) if r is not None]
 
 
 # ---------------------------------------------------------------------------
@@ -212,11 +238,50 @@ def _parse(value: str) -> tuple[str, list[_Result]] | None:
 # ---------------------------------------------------------------------------
 
 
-def normalize_domain(value: str | None) -> str | None:
-    """*value* as a lower-case domain (the part after ``@`` of an address); None when it is not one."""
+def _domain_part(value: str) -> str | None:
+    """The part after the last ``@`` outside a quoted local part; None on unbalanced or stray quotes."""
+    at = -1
+    quoted = escaped = False
+    for index, char in enumerate(value):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quoted:
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif char == "@" and not quoted:
+            at = index
+    if quoted:
+        return None
+    domain = value[at + 1 :]
+    return None if '"' in domain else domain
+
+
+def normalize_domain(value: str | None, *, idn: bool = False) -> str | None:
+    """*value* as a lower-case ASCII domain (the part after ``@`` of an address); None when it is not one.
+
+    A quoted local part may hold ``@`` and spaces; only the domain after it
+    counts. With *idn*, a Unicode domain (from a ``From`` header) is turned into
+    its A-labels; without it (values in ``Authentication-Results``, which
+    servers write in A-labels) a non-ASCII domain is none.
+    """
     if not value:
         return None
-    domain = value.strip().strip("<>").rpartition("@")[2].strip().rstrip(".").lower()
+    text = value.strip()
+    if text.startswith("<") and text.endswith(">"):
+        text = text[1:-1]
+    part = _domain_part(text)
+    if part is None:
+        return None
+    domain = part.strip().rstrip(".")
+    if not domain.isascii():
+        if not idn:
+            return None
+        try:
+            domain = domain.encode("idna").decode("ascii")
+        except UnicodeError:
+            return None
+    domain = domain.lower()
     if not domain or len(domain) > VALUE_MAX or not _DOMAIN.match(domain):
         return None
     return domain
@@ -229,11 +294,16 @@ def _is_same_or_parent(signing: str, from_domain: str) -> bool:
     return "." in signing and from_domain.endswith("." + signing)
 
 
+def _decisive(results: Sequence[_Result], method: str) -> _Result | None:
+    """The result of *method* that counts: any ``fail`` wins, else the first."""
+    found = [r for r in results if r.method == method]
+    return next((r for r in found if r.result == "fail"), found[0] if found else None)
+
+
 def _dmarc(results: Sequence[_Result]) -> tuple[str | None, str | None]:
-    found = [r for r in results if r.method == "dmarc"]
-    if not found:
+    chosen = _decisive(results, "dmarc")
+    if chosen is None:
         return None, None
-    chosen = next((r for r in found if r.result == "fail"), found[0])
     return chosen.result, normalize_domain(chosen.properties.get("header.from"))
 
 
@@ -246,7 +316,8 @@ def _aligned(
 ) -> bool:
     if from_domain is None or dmarc == "fail":
         return False
-    if dmarc == "pass" and dmarc_from in (None, from_domain):
+    # Only the server's own header.from, readable and equal, aligns a DMARC pass.
+    if dmarc == "pass" and dmarc_from == from_domain:
         return True
     if any(result == "pass" and domain and _is_same_or_parent(domain, from_domain) for result, domain in dkim):
         return True
@@ -254,11 +325,20 @@ def _aligned(
 
 
 def _trusted_header(values: Iterable[str], authserv_ids: frozenset[str]) -> tuple[str, list[_Result]] | None:
-    """The top-most header whose ``authserv-id`` is trusted; every other one is ignored."""
+    """The top-most header whose ``authserv-id`` is trusted; every other one is ignored.
+
+    Fails closed: a header above it whose id cannot be read, or the trusted
+    header itself failing to parse, ends the search with nothing trusted. A lower
+    header is never read instead (it may be the sender's forgery).
+    """
     for value in values:
+        candidate = candidate_authserv_id(value)
+        if candidate is None:
+            return None
+        if candidate not in authserv_ids:
+            continue
         parsed = _parse(value)
-        if parsed is not None and parsed[0] in authserv_ids:
-            return parsed
+        return parsed if parsed is not None and parsed[0] == candidate else None
     return None
 
 
@@ -272,10 +352,11 @@ def read_auth_results(mail: ParsedMail, authserv_ids: Iterable[str]) -> AuthResu
         return UNTRUSTED
     authserv_id, results = found
     dmarc, dmarc_from = _dmarc(results)
-    dkim = tuple((r.result, normalize_domain(r.properties.get("header.d"))) for r in results if r.method == "dkim")
-    spf_result = next((r for r in results if r.method == "spf"), None)
+    dkim_results = [r for r in results if r.method == "dkim"][:RESULTS_MAX]
+    dkim = tuple((r.result, normalize_domain(r.properties.get("header.d"))) for r in dkim_results)
+    spf_result = _decisive(results, "spf")
     spf = (spf_result.result, normalize_domain(spf_result.properties.get("smtp.mailfrom"))) if spf_result else None
-    from_domain = normalize_domain(mail.from_address) if mail.from_address else None
+    from_domain = normalize_domain(mail.from_address, idn=True) if mail.from_address else None
     return AuthResults(
         trusted=True,
         authserv_id=authserv_id,
@@ -287,4 +368,4 @@ def read_auth_results(mail: ParsedMail, authserv_ids: Iterable[str]) -> AuthResu
     )
 
 
-__all__ = ["UNTRUSTED", "AuthResults", "normalize_domain", "read_auth_results"]
+__all__ = ["UNTRUSTED", "AuthResults", "candidate_authserv_id", "normalize_domain", "read_auth_results"]
