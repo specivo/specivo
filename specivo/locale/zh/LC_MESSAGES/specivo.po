@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-25 23:28+0100\n"
+"POT-Creation-Date: 2026-12-26 00:42+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -2622,31 +2622,31 @@ msgstr "只有处理失败的邮件才能重新处理"
 msgid "This message is still waiting for its next attempt"
 msgstr "此邮件仍在等待下一次尝试"
 
-#: specivo/services/inbound_mail/settings_admin.py:148
+#: specivo/services/inbound_mail/settings_admin.py:151
 #, python-brace-format
 msgid ""
 "Use one address with {token} once in the part before the @, for example "
 "reply+{token}@example.com"
 msgstr "请使用一个地址，并在 @ 之前的部分包含一次 {token}，例如 reply+{token}@example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:154
+#: specivo/services/inbound_mail/settings_admin.py:157
 msgid ""
 "A reply address must not be the address notifications are sent from "
 "(SMTP_FROM)"
 msgstr "回复地址不能与发送通知的地址（SMTP_FROM）相同"
 
-#: specivo/services/inbound_mail/settings_admin.py:158
+#: specivo/services/inbound_mail/settings_admin.py:161
 msgid ""
 "A reply address must not be a person's address: replies would go to their"
 " mailbox"
 msgstr "回复地址不能是个人地址：否则回复会进入其个人邮箱"
 
-#: specivo/services/inbound_mail/settings_admin.py:164
+#: specivo/services/inbound_mail/settings_admin.py:167
 #, python-format
 msgid "Enter a whole number of days from 0 to %(max)d"
 msgstr "请输入 0 到 %(max)d 之间的整数天数"
 
-#: specivo/services/inbound_mail/settings_admin.py:169
+#: specivo/services/inbound_mail/settings_admin.py:172
 #, python-format
 msgid ""
 "A reply address cannot stay valid longer than the message log is kept "
@@ -2660,61 +2660,61 @@ msgstr[0] ""
 "回复地址的有效期不能长于邮件日志的保留期（MAIL_IN_LOG_RETENTION_DAYS，%(days)d "
 "天）：邮件日志用于防止同一回复被发布两次"
 
-#: specivo/services/inbound_mail/settings_admin.py:180
+#: specivo/services/inbound_mail/settings_admin.py:183
 #, python-format
 msgid "Enter at most %(count)d server names"
 msgstr "最多输入 %(count)d 个服务器名称"
 
-#: specivo/services/inbound_mail/settings_admin.py:182
+#: specivo/services/inbound_mail/settings_admin.py:185
 msgid "Enter host names separated by commas, for example mx.example.com"
 msgstr "请输入以逗号分隔的主机名，例如 mx.example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:190
+#: specivo/services/inbound_mail/settings_admin.py:193
 #, python-format
 msgid "Enter a whole number from 1 to %(max)d"
 msgstr "请输入 1 到 %(max)d 之间的整数"
 
-#: specivo/services/inbound_mail/settings_admin.py:195
+#: specivo/services/inbound_mail/settings_admin.py:198
 msgid ""
 "Moving the key generation back makes reply addresses that were revoked "
 "work again. Confirm it to save it."
 msgstr "将密钥代数调回会让已吊销的回复地址重新生效。请确认后再保存。"
 
-#: specivo/services/inbound_mail/settings_admin.py:199
+#: specivo/services/inbound_mail/settings_admin.py:202
 msgid ""
 "Moving the key generation by more than one gives older reply addresses no"
 " grace period. Confirm the jump to save it."
 msgstr "密钥代数一次调整超过一代时，旧的回复地址将没有宽限期。请确认此跳跃后再保存。"
 
-#: specivo/services/inbound_mail/settings_admin.py:204
+#: specivo/services/inbound_mail/settings_admin.py:207
 msgid "Enter a date and time with a time zone"
 msgstr "请输入带时区的日期和时间"
 
-#: specivo/services/inbound_mail/settings_admin.py:215
+#: specivo/services/inbound_mail/settings_admin.py:218
 #: specivo/web/pages/admin_inbound_mail_sources.py:68
 #: specivo/web/pages/admin_inbound_mail_sources.py:71
 msgid "Choose one of the options"
 msgstr "请选择其中一个选项"
 
-#: specivo/services/inbound_mail/settings_admin.py:222
+#: specivo/services/inbound_mail/settings_admin.py:225
 msgid ""
 "Replies are on but no reply address template is set: notifications carry "
 "no reply address."
 msgstr "回复已开启，但未设置回复地址模板：通知中不会包含回复地址。"
 
-#: specivo/services/inbound_mail/settings_admin.py:226
+#: specivo/services/inbound_mail/settings_admin.py:229
 msgid ""
 "No receiving server is named: no Authentication-Results header is "
 "trusted, and no reply is verified by it."
 msgstr "未指定接收服务器：不会信任任何 Authentication-Results 标头，也不会据此验证任何回复。"
 
-#: specivo/services/inbound_mail/settings_admin.py:231
+#: specivo/services/inbound_mail/settings_admin.py:234
 msgid ""
 "A reply is accepted even when its From address is not the user's own "
 "address."
 msgstr "即使回复的 From 地址不是该用户本人的地址，也会接受该回复。"
 
-#: specivo/services/inbound_mail/settings_admin.py:233
+#: specivo/services/inbound_mail/settings_admin.py:236
 msgid ""
 "APP_URL is a local address: links in notifications will not work for "
 "others."
@@ -10509,9 +10509,9 @@ msgstr "回复地址密钥"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:130
 msgid ""
-"Moving to the next key generation stops the reply addresses already sent,"
-" after the grace period below. Use it when addresses may have leaked."
-msgstr "切换到下一代密钥后，已发出的回复地址会在下方的宽限期结束后失效。在地址可能已泄露时使用。"
+"Moving to the next key generation stops replies to previously sent "
+"addresses immediately unless you confirm a grace deadline below."
+msgstr "切换到下一代密钥后，已发送的回复地址会立即失效，除非您在下方确认宽限期的截止时间。"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:133
 msgid "Key generation"
@@ -10532,10 +10532,16 @@ msgstr "上一代密钥有效期至（可选）"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:148
 #, python-format
-msgid "In your time zone, %(zone)s. Empty: the previous generation stops at once."
-msgstr "按您的时区 %(zone)s。留空：上一代密钥立即失效。"
+msgid ""
+"In your time zone, %(zone)s. Clear the date to end grace immediately. To "
+"set or change the date, confirm it below."
+msgstr "使用您的时区 %(zone)s。清空日期即可立即结束宽限期。要设置或更改日期，请在下方确认。"
 
-#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:154
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:151
+msgid "Keep previous-generation reply addresses valid until this date"
+msgstr "允许上一代密钥的回复地址继续使用至此日期"
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:158
 msgid "Save settings"
 msgstr "保存设置"
 
@@ -27802,7 +27808,7 @@ msgstr "请为结束时间填写结束日期。"
 msgid "The to date is not a valid date."
 msgstr "结束日期无效。"
 
-#: specivo/web/pages/admin_inbound_mail.py:154
+#: specivo/web/pages/admin_inbound_mail.py:156
 msgid "Enter a date and time"
 msgstr "请输入日期和时间"
 
@@ -28930,4 +28936,16 @@ msgstr "表单无效。"
 #~ msgstr ""
 #~ "已存储的邮件会在 %(days)s "
 #~ "天后自动删除。清除会立即删除此来源已处理完毕的邮件的存储文件，并释放其配额；日志记录会保留。仍在等待的邮件会保留其文件。"
+
+#~ msgid ""
+#~ "Moving to the next key generation "
+#~ "stops the reply addresses already sent,"
+#~ " after the grace period below. Use"
+#~ " it when addresses may have leaked."
+#~ msgstr "切换到下一代密钥后，已发出的回复地址会在下方的宽限期结束后失效。在地址可能已泄露时使用。"
+
+#~ msgid ""
+#~ "In your time zone, %(zone)s. Empty: "
+#~ "the previous generation stops at once."
+#~ msgstr "按您的时区 %(zone)s。留空：上一代密钥立即失效。"
 

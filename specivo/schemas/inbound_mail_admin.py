@@ -33,6 +33,11 @@ class MailInSettingsIn(BaseModel):
     reply_key_previous_until: datetime | None
     #: Confirms a key generation that moves by more than one (older addresses then get no grace period).
     confirm_generation_jump: StrictBool = False
+    confirm_previous_key_grace: StrictBool = Field(
+        default=False,
+        description="Apply the submitted grace deadline. Without confirmation, a generation change clears the deadline "
+        "and a save with the same generation keeps the current deadline unless the submitted value is null.",
+    )
 
     @field_validator("authserv_ids")
     @classmethod

@@ -226,7 +226,12 @@ async def test_a_body_that_leaves_out_a_setting_is_refused_and_resets_nothing(
 ) -> None:
     saved = await admin_browser_client.put(
         SETTINGS_URL,
-        json=_body(from_match="warn", auth_results="required", reply_key_previous_until="2030-01-01T00:00:00+00:00"),
+        json=_body(
+            from_match="warn",
+            auth_results="required",
+            reply_key_previous_until="2030-01-01T00:00:00+00:00",
+            confirm_previous_key_grace=True,
+        ),
     )
     assert saved.status_code == 200, saved.text
     partial = _body(from_match="warn", auth_results="required", reply_key_previous_until="2030-01-01T00:00:00+00:00")
@@ -246,8 +251,8 @@ async def test_a_body_that_leaves_out_a_setting_is_refused_and_resets_nothing(
 async def test_the_same_previous_key_end_in_another_time_zone_is_no_change(
     admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    in_bangkok = _body(reply_key_previous_until="2030-01-01T07:00:00+07:00")
-    in_utc = _body(reply_key_previous_until="2030-01-01T00:00:00Z")
+    in_bangkok = _body(reply_key_previous_until="2030-01-01T07:00:00+07:00", confirm_previous_key_grace=True)
+    in_utc = _body(reply_key_previous_until="2030-01-01T00:00:00Z", confirm_previous_key_grace=True)
     first = await admin_browser_client.put(SETTINGS_URL, json=in_bangkok)
     again = await admin_browser_client.put(SETTINGS_URL, json=in_utc)
 
@@ -399,12 +404,40 @@ async def test_a_key_generation_jump_needs_confirmation_and_a_step_of_one_does_n
     assert (await load_mail_in_settings(db_session)).reply_key_generation == 4
 
 
+async def test_rotating_with_an_unconfirmed_deadline_clears_grace_and_audits_it(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    deadline = (utcnow() + timedelta(days=7)).isoformat()
+    first = await admin_browser_client.put(
+        SETTINGS_URL,
+        json=_body(reply_key_generation=2, reply_key_previous_until=deadline, confirm_previous_key_grace=True),
+    )
+    assert first.status_code == 200, first.text
+    assert datetime.fromisoformat(first.json()["reply_key_previous_until"]) == datetime.fromisoformat(deadline)
+
+    body = _body(reply_key_generation=3, reply_key_previous_until=deadline)
+    rotated = await admin_browser_client.put(SETTINGS_URL, json=body)
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["reply_key_generation"] == 3
+    assert rotated.json()["reply_key_previous_until"] is None
+    retried = await admin_browser_client.put(SETTINGS_URL, json=body)
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["reply_key_previous_until"] is None
+
+    _, rotation = await _audit(db_session, "mail_in_settings_changed")
+    assert rotation.details["changes"] == {
+        "mail_in.reply_key_generation": {"old": "2", "new": "3"},
+        "mail_in.reply_key_previous_until": {"old": deadline, "new": ""},
+    }
+
+
 async def test_the_previous_key_end_must_carry_a_time_zone(
     admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     naive = await admin_browser_client.put(SETTINGS_URL, json=_body(reply_key_previous_until="2026-12-31T00:00:00"))
     aware = await admin_browser_client.put(
-        SETTINGS_URL, json=_body(reply_key_previous_until="2026-12-31T00:00:00+07:00")
+        SETTINGS_URL,
+        json=_body(reply_key_previous_until="2026-12-31T00:00:00+07:00", confirm_previous_key_grace=True),
     )
 
     assert naive.status_code == 422, naive.text

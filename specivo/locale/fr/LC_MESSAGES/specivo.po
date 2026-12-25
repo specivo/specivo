@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-25 23:28+0100\n"
+"POT-Creation-Date: 2026-12-26 00:42+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <l10n@specivo.app>\n"
 "Language: fr\n"
@@ -2842,7 +2842,7 @@ msgstr "Seul un message en échec peut être retraité"
 msgid "This message is still waiting for its next attempt"
 msgstr "Ce message attend encore sa prochaine tentative"
 
-#: specivo/services/inbound_mail/settings_admin.py:148
+#: specivo/services/inbound_mail/settings_admin.py:151
 #, python-brace-format
 msgid ""
 "Use one address with {token} once in the part before the @, for example "
@@ -2851,7 +2851,7 @@ msgstr ""
 "Utilisez une adresse contenant {token} une seule fois dans la partie "
 "avant le @, par exemple reply+{token}@example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:154
+#: specivo/services/inbound_mail/settings_admin.py:157
 msgid ""
 "A reply address must not be the address notifications are sent from "
 "(SMTP_FROM)"
@@ -2859,7 +2859,7 @@ msgstr ""
 "Une adresse de réponse ne doit pas être l'adresse d'envoi des "
 "notifications (SMTP_FROM)"
 
-#: specivo/services/inbound_mail/settings_admin.py:158
+#: specivo/services/inbound_mail/settings_admin.py:161
 msgid ""
 "A reply address must not be a person's address: replies would go to their"
 " mailbox"
@@ -2867,12 +2867,12 @@ msgstr ""
 "Une adresse de réponse ne doit pas être l'adresse d'une personne : les "
 "réponses iraient dans sa boîte aux lettres"
 
-#: specivo/services/inbound_mail/settings_admin.py:164
+#: specivo/services/inbound_mail/settings_admin.py:167
 #, python-format
 msgid "Enter a whole number of days from 0 to %(max)d"
 msgstr "Saisissez un nombre entier de jours entre 0 et %(max)d"
 
-#: specivo/services/inbound_mail/settings_admin.py:169
+#: specivo/services/inbound_mail/settings_admin.py:172
 #, python-format
 msgid ""
 "A reply address cannot stay valid longer than the message log is kept "
@@ -2893,23 +2893,23 @@ msgstr[1] ""
 "%(days)d jours) : c'est le journal qui empêche de publier deux fois une "
 "réponse"
 
-#: specivo/services/inbound_mail/settings_admin.py:180
+#: specivo/services/inbound_mail/settings_admin.py:183
 #, python-format
 msgid "Enter at most %(count)d server names"
 msgstr "Saisissez au plus %(count)d noms de serveur"
 
-#: specivo/services/inbound_mail/settings_admin.py:182
+#: specivo/services/inbound_mail/settings_admin.py:185
 msgid "Enter host names separated by commas, for example mx.example.com"
 msgstr ""
 "Saisissez des noms d'hôte séparés par des virgules, par exemple "
 "mx.example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:190
+#: specivo/services/inbound_mail/settings_admin.py:193
 #, python-format
 msgid "Enter a whole number from 1 to %(max)d"
 msgstr "Saisissez un nombre entier entre 1 et %(max)d"
 
-#: specivo/services/inbound_mail/settings_admin.py:195
+#: specivo/services/inbound_mail/settings_admin.py:198
 msgid ""
 "Moving the key generation back makes reply addresses that were revoked "
 "work again. Confirm it to save it."
@@ -2917,7 +2917,7 @@ msgstr ""
 "Revenir à une génération de clé antérieure réactive des adresses de "
 "réponse révoquées. Confirmez pour enregistrer."
 
-#: specivo/services/inbound_mail/settings_admin.py:199
+#: specivo/services/inbound_mail/settings_admin.py:202
 msgid ""
 "Moving the key generation by more than one gives older reply addresses no"
 " grace period. Confirm the jump to save it."
@@ -2926,17 +2926,17 @@ msgstr ""
 "grâce aux anciennes adresses de réponse. Confirmez le saut pour "
 "enregistrer."
 
-#: specivo/services/inbound_mail/settings_admin.py:204
+#: specivo/services/inbound_mail/settings_admin.py:207
 msgid "Enter a date and time with a time zone"
 msgstr "Saisissez une date et une heure avec un fuseau horaire"
 
-#: specivo/services/inbound_mail/settings_admin.py:215
+#: specivo/services/inbound_mail/settings_admin.py:218
 #: specivo/web/pages/admin_inbound_mail_sources.py:68
 #: specivo/web/pages/admin_inbound_mail_sources.py:71
 msgid "Choose one of the options"
 msgstr "Choisissez l'une des options"
 
-#: specivo/services/inbound_mail/settings_admin.py:222
+#: specivo/services/inbound_mail/settings_admin.py:225
 msgid ""
 "Replies are on but no reply address template is set: notifications carry "
 "no reply address."
@@ -2944,7 +2944,7 @@ msgstr ""
 "Les réponses sont activées mais aucun modèle d'adresse de réponse n'est "
 "défini : les notifications ne portent aucune adresse de réponse."
 
-#: specivo/services/inbound_mail/settings_admin.py:226
+#: specivo/services/inbound_mail/settings_admin.py:229
 msgid ""
 "No receiving server is named: no Authentication-Results header is "
 "trusted, and no reply is verified by it."
@@ -2953,7 +2953,7 @@ msgstr ""
 "Results n'est considéré comme fiable, et aucune réponse n'est vérifiée "
 "par ce moyen."
 
-#: specivo/services/inbound_mail/settings_admin.py:231
+#: specivo/services/inbound_mail/settings_admin.py:234
 msgid ""
 "A reply is accepted even when its From address is not the user's own "
 "address."
@@ -2961,7 +2961,7 @@ msgstr ""
 "Une réponse est acceptée même si son adresse From n'est pas celle de "
 "l'utilisateur."
 
-#: specivo/services/inbound_mail/settings_admin.py:233
+#: specivo/services/inbound_mail/settings_admin.py:236
 msgid ""
 "APP_URL is a local address: links in notifications will not work for "
 "others."
@@ -11330,12 +11330,12 @@ msgstr "Clés des adresses de réponse"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:130
 msgid ""
-"Moving to the next key generation stops the reply addresses already sent,"
-" after the grace period below. Use it when addresses may have leaked."
+"Moving to the next key generation stops replies to previously sent "
+"addresses immediately unless you confirm a grace deadline below."
 msgstr ""
-"Passer à la génération de clé suivante désactive les adresses de réponse "
-"déjà envoyées, après le délai de grâce ci-dessous. À utiliser si des "
-"adresses ont pu fuiter."
+"Le passage à la génération de clés suivante désactive immédiatement les "
+"adresses de réponse déjà envoyées, sauf si vous confirmez ci-dessous une "
+"date de fin du délai de grâce."
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:133
 msgid "Key generation"
@@ -11358,12 +11358,21 @@ msgstr "La génération précédente fonctionne jusqu'au (facultatif)"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:148
 #, python-format
-msgid "In your time zone, %(zone)s. Empty: the previous generation stops at once."
+msgid ""
+"In your time zone, %(zone)s. Clear the date to end grace immediately. To "
+"set or change the date, confirm it below."
 msgstr ""
-"Dans votre fuseau horaire, %(zone)s. Vide : la génération précédente "
-"cesse immédiatement."
+"Dans votre fuseau horaire, %(zone)s. Effacez la date pour mettre fin "
+"immédiatement au délai de grâce. Pour définir ou modifier la date, "
+"confirmez-la ci-dessous."
 
-#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:154
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:151
+msgid "Keep previous-generation reply addresses valid until this date"
+msgstr ""
+"Maintenir la validité des adresses de réponse de la génération précédente"
+" jusqu’à cette date"
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:158
 msgid "Save settings"
 msgstr "Enregistrer les paramètres"
 
@@ -30220,7 +30229,7 @@ msgstr "Saisissez une date de fin pour l'heure de fin."
 msgid "The to date is not a valid date."
 msgstr "La date de fin n'est pas une date valide."
 
-#: specivo/web/pages/admin_inbound_mail.py:154
+#: specivo/web/pages/admin_inbound_mail.py:156
 msgid "Enter a date and time"
 msgstr "Saisissez une date et une heure"
 
@@ -31458,4 +31467,24 @@ msgstr "Le formulaire n'est pas valide."
 #~ " ; leurs lignes de journal restent."
 #~ " Les messages encore en attente "
 #~ "gardent leurs fichiers."
+
+#~ msgid ""
+#~ "Moving to the next key generation "
+#~ "stops the reply addresses already sent,"
+#~ " after the grace period below. Use"
+#~ " it when addresses may have leaked."
+#~ msgstr ""
+#~ "Passer à la génération de clé "
+#~ "suivante désactive les adresses de "
+#~ "réponse déjà envoyées, après le délai"
+#~ " de grâce ci-dessous. À utiliser "
+#~ "si des adresses ont pu fuiter."
+
+#~ msgid ""
+#~ "In your time zone, %(zone)s. Empty: "
+#~ "the previous generation stops at once."
+#~ msgstr ""
+#~ "Dans votre fuseau horaire, %(zone)s. "
+#~ "Vide : la génération précédente cesse"
+#~ " immédiatement."
 

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-25 23:28+0100\n"
+"POT-Creation-Date: 2026-12-26 00:42+0100\n"
 "PO-Revision-Date: 2026-06-16 00:53+0200\n"
 "Last-Translator: Specivo Team\n"
 "Language: th\n"
@@ -2729,7 +2729,7 @@ msgstr "ประมวลผลซ้ำได้เฉพาะข้อคว
 msgid "This message is still waiting for its next attempt"
 msgstr "ข้อความนี้ยังรอการลองครั้งถัดไป"
 
-#: specivo/services/inbound_mail/settings_admin.py:148
+#: specivo/services/inbound_mail/settings_admin.py:151
 #, python-brace-format
 msgid ""
 "Use one address with {token} once in the part before the @, for example "
@@ -2738,13 +2738,13 @@ msgstr ""
 "ใช้ที่อยู่เดียวที่มี {token} หนึ่งครั้งในส่วนก่อน @ เช่น "
 "reply+{token}@example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:154
+#: specivo/services/inbound_mail/settings_admin.py:157
 msgid ""
 "A reply address must not be the address notifications are sent from "
 "(SMTP_FROM)"
 msgstr "ที่อยู่ตอบกลับต้องไม่ใช่ที่อยู่ที่ใช้ส่งการแจ้งเตือน (SMTP_FROM)"
 
-#: specivo/services/inbound_mail/settings_admin.py:158
+#: specivo/services/inbound_mail/settings_admin.py:161
 msgid ""
 "A reply address must not be a person's address: replies would go to their"
 " mailbox"
@@ -2752,12 +2752,12 @@ msgstr ""
 "ที่อยู่ตอบกลับต้องไม่ใช่ที่อยู่ของบุคคล "
 "ไม่เช่นนั้นการตอบกลับจะไปที่กล่องจดหมายของเขา"
 
-#: specivo/services/inbound_mail/settings_admin.py:164
+#: specivo/services/inbound_mail/settings_admin.py:167
 #, python-format
 msgid "Enter a whole number of days from 0 to %(max)d"
 msgstr "ใส่จำนวนวันเป็นจำนวนเต็มตั้งแต่ 0 ถึง %(max)d"
 
-#: specivo/services/inbound_mail/settings_admin.py:169
+#: specivo/services/inbound_mail/settings_admin.py:172
 #, python-format
 msgid ""
 "A reply address cannot stay valid longer than the message log is kept "
@@ -2772,21 +2772,21 @@ msgstr[0] ""
 "(MAIL_IN_LOG_RETENTION_DAYS, %(days)d วัน) "
 "เพราะบันทึกนี้คือสิ่งที่ป้องกันไม่ให้การตอบกลับถูกโพสต์ซ้ำ"
 
-#: specivo/services/inbound_mail/settings_admin.py:180
+#: specivo/services/inbound_mail/settings_admin.py:183
 #, python-format
 msgid "Enter at most %(count)d server names"
 msgstr "ใส่ชื่อเซิร์ฟเวอร์ได้ไม่เกิน %(count)d ชื่อ"
 
-#: specivo/services/inbound_mail/settings_admin.py:182
+#: specivo/services/inbound_mail/settings_admin.py:185
 msgid "Enter host names separated by commas, for example mx.example.com"
 msgstr "ใส่ชื่อโฮสต์คั่นด้วยจุลภาค เช่น mx.example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:190
+#: specivo/services/inbound_mail/settings_admin.py:193
 #, python-format
 msgid "Enter a whole number from 1 to %(max)d"
 msgstr "ใส่จำนวนเต็มตั้งแต่ 1 ถึง %(max)d"
 
-#: specivo/services/inbound_mail/settings_admin.py:195
+#: specivo/services/inbound_mail/settings_admin.py:198
 msgid ""
 "Moving the key generation back makes reply addresses that were revoked "
 "work again. Confirm it to save it."
@@ -2794,7 +2794,7 @@ msgstr ""
 "การย้อนรุ่นคีย์กลับจะทำให้ที่อยู่ตอบกลับที่ถูกเพิกถอนกลับมาใช้ได้อีก "
 "โปรดยืนยันเพื่อบันทึก"
 
-#: specivo/services/inbound_mail/settings_admin.py:199
+#: specivo/services/inbound_mail/settings_admin.py:202
 msgid ""
 "Moving the key generation by more than one gives older reply addresses no"
 " grace period. Confirm the jump to save it."
@@ -2802,17 +2802,17 @@ msgstr ""
 "การเลื่อนรุ่นคีย์มากกว่าหนึ่งจะทำให้ที่อยู่ตอบกลับเก่าไม่มีช่วงผ่อนผัน "
 "โปรดยืนยันการข้ามเพื่อบันทึก"
 
-#: specivo/services/inbound_mail/settings_admin.py:204
+#: specivo/services/inbound_mail/settings_admin.py:207
 msgid "Enter a date and time with a time zone"
 msgstr "ใส่วันที่และเวลาพร้อมเขตเวลา"
 
-#: specivo/services/inbound_mail/settings_admin.py:215
+#: specivo/services/inbound_mail/settings_admin.py:218
 #: specivo/web/pages/admin_inbound_mail_sources.py:68
 #: specivo/web/pages/admin_inbound_mail_sources.py:71
 msgid "Choose one of the options"
 msgstr "เลือกหนึ่งตัวเลือก"
 
-#: specivo/services/inbound_mail/settings_admin.py:222
+#: specivo/services/inbound_mail/settings_admin.py:225
 msgid ""
 "Replies are on but no reply address template is set: notifications carry "
 "no reply address."
@@ -2820,7 +2820,7 @@ msgstr ""
 "เปิดการตอบกลับอยู่ แต่ยังไม่ได้ตั้งแม่แบบที่อยู่ตอบกลับ "
 "การแจ้งเตือนจึงไม่มีที่อยู่ตอบกลับ"
 
-#: specivo/services/inbound_mail/settings_admin.py:226
+#: specivo/services/inbound_mail/settings_admin.py:229
 msgid ""
 "No receiving server is named: no Authentication-Results header is "
 "trusted, and no reply is verified by it."
@@ -2828,13 +2828,13 @@ msgstr ""
 "ไม่ได้ระบุเซิร์ฟเวอร์รับอีเมล จึงไม่เชื่อถือส่วนหัว Authentication-"
 "Results ใดๆ และไม่มีการตอบกลับใดได้รับการยืนยันด้วยส่วนหัวนี้"
 
-#: specivo/services/inbound_mail/settings_admin.py:231
+#: specivo/services/inbound_mail/settings_admin.py:234
 msgid ""
 "A reply is accepted even when its From address is not the user's own "
 "address."
 msgstr "ระบบยอมรับการตอบกลับแม้ที่อยู่ From จะไม่ใช่ที่อยู่ของผู้ใช้เอง"
 
-#: specivo/services/inbound_mail/settings_admin.py:233
+#: specivo/services/inbound_mail/settings_admin.py:236
 msgid ""
 "APP_URL is a local address: links in notifications will not work for "
 "others."
@@ -10910,11 +10910,11 @@ msgstr "คีย์ที่อยู่ตอบกลับ"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:130
 msgid ""
-"Moving to the next key generation stops the reply addresses already sent,"
-" after the grace period below. Use it when addresses may have leaked."
+"Moving to the next key generation stops replies to previously sent "
+"addresses immediately unless you confirm a grace deadline below."
 msgstr ""
-"การเลื่อนไปยังรุ่นคีย์ถัดไปจะหยุดที่อยู่ตอบกลับที่ส่งไปแล้ว "
-"หลังจากช่วงผ่อนผันด้านล่าง ใช้เมื่อที่อยู่อาจรั่วไหล"
+"เมื่อเปลี่ยนไปใช้คีย์รุ่นถัดไป ที่อยู่ตอบกลับที่ส่งไปแล้วจะใช้ไม่ได้ทันที"
+" เว้นแต่คุณจะยืนยันวันและเวลาสิ้นสุดระยะผ่อนผันด้านล่าง"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:133
 msgid "Key generation"
@@ -10935,10 +10935,18 @@ msgstr "รุ่นก่อนหน้าใช้ได้จนถึง (�
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:148
 #, python-format
-msgid "In your time zone, %(zone)s. Empty: the previous generation stops at once."
-msgstr "ตามเขตเวลาของคุณ %(zone)s เว้นว่าง: รุ่นก่อนหน้าหยุดทำงานทันที"
+msgid ""
+"In your time zone, %(zone)s. Clear the date to end grace immediately. To "
+"set or change the date, confirm it below."
+msgstr ""
+"ตามเขตเวลาของคุณ (%(zone)s) ล้างวันที่เพื่อสิ้นสุดระยะผ่อนผันทันที "
+"หากต้องการกำหนดหรือเปลี่ยนวันที่ โปรดยืนยันด้านล่าง"
 
-#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:154
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:151
+msgid "Keep previous-generation reply addresses valid until this date"
+msgstr "ให้ที่อยู่ตอบกลับของคีย์รุ่นก่อนหน้ายังใช้ได้จนถึงวันที่นี้"
+
+#: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:158
 msgid "Save settings"
 msgstr "บันทึกการตั้งค่า"
 
@@ -29092,7 +29100,7 @@ msgstr "กรอกวันที่สิ้นสุดสำหรับเ
 msgid "The to date is not a valid date."
 msgstr "วันที่สิ้นสุดไม่ถูกต้อง"
 
-#: specivo/web/pages/admin_inbound_mail.py:154
+#: specivo/web/pages/admin_inbound_mail.py:156
 msgid "Enter a date and time"
 msgstr "ใส่วันที่และเวลา"
 
@@ -30253,4 +30261,18 @@ msgstr "ฟอร์มไม่ถูกต้อง"
 #~ "อีเมลที่เก็บไว้จะถูกลบเองหลังจาก %(days)s วัน "
 #~ "การล้างจะลบไฟล์ที่เก็บไว้ของข้อความที่เสร็จสิ้นแล้วของแหล่งนี้ทันทีและคืนส่วนแบ่งพื้นที่"
 #~ " โดยรายการในบันทึกยังอยู่ ข้อความที่ยังรออยู่จะเก็บไฟล์ไว้"
+
+#~ msgid ""
+#~ "Moving to the next key generation "
+#~ "stops the reply addresses already sent,"
+#~ " after the grace period below. Use"
+#~ " it when addresses may have leaked."
+#~ msgstr ""
+#~ "การเลื่อนไปยังรุ่นคีย์ถัดไปจะหยุดที่อยู่ตอบกลับที่ส่งไปแล้ว "
+#~ "หลังจากช่วงผ่อนผันด้านล่าง ใช้เมื่อที่อยู่อาจรั่วไหล"
+
+#~ msgid ""
+#~ "In your time zone, %(zone)s. Empty: "
+#~ "the previous generation stops at once."
+#~ msgstr "ตามเขตเวลาของคุณ %(zone)s เว้นว่าง: รุ่นก่อนหน้าหยุดทำงานทันที"
 
