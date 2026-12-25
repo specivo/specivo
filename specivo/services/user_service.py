@@ -210,7 +210,7 @@ class UserService:
         if user.is_admin and user.status == "active" and not await another_active_admin_exists(db, user.id):
             raise LastActiveAdminError()
 
-        await bump_mail_reply_epoch(db, user)
+        await bump_mail_reply_epoch(db, user.id)
         user.status = "deactivated"
         user.deactivation_reason = reason[:64]
         await db.flush()
@@ -237,7 +237,7 @@ class UserService:
     async def revoke_sessions_and_feeds(
         self, db: AsyncSession, user_id: int, *, reason: str, actor_id: int | None = None
     ) -> AccessRevoked:
-        """End every session, calendar feed and pending recovery link of *user_id*.
+        """End all sessions, calendar feeds, reply addresses and pending recovery links of *user_id*.
 
         Compromise recovery (an administrator's or an operator's password reset, expired legacy
         passwords, an administrator's "sign out everywhere"): the feeds are swept first, under the
@@ -246,6 +246,7 @@ class UserService:
         counts go into the ``SESSIONS_REVOKED`` entry.
         """
         feeds = await revoke_all_feeds(db, user_id)
+        await bump_mail_reply_epoch(db, user_id)
         email_changes = await invalidate_email_changes(db, user_id)
         password_resets = await invalidate_password_resets(db, user_id)
         sessions = await SessionService().revoke_user_sessions(

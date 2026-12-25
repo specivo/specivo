@@ -311,10 +311,12 @@ async def _refresh_profile(
     if email is not None and email != user.email:
         if not _trusted_verified_email(provider, claims):
             logger.info("sso.profile.email_unverified provider=%s user_id=%s sub=%s", provider.slug, user.id, sub_hash)
+        elif email.lower() == user.email.lower():
+            user.email = email
         elif await _email_taken(db, email, except_user_id=user.id):
             logger.info("sso.profile.email_conflict provider=%s user_id=%s sub=%s", provider.slug, user.id, sub_hash)
         else:
-            await bump_mail_reply_epoch(db, user)
+            await bump_mail_reply_epoch(db, user.id)
             user.email = email
             user.email_verified_at = utcnow()
 

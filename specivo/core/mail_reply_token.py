@@ -24,7 +24,7 @@ _PLACEHOLDER = "{token}"
 _BASE32_PATTERN = r"[a-z2-7]{45}"
 _TOKEN_RE = re.compile(_BASE32_PATTERN, re.IGNORECASE | re.ASCII)
 _REFERENCE_RE = re.compile(
-    rf"(?:^|(?<=[ \t\r\n]))<specivo-reply\.({_BASE32_PATTERN})@([a-z0-9.-]{{1,253}})>(?=$|[ \t\r\n])",
+    rf"(?:^|(?<=[>,)\s]))<specivo-reply\.({_BASE32_PATTERN})@([a-z0-9.-]{{1,253}})>(?=$|[<,(\s])",
     re.IGNORECASE | re.ASCII,
 )
 _LOCAL_PART_RE = re.compile(r"[a-z0-9!#$%&'*+/=?^_`|~.-]{1,64}", re.IGNORECASE | re.ASCII)
@@ -45,6 +45,7 @@ class ReplyTokenKeys:
     previous_until: datetime | None = None
 
     def verification_generations(self, now: datetime) -> tuple[int, ...]:
+        """Only the immediately previous generation gets grace. A jump skips all older keys."""
         if self.generation > 1 and self.previous_until is not None and now < self.previous_until:
             return self.generation, self.generation - 1
         return (self.generation,)
@@ -54,6 +55,7 @@ class Verdict(StrEnum):
     OK = "ok"
     BAD_MAC = "bad_mac"
     EXPIRED = "expired"
+    FUTURE = "future"
     MALFORMED = "malformed"
 
 
@@ -117,7 +119,10 @@ def _valid_mac(raw: bytes, user_epoch: int, keys: ReplyTokenKeys, now: datetime)
 
 
 def verify(token: object, user_epoch: int, today: datetime, ttl_days: int, generations: ReplyTokenKeys) -> Verdict:
-    """Authenticate before reporting expiry. A positive TTL includes its final UTC day."""
+    """Authenticate before checking age in UTC days. Allow one day of clock skew.
+
+    A positive TTL includes its final day. A naive verification clock is invalid.
+    """
     if not isinstance(today, datetime) or type(ttl_days) is not int or ttl_days < 0:
         return Verdict.MALFORMED
     decoded = _decode(token)
@@ -129,20 +134,24 @@ def verify(token: object, user_epoch: int, today: datetime, ttl_days: int, gener
         if not _valid_mac(raw, user_epoch, generations, now):
             return Verdict.BAD_MAC
         age = (now.date() - _ORIGIN).days - payload.issued_day
-        if age < 0:
-            return Verdict.MALFORMED
+        if age < -1:
+            return Verdict.FUTURE
         return Verdict.EXPIRED if ttl_days and age > ttl_days else Verdict.OK
     except AttributeError, TypeError, ValueError, OverflowError, struct.error:
         return Verdict.MALFORMED
 
 
 def validate_template(template: object) -> bool:
-    """Accept an ASCII mailbox with zero or one placeholder and a local part of at most 64 octets."""
+    """Accept an ASCII mailbox with one token placeholder in its local part.
+
+    The settings UI checks whether the address equals SMTP_FROM or belongs to a user.
+    """
     if (
         not isinstance(template, str)
         or len(template) > 254
         or not template.isascii()
-        or template.count(_PLACEHOLDER) > 1
+        or template.count(_PLACEHOLDER) != 1
+        or _PLACEHOLDER not in template.rpartition("@")[0]
     ):
         return False
     address = template.replace(_PLACEHOLDER, "a" * 45)
@@ -171,21 +180,27 @@ def _address_tokens(addresses: Iterable[str], template: str) -> Iterable[str]:
             yield match[1]
 
 
-def find_tokens(addresses: Iterable[str], references: str, template: str) -> list[str]:
-    """Collect canonical, unverified candidates. Recipient-address matches come first.
+class TokenSource(StrEnum):
+    ADDRESS = "address"
+    REFERENCES = "references"
 
-    Supply bare mailbox addresses and the combined References / In-Reply-To header values.
+
+def find_tokens(addresses: Iterable[str], references: str, template: str) -> list[tuple[str, TokenSource]]:
+    """Collect canonical, unverified candidates and their sources in priority order.
+
+    The handler uses only the first candidate. Recipient addresses win over the
+    combined In-Reply-To and References headers, even if the first token fails verification.
     """
     if not validate_template(template):
         return []
-    tokens: dict[str, None] = {}
-    if _PLACEHOLDER in template and isinstance(addresses, Iterable):
+    tokens: dict[str, TokenSource] = {}
+    if isinstance(addresses, Iterable):
         for token in _address_tokens(addresses, template):
             if parse(token) is not None:
-                tokens[token.lower()] = None
+                tokens[token.lower()] = TokenSource.ADDRESS
     if isinstance(references, str):
         for match in _REFERENCE_RE.finditer(references):
             token, domain = match.groups()
             if is_mail_domain(domain.lower()) and parse(token) is not None:
-                tokens[token.lower()] = None
-    return list(tokens)
+                tokens.setdefault(token.lower(), TokenSource.REFERENCES)
+    return list(tokens.items())

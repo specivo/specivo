@@ -313,6 +313,8 @@ class TestRevokedWithTheAccount:
         resp = await client.post("/api/v1/auth/logout-all/", headers=_bearer(access))
 
         assert resp.status_code == 200, resp.text
+        await db_session.refresh(user)
+        assert user.mail_reply_epoch == 1
         assert await _answers(client, tokens) == [404, 404]
         rows = [r for r in await _rows(db_session, AuditEvent.SESSIONS_REVOKED) if r.details["reason"] == "logout_all"]
         assert [(r.user_id, r.details["calendar_feeds_revoked"]) for r in rows] == [(user.id, 2)]
@@ -331,6 +333,8 @@ class TestRevokedWithTheAccount:
         )
 
         assert resp.status_code == 200, resp.text
+        await db_session.refresh(user)
+        assert user.mail_reply_epoch == 1
         assert await _answers(client, tokens) == [404, 404]
         [row] = [r for r in await _rows(db_session, AuditEvent.PASSWORD_CHANGED) if r.user_id == user.id]
         assert row.details["calendar_feeds_revoked"] == 2
@@ -349,6 +353,8 @@ class TestRevokedWithTheAccount:
         )
 
         assert resp.status_code == 200, resp.text
+        await db_session.refresh(user)
+        assert user.mail_reply_epoch == 0
         assert await _answers(client, tokens) == [200]
         [row] = [r for r in await _rows(db_session, AuditEvent.PASSWORD_CHANGED) if r.user_id == user.id]
         assert "calendar_feeds_revoked" not in row.details
@@ -687,6 +693,8 @@ class TestAdminSignOutEverywhere:
         resp = await admin_browser_client.post(_sign_out_url(target))
 
         assert resp.json() == {"sessions_revoked": 0, "calendar_feeds_revoked": 0}
+        await db_session.refresh(target)
+        assert target.mail_reply_epoch == 1
         [row] = [r for r in await _rows(db_session, AuditEvent.MEMBER_CHANGE) if r.resource_id == target.id]
         assert row.details["action"] == "signed_out_everywhere"
 

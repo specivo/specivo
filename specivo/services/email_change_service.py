@@ -695,7 +695,7 @@ class EmailChangeService:
         now = utcnow()
         savepoint = await db.begin_nested()
         try:
-            await bump_mail_reply_epoch(db, user)
+            await bump_mail_reply_epoch(db, user.id)
             user.email = new_email
             user.email_verified_at = now
             row.confirmed_at = now
@@ -810,7 +810,7 @@ class EmailChangeService:
         now = utcnow()
         savepoint = await db.begin_nested()
         try:
-            await bump_mail_reply_epoch(db, target)
+            await bump_mail_reply_epoch(db, target.id)
             target.email = address
             target.email_verified_at = now
             await db.flush()

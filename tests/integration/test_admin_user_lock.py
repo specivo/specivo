@@ -70,6 +70,7 @@ class TestLockUser:
         db_user = await _get_user(db_session, target.id)
         assert db_user is not None
         assert db_user.status == "locked"
+        assert db_user.mail_reply_epoch == 0
 
     async def test_lock_user_with_locked_until(self, admin_browser_client: AsyncClient, db_session: AsyncSession):
         """Admin can lock a user with an optional locked_until datetime."""
@@ -134,6 +135,7 @@ class TestUnlockUser:
         db_user = await _get_user(db_session, target.id)
         assert db_user is not None
         assert db_user.status == "active"
+        assert db_user.mail_reply_epoch == 0
         assert db_user.locked_until is None
 
     async def test_unlock_already_active_user_is_idempotent(

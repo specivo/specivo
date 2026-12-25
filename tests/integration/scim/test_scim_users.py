@@ -348,6 +348,7 @@ async def test_adopting_an_unverified_account_wipes_its_credentials(
     res = (await db_session.execute(select(ScimResource).where(ScimResource.scim_id == body["id"]))).scalar_one()
     assert res.user_id == squatter.id  # adopted, so the real person can still be provisioned
     await _assert_wiped(db_session, client, squatter)
+    assert squatter.mail_reply_epoch == 1
 
 
 async def test_adopting_a_pending_account_wipes_its_credentials(
@@ -453,6 +454,7 @@ async def test_patch_active_false_deprovisions(
     assert resp.json()["active"] is False
     await db_session.refresh(user)
     assert user.status == "deactivated"
+    assert user.mail_reply_epoch == 1
     assert await _sessions(db_session, user.id) == 0
     assert await _api_keys_active(db_session, user.id) == 0
 

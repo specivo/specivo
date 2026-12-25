@@ -77,6 +77,8 @@ async def test_email_reset_revokes_every_session(client: AsyncClient, db_session
     assert resp.status_code == 200, resp.text
 
     await _assert_sessions_dead(client, db_session, user, sessions)
+    await db_session.refresh(user)
+    assert user.mail_reply_epoch == 1
 
 
 async def test_admin_api_reset_revokes_every_session(
@@ -91,6 +93,8 @@ async def test_admin_api_reset_revokes_every_session(
     assert resp.status_code == 200, resp.text
 
     await _assert_sessions_dead(client, db_session, user, sessions)
+    await db_session.refresh(user)
+    assert user.mail_reply_epoch == 1
     # The administrator's own session is untouched.
     assert (await admin_browser_client.get("/api/v1/auth/sessions/")).status_code == 200
 
@@ -102,3 +106,5 @@ async def test_cli_reset_revokes_every_session(client: AsyncClient, db_session: 
     await _reset_password(db_session, user.login, _NEW_PASSWORD)
 
     await _assert_sessions_dead(client, db_session, user, sessions)
+    await db_session.refresh(user)
+    assert user.mail_reply_epoch == 1

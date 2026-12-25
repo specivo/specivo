@@ -294,6 +294,7 @@ class ScimUserService:
         await db.flush()
         # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
         feeds = await revoke_all_feeds(db, user.id)
+        await bump_mail_reply_epoch(db, user.id)
         sessions = await SessionService().revoke_user_sessions(
             db,
             user.id,
@@ -497,7 +498,7 @@ class ScimUserService:
             owner = await self._user_with(db, User.email, attrs.email)
             if owner is not None and owner.id != user.id:
                 raise ScimError.uniqueness("Another account has this email address.")
-            await bump_mail_reply_epoch(db, user)
+            await bump_mail_reply_epoch(db, user.id)
             user.email = attrs.email
             user.email_verified_at = utcnow()
             changed.append("emails")

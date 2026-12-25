@@ -38,7 +38,8 @@ def test_expiry_boundaries(token: str) -> None:
     assert verify(token, EPOCH, NOW + timedelta(days=90), 90, KEYS) == Verdict.OK
     assert verify(token, EPOCH, NOW + timedelta(days=91), 90, KEYS) == Verdict.EXPIRED
     assert verify(token, EPOCH, NOW + timedelta(days=1000), 0, KEYS) == Verdict.OK
-    assert verify(token, EPOCH, NOW - timedelta(days=1), 0, KEYS) == Verdict.MALFORMED
+    assert verify(token, EPOCH, NOW - timedelta(days=1), 0, KEYS) == Verdict.OK
+    assert verify(token, EPOCH, NOW - timedelta(days=2), 0, KEYS) == "future"
     assert verify(token, EPOCH + 1, NOW + timedelta(days=91), 90, KEYS) == Verdict.BAD_MAC
 
 
@@ -83,6 +84,8 @@ def test_malformed_input(value: object) -> None:
         "a" * 20 + "{token}@example.com",
         "{token}{token}@example.com",
         "notify.{other}@example.com",
+        "reply@{token}.example.com",
+        "reply@example.com",
         "notify@example.com\n",
         "notify..{token}@example.com",
         "notify <{token}@example.com>",
@@ -105,19 +108,43 @@ def test_find_tokens(template: str, token: str) -> None:
     other = issue(42, 84, 0, EPOCH, NOW, KEYS)
     assert other is not None
     references = f"<thread@{domain}>\r\n <specivo-reply.{other.upper()}@{domain}> <specivo-reply.{token}@{domain}>"
-    assert find_tokens([address.upper(), address], references, template) == [token, other]
+    assert find_tokens([address.upper(), address], references, template) == [(token, "address"), (other, "references")]
     assert (
         find_tokens([address + ".invalid", f"<{address}>"], f"prefix<specivo-reply.{token}@{domain}>", template) == []
     )
     assert find_tokens([], f"<specivo-reply.{token}@-example.com>", template) == []
 
 
-def test_shared_address_and_invalid_token(token: str) -> None:
-    assert validate_template("reply@example.com")
-    assert address_for(token, "reply@example.com") == "reply@example.com"
+@pytest.mark.parametrize(
+    ("prefix", "suffix"),
+    [("", ""), ("<a@x>", ""), ("<a@x>,", ""), ("(x)", ""), ("", "<a@x>"), ("", "(comment)"), ("", ",<a@x>")],
+    ids=["alone", "adjacent", "comma", "comment", "joined-headers", "trailing-comment", "trailing-comma"],
+)
+def test_reference_msg_id_boundaries(token: str, prefix: str, suffix: str) -> None:
+    references = f"{prefix}<specivo-reply.{token}@example.org>{suffix}"
+    assert find_tokens([], references, "reply+{token}@example.org") == [(token, "references")]
+
+
+def test_empty_template_and_invalid_token(token: str) -> None:
     assert not validate_template("")
     assert address_for("invalid", "{token}@example.com") is None
-    assert find_tokens(["reply@example.com"], f"<specivo-reply.{token}@example.org>", "reply@example.com") == [token]
+    assert address_for(token, "reply@example.com") is None
+
+
+@pytest.mark.parametrize("ttl", [True, False, -1])
+def test_invalid_ttl_verdict(token: str, ttl: int) -> None:
+    assert verify(token, EPOCH, NOW, ttl, KEYS) == Verdict.MALFORMED
+
+
+def test_verify_rejects_naive_clock_and_generation_zero(token: str) -> None:
+    assert verify(token, EPOCH, NOW.replace(tzinfo=None), 90, KEYS) == Verdict.MALFORMED
+    assert verify(token, EPOCH, NOW, 90, ReplyTokenKeys(KEYS.secret_key, 0)) == Verdict.MALFORMED
+
+
+def test_generation_one_has_no_previous_generation(token: str) -> None:
+    keys = ReplyTokenKeys(KEYS.secret_key, 1, NOW + timedelta(hours=5))
+    assert keys.verification_generations(NOW) == (1,)
+    assert verify(token, EPOCH, NOW, 90, keys) == Verdict.OK
 
 
 def test_randomized_payload_round_trip_and_address_size() -> None:
@@ -134,4 +161,4 @@ def test_randomized_payload_round_trip_and_address_size() -> None:
         address = address_for(token, template)
         assert address is not None
         assert len(address.split("@")[0].encode("ascii")) <= 64
-        assert find_tokens([address], "", template) == [token]
+        assert find_tokens([address], "", template) == [(token, "address")]
