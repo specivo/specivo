@@ -1,8 +1,15 @@
 """``deliver()``: the checks every mail source runs before :func:`~specivo.services.inbound_mail.intake.accept`.
 
-In order, each read again from the database (or Valkey) for every message, so
-a switch an administrator flips takes effect at the next message, not at the
-next poll or the next process start:
+First a delivery slot: at most ``MAIL_IN_DELIVERY_CONCURRENCY`` deliveries
+run at once in one process. One more waits for a slot at most
+:data:`QUOTA_LOCK_WAIT_MS`, before it opens a transaction, so a waiter holds
+no database connection; then it is refused as temporary
+(:class:`StorageBusyError`). Deliveries from many addresses at once cannot
+use up the connection pool, whatever the per-address limits allow.
+
+Then, in order, each read again from the database (or Valkey) for every
+message, so a switch an administrator flips takes effect at the next
+message, not at the next poll or the next process start:
 
 1. Incoming mail is on (``mail_in.enabled``). While it is off nothing is
    stored, so no backlog of ``received`` rows waits to be processed the
@@ -30,9 +37,10 @@ The first two are final for this delivery; the last two are temporary
 tries again later. Then ``accept()``, which commits. A refusal leaves the
 transaction open (with the quota lock, when taken): the caller rolls back.
 
-Call it on a session with no other pending work, as ``accept()``: the source
-row is read again with ``populate_existing``, and ``accept()`` commits whatever
-else the session holds. A poller keeps its own bookkeeping (a source's state,
+Call it on a session with no other pending work and no open transaction, as
+``accept()``: an open (empty) transaction is ended before the wait for a slot,
+the source row is read again with ``populate_existing``, and ``accept()``
+commits whatever else the session holds. A poller keeps its own bookkeeping (a source's state,
 its UID cursor) in a session of its own.
 """
 
@@ -41,7 +49,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Sequence
+import weakref
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
@@ -106,7 +116,7 @@ class SourceBudgetError(DeliveryRefusedError):
 
 
 class StorageBusyError(DeliveryRefusedError):
-    """Other deliveries held the quota lock for longer than :data:`QUOTA_LOCK_WAIT_MS`."""
+    """No delivery slot, or the quota lock, came free within :data:`QUOTA_LOCK_WAIT_MS`."""
 
     reason = "storage_busy"
     temporary = True
@@ -117,6 +127,38 @@ class StorageFullError(DeliveryRefusedError):
 
     reason = "storage_full"
     temporary = True
+
+
+#: The delivery slots of each event loop (a Celery task runs on a loop of its own): its size and semaphore.
+_SLOTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def delivery_slots() -> asyncio.Semaphore:
+    """This event loop's delivery slots (``MAIL_IN_DELIVERY_CONCURRENCY``)."""
+    loop = asyncio.get_running_loop()
+    size = get_settings().mail_in_delivery_concurrency
+    held = _SLOTS.get(loop)
+    if held is None or held[0] != size:
+        held = (size, asyncio.Semaphore(size))
+        _SLOTS[loop] = held
+    return held[1]
+
+
+@asynccontextmanager
+async def _delivery_slot() -> AsyncIterator[None]:
+    slots = delivery_slots()
+    try:
+        async with asyncio.timeout(QUOTA_LOCK_WAIT_MS / 1000):
+            await slots.acquire()
+    except TimeoutError:
+        logger.warning("Incoming mail: every delivery slot is busy; the delivery waits for a retry")
+        raise StorageBusyError("no delivery slot") from None
+    try:
+        yield
+    finally:
+        slots.release()
 
 
 async def _fresh_source(session: AsyncSession, source_id: int, expected_secret: str | None) -> MailSource:
@@ -205,12 +247,17 @@ async def deliver(
     Raises a :class:`DeliveryRefusedError` with
     nothing stored, or what ``accept()`` raises when storing failed.
     """
-    if not await mail_in_enabled(session):
-        raise MailInOffError("incoming mail is off")
-    source: MailSource | None = None
-    if source_id is not None:
-        source = await _fresh_source(session, source_id, expected_secret)
-    await _check_quota(session, raw, size)
-    if source is not None:
-        await _spend_budget(source.id)
-    return await accept(session, raw, source=source, envelope_from=envelope_from, envelope_to=envelope_to, size=size)
+    if session.in_transaction():
+        await session.commit()  # empty by contract: give the connection back before waiting for a slot
+    async with _delivery_slot():
+        if not await mail_in_enabled(session):
+            raise MailInOffError("incoming mail is off")
+        source: MailSource | None = None
+        if source_id is not None:
+            source = await _fresh_source(session, source_id, expected_secret)
+        await _check_quota(session, raw, size)
+        if source is not None:
+            await _spend_budget(source.id)
+        return await accept(
+            session, raw, source=source, envelope_from=envelope_from, envelope_to=envelope_to, size=size
+        )

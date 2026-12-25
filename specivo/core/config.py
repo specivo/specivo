@@ -397,6 +397,10 @@ class Settings(BaseSettings):
     # The longest the HTTP source waits for a message's body, in seconds (408
     # after it): a sender that trickles its body cannot hold a worker.
     mail_in_http_read_seconds: float = Field(default=120.0, gt=0, le=3600)
+    # How many deliveries one process runs at once (the quota check and the
+    # store); one more waits at most a few seconds, holding no database
+    # connection, and is then refused as temporary.
+    mail_in_delivery_concurrency: int = Field(default=4, ge=1, le=64)
     # The IMAP poller (``sources.imap``, task ``poll_mail_sources``): how often
     # it runs (seconds), the most messages and the longest time it spends on
     # one mailbox per run (the rest waits for the next run), and the timeout
