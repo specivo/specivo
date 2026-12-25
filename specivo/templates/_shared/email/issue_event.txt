@@ -13,4 +13,6 @@
 {{ omitted }}
 {% endif %}{% if url %}
 {{ link_label }}: {{ url }}
+{% endif %}{% if reply_footer %}
+{{ reply_footer }}
 {% endif %}

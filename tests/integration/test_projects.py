@@ -912,3 +912,55 @@ async def test_a_manager_cannot_move_the_project_under_one_they_cannot_manage(
     # An admin may still reparent.
     resp = await client.patch("/api/v1/projects/MVM/", json={"parent_id": ids["MVH"]}, headers=admin)
     assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_reply_by_email_project_override_requires_manage_project_and_is_audited(
+    client: AsyncClient, db_session: AsyncSession, admin_token: str, user_token: str
+) -> None:
+    from specivo.models.project import Project
+    from specivo.models.security_audit import SecurityAuditLog
+    from specivo.services.security_audit_service import AuditEvent
+
+    admin = {"Authorization": f"Bearer {admin_token}"}
+    viewer = {"Authorization": f"Bearer {user_token}"}
+    created = await client.post(
+        "/api/v1/projects/",
+        json={"name": "Reply mail", "identifier": "reply-mail-project", "key": "RMP", "is_public": True},
+        headers=admin,
+    )
+    assert created.status_code == 201
+    url = "/api/v1/projects/RMP/"
+    manager, token = await _manager_of(db_session, client, "RMP", "reply_mail_manager")
+    auth = {"Authorization": f"Bearer {token}"}
+
+    assert (await client.get(url, headers=viewer)).json()["reply_by_email"] is None
+    denied = await client.patch(url, json={"reply_by_email": True}, headers=viewer)
+    assert denied.status_code == 403
+    for patch_data, expected in (
+        ({"reply_by_email": True}, True),
+        ({"description": "Mail setting remains enabled"}, True),
+        ({"reply_by_email": True}, True),
+        ({"reply_by_email": False}, False),
+        ({"reply_by_email": None}, None),
+    ):
+        response = await client.patch(url, json=patch_data, headers=auth)
+        assert response.status_code == 200, response.text
+        assert response.json()["reply_by_email"] is expected
+        assert (await client.get(url, headers=auth)).json()["reply_by_email"] is expected
+
+    project_id = created.json()["id"]
+    stored = await db_session.scalar(select(Project.settings).where(Project.id == project_id))
+    assert "reply_by_email" not in stored
+    audit = (
+        await db_session.scalars(
+            select(SecurityAuditLog)
+            .where(
+                SecurityAuditLog.event_type == AuditEvent.PROJECT_REPLY_BY_EMAIL_CHANGED,
+                SecurityAuditLog.project_id == project_id,
+            )
+            .order_by(SecurityAuditLog.id)
+        )
+    ).all()
+    assert [(row.details["old"], row.details["new"]) for row in audit] == [(None, True), (True, False), (False, None)]
+    assert all(row.user_id == manager.id and row.resource_id == project_id for row in audit)

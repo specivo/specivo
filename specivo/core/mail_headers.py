@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import re
 import uuid
+from email.headerregistry import Address
 from email.message import EmailMessage
 from email.policy import EmailPolicy
 from email.utils import formatdate, parseaddr
@@ -20,6 +21,7 @@ from html import escape
 from urllib.parse import urlsplit
 
 from specivo.core.config import get_settings, is_mail_domain
+from specivo.core.mail_reply_token import address_for
 from specivo.core.mail_text import html_to_text
 
 # Header names a caller may set on top of From/To/Subject/Date.
@@ -28,6 +30,7 @@ ALLOWED_HEADERS = frozenset(
         "Message-ID",
         "In-Reply-To",
         "References",
+        "Reply-To",
         "Auto-Submitted",
         "X-Auto-Response-Suppress",
         "X-Specivo-Loop",
@@ -139,12 +142,20 @@ def issue_email_subject(issue_key: str, subject: str) -> str:
     return f"{tag} {text}".rstrip()
 
 
-def notification_headers(*, issue_id: int, issue_key: str, project_key: str, event_type: str) -> dict[str, str]:
+def notification_headers(
+    *,
+    issue_id: int,
+    issue_key: str,
+    project_key: str,
+    event_type: str,
+    reply_token: str | None = None,
+    reply_address_template: str = "",
+) -> dict[str, str]:
     """Headers for one notification mail about an issue (``Date`` is added when sending)."""
     event = mail_event(event_type)
     root = issue_thread_root(issue_id)
     list_name = _UNSAFE_LIST_CHARS.sub("-", project_key.lower())
-    return {
+    headers = {
         "Message-ID": new_message_id(issue_id, event),
         "In-Reply-To": root,
         "References": root,
@@ -156,6 +167,11 @@ def notification_headers(*, issue_id: int, issue_key: str, project_key: str, eve
         "X-Specivo-Event": event,
         "List-Id": f"<{list_name}.{mail_domain()}>",
     }
+    if reply_token and (address := address_for(reply_token, reply_address_template)) is not None:
+        display_name = strip_crlf(f"{get_settings().app_name} {issue_key}")
+        headers["Reply-To"] = str(Address(display_name=display_name, addr_spec=address))
+        headers["References"] = f"{root} <specivo-reply.{reply_token.lower()}@{mail_domain()}>"
+    return headers
 
 
 def build_message(

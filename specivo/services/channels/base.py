@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 
@@ -35,6 +35,8 @@ class NotificationPayload:
     # The whole plain-text part of the mail, rendered next to body_html; when
     # missing, the email channel puts one together from the fields above.
     body_text: str | None = None
+    reply_token: str | None = field(default=None, repr=False)
+    reply_address_template: str = ""
 
 
 @runtime_checkable

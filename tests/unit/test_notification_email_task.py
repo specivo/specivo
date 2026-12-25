@@ -8,7 +8,9 @@ Covers:
 
 from __future__ import annotations
 
+import logging
 import smtplib
+from datetime import date
 from email import message_from_string, policy
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime
@@ -18,6 +20,7 @@ import pytest
 
 from specivo.core.config import Settings
 from specivo.core.mail_headers import notification_headers
+from specivo.core.mail_reply_token import ReplyTokenKeys, issue
 
 pytestmark = pytest.mark.unit
 
@@ -108,7 +111,7 @@ class TestNonIssueMail:
         assert msg["Message-ID"].endswith("@mail.example.com>")
         assert msg["Auto-Submitted"] == "auto-generated"
         assert msg["Date"] is not None
-        for name in ("References", "In-Reply-To", "X-Specivo-Issue", "List-Id", "X-Auto-Response-Suppress"):
+        for name in ("Reply-To", "References", "In-Reply-To", "X-Specivo-Issue", "List-Id", "X-Auto-Response-Suppress"):
             assert msg[name] is None, name
 
     def test_html_only_still_sends(self):
@@ -253,3 +256,58 @@ class TestSmtpErrors:
         retry = _run(smtp)
         retry.assert_not_called()
         assert smtp.sent
+
+
+@pytest.fixture
+def reply_mail():
+    token = issue(1, 42, 0, 0, date(2026, 12, 25), ReplyTokenKeys("k" * 64))
+    assert token is not None
+    headers = notification_headers(
+        issue_id=42,
+        issue_key="ACME-7",
+        project_key="ACME",
+        event_type="comment",
+        reply_token=token,
+        reply_address_template="notifications+{token}@example.org",
+    )
+    return token, headers
+
+
+def test_celery_task_message_omits_header_representations(reply_mail):
+    from specivo.tasks.notifications import send_notification_email
+
+    token, headers = reply_mail
+    with patch.object(send_notification_email.app, "send_task") as send_task:
+        send_notification_email.delay("reader@example.org", "Hello", "<p>Hi</p>", "Hi", headers)
+    options = send_task.call_args.kwargs
+    for value in (options["argsrepr"], options["kwargsrepr"]):
+        assert token not in value and headers["Reply-To"] not in value
+        assert str(headers) not in value
+    assert send_task.call_args.args[1][-1] == headers
+
+
+@pytest.mark.parametrize(("code", "method"), [(554, "sendmail"), (451, "sendmail"), (421, "exit")])
+def test_smtp_failure_does_not_log_echoed_reply_headers(reply_mail, caplog, code, method):
+    from specivo.tasks.notifications import NotificationEmailError, send_notification_email
+
+    token, headers = reply_mail
+    echo = str(headers).encode()
+    smtp = _FakeSMTP({method: smtplib.SMTPDataError(code, echo)})
+    with (
+        patch("specivo.tasks.notifications.get_settings", return_value=_settings()),
+        patch("specivo.tasks.notifications.smtplib.SMTP", return_value=smtp),
+        caplog.at_level(logging.DEBUG),
+    ):
+        result = send_notification_email.apply(
+            args=("reader@example.org", "Hello", "<p>Hi</p>", "Hi", headers),
+            retries=send_notification_email.max_retries,
+            throw=False,
+        )
+    if method == "sendmail":
+        assert isinstance(result.result, NotificationEmailError)
+        assert result.result.__context__ is None
+    else:
+        assert result.successful()
+    assert "SMTPDataError" in caplog.text
+    assert token not in caplog.text and headers["Reply-To"] not in caplog.text
+    assert str(headers) not in caplog.text
