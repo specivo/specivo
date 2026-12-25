@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.database import DB_SESSION
@@ -266,6 +266,7 @@ async def get_timer(
 async def start_timer(
     data: TimerStartRequest,
     request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> TimerStartOut:
@@ -275,7 +276,7 @@ async def start_timer(
     caller cannot see, 403 without the permission). The running timer's time
     is logged with the default activity, or the timer is discarded when the
     caller may no longer log time where it ran; ``replaced`` says which
-    (``None`` when no timer was running).
+    (``None`` when no timer was running, with ``HX-Trigger: sp-timer-started``).
     """
     timer, replaced = await _timer_service.start_timer_replacing(
         db,
@@ -297,6 +298,8 @@ async def start_timer(
             hours=replaced.entry.hours if replaced.entry is not None else None,
             entry_id=replaced.entry.id if replaced.entry is not None else None,
         )
+    else:
+        response.headers["HX-Trigger"] = "sp-timer-started"
     return TimerStartOut(**_timer_out(timer).model_dump(), replaced=replaced_out)
 
 

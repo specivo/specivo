@@ -19604,6 +19604,10 @@ msgstr ""
 "Таймер для %(target)s отменён без записи времени: у вас больше нет права "
 "записывать там время."
 
+#: specivo/templates/themes/default/pages/issues/_timer_start.html:14
+msgid "Timer started."
+msgstr "Таймер запущен."
+
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:23
 msgid "Start timer"
 msgstr "Запустить таймер"

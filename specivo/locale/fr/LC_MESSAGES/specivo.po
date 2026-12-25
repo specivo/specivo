@@ -19641,6 +19641,10 @@ msgstr ""
 "Le minuteur de %(target)s a été abandonné sans saisie de temps : vous ne "
 "pouvez plus saisir de temps à cet endroit."
 
+#: specivo/templates/themes/default/pages/issues/_timer_start.html:14
+msgid "Timer started."
+msgstr "Le minuteur a démarré."
+
 #: specivo/templates/themes/default/pages/issues/_timer_start.html:23
 msgid "Start timer"
 msgstr "Démarrer le minuteur"
