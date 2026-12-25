@@ -73,6 +73,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.error_text import describe_error
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -241,9 +242,12 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
         await _store(session, await _rows(session, event))
     except DBAPIError:
         raise
-    except Exception:  # notifications never fail the change itself
-        logger.exception(
-            "Could not write notifications for %s of issue %s", event.kind, getattr(event.issue, "id", None)
+    except Exception as exc:  # noqa: BLE001 - notifications never fail the change itself
+        logger.warning(
+            "Could not write notifications for %s of issue %s (%s)",
+            event.kind,
+            getattr(event.issue, "id", None),
+            describe_error(exc),
         )
 
 

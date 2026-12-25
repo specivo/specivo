@@ -19,7 +19,7 @@ from specivo.core.constants import MAX_FILES_PER_COMMENT as MAX_FILES_PER_COMMEN
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.attachment import Attachment
-from specivo.models.journal import Journal
+from specivo.models.journal import JOURNAL_SOURCE_WEB, Journal
 from specivo.services import agent_write_guard, issue_ownership
 from specivo.services.api_key_scope import acts_as_admin, admin_reaches
 from specivo.services.attachment_rights import require_can_change
@@ -147,6 +147,7 @@ class CommentService:
         reply_to_id: int | None = None,
         api_key_id: int | None = None,
         request: Request | None = None,
+        source: str = JOURNAL_SOURCE_WEB,
     ) -> CommentSave:
         """Add a comment with *files* to *issue*.
 
@@ -163,7 +164,7 @@ class CommentService:
             raise ValidationError(_("Write a comment or attach a file."), field="notes")
 
         journal = await self._journals.add_comment(
-            session, issue, user, notes, api_key_id=api_key_id, reply_to_id=reply_to_id
+            session, issue, user, notes, api_key_id=api_key_id, reply_to_id=reply_to_id, source=source
         )
         save = CommentSave(journal=journal)
         await self._add_files(session, journal, user, files, save, history_id=journal.id, request=request)
@@ -291,7 +292,7 @@ class CommentService:
             try:
                 path.unlink(missing_ok=True)
             except OSError as exc:
-                logger.warning("Could not remove uncommitted attachment file %s: %s", path, exc)
+                logger.warning("Could not remove uncommitted attachment %d (%s)", attachment.id, type(exc).__name__)
 
     @staticmethod
     def _check_count(count: int) -> None:

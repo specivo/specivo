@@ -918,6 +918,26 @@ the bundled `celery-beat` runs keep it moving: `specivo.tasks.inbound_mail.sweep
 (every minute: messages whose processing was lost or is due for a retry) and
 `specivo.tasks.inbound_mail.purge_inbound_mail` (daily). If you run your own beat scheduler, schedule both.
 
+### Replying to notification email
+
+When incoming mail and reply-by-email are enabled, a project can opt in to adding replies to issue
+notifications as top-level comments. Use the notification's reply address and send from your
+registered email address. Specivo checks that you can still see the issue and add comments when
+it processes the reply. The issue's journal API reports `source: email` for the resulting comment.
+
+By default, the sender address must match and a DMARC failure reported by a trusted receiving
+server prevents the reply from being added. Reply addresses expire after 90 days by default.
+Mail containing a private note has no reply address. The same reply delivered through several
+routes creates one comment while its inbound log entry is retained.
+
+Reply limits apply across all inbound sources. Each limit counts comments successfully added in
+the previous hour, including replies with attachments.
+
+| Variable | Default | Scope |
+|---|---|---|
+| `MAIL_IN_REPLY_USER_PER_HOUR` | `30` | Replies by one account |
+| `MAIL_IN_REPLY_ISSUE_PER_HOUR` | `60` | Replies on one issue |
+
 ## Public address (APP_URL)
 
 Specivo builds every address that leaves the instance from `APP_URL`: the links in emails, the

@@ -258,6 +258,8 @@ class AuditEvent(StrEnum):
     EMAIL_CHANGE_FAILED = "email_change_failed"
     EMAIL_CHANGED = "email_changed"
     MAIL_REPLY_ADDRESSES_REVOKED = "mail_reply_addresses_revoked"
+    MAIL_REPLY_ACCEPTED = "mail_reply_accepted"
+    MAIL_REPLY_REJECTED = "mail_reply_rejected"
     PROJECT_ANONYMOUS_PERMISSIONS_CHANGED = "project_anonymous_permissions_changed"
     ANONYMOUS_ACCESS_SWITCH_CHANGED = "anonymous_access_switch_changed"
     # Single sign-on. Details hold the provider slug, the issuer, the hashed
@@ -745,6 +747,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EMAIL_CHANGE_FAILED,
             AuditEvent.EMAIL_CHANGED,
             AuditEvent.MAIL_REPLY_ADDRESSES_REVOKED,
+            AuditEvent.MAIL_REPLY_ACCEPTED,
+            AuditEvent.MAIL_REPLY_REJECTED,
         ],
         AuditCategory.SIGN_IN,
     ),

@@ -75,6 +75,7 @@ class JournalOut(BaseModel):
     user: IdName
     notes: str | None
     is_private: bool
+    source: str = "web"
     details: list[JournalDetailOut] = Field(default_factory=list)
     reply_to_id: int | None = None
     is_resolved: bool = False

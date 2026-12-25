@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 from specivo.models.inbound_mail import CODE_RE
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-OutcomeStatus = Literal["processed", "rejected", "failed"]
+OutcomeStatus = Literal["processed", "rejected", "ignored", "failed"]
 
 
 class HandlerError(ValueError):
@@ -62,7 +62,7 @@ class Claim:
     hold a token).
     """
 
-    data: dict[str, Any] = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +85,7 @@ class Notice:
 class Outcome:
     """What a handler did with a message.
 
-    ``processed`` and ``rejected`` are final: the handler's writes and this
+    ``processed``, ``rejected`` and ``ignored`` are final: the handler's writes and this
     outcome commit together. ``failed`` is a technical failure: the handler's
     writes are rolled back and the message is retried.
     """
@@ -101,10 +101,13 @@ class Outcome:
     #: Notes for the admin log (skipped attachments and the like); never body text, tokens or secrets.
     details: dict[str, Any] = field(default_factory=dict)
 
+    #: Undo non-database work if saving the outcome or committing fails.
+    on_rollback: Callable[[], None] | None = field(default=None, repr=False, compare=False)
+
     def __post_init__(self) -> None:
-        if self.status not in ("processed", "rejected", "failed"):
+        if self.status not in ("processed", "rejected", "ignored", "failed"):
             raise HandlerError(f"Unknown outcome status {self.status!r}")
-        _check_code(self.reason, "Outcome reason", required=self.status == "rejected")
+        _check_code(self.reason, "Outcome reason", required=self.status in ("rejected", "ignored"))
         _check_code(self.trust_level, "Outcome trust level")
         _check_details(self.details)
 
@@ -198,10 +201,10 @@ def install_plugin_handlers(handlers: Iterable[tuple[str, Iterable[object]]]) ->
 
 
 def register_core_handlers() -> None:
-    """Register the handlers that ship with Specivo. Safe to call more than once.
+    """Register the handlers that ship with Specivo. Safe to call more than once."""
+    from specivo.services.inbound_mail.handlers.reply import ReplyHandler
 
-    None yet: the reply-by-email handler registers itself here once it exists.
-    """
+    register_handler(ReplyHandler())
 
 
 def get_handler(key: str) -> InboundHandler | None:

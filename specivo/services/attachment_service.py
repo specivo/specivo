@@ -22,7 +22,7 @@ from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError
 from specivo.core.sql_ids import id_in
 from specivo.models.attachment import MEETING_CONTAINER, Attachment
-from specivo.models.journal import Journal
+from specivo.models.journal import JOURNAL_SOURCE_EMAIL, Journal
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import issue_ownership
@@ -113,6 +113,48 @@ class _NullWriter:
 
     def write(self, data: bytes) -> int:
         return len(data)
+
+
+async def _record_upload(
+    session: AsyncSession,
+    attachment: Attachment,
+    project_id: int | None,
+    history: Journal | None,
+    request: Request | None,
+) -> None:
+    details = {
+        "content_type": attachment.content_type,
+        "filesize": attachment.filesize,
+        "container_type": attachment.container_type,
+        "container_id": attachment.container_id,
+        "has_description": attachment.description is not None,
+    }
+    # An email filename can carry credentials or quoted content. Index the issue
+    # so the audit reader applies its ordinary issue visibility checks.
+    if history is not None and history.source == JOURNAL_SOURCE_EMAIL:
+        details["issue_id"] = history.issue_id
+    else:
+        details["filename"] = attachment.filename
+    logger.info(
+        "Uploaded attachment %d (%s, %d bytes) to %s/%d by user %d",
+        attachment.id,
+        details.get("filename"),
+        attachment.filesize,
+        attachment.container_type,
+        attachment.container_id,
+        attachment.author_id,
+    )
+    async with best_effort_audit(session, AuditEvent.ATTACHMENT_UPLOADED, attachment_id=attachment.id):
+        await _audit.log_event(
+            session,
+            AuditEvent.ATTACHMENT_UPLOADED,
+            user_id=attachment.author_id,
+            resource_type="Attachment",
+            resource_id=attachment.id,
+            project_id=project_id,
+            details=details,
+            request=request,
+        )
 
 
 class AttachmentService:
@@ -336,9 +378,8 @@ class AttachmentService:
 
         disk_filename = self._make_disk_filename(original_filename)
         file_path = self._file_path(disk_filename)
-        file_path.write_bytes(content)
-
         try:
+            file_path.write_bytes(content)
             attachment = Attachment(
                 container_type=container_type,
                 container_id=container_id,
@@ -352,50 +393,20 @@ class AttachmentService:
             )
             session.add(attachment)
             await session.flush()
-        except Exception:
-            # Atomic cleanup: remove the file if DB insert fails
+            if issue is not None:
+                history = await journals.record_attachment_added(
+                    session, issue, author, attachment.id, original_filename, history
+                )
+                await session.flush()
+
+            await _record_upload(session, attachment, project_id, history, request)
+        except BaseException:
+            # Remove the payload if the upload cannot be recorded.
             try:  # noqa: SIM105
                 file_path.unlink(missing_ok=True)
             except OSError:
                 pass
             raise
-
-        if issue is not None:
-            history = await journals.record_attachment_added(
-                session, issue, author, attachment.id, original_filename, history
-            )
-            await session.flush()
-
-        logger.info(
-            "Uploaded attachment %d (%s, %d bytes) to %s/%d by user %d",
-            attachment.id,
-            original_filename,
-            filesize,
-            container_type,
-            container_id,
-            author.id,
-        )
-
-        # Audit log
-        async with best_effort_audit(session, "attachment_uploaded", attachment_id=attachment.id):
-            project_id = await self._resolve_project_id(session, container_type, container_id)
-            await _audit.log_event(
-                session=session,
-                event_type=AuditEvent.ATTACHMENT_UPLOADED,
-                user_id=author.id,
-                resource_type="Attachment",
-                resource_id=attachment.id,
-                project_id=project_id,
-                details={
-                    "filename": original_filename,
-                    "content_type": content_type,
-                    "filesize": filesize,
-                    "container_type": container_type,
-                    "container_id": container_id,
-                    "has_description": description is not None,
-                },
-                request=request,
-            )
 
         return AttachmentUpload(attachment=attachment, journal=history)
 
