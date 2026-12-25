@@ -441,7 +441,13 @@ async def test_process_again_rereads_the_row_so_a_purge_in_between_wins(
     row.status, row.reason = "failed", "pipeline_error"
     await db_session.commit()
     # A purge removes the file after the row was loaded, behind the loaded object's back.
-    await db_session.execute(update(InboundMessage).where(InboundMessage.id == row.id).values(raw_path=None))
+    await db_session.execute(
+        update(InboundMessage)
+        .where(InboundMessage.id == row.id)
+        .values(raw_path=None)
+        .execution_options(synchronize_session=False)
+    )
+    assert row.raw_path is not None  # the loaded object is stale
 
     with pytest.raises(ValidationError):
         await message_log.reprocess(db_session, row, actor=admin_browser_client.state.user)  # type: ignore[attr-defined]
