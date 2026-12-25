@@ -65,6 +65,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-23 — recorded the speech service connection, its webhook receiver, the hand-off registry and the polling fallback (§4).
 **Revised:** 2026-12-25 — recorded the inbound mail core: sources, the message log, `accept()`, the pipeline and its handler registry (§4), and the `get_inbound_mail_handlers` plugin hook (§10).
 **Revised:** 2026-12-25 — recorded inbound mail classification and the trusted `Authentication-Results` reader (§4).
+**Revised:** 2026-12-25 — recorded inbound mail administration: settings, per-source trust and storage share, the message log, tombstones and alerts (§4).
 **Status:** Accepted
 **Deciders:** Maintainers
 
@@ -811,6 +812,25 @@ attempts; `rejected` is final. `status` and `classification` are closed lists; `
 `trust_level` are codes handlers extend, checked only for their format. Nothing is processed or swept while the
 instance setting `mail_in.enabled` is off (`inbound_mail.settings`, the typed accessor of every `mail_in.*` key). Logs
 carry ids, statuses and reasons, never addresses, subjects or bodies.
+
+**Inbound mail administration.** The `mail_in.*` settings are written only through
+`/api/v1/admin/inbound-mail/settings/` (`settings_admin.save()`: browser session, audited as
+`mail_in_settings_changed` with the changed keys; the generic settings endpoint refuses them). Whether a message's
+`Authentication-Results` are read is fixed at intake in `inbound_messages.trust_auth_results` from the delivering
+source's `trust_auth_results` (IMAP on, HTTP off by default); mail with no source is untrusted unless the caller asks.
+Each source may keep `storage_share_mb` of raw mail (NULL: an equal share of `MAIL_IN_STORAGE_QUOTA_MB` among the
+active sources); over it a delivery is refused as temporary (`source_share_full`). Rows that hold metadata only:
+`rejected / too_large` for an authenticated HTTP body over the cap (still 413) and `rejected / unreadable` for an IMAP
+message the poller passed. The message log (`message_log`) pages by keyset on `(received_at, id)`; the raw download
+and "Process again" (final `failed` rows only) need a browser session and are audited (`inbound_message_raw_read`,
+`inbound_message_reprocessed`); recipients show reply tokens as `***`. A comment's original message is served to its
+author and to administrators, the latter audited. The daily purge writes `inbound_mail_purged` with its counts and,
+before deleting a reply row whose address may still verify, keeps a tombstone (`inbound_reply_tombstones`: handler,
+sender, dedupe key) that the reply handler treats as already handled until the reply token lifetime passes (kept for
+good with lifetime 0); the lifetime may not exceed `MAIL_IN_LOG_RETENTION_DAYS`. Clearing the header fields along with
+the raw file is one switch (`retention.CLEAR_HEADERS_WITH_RAW`, off). Administrator alerts (`health`: a source failing
+three polls in a row, once until it recovers; a message ending `failed`; over 50 `token_invalid` in ten minutes, at most
+hourly) are in-app `system` notifications with the `administrator` reason, taken once through `inbound_mail_alerts`.
 
 **Every FK leads an index.** PostgreSQL does not auto-index foreign key columns, so every FK column is the leading column of some index: its own, a composite or unique one it leads, or a partial `WHERE col IS NOT NULL` one when the column is mostly null. No index duplicates another or is led by a longer one with the same predicate. `tests/integration/test_schema_guards.py` enforces both on the migrated catalogue; its allow-list names the foreign keys of small lookup tables that need no index.
 
