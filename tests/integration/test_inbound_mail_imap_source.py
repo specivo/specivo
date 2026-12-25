@@ -304,9 +304,12 @@ async def test_a_database_error_on_one_source_does_not_stop_the_others(
     results = await poll_all(db_session, lock_engine=db_engine, run_seconds=60, connect=server.connector())
 
     assert {r.source_id: (r.stored, r.error) for r in results} == {
-        first.id: (0, "internal error"),
+        first.id: (0, imap._INTERNAL_ERROR),
         second.id: (1, None),
     }
+    failed = await _source(db_session, first.id)
+    assert (failed.consecutive_failures, failed.last_error) == (1, imap._INTERNAL_ERROR)
+    assert failed.last_polled_at is not None, "so the back-off applies to it too"
 
 
 async def test_test_connection_logs_in_and_selects_without_fetching(
@@ -787,3 +790,105 @@ async def test_a_server_that_gives_no_size_is_read_with_a_bounded_fetch(
         f"UID FETCH 1 (BODY.PEEK[]<0.{_MB + 1}>)",
         f"UID FETCH 2 (BODY.PEEK[]<0.{_MB + 1}>)",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups: refused literals on a real socket, too-large mail kept, unreadable answers
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def wire():
+    from tests.fixtures.imap_socket_server import ScriptedImapServer
+
+    servers: list[ScriptedImapServer] = []
+
+    def start(messages: dict[int, bytes]) -> ScriptedImapServer:
+        servers.append(ScriptedImapServer(messages))
+        return servers[-1]
+
+    yield start
+    for server in servers:
+        server.close()
+
+
+async def test_a_message_the_server_sends_too_much_of_is_passed_and_the_next_one_is_read(
+    db_session: AsyncSession, db_engine: AsyncEngine, wire
+) -> None:
+    from tests.fixtures import imap_socket_server
+
+    server = wire({1: _mail(1), 2: _mail(2)})
+    server.huge.add(1)  # body and header both answered with a literal far over the cap
+    source = await imap_source(
+        db_session,
+        host="127.0.0.1",
+        port=server.port,
+        tls="none",
+        username=imap_socket_server.USERNAME,
+        password=imap_socket_server.PASSWORD,
+    )
+
+    first = await poll_source(db_session, source.id, lock_engine=db_engine)
+    second = await poll_source(db_session, source.id, lock_engine=db_engine)
+
+    assert (first.too_large, first.stored, first.error) == (1, 1, None)
+    assert (second.too_large, second.stored, second.error) == (0, 0, None)
+    big, small = await _messages(db_session)
+    assert (big.status, big.reason, big.raw_path) == ("rejected", "too_large", None)
+    assert (big.from_address, big.subject) == (None, None), "no header of the message was read"
+    assert small.message_id == "<imap-2@mail.example.com>"
+    assert (await _source(db_session, source.id)).state["last_uid"] == 2
+    assert server.seen == {1, 2}
+
+
+@pytest.mark.parametrize("action", [{"after_fetch": "delete"}, {"after_fetch": "move", "move_to": "Archive"}])
+async def test_a_too_large_message_is_only_marked_seen_never_moved_or_deleted(
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+    server: FakeServer,
+    monkeypatch: pytest.MonkeyPatch,
+    action: dict[str, str],
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
+    source = await imap_source(db_session, **action)
+    server.add(_mail(1, body="z" * (_MB + 10) + "\n"))
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert result.too_large == 1
+    kept = server.message(1)
+    assert kept is not None
+    assert kept.flags == {"\\Seen"}
+    assert server.folders["Archive"].messages == []
+
+
+async def test_a_fetch_answered_in_an_unreadable_form_is_an_error_not_a_skip(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    server.unreadable.add(1)
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert result.error is not None
+    assert (await _source(db_session, source.id)).state["last_uid"] == 0
+    assert await _messages(db_session) == []
+
+
+async def test_a_large_mailbox_is_searched_in_windows(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services.inbound_mail.sources import imap_client
+
+    monkeypatch.setattr(imap_client, "SEARCH_WINDOW", 4)
+    monkeypatch.setattr(get_settings(), "mail_in_poll_batch", 3)
+    source = await imap_source(db_session)
+    for n in range(1, 11):
+        server.add(_mail(n))
+
+    first = await _poll(db_session, db_engine, server, source.id)
+
+    assert (first.stored, first.stopped) == (3, "batch")
+    searches = [c for c in server.commands if "SEARCH" in c]
+    assert searches == ["UID SEARCH UID 1:4 UNDELETED"]

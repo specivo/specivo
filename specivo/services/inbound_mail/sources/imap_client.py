@@ -35,8 +35,10 @@ import imaplib
 import re
 import socket
 import ssl
+import time
 from collections.abc import Callable, Iterable
-from typing import Any, Literal, Protocol, Self
+from io import DEFAULT_BUFFER_SIZE
+from typing import Any, Literal, NoReturn, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -52,8 +54,6 @@ ERROR_MAX = 500
 FOLDER_MAX = 200
 #: The most of a message's header block fetched (``BODY.PEEK[HEADER]<0.N>``).
 HEADER_FETCH_MAX = 256 * 1024
-#: The most server text kept in an error.
-_SERVER_TEXT_MAX = 200
 
 _HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[?[0-9A-Fa-f:.]{2,45}\]?")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -174,7 +174,11 @@ class ImapError(Exception):
 
 
 class LiteralTooLargeError(imaplib.IMAP4.abort):
-    """The server sent (or announced) a literal larger than asked for; the connection cannot go on."""
+    """The server sent (or announced) more than a command may get; the connection cannot go on."""
+
+
+class CommandDeadlineError(imaplib.IMAP4.abort):
+    """The server took longer than a command may take; the connection cannot go on."""
 
 
 class ImapConnection(Protocol):
@@ -191,8 +195,12 @@ class ImapConnection(Protocol):
     def logout(self) -> tuple[str, Any]: ...
 
 
-#: Opens a connection to the checked address, TLS included (``tls`` or ``starttls``), not logged in yet.
-Connector = Callable[[ImapConfig, float, str], ImapConnection]
+class Connector(Protocol):
+    """Opens a connection to the checked address, TLS included (``tls`` or ``starttls``), not logged in yet."""
+
+    def __call__(
+        self, config: ImapConfig, timeout: float, address: str, *, command_seconds: float | None = None
+    ) -> ImapConnection: ...
 
 
 def literal_limit() -> int:
@@ -209,6 +217,12 @@ async def resolve_address(config: ImapConfig, resolver: net_safety.Resolver | No
     """
     if get_settings().mail_in_imap_allow_private_networks:
         return config.host
+    if config.tls == "none":
+        raise ImapError(
+            "Plain-text IMAP (tls 'none') is only for an internal mail server, with "
+            "MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS=true; use tls or starttls",
+            "plain_text_public",
+        )
     try:
         addresses = await net_safety.resolve_public_addresses(config.host, config.effective_port, resolver)
     except net_safety.BlockedAddressError:
@@ -222,27 +236,133 @@ async def resolve_address(config: ImapConfig, resolver: net_safety.Resolver | No
     return str(addresses[0])
 
 
+#: What a command's answer may hold beyond its literal (the FETCH line, untagged lines), in bytes.
+ANSWER_ALLOWANCE = 64 * 1024
+#: UIDs per ``UID SEARCH`` window (:meth:`Mailbox.uids_after`).
+SEARCH_WINDOW = 10_000
+#: imaplib's own cap on one line.
+_MAXLINE: int = getattr(imaplib, "_MAXLINE", 1_000_000)
+
+
 class _Bounded:
-    """Connects to a fixed address (the host name stays for TLS) and bounds every literal read."""
+    """Connects to a fixed address (the host name stays for TLS) and bounds what each command may cost.
+
+    Per command (and for the greeting): at most :func:`literal_limit` plus
+    :data:`ANSWER_ALLOWANCE` bytes read, across every literal and line, and a
+    wall-clock deadline; every single read also waits at most the socket
+    timeout. Past either, the connection is ended (it cannot be resynchronised)
+    and :attr:`refusal` says why, since ``imaplib`` wraps the error it raised.
+    """
 
     _address: str
     _max_literal: int
+    _io_timeout: float
+    _command_seconds: float
+    _readbuf: list[bytes]
     host: str
     port: int
+    sock: socket.socket
+    #: ``literal`` or ``deadline`` once the connection was ended for it.
+    refusal: str | None = None
+
+    def _setup(self, address: str, max_literal: int, io_timeout: float, command_seconds: float) -> None:
+        self._address, self._max_literal = address, max_literal
+        self._io_timeout, self._command_seconds = io_timeout, command_seconds
+        self._start_budget()
+
+    def _start_budget(self) -> None:
+        self._deadline = time.monotonic() + self._command_seconds
+        self._spent = 0
+
+    def _command(self, name: str, *args: object) -> object:
+        self._start_budget()
+        return super()._command(name, *args)  # type: ignore[misc]
 
     def _connect_socket(self, timeout: float | None) -> socket.socket:
         return socket.create_connection((self._address, self.port), timeout)
 
+    def _refuse(self, refusal: str, message: str) -> NoReturn:
+        self.refusal = refusal
+        if refusal == "literal":
+            raise LiteralTooLargeError(message)
+        raise CommandDeadlineError(message)
+
+    def _spend(self, count: int) -> None:
+        self._spent += count
+        if self._spent > self._max_literal + ANSWER_ALLOWANCE:
+            self._refuse("literal", f"the server sent more than {self._max_literal + ANSWER_ALLOWANCE} bytes")
+
+    def _recv(self) -> bytes:
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            self._refuse("deadline", f"the server took more than {self._command_seconds:.0f}s to answer")
+        self.sock.settimeout(min(self._io_timeout, remaining))
+        try:
+            return self.sock.recv(DEFAULT_BUFFER_SIZE)
+        except TimeoutError:
+            if time.monotonic() >= self._deadline:
+                self._refuse("deadline", f"the server took more than {self._command_seconds:.0f}s to answer")
+            raise
+
+    def _next_chunk(self, used: int) -> bytes | None:
+        if used < len(self._readbuf):
+            return self._readbuf[used]
+        try:
+            chunk = self._recv()
+        except ConnectionError:
+            return None
+        if not chunk:
+            return None
+        self._readbuf.append(chunk)
+        return chunk
+
     def read(self, size: int) -> bytes:
+        """Read a literal of *size* bytes (``imaplib``'s own loop, with the bounds)."""
         if size > self._max_literal:
-            raise LiteralTooLargeError(f"the server sent a literal of {size} bytes, more than {self._max_literal}")
-        data: bytes = super().read(size)  # type: ignore[misc]
+            self._refuse("literal", f"the server announced a literal of {size} bytes, more than {self._max_literal}")
+        parts: list[bytes] = []
+        wanted = size
+        while wanted > 0:
+            chunk = self._next_chunk(len(parts))
+            if chunk is None:
+                break
+            if len(chunk) >= wanted:
+                parts.append(chunk[:wanted])
+                self._readbuf = [chunk[wanted:], *self._readbuf[len(parts) :]]
+                break
+            parts.append(chunk)
+            wanted -= len(chunk)
+        data = b"".join(parts)
+        self._spend(len(data))
         return data
+
+    def readline(self) -> bytes:
+        """Read one line (``imaplib``'s own loop, with the bounds)."""
+        parts: list[bytes] = []
+        length = 0
+        while length < _MAXLINE:
+            chunk = self._next_chunk(len(parts))
+            if chunk is None:
+                break
+            end = chunk.find(b"\n")
+            if end != -1:
+                parts.append(chunk[: end + 1])
+                self._readbuf = [chunk[end + 1 :], *self._readbuf[len(parts) :]]
+                break
+            parts.append(chunk)
+            length += len(chunk)
+        line = b"".join(parts)
+        self._spend(len(line))
+        if len(line) > _MAXLINE:
+            raise imaplib.IMAP4.error(f"got more than {_MAXLINE} bytes")
+        return line
 
 
 class _PlainConnection(_Bounded, imaplib.IMAP4):
-    def __init__(self, host: str, port: int, *, address: str, max_literal: int, timeout: float) -> None:
-        self._address, self._max_literal = address, max_literal
+    def __init__(
+        self, host: str, port: int, *, address: str, max_literal: int, timeout: float, command_seconds: float
+    ) -> None:
+        self._setup(address, max_literal, timeout, command_seconds)
         super().__init__(host, port, timeout=timeout)
 
     def _create_socket(self, timeout: float | None) -> socket.socket:
@@ -251,9 +371,17 @@ class _PlainConnection(_Bounded, imaplib.IMAP4):
 
 class _TlsConnection(_Bounded, imaplib.IMAP4_SSL):
     def __init__(
-        self, host: str, port: int, *, address: str, max_literal: int, ssl_context: ssl.SSLContext, timeout: float
+        self,
+        host: str,
+        port: int,
+        *,
+        address: str,
+        max_literal: int,
+        ssl_context: ssl.SSLContext,
+        timeout: float,
+        command_seconds: float,
     ) -> None:
-        self._address, self._max_literal = address, max_literal
+        self._setup(address, max_literal, timeout, command_seconds)
         super().__init__(host, port, ssl_context=ssl_context, timeout=timeout)
 
     def _create_socket(self, timeout: float | None) -> socket.socket:
@@ -262,18 +390,28 @@ class _TlsConnection(_Bounded, imaplib.IMAP4_SSL):
         return context.wrap_socket(self._connect_socket(timeout), server_hostname=self.host)
 
 
-def open_connection(config: ImapConfig, timeout: float, address: str) -> ImapConnection:
+def open_connection(
+    config: ImapConfig, timeout: float, address: str, *, command_seconds: float | None = None
+) -> ImapConnection:
     """Connect to *address* for *config*'s host with TLS as it says; *timeout* bounds every network step.
 
     A server whose greeting is not an IMAP greeting raises :class:`ImapError`
     (``not_imap``), without the text it sent.
     """
     context = ssl.create_default_context()
-    host, port, limit = config.host, config.effective_port, literal_limit()
+    host, port = config.host, config.effective_port
+    bounds = {
+        "address": address,
+        "max_literal": literal_limit(),
+        "timeout": timeout,
+        "command_seconds": command_seconds or get_settings().mail_in_imap_command_seconds,
+    }
     try:
         if config.tls == "tls":
-            return _TlsConnection(host, port, address=address, max_literal=limit, ssl_context=context, timeout=timeout)
-        connection = _PlainConnection(host, port, address=address, max_literal=limit, timeout=timeout)
+            return _TlsConnection(host, port, ssl_context=context, **bounds)  # type: ignore[arg-type]
+        connection = _PlainConnection(host, port, **bounds)  # type: ignore[arg-type]
+    except LiteralTooLargeError, CommandDeadlineError:
+        raise ImapError(f"{host}:{port} did not answer as an IMAP server", "not_imap") from None
     except imaplib.IMAP4.error:
         raise ImapError(f"{host}:{port} did not answer as an IMAP server", "not_imap") from None
     if config.tls == "starttls":
@@ -297,7 +435,7 @@ def _close_quietly(connection: object) -> None:
 def _ok(result: tuple[str, Any], what: str, reason: str = "imap_error") -> list[Any]:
     typ, data = result
     if typ != "OK":
-        raise ImapError(f"{what} failed: {_clip(_server_text(data))}", reason)
+        raise ImapError(f"{what} failed: {_server_text(data)}", reason)
     return list(data or [])
 
 
@@ -313,22 +451,36 @@ def _has(capabilities: Iterable[str], name: str) -> bool:
     return name.upper() in {c.upper() for c in capabilities}
 
 
+#: A refused login, without what the server said (it may echo the credentials).
+_LOGIN_REFUSED = "Login failed: the server refused the user name or password"
+
+
 class Mailbox:
     """One logged-in IMAP connection (blocking). Open with :meth:`open`, end with :meth:`close`."""
 
     def __init__(self, connection: ImapConnection) -> None:
         self._connection = connection
         self._capabilities: tuple[str, ...] = tuple(connection.capabilities)
+        #: The selected folder's ``UIDNEXT``, when the server said it.
+        self.uidnext: int | None = None
 
     @classmethod
     def open(
-        cls, config: ImapConfig, password: str, *, timeout: float, address: str, connect: Connector = open_connection
+        cls,
+        config: ImapConfig,
+        password: str,
+        *,
+        timeout: float,
+        address: str,
+        connect: Connector = open_connection,
+        command_seconds: float | None = None,
     ) -> Self:
         """Connect to *address* (from :func:`resolve_address`) and log in.
 
+        *command_seconds* bounds each command (default ``MAIL_IN_IMAP_COMMAND_SECONDS``).
         Raises :class:`ImapError`, ``OSError`` or ``ssl.SSLError``.
         """
-        connection = connect(config, timeout, address)
+        connection = connect(config, timeout, address, command_seconds=command_seconds)
         mailbox = cls(connection)
         try:
             mailbox._login(config.username, password)
@@ -349,9 +501,15 @@ class Mailbox:
                 raise ImapError("The server refuses to log in over this connection (LOGINDISABLED)", "login_failed")
             else:
                 result = self._connection.login(_quote(username), password)
-        except imaplib.IMAP4.error as exc:
-            raise ImapError(f"Login failed: {_clip(exc)}", "login_failed") from None
-        _ok(result, "Login", "login_failed")
+        except UnicodeEncodeError:
+            raise ImapError(
+                "The user name or password is not ASCII, and the server offers no AUTH=PLAIN to send it", "config"
+            ) from None
+        except imaplib.IMAP4.error:
+            self._refusal()
+            raise ImapError(_LOGIN_REFUSED, "login_failed") from None
+        if result[0] != "OK":
+            raise ImapError(_LOGIN_REFUSED, "login_failed")
         # The capabilities can change once logged in (MOVE, UIDPLUS).
         try:
             data = _ok(self._connection.capability(), "CAPABILITY")
@@ -364,25 +522,57 @@ class Mailbox:
         try:
             data = _ok(self._connection.select(encode_folder(folder)), f"Opening the folder {folder!r}")
         except imaplib.IMAP4.error as exc:
-            raise ImapError(f"Opening the folder {folder!r} failed: {_clip(exc)}") from None
+            self._refusal()
+            raise ImapError(f"Opening the folder {folder!r} failed: {exc}") from None
         _code, values = self._connection.response("UIDVALIDITY")
-        if not values or values[0] is None:
-            raise ImapError(f"The server gave no UIDVALIDITY for the folder {folder!r}")
+        if not values or values[0] is None or not bytes(values[0]).isdigit():
+            raise ImapError(f"The server gave no usable UIDVALIDITY for the folder {folder!r}")
+        _code, following = self._connection.response("UIDNEXT")
+        first = following[0] if following else None
+        self.uidnext = int(first) if first is not None and bytes(first).isdigit() else None
         count = int(data[0]) if data and data[0] and bytes(data[0]).isdigit() else 0
         return int(values[0]), count
+
+    def _refusal(self) -> None:
+        """Raise what ended the connection, when the bounds did: ``imaplib`` wraps it in a generic error."""
+        refusal = getattr(self._connection, "refusal", None)
+        if refusal == "literal":
+            raise LiteralTooLargeError("the server sent more than a command may get")
+        if refusal == "deadline":
+            raise CommandDeadlineError("the server took too long to answer")
 
     def _uid(self, command: str, *args: str) -> list:
         try:
             return _ok(self._connection.uid(command, *args), f"UID {command}")
         except imaplib.IMAP4.error as exc:
-            raise ImapError(f"UID {command} failed: {_clip(exc)}") from None
+            self._refusal()
+            raise ImapError(f"UID {command} failed: {exc}") from None
 
-    def uids_after(self, last_uid: int) -> list[int]:
-        """The UIDs above *last_uid*, ascending."""
-        data = self._uid("SEARCH", f"UID {last_uid + 1}:*")
+    def _search(self, criteria: str, above: int) -> list[int]:
+        data = self._uid("SEARCH", criteria)
         found = {int(n) for part in data if part for n in bytes(part).split() if n.isdigit()}
         # "n:*" also matches the highest UID when it is below n.
-        return sorted(uid for uid in found if uid > last_uid)
+        return sorted(uid for uid in found if uid > above)
+
+    def uids_after(self, last_uid: int, limit: int) -> list[int]:
+        """Up to *limit* UIDs above *last_uid* not flagged ``\\Deleted``, ascending.
+
+        Searched in windows of UIDs up to the folder's ``UIDNEXT``, so one
+        answer never holds every UID of a large mailbox; an empty window
+        doubles the next one, so a sparse UID range takes few searches.
+        Without ``UIDNEXT``, one search up to ``*``.
+        """
+        if self.uidnext is None:
+            return self._search(f"UID {last_uid + 1}:* UNDELETED", last_uid)[:limit]
+        found: list[int] = []
+        low, window = last_uid + 1, SEARCH_WINDOW
+        while low < self.uidnext and len(found) < limit:
+            high = min(low + window - 1, self.uidnext - 1)
+            batch = self._search(f"UID {low}:{high} UNDELETED", low - 1)
+            found.extend(uid for uid in batch if uid <= high)
+            window = window if batch else window * 2
+            low = high + 1
+        return found[:limit]
 
     def sizes(self, uids: list[int]) -> dict[int, int]:
         """``RFC822.SIZE`` of each of *uids* still there."""
@@ -418,6 +608,15 @@ class Mailbox:
     def fetch_header(self, uid: int) -> bytes | None:
         """The header block of message *uid* (at most :data:`HEADER_FETCH_MAX`), without setting ``\\Seen``."""
         return self._fetch(uid, "HEADER", HEADER_FETCH_MAX)
+
+    def exists(self, uid: int) -> bool:
+        """Whether message *uid* is still in the folder."""
+        for part in self._uid("FETCH", str(uid), "(UID)"):
+            line = part[0] if isinstance(part, tuple) else part
+            match = _UID.search(line) if isinstance(line, bytes) else None
+            if match and int(match.group(1)) == uid:
+                return True
+        return False
 
     def mark_seen(self, uid: int) -> None:
         self._uid("STORE", str(uid), "+FLAGS.SILENT", "(\\Seen)")
@@ -479,11 +678,6 @@ def _network_failure(exc: OSError, where: str) -> tuple[str, str]:
     return "network", f"Network error with {where}: {exc.strerror or type(exc).__name__}"
 
 
-def _clip(value: object) -> str:
-    """Server text for an error: one line, at most :data:`_SERVER_TEXT_MAX` characters."""
-    return _CONTROL.sub(" ", str(value)).strip()[:_SERVER_TEXT_MAX]
-
-
 def _classify(exc: BaseException, where: str) -> tuple[str, str]:
     if isinstance(exc, ImapError):
         return exc.reason, str(exc)
@@ -491,10 +685,12 @@ def _classify(exc: BaseException, where: str) -> tuple[str, str]:
         return _network_failure(exc, where)
     if isinstance(exc, LiteralTooLargeError):
         return "too_large_literal", f"The server at {where} sent more than the size cap allows"
+    if isinstance(exc, CommandDeadlineError):
+        return "timeout", f"The server at {where} took too long to answer"
     if isinstance(exc, imaplib.IMAP4.abort):
-        return "network", f"The server at {where} ended the connection: {_clip(exc)}"
+        return "network", f"The server at {where} ended the connection: {exc}"
     if isinstance(exc, imaplib.IMAP4.error):
-        return "imap_error", f"IMAP error from {where}: {_clip(exc)}"
+        return "imap_error", f"IMAP error from {where}: {exc}"
     return "internal", f"Polling {where} failed: {type(exc).__name__}"
 
 
@@ -504,7 +700,12 @@ def failure_reason(exc: BaseException) -> str:
 
 
 def describe_failure(exc: BaseException, config: ImapConfig, password: str | None) -> str:
-    """*exc* as one readable line (at most :data:`ERROR_MAX` characters), the password cut out."""
+    """*exc* as one readable line (at most :data:`ERROR_MAX` characters), the password cut out.
+
+    The exception keeps the server's whole text: the password is cut out of
+    all of it first, and only then is the line shortened, so no part of a
+    password survives at the cut.
+    """
     _reason, text = _classify(exc, f"{config.host}:{config.effective_port}")
     if password:
         text = text.replace(password, "***")

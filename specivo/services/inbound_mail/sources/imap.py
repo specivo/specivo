@@ -81,6 +81,8 @@ IMAP_PASSWORD_PURPOSE = "mail-in-imap-password"  # noqa: S105 - a purpose label,
 BACKOFF_AFTER = 3
 #: The longest wait between two polls of a failing source, in seconds.
 BACKOFF_MAX_SECONDS = 3600
+#: The longest one command of "test connection" may take (it runs in the API process), in seconds.
+CHECK_COMMAND_SECONDS = 20.0
 
 Clock = Callable[[], float]
 
@@ -271,15 +273,37 @@ async def _read(run: _Run, uid: int, size: int | None) -> tuple[bytes | None, in
     """
     cap = max_message_bytes()
     if size is not None and size > cap:
-        return await asyncio.to_thread(run.box.fetch_header, uid), size
+        return await _header(run, uid), size
     try:
         raw = await asyncio.to_thread(run.box.fetch, uid)
     except LiteralTooLargeError:  # the server ignored the range and sent more
         await _reopen(run)
-        return await asyncio.to_thread(run.box.fetch_header, uid), max(size or 0, cap + 1)
+        return await _header(run, uid), max(size or 0, cap + 1)
     if raw is not None and len(raw) > cap:  # larger than announced
         return header_block(raw), max(len(raw), size or 0)
+    if raw is None and await asyncio.to_thread(run.box.exists, uid):
+        raise ImapError(f"The server answered the fetch of message {uid} in a form this poller cannot read")
     return raw, None
+
+
+def _no_headers(run: _Run, uid: int) -> bytes:
+    """A stand-in header block for a message whose header the server would not send within the bounds.
+
+    Only Specivo's own field, naming the mailbox and the UID, so the row is
+    one of its own (dedupe) and says where the message was; nothing of the
+    message itself.
+    """
+    where = f"{run.snapshot.id}/{run.state.get('uidvalidity')}/{uid}"
+    return f"X-Specivo-Imap-Message: {where}\r\n\r\n".encode("ascii")
+
+
+async def _header(run: _Run, uid: int) -> bytes | None:
+    """The header block of message *uid*; a stand-in when the server sent more than a header may be."""
+    try:
+        return await asyncio.to_thread(run.box.fetch_header, uid)
+    except LiteralTooLargeError:
+        await _reopen(run)
+        return _no_headers(run, uid)
 
 
 async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) -> None:
@@ -298,7 +322,11 @@ async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) ->
             run.result.too_large += 1
         else:
             run.result.stored += 1
-        await asyncio.to_thread(run.box.after_fetch, run.snapshot.config, uid)
+        if accepted.too_large:
+            # Its body was never stored: only mark it seen, never move or delete it.
+            await asyncio.to_thread(run.box.mark_seen, uid)
+        else:
+            await asyncio.to_thread(run.box.after_fetch, run.snapshot.config, uid)
     run.state["last_uid"] = uid
     await _save_cursor(session, run)
 
@@ -306,7 +334,7 @@ async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) ->
 async def _read_folder(session: AsyncSession, run: _Run) -> None:
     await _open_folder(session, run)
     batch = get_settings().mail_in_poll_batch
-    uids = await asyncio.to_thread(run.box.uids_after, int(run.state.get("last_uid", 0)))
+    uids = await asyncio.to_thread(run.box.uids_after, int(run.state.get("last_uid", 0)), batch + 1)
     if len(uids) > batch:
         uids, run.result.stopped = uids[:batch], "batch"
     sizes = await asyncio.to_thread(run.box.sizes, uids)
@@ -373,17 +401,29 @@ async def poll_source(
     stub). A failure of the mailbox is recorded on the source and returned in
     :attr:`PollResult.error`; a database error is raised.
     """
-    snapshot, result = await _start(session, source_id, force=force)
-    if snapshot is None:
-        return result
     budget = clock() + get_settings().mail_in_poll_source_seconds
     until = budget if deadline is None else min(budget, deadline)
+    # The lock first, then the read: a snapshot taken before it could hold a cursor another poll moved since.
     async with try_advisory_lock(lock_engine, int(LockNamespace.MAIL_IN_SOURCE_POLL), source_id) as acquired:
         if not acquired:
-            result.skipped = "busy"
-            return result
-        await _poll(session, snapshot, result, deadline=until, clock=clock, connect=connect or open_connection)
+            return PollResult(source_id=source_id, skipped="busy")
+        snapshot, result = await _start(session, source_id, force=force)
+        if snapshot is not None:
+            await _poll(session, snapshot, result, deadline=until, clock=clock, connect=connect or open_connection)
     return result
+
+
+_INTERNAL_ERROR = "Internal error while polling (see the worker log)"
+
+
+async def _record_internal_failure(session: AsyncSession, source_id: int) -> None:
+    """Put an unexpected failure on the source too, so it shows and backs off like any other."""
+    try:
+        await _set(session, source_id, last_polled_at=utcnow())
+        await _record_failure(session, source_id, _INTERNAL_ERROR)
+    except Exception:
+        await session.rollback()
+        logger.exception("Mail source %d: the failure could not be recorded", source_id)
 
 
 async def due_source_ids(session: AsyncSession) -> list[int]:
@@ -428,7 +468,8 @@ async def poll_all(
         except Exception:
             await session.rollback()
             logger.exception("Mail source %d: the poll failed", source_id, extra={"source_id": source_id})
-            results.append(PollResult(source_id=source_id, error="internal error"))
+            results.append(PollResult(source_id=source_id, error=_INTERNAL_ERROR))
+            await _record_internal_failure(session, source_id)
         if results[-1].stopped == "disabled":
             break
     return results
@@ -460,7 +501,14 @@ async def check_connection(source: MailSource, *, connect: Connector | None = No
         return ConnectionCheck(ok=False, error=describe_failure(exc, config, password), reason=exc.reason)
 
     def _check() -> int:
-        mailbox = Mailbox.open(config, password, timeout=timeout, address=address, connect=connect or open_connection)
+        mailbox = Mailbox.open(
+            config,
+            password,
+            timeout=timeout,
+            address=address,
+            connect=connect or open_connection,
+            command_seconds=CHECK_COMMAND_SECONDS,
+        )
         try:
             _uidvalidity, count = mailbox.select(config.folder)
             return count

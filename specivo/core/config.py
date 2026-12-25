@@ -409,6 +409,10 @@ class Settings(BaseSettings):
     mail_in_poll_batch: int = Field(default=50, ge=1, le=1000)
     mail_in_poll_source_seconds: int = Field(default=60, ge=5, le=600)
     mail_in_imap_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+    # The longest one IMAP command may take in all (a 25 MB fetch on a slow
+    # line included), in seconds: a server that answers a byte at a time, each
+    # within the timeout above, cannot hold the poller.
+    mail_in_imap_command_seconds: float = Field(default=300.0, gt=0, le=3600)
     # The IMAP poller connects only to public addresses (it resolves the host
     # right before connecting); an internal mail server (a local Dovecot, a
     # server on the LAN) needs this on. An operator setting, not an admin one:

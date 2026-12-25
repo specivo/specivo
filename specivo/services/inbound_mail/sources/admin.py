@@ -27,7 +27,13 @@ from specivo.core.i18n import gettext as _
 from specivo.models.inbound_mail import MailSource, MailSourceKind
 from specivo.models.user import User
 from specivo.services.inbound_mail.sources.http import SOURCE_SECRET_PURPOSE
-from specivo.services.inbound_mail.sources.imap import IMAP_PASSWORD_PURPOSE, SourceConfigError, config_of
+from specivo.services.inbound_mail.sources.imap import (
+    IMAP_PASSWORD_PURPOSE,
+    ConnectionCheck,
+    SourceConfigError,
+    check_connection,
+    config_of,
+)
 from specivo.services.inbound_mail.sources.imap_client import ImapConfig
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -181,6 +187,16 @@ class MailSourceService:
             return
         await session.flush()
         await self._audit(session, AuditEvent.MAIL_SOURCE_UPDATED, source, actor, request, {"changes": changes})
+
+    async def check_connection(self, session: AsyncSession, source: MailSource) -> ConnectionCheck:
+        """Log in to an IMAP *source*'s mailbox and select its folder, fetching nothing and writing nothing.
+
+        Ends the session's transaction first: the check can take a while.
+        """
+        if source.kind != MailSourceKind.IMAP.value:
+            raise ValidationError(_("Only an IMAP source has a mailbox to test"), field="kind")
+        await session.commit()
+        return await check_connection(source)
 
     async def update(
         self,

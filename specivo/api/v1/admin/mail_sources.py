@@ -32,9 +32,6 @@ from fastapi import APIRouter, Depends, Request, Response
 
 from specivo.api.v1.admin import require_admin_api, require_admin_session_api
 from specivo.core.database import DbSession
-from specivo.core.exceptions import ValidationError
-from specivo.core.i18n import gettext as _
-from specivo.models.inbound_mail import MailSourceKind
 from specivo.models.user import User
 from specivo.schemas.inbound_mail import (
     ImapSourceCreate,
@@ -49,7 +46,6 @@ from specivo.schemas.inbound_mail import (
 from specivo.services.browser_session import require_browser_session
 from specivo.services.inbound_mail.sources.admin import MailSourceService
 from specivo.services.inbound_mail.sources.http import inbound_url
-from specivo.services.inbound_mail.sources.imap import check_connection
 
 router = APIRouter(prefix="/admin/mail-sources", tags=["admin"])
 _service = MailSourceService()
@@ -189,11 +185,7 @@ async def test_mail_source_connection(
     db: DbSession,
 ) -> MailSourceConnectionCheck:
     """Log in and select the folder, fetching nothing; the answer says whether it worked, or the error."""
-    source = await _service.get(db, source_id)
-    if source.kind != MailSourceKind.IMAP.value:
-        raise ValidationError(_("Only an IMAP source has a mailbox to test"), field="kind")
-    await db.commit()  # the check can take a while: hold no transaction meanwhile
-    check = await check_connection(source)
+    check = await _service.check_connection(db, await _service.get(db, source_id))
     return MailSourceConnectionCheck(ok=check.ok, error=check.error, reason=check.reason, messages=check.messages)
 
 

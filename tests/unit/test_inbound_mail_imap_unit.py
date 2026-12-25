@@ -6,6 +6,7 @@ import contextlib
 import imaplib
 import socket
 import ssl
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -112,14 +113,24 @@ class _Recorder:
         self.calls: list[tuple[str, object]] = []
 
     def ssl_class(
-        self, host: str, port: int, *, address: str, max_literal: int, ssl_context: ssl.SSLContext, timeout: float
+        self,
+        host: str,
+        port: int,
+        *,
+        address: str,
+        max_literal: int,
+        ssl_context: ssl.SSLContext,
+        timeout: float,
+        command_seconds: float,
     ) -> object:
         assert ssl_context.verify_mode == ssl.CERT_REQUIRED
         assert ssl_context.check_hostname
         self.calls.append(("IMAP4_SSL", (host, port, address, timeout)))
         return SimpleNamespace(capabilities=())
 
-    def plain_class(self, host: str, port: int, *, address: str, max_literal: int, timeout: float) -> object:
+    def plain_class(
+        self, host: str, port: int, *, address: str, max_literal: int, timeout: float, command_seconds: float
+    ) -> object:
         self.calls.append(("IMAP4", (host, port, address, timeout)))
         recorder = self
 
@@ -182,13 +193,46 @@ def _mailbox(server: FakeServer) -> Mailbox:
 
 def test_uids_after_drops_the_highest_uid_that_star_always_matches() -> None:
     server = FakeServer()
+    server.no_uidnext = True
     for n in range(3):
         server.add(f"Subject: {n}\r\n\r\nbody\r\n".encode())
     mailbox = _mailbox(server)
 
-    assert mailbox.uids_after(0) == [1, 2, 3]
-    assert mailbox.uids_after(3) == []
-    assert mailbox.uids_after(10) == []
+    assert mailbox.uids_after(0, 50) == [1, 2, 3]
+    assert mailbox.uids_after(3, 50) == []
+    assert mailbox.uids_after(10, 50) == []
+
+
+def test_uids_are_searched_in_windows_up_to_uidnext(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(imap_client, "SEARCH_WINDOW", 10)
+    server = FakeServer()
+    for n in range(35):
+        server.add(f"Subject: {n}\r\n\r\nbody\r\n".encode())
+    mailbox = _mailbox(server)
+
+    assert mailbox.uids_after(0, 5) == [1, 2, 3, 4, 5]
+    assert server.searches == 1, "one window held the batch"
+    assert mailbox.uids_after(30, 50) == [31, 32, 33, 34, 35]
+    assert [c for c in server.commands if "SEARCH" in c][-1] == "UID SEARCH UID 31:35 UNDELETED"
+
+
+def test_a_sparse_uid_range_takes_few_searches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(imap_client, "SEARCH_WINDOW", 10)
+    server = FakeServer()
+    server.folders["INBOX"].next_uid = 100_000
+    server.add(b"Subject: late\r\n\r\nbody\r\n")
+    mailbox = _mailbox(server)
+
+    assert mailbox.uids_after(0, 50) == [100_000]
+    assert server.searches < 20
+
+
+def test_deleted_messages_are_not_searched() -> None:
+    server = FakeServer()
+    server.add(b"Subject: a\r\n\r\nbody\r\n")
+    server.add(b"Subject: b\r\n\r\nbody\r\n")
+    server.message(1).flags.add("\\Deleted")
+    assert _mailbox(server).uids_after(0, 50) == [2]
 
 
 class _Answers:
@@ -473,3 +517,133 @@ def test_fetches_ask_for_a_bounded_range() -> None:
     limit = imap_client.literal_limit()
     assert f"UID FETCH 1 (BODY.PEEK[]<0.{limit}>)" in server.commands
     assert f"UID FETCH 1 (BODY.PEEK[HEADER]<0.{imap_client.HEADER_FETCH_MAX}>)" in server.commands
+
+
+# ---------------------------------------------------------------------------
+# What a hostile server can make one command cost (a real socket, real imaplib)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def scripted():
+    from tests.fixtures.imap_socket_server import ScriptedImapServer
+
+    servers: list[ScriptedImapServer] = []
+
+    def start(messages: dict[int, bytes]) -> ScriptedImapServer:
+        server = ScriptedImapServer(messages)
+        servers.append(server)
+        return server
+
+    yield start
+    for server in servers:
+        server.close()
+
+
+def _open_real(port: int, *, timeout: float = 5.0, command_seconds: float | None = None) -> Mailbox:
+    from tests.fixtures import imap_socket_server as wire
+
+    config = imap_config(host="imap.example.com", port=port, tls="none", username=wire.USERNAME)
+    mailbox = Mailbox.open(config, wire.PASSWORD, timeout=timeout, address="127.0.0.1", command_seconds=command_seconds)
+    mailbox.select("INBOX")
+    return mailbox
+
+
+_SMALL = b"Subject: small\r\nMessage-ID: <s@mail.example.com>\r\n\r\nbody\r\n"
+
+
+def test_an_oversized_literal_is_refused_through_imaplib(scripted) -> None:
+    server = scripted({1: _SMALL})
+    server.huge.add(1)
+    mailbox = _open_real(server.port)
+    with pytest.raises(imap_client.LiteralTooLargeError):
+        mailbox.fetch(1)
+
+
+def test_many_short_lines_past_the_cap_end_the_command(scripted, monkeypatch: pytest.MonkeyPatch) -> None:
+    from specivo.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
+    monkeypatch.setattr(imap_client, "ANSWER_ALLOWANCE", 1024)
+    server = scripted({1: _SMALL})
+    server.flood.add(1)  # 3000 lines of 1 KB, each far under the cap
+    mailbox = _open_real(server.port)
+    with pytest.raises(imap_client.LiteralTooLargeError):
+        mailbox.fetch(1)
+
+
+def test_a_server_dripping_bytes_meets_the_command_deadline(scripted) -> None:
+    server = scripted({1: _SMALL})
+    server.drip.add(1)  # one byte every 50 ms, each read well inside the socket timeout
+    mailbox = _open_real(server.port, timeout=5.0, command_seconds=1.0)
+    started = time.monotonic()
+    with pytest.raises(imap_client.CommandDeadlineError):
+        mailbox.fetch(1)
+    assert time.monotonic() - started < 4
+
+
+def test_a_stalled_server_meets_the_deadline_before_the_socket_timeout(scripted) -> None:
+    server = scripted({1: _SMALL})
+    server.drip.add(1)
+    server.drip_delay = 30  # one byte, then a long silence
+    mailbox = _open_real(server.port, timeout=10.0, command_seconds=1.0)
+    started = time.monotonic()
+    with pytest.raises(imap_client.CommandDeadlineError):
+        mailbox.fetch(1)
+    assert time.monotonic() - started < 4
+
+
+def test_a_bounded_connection_reads_normal_answers(scripted) -> None:
+    server = scripted({1: _SMALL, 2: _SMALL.replace(b"<s@", b"<t@")})
+    mailbox = _open_real(server.port)
+    assert mailbox.uids_after(0, 50) == [1, 2]
+    assert mailbox.sizes([1, 2]) == {1: 900, 2: 900}
+    assert mailbox.fetch(2) == _SMALL.replace(b"<s@", b"<t@")
+    assert mailbox.fetch_header(1) == _SMALL.split(b"\r\n\r\n")[0] + b"\r\n\r\n"
+    mailbox.close()
+
+
+def test_a_refused_login_never_carries_the_servers_text(scripted) -> None:
+    from tests.fixtures import imap_socket_server as wire
+
+    server = scripted({})
+    config = imap_config(host="imap.example.com", port=server.port, tls="none", username=wire.USERNAME)
+    with pytest.raises(ImapError) as refused:
+        Mailbox.open(config, "Echoed secret 77", timeout=5.0, address="127.0.0.1")
+    assert refused.value.reason == "login_failed"
+    assert "Echoed secret" not in str(refused.value)
+
+
+def test_the_password_is_cut_out_before_the_line_is_shortened() -> None:
+    # The password straddles the place where the line is cut.
+    prefix = "x" * (imap_client.ERROR_MAX - 30)
+    error = ImapError(f"Login failed: {prefix}{PASSWORD}{PASSWORD} trailing text")
+    text = describe_failure(error, imap_config(), PASSWORD)
+    assert len(text) <= imap_client.ERROR_MAX
+    for size in range(4, len(PASSWORD) + 1):
+        assert PASSWORD[:size] not in text
+
+
+@pytest.mark.usefixtures("public_only")
+async def test_plain_text_is_refused_for_a_public_host() -> None:
+    with pytest.raises(ImapError) as refused:
+        await resolve_address(imap_config(tls="none"), _resolver("8.8.4.4"))
+    assert refused.value.reason == "plain_text_public"
+
+
+def test_a_non_ascii_password_without_auth_plain_is_a_config_error() -> None:
+    server = FakeServer(capabilities=("IMAP4REV1",))
+
+    def connect(config, timeout, address, *, command_seconds=None):
+        connection = server.connector()(config, timeout, address)
+
+        def login(user: str, password: str):
+            password.encode("ascii")
+            return "OK", [b"ok"]
+
+        connection.login = login  # type: ignore[method-assign]
+        return connection
+
+    with pytest.raises(ImapError) as refused:
+        Mailbox.open(imap_config(), "Pässwort 1", timeout=5.0, address="8.8.4.4", connect=connect)
+    assert refused.value.reason == "config"

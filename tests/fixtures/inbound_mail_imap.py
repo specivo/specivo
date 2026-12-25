@@ -74,6 +74,12 @@ class FakeServer:
         self.no_sizes = False
         #: Send the whole message even when only a part was asked for.
         self.ignore_partial = False
+        #: Answer no ``UIDNEXT`` on SELECT.
+        self.no_uidnext = False
+        #: How many ``UID SEARCH`` commands were sent.
+        self.searches = 0
+        #: UIDs whose body FETCH is answered without a literal (a form the poller cannot read).
+        self.unreadable: set[int] = set()
 
     def add(self, raw: bytes, folder: str = "INBOX") -> int:
         box = self.folders[folder]
@@ -95,7 +101,9 @@ class FakeServer:
         return next((m for m in self.folders[folder].messages if m.uid == uid), None)
 
     def connector(self) -> Callable[[ImapConfig, float], FakeConnection]:
-        def connect(config: ImapConfig, timeout: float, address: str) -> FakeConnection:
+        def connect(
+            config: ImapConfig, timeout: float, address: str, *, command_seconds: float | None = None
+        ) -> FakeConnection:
             assert timeout > 0
             if self.connect_error is not None:
                 raise self.connect_error
@@ -156,10 +164,13 @@ class FakeConnection:
         return "OK", [str(len(self.server.folders[name].messages)).encode()]
 
     def response(self, code: str) -> tuple[str, list[bytes | None]]:
-        assert code == "UIDVALIDITY"
         if self.selected is None:
             return code, [None]
-        return code, [str(self.server.folders[self.selected].uidvalidity).encode()]
+        box = self.server.folders[self.selected]
+        if code == "UIDVALIDITY":
+            return code, [str(box.uidvalidity).encode()]
+        assert code == "UIDNEXT", code
+        return code, [None] if self.server.no_uidnext else [str(box.next_uid).encode()]
 
     def _box(self) -> _Folder:
         assert self.selected is not None, "no folder selected"
@@ -172,13 +183,17 @@ class FakeConnection:
         return result
 
     def _uid_search(self, criteria: str) -> tuple[str, list[object]]:
-        match = re.fullmatch(r"UID (\d+):\*", criteria)
+        match = re.fullmatch(r"UID (\d+):(\d+|\*) UNDELETED", criteria)
         assert match, criteria
+        self.server.searches += 1
         low = int(match.group(1))
-        uids = [m.uid for m in self._box().messages]
-        found = [u for u in uids if u >= low]
-        if not found and uids:
-            found = [max(uids)]  # "n:*" matches the highest UID even below n (RFC 3501)
+        live = [m.uid for m in self._box().messages if "\\Deleted" not in m.flags]
+        if match.group(2) == "*":
+            found = [u for u in live if u >= low]
+            if not found and live:
+                found = [max(live)]  # "n:*" matches the highest UID even below n (RFC 3501)
+        else:
+            found = [u for u in live if low <= u <= int(match.group(2))]
         return "OK", [" ".join(map(str, found)).encode()]
 
     def _literal(self, message: FakeMessage, items: str) -> tuple[str, bytes]:
@@ -198,12 +213,18 @@ class FakeConnection:
         for seq, message in enumerate(self._box().messages, start=1):
             if message.uid not in wanted:
                 continue
+            if items == "(UID)":
+                data.append(f"{seq} (UID {message.uid})".encode())
+                continue
             if items == "(RFC822.SIZE)":
                 if self.server.no_sizes:
                     data.append(f"{seq} (UID {message.uid})".encode())
                     continue
                 size = self.server.lie_about_size.get(message.uid, len(message.raw))
                 data.append(f"{seq} (UID {message.uid} RFC822.SIZE {size})".encode())
+                continue
+            if message.uid in self.server.unreadable:
+                data.append(f'{seq} (UID {message.uid} BODY[] "quoted")'.encode())
                 continue
             name, literal = self._literal(message, items)
             data += [(f"{seq} (UID {message.uid} {name} {{{len(literal)}}}".encode(), literal), b")"]
