@@ -13,6 +13,7 @@ from specivo.core.exceptions import AppError
 from specivo.models.user import User
 from specivo.schemas.anonymous_access import AnonymousAccessOut, AnonymousAccessProject, AnonymousAccessUpdate
 from specivo.schemas.calendar_feed import CalendarFeedsSwitch
+from specivo.schemas.external_images import ExternalImagesSettings
 from specivo.schemas.money import ReportingCurrencyOut, ReportingCurrencyUpdate
 from specivo.services.ai_billing_account_service import EMPLOYER_TAX_DEFAULT_KEY
 from specivo.services.ai_subscription_service import SELF_SERVICE_SETTING_KEY as AI_SUBSCRIPTIONS_SELF_SERVICE_KEY
@@ -28,6 +29,8 @@ from specivo.services.cross_project_suggestions import SETTING as CROSS_PROJECT_
 from specivo.services.cross_project_suggestions import instance_enabled, set_instance_opt_in
 from specivo.services.currency_service import REPORTING_CURRENCY_SETTING_KEY, CurrencyService
 from specivo.services.exchange_rate_service import EXCHANGE_RATE_SETTING_KEYS
+from specivo.services.external_images import SETTING_KEY as EXTERNAL_IMAGES_SETTING_KEY
+from specivo.services.external_images import keep_policy, policy_from_input, read_policy, set_policy
 from specivo.services.settings_service import SettingsService
 from specivo.services.sso.auth_settings import AUTH_SETTING_KEYS
 
@@ -40,6 +43,7 @@ _MANAGED_SETTINGS = {
     ANONYMOUS_ACCESS_SETTING_KEY: "/api/v1/admin/settings/anonymous-access/",
     CALENDAR_FEEDS_SETTING_KEY: "/api/v1/admin/settings/calendar-feeds/",
     CROSS_PROJECT_SUGGESTIONS: "/api/v1/admin/settings/cross-project-suggestions/",
+    EXTERNAL_IMAGES_SETTING_KEY: "/api/v1/admin/settings/external-images/",
     REPORTING_CURRENCY_SETTING_KEY: "/api/v1/admin/settings/reporting-currency/",
     AI_SUBSCRIPTIONS_SELF_SERVICE_KEY: "/api/v1/admin/ai-subscriptions/settings/",
     EMPLOYER_TAX_DEFAULT_KEY: "/api/v1/admin/ai-billing-accounts/tax-default/",
@@ -218,3 +222,48 @@ async def update_calendar_feeds_switch(
     enabled = await set_feeds_enabled(db, data.enabled, current_user, request=request)
     await db.commit()
     return CalendarFeedsSwitch(enabled=enabled)
+
+
+@router.get("/admin/settings/external-images/", response_model=ExternalImagesSettings)
+async def get_external_images(
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> ExternalImagesSettings:
+    """What happens to images from other sites in rendered Markdown (admin only)."""
+    policy = await read_policy(db)
+    return ExternalImagesSettings(mode=policy.mode, sites=[site.source for site in policy.sites])
+
+
+@router.put(
+    "/admin/settings/external-images/",
+    response_model=ExternalImagesSettings,
+    responses={
+        403: {"description": "Not an administrator, or allowing more sites with an API key or a login token"},
+        422: {"description": "A site that cannot go on the allowlist, or allowlist mode with no site"},
+    },
+)
+async def update_external_images(
+    data: ExternalImagesSettings,
+    request: Request,
+    current_user: User = Depends(require_admin_api),
+    db: AsyncSession = DB_SESSION,
+) -> ExternalImagesSettings:
+    """Block images from other sites, or allow them from the listed sites (admin only).
+
+    Sites are normalised (lower case, default port dropped, duplicates
+    removed). Every change is written to the security audit log
+    (``external_images_policy_changed``). Allowing images from more sites (turning the
+    allowlist on, or adding a site, also to the list kept while blocked) needs
+    a browser session: an API key or a
+    login token gets 403 ``api_key_not_allowed``. Blocking, or removing sites,
+    works with a key too, for incident automation.
+    """
+    policy, parsed = policy_from_input(data.mode.value, "\n".join(data.sites))
+    if policy is None:
+        raise AppError(
+            code="invalid_external_images_policy", message=" ".join(parsed.errors), status_code=422, field="sites"
+        )
+    saved = await set_policy(db, policy.mode, policy.sites, current_user, request=request)
+    await db.commit()
+    keep_policy(saved)
+    return ExternalImagesSettings(mode=saved.mode, sites=[site.source for site in saved.sites])

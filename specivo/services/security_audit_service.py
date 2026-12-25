@@ -614,6 +614,9 @@ class AuditEvent(StrEnum):
     # The instance switch ``calendar_feeds_enabled`` turned on or off: ``user_id`` the administrator;
     # ``details``: ``setting``, ``old``, ``new`` and ``active_feeds`` (the feeds whose URLs it affects).
     CALENDAR_FEEDS_SWITCH_CHANGED = "calendar_feeds_switch_changed"
+    # The external images policy (``external_images``) changed: ``user_id`` the administrator;
+    # ``details``: ``setting``, ``old_mode``, ``new_mode``, ``old_sites`` and ``new_sites``.
+    EXTERNAL_IMAGES_POLICY_CHANGED = "external_images_policy_changed"
 
 
 _VALID_EVENTS = frozenset(e.value for e in AuditEvent)
@@ -777,6 +780,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CALENDAR_FEED_REVOKED,
             AuditEvent.CALENDAR_FEEDS_REVOKED,
             AuditEvent.CALENDAR_FEEDS_SWITCH_CHANGED,
+            AuditEvent.EXTERNAL_IMAGES_POLICY_CHANGED,
             AuditEvent.CREDENTIAL_ISSUED,
             AuditEvent.CREDENTIAL_REVOKED,
         ],

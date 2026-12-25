@@ -67,6 +67,7 @@ from specivo.services.markdown_budget import (
     render_allowance,
     render_hazard,
 )
+from specivo.services.markdown_external_images import apply_current_image_policy
 from specivo.services.markdown_wiki_links import WIKI_MENTION_PATTERN as _WIKI_MENTION_PATTERN
 from specivo.services.markdown_wiki_links import (
     WikiLinkExtension,
@@ -450,7 +451,7 @@ def _render_markdown(source: str, extensions: list, issue_refs: int = 0) -> mark
         except RecursionError:
             hazard = "recursion"
         else:
-            return markupsafe.Markup(_sanitize_html(html))  # noqa: S704
+            return markupsafe.Markup(apply_current_image_policy(_sanitize_html(html)))  # noqa: S704
         finally:
             charge_render(markdown_budget._cpu_clock() - started)
     logger.warning("Markdown shown as plain text (%s, %d characters)", hazard, len(source))

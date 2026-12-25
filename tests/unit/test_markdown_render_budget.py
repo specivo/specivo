@@ -22,6 +22,13 @@ from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import activate, deactivate
 from specivo.core.middleware import MarkdownRenderBudgetMiddleware
 from specivo.services import markdown_budget, markdown_service
+from specivo.services.external_images import (
+    ExternalImagesMode,
+    ExternalImagesPolicy,
+    parse_site,
+    reset_policy,
+    use_policy,
+)
 from specivo.services.markdown_budget import (
     MAX_MARKDOWN_CHARS,
     MAX_NESTING_DEPTH,
@@ -67,6 +74,16 @@ from tests.fixtures.markdown_inputs import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _example_images_allowed():
+    """The sample documents embed images from example.com: let them stay images, as unguarded Markdown has them."""
+    allowed = ExternalImagesPolicy(ExternalImagesMode.ALLOWLIST, (parse_site("https://example.com"),))
+    token = use_policy(allowed)
+    yield
+    reset_policy(token)
+
 
 FALLBACK = 'class="sp-markdown-fallback"'
 

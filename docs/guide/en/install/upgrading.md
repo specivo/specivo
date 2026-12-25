@@ -180,6 +180,15 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 After that there is no way back except your backup.
 
+## Upgrading to 0.22.0
+
+### Images from other sites are blocked
+
+Markdown images stored on other sites no longer load. Readers see a link to the image instead, so
+their browsers do not contact the other site. The Content-Security-Policy already refused these
+images, so they showed as broken before. To show images from sites you trust, list them under
+**Admin → Settings → External images** (see [External images](external-images.md)).
+
 ## Upgrading to 0.21.0
 
 ### The bundled nginx reads the proxy settings

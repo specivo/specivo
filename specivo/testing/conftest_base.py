@@ -243,15 +243,21 @@ def pinned_lookup_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     starts empty, so the warm-up fills it, and never expires; a test that changes a
     lookup table still calls ``invalidate_lookups()`` itself. It is emptied again at
     teardown, so no copy leaks into the next test.
+
+    The external images policy, read once per worker by the middleware of every
+    request, is pinned the same way: blocked, as a test database has it.
     """
     from specivo.core import lookup_cache
+    from specivo.services import external_images
 
     lookup_cache.invalidate_lookups()
     monkeypatch.setattr(lookup_cache, "TTL_SECONDS", float("inf"))
+    external_images.keep_policy(external_images.BLOCKED, float("inf"))
     try:
         yield
     finally:
         lookup_cache.invalidate_lookups()
+        external_images.invalidate_policy()
 
 
 @pytest.fixture
@@ -463,6 +469,20 @@ def _no_glossary_rematch_queue():
     mock = MagicMock()
     with patch("specivo.tasks.glossary.rematch_glossary.apply_async", mock):
         yield mock
+
+
+@pytest.fixture(autouse=True)
+def _fresh_external_images_policy() -> Iterator[None]:
+    """Start and end every test without a worker copy of the external images policy (autouse where imported).
+
+    A save keeps the new policy in the process (``keep_policy``); without this
+    an allowlist saved by one test would show in the pages of the next.
+    """
+    from specivo.services.external_images import invalidate_policy
+
+    invalidate_policy()
+    yield
+    invalidate_policy()
 
 
 @pytest.fixture

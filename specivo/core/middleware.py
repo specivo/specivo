@@ -22,6 +22,7 @@ from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from specivo.core.csp import content_security_policy
 from specivo.core.csrf_form import extract_form_token
 
 logger = logging.getLogger(__name__)
@@ -35,27 +36,8 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     (b"x-xss-protection", b"1; mode=block"),
     (b"referrer-policy", b"strict-origin-when-cross-origin"),
     (b"permissions-policy", b"geolocation=(), microphone=(), camera=()"),
-    # CSP: 'unsafe-eval' required by Alpine.js (standard build) for inline
-    # x-data/x-on/x-bind expressions.  The CSP build was evaluated but is too
-    # restrictive for real-world templates (no :class objects, no inline
-    # ternaries, no property negation).  'unsafe-inline' needed for
-    # style-src (inline style= attributes) and script-src (inline handlers
-    # in a few legacy templates).
-    #
-    # connect-src is spelled out although default-src covers it: fetch, the
-    # live-updates WebSocket (``{prefix}/ws/``, same origin) and nothing else.
-    # CSP Level 3 makes 'self' match ws: and wss: on the page's own host and
-    # port; Chromium, Firefox and WebKit (Safari 16 and later) follow it. Older
-    # Safari refuses the socket, and the realtime client then polls instead.
-    #
-    # media-src is spelled out for the same reason: meeting recordings play in
-    # <audio>/<video> from the meeting media stream route, same origin only.
-    (
-        b"content-security-policy",
-        b"default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline';"
-        b" style-src 'self' 'unsafe-inline';"
-        b" img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-ancestors 'none'",
-    ),
+    # The policy of a request without the external images snapshot (specivo.core.csp).
+    (b"content-security-policy", content_security_policy()),
 ]
 
 
