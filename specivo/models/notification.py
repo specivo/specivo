@@ -78,6 +78,8 @@ class NotificationReason(StrEnum):
     AUTHOR = "author"
     WATCHING = "watching"
     PARTICIPANT = "participant"
+    # An instance alert every active administrator gets (incoming mail health).
+    ADMINISTRATOR = "administrator"
 
 
 class NotificationCategory(StrEnum):
@@ -129,7 +131,9 @@ TEXT_FIELDS: frozenset[str] = frozenset({"subject", "description"})
 
 
 #: What a ``system`` row may be about (``data["subject"]["type"]``), besides nothing.
-SYSTEM_SUBJECT_TYPES: frozenset[str] = frozenset({"recurring_pattern"})
+SYSTEM_SUBJECT_TYPES: frozenset[str] = frozenset(
+    {"recurring_pattern", "mail_source", "inbound_failed", "inbound_probe"}
+)
 
 
 def group_key(

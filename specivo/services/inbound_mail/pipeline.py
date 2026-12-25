@@ -55,8 +55,9 @@ from specivo.models.inbound_mail import (
     InboundMessage,
     InboundReason,
     InboundStatus,
+    MailSource,
 )
-from specivo.services.inbound_mail import notices, parse_guard, registry, storage
+from specivo.services.inbound_mail import health, notices, parse_guard, registry, storage
 from specivo.services.inbound_mail.auth_results import read_auth_results
 from specivo.services.inbound_mail.classify import classify_delivery
 from specivo.services.inbound_mail.intake import max_message_bytes
@@ -220,6 +221,7 @@ async def _claim(session: AsyncSession, message_id: int, now: datetime) -> int |
         row.processed_at = now
         await session.commit()
         _log_end(message_id, row.status, row.reason, row.handler)
+        await health.message_failed(session, message_id)
         return None
     row.status = InboundStatus.PROCESSING.value
     row.attempts += 1
@@ -277,6 +279,8 @@ async def _run(session: AsyncSession, message_id: int, attempt: int) -> ProcessR
     await _commit_outcome(session, row, outcome)
     result = ProcessResult(status=row.status, reason=row.reason, handler=row.handler)
     _log_end(message_id, result.status, result.reason, result.handler)
+    if result.reason == InboundReason.TOKEN_INVALID.value:
+        await health.token_rejected(session)
     if outcome.notice is not None:
         await notices.send_notice(session, row, outcome.notice)
     return result
@@ -302,6 +306,17 @@ async def _load(row: InboundMessage) -> ParsedMail | _Final:
         return _Final(InboundStatus.REJECTED, InboundReason.UNPARSEABLE)
 
 
+async def _source_trusts_auth_results(session: AsyncSession, source_id: int | None) -> bool:
+    """Whether ``Authentication-Results`` are read on mail from *source_id* (``trust_auth_results``).
+
+    Mail fed in by hand (no source: the operator's own command) is read as before.
+    """
+    if source_id is None:
+        return True
+    trusted = await session.scalar(select(MailSource.trust_auth_results).where(MailSource.id == source_id))
+    return bool(trusted)
+
+
 async def _classified(session: AsyncSession, mail: ParsedMail, row: InboundMessage) -> ParsedMail | _Final:
     """*mail* with its envelope and trusted authentication results, or ``ignored`` when it is not ``normal``.
 
@@ -314,7 +329,8 @@ async def _classified(session: AsyncSession, mail: ParsedMail, row: InboundMessa
     if not classification.is_normal:
         row.details = {**(row.details or {}), "classified_by": classification.signal}
         return _Final(InboundStatus.IGNORED, InboundReason(classification.kind.value))
-    auth = read_auth_results(mail, settings.authserv_ids)
+    trusted_ids = settings.authserv_ids if await _source_trusts_auth_results(session, row.source_id) else ()
+    auth = read_auth_results(mail, trusted_ids)
     row.auth_results = auth.to_json()
     row.from_address, row.from_name = mail.from_address, mail.from_name
     return dataclasses.replace(mail, auth=auth, reply_address_template=settings.reply_address_template)
@@ -440,6 +456,8 @@ async def _finish(
     await session.commit()
     result = ProcessResult(status=row.status, reason=row.reason, handler=row.handler)
     _log_end(row.id, result.status, result.reason, result.handler)
+    if status == InboundStatus.FAILED:
+        await health.message_failed(session, row.id)
     if reason == InboundReason.TOO_LARGE and row.raw_path is not None:
         await notices.send_core_refusal(session, row.id, reason, raw_path=row.raw_path)
     return result
@@ -476,6 +494,8 @@ async def _fail(
     if not getattr(result, "rowcount", 0):
         return None
     _log_end(message_id, status, stored_reason, failure.handler or None)
+    if final:
+        await health.message_failed(session, message_id)
     if final and failure.mail is not None:
         await notices.send_core_refusal(session, message_id, InboundReason.MAX_ATTEMPTS, mail=failure.mail)
     return ProcessResult(status=status, reason=stored_reason, handler=failure.handler or None)

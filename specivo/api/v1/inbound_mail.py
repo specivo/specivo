@@ -6,8 +6,7 @@ Optional headers: ``X-Specivo-Envelope-From`` and ``X-Specivo-Envelope-To``
 (repeatable, or comma-separated) with what the MTA knows of the envelope. In
 order:
 
-1. A ``Content-Length`` over ``MAIL_IN_MAX_MESSAGE_MB`` is 413; a
-   ``Content-Type`` other than ``message/rfc822`` or
+1. A ``Content-Type`` other than ``message/rfc822`` or
    ``application/octet-stream`` is 415.
 2. Requests per minute per client address over
    ``MAIL_IN_HTTP_RATE_LIMIT_PER_MINUTE`` are 429.
@@ -16,9 +15,13 @@ order:
    per address (``specivo.services.inbound_mail.sources.http``). The body is
    not read before the caller is known, and the database connection is given
    back before it is.
-4. The body: 413 as soon as it is over the size cap (never read more than one
-   chunk past it), 408 when it has not all arrived within
-   ``MAIL_IN_HTTP_READ_SECONDS``, 400 when it is empty.
+4. The body: 408 when it has not all arrived within
+   ``MAIL_IN_HTTP_READ_SECONDS``, 400 when it is empty. A message over
+   ``MAIL_IN_MAX_MESSAGE_MB`` (its ``Content-Length``, or what arrived) is 413:
+   only its header block is read (with a ``Content-Length`` over the cap, at
+   most the header block; else never more than one chunk past the cap) and it
+   is recorded in the message log as ``rejected / too_large``, metadata only,
+   through the delivery checks below (a refusal there still answers 413).
 5. The delivery checks (``specivo.services.inbound_mail.sources.delivery``):
    a secret rotated, or the source switched off, while the body was read is
    401 or 404 as above; the storage quota reached is 503 with
@@ -40,6 +43,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from dataclasses import dataclass
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
@@ -53,6 +57,7 @@ from specivo.core.exceptions import AppError
 from specivo.core.rate_limit import enforce_rate_limit
 from specivo.schemas.inbound_mail import InboundDeliveryOut
 from specivo.services.inbound_mail.intake import InactiveSourceError, max_message_bytes
+from specivo.services.inbound_mail.parsing import HEADER_BLOCK_MAX, header_block
 from specivo.services.inbound_mail.sources import http as http_source
 from specivo.services.inbound_mail.sources.delivery import (
     DeliveryRefusedError,
@@ -94,13 +99,11 @@ def _error(status: int, code: str, message: str, retry_after: int | None = None)
     return JSONResponse({"errors": [error]}, status_code=status, headers=headers)
 
 
-def _check_headers(request: Request, limit: int) -> None:
+def _check_headers(request: Request) -> int | None:
+    """The declared ``Content-Length`` (400 when it is not a number); 415 for another content type."""
     declared = request.headers.get("content-length")
-    if declared is not None:
-        if not _DIGITS.fullmatch(declared):
-            raise AppError(code="bad_request", message="Invalid Content-Length", status_code=400)
-        if int(declared) > limit:
-            raise _too_large()
+    if declared is not None and not _DIGITS.fullmatch(declared):
+        raise AppError(code="bad_request", message="Invalid Content-Length", status_code=400)
     content_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
     if content_type not in _CONTENT_TYPES:
         raise AppError(
@@ -108,16 +111,38 @@ def _check_headers(request: Request, limit: int) -> None:
             message="Send the raw message as message/rfc822",
             status_code=415,
         )
+    return int(declared) if declared is not None else None
 
 
-async def _read_body(request: Request, limit: int) -> bytes:
-    """The body, in one buffer: 413 as soon as it is over *limit*."""
+@dataclass(frozen=True, slots=True)
+class _Body:
+    """What was read: the whole message, or, for one over the cap, its start and the size it has at least."""
+
+    raw: bytes
+    too_large_size: int | None = None
+
+
+async def _read_body(request: Request, limit: int, declared: int | None) -> _Body:
+    """The body, in one buffer; for a message over *limit* only its start (at most the header block when declared)."""
+    if declared is not None and declared > limit:
+        return await _read_start(request, declared)
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > limit:
-            raise _too_large()
+            return _Body(bytes(body), too_large_size=len(body) + len(chunk))
         body += chunk
-    return bytes(body)
+    return _Body(bytes(body))
+
+
+async def _read_start(request: Request, declared: int) -> _Body:
+    """The first bytes of a message declared over the cap: enough for its header block, no more."""
+    wanted = HEADER_BLOCK_MAX + 4
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk[: wanted - len(body)]
+        if len(body) >= wanted:
+            break
+    return _Body(bytes(body), too_large_size=declared)
 
 
 def _refused(exc: DeliveryRefusedError) -> JSONResponse:
@@ -150,7 +175,7 @@ async def receive_message(source_token: str, request: Request, response: Respons
     """Store one raw message for processing (see the module docstring)."""
     settings = get_settings()
     limit = max_message_bytes()
-    _check_headers(request, limit)
+    declared = _check_headers(request)
     subject = rate_limit_subject(get_client_ip(request) or "unknown")
     await enforce_rate_limit(
         request, response, "mail_in_http", settings.mail_in_http_rate_limit_per_minute, 60, identifier=subject
@@ -167,13 +192,17 @@ async def receive_message(source_token: str, request: Request, response: Respons
     await db.commit()
     try:
         async with asyncio.timeout(settings.mail_in_http_read_seconds):
-            raw = await _read_body(request, limit)
+            body = await _read_body(request, limit, declared)
     except TimeoutError:
         logger.info("Mail source %d: the message did not arrive in time", source_id)
         return _error(408, "request_timeout", "The message took too long to arrive")
-    if not raw:
+    if body.too_large_size is not None:
+        size = max(body.too_large_size, limit + 1)
+        await _deliver(db, request, header_block(body.raw), source_id, checked_secret, request_info, size=size)
+        raise _too_large()
+    if not body.raw:
         return _error(400, "empty_body", "The request has no message")
-    return await _deliver(db, request, raw, source_id, checked_secret, request_info)
+    return await _deliver(db, request, body.raw, source_id, checked_secret, request_info)
 
 
 async def _deliver(
@@ -183,8 +212,10 @@ async def _deliver(
     source_id: int,
     checked_secret: str | None,
     request_info: dict[str, str | None],
+    *,
+    size: int | None = None,
 ) -> JSONResponse:
-    """Run the delivery checks and store *raw*; the answer for each outcome."""
+    """Run the delivery checks and store *raw* (the header block of a message of *size*); the answer for each."""
     envelope_from, envelope_to = http_source.envelope(
         request.headers.get(http_source.ENVELOPE_FROM_HEADER), request.headers.getlist(http_source.ENVELOPE_TO_HEADER)
     )
@@ -196,6 +227,7 @@ async def _deliver(
             envelope_from=envelope_from,
             envelope_to=envelope_to,
             expected_secret=checked_secret,
+            size=size,
         )
     except SourceCredentialChangedError as exc:
         await db.rollback()

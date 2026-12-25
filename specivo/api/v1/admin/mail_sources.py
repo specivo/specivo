@@ -6,7 +6,10 @@
 - ``POST   /admin/mail-sources/imap/``: create an IMAP source (mailbox settings
   and password; the password is never answered).
 - ``GET    /admin/mail-sources/{source_id}/``: one source.
-- ``PATCH  /admin/mail-sources/{source_id}/``: rename, switch on or off.
+- ``PATCH  /admin/mail-sources/{source_id}/``: rename, switch on or off, set
+  the storage share, trust ``Authentication-Results`` or not.
+- ``POST   /admin/mail-sources/{source_id}/purge-raw/``: remove the source's
+  stored raw mail of finished messages (``mail_source_raw_purged``).
 - ``PATCH  /admin/mail-sources/{source_id}/imap/``: an IMAP source's mailbox
   settings or password.
 - ``POST   /admin/mail-sources/{source_id}/test-connection/``: log in to an
@@ -17,7 +20,8 @@
 
 Global administrators only. Creating a source, rotating its secret,
 switching it on and changing an IMAP source's settings or password mint,
-reopen or redirect a way in, so they need a signed-in browser session
+reopen or redirect a way in, as does trusting a source's
+``Authentication-Results`` headers, so they need a signed-in browser session
 (``require_admin_session_api``); renaming, switching off, deleting and testing
 the connection stay possible with an admin API key. Every change is
 audited (``mail_source_*``). The logic is in
@@ -43,8 +47,9 @@ from specivo.schemas.inbound_mail import (
     MailSourceSecretRotated,
     MailSourceUpdate,
 )
+from specivo.schemas.inbound_mail_admin import MailSourcePurgedOut
 from specivo.services.browser_session import require_browser_session
-from specivo.services.inbound_mail.sources.admin import MailSourceService
+from specivo.services.inbound_mail.sources.admin import KEEP, MailSourceService
 from specivo.services.inbound_mail.sources.http import inbound_url
 
 router = APIRouter(prefix="/admin/mail-sources", tags=["admin"])
@@ -141,12 +146,41 @@ async def update_mail_source(
     admin: Annotated[User, Depends(require_admin_api)],
     db: DbSession,
 ) -> MailSourceOut:
-    """Rename or switch off with a key; switching a source on needs a signed-in session."""
+    """Rename, switch off or set the share with a key; switching on or trusting headers needs a session."""
     source = await _service.get(db, source_id)
-    if body.is_active and not source.is_active:
+    if (body.is_active and not source.is_active) or (body.trust_auth_results and not source.trust_auth_results):
         require_browser_session(admin.id)
-    await _service.update(db, source, actor=admin, name=body.name, is_active=body.is_active, request=request)
+    share: object = body.storage_share_mb if "storage_share_mb" in body.model_fields_set else KEEP
+    await _service.update(
+        db,
+        source,
+        actor=admin,
+        name=body.name,
+        is_active=body.is_active,
+        storage_share_mb=share,
+        trust_auth_results=body.trust_auth_results,
+        request=request,
+    )
     return MailSourceOut.model_validate(source)
+
+
+@router.post(
+    "/{source_id}/purge-raw/",
+    response_model=MailSourcePurgedOut,
+    summary="Remove a mail source's stored raw mail (admin only)",
+    responses={**_FORBIDDEN, **_NOT_FOUND},
+)
+async def purge_mail_source_raw(
+    source_id: int,
+    request: Request,
+    admin: Annotated[User, Depends(require_admin_api)],
+    db: DbSession,
+) -> MailSourcePurgedOut:
+    """Remove the raw files of the source's finished messages; their log rows stay. A key may: it removes data."""
+    source = await _service.get(db, source_id)
+    files = await _service.purge_raw(db, source, actor=admin, request=request)
+    await db.commit()
+    return MailSourcePurgedOut(files=files)
 
 
 @router.patch(

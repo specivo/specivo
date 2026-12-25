@@ -26,6 +26,7 @@ from specivo.services.attachment_policy import attachment_upload_refusal
 from specivo.services.attachment_service import attachment_size_limit
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.comment_service import CommentService
+from specivo.services.inbound_mail import tombstones
 from specivo.services.inbound_mail.attachments import select_attachments
 from specivo.services.inbound_mail.registry import Claim, HandlerError, InboundHandler, Notice, Outcome
 from specivo.services.inbound_mail.reply_text import extract_reply
@@ -222,7 +223,10 @@ async def _already_handled(session: AsyncSession, reply: _Reply, message_id: str
         .limit(1)
     )
     reply.details["reply_dedupe_key"] = key
-    return existing is not None
+    if existing is not None:
+        return True
+    # The row may be gone with the log retention while the reply address still works.
+    return await tombstones.tombstoned(session, handler=_KEY, sender_user_id=reply.owner.id, dedupe_key=key)
 
 
 async def _rate_limited(session: AsyncSession, issue: Issue, owner: User) -> bool:

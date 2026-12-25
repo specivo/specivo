@@ -72,7 +72,8 @@ from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.locks import try_advisory_lock
 from specivo.core.utils import utcnow
 from specivo.models.inbound_mail import MailSource, MailSourceKind
-from specivo.services.inbound_mail.intake import max_message_bytes
+from specivo.services.inbound_mail import health
+from specivo.services.inbound_mail.intake import max_message_bytes, record_unreadable
 from specivo.services.inbound_mail.parsing import delivered_to, header_block
 from specivo.services.inbound_mail.settings import mail_in_enabled
 from specivo.services.inbound_mail.sources.delivery import DeliveryRefusedError, deliver
@@ -237,17 +238,20 @@ async def _set(session: AsyncSession, source_id: int, **values: object) -> None:
 
 async def _record_failure(session: AsyncSession, source_id: int, error: str) -> None:
     await session.rollback()
-    await session.execute(
+    failures = await session.scalar(
         update(MailSource)
         .where(MailSource.id == source_id)
         .values(last_error=error, consecutive_failures=MailSource.consecutive_failures + 1)
+        .returning(MailSource.consecutive_failures)
     )
     await session.commit()
     logger.warning("Mail source %d: polling failed: %s", source_id, error, extra={"source_id": source_id})
+    await health.source_failed(session, source_id, int(failures or 0))
 
 
 async def _record_success(session: AsyncSession, source_id: int, note: str | None) -> None:
     await _set(session, source_id, last_success_at=utcnow(), last_error=note, consecutive_failures=0)
+    await health.source_recovered(session, source_id)
 
 
 async def _start(session: AsyncSession, source_id: int, *, force: bool) -> tuple[_Snapshot | None, PollResult]:
@@ -437,6 +441,9 @@ async def _pass(session: AsyncSession, run: _Run, uid: int) -> None:
         STUCK_AFTER,
         extra={"source_id": run.snapshot.id},
     )
+    # A row in the message log, so administrators see it (metadata only: nothing could be read).
+    reference = f"{run.state.get('mailbox', '')}:{run.state.get('uidvalidity', '')}:{uid}"
+    await record_unreadable(session, source_id=run.snapshot.id, reference=reference)
     run.result.passed.append(uid)
     run.state["passed"] = [*run.state.get("passed", []), uid][-PASSED_KEPT:]
     run.state["last_uid"] = uid

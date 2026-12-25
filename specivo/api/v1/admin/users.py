@@ -45,6 +45,7 @@ from specivo.services.browser_session import require_browser_session
 from specivo.services.calendar_feed_revocation import admin_revoke_feeds
 from specivo.services.email_change_service import EmailChangeService
 from specivo.services.hermes_receiver_service import HermesReceiverService
+from specivo.services.mail_reply_revocation import revoke_mail_reply_addresses
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 from specivo.services.sso.identity_service import IdentityService
 from specivo.services.user_service import UserService
@@ -521,6 +522,32 @@ async def revoke_user_calendar_feeds(
     revoked = await admin_revoke_feeds(db, target, admin, request=request)
     await db.commit()
     return CalendarFeedsRevoked(revoked=revoked)
+
+
+@router.post(
+    "/admin/users/{user_id}/reply-addresses/revoke/",
+    status_code=204,
+    summary="Revoke every reply address of a user (admin signed in only)",
+    responses={
+        403: {"description": "Not an administrator, or called with an API key or a login token"},
+        404: {"description": "No such user"},
+    },
+)
+async def revoke_user_reply_addresses(
+    user_id: int,
+    request: Request,
+    admin: Annotated[User, Depends(require_admin_session_api)],
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """Every reply address in the person's earlier notifications stops working; new ones work.
+
+    Audited as ``mail_reply_addresses_revoked``. Needs an administrator in a
+    browser session.
+    """
+    target = await _get_user_or_404(db, user_id)
+    await revoke_mail_reply_addresses(db, target, admin, request)
+    await db.commit()
+    return Response(status_code=204)
 
 
 @router.post(

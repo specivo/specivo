@@ -6,6 +6,12 @@ An IMAP source keeps its mailbox settings in ``config`` and its password,
 encrypted, in ``secret``; the password is never read back. Changing where the
 password goes (host, port, TLS mode, user name) needs the password again, so
 the stored one is never sent to a server it was not entered for.
+Each source has a share of the raw mail storage (``storage_share_mb``; unset,
+an equal share of ``MAIL_IN_STORAGE_QUOTA_MB``) and says whether
+``Authentication-Results`` headers on its mail are read (``trust_auth_results``:
+on for a new IMAP source, off for a new HTTP source, whose secret holder could
+write one). :meth:`MailSourceService.purge_raw` removes a source's stored raw
+mail of finished messages, freeing its share (``mail_source_raw_purged``).
 Deleting a source keeps its messages (their ``source_id`` is cleared). Every
 change is audited (``mail_source_*``) with ids, name and kind only, never the
 token or the secret. The routes decide who may call what
@@ -14,18 +20,28 @@ token or the secret. The routes decide who may call what
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import secret_box
+from specivo.core.config import get_settings
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.models.inbound_mail import MailSource, MailSourceKind
+from specivo.models.inbound_mail import (
+    FINAL_STATUSES,
+    InboundMailAlert,
+    InboundMessage,
+    InboundStatus,
+    MailSource,
+    MailSourceKind,
+)
 from specivo.models.user import User
+from specivo.services.inbound_mail import health, retention
 from specivo.services.inbound_mail.sources.http import SOURCE_SECRET_PURPOSE
 from specivo.services.inbound_mail.sources.imap import (
     IMAP_PASSWORD_PURPOSE,
@@ -42,6 +58,11 @@ if TYPE_CHECKING:
 
 NAME_MAX = 100
 PASSWORD_MAX = 1024
+#: Rows per batch of a source's raw mail purge.
+PURGE_BATCH = 500
+
+#: Leave the storage share as it is (``update()``); None sets an equal share.
+KEEP = object()
 
 _audit = SecurityAuditService()
 
@@ -67,6 +88,37 @@ def clean_password(password: str) -> str:
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in password):
         raise ValidationError(_("Password must not contain control characters"), field="password")
     return password
+
+
+def clean_storage_share(value: object) -> int | None:
+    """A storage share in MB (0 up to the quota), or None for an equal share; ``ValidationError`` otherwise."""
+    if value is None:
+        return None
+    quota = get_settings().mail_in_storage_quota_mb
+    if type(value) is not int or not 0 <= value <= quota:
+        raise ValidationError(
+            _("Enter a whole number of MB from 0 to %(max)d, or leave it empty for an equal share") % {"max": quota},
+            field="storage_share_mb",
+        )
+    return value
+
+
+def _apply_name(source: MailSource, name: str | None) -> list[str]:
+    if name is None:
+        return []
+    cleaned = clean_name(name)
+    if cleaned == source.name:
+        return []
+    source.name = cleaned
+    return ["name"]
+
+
+def _finished():
+    """Messages whose file nothing will read again: final, or failed with no retry waiting."""
+    return or_(
+        InboundMessage.status.in_([status.value for status in FINAL_STATUSES]),
+        and_(InboundMessage.status == InboundStatus.FAILED.value, InboundMessage.next_attempt_at.is_(None)),
+    )
 
 
 @dataclass(frozen=True)
@@ -119,6 +171,7 @@ class MailSourceService:
             config={},
             state={},
             created_by_id=actor.id if actor is not None else None,
+            trust_auth_results=False,
         )
         session.add(source)
         await session.flush()
@@ -146,6 +199,7 @@ class MailSourceService:
             config=config.model_dump(mode="json"),
             state={},
             created_by_id=actor.id if actor is not None else None,
+            trust_auth_results=True,
         )
         session.add(source)
         await session.flush()
@@ -206,25 +260,67 @@ class MailSourceService:
         actor: User | None,
         name: str | None = None,
         is_active: bool | None = None,
+        storage_share_mb: int | None | object = KEEP,
+        trust_auth_results: bool | None = None,
         request: Request | None = None,
     ) -> None:
-        """Rename *source* or switch it on or off; audited when something changed."""
-        changes: list[str] = []
-        if name is not None:
-            cleaned = clean_name(name)
-            if cleaned != source.name:
-                source.name = cleaned
-                changes.append("name")
+        """Rename *source*, switch it on or off, set its storage share or header trust; audited when changed."""
+        changes = _apply_name(source, name)
         if is_active is not None and is_active != source.is_active:
             source.is_active = is_active
             changes.append("is_active")
+        if storage_share_mb is not KEEP:
+            share = clean_storage_share(storage_share_mb)
+            if share != source.storage_share_mb:
+                source.storage_share_mb = share
+                changes.append("storage_share_mb")
+        if trust_auth_results is not None and trust_auth_results != source.trust_auth_results:
+            source.trust_auth_results = trust_auth_results
+            changes.append("trust_auth_results")
         if not changes:
             return
         await session.flush()
         extra: dict[str, object] = {"changes": changes}
-        if "is_active" in changes:
-            extra["is_active"] = source.is_active
+        for key in ("is_active", "storage_share_mb", "trust_auth_results"):
+            if key in changes:
+                extra[key] = getattr(source, key)
         await self._audit(session, AuditEvent.MAIL_SOURCE_UPDATED, source, actor, request, extra)
+
+    async def purge_raw(
+        self, session: AsyncSession, source: MailSource, *, actor: User | None, request: Request | None = None
+    ) -> int:
+        """Remove the stored raw mail of *source*'s finished messages; returns how many files. Does not commit.
+
+        A message still waiting to be processed keeps its file. The rows stay,
+        changed as the retention purge changes them (``retention.raw_purged_values``).
+        """
+        removed = 0
+        while True:
+            rows = (
+                await session.execute(
+                    select(InboundMessage.id, InboundMessage.raw_path)
+                    .where(InboundMessage.source_id == source.id, InboundMessage.raw_path.is_not(None), _finished())
+                    .order_by(InboundMessage.id)
+                    .limit(PURGE_BATCH)
+                    .with_for_update(skip_locked=True)
+                )
+            ).all()
+            if not rows:
+                break
+            gone = await asyncio.to_thread(retention.delete_files, [str(path) for _id, path in rows])
+            ids = [row_id for row_id, path in rows if str(path) in gone]
+            if ids:
+                await session.execute(
+                    update(InboundMessage)
+                    .where(InboundMessage.id.in_(ids))
+                    .values(**retention.raw_purged_values())
+                    .execution_options(synchronize_session=False)
+                )
+            removed += len(ids)
+            if len(ids) < len(rows) or len(rows) < PURGE_BATCH:
+                break
+        await self._audit(session, AuditEvent.MAIL_SOURCE_RAW_PURGED, source, actor, request, {"files": removed})
+        return removed
 
     async def rotate_secret(
         self, session: AsyncSession, source: MailSource, *, actor: User | None, request: Request | None = None
@@ -243,6 +339,9 @@ class MailSourceService:
     ) -> None:
         """Delete *source*; its messages stay, without a source."""
         await self._audit(session, AuditEvent.MAIL_SOURCE_DELETED, source, actor, request)
+        await session.execute(
+            delete(InboundMailAlert).where(InboundMailAlert.key == health.source_alert_key(source.id))
+        )
         await session.execute(delete(MailSource).where(MailSource.id == source.id))
         await session.flush()
 
