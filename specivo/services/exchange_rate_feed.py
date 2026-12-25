@@ -56,10 +56,9 @@ import ipaddress
 import json
 import logging
 import re
-import socket
 import urllib.request
 import xml.etree.ElementTree as ET
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -67,6 +66,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+
+from specivo.core.net_safety import Resolver, is_public_address, system_resolver, unwrap_ipv4
 
 logger = logging.getLogger(__name__)
 
@@ -89,8 +90,6 @@ _XML_DECL_ENCODING = re.compile(r"^\s*<\?xml[^>]*\bencoding\s*=\s*[\"']([^\"']+)
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _NUMERIC_LABEL = re.compile(r"^(0[xX][0-9a-fA-F]*|[0-9]+)$")
 _OTHER_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00")
-
-Resolver = Callable[[str, int], Awaitable[list[str]]]
 
 
 class FeedError(Exception):
@@ -138,24 +137,14 @@ def is_noncanonical_numeric_host(host: str) -> bool:
 def is_forbidden_address(address: str, *, allow_private: bool) -> bool:
     """Whether the fetch must not contact *address* (an IP address string).
 
-    Link-local and cloud metadata addresses always; loopback, private,
-    unique-local, unspecified, multicast and reserved ones unless
-    *allow_private*. IPv4-mapped and NAT64 forms count as their IPv4 address.
+    Link-local and cloud metadata addresses are always blocked, including
+    through embedded IPv4 forms. Other addresses use the shared public-address
+    policy unless the operator opts in to private networks.
     """
     from specivo.services.sso.http import is_blocked_address
 
-    if is_blocked_address(address):
-        return True
-    if allow_private:
-        return False
     ip = ipaddress.ip_address(address.split("%", 1)[0])
-    candidates: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [ip]
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        candidates.append(ip.ipv4_mapped)
-    return any(
-        c.is_private or c.is_loopback or c.is_link_local or c.is_unspecified or c.is_multicast or c.is_reserved
-        for c in candidates
-    )
+    return is_blocked_address(str(unwrap_ipv4(ip))) or (not allow_private and not is_public_address(ip))
 
 
 def validate_feed_url(url: str) -> str:
@@ -165,8 +154,6 @@ def validate_feed_url(url: str) -> str:
     numeric host, no link-local or metadata IP literal. Where a host name
     leads is checked when the feed is fetched.
     """
-    from specivo.services.sso.http import is_blocked_address
-
     text = (url or "").strip()
     if len(text) > 500:
         raise ValueError("The URL is too long (500 characters at most)")
@@ -178,17 +165,12 @@ def validate_feed_url(url: str) -> str:
     if is_noncanonical_numeric_host(parts.hostname):
         raise ValueError("That address cannot be used")
     try:
-        blocked = is_blocked_address(parts.hostname)
+        blocked = is_forbidden_address(parts.hostname, allow_private=True)
     except ValueError:
         blocked = False  # a host name; checked when it is resolved
     if blocked:
         raise ValueError("That address cannot be used")
     return text
-
-
-async def _resolve_host(host: str, port: int) -> list[str]:
-    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    return [str(info[4][0]) for info in infos]
 
 
 ProxyFor = Callable[[str], "str | None"]
@@ -510,7 +492,7 @@ async def fetch_feed(
     else:
         guarded = _FeedGuardTransport(
             httpx.AsyncHTTPTransport(retries=0),
-            resolver=resolver or _resolve_host,
+            resolver=resolver or system_resolver,
             allow_private=allow_private,
             proxy_for=proxy_for or _environment_proxy,
             proxied=lambda proxy: httpx.AsyncHTTPTransport(retries=0, proxy=proxy),

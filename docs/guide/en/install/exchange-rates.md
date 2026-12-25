@@ -124,15 +124,17 @@ fails with "Could not reach the feed" and nothing else is affected.
 Specivo reads the ECB XML and the Frankfurter v1 and v2 JSON formats, in UTF-8. The address must be
 `http://` or `https://`.
 
-**Which addresses the fetch may reach.** Every request, and every redirect (at most three), is
-checked where it really goes: the host name is resolved and each address it resolves to is checked,
-and the connection is made to the checked address.
+**Which addresses the fetch may reach.** Each request, including redirects (at most three),
+checks every address returned by the host lookup. Direct connections use one of those checked
+addresses, keeping the original hostname for HTTPS certificate verification.
 
 - Link-local and cloud metadata addresses (such as `169.254.169.254`) are always refused.
 - Loopback and private addresses (`127.0.0.1`, `10.x`, `172.16-31.x`, `192.168.x`, `fd00::/8`) are
   refused too, unless the operator sets `EXCHANGE_RATE_FEED_ALLOW_PRIVATE_NETWORKS=true` in `.env`.
   Set it when your Frankfurter instance runs on your internal network. It is an environment setting
   on purpose: the admin page cannot open internal addresses.
+- The check also applies to IPv4 addresses carried inside IPv6, including mapped, compatible, 6to4
+  and well-known NAT64 addresses. Site-local IPv6 and local-use NAT64 are treated as non-public.
 - Numeric host spellings other than an ordinary address (`0x7f.1`, `2130706433`) are refused.
 - Behind a proxy (`HTTPS_PROXY`), the proxy is chosen again for every redirect, and the target host
   is resolved and checked on the server before the request goes to the proxy. A host that does not
