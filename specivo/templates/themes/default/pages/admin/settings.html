@@ -148,6 +148,8 @@
   <p class="sp-mb-md" data-testid="external-images-state">
     {% if external_images.mode.value == 'allowlist' %}
     <strong>{% trans count=external_images.sites|length %}Images load from {{ count }} site; images from any other site are blocked.{% pluralize %}Images load from {{ count }} sites; images from any other site are blocked.{% endtrans %}</strong>
+    {% elif external_images.mode.value == 'copy' %}
+    <strong>{% trans %}Images from other sites are copied into Specivo.{% endtrans %}</strong>
     {% else %}
     <strong>{% trans %}Images from other sites are blocked.{% endtrans %}</strong>
     {% endif %}

@@ -4,7 +4,10 @@ An image on another site tells that site who reads the page (address,
 browser, time), so by default Specivo shows a link to it instead of loading
 it (``blocked``). An administrator may name sites whose images load inline
 (``allowlist``); the Content-Security-Policy ``img-src`` then lists exactly
-those sites, and images from anywhere else still get the link.
+those sites, and images from anywhere else still get the link. In ``copy``
+mode the worker downloads every other image once and Specivo serves its copy
+(``specivo.services.external_image_copies``), so readers never contact the
+other site; the listed sites still load directly.
 
 The policy is one instance setting, a JSON object ``{"mode": ..., "sites":
 [...]}``. ``mode`` is an enum that can grow (copying images into Specivo is
@@ -67,6 +70,9 @@ class ExternalImagesMode(StrEnum):
 
     BLOCKED = "blocked"
     ALLOWLIST = "allowlist"
+    # Specivo downloads the image once (in the worker, never in a request) and serves its copy;
+    # images from the listed sites still load from there.
+    COPY = "copy"
 
 
 class SiteError(ValueError):
@@ -111,7 +117,7 @@ class ExternalImagesPolicy:
     @property
     def active_sites(self) -> tuple[AllowedSite, ...]:
         """The sites whose images load: the list in ``allowlist`` mode, none otherwise."""
-        return self.sites if self.mode is ExternalImagesMode.ALLOWLIST else ()
+        return self.sites if self.mode is not ExternalImagesMode.BLOCKED else ()
 
     def csp_sources(self) -> tuple[str, ...]:
         """The ``img-src`` sources this policy adds to ``'self' data:``."""
@@ -406,8 +412,11 @@ def widens(old: ExternalImagesPolicy, new: ExternalImagesPolicy) -> bool:
 
     A site added while images are blocked counts too: the list is kept, so a
     later switch to the allowlist would turn on sites its author never saw added.
+    Turning copying on counts as well: from then on the server fetches from
+    any site an author names.
     """
-    return not set(new.active_sites) <= set(old.active_sites) or not set(new.sites) <= set(old.sites)
+    copies_now = new.mode is ExternalImagesMode.COPY and old.mode is not ExternalImagesMode.COPY
+    return copies_now or not set(new.active_sites) <= set(old.active_sites) or not set(new.sites) <= set(old.sites)
 
 
 async def set_policy(

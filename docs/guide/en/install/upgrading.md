@@ -189,6 +189,14 @@ their browsers do not contact the other site. The Content-Security-Policy alread
 images, so they showed as broken before. To show images from sites you trust, list them under
 **Admin → Settings → External images** (see [External images](external-images.md)).
 
+### Images from other sites can be copied into Specivo (migration `0229`)
+
+The external images setting has a third mode, **Copied into Specivo**: the worker downloads each
+image once and pages show that copy. Migration `0229` adds the table for the copies; the migration
+runs with the usual upgrade. Nothing changes until an administrator chooses the mode. The total size
+of all copies is limited by `EXTERNAL_IMAGE_COPY_QUOTA_MB` (default 1024), and `EXTERNAL_IMAGE_COPY_BATCH`
+(default 10) sets how many are downloaded each minute. Restart `celery-beat` with the upgrade, as usual.
+
 ## Upgrading to 0.21.0
 
 ### The bundled nginx reads the proxy settings

@@ -10,10 +10,12 @@ from specivo.services.external_images import MAX_SITE_LENGTH, MAX_SITES, Externa
 class ExternalImagesSettings(BaseModel):
     """``/api/v1/admin/settings/external-images/``: what happens to images from other sites.
 
-    ``mode`` is ``blocked`` (the default: readers get a link instead) or
+    ``mode`` is ``blocked`` (the default: readers get a link instead),
     ``allowlist`` (images from ``sites`` load inline, and the CSP ``img-src``
-    lists them). ``sites`` holds ``scheme://host[:port]`` entries, a host may
-    start with ``*.`` for its subdomains; it is kept in both modes.
+    lists them) or ``copy`` (the worker downloads every other image once and
+    Specivo serves its copy; ``sites`` still load inline). ``sites`` holds
+    ``scheme://host[:port]`` entries, a host may start with ``*.`` for its
+    subdomains; it is kept in every mode.
     """
 
     model_config = ConfigDict(extra="forbid")

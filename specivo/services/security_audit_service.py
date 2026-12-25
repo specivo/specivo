@@ -617,6 +617,9 @@ class AuditEvent(StrEnum):
     # The external images policy (``external_images``) changed: ``user_id`` the administrator;
     # ``details``: ``setting``, ``old_mode``, ``new_mode``, ``old_sites`` and ``new_sites``.
     EXTERNAL_IMAGES_POLICY_CHANGED = "external_images_policy_changed"
+    # An image from another site could not be copied into Specivo (copy mode) and is not shown:
+    # ``resource_id`` the external_image_copies row; ``details``: ``host``, ``status``, ``attempts``.
+    EXTERNAL_IMAGE_COPY_FAILED = "external_image_copy_failed"
 
 
 _VALID_EVENTS = frozenset(e.value for e in AuditEvent)
@@ -781,6 +784,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CALENDAR_FEEDS_REVOKED,
             AuditEvent.CALENDAR_FEEDS_SWITCH_CHANGED,
             AuditEvent.EXTERNAL_IMAGES_POLICY_CHANGED,
+            AuditEvent.EXTERNAL_IMAGE_COPY_FAILED,
             AuditEvent.CREDENTIAL_ISSUED,
             AuditEvent.CREDENTIAL_REVOKED,
         ],

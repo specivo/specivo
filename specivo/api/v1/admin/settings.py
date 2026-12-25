@@ -248,12 +248,12 @@ async def update_external_images(
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> ExternalImagesSettings:
-    """Block images from other sites, or allow them from the listed sites (admin only).
+    """Block images from other sites, allow them from the listed sites, or copy them (admin only).
 
     Sites are normalised (lower case, default port dropped, duplicates
     removed). Every change is written to the security audit log
     (``external_images_policy_changed``). Allowing images from more sites (turning the
-    allowlist on, or adding a site, also to the list kept while blocked) needs
+    allowlist or copying on, or adding a site, also to the list kept while blocked) needs
     a browser session: an API key or a
     login token gets 403 ``api_key_not_allowed``. Blocking, or removing sites,
     works with a key too, for incident automation.

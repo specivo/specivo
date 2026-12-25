@@ -146,6 +146,18 @@ celery_app.config_from_object(
                 "schedule": crontab(minute=35),
                 "options": {"expires": 3000},
             },
+            # Copies of external images waiting for their download: a small batch a minute
+            # (EXTERNAL_IMAGE_COPY_BATCH), so they never crowd out mail and notifications.
+            "dispatch-external-image-copies": {
+                "task": "specivo.tasks.external_images.dispatch_external_image_copies",
+                "schedule": 60,
+                "options": {"expires": 55},
+            },
+            # Copies of external images (copy mode) nobody asked for in a month and no text holds.
+            "sweep-external-image-copies": {
+                "task": "specivo.tasks.external_images.sweep_external_image_copies",
+                "schedule": crontab(minute=45, hour=2),
+            },
             "sweep-orphan-attachments": {
                 "task": "specivo.tasks.cleanup.sweep_orphan_attachments",
                 "schedule": crontab(minute=40, hour=2),
@@ -322,10 +334,13 @@ def _redact_worker_logs(**_kwargs) -> None:
     """Put the log redaction (feed tokens, database row details) on the handlers Celery just set up.
 
     Covers the worker, the beat and the media worker, and ``celery.app.trace``
-    (a failed task's traceback).
+    (a failed task's traceback). httpx and httpcore are kept at WARNING too:
+    they log each request URL, and an image URL the copy task fetches can
+    carry a token.
     """
-    from specivo.core.logging import install_feed_token_redaction
+    from specivo.core.logging import install_feed_token_redaction, quiet_http_client_logs
 
+    quiet_http_client_logs()
     install_feed_token_redaction()
 
 
@@ -400,6 +415,7 @@ from specivo.tasks import (  # noqa: E402, F401
     embeddings,
     entity_links,
     exchange_rates,
+    external_images,
     glossary,
     inbound_mail,
     link_suggestions,
