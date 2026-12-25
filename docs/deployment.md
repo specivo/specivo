@@ -699,6 +699,13 @@ bundled nginx and Specivo's own logs cut that token too; in your proxy, add a se
 `/api/v1/mail/inbound/` like the one above (with `client_max_body_size` at least
 `MAIL_IN_MAX_MESSAGE_MB`). In Caddy, `log_skip /api/v1/mail/inbound/*`.
 
+Hermes event receiver URLs (`/api/v1/hermes/events/<token>/`) receive the same treatment in
+Specivo's app logs and bundled nginx. For an external nginx proxy, add
+`"~^(?<hermes>[^?]*/hermes/events/[A-Za-z0-9_-]{0,8})" "${hermes}...";` to the map and add a
+location for `/api/v1/hermes/events/` with the same proxy headers and `error_log ... crit` as above.
+Include `STEALTH_PREFIX` in the location when configured. In Caddy, use
+`log_skip /api/v1/hermes/events/*` with the configured prefix.
+
 ### Incoming mail from an IMAP mailbox on your own network
 
 An IMAP mail source connects only to public addresses: the worker resolves the
