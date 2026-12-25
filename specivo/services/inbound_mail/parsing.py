@@ -307,10 +307,23 @@ def _header_fields(message: Message) -> MailHeaders:
     )
 
 
+def _header_only(raw: bytes) -> Message:
+    """The header block of *raw* as a message, with ``compat32`` header objects.
+
+    Only :meth:`~email.message.Message.raw_items` is read from it, which is the
+    same under every policy. ``compat32`` matters for what the parser does on
+    its own: closing the message reads its ``Content-Type``, and under
+    ``policy.default`` that lazy header parse is quadratic in the value's size
+    (seconds for a folded value near :data:`HEADER_BLOCK_MAX`), at intake, before
+    any token check. ``compat32`` reads the raw string in linear time.
+    """
+    return BytesHeaderParser(policy=email.policy.compat32).parsebytes(header_block(raw))
+
+
 def read_headers(raw: bytes) -> MailHeaders:
     """The log fields of *raw*, from its header block only. Never raises."""
     try:
-        message = BytesHeaderParser(policy=email.policy.default).parsebytes(header_block(raw))
+        message = _header_only(raw)
     except Exception:  # noqa: BLE001 - an unreadable header block still gets a row (and a hash of the bytes)
         return MailHeaders(None, None, None, None)
     return _header_fields(message)
@@ -323,7 +336,7 @@ def delivered_to(raw: bytes) -> tuple[str, ...]:
     they are the closest there is to the envelope recipients.
     """
     try:
-        message = BytesHeaderParser(policy=email.policy.default).parsebytes(header_block(raw))
+        message = _header_only(raw)
         found = _recipients(message, "Delivered-To") + _recipients(message, "X-Original-To")
     except Exception:  # noqa: BLE001 - an unreadable header block has no recipients to read
         return ()
