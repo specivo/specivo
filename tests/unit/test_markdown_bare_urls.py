@@ -12,6 +12,13 @@ import time
 
 import pytest
 
+from specivo.services.external_images import (
+    ExternalImagesMode,
+    ExternalImagesPolicy,
+    parse_site,
+    reset_policy,
+    use_policy,
+)
 from specivo.services.markdown_budget import estimate_render_cost, render_hazard
 from specivo.services.markdown_service import (
     extract_links,
@@ -176,7 +183,13 @@ def test_angle_bracket_autolink_is_not_linked_twice():
 
 
 def test_image_url_is_not_linked():
-    html = render("![chart](https://example.com/c.png)")
+    # An image from an allowed site stays an image; blocked ones are covered in test_external_images_policy.
+    allowed = ExternalImagesPolicy(ExternalImagesMode.ALLOWLIST, (parse_site("https://example.com"),))
+    token = use_policy(allowed)
+    try:
+        html = render("![chart](https://example.com/c.png)")
+    finally:
+        reset_policy(token)
     assert "<a " not in html
     assert '<img alt="chart" src="https://example.com/c.png"' in html
 

@@ -28,6 +28,7 @@ from specivo.core.audit_batch import drain as drain_audit_batches
 from specivo.core.close_on_refusal import CloseOnRefusalMiddleware
 from specivo.core.config import get_settings
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
+from specivo.core.csp import ExternalImagesPolicyMiddleware
 from specivo.core.database import DB_SESSION, get_engine
 from specivo.core.error_text import describe_error
 from specivo.core.exceptions import (
@@ -276,6 +277,10 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # Markdown render budget — CPU time shared by every Markdown field
     # rendered for one request.
     application.add_middleware(MarkdownRenderBudgetMiddleware)
+
+    # External images — one snapshot of the policy per request: Markdown rendering
+    # follows it and the CSP img-src lists the same sites (specivo.core.csp).
+    application.add_middleware(ExternalImagesPolicyMiddleware)
 
     # API key project limit — reset around every request so the limit set by
     # authentication never outlives it.

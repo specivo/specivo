@@ -8,6 +8,7 @@ from specivo.web.pages.admin_agent_issues import router as admin_agent_issue_pag
 from specivo.web.pages.admin_ai_model_prices import router as admin_ai_model_price_pages
 from specivo.web.pages.admin_audit import router as admin_audit_pages
 from specivo.web.pages.admin_exchange_rates import router as admin_exchange_rate_pages
+from specivo.web.pages.admin_external_images import router as admin_external_images_pages
 from specivo.web.pages.admin_meeting_media import router as admin_meeting_media_pages
 from specivo.web.pages.admin_roles import router as admin_role_pages
 from specivo.web.pages.admin_settings import router as admin_settings_pages
@@ -113,6 +114,7 @@ web_router.include_router(search_pages)
 web_router.include_router(admin_pages)
 web_router.include_router(admin_audit_pages)
 web_router.include_router(admin_settings_pages)
+web_router.include_router(admin_external_images_pages)
 web_router.include_router(admin_agent_issue_pages)
 web_router.include_router(admin_role_pages)
 web_router.include_router(admin_sso_pages)

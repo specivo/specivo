@@ -465,6 +465,20 @@ def _no_glossary_rematch_queue():
         yield mock
 
 
+@pytest.fixture(autouse=True)
+def _fresh_external_images_policy() -> Iterator[None]:
+    """Start and end every test without a worker copy of the external images policy (autouse where imported).
+
+    A save keeps the new policy in the process (``keep_policy``); without this
+    an allowlist saved by one test would show in the pages of the next.
+    """
+    from specivo.services.external_images import invalidate_policy
+
+    invalidate_policy()
+    yield
+    invalidate_policy()
+
+
 @pytest.fixture
 def realtime_recorder():
     """Record live events instead of publishing them to Redis.

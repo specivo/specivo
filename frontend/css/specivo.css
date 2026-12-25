@@ -68,6 +68,7 @@
 @import "./pages/search-fts.css";
 @import "./anonymous.css";
 @import "./page-notice.css";
+@import "./external-images.css";
 @import "./pages/admin-sso.css";
 @import "./pages/admin-audit.css";
 @import "./pages/connected-accounts.css";

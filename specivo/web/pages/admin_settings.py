@@ -70,6 +70,10 @@ async def admin_settings(
     )
 
     search_engine_indexing = await is_indexing_enabled(db)
+    from specivo.services.external_images import SETTING_KEY as EXTERNAL_IMAGES_SETTING_KEY
+    from specivo.services.external_images import read_policy as read_external_images_policy
+
+    external_images = await read_external_images_policy(db)
     # The similar-issues switch is a checkbox in the Defaults card.
     from specivo.services.similar_issues import SIMILAR_ISSUES_SETTING_KEY, instance_setting_enabled
 
@@ -87,6 +91,7 @@ async def admin_settings(
         | {
             ANONYMOUS_ACCESS_SETTING_KEY,
             CALENDAR_FEEDS_SETTING_KEY,
+            EXTERNAL_IMAGES_SETTING_KEY,
             SEARCH_ENGINE_INDEXING_SETTING_KEY,
             SIMILAR_ISSUES_SETTING_KEY,
             SETTING,
@@ -108,6 +113,7 @@ async def admin_settings(
             "anonymous_access_enabled": anonymous_access_enabled,
             "anonymous_access_projects": anonymous_access_projects,
             "calendar_feeds_enabled": calendar_feeds_enabled,
+            "external_images": external_images,
             "search_engine_indexing": search_engine_indexing,
             "language_choices": language_choices,
             "current_default_language": current_default,
