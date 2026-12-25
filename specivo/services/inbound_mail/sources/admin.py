@@ -2,6 +2,10 @@
 
 Creating an HTTP source mints its URL token and bearer secret, shown once;
 rotating the secret mints a new one and the old one stops working at once.
+An IMAP source keeps its mailbox settings in ``config`` and its password,
+encrypted, in ``secret``; the password is never read back. Changing where the
+password goes (host, port, TLS mode, user name) needs the password again, so
+the stored one is never sent to a server it was not entered for.
 Deleting a source keeps its messages (their ``source_id`` is cleared). Every
 change is audited (``mail_source_*``) with ids, name and kind only, never the
 token or the secret. The routes decide who may call what
@@ -23,12 +27,15 @@ from specivo.core.i18n import gettext as _
 from specivo.models.inbound_mail import MailSource, MailSourceKind
 from specivo.models.user import User
 from specivo.services.inbound_mail.sources.http import SOURCE_SECRET_PURPOSE
+from specivo.services.inbound_mail.sources.imap import IMAP_PASSWORD_PURPOSE, SourceConfigError, config_of
+from specivo.services.inbound_mail.sources.imap_client import ImapConfig
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 if TYPE_CHECKING:
     from fastapi import Request
 
 NAME_MAX = 100
+PASSWORD_MAX = 1024
 
 _audit = SecurityAuditService()
 
@@ -43,6 +50,19 @@ def clean_name(name: str) -> str:
     return cleaned
 
 
+def clean_password(password: str) -> str:
+    """*password* as given; ``ValidationError`` when empty, too long or with control characters."""
+    if not password:
+        raise ValidationError(_("Password must not be empty"), field="password")
+    if len(password) > PASSWORD_MAX:
+        raise ValidationError(
+            _("Password must be at most %(count)d characters") % {"count": PASSWORD_MAX}, field="password"
+        )
+    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in password):
+        raise ValidationError(_("Password must not contain control characters"), field="password")
+    return password
+
+
 @dataclass(frozen=True)
 class MintedSource:
     """A source with the credentials that are shown once: its URL token and secret."""
@@ -50,6 +70,13 @@ class MintedSource:
     source: MailSource
     token: str
     secret: str
+
+
+def _sends_password_elsewhere(source: MailSource, config: ImapConfig) -> bool:
+    try:
+        return config.needs_password_again(config_of(source))
+    except SourceConfigError:
+        return True
 
 
 class MailSourceService:
@@ -92,6 +119,68 @@ class MailSourceService:
         await session.refresh(source)  # the server-set timestamps
         await self._audit(session, AuditEvent.MAIL_SOURCE_CREATED, source, actor, request)
         return MintedSource(source=source, token=token, secret=secret)
+
+    async def create_imap(
+        self,
+        session: AsyncSession,
+        *,
+        name: str,
+        config: ImapConfig,
+        password: str,
+        actor: User | None,
+        request: Request | None = None,
+    ) -> MailSource:
+        """Create an active IMAP source polling *config*'s mailbox with *password*."""
+        source = MailSource(
+            name=clean_name(name),
+            kind=MailSourceKind.IMAP.value,
+            is_active=True,
+            token=None,
+            secret=secret_box.encrypt(clean_password(password), IMAP_PASSWORD_PURPOSE),
+            config=config.model_dump(mode="json"),
+            state={},
+            created_by_id=actor.id if actor is not None else None,
+        )
+        session.add(source)
+        await session.flush()
+        await session.refresh(source)
+        await self._audit(session, AuditEvent.MAIL_SOURCE_CREATED, source, actor, request)
+        return source
+
+    async def update_imap(
+        self,
+        session: AsyncSession,
+        source: MailSource,
+        *,
+        actor: User | None,
+        config: ImapConfig | None = None,
+        password: str | None = None,
+        request: Request | None = None,
+    ) -> None:
+        """Change an IMAP *source*'s mailbox settings or password; audited when something changed.
+
+        A new host, port, TLS mode or user name needs *password* too.
+        """
+        if source.kind != MailSourceKind.IMAP.value:
+            raise ValidationError(_("Only an IMAP source has mailbox settings"), field="kind")
+        changes: list[str] = []
+        if config is not None:
+            new = config.model_dump(mode="json")
+            if new != source.config:
+                if password is None and _sends_password_elsewhere(source, config):
+                    raise ValidationError(
+                        _("Enter the password again: the host, port, TLS mode or user name changed"),
+                        field="password",
+                    )
+                source.config = new
+                changes.append("config")
+        if password is not None:
+            source.secret = secret_box.encrypt(clean_password(password), IMAP_PASSWORD_PURPOSE)
+            changes.append("password")
+        if not changes:
+            return
+        await session.flush()
+        await self._audit(session, AuditEvent.MAIL_SOURCE_UPDATED, source, actor, request, {"changes": changes})
 
     async def update(
         self,

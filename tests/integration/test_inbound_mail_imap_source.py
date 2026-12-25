@@ -1,0 +1,659 @@
+"""The IMAP mail source: the poller against a stub IMAP server (``tests/fixtures/inbound_mail_imap.py``).
+
+One test per acceptance criterion first: fetched once; a crash between the
+stored row and the after-fetch action gives a duplicate, never a second row
+or a lost one; a new ``UIDVALIDITY`` loses and doubles nothing; an
+oversized message is recorded from its header without downloading it; the
+batch and the time budget end a run that the next one continues; failures
+are recorded readably, without the password, and the other sources are
+still polled; "test connection" fetches nothing. Then the after-fetch
+actions, back-off, refusals that pause a source, the admin API and the
+``poll`` command.
+"""
+
+from __future__ import annotations
+
+import imaplib
+import ssl
+from collections.abc import Iterator
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from specivo.cli import inbound_mail as cli
+from specivo.core.config import get_settings
+from specivo.models.inbound_mail import InboundMessage, MailSource
+from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.inbound_mail.sources import delivery, imap
+from specivo.services.inbound_mail.sources.delivery import SourceBudgetError
+from specivo.services.inbound_mail.sources.imap import check_connection, poll_all, poll_source
+from specivo.testing.inbound_mail import build_message, enable_mail_in
+from tests.fixtures.inbound_mail_imap import PASSWORD, USERNAME, FakeServer, imap_source
+
+pytestmark = [
+    pytest.mark.asyncio(loop_scope="function"),
+    pytest.mark.integration,
+    pytest.mark.usefixtures("mail_in_storage", "mail_on"),
+]
+
+_MB = 1024 * 1024
+
+
+@pytest.fixture
+async def mail_on(db_session: AsyncSession) -> None:
+    await enable_mail_in(db_session)
+
+
+@pytest.fixture
+def server() -> FakeServer:
+    return FakeServer()
+
+
+def _mail(n: int, *, body: str = "The shipment left the port this morning.\n", headers=()) -> bytes:
+    return build_message(message_id=f"<imap-{n}@mail.example.com>", body=body, headers=headers)
+
+
+async def _messages(db: AsyncSession) -> list[InboundMessage]:
+    stmt = select(InboundMessage).order_by(InboundMessage.id).execution_options(populate_existing=True)
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def _source(db: AsyncSession, source_id: int) -> MailSource:
+    stmt = select(MailSource).where(MailSource.id == source_id).execution_options(populate_existing=True)
+    return (await db.execute(stmt)).scalar_one()
+
+
+async def _poll(db: AsyncSession, engine: AsyncEngine, server: FakeServer, source_id: int, **kwargs):
+    return await poll_source(db, source_id, lock_engine=engine, connect=server.connector(), **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# Acceptance criteria
+# ---------------------------------------------------------------------------
+
+
+async def test_new_messages_are_fetched_once(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    for n in (1, 2, 3):
+        server.add(_mail(n))
+
+    first = await _poll(db_session, db_engine, server, source.id)
+    second = await _poll(db_session, db_engine, server, source.id)
+
+    assert (first.stored, first.duplicates, first.error) == (3, 0, None)
+    assert (second.stored, second.duplicates, second.error) == (0, 0, None)
+    rows = await _messages(db_session)
+    assert [r.message_id for r in rows] == [f"<imap-{n}@mail.example.com>" for n in (1, 2, 3)]
+    assert {r.source_id for r in rows} == {source.id}
+    assert len(server.fetched_bodies()) == 3
+    assert all("\\Seen" in m.flags for m in server.folders["INBOX"].messages)
+    fresh = await _source(db_session, source.id)
+    assert fresh.state["last_uid"] == 3
+    assert fresh.last_success_at is not None
+    assert fresh.last_polled_at is not None
+    assert (fresh.consecutive_failures, fresh.last_error) == (0, None)
+
+
+async def test_a_crash_between_storing_and_the_after_fetch_action_gives_a_duplicate(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    server.add(_mail(2))
+    server.fail_once["UID STORE 1"] = imaplib.IMAP4.abort("connection reset")
+
+    crashed = await _poll(db_session, db_engine, server, source.id)
+
+    assert crashed.stored == 1
+    assert crashed.error is not None
+    fresh = await _source(db_session, source.id)
+    assert fresh.state["last_uid"] == 0, "the cursor must stay behind a message whose action did not run"
+    assert "\\Seen" not in server.message(1).flags
+
+    again = await _poll(db_session, db_engine, server, source.id)
+
+    assert (again.stored, again.duplicates, again.error) == (1, 1, None)
+    assert [r.message_id for r in await _messages(db_session)] == [
+        "<imap-1@mail.example.com>",
+        "<imap-2@mail.example.com>",
+    ]
+    assert "\\Seen" in server.message(1).flags
+    assert (await _source(db_session, source.id)).state["last_uid"] == 2
+
+
+async def test_a_new_uidvalidity_neither_loses_nor_doubles_mail(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    server.add(_mail(2))
+    await _poll(db_session, db_engine, server, source.id)
+
+    server.renumber()  # the mailbox was rebuilt: same mail, new UIDs
+    server.add(_mail(3))
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.stored, result.duplicates) == (1, 2)
+    assert len(await _messages(db_session)) == 3
+    fresh = await _source(db_session, source.id)
+    assert fresh.state["uidvalidity"] == server.folders["INBOX"].uidvalidity
+    assert fresh.state["last_uid"] == 3
+
+
+async def test_another_folder_starts_the_cursor_over(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    await _poll(db_session, db_engine, server, source.id)
+    server.add(_mail(2), folder="Archive")
+    source.config = {**source.config, "folder": "Archive"}
+    await db_session.commit()
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert result.stored == 1
+    assert (await _source(db_session, source.id)).state["mailbox"].endswith("/Archive")
+
+
+async def test_an_oversized_message_is_recorded_from_its_header_without_its_body(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_max_message_mb", 1)
+    source = await imap_source(db_session)
+    big = _mail(1, body="x" * (_MB + 10) + "\n")
+    server.add(big)
+    server.add(_mail(2))
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.too_large, result.stored) == (1, 1)
+    assert server.fetched_bodies() == ["UID FETCH 2 (BODY.PEEK[])"]
+    assert "UID FETCH 1 (BODY.PEEK[HEADER])" in server.commands
+    large, small = await _messages(db_session)
+    assert (large.status, large.reason, large.raw_path) == ("rejected", "too_large", None)
+    assert large.raw_size == len(big)
+    assert large.message_id == "<imap-1@mail.example.com>"
+    assert small.status == "received"
+    assert "\\Seen" in server.message(1).flags, "an oversized message is still acknowledged"
+
+    again = await _poll(db_session, db_engine, server, source.id)
+    assert (again.stored, again.too_large) == (0, 0)
+
+
+async def test_a_run_stops_at_the_batch_size_and_the_next_one_continues(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_poll_batch", 2)
+    source = await imap_source(db_session)
+    for n in range(1, 6):
+        server.add(_mail(n))
+
+    runs = [await _poll(db_session, db_engine, server, source.id) for _ in range(3)]
+
+    assert [(r.stored, r.stopped) for r in runs] == [(2, "batch"), (2, "batch"), (1, None)]
+    assert len(await _messages(db_session)) == 5
+
+
+async def test_a_run_stops_at_its_time_budget_and_the_next_one_continues(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_in_poll_source_seconds", 10)
+    source = await imap_source(db_session)
+    for n in (1, 2, 3):
+        server.add(_mail(n))
+    ticks = iter([0.0, 0.0, 4.0, 11.0])  # budget start, then one read per message
+
+    first = await _poll(db_session, db_engine, server, source.id, clock=lambda: next(ticks))
+    second = await _poll(db_session, db_engine, server, source.id)
+
+    assert (first.stored, first.stopped) == (2, "time")
+    assert (second.stored, second.stopped) == (1, None)
+
+
+@pytest.mark.parametrize(
+    ("password", "connect_error", "expected"),
+    [
+        ("Wrong horse 7", None, "Login failed"),
+        (PASSWORD, ConnectionRefusedError(61, "Connection refused"), "Connection refused by imap.example.com:993"),
+        (PASSWORD, TimeoutError("timed out"), "Timed out talking to imap.example.com:993"),
+        (
+            PASSWORD,
+            ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"),
+            "TLS certificate of imap.example.com:993 not accepted",
+        ),
+    ],
+    ids=["wrong-password", "unreachable", "timeout", "tls"],
+)
+async def test_a_failure_is_recorded_readably_and_without_the_password(
+    db_session: AsyncSession,
+    db_engine: AsyncEngine,
+    server: FakeServer,
+    password: str,
+    connect_error: BaseException | None,
+    expected: str,
+) -> None:
+    source = await imap_source(db_session, password=password)
+    server.connect_error = connect_error
+    server.add(_mail(1))
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert result.error is not None
+    assert expected in result.error
+    fresh = await _source(db_session, source.id)
+    assert fresh.last_error == result.error
+    assert password not in fresh.last_error
+    assert fresh.consecutive_failures == 1
+    assert fresh.last_success_at is None
+    assert await _messages(db_session) == []
+
+
+async def test_one_failing_source_does_not_stop_the_others(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    good_first = await imap_source(db_session, "First mailbox")
+    broken = await imap_source(db_session, "Broken mailbox", password="Not the password 9")
+    good_last = await imap_source(db_session, "Last mailbox", folder="Archive")
+    server.add(_mail(1))
+    server.add(_mail(2), folder="Archive")
+
+    results = await poll_all(db_session, lock_engine=db_engine, run_seconds=60, connect=server.connector())
+
+    by_id = {r.source_id: r for r in results}
+    assert by_id[good_first.id].stored == 1
+    assert by_id[broken.id].error is not None
+    assert by_id[good_last.id].stored == 1
+
+
+async def test_a_database_error_on_one_source_does_not_stop_the_others(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = await imap_source(db_session, "First mailbox")
+    second = await imap_source(db_session, "Second mailbox")
+    server.add(_mail(1))
+    real = imap._start
+
+    async def flaky(session, source_id, *, force):
+        if source_id == first.id:
+            raise RuntimeError("boom")
+        return await real(session, source_id, force=force)
+
+    monkeypatch.setattr(imap, "_start", flaky)
+
+    results = await poll_all(db_session, lock_engine=db_engine, run_seconds=60, connect=server.connector())
+
+    assert {r.source_id: (r.stored, r.error) for r in results} == {
+        first.id: (0, "internal error"),
+        second.id: (1, None),
+    }
+
+
+async def test_test_connection_logs_in_and_selects_without_fetching(
+    db_session: AsyncSession, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    server.add(_mail(2))
+
+    check = await check_connection(source, connect=server.connector())
+
+    assert (check.ok, check.error, check.messages) == (True, None, 2)
+    assert server.logins == 1
+    assert not [c for c in server.commands if c.startswith("UID")]
+    assert server.commands[-1] == "LOGOUT"
+    fresh = await _source(db_session, source.id)
+    assert (fresh.last_polled_at, fresh.state) == (None, {})
+
+
+async def test_test_connection_reports_the_error(db_session: AsyncSession, server: FakeServer) -> None:
+    source = await imap_source(db_session, password="Not the password 9")
+
+    check = await check_connection(source, connect=server.connector())
+
+    assert check.ok is False
+    assert check.error is not None
+    assert "Login failed" in check.error
+    assert "Not the password 9" not in check.error
+
+
+# ---------------------------------------------------------------------------
+# After-fetch actions, envelope, refusals, back-off
+# ---------------------------------------------------------------------------
+
+
+async def test_move_moves_the_fetched_message(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session, after_fetch="move", move_to="Archive")
+    server.add(_mail(1))
+
+    await _poll(db_session, db_engine, server, source.id)
+
+    assert server.folders["INBOX"].messages == []
+    assert [m.raw for m in server.folders["Archive"].messages] == [_mail(1)]
+    assert 'UID MOVE 1 "Archive"' in server.commands
+
+
+async def test_without_move_a_move_is_a_copy_and_a_delete_of_that_message_only(
+    db_session: AsyncSession, db_engine: AsyncEngine
+) -> None:
+    server = FakeServer(capabilities=("IMAP4REV1", "AUTH=PLAIN", "UIDPLUS"))
+    source = await imap_source(db_session, after_fetch="move", move_to="Archive")
+    server.add(_mail(1))
+
+    await _poll(db_session, db_engine, server, source.id)
+
+    assert server.folders["INBOX"].messages == []
+    assert len(server.folders["Archive"].messages) == 1
+    assert "UID EXPUNGE 1" in server.commands
+
+
+async def test_delete_without_uidplus_leaves_the_message_flagged_and_expunges_nothing(
+    db_session: AsyncSession, db_engine: AsyncEngine
+) -> None:
+    server = FakeServer(capabilities=("IMAP4REV1", "AUTH=PLAIN"))
+    source = await imap_source(db_session, after_fetch="delete")
+    server.add(_mail(1))
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert result.stored == 1
+    assert "\\Deleted" in server.message(1).flags
+    assert not [c for c in server.commands if "EXPUNGE" in c]
+    assert (await _poll(db_session, db_engine, server, source.id)).stored == 0
+
+
+async def test_without_auth_plain_it_logs_in_with_login(db_session: AsyncSession, db_engine: AsyncEngine) -> None:
+    server = FakeServer(capabilities=("IMAP4REV1",))
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.stored, result.error) == (1, None)
+    assert "LOGIN" in server.commands
+
+
+async def test_the_envelope_recipients_come_from_delivered_to(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1, headers=[("Delivered-To", "tracker+r1@example.com"), ("X-Original-To", "tracker@example.com")]))
+
+    await _poll(db_session, db_engine, server, source.id)
+
+    (row,) = await _messages(db_session)
+    assert row.envelope_to == ["tracker+r1@example.com", "tracker@example.com"]
+
+
+async def test_a_spent_budget_pauses_the_source_without_a_failure(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+
+    async def spent(source_id: int) -> None:
+        raise SourceBudgetError(1200)
+
+    monkeypatch.setattr(delivery, "_spend_budget", spent)
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.stored, result.stopped, result.error) == (0, "source_budget", None)
+    fresh = await _source(db_session, source.id)
+    assert fresh.consecutive_failures == 0
+    assert fresh.last_error is not None
+    assert "budget" in fresh.last_error
+    assert fresh.state["last_uid"] == 0
+    assert "\\Seen" not in server.message(1).flags
+    assert await _messages(db_session) == []
+
+
+async def test_incoming_mail_off_polls_nothing(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    await imap_source(db_session)
+    server.add(_mail(1))
+    await enable_mail_in(db_session, enabled=False)
+
+    results = await poll_all(db_session, lock_engine=db_engine, run_seconds=60, connect=server.connector())
+
+    assert results == []
+    assert server.commands == []
+
+
+async def test_inactive_and_http_sources_are_not_polled(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    source.is_active = False
+    await db_session.commit()
+
+    results = await poll_all(db_session, lock_engine=db_engine, run_seconds=60, connect=server.connector())
+    direct = await _poll(db_session, db_engine, server, source.id)
+
+    assert [r.source_id for r in results if r.source_id == source.id] == []
+    assert direct.skipped == "inactive"
+    assert server.commands == []
+
+
+async def test_a_source_failing_again_and_again_backs_off(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session, password="Not the password 9")
+    for _ in range(imap.BACKOFF_AFTER):
+        await poll_all(db_session, lock_engine=db_engine, run_seconds=60, connect=server.connector())
+    logins = len([c for c in server.commands if c.startswith("AUTHENTICATE")])
+
+    skipped = await poll_all(db_session, lock_engine=db_engine, run_seconds=60, connect=server.connector())
+    forced = await _poll(db_session, db_engine, server, source.id, force=True)
+
+    assert logins == imap.BACKOFF_AFTER
+    assert [r.skipped for r in skipped if r.source_id == source.id] == ["backoff"]
+    assert forced.error is not None
+    assert (await _source(db_session, source.id)).consecutive_failures == imap.BACKOFF_AFTER + 1
+
+
+async def test_a_source_another_poller_holds_is_skipped(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    from specivo.core.lock_namespaces import LockNamespace
+    from specivo.core.locks import try_advisory_lock
+
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+
+    async with try_advisory_lock(db_engine, int(LockNamespace.MAIL_IN_SOURCE_POLL), source.id) as held:
+        assert held
+        result = await _poll(db_session, db_engine, server, source.id)
+
+    assert result.skipped == "busy"
+    assert server.commands == []
+
+
+async def test_an_unreadable_password_is_recorded_as_a_failure(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    source.secret = "not-a-secret-box-token"
+    await db_session.commit()
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert result.error is not None
+    assert "password cannot be read" in result.error
+    assert server.commands == []
+    assert (await _source(db_session, source.id)).consecutive_failures == 1
+
+
+# ---------------------------------------------------------------------------
+# Admin API
+# ---------------------------------------------------------------------------
+
+
+def _create_body(**config: object) -> dict[str, object]:
+    return {
+        "name": "Support mailbox",
+        "config": {"host": "imap.example.com", "username": USERNAME} | config,
+        "password": PASSWORD,
+    }
+
+
+async def test_admin_creates_an_imap_source_and_never_reads_the_password_back(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    resp = await admin_browser_client.post("/api/v1/admin/mail-sources/imap/", json=_create_body())
+
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["kind"] == "imap"
+    assert body["config"]["tls"] == "tls"
+    assert body["config"]["folder"] == "INBOX"
+    assert PASSWORD not in resp.text
+    listed = await admin_browser_client.get("/api/v1/admin/mail-sources/")
+    assert PASSWORD not in listed.text
+    source = await _source(db_session, body["id"])
+    assert source.secret is not None
+    assert PASSWORD not in source.secret
+    assert imap.password_of(source) == PASSWORD
+    audit = (
+        await db_session.execute(
+            select(SecurityAuditLog).where(
+                SecurityAuditLog.event_type == "mail_source_created", SecurityAuditLog.resource_id == body["id"]
+            )
+        )
+    ).scalar_one()
+    assert PASSWORD not in str(audit.details)
+
+
+async def test_an_api_key_may_not_create_or_redirect_an_imap_source(
+    admin_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    source = await imap_source(db_session)
+
+    created = await admin_client.post("/api/v1/admin/mail-sources/imap/", json=_create_body())
+    changed = await admin_client.patch(
+        f"/api/v1/admin/mail-sources/{source.id}/imap/", json={"password": "A new one 8"}
+    )
+
+    assert created.status_code == changed.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"tls": "plain"},
+        {"host": "imaps://imap.example.com"},
+        {"host": "imap.example.com/inbox"},
+        {"after_fetch": "move"},
+        {"after_fetch": "seen", "move_to": "Archive"},
+        {"username": "poller\r\nA1 LOGOUT"},
+        {"folder": "INBOX\r\n"},
+        {"verify": False},
+    ],
+    ids=[
+        "unknown-tls",
+        "scheme",
+        "path",
+        "move-without-folder",
+        "move-to-without-move",
+        "crlf-user",
+        "crlf-folder",
+        "extra",
+    ],
+)
+async def test_invalid_imap_settings_are_refused(admin_browser_client: AsyncClient, config: dict[str, object]) -> None:
+    resp = await admin_browser_client.post("/api/v1/admin/mail-sources/imap/", json=_create_body(**config))
+
+    assert resp.status_code == 422, resp.text
+
+
+async def test_a_new_host_needs_the_password_again(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:
+    source = await imap_source(db_session)
+    url = f"/api/v1/admin/mail-sources/{source.id}/imap/"
+    moved = {"host": "imap.other.example.com", "username": USERNAME}
+
+    without = await admin_browser_client.patch(url, json={"config": moved})
+    plain = await admin_browser_client.patch(url, json={"config": {**source.config, "tls": "none"}})
+    folder = await admin_browser_client.patch(url, json={"config": {**source.config, "folder": "Archive"}})
+    with_password = await admin_browser_client.patch(url, json={"config": moved, "password": "Fresh tide 5"})
+
+    assert without.status_code == plain.status_code == 422
+    assert folder.status_code == 200, folder.text
+    assert with_password.status_code == 200, with_password.text
+    fresh = await _source(db_session, source.id)
+    assert fresh.config["host"] == "imap.other.example.com"
+    assert imap.password_of(fresh) == "Fresh tide 5"
+
+
+async def test_the_http_routes_refuse_an_imap_source_and_the_reverse(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    source = await imap_source(db_session)
+    http = await admin_browser_client.post("/api/v1/admin/mail-sources/", json={"name": "Postfix pipe"})
+
+    rotate = await admin_browser_client.post(f"/api/v1/admin/mail-sources/{source.id}/rotate-secret/")
+    imap_on_http = await admin_browser_client.patch(
+        f"/api/v1/admin/mail-sources/{http.json()['id']}/imap/", json={"password": "Fresh tide 5"}
+    )
+    test_http = await admin_browser_client.post(f"/api/v1/admin/mail-sources/{http.json()['id']}/test-connection/")
+
+    assert rotate.status_code == imap_on_http.status_code == test_http.status_code == 422
+
+
+@pytest.fixture
+def fake_connect(monkeypatch: pytest.MonkeyPatch, server: FakeServer) -> Iterator[FakeServer]:
+    monkeypatch.setattr(imap, "open_connection", server.connector())
+    yield server
+
+
+async def test_test_connection_route_answers_the_outcome(
+    admin_client: AsyncClient, db_session: AsyncSession, fake_connect: FakeServer
+) -> None:
+    good = await imap_source(db_session)
+    bad = await imap_source(db_session, "Other mailbox", password="Not the password 9")
+    fake_connect.add(_mail(1))
+
+    ok = await admin_client.post(f"/api/v1/admin/mail-sources/{good.id}/test-connection/")
+    failed = await admin_client.post(f"/api/v1/admin/mail-sources/{bad.id}/test-connection/")
+
+    assert ok.status_code == failed.status_code == 200
+    assert ok.json() == {"ok": True, "error": None, "messages": 1}
+    assert failed.json()["ok"] is False
+    assert "Login failed" in failed.json()["error"]
+    assert not [c for c in fake_connect.commands if c.startswith("UID")]
+
+
+# ---------------------------------------------------------------------------
+# The poll command
+# ---------------------------------------------------------------------------
+
+
+async def test_the_poll_command_polls_one_source_by_name(
+    db_session: AsyncSession, db_engine: AsyncEngine, fake_connect: FakeServer
+) -> None:
+    await imap_source(db_session, "Support mailbox")
+    fake_connect.add(_mail(1))
+
+    status = await cli.poll(db_session, source_ref="Support mailbox", lock_engine=db_engine)
+    unknown = await cli.poll(db_session, source_ref="No such mailbox", lock_engine=db_engine)
+
+    assert (status, unknown) == (cli.EXIT_OK, cli.EXIT_FAILED)
+    assert len(await _messages(db_session)) == 1
+
+
+async def test_the_poll_command_fails_when_a_source_fails_or_mail_is_off(
+    db_session: AsyncSession, db_engine: AsyncEngine, fake_connect: FakeServer
+) -> None:
+    await imap_source(db_session, "Broken mailbox", password="Not the password 9")
+
+    failed = await cli.poll(db_session, source_ref=None, lock_engine=db_engine)
+    await enable_mail_in(db_session, enabled=False)
+    off = await cli.poll(db_session, source_ref=None, lock_engine=db_engine)
+
+    assert failed == off == cli.EXIT_FAILED

@@ -172,9 +172,9 @@ async def _take_quota_lock(session: AsyncSession) -> None:
     await session.execute(select(func.set_config("lock_timeout", str(previous), True)))
 
 
-async def _check_quota(session: AsyncSession, raw: bytes) -> None:
+async def _check_quota(session: AsyncSession, raw: bytes, size: int | None) -> None:
     """Refuse when storing *raw* would pass the quota; holds the quota lock until the transaction ends."""
-    if len(raw) > max_message_bytes():
+    if max(len(raw), size or 0) > max_message_bytes():
         return  # recorded as too large from its headers; nothing is stored
     await _take_quota_lock(session)
     if await _already_stored(session, raw):
@@ -193,13 +193,16 @@ async def deliver(
     envelope_from: str | None = None,
     envelope_to: Sequence[str] = (),
     expected_secret: str | None = None,
+    size: int | None = None,
 ) -> Accepted:
     """Run the delivery checks (module docstring), then :func:`accept` *raw*. Commits.
 
     *source_id* is None for a file fed in by hand (no source, no budget).
     *expected_secret* is the source's stored secret (the ``secret_box`` token)
     as it was when the caller was checked against it, for a caller that read
-    the message after that. Raises a :class:`DeliveryRefusedError` with
+    the message after that. *size* is the whole message's size when *raw*
+    holds only its header block (a message over the cap, see ``accept()``).
+    Raises a :class:`DeliveryRefusedError` with
     nothing stored, or what ``accept()`` raises when storing failed.
     """
     if not await mail_in_enabled(session):
@@ -207,7 +210,7 @@ async def deliver(
     source: MailSource | None = None
     if source_id is not None:
         source = await _fresh_source(session, source_id, expected_secret)
-    await _check_quota(session, raw)
+    await _check_quota(session, raw, size)
     if source is not None:
         await _spend_budget(source.id)
-    return await accept(session, raw, source=source, envelope_from=envelope_from, envelope_to=envelope_to)
+    return await accept(session, raw, source=source, envelope_from=envelope_from, envelope_to=envelope_to, size=size)

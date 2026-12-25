@@ -67,6 +67,9 @@ class LockNamespace(enum.IntEnum):
     #: The incoming mail storage quota check and the store that follows it (``inbound_mail.sources.delivery``,
     #: the second key is 0: one quota for the instance).
     MAIL_IN_STORAGE_QUOTA = 0x5350_0020
+    #: One poll of one IMAP mail source (``inbound_mail.sources.imap``, the second key is the source id):
+    #: two workers, or a worker and the ``poll`` command, never read the same mailbox at once.
+    MAIL_IN_SOURCE_POLL = 0x5350_0021
 
 
 __all__ = ["LockNamespace"]

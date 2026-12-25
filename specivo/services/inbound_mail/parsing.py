@@ -314,6 +314,20 @@ def read_headers(raw: bytes) -> MailHeaders:
     return _header_fields(message)
 
 
+def delivered_to(raw: bytes) -> tuple[str, ...]:
+    """The ``Delivered-To`` and ``X-Original-To`` addresses of *raw*, from its header block. Never raises.
+
+    The receiving server adds them at delivery: for mail read from a mailbox
+    they are the closest there is to the envelope recipients.
+    """
+    try:
+        message = BytesHeaderParser(policy=email.policy.default).parsebytes(header_block(raw))
+        found = _recipients(message, "Delivered-To") + _recipients(message, "X-Original-To")
+    except Exception:  # noqa: BLE001 - an unreadable header block has no recipients to read
+        return ()
+    return tuple(dict.fromkeys(found))[:RECIPIENTS_MAX]
+
+
 # ---------------------------------------------------------------------------
 # The whole message
 # ---------------------------------------------------------------------------

@@ -145,5 +145,19 @@ services:
       - "${SPECIVO_MAIL_PORT:-8025}:8025"
     restart: unless-stopped
 
+  # Opt-in IMAP server (profile "imap") to try the IMAP mail source: add a source
+  # with host "imap", port 3143, tls "none", user "poller", password "poller-pass".
+  # Put mail in with any IMAP client on SPECIVO_IMAP_PORT (IMAP APPEND).
+  imap:
+    image: greenmail/standalone:2.1.3
+    profiles: [imap]
+    ports:
+      - "127.0.0.1:${SPECIVO_IMAP_PORT:-3143}:3143"
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=poller:poller-pass@example.com
+    restart: unless-stopped
+
 volumes:
   frontend-node-modules:

@@ -1,0 +1,237 @@
+"""A stub IMAP server for the IMAP mail source tests, and a helper to create a source.
+
+:class:`FakeServer` keeps folders of messages with UIDs and flags across
+connections (each poll opens a new one); :meth:`FakeServer.connector` is the
+``connect`` the poller takes. Each connection answers the way ``imaplib``
+does (``(typ, data)`` tuples, literals as ``(header, bytes)`` pairs) and
+records every command in :attr:`FakeServer.commands`, so a test can say what
+was fetched and what was not.
+"""
+
+from __future__ import annotations
+
+import imaplib
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.models.inbound_mail import MailSource
+from specivo.services.inbound_mail.sources.admin import MailSourceService
+from specivo.services.inbound_mail.sources.imap_client import ImapConfig
+
+USERNAME = "poller@example.com"
+PASSWORD = "Tide-pool 42 mailbox"
+
+
+@dataclass
+class FakeMessage:
+    uid: int
+    raw: bytes
+    flags: set[str] = field(default_factory=set)
+
+
+@dataclass
+class _Folder:
+    uidvalidity: int
+    next_uid: int = 1
+    messages: list[FakeMessage] = field(default_factory=list)
+
+
+def _unquote(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return value[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return value
+
+
+def _uid_set(value: str) -> set[int]:
+    return {int(n) for n in value.split(",") if n}
+
+
+class FakeServer:
+    """Folders, messages and the commands received, shared by every connection."""
+
+    def __init__(
+        self,
+        *,
+        capabilities: tuple[str, ...] = ("IMAP4REV1", "AUTH=PLAIN", "MOVE", "UIDPLUS"),
+        uidvalidity: int = 7,
+    ) -> None:
+        self.capabilities = capabilities
+        self.folders: dict[str, _Folder] = {"INBOX": _Folder(uidvalidity), "Archive": _Folder(1)}
+        self.commands: list[str] = []
+        self.logins = 0
+        #: Raise this (once) when the command starting with the key is sent: ``{"STORE": IMAP4.abort("gone")}``.
+        self.fail_once: dict[str, BaseException] = {}
+        #: Raised by the connector instead of connecting.
+        self.connect_error: BaseException | None = None
+
+    def add(self, raw: bytes, folder: str = "INBOX") -> int:
+        box = self.folders[folder]
+        uid = box.next_uid
+        box.next_uid += 1
+        box.messages.append(FakeMessage(uid, raw))
+        return uid
+
+    def renumber(self, folder: str = "INBOX") -> None:
+        """A new ``UIDVALIDITY`` and new UIDs for every message (a rebuilt mailbox)."""
+        box = self.folders[folder]
+        box.uidvalidity += 1
+        box.next_uid = 1
+        for message in box.messages:
+            message.uid = box.next_uid
+            box.next_uid += 1
+
+    def message(self, uid: int, folder: str = "INBOX") -> FakeMessage | None:
+        return next((m for m in self.folders[folder].messages if m.uid == uid), None)
+
+    def connector(self) -> Callable[[ImapConfig, float], FakeConnection]:
+        def connect(config: ImapConfig, timeout: float) -> FakeConnection:
+            assert timeout > 0
+            if self.connect_error is not None:
+                raise self.connect_error
+            return FakeConnection(self)
+
+        return connect
+
+    def fetched_bodies(self) -> list[str]:
+        """The FETCH commands that downloaded a whole message."""
+        return [c for c in self.commands if c.startswith("UID FETCH") and "BODY.PEEK[]" in c]
+
+
+class FakeConnection:
+    """One connection, answering as ``imaplib.IMAP4`` does."""
+
+    def __init__(self, server: FakeServer) -> None:
+        self.server = server
+        self.capabilities = server.capabilities
+        self.selected: str | None = None
+        self.logged_in = False
+
+    def _log(self, command: str) -> None:
+        self.server.commands.append(command)
+        for prefix, error in list(self.server.fail_once.items()):
+            if command.startswith(prefix):
+                del self.server.fail_once[prefix]
+                raise error
+
+    def _check(self, username: str, password: str) -> tuple[str, list[bytes]]:
+        if (username, password) != (USERNAME, PASSWORD):
+            raise imaplib.IMAP4.error("[AUTHENTICATIONFAILED] Invalid credentials")
+        self.logged_in = True
+        self.server.logins += 1
+        return "OK", [b"Logged in"]
+
+    def authenticate(self, mechanism: str, authobject: Callable[[bytes], bytes | None]) -> tuple[str, list[bytes]]:
+        self._log(f"AUTHENTICATE {mechanism}")
+        data = authobject(b"") or b""
+        _authz, username, password = data.split(b"\0")
+        return self._check(username.decode(), password.decode())
+
+    def login(self, user: str, password: str) -> tuple[str, list[bytes]]:
+        self._log("LOGIN")
+        return self._check(_unquote(user), password)
+
+    def capability(self) -> tuple[str, list[bytes]]:
+        self._log("CAPABILITY")
+        return "OK", [" ".join(self.capabilities).encode()]
+
+    def select(self, mailbox: str = "INBOX", readonly: bool = False) -> tuple[str, list[bytes]]:
+        assert self.logged_in
+        self._log(f"SELECT {mailbox}")
+        name = _unquote(mailbox)
+        if name not in self.server.folders:
+            return "NO", [b"[NONEXISTENT] No such folder"]
+        self.selected = name
+        return "OK", [str(len(self.server.folders[name].messages)).encode()]
+
+    def response(self, code: str) -> tuple[str, list[bytes | None]]:
+        assert code == "UIDVALIDITY"
+        if self.selected is None:
+            return code, [None]
+        return code, [str(self.server.folders[self.selected].uidvalidity).encode()]
+
+    def _box(self) -> _Folder:
+        assert self.selected is not None, "no folder selected"
+        return self.server.folders[self.selected]
+
+    def uid(self, command: str, *args: str) -> tuple[str, list[object]]:
+        self._log(" ".join(("UID", command, *args)))
+        handler = getattr(self, f"_uid_{command.lower()}")
+        result: tuple[str, list[object]] = handler(*args)
+        return result
+
+    def _uid_search(self, criteria: str) -> tuple[str, list[object]]:
+        match = re.fullmatch(r"UID (\d+):\*", criteria)
+        assert match, criteria
+        low = int(match.group(1))
+        uids = [m.uid for m in self._box().messages]
+        found = [u for u in uids if u >= low]
+        if not found and uids:
+            found = [max(uids)]  # "n:*" matches the highest UID even below n (RFC 3501)
+        return "OK", [" ".join(map(str, found)).encode()]
+
+    def _uid_fetch(self, uids: str, items: str) -> tuple[str, list[object]]:
+        wanted = _uid_set(uids)
+        data: list[object] = []
+        for seq, message in enumerate(self._box().messages, start=1):
+            if message.uid not in wanted:
+                continue
+            if items == "(RFC822.SIZE)":
+                data.append(f"{seq} (UID {message.uid} RFC822.SIZE {len(message.raw)})".encode())
+            elif items == "(BODY.PEEK[])":
+                data += [(f"{seq} (UID {message.uid} BODY[] {{{len(message.raw)}}}".encode(), message.raw), b")"]
+            elif items == "(BODY.PEEK[HEADER])":
+                header = re.split(rb"\r?\n\r?\n", message.raw, maxsplit=1)[0] + b"\r\n\r\n"
+                data += [(f"{seq} (UID {message.uid} BODY[HEADER] {{{len(header)}}}".encode(), header), b")"]
+            else:
+                raise AssertionError(items)
+        return "OK", data or [None]
+
+    def _uid_store(self, uids: str, mode: str, flags: str) -> tuple[str, list[object]]:
+        assert mode == "+FLAGS.SILENT"
+        names = set(flags.strip("()").split())
+        for message in self._box().messages:
+            if message.uid in _uid_set(uids):
+                message.flags |= names
+        return "OK", [None]
+
+    def _uid_copy(self, uids: str, folder: str) -> tuple[str, list[object]]:
+        target = self.server.folders[_unquote(folder)]
+        for message in list(self._box().messages):
+            if message.uid in _uid_set(uids):
+                target.messages.append(FakeMessage(target.next_uid, message.raw))
+                target.next_uid += 1
+        return "OK", [None]
+
+    def _uid_move(self, uids: str, folder: str) -> tuple[str, list[object]]:
+        self._uid_copy(uids, folder)
+        box = self._box()
+        box.messages = [m for m in box.messages if m.uid not in _uid_set(uids)]
+        return "OK", [None]
+
+    def _uid_expunge(self, uids: str) -> tuple[str, list[object]]:
+        box = self._box()
+        box.messages = [m for m in box.messages if not (m.uid in _uid_set(uids) and "\\Deleted" in m.flags)]
+        return "OK", [None]
+
+    def logout(self) -> tuple[str, list[bytes]]:
+        self.server.commands.append("LOGOUT")
+        return "BYE", [b"Logging out"]
+
+
+def imap_config(**overrides: object) -> ImapConfig:
+    values: dict[str, object] = {"host": "imap.example.com", "username": USERNAME} | overrides
+    return ImapConfig.model_validate(values)
+
+
+async def imap_source(
+    db: AsyncSession, name: str = "Support mailbox", *, password: str = PASSWORD, **config: object
+) -> MailSource:
+    """A committed active IMAP source on ``imap.example.com``."""
+    source = await MailSourceService().create_imap(
+        db, name=name, config=imap_config(**config), password=password, actor=None
+    )
+    await db.commit()
+    return source

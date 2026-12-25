@@ -1,7 +1,9 @@
 """``accept()``: the one entry point every mail source calls.
 
 1. A message over ``MAIL_IN_MAX_MESSAGE_MB`` is recorded as ``rejected /
-   too_large`` with its header fields only; its bytes are not stored.
+   too_large`` with its header fields only; its bytes are not stored. A
+   source that knows the size before downloading (IMAP ``RFC822.SIZE``)
+   passes only the header block and the size (*size*).
 2. Only the header block is read here, for the dedupe key
    (:func:`~specivo.services.inbound_mail.parsing.message_id_hash`) and the log
    fields.
@@ -92,18 +94,24 @@ def _envelope_from(value: str | None) -> str | None:
 
 
 def _row_values(
-    raw: bytes, *, source_id: int | None, envelope_from: str | None, envelope_to: Sequence[str]
+    raw: bytes,
+    *,
+    source_id: int | None,
+    envelope_from: str | None,
+    envelope_to: Sequence[str],
+    size: int | None = None,
 ) -> dict[str, object]:
     headers = read_headers(raw)
     raw_sha256 = hashlib.sha256(raw).hexdigest()
-    too_large = len(raw) > max_message_bytes()
+    full_size = len(raw) if size is None else max(size, len(raw))
+    too_large = full_size > max_message_bytes()
     values: dict[str, object] = {
         "source_id": source_id,
         "received_at": utcnow(),
         "message_id_hash": message_id_hash(headers.message_id, raw),
         "message_id": headers.message_id,
         "raw_sha256": raw_sha256,
-        "raw_size": len(raw),
+        "raw_size": full_size,
         "raw_path": None if too_large else storage.file_name(raw_sha256),
         "envelope_from": _envelope_from(envelope_from),
         "envelope_to": _envelope_to(envelope_to),
@@ -195,19 +203,25 @@ async def accept(
     source: MailSource | None = None,
     envelope_from: str | None = None,
     envelope_to: Sequence[str] = (),
+    size: int | None = None,
 ) -> Accepted:
     """Store *raw* as a new inbound message, or recognise it as a duplicate. Commits.
 
     *source* is the source it came through (None for a file fed in by hand);
     *envelope_from* / *envelope_to* are what the source's MTA reported. A source
     that does not know the reverse path passes None: ``""`` and ``"<>"`` mean the
-    null sender, which classifies the message as a bounce. Raises
+    null sender, which classifies the message as a bounce. *size* is the
+    whole message's size when *raw* holds only its header block, for a
+    message the source knows to be over the cap without downloading it; it
+    must then be over the cap (``ValueError`` otherwise). Raises
     :class:`InactiveSourceError` for a switched-off source, and the storage or
     database error when the message could not be stored (the source must then
     not acknowledge it, so its origin delivers it again).
     """
     if source is not None and not source.is_active:
         raise InactiveSourceError(f"mail source {source.id} is not active")
+    if size is not None and size <= max_message_bytes():
+        raise ValueError("size is only for a message over the cap, passed as its header block")
     # Hashing up to the size cap and reading the header block is CPU work: off the event loop.
     values = await asyncio.to_thread(
         _row_values,
@@ -215,6 +229,7 @@ async def accept(
         source_id=source.id if source is not None else None,
         envelope_from=envelope_from,
         envelope_to=list(itertools.islice(envelope_to, ENVELOPE_TO_MAX)),
+        size=size,
     )
     row_id, duplicate = await _insert_or_find(session, values, raw)
     if duplicate:
@@ -226,7 +241,7 @@ async def accept(
         logger.info(
             "Inbound message %d rejected: too large (%d bytes)",
             row_id,
-            len(raw),
+            values["raw_size"],
             extra={"inbound_message_id": row_id, "status": "rejected", "reason": "too_large"},
         )
         return Accepted(message_id=row_id, too_large=True)

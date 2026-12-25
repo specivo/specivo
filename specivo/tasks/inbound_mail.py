@@ -7,6 +7,9 @@
   went stale. Nothing while incoming mail is switched off.
 - ``purge_inbound_mail``: daily (beat); raw files past
   ``MAIL_IN_RAW_RETENTION_DAYS``, rows past ``MAIL_IN_LOG_RETENTION_DAYS``.
+- ``poll_mail_sources``: every ``MAIL_IN_POLL_INTERVAL_SECONDS`` (beat), under
+  a ``beat_lock``; polls each active IMAP source, within a time budget shorter
+  than the lock. Nothing while incoming mail is switched off.
 
 The work itself lives in :mod:`specivo.services.inbound_mail`.
 """
@@ -25,6 +28,10 @@ _SWEEP_LOCK_KEY = "specivo:sweep_inbound_messages"
 _SWEEP_LOCK_TIMEOUT = 120
 _PURGE_LOCK_KEY = "specivo:purge_inbound_mail"
 _PURGE_LOCK_TIMEOUT = 3600
+_POLL_LOCK_KEY = "specivo:poll_mail_sources"
+_POLL_LOCK_TIMEOUT = 600
+#: A run stops starting sources after this long; the lock outlives it by the longest single step.
+POLL_RUN_SECONDS = 480
 
 
 @celery_app.task(ignore_result=True)
@@ -81,3 +88,25 @@ async def _purge() -> int:
         async with task_session() as session:
             result = await purge(session)
     return result.raw_files + result.orphan_files + result.rows
+
+
+@celery_app.task(ignore_result=True)
+def poll_mail_sources() -> int:
+    """Poll every active IMAP mail source once; returns how many messages were stored."""
+    stored: int = run_async(_poll())
+    return stored
+
+
+async def _poll() -> int:
+    from specivo.services.inbound_mail.sources.imap import poll_all
+
+    async with beat_lock(_POLL_LOCK_KEY, _POLL_LOCK_TIMEOUT) as acquired:
+        if not acquired:
+            logger.debug("Mail source poll skipped: another worker holds the lock")
+            return 0
+        async with task_session() as session:
+            results = await poll_all(session, lock_engine=session.bind, run_seconds=POLL_RUN_SECONDS)
+    stored = sum(r.stored for r in results)
+    if stored:
+        logger.info("Mail source poll stored %d message(s)", stored)
+    return stored

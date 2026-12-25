@@ -33,3 +33,17 @@ services:
       timeout: 1s
       retries: 10
       start_period: 2s
+
+  # Opt-in (profile "imap"): an IMAP server for the IMAP mail source's end-to-end
+  # test and manual checks. GreenMail keeps its mail in memory; one mailbox,
+  # user "poller", password "poller-pass" (tls mode "none" on the plain port).
+  # SPECIVO_TEST_IMAP_PORT moves the port.
+  #   docker compose -f docker-compose.test.yml --profile imap up -d test-imap
+  test-imap:
+    image: greenmail/standalone:2.1.3
+    profiles: [imap]
+    ports: ["127.0.0.1:${SPECIVO_TEST_IMAP_PORT:-3143}:3143"]
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=poller:poller-pass@example.com

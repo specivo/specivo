@@ -3,16 +3,23 @@
 - ``GET    /admin/mail-sources/``: every source (no token, no secret).
 - ``POST   /admin/mail-sources/``: create an HTTP source; the token, secret and
   URL are answered once.
+- ``POST   /admin/mail-sources/imap/``: create an IMAP source (mailbox settings
+  and password; the password is never answered).
 - ``GET    /admin/mail-sources/{source_id}/``: one source.
 - ``PATCH  /admin/mail-sources/{source_id}/``: rename, switch on or off.
+- ``PATCH  /admin/mail-sources/{source_id}/imap/``: an IMAP source's mailbox
+  settings or password.
+- ``POST   /admin/mail-sources/{source_id}/test-connection/``: log in to an
+  IMAP source's mailbox and select its folder, fetching nothing.
 - ``POST   /admin/mail-sources/{source_id}/rotate-secret/``: a new secret,
   answered once; the old one stops at once.
 - ``DELETE /admin/mail-sources/{source_id}/``: delete it; its messages stay.
 
-Global administrators only. Creating a source, rotating its secret and
-switching it on mint or reopen a way in, so they need a signed-in browser
-session (``require_admin_session_api``); renaming, switching off and deleting
-take access away and stay possible with an admin API key. Every change is
+Global administrators only. Creating a source, rotating its secret,
+switching it on and changing an IMAP source's settings or password mint,
+reopen or redirect a way in, so they need a signed-in browser session
+(``require_admin_session_api``); renaming, switching off, deleting and testing
+the connection stay possible with an admin API key. Every change is
 audited (``mail_source_*``). The logic is in
 ``specivo.services.inbound_mail.sources.admin``.
 """
@@ -25,8 +32,14 @@ from fastapi import APIRouter, Depends, Request, Response
 
 from specivo.api.v1.admin import require_admin_api, require_admin_session_api
 from specivo.core.database import DbSession
+from specivo.core.exceptions import ValidationError
+from specivo.core.i18n import gettext as _
+from specivo.models.inbound_mail import MailSourceKind
 from specivo.models.user import User
 from specivo.schemas.inbound_mail import (
+    ImapSourceCreate,
+    ImapSourceUpdate,
+    MailSourceConnectionCheck,
     MailSourceCreate,
     MailSourceCreated,
     MailSourceOut,
@@ -36,6 +49,7 @@ from specivo.schemas.inbound_mail import (
 from specivo.services.browser_session import require_browser_session
 from specivo.services.inbound_mail.sources.admin import MailSourceService
 from specivo.services.inbound_mail.sources.http import inbound_url
+from specivo.services.inbound_mail.sources.imap import check_connection
 
 router = APIRouter(prefix="/admin/mail-sources", tags=["admin"])
 _service = MailSourceService()
@@ -78,6 +92,31 @@ async def create_mail_source(
     )
 
 
+@router.post(
+    "/imap/",
+    response_model=MailSourceOut,
+    status_code=201,
+    summary="Create an IMAP mail source (admin only, signed-in session)",
+    responses={201: {"description": "Created; the password is never answered"}, **_FORBIDDEN},
+)
+async def create_imap_mail_source(
+    body: ImapSourceCreate,
+    request: Request,
+    admin: Annotated[User, Depends(require_admin_session_api)],
+    db: DbSession,
+) -> MailSourceOut:
+    """Create an active IMAP source. It stores a credential, so no API key may."""
+    source = await _service.create_imap(
+        db,
+        name=body.name,
+        config=body.config,
+        password=body.password.get_secret_value(),
+        actor=admin,
+        request=request,
+    )
+    return MailSourceOut.model_validate(source)
+
+
 @router.get(
     "/{source_id}/",
     response_model=MailSourceOut,
@@ -112,6 +151,50 @@ async def update_mail_source(
         require_browser_session(admin.id)
     await _service.update(db, source, actor=admin, name=body.name, is_active=body.is_active, request=request)
     return MailSourceOut.model_validate(source)
+
+
+@router.patch(
+    "/{source_id}/imap/",
+    response_model=MailSourceOut,
+    summary="Change an IMAP mail source's mailbox settings or password (admin only, signed-in session)",
+    responses={
+        **_FORBIDDEN,
+        **_NOT_FOUND,
+        422: {"description": "Not an IMAP source, or new settings without the password they need"},
+    },
+)
+async def update_imap_mail_source(
+    source_id: int,
+    body: ImapSourceUpdate,
+    request: Request,
+    admin: Annotated[User, Depends(require_admin_session_api)],
+    db: DbSession,
+) -> MailSourceOut:
+    """New settings or a new password. They decide where the stored password is sent, so no API key may."""
+    source = await _service.get(db, source_id)
+    password = body.password.get_secret_value() if body.password is not None else None
+    await _service.update_imap(db, source, actor=admin, config=body.config, password=password, request=request)
+    return MailSourceOut.model_validate(source)
+
+
+@router.post(
+    "/{source_id}/test-connection/",
+    response_model=MailSourceConnectionCheck,
+    summary="Test an IMAP mail source's connection (admin only)",
+    responses={**_FORBIDDEN, **_NOT_FOUND, 422: {"description": "Not an IMAP source"}},
+)
+async def test_mail_source_connection(
+    source_id: int,
+    admin: Annotated[User, Depends(require_admin_api)],
+    db: DbSession,
+) -> MailSourceConnectionCheck:
+    """Log in and select the folder, fetching nothing; the answer says whether it worked, or the error."""
+    source = await _service.get(db, source_id)
+    if source.kind != MailSourceKind.IMAP.value:
+        raise ValidationError(_("Only an IMAP source has a mailbox to test"), field="kind")
+    await db.commit()  # the check can take a while: hold no transaction meanwhile
+    check = await check_connection(source)
+    return MailSourceConnectionCheck(ok=check.ok, error=check.error, messages=check.messages)
 
 
 @router.post(
