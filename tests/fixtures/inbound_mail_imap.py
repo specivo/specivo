@@ -86,6 +86,8 @@ class FakeServer:
         self.stray_uids: list[int] = []
         #: Fail the test past this many ``UID SEARCH`` commands (a runaway search loop).
         self.search_limit: int | None = None
+        #: Answer the ``RFC822.SIZE`` batch with NO.
+        self.sizes_refused = False
         #: The ``lifetime`` each connection was opened with.
         self.lifetimes: list[float | None] = []
 
@@ -237,6 +239,8 @@ class FakeConnection:
                 data.append(f"{seq} (UID {message.uid})".encode())
                 continue
             if items == "(RFC822.SIZE)":
+                if self.server.sizes_refused:
+                    return "NO", [b"Some messages could not be FETCHed"]
                 if self.server.no_sizes:
                     data.append(f"{seq} (UID {message.uid})".encode())
                     continue
@@ -259,6 +263,8 @@ class FakeConnection:
         return "OK", [None]
 
     def _uid_copy(self, uids: str, folder: str) -> tuple[str, list[object]]:
+        if _unquote(folder) not in self.server.folders:
+            return "NO", [b"[TRYCREATE] No such folder"]
         target = self.server.folders[_unquote(folder)]
         for message in list(self._box().messages):
             if message.uid in _uid_set(uids):
@@ -267,6 +273,8 @@ class FakeConnection:
         return "OK", [None]
 
     def _uid_move(self, uids: str, folder: str) -> tuple[str, list[object]]:
+        if _unquote(folder) not in self.server.folders:
+            return "NO", [b"[TRYCREATE] No such folder"]
         self._uid_copy(uids, folder)
         box = self._box()
         box.messages = [m for m in box.messages if m.uid not in _uid_set(uids)]

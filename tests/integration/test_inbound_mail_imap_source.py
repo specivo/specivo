@@ -979,6 +979,7 @@ async def test_a_message_that_fails_again_and_again_is_passed_and_left_in_the_ma
     fresh = await _source(db_session, source.id)
     assert fresh.state["last_uid"] == 2
     assert "stuck" not in fresh.state
+    assert fresh.state["passed"] == [1]  # kept after the next run clears the note
     assert "UID 1" in (fresh.last_error or "")
     kept = server.message(1)
     assert kept is not None and kept.flags == {"\\Seen"}  # never deleted, only marked seen
@@ -1002,6 +1003,7 @@ async def test_each_connection_lives_no_longer_than_the_run(
     db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(get_settings(), "mail_in_poll_source_seconds", 40)
+    monkeypatch.setattr(get_settings(), "mail_in_imap_command_seconds", 50.0)
     source = await imap_source(db_session)
     server.add(_mail(1))
 
@@ -1009,4 +1011,96 @@ async def test_each_connection_lives_no_longer_than_the_run(
 
     [lifetime] = server.lifetimes
     assert lifetime is not None
-    assert 40 < lifetime <= 40 + imap.CONNECTION_GRACE_SECONDS
+    # The run's budget, then the command running at its end may still take its own deadline.
+    assert 80 < lifetime <= 40 + 50
+
+
+async def test_a_failed_after_fetch_action_never_counts_against_the_message(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session, after_fetch="move", move_to="Missing")
+    server.add(_mail(1))
+
+    results = [await _poll(db_session, db_engine, server, source.id, force=True) for _ in range(imap.STUCK_AFTER + 1)]
+
+    assert all(r.error is not None and r.passed == [] for r in results)
+    assert (results[0].stored, results[-1].duplicates) == (1, 1)
+    assert "stuck" not in (await _source(db_session, source.id)).state
+
+
+async def test_a_server_side_refusal_never_counts_against_the_message(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    connector = server.connector()
+
+    def busy(config, timeout, address, *, command_seconds=None, lifetime=None):
+        connection = connector(config, timeout, address)
+        answer = connection.uid
+
+        def uid(command: str, *args: str):
+            if command == "FETCH" and "BODY.PEEK[]" in args[-1]:
+                return "NO", [b"[UNAVAILABLE] try again later"]
+            return answer(command, *args)
+
+        connection.uid = uid
+        return connection
+
+    for _ in range(imap.STUCK_AFTER + 1):
+        result = await poll_source(db_session, source.id, lock_engine=db_engine, connect=busy, force=True)
+        assert result.passed == []
+    assert "stuck" not in (await _source(db_session, source.id)).state
+
+
+async def test_a_pass_is_noted_even_when_a_later_message_fails(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    server.add(_mail(2))
+    server.unreadable.add(1)
+    for _ in range(imap.STUCK_AFTER):
+        await _poll(db_session, db_engine, server, source.id, force=True)
+    server.unreadable.add(2)
+
+    result = await _poll(db_session, db_engine, server, source.id, force=True)
+
+    assert result.passed == [1]
+    assert result.error is not None
+    fresh = await _source(db_session, source.id)
+    assert "UID 1" in (fresh.last_error or "")
+    assert fresh.state["last_uid"] == 1
+
+
+async def test_a_refused_size_batch_does_not_stall_the_mailbox(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer
+) -> None:
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    server.sizes_refused = True
+
+    result = await _poll(db_session, db_engine, server, source.id)
+
+    assert (result.stored, result.error) == (1, None)
+
+
+async def test_a_pass_whose_mark_seen_fails_still_moves_the_cursor(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services.inbound_mail.sources.imap_client import Mailbox
+
+    source = await imap_source(db_session)
+    server.add(_mail(1))
+    server.unreadable.add(1)
+    for _ in range(imap.STUCK_AFTER):
+        await _poll(db_session, db_engine, server, source.id, force=True)
+
+    def broken(self, uid: int) -> None:
+        raise OSError(54, "Connection reset by peer")
+
+    monkeypatch.setattr(Mailbox, "mark_seen", broken)
+    result = await _poll(db_session, db_engine, server, source.id, force=True)
+
+    assert result.passed == [1]
+    assert (await _source(db_session, source.id)).state["last_uid"] == 1

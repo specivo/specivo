@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 
+from specivo.core.config import get_settings
 from specivo.core.locks import beat_lock
 from specivo.tasks import celery_app
 from specivo.tasks._async import run_async, task_session
@@ -29,10 +30,13 @@ _SWEEP_LOCK_TIMEOUT = 120
 _PURGE_LOCK_KEY = "specivo:purge_inbound_mail"
 _PURGE_LOCK_TIMEOUT = 3600
 _POLL_LOCK_KEY = "specivo:poll_mail_sources"
-_POLL_LOCK_TIMEOUT = 600
-#: A run stops starting sources after this long. Each IMAP connection ends at most
-#: ``imap.CONNECTION_GRACE_SECONDS`` (30) later, so the lock outlives the run.
+#: A run stops starting sources after this long.
 POLL_RUN_SECONDS = 480
+
+
+def _poll_lock_timeout() -> int:
+    """The run, then the longest an IMAP connection outlives it (one command's deadline), and a margin."""
+    return int(POLL_RUN_SECONDS + get_settings().mail_in_imap_command_seconds + 60)
 
 
 @celery_app.task(ignore_result=True)
@@ -101,7 +105,7 @@ def poll_mail_sources() -> int:
 async def _poll() -> int:
     from specivo.services.inbound_mail.sources.imap import poll_all
 
-    async with beat_lock(_POLL_LOCK_KEY, _POLL_LOCK_TIMEOUT) as acquired:
+    async with beat_lock(_POLL_LOCK_KEY, _poll_lock_timeout()) as acquired:
         if not acquired:
             logger.debug("Mail source poll skipped: another worker holds the lock")
             return 0

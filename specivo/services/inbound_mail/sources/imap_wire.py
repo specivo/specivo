@@ -15,6 +15,7 @@ import socket
 import ssl
 import threading
 import time
+from collections.abc import Buffer
 from io import DEFAULT_BUFFER_SIZE
 from typing import Any, Literal, NoReturn
 
@@ -36,6 +37,10 @@ class CommandDeadlineError(imaplib.IMAP4.abort):
     """The server took longer than a command may take; the connection cannot go on."""
 
 
+class LifetimeOverError(CommandDeadlineError):
+    """The connection's lifetime (the run's time) ran out, whatever was running then."""
+
+
 #: What a command's answer may hold beyond its literal (the FETCH line, untagged lines), in bytes.
 ANSWER_ALLOWANCE = 64 * 1024
 #: imaplib's own cap on one line.
@@ -54,8 +59,10 @@ class _Bounded:
     and :attr:`refusal` says why, since ``imaplib`` wraps the error it raised.
     Untagged answers are kept for one command only, so what the connection
     holds stays within one command's budget. With a *lifetime*, a watchdog
-    shuts the socket down when it is over, whatever is running then (the TLS
-    handshake, a send), and no command's deadline goes past it.
+    shuts the live socket (the TLS one once wrapped) down when it is over,
+    whatever is running then (the TLS handshake, a send), no command's
+    deadline goes past it, and no single wait (connect, handshake, send,
+    read) is longer than what is left of it.
     """
 
     _address: str
@@ -66,10 +73,13 @@ class _Bounded:
     host: str
     port: int
     sock: socket.socket
-    #: ``literal`` or ``deadline`` once the connection was ended for it.
+    #: ``literal``, ``deadline`` or ``lifetime`` once the connection was ended for it.
     refusal: str | None = None
     _end: float | None = None
     _watchdog: threading.Timer | None = None
+    #: The socket the watchdog shuts down: the plain one, then the TLS one wrapping it.
+    _live: socket.socket | None = None
+    is_readonly: bool
 
     untagged_responses: dict[str, list[Any]]
 
@@ -85,7 +95,15 @@ class _Bounded:
         self._io_timeout, self._command_seconds = io_timeout, command_seconds
         self._end = None if lifetime is None else time.monotonic() + lifetime
         self._watchdog = None
+        self._live = None
+        self._live_lock = threading.Lock()
         self._start_budget()
+
+    def _io_bound(self) -> float:
+        """The longest one wait may take: the socket timeout, or less when the lifetime is nearly over."""
+        if self._end is None:
+            return self._io_timeout
+        return min(self._io_timeout, max(self._end - time.monotonic(), 0.01))
 
     def _start_budget(self) -> None:
         deadline = time.monotonic() + self._command_seconds
@@ -93,31 +111,65 @@ class _Bounded:
         self._spent = 0
         sock = getattr(self, "sock", None)
         if sock is not None:  # the last read of the previous command may have shortened it
-            sock.settimeout(self._io_timeout)
+            sock.settimeout(self._io_bound())
 
     def _command(self, name: str, *args: object) -> object:
         self._start_budget()
-        # What earlier commands left unclaimed (unsolicited answers) is not kept: the next one starts empty.
+        # What earlier commands left unclaimed (unsolicited answers) is not kept: the next one starts
+        # empty. Only imaplib's own check that the folder turned read-only meanwhile is kept.
+        turned_readonly = "READ-ONLY" in self.untagged_responses and not self.is_readonly
         self.untagged_responses.clear()
+        if turned_readonly:
+            raise imaplib.IMAP4.readonly(f"{self.host}: mailbox status changed to READ-ONLY")
         return super()._command(name, *args)  # type: ignore[misc]
 
+    def send(self, data: Buffer) -> None:
+        self.sock.settimeout(self._io_bound())
+        super().send(data)  # type: ignore[misc]
+
     def _connect_socket(self, timeout: float | None) -> socket.socket:
-        sock = socket.create_connection((self._address, self.port), timeout)
+        wait = self._io_bound() if timeout is None else min(timeout, self._io_bound())
+        sock = socket.create_connection((self._address, self.port), wait)
+        self._track(sock)
         if self._end is not None:
-            self._watchdog = threading.Timer(max(self._end - time.monotonic(), 0.0), self._expire, args=(sock,))
+            self._watchdog = threading.Timer(max(self._end - time.monotonic(), 0.0), self._expire)
             self._watchdog.daemon = True
             self._watchdog.start()
         return sock
 
-    def _expire(self, sock: socket.socket) -> None:
-        """The lifetime is over: end the connection wherever it is (a blocked read or send then fails)."""
-        self.refusal = self.refusal or "deadline"
-        with contextlib.suppress(OSError):
-            sock.shutdown(socket.SHUT_RDWR)
+    def _track(self, sock: socket.socket) -> None:
+        """Make *sock* the one the watchdog shuts down (at once, when the lifetime is already over)."""
+        with self._live_lock:
+            self._live = sock
+            if self.refusal == "lifetime":
+                _cut(sock)
 
-    def shutdown(self) -> None:
+    def _wrap_tls(self, raw: socket.socket, context: ssl.SSLContext) -> ssl.SSLSocket:
+        """TLS on *raw*, the certificate checked against the host name; the handshake within the lifetime."""
+        tls = context.wrap_socket(raw, server_hostname=self.host, do_handshake_on_connect=False)
+        self._track(tls)
+        tls.settimeout(self._io_bound())
+        try:
+            tls.do_handshake()
+        except OSError:
+            if self.refusal == "lifetime":
+                raise LifetimeOverError("the TLS handshake took longer than the connection may live") from None
+            raise
+        return tls
+
+    def _expire(self) -> None:
+        """The lifetime is over: end the connection wherever it is (a blocked read, send or handshake fails)."""
+        with self._live_lock:
+            self.refusal = self.refusal or "lifetime"
+            if self._live is not None:
+                _cut(self._live)
+
+    def _stop_watchdog(self) -> None:
         if self._watchdog is not None:
             self._watchdog.cancel()
+
+    def shutdown(self) -> None:
+        self._stop_watchdog()
         super().shutdown()  # type: ignore[misc]
 
     def logout(self) -> tuple[str, Any]:
@@ -132,7 +184,19 @@ class _Bounded:
         self.refusal = refusal
         if refusal == "literal":
             raise LiteralTooLargeError(message)
+        if refusal == "lifetime":
+            raise LifetimeOverError(message)
         raise CommandDeadlineError(message)
+
+    def _check_time(self) -> float:
+        """Refuse once the lifetime or the command's deadline is over; otherwise what is left of the deadline."""
+        now = time.monotonic()
+        if self._end is not None and now >= self._end:
+            self._refuse("lifetime", "the connection lived as long as the run allows")
+        remaining = self._deadline - now
+        if remaining <= 0:
+            self._refuse("deadline", f"the server took more than {self._command_seconds:.0f}s to answer")
+        return remaining
 
     def _spend(self, count: int) -> None:
         self._spent += count
@@ -140,15 +204,12 @@ class _Bounded:
             self._refuse("literal", f"the server sent more than {self._max_literal + ANSWER_ALLOWANCE} bytes")
 
     def _recv(self) -> bytes:
-        remaining = self._deadline - time.monotonic()
-        if remaining <= 0:
-            self._refuse("deadline", f"the server took more than {self._command_seconds:.0f}s to answer")
+        remaining = self._check_time()
         self.sock.settimeout(min(self._io_timeout, remaining))
         try:
             return self.sock.recv(DEFAULT_BUFFER_SIZE)
         except TimeoutError:
-            if time.monotonic() >= self._deadline:
-                self._refuse("deadline", f"the server took more than {self._command_seconds:.0f}s to answer")
+            self._check_time()
             raise
 
     def _next_chunk(self, used: int) -> bytes | None:
@@ -248,7 +309,7 @@ class _PlainConnection(_Bounded, imaplib.IMAP4):
         self._readbuf = []
         self.untagged_responses = {}
         self.capabilities = ()
-        self.sock = context.wrap_socket(self.sock, server_hostname=self.host)
+        self.sock = self._wrap_tls(self.sock, context)
         self._file = self.sock.makefile("rb")
         self._tls_established = True
         typ, data = self._simple_command("CAPABILITY")
@@ -278,4 +339,24 @@ class _TlsConnection(_Bounded, imaplib.IMAP4_SSL):
     def _create_socket(self, timeout: float | None) -> socket.socket:
         # The certificate is checked against the configured host name, not the address.
         context: ssl.SSLContext = self.ssl_context
-        return context.wrap_socket(self._connect_socket(timeout), server_hostname=self.host)
+        raw = self._connect_socket(timeout)
+        try:
+            return self._wrap_tls(raw, context)
+        except BaseException:
+            # imaplib does not shut a connection down whose open() failed: stop the watchdog here.
+            self._stop_watchdog()
+            raw.close()
+            raise
+
+
+def _cut(sock: socket.socket) -> None:
+    """Shut *sock* down for both ways, from another thread; a TLS socket at its plain socket level.
+
+    ``SSLSocket.shutdown`` would drop its TLS state under a read running
+    meanwhile; the plain ``socket.shutdown`` only makes that read fail.
+    """
+    with contextlib.suppress(OSError):
+        if isinstance(sock, socket.socket):
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
+        else:  # a stand-in in a test
+            sock.shutdown(socket.SHUT_RDWR)

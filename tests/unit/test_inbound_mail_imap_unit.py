@@ -482,21 +482,23 @@ def test_a_server_that_is_not_imap_is_reported_without_its_text() -> None:
 def test_tls_checks_the_certificate_against_the_host_name(monkeypatch: pytest.MonkeyPatch) -> None:
     dialled: list[tuple[str, int]] = []
     wrapped: list[str | None] = []
-    sentinel = object()
+    sentinel = SimpleNamespace(settimeout=lambda value: None, do_handshake=lambda: None)
 
     def create_connection(address: tuple[str, int], timeout: float | None = None) -> object:
         dialled.append(address)
         return sentinel
 
     class _Context:
-        def wrap_socket(self, sock: object, server_hostname: str | None = None) -> object:
+        def wrap_socket(self, sock: object, server_hostname: str | None = None, **kwargs: object) -> object:
             assert sock is sentinel
+            assert kwargs == {"do_handshake_on_connect": False}  # the handshake runs under the watchdog
             wrapped.append(server_hostname)
             return sock
 
     monkeypatch.setattr(imap_client.socket, "create_connection", create_connection)
     connection = object.__new__(imap_client._TlsConnection)
-    connection.host, connection.port, connection._address = "imap.example.com", 993, "8.8.4.4"
+    connection._setup("8.8.4.4", 100, 5.0, 100.0)
+    connection.host, connection.port = "imap.example.com", 993
     connection.ssl_context = _Context()  # type: ignore[assignment]
 
     assert connection._create_socket(5.0) is sentinel
@@ -792,7 +794,7 @@ def tls_wraps(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
     wrapped: list[str | None] = []
 
     class _Context:
-        def wrap_socket(self, sock: object, server_hostname: str | None = None) -> object:
+        def wrap_socket(self, sock: object, server_hostname: str | None = None, **kwargs: object) -> object:
             wrapped.append(server_hostname)
             raise _StopAtWrapError
 
@@ -826,6 +828,7 @@ def test_starttls_upgrades_with_the_host_name_when_nothing_follows_its_ok(tls_wr
 def test_starttls_drops_what_was_learnt_before_tls_and_asks_again() -> None:
     connection = object.__new__(imap_client._PlainConnection)
     sent: list[str] = []
+    connection._setup("8.8.4.4", 100, 5.0, 100.0)
     connection.capabilities = ("IMAP4REV1", "STARTTLS")
     connection.untagged_responses = {"CAPABILITY": [b"IMAP4rev1 AUTH=PLAIN"]}
     connection._readbuf = [b""]
@@ -842,8 +845,10 @@ def test_starttls_drops_what_was_learnt_before_tls_and_asks_again() -> None:
         return "OK", [b"done"]
 
     class _Context:
-        def wrap_socket(self, sock: socket.socket, server_hostname: str | None = None) -> socket.socket:
-            return sock
+        def wrap_socket(self, sock: socket.socket, server_hostname: str | None = None, **kwargs: object) -> object:
+            return SimpleNamespace(
+                settimeout=sock.settimeout, do_handshake=lambda: None, makefile=sock.makefile, close=sock.close
+            )
 
     connection._simple_command = simple_command  # type: ignore[method-assign]
     try:
@@ -896,7 +901,7 @@ def test_the_lifetime_watchdog_cuts_a_socket_stuck_outside_any_read(monkeypatch:
     connection._connect_socket(5.0)
     time.sleep(0.3)
     assert shut == [socket.SHUT_RDWR]
-    assert connection.refusal == "deadline"
+    assert connection.refusal == "lifetime"
 
 
 def test_after_a_refusal_close_sends_no_logout(scripted) -> None:
@@ -977,3 +982,130 @@ def test_the_snapshot_repr_never_shows_the_password() -> None:
 
     snapshot = _Snapshot(1, imap_config(), PASSWORD, {})
     assert PASSWORD not in repr(snapshot)
+
+
+# ---------------------------------------------------------------------------
+# The lifetime on TLS sockets, failed wraps, READ-ONLY, what counts against a message
+# ---------------------------------------------------------------------------
+
+
+class _StalledTlsServer:
+    """Starts a TLS handshake answer and then sends one byte at a time: no read ever times out.
+
+    With *starttls*, it first offers and accepts STARTTLS in plain text.
+    """
+
+    def __init__(self, *, starttls: bool) -> None:
+        import threading
+
+        self.starttls = starttls
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(1)
+        self.port = self.listener.getsockname()[1]
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self) -> None:
+        connection, _ = self.listener.accept()
+        with connection, contextlib.suppress(OSError):
+            connection.settimeout(8)
+            if self.starttls:
+                connection.sendall(b"* OK [CAPABILITY IMAP4rev1 STARTTLS] ready\r\n")
+                reader = connection.makefile("rb")
+                while line := reader.readline():
+                    tag, _, command = line.strip().partition(b" ")
+                    if command.upper() == b"STARTTLS":
+                        connection.sendall(tag + b" OK begin TLS now\r\n")
+                        break
+                    connection.sendall(b"* CAPABILITY IMAP4rev1 STARTTLS\r\n" + tag + b" OK done\r\n")
+            connection.recv(4096)  # the ClientHello
+            stop = time.monotonic() + 6
+            for byte in b"\x16\x03\x03\x3f\x00" + b"\x00" * 1000:  # a handshake record that never ends
+                if time.monotonic() > stop:
+                    return
+                connection.sendall(bytes([byte]))
+                time.sleep(0.1)
+
+    def close(self) -> None:
+        self.listener.close()
+        self.thread.join(timeout=10)
+
+
+@pytest.mark.parametrize("tls", ["tls", "starttls"])
+def test_a_stalled_tls_handshake_ends_at_the_connection_lifetime(tls: str) -> None:
+    server = _StalledTlsServer(starttls=tls == "starttls")
+    config = imap_config(host="imap.example.com", port=server.port, tls=tls)
+    started = time.monotonic()
+    try:
+        with pytest.raises((OSError, ImapError, _IMAP_ERROR)):
+            open_connection(config, 5.0, "127.0.0.1", lifetime=1.0)
+        elapsed = time.monotonic() - started
+    finally:
+        server.close()
+    assert elapsed < 3
+
+
+def test_a_failed_tls_wrap_stops_the_watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Socket:
+        def settimeout(self, value: float | None) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _Context:
+        def wrap_socket(self, sock: object, **kwargs: object) -> object:
+            raise ssl.SSLError("handshake failed")
+
+    monkeypatch.setattr(imap_client.socket, "create_connection", lambda address, timeout=None: _Socket())
+    connection = object.__new__(imap_client._TlsConnection)
+    connection.host, connection.port = "imap.example.com", 993
+    connection._setup("8.8.4.4", 100, 5.0, 100.0, 60.0)
+    connection.ssl_context = _Context()  # type: ignore[assignment]
+    with pytest.raises(ssl.SSLError):
+        connection._create_socket(5.0)
+    watchdog = connection._watchdog
+    assert watchdog is not None
+    watchdog.join(timeout=1)
+    assert not watchdog.is_alive()
+
+
+def test_a_folder_that_turned_read_only_is_still_noticed() -> None:
+    connection = object.__new__(imap_client._PlainConnection)
+    connection._setup("8.8.4.4", 100, 5.0, 100.0)
+    connection.untagged_responses = {"READ-ONLY": [b""]}
+    connection.is_readonly = False
+    connection.host = "imap.example.com"
+    with pytest.raises(imaplib.IMAP4.readonly):
+        connection._command("STORE", "1", "+FLAGS", "(\\Seen)")
+
+
+def test_the_lifetime_running_out_is_its_own_refusal() -> None:
+    from specivo.services.inbound_mail.sources import imap
+
+    connection = object.__new__(imap_client._PlainConnection)
+    connection._setup("8.8.4.4", 100, 5.0, 100.0)
+    connection._expire()
+    assert connection.refusal == "lifetime"
+    mailbox = Mailbox(SimpleNamespace(capabilities=(), refusal="lifetime"))  # type: ignore[arg-type]
+    with pytest.raises(imap_wire.LifetimeOverError) as refused:
+        mailbox._refusal()
+    assert not imap._counts_against_message(refused.value)
+    assert imap._counts_against_message(imap_client.CommandDeadlineError("one command took too long"))
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (("NO", [b"Some messages could not be FETCHed"]), "imap_error"),
+        (("NO", [b"[UNAVAILABLE] try again later"]), "server_busy"),
+        (("NO", [b"[LIMIT] too many commands"]), "server_busy"),
+        (("NO", [b"[TRYCREATE] no such folder"]), "imap_error"),
+        (("BAD", [b"Error in IMAP command: unknown section"]), "bad_command"),
+    ],
+)
+def test_a_refusal_says_whether_it_is_about_the_message(answer: tuple[str, list[bytes]], reason: str) -> None:
+    with pytest.raises(ImapError) as refused:
+        imap_client._ok(answer, "UID FETCH")
+    assert refused.value.reason == reason

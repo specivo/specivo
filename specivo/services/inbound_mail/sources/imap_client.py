@@ -46,6 +46,7 @@ from specivo.core.config import get_settings
 from specivo.services.inbound_mail.sources.imap_wire import (
     CommandDeadlineError,
     ImapError,
+    LifetimeOverError,
     LiteralTooLargeError,
     _PlainConnection,
     _TlsConnection,
@@ -269,6 +270,8 @@ def open_connection(
         if config.tls == "tls":
             return _TlsConnection(host, port, ssl_context=context, **bounds)  # type: ignore[arg-type]
         connection = _PlainConnection(host, port, **bounds)  # type: ignore[arg-type]
+    except LifetimeOverError:
+        raise ImapError(f"{host}:{port} did not finish connecting in the time allowed", "timeout") from None
     except LiteralTooLargeError, CommandDeadlineError:
         raise ImapError(f"{host}:{port} did not answer as an IMAP server", "not_imap") from None
     except imaplib.IMAP4.error, ValueError, TypeError:
@@ -291,10 +294,25 @@ def _close_quietly(connection: object) -> None:
             continue
 
 
+#: Response codes of a refusal that is about the server, not the message (RFC 5530).
+_SERVER_CODES = re.compile(r"^\[(UNAVAILABLE|LIMIT|INUSE|SERVERBUG|OVERQUOTA|CONTACTADMIN)\b", re.IGNORECASE)
+
+
 def _ok(result: tuple[str, Any], what: str, reason: str = "imap_error") -> list[Any]:
+    """The answer's data, or :class:`ImapError` for a refusal.
+
+    ``BAD`` (the command itself was refused) is ``bad_command``, and ``NO``
+    with an RFC 5530 server-side code ``server_busy``: neither is about the
+    message the command was for.
+    """
     typ, data = result
     if typ != "OK":
-        raise ImapError(f"{what} failed: {_server_text(data)}", reason)
+        text = _server_text(data)
+        if typ == "BAD":
+            reason = "bad_command"
+        elif _SERVER_CODES.match(text):
+            reason = "server_busy"
+        raise ImapError(f"{what} failed: {text}", reason)
     return list(data or [])
 
 
@@ -434,6 +452,8 @@ class Mailbox:
             raise LiteralTooLargeError("the server sent more than a command may get")
         if refusal == "deadline":
             raise CommandDeadlineError("the server took too long to answer")
+        if refusal == "lifetime":
+            raise LifetimeOverError("the connection lived as long as the run allows")
 
     def _uid(self, command: str, *args: str) -> list:
         try:

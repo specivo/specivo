@@ -24,15 +24,19 @@ One run of one source (:func:`poll_source`):
    run reads it again, finds it a duplicate, and applies the action.
 4. A temporary refusal (budget, quota) ends the run for this source without
    counting as a failure; the rest waits for the next run.
-5. A message the server will not give (an error answer, a form the poller
-   cannot read, more than a command may take) fails the run. After
+5. A message the server will not give (a ``NO`` to its fetch, a form the
+   poller cannot read, more than one command may take) fails the run. After
    :data:`STUCK_AFTER` such runs in a row on the same message, each with the
    whole run for it, the poller passes it: marked seen, never moved or
-   deleted, named in the source's note, and the cursor moves on. Network
-   failures never count against a message.
+   deleted, named in the source's note and kept in ``state["passed"]``, and
+   the cursor moves on. Only the read of the message counts: never the
+   network, the run's time running out, a server-side refusal (``BAD``, RFC
+   5530 codes) or the after-fetch action.
 
-Each connection lives at most the run's time budget plus
-:data:`CONNECTION_GRACE_SECONDS`, TLS handshake and logout included.
+Each connection lives at most the run's time budget plus the longer of
+:data:`CONNECTION_GRACE_SECONDS` and ``MAIL_IN_IMAP_COMMAND_SECONDS`` (the
+command running when the budget ends keeps its own deadline), TLS handshake
+and logout included.
 
 Bookkeeping on the source row (written with ``UPDATE`` on the same session,
 committed before each ``deliver()``, which needs a session with no pending
@@ -72,10 +76,12 @@ from specivo.services.inbound_mail.parsing import delivered_to, header_block
 from specivo.services.inbound_mail.settings import mail_in_enabled
 from specivo.services.inbound_mail.sources.delivery import DeliveryRefusedError, deliver
 from specivo.services.inbound_mail.sources.imap_client import (
+    ERROR_MAX,
     CommandDeadlineError,
     Connector,
     ImapConfig,
     ImapError,
+    LifetimeOverError,
     LiteralTooLargeError,
     Mailbox,
     describe_failure,
@@ -100,6 +106,8 @@ CHECK_LIFETIME_SECONDS = 60.0
 CONNECTION_GRACE_SECONDS = 30.0
 #: Runs in a row failing on the same message after which the poller passes it.
 STUCK_AFTER = 3
+#: Passed UIDs kept in the source's ``state``, the latest last.
+PASSED_KEPT = 20
 
 Clock = Callable[[], float]
 
@@ -336,7 +344,9 @@ async def _header(run: _Run, uid: int) -> bytes | None:
 
 async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) -> None:
     """Deliver message *uid*, apply the after-fetch action, then move the cursor past it."""
+    run.current_uid = uid  # a failure of the read counts against the message, nothing after it
     raw, declared = await _read(run, uid, size)
+    run.current_uid = None
     if raw is not None:
         try:
             accepted = await deliver(
@@ -369,7 +379,9 @@ def _attempts(run: _Run, uid: int) -> int:
 
 
 def _counts_against_message(exc: BaseException) -> bool:
-    """A failure of the message itself, not of the network or the folder."""
+    """A failure of the message itself, not of the network, the server, the folder or the run's time."""
+    if isinstance(exc, LifetimeOverError):
+        return False
     if isinstance(exc, LiteralTooLargeError | CommandDeadlineError):
         return True
     return isinstance(exc, ImapError) and exc.reason == "imap_error"
@@ -387,7 +399,7 @@ async def _count_failure(session: AsyncSession, run: _Run, exc: BaseException) -
 
 async def _pass(session: AsyncSession, run: _Run, uid: int) -> None:
     """Move the cursor past message *uid*, which failed :data:`STUCK_AFTER` runs in a row; it stays in the mailbox."""
-    with contextlib.suppress(ImapError):  # the note says it was passed; marking it is only a courtesy
+    with contextlib.suppress(*_MAILBOX_ERRORS):  # the note says it was passed; marking it is a courtesy
         await asyncio.to_thread(run.box.mark_seen, uid)
     logger.warning(
         "Mail source %d: passed UID %d after %d failed runs",
@@ -397,6 +409,7 @@ async def _pass(session: AsyncSession, run: _Run, uid: int) -> None:
         extra={"source_id": run.snapshot.id},
     )
     run.result.passed.append(uid)
+    run.state["passed"] = [*run.state.get("passed", []), uid][-PASSED_KEPT:]
     run.state["last_uid"] = uid
     run.state.pop("stuck", None)
     await _save_cursor(session, run)
@@ -414,7 +427,7 @@ async def _read_folder(session: AsyncSession, run: _Run) -> None:
         await _save_cursor(session, run)
     if len(uids) > batch:
         uids, run.result.stopped = uids[:batch], "batch"
-    sizes = await asyncio.to_thread(run.box.sizes, uids)
+    sizes = await _sizes(run, uids)
     for uid in uids:
         if run.clock() >= run.deadline:
             run.result.stopped = "time"
@@ -422,7 +435,6 @@ async def _read_folder(session: AsyncSession, run: _Run) -> None:
         if _attempts(run, uid) >= STUCK_AFTER:
             await _pass(session, run, uid)
             continue
-        run.current_uid = uid
         run.first_uid = uid if run.first_uid is None else run.first_uid
         try:
             await _take(session, run, uid, sizes.get(uid))
@@ -430,7 +442,20 @@ async def _read_folder(session: AsyncSession, run: _Run) -> None:
             await session.rollback()
             run.result.stopped = exc.reason
             return
-        run.current_uid = None
+
+
+async def _sizes(run: _Run, uids: list[int]) -> dict[int, int]:
+    """The announced sizes; none when the server refuses the batch (one bad message must not stall the rest).
+
+    Without a size each message is fetched with the same bounded fetch.
+    """
+    try:
+        return await asyncio.to_thread(run.box.sizes, uids)
+    except ImapError as exc:
+        if exc.reason != "imap_error":
+            raise
+        logger.info("Mail source %d: sizes refused, fetching without them", run.snapshot.id)
+        return {}
 
 
 def _refusal_note(reason: str | None) -> str | None:
@@ -442,12 +467,15 @@ def _refusal_note(reason: str | None) -> str | None:
     return notes.get(reason or "")
 
 
+def _passed_note(result: PollResult) -> str | None:
+    if not result.passed:
+        return None
+    uids = ", ".join(map(str, result.passed))
+    return f"Passed UID {uids} after {STUCK_AFTER} failed runs; left in the mailbox, marked seen"
+
+
 def _note(result: PollResult) -> str | None:
-    note = _refusal_note(result.stopped)
-    if note is None and result.passed:
-        uids = ", ".join(map(str, result.passed))
-        note = f"Passed UID {uids} after {STUCK_AFTER} failed runs; left in the mailbox, marked seen"
-    return note
+    return _refusal_note(result.stopped) or _passed_note(result)
 
 
 async def _poll(
@@ -477,6 +505,8 @@ async def _poll(
         if run is not None:
             await run.close()
     if result.error is not None:
+        passed = _passed_note(result)
+        result.error = result.error if passed is None else f"{passed}. {result.error}"[:ERROR_MAX]
         await _record_failure(session, snapshot.id, result.error)
     elif result.stopped not in ("disabled", "inactive_source"):
         await _record_success(session, snapshot.id, _note(result))
@@ -504,7 +534,8 @@ async def poll_source(
     now = clock()
     budget = now + get_settings().mail_in_poll_source_seconds
     until = budget if deadline is None else min(budget, deadline)
-    lifetime = until - now + CONNECTION_GRACE_SECONDS
+    # The command running when the budget ends keeps its own deadline (a large fetch on a slow line).
+    lifetime = until - now + max(CONNECTION_GRACE_SECONDS, get_settings().mail_in_imap_command_seconds)
     # The lock first, then the read: a snapshot taken before it could hold a cursor another poll moved since.
     async with try_advisory_lock(lock_engine, int(LockNamespace.MAIL_IN_SOURCE_POLL), source_id) as acquired:
         if not acquired:
