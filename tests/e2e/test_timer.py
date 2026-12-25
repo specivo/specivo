@@ -115,7 +115,8 @@ def test_starting_with_a_timer_elsewhere_asks_first(
     confirm.get_by_role("button", name="Discard it and start").click()
 
     expect(admin_page.locator(".sp-timer-start-running")).to_be_visible()
-    # Discarded on request: nothing to report, so no page notice.
+    # Discarded on request: nothing to report, so no page notice once the reloaded page ran its scripts.
+    wait_for_alpine(admin_page)
     expect(admin_page.get_by_test_id("page-notice-text")).to_be_hidden()
     assert api_client.get("/api/v1/timer/").json()["issue_id"] == issue["id"]
     assert _entries(api_client, project["key"]) == []
