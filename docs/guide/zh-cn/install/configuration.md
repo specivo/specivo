@@ -308,6 +308,7 @@ Specivo 的设置无需任何改动，`SPECIVO_PG_IMAGE` 对自有数据库也�
 
 - `postgresql/`：内置数据库的文件
 - 上传到工作项、维基页面和评论的附件
+- `mail_in/`：收到的原始邮件，保留 30 天（见[接收邮件](#incoming-mail)）
 - `logs/`：应用和 nginx 的日志
 - 主题，以及嵌入模型（如果你下载了它）
 
@@ -611,6 +612,27 @@ SMTP_MESSAGE_ID_DOMAIN=specivo.example.com
 ```
 
 该值必须是普通主机名（字母、数字、连字符和点）；其他任何值都会让 Specivo 拒绝启动。如果没有设置，而 `SMTP_FROM` 的域名又不是普通主机名，则使用 `APP_URL` 的主机名。
+
+## 接收邮件 {#incoming-mail}
+
+Specivo 也可以接收邮件。在管理员开启之前，这项功能处于关闭状态，不会存储或处理任何邮件。限制和路径在 `.env` 中设置：
+
+```bash
+# .env
+MAIL_IN_STORAGE_DIR=data/mail_in
+MAIL_IN_MAX_MESSAGE_MB=25
+MAIL_IN_RAW_RETENTION_DAYS=30
+MAIL_IN_LOG_RETENTION_DAYS=400
+```
+
+| 变量 | 含义 |
+|---|---|
+| `MAIL_IN_STORAGE_DIR` | 每封收到的邮件按原样保存在这里，一封邮件一个文件，只有应用可以读取。请放在数据卷上（默认的 `data/mail_in` 就在数据卷上）。 |
+| `MAIL_IN_MAX_MESSAGE_MB` | 接受的最大邮件，`1` 到 `100`，默认 `25`。更大的邮件只记录其邮件头，并被拒收。 |
+| `MAIL_IN_RAW_RETENTION_DAYS` | 收到的邮件保留的天数，`1` 到 `365`，默认 `30`。邮件中含有引用的文本和个人数据，因此每天运行的任务会在到期后删除它。 |
+| `MAIL_IN_LOG_RETENTION_DAYS` | 邮件日志条目保留的天数，`30` 到 `3650`，默认 `400`，且不少于 `MAIL_IN_RAW_RETENTION_DAYS`。日志条目不含邮件正文（为了日志会保留主题、发件人和收件人）；Specivo 靠它识别再次发送的同一封邮件。 |
+
+内容完全相同的邮件再次送达时，无论经由一个还是两个来源，都只存储和处理一次。内置的 `celery-beat` 运行两个任务来推进处理：`specivo.tasks.inbound_mail.sweep_inbound_messages`（每分钟：处理丢失或到了重试时间的邮件）和 `specivo.tasks.inbound_mail.purge_inbound_mail`（每天）。如果你使用自己的 beat 调度器，请调度这两个任务。
 
 ## 公开地址（APP_URL） {#public-address-app_url}
 

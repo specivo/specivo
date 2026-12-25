@@ -27,6 +27,8 @@ _RECURRING_BEAT_INTERVAL_SECONDS = int(os.environ.get("RECURRING_TASKS_BEAT_INTE
 _WEBHOOK_SWEEP_INTERVAL_SECONDS = 60
 # How often due notification e-mail is sent (delayed mail, and mail whose hand-off at commit was lost).
 _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS = 60
+# How often inbound mail whose hand-off was lost, whose retry is due or whose claim went stale is queued.
+_INBOUND_MAIL_SWEEP_INTERVAL_SECONDS = 60
 # Mirrors specivo.tasks.agent_sessions.REFRESH_INTERVAL_SECONDS; a literal for the same reason.
 _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 #: How often the AI usage deltas are folded into the daily rollup. Reads are exact without it;
@@ -207,6 +209,18 @@ celery_app.config_from_object(
                 "task": "specivo.tasks.notifications.sweep_notification_emails",
                 "schedule": _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS,
             },
+            # Inbound mail: messages whose hand-off was lost, retries that are due, stale claims.
+            # Does nothing while incoming mail is switched off.
+            "sweep-inbound-messages": {
+                "task": "specivo.tasks.inbound_mail.sweep_inbound_messages",
+                "schedule": _INBOUND_MAIL_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _INBOUND_MAIL_SWEEP_INTERVAL_SECONDS - 10},
+            },
+            # Raw inbound mail past MAIL_IN_RAW_RETENTION_DAYS, log rows past MAIL_IN_LOG_RETENTION_DAYS.
+            "purge-inbound-mail": {
+                "task": "specivo.tasks.inbound_mail.purge_inbound_mail",
+                "schedule": crontab(minute=45, hour=2),
+            },
             # Throttled audit rows (on_behalf_of_refused, auth_failure): the count of a key that stopped
             # repeating is written as a summary row once its window has closed, not only on its next row.
             "sweep-audit-throttle": {
@@ -322,6 +336,7 @@ def _bootstrap_worker(**_kwargs) -> None:
 
     bootstrap()
     _register_channels()
+    _register_inbound_mail_handlers()
     _warn_about_app_url()
 
 
@@ -330,6 +345,13 @@ def _register_channels() -> None:
     from specivo.services.channels.registry import register_core_channels
 
     register_core_channels()
+
+
+def _register_inbound_mail_handlers() -> None:
+    """Register the core inbound mail handlers: the worker runs the pipeline (plugins come with ``bootstrap``)."""
+    from specivo.services.inbound_mail.registry import register_core_handlers
+
+    register_core_handlers()
 
 
 def _warn_about_app_url() -> None:
@@ -371,6 +393,7 @@ from specivo.tasks import (  # noqa: E402, F401
     entity_links,
     exchange_rates,
     glossary,
+    inbound_mail,
     link_suggestions,
     media,
     meetings,

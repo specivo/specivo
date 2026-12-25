@@ -433,6 +433,7 @@ Everything that must survive a container restart lives under `SPECIVO_DATA_DIR` 
 
 - `postgresql/` — the bundled database files
 - attachments uploaded to issues, wiki pages, and comments
+- `mail_in/` — raw incoming mail, kept for 30 days (see [Incoming mail](#incoming-mail))
 - `logs/` — application and nginx logs
 - themes and the embedding model, if you fetch it
 
@@ -891,6 +892,31 @@ SMTP_MESSAGE_ID_DOMAIN=specivo.example.com
 The value must be a plain host name (letters, digits, hyphens and dots); Specivo refuses to start
 with anything else. If it is not set and the domain of `SMTP_FROM` is not a plain host name, the
 host of `APP_URL` is used.
+
+## Incoming mail {#incoming-mail}
+
+Specivo can also receive mail. It is off until an administrator turns it on, and nothing is stored
+or processed before that. The limits and paths are set in `.env`:
+
+```bash
+# .env
+MAIL_IN_STORAGE_DIR=data/mail_in
+MAIL_IN_MAX_MESSAGE_MB=25
+MAIL_IN_RAW_RETENTION_DAYS=30
+MAIL_IN_LOG_RETENTION_DAYS=400
+```
+
+| Variable | Meaning |
+|---|---|
+| `MAIL_IN_STORAGE_DIR` | Where each received message is kept as it arrived, one file per message, readable only by the app. Keep it on the data volume (the default `data/mail_in` is). |
+| `MAIL_IN_MAX_MESSAGE_MB` | The largest message accepted, `1` to `100`, default `25`. A larger one is logged from its headers only and refused. |
+| `MAIL_IN_RAW_RETENTION_DAYS` | Days a received message is kept, `1` to `365`, default `30`. It holds quoted text and personal data, so a daily job deletes it after that. |
+| `MAIL_IN_LOG_RETENTION_DAYS` | Days the log entry of a message is kept, `30` to `3650`, default `400`, and at least `MAIL_IN_RAW_RETENTION_DAYS`. The entry holds no message body (it keeps the subject, sender and recipients for the log); it lets Specivo recognise a message that is sent again. |
+
+A message delivered again with the same bytes, through one source or two, is stored and processed once. Two jobs
+the bundled `celery-beat` runs keep it moving: `specivo.tasks.inbound_mail.sweep_inbound_messages`
+(every minute: messages whose processing was lost or is due for a retry) and
+`specivo.tasks.inbound_mail.purge_inbound_mail` (daily). If you run your own beat scheduler, schedule both.
 
 ## Public address (APP_URL)
 

@@ -374,6 +374,18 @@ class Settings(BaseSettings):
     # domain of SMTP_FROM.
     smtp_message_id_domain: str = ""
 
+    # Incoming mail (``specivo.services.inbound_mail``): where raw messages are
+    # stored (on the data volume, like ATTACHMENT_UPLOAD_DIR; one file per
+    # message, mode 0600), the largest message accepted (a larger one is
+    # logged as ``rejected / too_large`` from its headers only), how long a raw
+    # message is kept, and how long its log row is kept (the row is the dedupe
+    # record, so it outlives the raw file; at least as long as the raw file).
+    # The instance switch ``mail_in.enabled`` (Administration) turns it on.
+    mail_in_storage_dir: str = "data/mail_in"
+    mail_in_max_message_mb: int = Field(default=25, ge=1, le=100)
+    mail_in_raw_retention_days: int = Field(default=30, ge=1, le=365)
+    mail_in_log_retention_days: int = Field(default=400, ge=30, le=3650)
+
     # Custom themes — directory for user-provided theme overrides.
     # Relative to app root, inside the data mount. Missing dir is silently ignored.
     custom_themes_dir: str = "data/themes"
@@ -779,6 +791,15 @@ class Settings(BaseSettings):
                 f"{setting} names the bundled {host} service with no password, a published one or one shorter "
                 f"than {MIN_SERVICE_PASSWORD_CHARS} characters. Set a generated password in .env "
                 "(run 'make configure'; see 'Upgrading to 0.16.0' in the upgrade guide)."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def mail_in_log_outlives_raw_mail(self) -> Settings:
+        if self.mail_in_log_retention_days < self.mail_in_raw_retention_days:
+            raise ValueError(
+                f"MAIL_IN_LOG_RETENTION_DAYS ({self.mail_in_log_retention_days}) must be at least "
+                f"MAIL_IN_RAW_RETENTION_DAYS ({self.mail_in_raw_retention_days}): the log row is the dedupe record"
             )
         return self
 

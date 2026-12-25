@@ -29,8 +29,8 @@ APP_GID="${SPECIVO_GID:-10001}"
 # SPECIVO_DATA_PATH only lets tests point the root step at another directory.
 DATA_DIR="${SPECIVO_DATA_PATH:-/app/data}"
 # The directories the app writes to, relative to DATA_DIR. state/ holds the
-# one-time admin bootstrap file; logs/app/ the app's log files.
-APP_DIRS="attachments avatars models state logs/app"
+# one-time admin bootstrap file; mail_in/ raw inbound mail; logs/app/ the app's log files.
+APP_DIRS="attachments avatars models state mail_in logs/app"
 
 warn() {
     echo "WARNING: $*" >&2

@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -378,6 +379,35 @@ def _no_notification_mail_queue():
         finally:
             # The hand-off runs on a thread: let it finish while the patch is still in place.
             wait_for_hand_offs()
+
+
+@pytest.fixture(autouse=True)
+def _no_inbound_mail_queue():
+    """Keep inbound mail processing off the Celery broker (autouse where imported).
+
+    ``accept()`` hands every stored message to ``process_inbound_message``
+    after commit, and the rollback fixture's ``commit()`` triggers that. The
+    task's ``apply_async`` is a ``MagicMock`` for the test (yielded, so a test
+    can read its calls after ``wait_for_hand_offs()``); tests run the pipeline
+    on their own session instead (``specivo.testing.inbound_mail``).
+    """
+    from unittest.mock import MagicMock, patch
+
+    from specivo.services.inbound_mail.hand_off import wait_for_hand_offs
+
+    with patch("specivo.tasks.inbound_mail.process_inbound_message.apply_async", MagicMock()) as handoff:
+        try:
+            yield handoff
+        finally:
+            wait_for_hand_offs()
+
+
+@pytest.fixture
+def mail_in_storage(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point ``MAIL_IN_STORAGE_DIR`` at a fresh directory for the test; yields it (not created yet)."""
+    directory = tmp_path_factory.mktemp("mail_in") / "store"
+    monkeypatch.setattr(get_settings(), "mail_in_storage_dir", str(directory))
+    return directory
 
 
 @pytest.fixture(autouse=True)

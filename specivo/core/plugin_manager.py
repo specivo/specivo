@@ -79,6 +79,18 @@ class PluginManager:
         """Return ``(plugin_name, hashers)`` from each plugin's ``get_password_hashers()``."""
         return [(plugin.name, list(plugin.get_password_hashers())) for plugin in self._plugins]
 
+    def collect_inbound_mail_handlers(self) -> list[tuple[str, list[Any]]]:
+        """Return ``(plugin_name, handlers)`` from each plugin's ``get_inbound_mail_handlers()``.
+
+        A plugin class without the hook (written before it existed and not
+        based on ``BasePluginConfig``) contributes none.
+        """
+        collected: list[tuple[str, list[Any]]] = []
+        for plugin in self._plugins:
+            hook = getattr(plugin, "get_inbound_mail_handlers", None)
+            collected.append((plugin.name, list(hook()) if callable(hook) else []))
+        return collected
+
 
 def _register_core_services(pm: PluginManager) -> None:
     """Register core services first, so that plugins can override them."""
@@ -96,18 +108,22 @@ def _register_core_services(pm: PluginManager) -> None:
 def bootstrap(settings: Settings | None = None) -> PluginManager:
     """Load the configured plugins and build the process-wide registries.
 
-    Loads ``INSTALLED_PLUGINS``, registers their services, and
-    builds and installs the password hasher registry from the built-in
-    hashers, every plugin's ``get_password_hashers()`` and the
-    ``PASSWORD_HASHERS`` setting. Returns the plugin manager; anything specific
-    to the web app (routers, static files, templates) is left to the caller.
+    Loads ``INSTALLED_PLUGINS``, registers their services, builds and
+    installs the password hasher registry from the built-in hashers, every
+    plugin's ``get_password_hashers()`` and the ``PASSWORD_HASHERS`` setting,
+    and installs every plugin's ``get_inbound_mail_handlers()`` (replacing
+    those of an earlier bootstrap). Returns the plugin manager; anything
+    specific to the web app (routers, static files, templates) is left to
+    the caller.
 
-    Raises ``ImportError`` for a plugin that cannot be imported and
+    Raises ``ImportError`` for a plugin that cannot be imported,
     ``PasswordHasherError`` for a hasher with an invalid, reserved or
-    duplicate id, so a misconfigured process fails at start rather than at the
-    first sign-in.
+    duplicate id, and ``HandlerError`` for an inbound mail handler that is
+    not one or whose key is taken, so a misconfigured process fails at start
+    rather than at the first sign-in or the first mail.
     """
     from specivo.core.config import get_settings
+    from specivo.services.inbound_mail.registry import install_plugin_handlers
     from specivo.services.password_hashers import build_password_hasher_registry, install_password_hasher_registry
 
     settings = settings or get_settings()
@@ -122,6 +138,7 @@ def bootstrap(settings: Settings | None = None) -> PluginManager:
         setting_paths=settings.password_hashers,
     )
     install_password_hasher_registry(registry)
+    install_plugin_handlers(pm.collect_inbound_mail_handlers())
 
     unknown = sorted(set(settings.legacy_password_algorithms) - set(registry.legacy()))
     if unknown:
