@@ -120,7 +120,7 @@
 
 /* Create sprint modal — .sp-modal container consolidated into base.css */
 .sp-modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; z-index: 1055; }
-.sp-modal h2 { font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 700; margin-bottom: var(--sp-space-xl); }
+.sp-modal > h2 { font-family: var(--sp-font-display); font-size: var(--sp-font-size-xl); font-weight: 700; margin-bottom: var(--sp-space-xl); }
 .sp-modal-actions { display: flex; justify-content: flex-end; gap: var(--sp-space-sm); margin-top: var(--sp-space-xl); }
 
 /* ============================================================

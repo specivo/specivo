@@ -64,3 +64,7 @@ def test_no_stylesheet_takes_the_scrolling_away(path: Path) -> None:
         decls = _declarations(css, selector)
         for prop in ("overflow", "overflow-y"):
             assert decls.get(prop, "auto") in ("auto", "scroll"), f"{path.name}: {selector} {prop}"
+        if path != BASE_CSS and selector != ".sp-modal":
+            # The flex sizing that lets the body shrink lives in base.css only.
+            for prop in ("display", "flex", "flex-shrink", "min-height", "max-height"):
+                assert prop not in decls, f"{path.name}: {selector} sets {prop}"

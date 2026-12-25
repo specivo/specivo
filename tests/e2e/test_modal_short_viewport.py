@@ -126,3 +126,49 @@ def test_new_subproject_dialog_saves_on_a_short_screen(short_page: Page, api_cli
 
     short_page.wait_for_url(f"**/projects/{key}/")
     assert api_client.get(f"/api/v1/projects/{key}/").status_code == 200
+
+
+def test_new_project_error_shows_at_the_top_of_the_scrolled_body(short_page: Page, api_client: httpx.Client) -> None:
+    taken = create_project(api_client, prefix="SVE")
+    short_page.goto("/projects/")
+    wait_for_alpine(short_page)
+    short_page.get_by_role("button", name="New Project").click()
+    modal = _visible_modal(short_page)
+    modal.locator("input[x-model=name]").fill("Duplicate key")
+    modal.locator("input[x-model=identifier]").fill(unique_key("SVE").lower())
+    modal.locator("input[x-model=key]").fill(taken["key"])
+    _assert_body_scrolls(modal)  # leaves the body scrolled to the end
+    _assert_on_screen_and_click(short_page, modal, modal.get_by_role("button", name="Create Project"))
+
+    error = modal.get_by_role("alert")
+    expect(error).to_be_visible()
+    expect(error).not_to_have_text("")
+    body_box = modal.locator(".sp-modal-body").bounding_box()
+    error_box = error.bounding_box()
+    assert body_box is not None and error_box is not None
+    assert body_box["y"] <= error_box["y"] < body_box["y"] + body_box["height"], (error_box, body_box)
+
+
+def test_very_short_screen_scrolls_the_whole_dialog(browser: Browser, e2e_server: str, _admin_auth) -> None:
+    """Below 480px nothing is pinned: the dialog scrolls as one and Save comes into view."""
+    _, cookies = _admin_auth
+    context = browser.new_context(base_url=e2e_server, viewport={"width": 1280, "height": 420})
+    context.add_cookies(cookies)
+    page = context.new_page()
+    try:
+        page.goto("/projects/")
+        wait_for_alpine(page)
+        page.get_by_role("button", name="New Project").click()
+        modal = _visible_modal(page)
+        assert modal.evaluate("el => el.scrollHeight > el.clientHeight")
+        modal.evaluate("el => { el.scrollTop = el.scrollHeight; }")
+        button = modal.get_by_role("button", name="Create Project")
+        box = button.bounding_box()
+        assert box is not None and box["y"] + box["height"] <= 420, box
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        assert page.evaluate(
+            "([x, y, el]) => el.contains(document.elementFromPoint(x, y))", [x, y, button.element_handle()]
+        )
+    finally:
+        page.close()
+        context.close()

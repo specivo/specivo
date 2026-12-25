@@ -21,3 +21,12 @@ export function projectCreateBody(form) {
         modules: projectModules(form.moduleWiki, form.moduleTime)
     };
 }
+
+/* Scroll the dialog that holds `el` (or sits inside it) back to the top, where the form's error message
+   sits, so an error after Save is in view even when the body was scrolled down. */
+export function showModalError(el) {
+    if (!el) return;
+    var modal = el.closest('.sp-modal') || el.querySelector('.sp-modal');
+    var body = modal && modal.querySelector('.sp-modal-body');
+    if (body) body.scrollTop = 0;
+}

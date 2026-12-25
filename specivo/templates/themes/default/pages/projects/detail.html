@@ -169,6 +169,7 @@
     </div>
     <form @submit.prevent="submit()">
       <div class="sp-modal-body">
+        <div x-show="error" class="flash flash-error sp-mb-md" role="alert" x-text="error"></div>
         <div class="sp-info-banner">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-14 sp-icon-inline-baseline"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>
           {% trans %}Parent project:{% endtrans %} <strong>{{ project.name }}</strong> ({{ project.key }})
@@ -191,7 +192,6 @@
           <label class="form-label">{% trans %}Description{% endtrans %} <span class="sp-text-muted-normal">({% trans %}optional{% endtrans %})</span></label>
           <textarea class="form-input" x-model="description" rows="3" placeholder="{% trans %}What is this subproject about?{% endtrans %}"></textarea>
         </div>
-        <div x-show="error" class="flash flash-error sp-mt-md" x-text="error"></div>
       </div>
       <div class="sp-modal-footer">
         <button class="sp-btn sp-btn-ghost" type="button" @click="showCreateSub = false">{% trans %}Cancel{% endtrans %}</button>
