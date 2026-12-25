@@ -80,6 +80,12 @@ class FakeServer:
         self.searches = 0
         #: UIDs whose body FETCH is answered without a literal (a form the poller cannot read).
         self.unreadable: set[int] = set()
+        #: ``UIDNEXT`` answered instead of the folder's own.
+        self.uidnext_answer: int | None = None
+        #: UIDs added to every ``UID SEARCH`` answer, whatever range was asked for.
+        self.stray_uids: list[int] = []
+        #: Fail the test past this many ``UID SEARCH`` commands (a runaway search loop).
+        self.search_limit: int | None = None
 
     def add(self, raw: bytes, folder: str = "INBOX") -> int:
         box = self.folders[folder]
@@ -170,7 +176,10 @@ class FakeConnection:
         if code == "UIDVALIDITY":
             return code, [str(box.uidvalidity).encode()]
         assert code == "UIDNEXT", code
-        return code, [None] if self.server.no_uidnext else [str(box.next_uid).encode()]
+        if self.server.no_uidnext:
+            return code, [None]
+        uidnext = self.server.uidnext_answer if self.server.uidnext_answer is not None else box.next_uid
+        return code, [str(uidnext).encode()]
 
     def _box(self) -> _Folder:
         assert self.selected is not None, "no folder selected"
@@ -186,6 +195,8 @@ class FakeConnection:
         match = re.fullmatch(r"UID (\d+):(\d+|\*) UNDELETED", criteria)
         assert match, criteria
         self.server.searches += 1
+        limit = self.server.search_limit
+        assert limit is None or self.server.searches <= limit, f"more than {limit} searches"
         low = int(match.group(1))
         live = [m.uid for m in self._box().messages if "\\Deleted" not in m.flags]
         if match.group(2) == "*":
@@ -194,6 +205,7 @@ class FakeConnection:
                 found = [max(live)]  # "n:*" matches the highest UID even below n (RFC 3501)
         else:
             found = [u for u in live if low <= u <= int(match.group(2))]
+        found += self.server.stray_uids
         return "OK", [" ".join(map(str, found)).encode()]
 
     def _literal(self, message: FakeMessage, items: str) -> tuple[str, bytes]:

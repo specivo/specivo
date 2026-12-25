@@ -647,3 +647,77 @@ def test_a_non_ascii_password_without_auth_plain_is_a_config_error() -> None:
     with pytest.raises(ImapError) as refused:
         Mailbox.open(imap_config(), "Pässwort 1", timeout=5.0, address="8.8.4.4", connect=connect)
     assert refused.value.reason == "config"
+
+
+# ---------------------------------------------------------------------------
+# Values the server makes up: UIDNEXT, UIDVALIDITY, UIDs outside the range
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["uidnext", "uidvalidity"])
+def test_a_uid_value_past_32_bits_is_refused(field: str) -> None:
+    server = FakeServer()
+    if field == "uidnext":
+        server.uidnext_answer = 2**32
+    else:
+        server.folders["INBOX"].uidvalidity = 2**32
+    mailbox = Mailbox.open(imap_config(), PASSWORD, timeout=5.0, address="8.8.4.4", connect=server.connector())
+    with pytest.raises(ImapError, match="UID"):
+        mailbox.select("INBOX")
+
+
+def test_the_largest_32_bit_uidnext_is_accepted() -> None:
+    server = FakeServer()
+    server.uidnext_answer = 2**32 - 1
+    mailbox = _mailbox(server)
+    assert mailbox.uidnext == 2**32 - 1
+
+
+def test_uids_outside_the_asked_window_neither_count_nor_keep_the_window_small(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(imap_client, "SEARCH_WINDOW", 4)
+    server = FakeServer()
+    server.uidnext_answer = 2**32 - 1
+    server.stray_uids = [2**32 - 1]  # answered for every window, never inside it
+    server.search_limit = imap_client.MAX_SEARCHES
+    mailbox = _mailbox(server)
+
+    assert mailbox.uids_after(0, 10) == []
+    assert server.searches <= imap_client.MAX_SEARCHES
+
+
+def test_the_search_stops_after_its_maximum_number_of_searches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(imap_client, "SEARCH_WINDOW", 4)
+    monkeypatch.setattr(imap_client, "MAX_SEARCHES", 3)
+    server = FakeServer()
+    server.uidnext_answer = 10**6
+    mailbox = _mailbox(server)
+
+    assert mailbox.uids_after(0, 10) == []
+    assert server.searches == 3
+    assert mailbox.search_stopped == "searches"
+    assert mailbox.empty_through == 4 + 8 + 16  # every UID up to here was searched and none is there
+
+
+def test_the_search_stops_at_the_run_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(imap_client, "SEARCH_WINDOW", 4)
+    server = FakeServer()
+    server.uidnext_answer = 10**6
+    mailbox = _mailbox(server)
+
+    assert mailbox.uids_after(0, 10, seconds=0.0) == []
+    assert server.searches == 0
+    assert mailbox.search_stopped == "time"
+    assert mailbox.empty_through is None
+
+
+def test_a_search_that_finds_mail_reports_no_empty_range(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(imap_client, "SEARCH_WINDOW", 4)
+    server = FakeServer()
+    server.add(b"Subject: one\r\n\r\nbody\r\n")
+    mailbox = _mailbox(server)
+
+    assert mailbox.uids_after(0, 10) == [1]
+    assert (mailbox.search_stopped, mailbox.empty_through) == (None, None)
+

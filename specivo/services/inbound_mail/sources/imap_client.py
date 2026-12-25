@@ -240,6 +240,10 @@ async def resolve_address(config: ImapConfig, resolver: net_safety.Resolver | No
 ANSWER_ALLOWANCE = 64 * 1024
 #: UIDs per ``UID SEARCH`` window (:meth:`Mailbox.uids_after`).
 SEARCH_WINDOW = 10_000
+#: ``UID SEARCH`` commands per :meth:`Mailbox.uids_after` call at most.
+MAX_SEARCHES = 64
+#: UIDs, ``UIDNEXT`` and ``UIDVALIDITY`` are 32-bit numbers (RFC 3501, 9051).
+UID_MAX = 2**32 - 1
 #: imaplib's own cap on one line.
 _MAXLINE: int = getattr(imaplib, "_MAXLINE", 1_000_000)
 
@@ -447,6 +451,21 @@ def _server_text(data: object) -> str:
     return str(data or "no answer")
 
 
+def _uid_value(values: list[Any] | None) -> int | None:
+    """The first of an untagged response's *values* as a UID number, or None when there is none.
+
+    Raises :class:`ImapError` for a number past 32 bits: no real server sends
+    one, and it would make the UID ranges searched unbounded.
+    """
+    first = values[0] if values else None
+    if first is None or not bytes(first).isdigit():
+        return None
+    value = int(first)
+    if value > UID_MAX:
+        raise ImapError(f"The server sent a UID value past 32 bits ({str(value)[:20]})")
+    return value
+
+
 def _has(capabilities: Iterable[str], name: str) -> bool:
     return name.upper() in {c.upper() for c in capabilities}
 
@@ -463,6 +482,10 @@ class Mailbox:
         self._capabilities: tuple[str, ...] = tuple(connection.capabilities)
         #: The selected folder's ``UIDNEXT``, when the server said it.
         self.uidnext: int | None = None
+        #: Why the last :meth:`uids_after` stopped before ``UIDNEXT``: ``time`` or ``searches``.
+        self.search_stopped: str | None = None
+        #: When the last :meth:`uids_after` found nothing: every UID up to this one was searched.
+        self.empty_through: int | None = None
 
     @classmethod
     def open(
@@ -525,13 +548,13 @@ class Mailbox:
             self._refusal()
             raise ImapError(f"Opening the folder {folder!r} failed: {exc}") from None
         _code, values = self._connection.response("UIDVALIDITY")
-        if not values or values[0] is None or not bytes(values[0]).isdigit():
+        uidvalidity = _uid_value(values)
+        if uidvalidity is None:
             raise ImapError(f"The server gave no usable UIDVALIDITY for the folder {folder!r}")
         _code, following = self._connection.response("UIDNEXT")
-        first = following[0] if following else None
-        self.uidnext = int(first) if first is not None and bytes(first).isdigit() else None
+        self.uidnext = _uid_value(following)
         count = int(data[0]) if data and data[0] and bytes(data[0]).isdigit() else 0
-        return int(values[0]), count
+        return uidvalidity, count
 
     def _refusal(self) -> None:
         """Raise what ended the connection, when the bounds did: ``imaplib`` wraps it in a generic error."""
@@ -554,24 +577,35 @@ class Mailbox:
         # "n:*" also matches the highest UID when it is below n.
         return sorted(uid for uid in found if uid > above)
 
-    def uids_after(self, last_uid: int, limit: int) -> list[int]:
+    def uids_after(self, last_uid: int, limit: int, *, seconds: float | None = None) -> list[int]:
         """Up to *limit* UIDs above *last_uid* not flagged ``\\Deleted``, ascending.
 
         Searched in windows of UIDs up to the folder's ``UIDNEXT``, so one
         answer never holds every UID of a large mailbox; an empty window
-        doubles the next one, so a sparse UID range takes few searches.
-        Without ``UIDNEXT``, one search up to ``*``.
+        doubles the next one, so a sparse UID range takes few searches. Only
+        UIDs inside the window asked for count. At most :data:`MAX_SEARCHES`
+        searches, and none once *seconds* have passed: :attr:`search_stopped`
+        says which ended it, and :attr:`empty_through` how far an empty range
+        was searched. Without ``UIDNEXT``, one search up to ``*``.
         """
+        self.search_stopped, self.empty_through = None, None
         if self.uidnext is None:
             return self._search(f"UID {last_uid + 1}:* UNDELETED", last_uid)[:limit]
+        deadline = None if seconds is None else time.monotonic() + seconds
         found: list[int] = []
-        low, window = last_uid + 1, SEARCH_WINDOW
+        low, window, searches = last_uid + 1, SEARCH_WINDOW, 0
         while low < self.uidnext and len(found) < limit:
+            if searches >= MAX_SEARCHES or (deadline is not None and time.monotonic() >= deadline):
+                self.search_stopped = "searches" if searches >= MAX_SEARCHES else "time"
+                break
             high = min(low + window - 1, self.uidnext - 1)
-            batch = self._search(f"UID {low}:{high} UNDELETED", low - 1)
-            found.extend(uid for uid in batch if uid <= high)
+            batch = [uid for uid in self._search(f"UID {low}:{high} UNDELETED", low - 1) if uid <= high]
+            searches += 1
+            found.extend(batch)
             window = window if batch else window * 2
             low = high + 1
+        if not found and low > last_uid + 1:
+            self.empty_through = low - 1
         return found[:limit]
 
     def sizes(self, uids: list[int]) -> dict[int, int]:

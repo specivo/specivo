@@ -222,7 +222,7 @@ async def test_a_run_stops_at_its_time_budget_and_the_next_one_continues(
     source = await imap_source(db_session)
     for n in (1, 2, 3):
         server.add(_mail(n))
-    ticks = iter([0.0, 0.0, 4.0, 11.0])  # budget start, then one read per message
+    ticks = iter([0.0, 0.0, 0.0, 4.0, 11.0])  # budget start, the search, then one read per message
 
     first = await _poll(db_session, db_engine, server, source.id, clock=lambda: next(ticks))
     second = await _poll(db_session, db_engine, server, source.id)
@@ -924,3 +924,23 @@ async def test_a_duplicate_of_a_too_large_message_says_it_is_too_large(
     again = await deliver(db_session, header, size=2 * _MB)
 
     assert (again.duplicate, again.too_large) == (True, True)
+
+
+async def test_an_empty_uid_range_moves_the_cursor_and_the_next_run_goes_on(
+    db_session: AsyncSession, db_engine: AsyncEngine, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.services.inbound_mail.sources import imap_client
+
+    monkeypatch.setattr(imap_client, "SEARCH_WINDOW", 4)
+    monkeypatch.setattr(imap_client, "MAX_SEARCHES", 3)
+    source = await imap_source(db_session)
+    server.folders["INBOX"].next_uid = 60  # UIDs 1-59 are gone
+    server.add(_mail(1))
+
+    first = await _poll(db_session, db_engine, server, source.id)
+    assert (first.stored, first.stopped, first.error) == (0, "searches", None)
+    assert (await _source(db_session, source.id)).state["last_uid"] == 4 + 8 + 16
+
+    second = await _poll(db_session, db_engine, server, source.id)
+    assert (second.stored, second.stopped) == (1, None)
+    assert (await _source(db_session, source.id)).state["last_uid"] == 60

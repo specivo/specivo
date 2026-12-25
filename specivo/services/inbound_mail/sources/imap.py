@@ -334,7 +334,13 @@ async def _take(session: AsyncSession, run: _Run, uid: int, size: int | None) ->
 async def _read_folder(session: AsyncSession, run: _Run) -> None:
     await _open_folder(session, run)
     batch = get_settings().mail_in_poll_batch
-    uids = await asyncio.to_thread(run.box.uids_after, int(run.state.get("last_uid", 0)), batch + 1)
+    last_uid = int(run.state.get("last_uid", 0))
+    box = run.box
+    uids = await asyncio.to_thread(box.uids_after, last_uid, batch + 1, seconds=run.deadline - run.clock())
+    run.result.stopped = box.search_stopped
+    if box.empty_through is not None:  # nothing there up to it: the next run starts past it
+        run.state["last_uid"] = box.empty_through
+        await _save_cursor(session, run)
     if len(uids) > batch:
         uids, run.result.stopped = uids[:batch], "batch"
     sizes = await asyncio.to_thread(run.box.sizes, uids)
