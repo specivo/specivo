@@ -56,7 +56,7 @@ from specivo.models.inbound_mail import (
     InboundReason,
     InboundStatus,
 )
-from specivo.services.inbound_mail import notices, parse_guard, registry, storage
+from specivo.services.inbound_mail import health, notices, parse_guard, registry, storage
 from specivo.services.inbound_mail.auth_results import read_auth_results
 from specivo.services.inbound_mail.classify import classify_delivery
 from specivo.services.inbound_mail.intake import max_message_bytes
@@ -220,6 +220,7 @@ async def _claim(session: AsyncSession, message_id: int, now: datetime) -> int |
         row.processed_at = now
         await session.commit()
         _log_end(message_id, row.status, row.reason, row.handler)
+        await health.message_failed(session, message_id)
         return None
     row.status = InboundStatus.PROCESSING.value
     row.attempts += 1
@@ -279,6 +280,9 @@ async def _run(session: AsyncSession, message_id: int, attempt: int) -> ProcessR
     _log_end(message_id, result.status, result.reason, result.handler)
     if outcome.notice is not None:
         await notices.send_notice(session, row, outcome.notice)
+    # Last: a failed alert rolls the session back, which would expire ``row`` for the notice.
+    if result.reason == InboundReason.TOKEN_INVALID.value:
+        await health.token_rejected(session)
     return result
 
 
@@ -314,7 +318,9 @@ async def _classified(session: AsyncSession, mail: ParsedMail, row: InboundMessa
     if not classification.is_normal:
         row.details = {**(row.details or {}), "classified_by": classification.signal}
         return _Final(InboundStatus.IGNORED, InboundReason(classification.kind.value))
-    auth = read_auth_results(mail, settings.authserv_ids)
+    # Fixed when the message arrived (``intake.accept``), never read from a source changed or deleted since.
+    trusted_ids = settings.authserv_ids if row.trust_auth_results else ()
+    auth = read_auth_results(mail, trusted_ids)
     row.auth_results = auth.to_json()
     row.from_address, row.from_name = mail.from_address, mail.from_name
     return dataclasses.replace(mail, auth=auth, reply_address_template=settings.reply_address_template)
@@ -440,6 +446,8 @@ async def _finish(
     await session.commit()
     result = ProcessResult(status=row.status, reason=row.reason, handler=row.handler)
     _log_end(row.id, result.status, result.reason, result.handler)
+    if status == InboundStatus.FAILED:
+        await health.message_failed(session, row.id)
     if reason == InboundReason.TOO_LARGE and row.raw_path is not None:
         await notices.send_core_refusal(session, row.id, reason, raw_path=row.raw_path)
     return result
@@ -476,6 +484,8 @@ async def _fail(
     if not getattr(result, "rowcount", 0):
         return None
     _log_end(message_id, status, stored_reason, failure.handler or None)
+    if final:
+        await health.message_failed(session, message_id)
     if final and failure.mail is not None:
         await notices.send_core_refusal(session, message_id, InboundReason.MAX_ATTEMPTS, mail=failure.mail)
     return ProcessResult(status=status, reason=stored_reason, handler=failure.handler or None)

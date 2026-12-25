@@ -38,10 +38,16 @@ class MailSourceCreate(BaseModel):
 
 
 class MailSourceUpdate(BaseModel):
-    """A change: rename, or switch on or off."""
+    """A change: rename, switch on or off, set the storage share or whether headers are trusted.
+
+    ``storage_share_mb`` given as null sets an equal share of the quota; left
+    out, the share stays as it is.
+    """
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     is_active: bool | None = None
+    storage_share_mb: int | None = Field(default=None, ge=0)
+    trust_auth_results: bool | None = None
 
     @field_validator("name")
     @classmethod
@@ -64,6 +70,10 @@ class MailSourceOut(BaseModel):
     last_success_at: datetime | None
     last_error: str | None
     consecutive_failures: int
+    #: The raw mail this source may keep, in MB; null is an equal share of ``MAIL_IN_STORAGE_QUOTA_MB``.
+    storage_share_mb: int | None
+    #: Whether ``Authentication-Results`` headers on its mail are read.
+    trust_auth_results: bool
     created_at: datetime
     created_by_id: int | None
 

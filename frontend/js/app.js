@@ -28,6 +28,7 @@ import { initSwapFocus } from './modules/swap-focus';
 import { initSpeechPanel } from './modules/speech-panel';
 import { initContextCopy } from './modules/context-copy';
 import { initCalendarFeeds } from './modules/calendar-feeds';
+import { initMailSourceReveal } from './modules/mail-source-reveal';
 import { initLinkGraphLoader } from './modules/link-graph-loader';
 import { initBoardLanes } from './modules/board-lanes';
 import { initBoardDnd } from './modules/board-dnd';
@@ -65,6 +66,7 @@ document.addEventListener('DOMContentLoaded', function () {
     initSpeechPanel();
     initContextCopy();
     initCalendarFeeds();
+    initMailSourceReveal();
     initLinkGraphLoader();
     initBoardLanes();
     initBoardDnd();

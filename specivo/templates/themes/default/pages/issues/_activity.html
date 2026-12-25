@@ -29,6 +29,9 @@
         {% if j.api_key_id %}
         <span class="badge-status" style="font-size:var(--sp-font-size-xs);">{% trans %}Agent{% endtrans %}</span>
         {% endif %}
+        {% if mail_comment_ids is defined and j.id in mail_comment_ids %}
+        <span class="sp-mail-via" data-testid="comment-via-email" title="{{ _('This comment was sent as a reply to a notification e-mail.') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>{% trans %}via e-mail{% endtrans %}</span>
+        {% endif %}
         <span style="color:var(--sp-text-muted);font-size:var(--sp-font-size-xs);">#{{ j.sequence }}</span>
         {% if j.edited_at %}
         <span class="sp-comment-edited" data-testid="comment-edited" title="{{ j.edited_at | localdt(user.timezone) }}">{% trans when=j.edited_at | timeago(user.timezone) %}edited %(when)s{% endtrans %}</span>
@@ -190,6 +193,9 @@
       <div x-data='replyForm({ displayKey: "{{ issue.display_key }}", journalId: {{ j.id }} })'>
         <div class="sp-journal-actions">
           <a @click="showReply = !showReply" style="cursor:pointer;">{% trans %}↩ Reply{% endtrans %}</a>
+          {% if mail_original_ids is defined and j.id in mail_original_ids %}
+          <a href="{{ base }}/api/v1/issues/{{ issue.display_key }}/journals/{{ j.id }}/original-message/" download data-testid="comment-original-message">{% trans %}Original message{% endtrans %}</a>
+          {% endif %}
           {% if can_record_decision and j.notes and j.notes.strip() %}
           <a href="{{ base }}/projects/{{ issue.project_key }}/decisions/new/?source={{ (issue.display_key ~ '#' ~ j.sequence) | urlencode }}" data-testid="comment-record-decision">{% trans %}Record decision{% endtrans %}</a>
           {% endif %}

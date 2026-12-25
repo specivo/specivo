@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+
+{# Administration → Incoming mail → Settings (specivo.web.pages.admin_inbound_mail).
+   Saved all at once through settings_admin.save; a refused field shows its message under it. #}
+
+{% macro field_error(name) -%}
+{% if form.errors[name] %}<div class="form-error" id="im-{{ name }}-error" data-testid="im-error-{{ name }}">{{ form.errors[name] }}</div>{% endif %}
+{%- endmacro %}
+{% macro described(name, hint=true) -%}
+aria-describedby="{% if hint %}im-{{ name }}-hint{% endif %}{% if form.errors[name] %} im-{{ name }}-error{% endif %}"{% if form.errors[name] %} aria-invalid="true"{% endif %}
+{%- endmacro %}
+
+{% block title %}{% trans %}Incoming mail{% endtrans %} - {% trans %}Admin{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_inbound_mail_head.html" %}
+
+<p class="sp-im-lead">{% trans %}Mail that reaches Specivo through a source is logged and handed to a handler. With replies on, a person can answer an issue notification by e-mail and the answer becomes a comment.{% endtrans %}</p>
+
+{% if notice == "saved" %}<div class="flash flash-success" role="status" data-testid="im-notice">{% trans %}Settings saved. The next message uses them.{% endtrans %}</div>{% endif %}
+{% if form.errors %}<div class="flash flash-error" role="alert" data-testid="im-problem">{% trans %}Nothing was saved. Correct the fields marked below.{% endtrans %}</div>{% endif %}
+{% if warnings %}
+<div class="flash flash-warning sp-im-warnings" role="status" data-testid="im-warnings">
+  <ul>{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<form method="post" action="{{ base }}/admin/incoming-mail/" class="sp-im-settings" data-testid="im-settings-form" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="im-intake-title">
+    <h2 class="sp-card-h3" id="im-intake-title">{% trans %}Intake{% endtrans %}</h2>
+    <div class="form-group">
+      <label class="sp-im-check">
+        <input type="checkbox" name="enabled" value="1" class="sp-checkbox-accent-pointer"{% if form.enabled %} checked{% endif %} aria-describedby="im-enabled-hint" data-testid="im-enabled">
+        {% trans %}Accept incoming mail{% endtrans %}
+      </label>
+      <div class="form-hint" id="im-enabled-hint">{% trans %}Off, no mailbox is polled and no message is processed.{% endtrans %}</div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="im-rejection-notices">{% trans %}Tell people when their reply is refused{% endtrans %}</label>
+      <select class="form-input" id="im-rejection-notices" name="rejection_notices" {{ described('rejection_notices') }} data-testid="im-rejection-notices">
+        <option value="on"{% if form.rejection_notices == "on" %} selected{% endif %}>{% trans %}Yes, send a short notice{% endtrans %}</option>
+        <option value="off"{% if form.rejection_notices == "off" %} selected{% endif %}>{% trans %}No{% endtrans %}</option>
+      </select>
+      {{ field_error('rejection_notices') }}
+      <div class="form-hint" id="im-rejection_notices-hint">{% trans %}The notice goes to the person the reply address belongs to, at their own address, never to automatic mail.{% endtrans %}</div>
+    </div>
+  </section>
+
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="im-replies-title">
+    <h2 class="sp-card-h3" id="im-replies-title">{% trans %}Replies to notifications{% endtrans %}</h2>
+    <div class="form-group">
+      <label class="sp-im-check">
+        <input type="checkbox" name="reply_enabled" value="1" class="sp-checkbox-accent-pointer"{% if form.reply_enabled %} checked{% endif %} aria-describedby="im-reply-enabled-hint" data-testid="im-reply-enabled">
+        {% trans %}Let people reply to issue notifications by e-mail{% endtrans %}
+      </label>
+      <div class="form-hint" id="im-reply-enabled-hint">{% trans %}Each notification then carries its own reply address. Projects choose below whether they take part.{% endtrans %}</div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="im-template">{% trans %}Reply address template{% endtrans %}</label>
+      <input class="form-input sp-im-mono" type="text" id="im-template" name="reply_address_template" value="{{ form.reply_address_template }}" maxlength="320"
+             placeholder="reply+{token}@example.com" autocomplete="off" spellcheck="false" {{ described('reply_address_template') }} data-testid="im-template">
+      {{ field_error('reply_address_template') }}
+      <div class="form-hint" id="im-reply_address_template-hint">
+        {% trans %}One address with {token} once before the @. Mail to it must reach one of the sources.{% endtrans %}
+        {% if example_address %}
+        <span class="sp-im-example" data-testid="im-example">{% trans %}Example:{% endtrans %} <code class="sp-im-mono">{{ example_address }}</code>
+          <span class="sp-im-length{% if example_length > 64 + 255 %} sp-im-length-long{% endif %}" data-testid="im-example-length">{% trans count=example_length %}{{ count }} character{% pluralize %}{{ count }} characters{% endtrans %}</span></span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="im-project-default">{% trans %}Projects take part unless they say otherwise{% endtrans %}</label>
+      <select class="form-input" id="im-project-default" name="reply_project_default" {{ described('reply_project_default') }} data-testid="im-project-default">
+        <option value="off"{% if form.reply_project_default == "off" %} selected{% endif %}>{% trans %}No: each project switches replies on{% endtrans %}</option>
+        <option value="on"{% if form.reply_project_default == "on" %} selected{% endif %}>{% trans %}Yes: each project may switch replies off{% endtrans %}</option>
+      </select>
+      {{ field_error('reply_project_default') }}
+      <div class="form-hint" id="im-reply_project_default-hint">{% trans %}A project's own setting is in its settings, General tab.{% endtrans %}</div>
+    </div>
+    <div class="sp-im-pair">
+      <div class="form-group">
+        <label class="form-label" for="im-ttl">{% trans %}Reply address lifetime (days){% endtrans %}</label>
+        <input class="form-input" type="number" id="im-ttl" name="reply_token_ttl_days" value="{{ form.reply_token_ttl_days }}" min="0" max="{{ ttl_max_days }}" step="1" inputmode="numeric" {{ described('reply_token_ttl_days') }} data-testid="im-ttl">
+        {{ field_error('reply_token_ttl_days') }}
+        <div class="form-hint" id="im-reply_token_ttl_days-hint">{% trans %}0 never expires.{% endtrans %}</div>
+      </div>
+      <div class="sp-im-fact" data-testid="im-log-retention">
+        <span class="sp-im-fact-label">{% trans %}Message log kept for{% endtrans %}</span>
+        <span class="sp-im-fact-value">{% trans count=log_retention_days %}{{ count }} day{% pluralize %}{{ count }} days{% endtrans %}</span>
+        <span class="form-hint">{% trans %}MAIL_IN_LOG_RETENTION_DAYS. A reply address cannot outlive the log: the log is what stops one reply being posted twice.{% endtrans %}</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="im-trust-title">
+    <h2 class="sp-card-h3" id="im-trust-title">{% trans %}Checking the sender{% endtrans %}</h2>
+    <div class="form-group">
+      <label class="form-label" for="im-from-match">{% trans %}From address of a reply{% endtrans %}</label>
+      <select class="form-input" id="im-from-match" name="from_match" {{ described('from_match') }} data-testid="im-from-match">
+        <option value="required"{% if form.from_match == "required" %} selected{% endif %}>{% trans %}Must be the person's own address{% endtrans %}</option>
+        <option value="warn"{% if form.from_match == "warn" %} selected{% endif %}>{% trans %}Accept another address, and log it{% endtrans %}</option>
+        <option value="off"{% if form.from_match == "off" %} selected{% endif %}>{% trans %}Do not compare{% endtrans %}</option>
+      </select>
+      {{ field_error('from_match') }}
+      <div class="form-hint" id="im-from_match-hint">{% trans %}The reply address already names the person; this is a second check.{% endtrans %}</div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="im-auth-results">{% trans %}Authentication-Results headers{% endtrans %}</label>
+      <select class="form-input" id="im-auth-results" name="auth_results" {{ described('auth_results') }} data-testid="im-auth-results">
+        <option value="when_present"{% if form.auth_results == "when_present" %} selected{% endif %}>{% trans %}Refuse a reply whose trusted header fails{% endtrans %}</option>
+        <option value="required"{% if form.auth_results == "required" %} selected{% endif %}>{% trans %}Require a passing header{% endtrans %}</option>
+        <option value="off"{% if form.auth_results == "off" %} selected{% endif %}>{% trans %}Ignore them{% endtrans %}</option>
+      </select>
+      {{ field_error('auth_results') }}
+      <div class="form-hint" id="im-auth_results-hint">{% trans %}Read only on sources that trust them (see Sources).{% endtrans %}</div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="im-authserv">{% trans %}Your receiving servers (optional){% endtrans %}</label>
+      <input class="form-input sp-im-mono" type="text" id="im-authserv" name="authserv_ids" value="{{ form.authserv_ids }}" maxlength="4000"
+             placeholder="mx.example.com" autocomplete="off" spellcheck="false" {{ described('authserv_ids') }} data-testid="im-authserv">
+      {{ field_error('authserv_ids') }}
+      <div class="form-hint" id="im-authserv_ids-hint">{% trans %}The authserv-id of each server that writes the headers, separated by commas. A header from any other server is ignored.{% endtrans %}</div>
+    </div>
+  </section>
+
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="im-keys-title">
+    <h2 class="sp-card-h3" id="im-keys-title">{% trans %}Reply address keys{% endtrans %}</h2>
+    <p class="sp-text-muted sp-im-card-lead">{% trans %}Moving to the next key generation stops the reply addresses already sent, after the grace period below. Use it when addresses may have leaked.{% endtrans %}</p>
+    <div class="sp-im-pair">
+      <div class="form-group">
+        <label class="form-label" for="im-generation">{% trans %}Key generation{% endtrans %}</label>
+        <input class="form-input" type="number" id="im-generation" name="reply_key_generation" value="{{ form.reply_key_generation }}" min="1" max="{{ generation_max }}" step="1" inputmode="numeric" {{ described('reply_key_generation') }} data-testid="im-generation">
+        {{ field_error('reply_key_generation') }}
+        <div class="form-hint" id="im-reply_key_generation-hint">{% trans generation=stored_generation %}Now %(generation)s. Move by one at a time.{% endtrans %}</div>
+        {% if form.errors.reply_key_generation or form.confirm_generation_jump %}
+        <label class="sp-im-check sp-im-confirm" data-testid="im-confirm-jump-label">
+          <input type="checkbox" name="confirm_generation_jump" value="1" class="sp-checkbox-accent-pointer"{% if form.confirm_generation_jump %} checked{% endif %} data-testid="im-confirm-jump">
+          {% trans %}I understand: older reply addresses stop at once, with no grace period.{% endtrans %}
+        </label>
+        {% endif %}
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="im-previous-until">{% trans %}Previous generation works until (optional){% endtrans %}</label>
+        <input class="form-input" type="datetime-local" id="im-previous-until" name="reply_key_previous_until" value="{{ form.reply_key_previous_until }}" {{ described('reply_key_previous_until') }} data-testid="im-previous-until">
+        {{ field_error('reply_key_previous_until') }}
+        <div class="form-hint" id="im-reply_key_previous_until-hint">{% trans zone=zone_name %}In your time zone, %(zone)s. Empty: the previous generation stops at once.{% endtrans %}</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="sp-im-actions">
+    <button type="submit" class="sp-btn sp-btn-primary" data-testid="im-save">{% trans %}Save settings{% endtrans %}</button>
+  </div>
+</form>
+{% endblock %}

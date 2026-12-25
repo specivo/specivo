@@ -14,7 +14,16 @@ on where this one stopped):
 2. files in the storage directory older than the raw retention that no row
    kept (a process killed between writing and committing) are removed, and
    temporary ``.part`` files older than a day;
-3. rows past the log retention whose file is gone are deleted.
+3. rows past the log retention whose file is gone are deleted; a reply row
+   whose reply address may still be valid leaves a tombstone first
+   (:mod:`specivo.services.inbound_mail.tombstones`), and tombstones past the
+   token lifetime go.
+
+A run that removed anything writes one ``inbound_mail_purged`` audit event
+with the counts. Removing a raw file changes its row through one function,
+:func:`raw_purged_values`, also used by an administrator's purge of one
+source (``sources.admin``): the row's subject, addresses and attachment file
+names go with the file.
 
 Runs whether or not incoming mail is switched on: retention applies to what
 was stored.
@@ -29,15 +38,18 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import Delete, any_, delete, func, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, literal_column, or_, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.task_limits import soft_limit_reached
 from specivo.core.utils import utcnow
-from specivo.models.inbound_mail import InboundMessage
+from specivo.models.inbound_mail import FINAL_STATUSES, InboundMessage, InboundStatus
 from specivo.services.batched_delete import delete_in_batches
-from specivo.services.inbound_mail import storage
+from specivo.services.inbound_mail import storage, tombstones
+from specivo.services.inbound_mail.settings import load_mail_in_settings
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +63,32 @@ PURGE_MAX_BATCHES = 2000
 PARTIAL_MAX_AGE_SECONDS = 86400
 
 
+#: ``details`` keys that may hold attachment file names (the mail's text), dropped with the raw file.
+FILENAME_DETAIL_KEYS: tuple[str, ...] = ("skipped_filenames", "filenames")
+
+#: ``details`` with the file names gone: the keys above, and ``filename`` in each skipped attachment.
+#: (Migration 0230 runs the same SQL over rows purged before it; keep the two equal.)
+DETAILS_WITHOUT_FILENAMES_SQL = (
+    "CASE WHEN jsonb_typeof(inbound_messages.details -> 'skipped_attachments') = 'array' "
+    "THEN jsonb_set(inbound_messages.details - 'skipped_filenames' - 'filenames', '{skipped_attachments}', "
+    "(SELECT coalesce(jsonb_agg(item - 'filename'), '[]'::jsonb) "
+    "FROM jsonb_array_elements(inbound_messages.details -> 'skipped_attachments') AS item)) "
+    "ELSE inbound_messages.details - 'skipped_filenames' - 'filenames' END"
+)
+#: ``auth_results`` reduced to its verdicts: no ``authserv-id``, no DKIM or SPF domains.
+AUTH_VERDICTS_SQL = (
+    "CASE WHEN inbound_messages.auth_results IS NULL THEN NULL ELSE jsonb_build_object("
+    "'trusted', inbound_messages.auth_results -> 'trusted', "
+    "'dmarc', inbound_messages.auth_results -> 'dmarc', "
+    "'dkim', (SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(item) = 'array' THEN item -> 0 ELSE item END), "
+    "'[]'::jsonb) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(inbound_messages.auth_results -> 'dkim') = "
+    "'array' THEN inbound_messages.auth_results -> 'dkim' ELSE '[]'::jsonb END) AS item), "
+    "'spf', CASE WHEN jsonb_typeof(inbound_messages.auth_results -> 'spf') = 'array' "
+    "THEN inbound_messages.auth_results -> 'spf' -> 0 ELSE inbound_messages.auth_results -> 'spf' END, "
+    "'aligned_pass', inbound_messages.auth_results -> 'aligned_pass') END"
+)
+
+
 @dataclass(frozen=True, slots=True)
 class PurgeResult:
     """What one purge run removed."""
@@ -58,6 +96,44 @@ class PurgeResult:
     raw_files: int
     orphan_files: int
     rows: int
+    tombstones_kept: int = 0
+    tombstones_dropped: int = 0
+    #: Rows that never had a file (``too_large``, ``unreadable``) cleared once past the raw retention.
+    rows_cleared: int = 0
+
+    @property
+    def anything(self) -> bool:
+        return bool(
+            self.raw_files
+            or self.orphan_files
+            or self.rows
+            or self.tombstones_kept
+            or self.tombstones_dropped
+            or self.rows_cleared
+        )
+
+
+def raw_purged_values() -> dict[str, object]:
+    """The column values of a row whose raw file was just removed (the one place that decides them).
+
+    What came from the mail goes with it: the ``Message-ID`` (dedupe reads
+    ``message_id_hash``), the subject, the sender's and the recipients'
+    addresses and names, attachment file names in ``details``, and the domains
+    and server name in ``auth_results`` (its pass/fail verdicts stay). The row
+    keeps its timestamps, source, status, reason, class, size, hashes, the
+    error class name and the linked user, project, issue and comment.
+    """
+    return {
+        "raw_path": None,
+        "message_id": None,
+        "auth_results": literal_column(AUTH_VERDICTS_SQL, type_=JSONB),
+        "subject": None,
+        "from_name": None,
+        "from_address": None,
+        "envelope_from": None,
+        "envelope_to": [],
+        "details": literal_column(DETAILS_WITHOUT_FILENAMES_SQL, type_=JSONB),
+    }
 
 
 def _cutoff(days: int, now: datetime) -> datetime:
@@ -79,7 +155,7 @@ async def purge_raw_files(session: AsyncSession, cutoff: datetime, *, deadline: 
         ).all()
         if not rows:
             break
-        gone = await asyncio.to_thread(_delete_files, [str(path) for _id, path in rows])
+        gone = await asyncio.to_thread(delete_files, [str(path) for _id, path in rows])
         # Only rows whose file is gone lose their path; the others are tried again next run.
         ids = [row_id for row_id, path in rows if str(path) in gone]
         if not ids:
@@ -88,7 +164,7 @@ async def purge_raw_files(session: AsyncSession, cutoff: datetime, *, deadline: 
         await session.execute(
             update(InboundMessage)
             .where(InboundMessage.id.in_(ids))
-            .values(raw_path=None)
+            .values(**raw_purged_values())
             .execution_options(synchronize_session=False)
         )
         await session.commit()
@@ -98,7 +174,7 @@ async def purge_raw_files(session: AsyncSession, cutoff: datetime, *, deadline: 
     return cleared
 
 
-def _delete_files(names: list[str]) -> set[str]:
+def delete_files(names: list[str]) -> set[str]:
     """Remove the files *names*; returns the names that are gone now (removed, already missing or not ours)."""
     gone: set[str] = set()
     for name in names:
@@ -154,39 +230,169 @@ def purge_orphan_files(cutoff: datetime) -> int:
     return removed
 
 
-def _rows_statement(cutoff: datetime) -> Delete:
-    batch = (
-        select(InboundMessage.id)
-        .where(InboundMessage.received_at < cutoff, InboundMessage.raw_path.is_(None))
-        .order_by(InboundMessage.received_at)
-        .limit(PURGE_BATCH)
-        .with_for_update(skip_locked=True)
+async def purge_rows(
+    session: AsyncSession, cutoff: datetime, *, ttl_days: int, now: datetime, deadline: float
+) -> tuple[int, int]:
+    """Delete rows received before *cutoff* whose file is gone, keeping reply tombstones; returns (rows, tombstones)."""
+    deleted = kept = 0
+    for _ in range(PURGE_MAX_BATCHES):
+        ids = list(
+            (
+                await session.execute(
+                    select(InboundMessage.id)
+                    .where(InboundMessage.received_at < cutoff, InboundMessage.raw_path.is_(None))
+                    .order_by(InboundMessage.received_at)
+                    .limit(PURGE_BATCH)
+                    .with_for_update(skip_locked=True)
+                )
+            ).scalars()
+        )
+        if not ids:
+            await session.rollback()
+            break
+        kept += await tombstones.keep_for(session, ids, ttl_days=ttl_days, now=now)
+        await session.execute(
+            delete(InboundMessage).where(InboundMessage.id.in_(ids)).execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        deleted += len(ids)
+        if len(ids) < PURGE_BATCH or time.monotonic() >= deadline or soft_limit_reached():
+            break
+    return deleted, kept
+
+
+def _holds_mail_fields() -> ColumnElement[bool]:
+    """A row still holding something from the mail that :func:`raw_purged_values` clears."""
+    return or_(
+        InboundMessage.message_id.is_not(None),
+        InboundMessage.subject.is_not(None),
+        InboundMessage.from_address.is_not(None),
+        InboundMessage.from_name.is_not(None),
+        InboundMessage.envelope_from.is_not(None),
+        func.jsonb_array_length(InboundMessage.envelope_to) > 0,
+        InboundMessage.auth_results.has_key("authserv_id"),
     )
-    return delete(InboundMessage).where(InboundMessage.id == any_(func.array(batch.scalar_subquery())))
 
 
-async def purge_inbound_mail(session: AsyncSession, *, now: datetime | None = None) -> PurgeResult:
-    """One purge run: raw files, then orphan files, then rows. Commits per batch."""
-    settings = get_settings()
-    now = now or utcnow()
-    started = time.monotonic()
-    raw_cutoff = _cutoff(settings.mail_in_raw_retention_days, now)
-    raw_files = await purge_raw_files(session, raw_cutoff, deadline=started + PURGE_TIME_BUDGET_SECONDS)
-    orphan_files = await asyncio.to_thread(purge_orphan_files, raw_cutoff)
+def finished() -> ColumnElement[bool]:
+    """Messages nothing will process again: final, or failed with no retry waiting."""
+    return or_(
+        InboundMessage.status.in_([status.value for status in FINAL_STATUSES]),
+        and_(InboundMessage.status == InboundStatus.FAILED.value, InboundMessage.next_attempt_at.is_(None)),
+    )
+
+
+async def clear_fileless_rows(session: AsyncSession, cutoff: datetime, *, deadline: float) -> int:
+    """Clear the mail's fields of finished rows without a file received before *cutoff*; returns how many.
+
+    A message logged from its headers only (over the size cap, or one an IMAP
+    source could not read) never had a raw file to purge: its row loses the
+    same fields once it is as old as a purged one would be.
+    """
+    cleared = 0
+    for _ in range(PURGE_MAX_BATCHES):
+        ids = list(
+            (
+                await session.execute(
+                    select(InboundMessage.id)
+                    .where(
+                        InboundMessage.raw_path.is_(None),
+                        InboundMessage.received_at < cutoff,
+                        finished(),
+                        _holds_mail_fields(),
+                    )
+                    .order_by(InboundMessage.received_at)
+                    .limit(PURGE_BATCH)
+                    .with_for_update(skip_locked=True)
+                )
+            ).scalars()
+        )
+        if not ids:
+            await session.rollback()
+            break
+        await session.execute(
+            update(InboundMessage)
+            .where(InboundMessage.id.in_(ids))
+            .values(**raw_purged_values())
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        cleared += len(ids)
+        if len(ids) < PURGE_BATCH or time.monotonic() >= deadline or soft_limit_reached():
+            break
+    return cleared
+
+
+async def _drop_tombstones(session: AsyncSession, *, ttl_days: int, now: datetime, started: float) -> int:
+    statement = tombstones.expired_statement(ttl_days=ttl_days, now=now, batch_size=PURGE_BATCH)
+    if statement is None:
+        return 0
     run = await delete_in_batches(
         session,
-        _rows_statement(_cutoff(settings.mail_in_log_retention_days, now)),
+        statement,
         batch_size=PURGE_BATCH,
         time_budget=PURGE_TIME_BUDGET_SECONDS,
         max_batches=PURGE_MAX_BATCHES,
         started=started,
     )
-    result = PurgeResult(raw_files=raw_files, orphan_files=orphan_files, rows=run.deleted)
-    if raw_files or orphan_files or run.deleted:
+    return run.deleted
+
+
+async def _record(session: AsyncSession, result: PurgeResult) -> None:
+    settings = get_settings()
+    await SecurityAuditService().log_event(
+        session,
+        AuditEvent.INBOUND_MAIL_PURGED,
+        user_id=None,
+        resource_type="inbound_message",
+        details={
+            "raw_files": result.raw_files,
+            "orphan_files": result.orphan_files,
+            "rows": result.rows,
+            "tombstones_kept": result.tombstones_kept,
+            "tombstones_dropped": result.tombstones_dropped,
+            "rows_cleared": result.rows_cleared,
+            "raw_retention_days": settings.mail_in_raw_retention_days,
+            "log_retention_days": settings.mail_in_log_retention_days,
+        },
+    )
+    await session.commit()
+
+
+async def purge_inbound_mail(session: AsyncSession, *, now: datetime | None = None) -> PurgeResult:
+    """One purge run: raw files, then orphan files, then rows and tombstones. Commits per batch."""
+    settings = get_settings()
+    now = now or utcnow()
+    started = time.monotonic()
+    deadline = started + PURGE_TIME_BUDGET_SECONDS
+    ttl_days = (await load_mail_in_settings(session)).reply_token_ttl_days
+    await session.commit()
+    raw_cutoff = _cutoff(settings.mail_in_raw_retention_days, now)
+    raw_files = await purge_raw_files(session, raw_cutoff, deadline=deadline)
+    orphan_files = await asyncio.to_thread(purge_orphan_files, raw_cutoff)
+    rows_cleared = await clear_fileless_rows(session, raw_cutoff, deadline=deadline)
+    rows, kept = await purge_rows(
+        session, _cutoff(settings.mail_in_log_retention_days, now), ttl_days=ttl_days, now=now, deadline=deadline
+    )
+    dropped = await _drop_tombstones(session, ttl_days=ttl_days, now=now, started=started)
+    result = PurgeResult(
+        raw_files=raw_files,
+        orphan_files=orphan_files,
+        rows=rows,
+        tombstones_kept=kept,
+        tombstones_dropped=dropped,
+        rows_cleared=rows_cleared,
+    )
+    if result.anything:
         logger.info(
-            "Inbound mail purge: %d raw file(s), %d orphan file(s), %d row(s)",
+            "Inbound mail purge: %d raw file(s), %d orphan file(s), %d row(s) deleted, %d cleared, "
+            "%d tombstone(s) kept, %d dropped",
             raw_files,
             orphan_files,
-            run.deleted,
+            rows,
+            rows_cleared,
+            kept,
+            dropped,
         )
+        await _record(session, result)
     return result

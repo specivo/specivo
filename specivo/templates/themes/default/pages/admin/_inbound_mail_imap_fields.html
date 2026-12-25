@@ -1,0 +1,75 @@
+{# The fields of an IMAP source (create and edit). Expects: imap_form, prefix (id prefix), with_name,
+   password_stored (the password field is write-only: never filled; empty keeps the stored one),
+   tls_modes, after_fetch_modes. #}
+{% macro err(name) -%}
+{% if imap_form.errors[name] %}<div class="form-error" id="{{ prefix }}-{{ name }}-error" data-testid="{{ prefix }}-error-{{ name }}">{{ imap_form.errors[name] }}</div>{% endif %}
+{%- endmacro %}
+{% macro aria(name, hint='') -%}
+{% set ids = ([hint] if hint else []) + ([prefix ~ '-' ~ name ~ '-error'] if imap_form.errors[name] else []) %}
+{% if ids %} aria-describedby="{{ ids | join(' ') }}"{% endif %}{% if imap_form.errors[name] %} aria-invalid="true"{% endif %}
+{%- endmacro %}
+{% if with_name %}
+<div class="form-group">
+  <label class="form-label" for="{{ prefix }}-name">{% trans %}Name{% endtrans %}</label>
+  <input class="form-input" type="text" id="{{ prefix }}-name" name="name" value="{{ imap_form.name }}" maxlength="100" required placeholder="{{ _('Support mailbox') }}"{{ aria('name') }} data-testid="{{ prefix }}-name">
+  {{ err('name') }}
+</div>
+{% endif %}
+<div class="sp-im-pair sp-im-pair-host">
+  <div class="form-group">
+    <label class="form-label" for="{{ prefix }}-host">{% trans %}Server{% endtrans %}</label>
+    <input class="form-input sp-im-mono" type="text" id="{{ prefix }}-host" name="host" value="{{ imap_form.host }}" maxlength="253" placeholder="imap.example.com" autocomplete="off" spellcheck="false"{{ aria('host') }} data-testid="{{ prefix }}-host">
+    {{ err('host') }}
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="{{ prefix }}-port">{% trans %}Port (optional){% endtrans %}</label>
+    <input class="form-input" type="number" id="{{ prefix }}-port" name="port" value="{{ imap_form.port }}" min="1" max="65535" inputmode="numeric"{{ aria('port', prefix ~ '-port-hint') }} data-testid="{{ prefix }}-port">
+    {{ err('port') }}
+    <div class="form-hint" id="{{ prefix }}-port-hint">{% trans %}Empty: 993 with TLS, else 143.{% endtrans %}</div>
+  </div>
+</div>
+<div class="form-group">
+  <label class="form-label" for="{{ prefix }}-tls">{% trans %}Encryption{% endtrans %}</label>
+  <select class="form-input" id="{{ prefix }}-tls" name="tls"{{ aria('tls') }} data-testid="{{ prefix }}-tls">
+    {% for mode in tls_modes %}
+    <option value="{{ mode }}"{% if imap_form.tls == mode %} selected{% endif %}>{% if mode == "tls" %}{% trans %}TLS from the start{% endtrans %}{% elif mode == "starttls" %}STARTTLS{% else %}{% trans %}None (only on your own network){% endtrans %}{% endif %}</option>
+    {% endfor %}
+  </select>
+  {{ err('tls') }}
+</div>
+<div class="sp-im-pair">
+  <div class="form-group">
+    <label class="form-label" for="{{ prefix }}-username">{% trans %}User name{% endtrans %}</label>
+    <input class="form-input" type="text" id="{{ prefix }}-username" name="username" value="{{ imap_form.username }}" maxlength="320" autocomplete="off" spellcheck="false"{{ aria('username') }} data-testid="{{ prefix }}-username">
+    {{ err('username') }}
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="{{ prefix }}-password">{% if password_stored %}{% trans %}New password (optional){% endtrans %}{% else %}{% trans %}Password{% endtrans %}{% endif %}</label>
+    {# Write-only: the value is never rendered. #}
+    <input class="form-input" type="password" id="{{ prefix }}-password" name="password" value="" maxlength="1024" autocomplete="new-password"
+           placeholder="{% if password_stored %}{{ _('A password is stored. Leave empty to keep it.') }}{% endif %}"{{ aria('password', prefix ~ '-password-hint' if password_stored else '') }} data-testid="{{ prefix }}-password">
+    {{ err('password') }}
+    {% if password_stored %}<div class="form-hint" id="{{ prefix }}-password-hint">{% trans %}The stored password is never shown. A new server, port, encryption or user name needs it again.{% endtrans %}</div>{% endif %}
+  </div>
+</div>
+<div class="sp-im-pair">
+  <div class="form-group">
+    <label class="form-label" for="{{ prefix }}-folder">{% trans %}Folder{% endtrans %}</label>
+    <input class="form-input" type="text" id="{{ prefix }}-folder" name="folder" value="{{ imap_form.folder }}" maxlength="200" autocomplete="off" spellcheck="false"{{ aria('folder') }} data-testid="{{ prefix }}-folder">
+    {{ err('folder') }}
+  </div>
+  <div class="form-group">
+    <label class="form-label" for="{{ prefix }}-after">{% trans %}After fetching a message{% endtrans %}</label>
+    <select class="form-input" id="{{ prefix }}-after" name="after_fetch"{{ aria('after_fetch') }} data-testid="{{ prefix }}-after">
+      {% for mode in after_fetch_modes %}
+      <option value="{{ mode }}"{% if imap_form.after_fetch == mode %} selected{% endif %}>{% if mode == "seen" %}{% trans %}Mark it read{% endtrans %}{% elif mode == "move" %}{% trans %}Move it to another folder{% endtrans %}{% else %}{% trans %}Delete it from the mailbox{% endtrans %}{% endif %}</option>
+      {% endfor %}
+    </select>
+    {{ err('after_fetch') }}
+  </div>
+</div>
+<div class="form-group">
+  <label class="form-label" for="{{ prefix }}-move-to">{% trans %}Move to folder (only for “Move it”){% endtrans %}</label>
+  <input class="form-input" type="text" id="{{ prefix }}-move-to" name="move_to" value="{{ imap_form.move_to }}" maxlength="200" autocomplete="off" spellcheck="false"{{ aria('move_to') }} data-testid="{{ prefix }}-move-to">
+  {{ err('move_to') }}
+</div>

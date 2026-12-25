@@ -104,6 +104,7 @@
 @import "./pages/reschedule-preview.css";
 @import "./pages/knowledge-health.css";
 @import "./pages/speech.css";
+@import "./pages/admin-inbound-mail.css";
 
 /* Form control sizing and the select arrow: last, so it wins over the
    per-component control rules above. */

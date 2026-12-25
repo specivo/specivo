@@ -18,12 +18,15 @@ message, not at the next poll or the next process start:
    and, for a caller that authenticated with the source's secret before
    reading the message, the secret is still the one it checked (not rotated
    meanwhile): :class:`SourceCredentialChangedError`.
-3. The storage quota (``MAIL_IN_STORAGE_QUOTA_MB``, the raw files still kept):
-   :class:`StorageFullError`. A message over the size cap, and a redelivery of
-   bytes already stored, store nothing and are never refused for it. The check
-   and the store are serialised by a transaction-level advisory lock held until
-   ``accept()`` commits, so deliveries that run at once cannot all pass the
-   same total; a delivery that cannot take it within :data:`QUOTA_LOCK_WAIT_MS`
+3. The storage quota (``MAIL_IN_STORAGE_QUOTA_MB``, the raw files still kept),
+   then the source's share of it (``mail_sources.storage_share_mb``; unset, an
+   equal share among the active sources), so one source cannot fill the
+   storage for every other: :class:`StorageFullError` (:class:`SourceShareFullError`).
+   A message over the size cap, and a redelivery of bytes already stored,
+   store nothing and are never refused for it. The check and the store are
+   serialised by a transaction-level advisory lock held until ``accept()``
+   commits, so deliveries that run at once cannot all pass the same total; a
+   delivery that cannot take it within :data:`QUOTA_LOCK_WAIT_MS`
    is refused as temporary (:class:`StorageBusyError`), so waiting deliveries
    cannot tie up the connection pool.
 4. The source's hourly budget (``MAIL_IN_SOURCE_MESSAGES_PER_HOUR``): every
@@ -129,6 +132,12 @@ class StorageFullError(DeliveryRefusedError):
     temporary = True
 
 
+class SourceShareFullError(StorageFullError):
+    """Storing the message would pass the source's share of the storage quota."""
+
+    reason = "source_share_full"
+
+
 #: The delivery slots of each event loop (a Celery task runs on a loop of its own): its size and semaphore.
 _SLOTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]] = (
     weakref.WeakKeyDictionary()
@@ -214,8 +223,26 @@ async def _take_quota_lock(session: AsyncSession) -> None:
     await session.execute(select(func.set_config("lock_timeout", str(previous), True)))
 
 
-async def _check_quota(session: AsyncSession, raw: bytes, size: int | None) -> None:
-    """Refuse when storing *raw* would pass the quota; holds the quota lock until the transaction ends."""
+async def source_stored_bytes(session: AsyncSession, source_id: int) -> int:
+    """The size of the raw files still kept for mail from source *source_id*."""
+    total = await session.scalar(
+        select(func.coalesce(func.sum(InboundMessage.raw_size), 0)).where(
+            InboundMessage.raw_path.is_not(None), InboundMessage.source_id == source_id
+        )
+    )
+    return int(total or 0)
+
+
+async def source_share_bytes(session: AsyncSession, source: MailSource) -> int:
+    """The raw mail *source* may keep: its own share, else an equal share of the quota among active sources."""
+    if source.storage_share_mb is not None:
+        return source.storage_share_mb * _MB
+    active = await session.scalar(select(func.count()).select_from(MailSource).where(MailSource.is_active.is_(True)))
+    return get_settings().mail_in_storage_quota_mb * _MB // max(int(active or 0), 1)
+
+
+async def _check_quota(session: AsyncSession, raw: bytes, size: int | None, source: MailSource | None) -> None:
+    """Refuse when storing *raw* would pass the quota or the source's share; holds the quota lock until the end."""
     if max(len(raw), size or 0) > max_message_bytes():
         return  # recorded as too large from its headers; nothing is stored
     await _take_quota_lock(session)
@@ -225,6 +252,11 @@ async def _check_quota(session: AsyncSession, raw: bytes, size: int | None) -> N
     if await stored_bytes(session) + len(raw) > quota:
         logger.warning("Incoming mail storage is at its quota (MAIL_IN_STORAGE_QUOTA_MB); deliveries wait")
         raise StorageFullError("storage quota reached")
+    if source is not None and await source_stored_bytes(session, source.id) + len(raw) > await source_share_bytes(
+        session, source
+    ):
+        logger.warning("Mail source %d is at its storage share; its deliveries wait", source.id)
+        raise SourceShareFullError("source storage share reached")
 
 
 async def deliver(
@@ -236,10 +268,13 @@ async def deliver(
     envelope_to: Sequence[str] = (),
     expected_secret: str | None = None,
     size: int | None = None,
+    trust_auth_results: bool = False,
 ) -> Accepted:
     """Run the delivery checks (module docstring), then :func:`accept` *raw*. Commits.
 
-    *source_id* is None for a file fed in by hand (no source, no budget).
+    *source_id* is None for a file fed in by hand (no source, no budget);
+    *trust_auth_results* then says whether its ``Authentication-Results``
+    headers are read (a source's own setting applies otherwise).
     *expected_secret* is the source's stored secret (the ``secret_box`` token)
     as it was when the caller was checked against it, for a caller that read
     the message after that. *size* is the whole message's size when *raw*
@@ -255,9 +290,15 @@ async def deliver(
         source: MailSource | None = None
         if source_id is not None:
             source = await _fresh_source(session, source_id, expected_secret)
-        await _check_quota(session, raw, size)
+        await _check_quota(session, raw, size, source)
         if source is not None:
             await _spend_budget(source.id)
         return await accept(
-            session, raw, source=source, envelope_from=envelope_from, envelope_to=envelope_to, size=size
+            session,
+            raw,
+            source=source,
+            envelope_from=envelope_from,
+            envelope_to=envelope_to,
+            size=size,
+            trust_auth_results=trust_auth_results,
         )

@@ -72,7 +72,7 @@ KEY_GENERATION_MAX = 1_000_000
 TEMPLATE_MAX = 320
 AUTHSERV_IDS_MAX = 20
 #: An ``authserv-id`` is a host name-like token (RFC 8601: a value, usually the receiving host).
-_AUTHSERV_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-_]{0,252}$")
+AUTHSERV_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-_]{0,252}$")
 
 _TRUE = frozenset({"true", "1", "yes", "on"})
 _FALSE = frozenset({"false", "0", "no", "off", ""})
@@ -153,7 +153,7 @@ def _template(stored: Mapping[str, str | None]) -> str:
 def _authserv_ids(stored: Mapping[str, str | None]) -> tuple[str, ...]:
     value = stored.get(AUTHSERV_IDS_KEY) or ""
     ids = [part.strip() for part in value.split(",") if part.strip()]
-    if len(ids) > AUTHSERV_IDS_MAX or not all(_AUTHSERV_ID.match(i) for i in ids):
+    if len(ids) > AUTHSERV_IDS_MAX or not all(AUTHSERV_ID_RE.match(i) for i in ids):
         # Fail closed: with an invalid list no Authentication-Results header is trusted.
         _invalid(AUTHSERV_IDS_KEY)
         return ()

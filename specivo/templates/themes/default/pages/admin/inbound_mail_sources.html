@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "pages/admin/_inbound_mail_macros.html" import health_chip, reveal_field %}
+
+{# Administration → Incoming mail → Sources (specivo.web.pages.admin_inbound_mail_sources).
+   A new HTTP source's URL and secret appear in the answer to its creation only. #}
+
+{% block title %}{% trans %}Sources{% endtrans %} - {% trans %}Incoming mail{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+<div data-sp-mail-page="{{ base }}/admin/incoming-mail/sources/">
+{% include "pages/admin/_inbound_mail_head.html" %}
+
+<p class="sp-im-lead">{% trans %}A source is how mail gets in: an HTTP address your mail server posts each message to, or an IMAP mailbox Specivo polls. Each source keeps the raw mail of its messages for a while, within its share of the storage.{% endtrans %}</p>
+
+{% if notice == "created" %}<div class="flash flash-success" role="status" data-testid="im-notice">{% trans %}Source added. It is on and polled from now.{% endtrans %}</div>
+{% elif notice == "deleted" %}<div class="flash flash-success" role="status" data-testid="im-notice">{% trans %}Source deleted. Its messages stay in the log.{% endtrans %}</div>{% endif %}
+{% if shown.problem %}<div class="flash flash-error" role="alert" data-testid="im-problem">{{ shown.problem }}</div>{% endif %}
+
+{% if shown.minted %}
+<section class="card sp-card-pad sp-im-reveal" aria-labelledby="im-reveal-title" data-sp-mail-reveal data-testid="im-minted">
+  <h2 class="sp-card-h3" id="im-reveal-title" tabindex="-1" data-sp-mail-reveal-heading>{% trans name=shown.minted.name %}HTTP source “%(name)s” added{% endtrans %}</h2>
+  <p class="sp-im-reveal-lead"><strong>{% trans %}Copy both now: this is the only time they are shown.{% endtrans %}</strong> {% trans %}Your mail server posts each message to the URL with the secret as a bearer token (Authorization: Bearer …). If the secret gets out, rotate it on the source's page.{% endtrans %}</p>
+  <div class="form-group">{{ reveal_field("im-minted-url", _("URL"), shown.minted.url, "im-minted-url") }}</div>
+  <div class="form-group">{{ reveal_field("im-minted-secret", _("Secret"), shown.minted.secret, "im-minted-secret") }}</div>
+  <p class="sp-im-copy-status" role="status" aria-live="polite" data-sp-mail-copy-status></p>
+</section>
+{% endif %}
+
+<section class="sp-im-block" aria-labelledby="im-sources-title">
+  <h2 class="sp-card-h3" id="im-sources-title">{% trans %}Sources{% endtrans %}</h2>
+  {% if sources %}
+  <div class="sp-table-scroll">
+    <table class="sp-table sp-im-table" data-testid="im-sources-table">
+      <thead>
+        <tr>
+          <th scope="col">{% trans %}Name{% endtrans %}</th>
+          <th scope="col">{% trans %}Kind{% endtrans %}</th>
+          <th scope="col">{% trans %}Health{% endtrans %}</th>
+          <th scope="col">{% trans %}Last success{% endtrans %}</th>
+          <th scope="col">{% trans %}Last error{% endtrans %}</th>
+          <th scope="col">{% trans %}Storage share{% endtrans %}</th>
+          <th scope="col">{% trans %}Trusts Authentication-Results{% endtrans %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in sources %}{% set s = row.source %}
+        <tr data-testid="im-source-row" data-source="{{ s.id }}">
+          <td class="sp-im-main"><a href="{{ base }}/admin/incoming-mail/sources/{{ s.id }}/">{{ s.name }}</a></td>
+          <td data-label="{{ _('Kind') }}">{% if row.is_imap %}IMAP{% else %}HTTP{% endif %}</td>
+          <td data-label="{{ _('Health') }}">{{ health_chip(row.health) }}{% if s.consecutive_failures %} <span class="sp-text-muted sp-nowrap">{% trans count=s.consecutive_failures %}{{ count }} failure in a row{% pluralize %}{{ count }} failures in a row{% endtrans %}</span>{% endif %}</td>
+          <td data-label="{{ _('Last success') }}" class="sp-nowrap">{% if s.last_success_at %}{{ s.last_success_at | localdt(user.timezone) }}{% else %}<span class="sp-text-muted">{% trans %}Never{% endtrans %}</span>{% endif %}</td>
+          <td data-label="{{ _('Last error') }}" class="sp-im-error-cell">{% if s.last_error and s.consecutive_failures %}{{ s.last_error | truncate(120) }}{% else %}<span class="sp-text-muted">{% trans %}None{% endtrans %}</span>{% endif %}</td>
+          <td data-label="{{ _('Storage share') }}" class="sp-nowrap">{% if s.storage_share_mb is none %}{% trans %}Equal share{% endtrans %}{% else %}{% trans mb=s.storage_share_mb %}%(mb)s MB{% endtrans %}{% endif %}</td>
+          <td data-label="{{ _('Trusts Authentication-Results') }}">{% if s.trust_auth_results %}{% trans %}Yes{% endtrans %}{% else %}{% trans %}No{% endtrans %}{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="sp-im-empty" data-testid="im-sources-empty">{% trans %}No source yet. Add one below: mail reaches Specivo only through a source.{% endtrans %}</p>
+  {% endif %}
+</section>
+
+<div class="sp-im-grid">
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="im-new-http-title">
+    <h2 class="sp-card-h3" id="im-new-http-title">{% trans %}Add an HTTP source{% endtrans %}</h2>
+    <p class="sp-text-muted sp-im-card-lead">{% trans %}For a mail server or relay that can post each message it receives to a URL. You get the URL and a secret once.{% endtrans %}</p>
+    <form method="post" action="{{ base }}/admin/incoming-mail/sources/http/" data-testid="im-new-http-form" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-group">
+        <label class="form-label" for="im-new-http-name">{% trans %}Name{% endtrans %}</label>
+        <input class="form-input" type="text" id="im-new-http-name" name="name" maxlength="100" required placeholder="{{ _('Main mail server') }}" data-testid="im-new-http-name">
+      </div>
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="im-new-http-save">{% trans %}Add HTTP source{% endtrans %}</button>
+    </form>
+  </section>
+
+  <section class="card sp-card-pad sp-im-card" aria-labelledby="im-new-imap-title">
+    <h2 class="sp-card-h3" id="im-new-imap-title">{% trans %}Add an IMAP mailbox{% endtrans %}</h2>
+    <p class="sp-text-muted sp-im-card-lead">{% trans %}Specivo logs in every few minutes and fetches new mail from one folder.{% endtrans %}</p>
+    <form method="post" action="{{ base }}/admin/incoming-mail/sources/imap/" data-testid="im-new-imap-form" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% set prefix = "im-new" %}{% set with_name = true %}{% set password_stored = false %}
+      {% include "pages/admin/_inbound_mail_imap_fields.html" %}
+      <button type="submit" class="sp-btn sp-btn-primary" data-testid="im-new-imap-save">{% trans %}Add IMAP mailbox{% endtrans %}</button>
+    </form>
+  </section>
+</div>
+</div>
+{% endblock %}

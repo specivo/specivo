@@ -31,7 +31,7 @@ from specivo.models.exchange_rate import ExchangeRate
 from specivo.models.external_image_copy import ExternalImageCopy
 from specivo.models.hermes_receiver import HermesDelivery, HermesReceiver
 from specivo.models.import_id_map import ImportIdMapping
-from specivo.models.inbound_mail import InboundMessage, MailSource
+from specivo.models.inbound_mail import InboundMailAlert, InboundMessage, InboundReplyTombstone, MailSource
 from specivo.models.issue import Issue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
@@ -123,7 +123,9 @@ __all__ = [
     "Base",
     "HermesDelivery",
     "HermesReceiver",
+    "InboundMailAlert",
     "InboundMessage",
+    "InboundReplyTombstone",
     "LockVersionMixin",
     "TimestampMixin",
     "ActiveTimer",

@@ -116,6 +116,8 @@ class InboundReason(enum.StrEnum):
     UNMATCHED = "unmatched"
     #: A handler raised or reported a technical failure; retried.
     HANDLER_ERROR = "handler_error"
+    #: A mailbox message the source could not read in several runs (IMAP): passed over, only its metadata kept.
+    UNREADABLE = "unreadable"
     #: The pipeline itself failed (database, storage); retried.
     PIPELINE_ERROR = "pipeline_error"
     #: The last allowed attempt failed: no further retry.
@@ -160,6 +162,7 @@ class MailSource(Base, TimestampMixin):
     __tablename__ = "mail_sources"
     __table_args__ = (
         CheckConstraint(_in("kind", MailSourceKind), name="ck_mail_sources_kind"),
+        CheckConstraint("storage_share_mb IS NULL OR storage_share_mb >= 0", name="ck_mail_sources_storage_share_mb"),
         UniqueConstraint("token", name="uq_mail_sources_token"),
         Index("ix_mail_sources_created_by_id", "created_by_id", postgresql_where=text("created_by_id IS NOT NULL")),
     )
@@ -184,6 +187,12 @@ class MailSource(Base, TimestampMixin):
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    #: The raw mail this source may keep, in MB; None is an equal share of ``MAIL_IN_STORAGE_QUOTA_MB``.
+    storage_share_mb: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: Whether ``Authentication-Results`` headers are read on mail from this source (on for IMAP, off for HTTP).
+    trust_auth_results: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     def __repr__(self) -> str:
@@ -259,6 +268,11 @@ class InboundMessage(Base):
     reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
     handler: Mapped[str | None] = mapped_column(String(40), nullable=True)
     trust_level: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: Whether its ``Authentication-Results`` headers are read: the delivering source's
+    #: ``trust_auth_results`` when it arrived (no source: only when the operator says so).
+    trust_auth_results: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     sender_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
     issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="SET NULL"), nullable=True)
@@ -280,3 +294,36 @@ class InboundMessage(Base):
 
     def __repr__(self) -> str:
         return f"<InboundMessage id={self.id} status={self.status!r} reason={self.reason!r}>"
+
+
+class InboundReplyTombstone(Base):
+    """The replay record of a reply whose message row the log retention deleted.
+
+    Kept while the reply address the mail answered may still be valid
+    (``mail_in.reply_token_ttl_days`` after ``processed_at``; for ever with no
+    expiry), so the same mail sent again is still recognised. Metadata only.
+    """
+
+    __tablename__ = "inbound_reply_tombstones"
+    __table_args__ = (
+        UniqueConstraint(
+            "handler", "sender_user_id", "dedupe_key", name="uq_inbound_reply_tombstones_handler_sender_key"
+        ),
+        Index("ix_inbound_reply_tombstones_processed_at", "processed_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    handler: Mapped[str] = mapped_column(String(40), nullable=False)
+    sender_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InboundMailAlert(Base):
+    """When an administrator alert about incoming mail was last sent (``key`` names the incident)."""
+
+    __tablename__ = "inbound_mail_alerts"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

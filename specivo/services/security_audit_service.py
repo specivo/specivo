@@ -546,6 +546,19 @@ class AuditEvent(StrEnum):
     # when the source is known). Anyone can send these, so written at most once a minute per client
     # address and reason (and source), the rest counted.
     MAIL_IN_SOURCE_REJECTED = "mail_in_source_rejected"
+    # An administrator saved the incoming mail settings (``changes``: ``{key: {"old", "new"}}`` for each
+    # ``mail_in.*`` key that changed; the values are settings, never a token or a reply address).
+    MAIL_IN_SETTINGS_CHANGED = "mail_in_settings_changed"
+    # An administrator removed the stored raw mail of one source (``source_id``, ``name``, ``files``).
+    MAIL_SOURCE_RAW_PURGED = "mail_source_raw_purged"
+    # An administrator downloaded a stored raw message (``inbound_message_id``, ``source_id``), or had a
+    # failed message processed again (``inbound_message_id``, ``previous_reason``).
+    INBOUND_MESSAGE_RAW_READ = "inbound_message_raw_read"
+    INBOUND_MESSAGE_REPROCESSED = "inbound_message_reprocessed"
+    # The daily inbound mail purge removed something: one row per run that did, no user, and in
+    # ``details`` the counts (``raw_files``, ``orphan_files``, ``rows``, ``tombstones_kept``,
+    # ``tombstones_dropped``) and the retention days in force.
+    INBOUND_MAIL_PURGED = "inbound_mail_purged"
     # A meeting's recording was sent to the speech service (``kind`` transcribe or convert, ``job_id``,
     # ``number``, ``media_sent_external``: true, ``size_bytes``, ``duration_ms``, ``service_host``,
     # ``automatic`` for an upload's auto transcription, and who asked for whom).
@@ -976,6 +989,11 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MAIL_SOURCE_SECRET_ROTATED,
             AuditEvent.MAIL_SOURCE_DELETED,
             AuditEvent.MAIL_IN_SOURCE_REJECTED,
+            AuditEvent.MAIL_IN_SETTINGS_CHANGED,
+            AuditEvent.MAIL_SOURCE_RAW_PURGED,
+            AuditEvent.INBOUND_MESSAGE_RAW_READ,
+            AuditEvent.INBOUND_MESSAGE_REPROCESSED,
+            AuditEvent.INBOUND_MAIL_PURGED,
             AuditEvent.AUDIT_PARTITION_DROPPED,
             AuditEvent.AUDIT_ROWS_PRUNED,
             AuditEvent.AUDIT_RETENTION_FAILED,

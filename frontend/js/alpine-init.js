@@ -14,6 +14,7 @@ import { apiKeyManager } from './components/api-key-manager';
 import { hermesReceiverManager } from './components/hermes-receiver-manager';
 import { projectGeneralSettings } from './components/project-general-settings';
 import { projectSpeechSettings } from './components/project-speech-settings';
+import { projectReplyByEmail } from './components/project-reply-by-email';
 import { projectAnonymousAccess } from './components/project-anonymous-access';
 import { projectConceptExtraction } from './components/project-concept-extraction';
 import { projectMembers } from './components/project-members';
@@ -107,6 +108,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('hermesReceiverManager', hermesReceiverManager);
   Alpine.data('projectGeneralSettings', projectGeneralSettings);
   Alpine.data('projectSpeechSettings', projectSpeechSettings);
+  Alpine.data('projectReplyByEmail', projectReplyByEmail);
   Alpine.data('projectConceptExtraction', projectConceptExtraction);
   Alpine.data('projectAnonymousAccess', projectAnonymousAccess);
   Alpine.data('projectMembers', projectMembers);

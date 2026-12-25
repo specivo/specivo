@@ -1,0 +1,32 @@
+{# Project settings → General → Replies by e-mail (project-reply-by-email.js).
+   Saved with PATCH /api/v1/projects/{key}/ (reply_by_email: true, false, or null to follow the instance default).
+   Expects reply_by_email: choice (follow | on | off), instance_default (on | off), instance_on. #}
+{% set rb = reply_by_email %}
+<section class="card sp-card-pad sp-mt-lg" aria-labelledby="reply-by-email-title" data-testid="reply-by-email-settings"
+         x-data="projectReplyByEmail"
+         data-project-key="{{ project.key }}" data-choice="{{ rb.choice }}"
+         data-msg-saved="{{ _('Saved.') }}" data-msg-failed="{{ _('Not saved: %(message)s') }}"
+         data-msg-unknown="{{ _('Not saved. Try again.') }}" data-msg-connect="{{ _('Unable to connect.') }}">
+  <h3 class="sp-card-h3" id="reply-by-email-title">{% trans %}Replies by e-mail{% endtrans %}</h3>
+  <p class="sp-text-muted sp-mb-md">{% trans %}Whether people can answer this project's issue notifications by e-mail. Their answer becomes a comment, posted as them.{% endtrans %}</p>
+  {% if not rb.instance_on %}
+  <p class="flash flash-warning sp-mb-md" data-testid="reply-by-email-instance-off">{% trans %}Replies by e-mail are off for the whole instance, so this has no effect until an administrator turns them on.{% endtrans %}</p>
+  {% endif %}
+  <fieldset class="sp-mail-reply-choices">
+    <legend>{% trans %}Replies for this project{% endtrans %}</legend>
+    <label class="sp-im-check">
+      <input type="radio" name="reply_by_email" value="follow" x-model="choice" class="sp-checkbox-accent-pointer"{% if rb.choice == "follow" %} checked{% endif %} data-testid="reply-by-email-follow">
+      {% if rb.instance_default == "on" %}{% trans %}Follow the instance default (now: on){% endtrans %}{% else %}{% trans %}Follow the instance default (now: off){% endtrans %}{% endif %}
+    </label>
+    <label class="sp-im-check">
+      <input type="radio" name="reply_by_email" value="on" x-model="choice" class="sp-checkbox-accent-pointer"{% if rb.choice == "on" %} checked{% endif %} data-testid="reply-by-email-on">
+      {% trans %}On{% endtrans %}
+    </label>
+    <label class="sp-im-check">
+      <input type="radio" name="reply_by_email" value="off" x-model="choice" class="sp-checkbox-accent-pointer"{% if rb.choice == "off" %} checked{% endif %} data-testid="reply-by-email-off">
+      {% trans %}Off{% endtrans %}
+    </label>
+  </fieldset>
+  <div role="status" aria-atomic="true" data-testid="reply-by-email-message"><div x-show="message" x-cloak class="flash sp-mb-md" :class="failed ? 'flash-error' : 'flash-success'" x-text="message"></div></div>
+  <button type="button" class="sp-btn sp-btn-primary sp-btn-auto" @click="save" :aria-disabled="saving ? 'true' : 'false'" data-testid="reply-by-email-save">{% trans %}Save{% endtrans %}</button>
+</section>

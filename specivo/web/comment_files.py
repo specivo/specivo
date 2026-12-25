@@ -76,8 +76,10 @@ async def comment_files_context(
     ``comment_files`` maps a journal id to its tiles (files *user* may open),
     ``editable_comment_ids`` holds the comments *user* may edit,
     ``attach_blocked_ids`` those of them *user* may not add files to (a
-    private note, for anyone but an admin), and ``comment_limits`` the
-    composer's limits.
+    private note, for anyone but an admin), ``comment_limits`` the
+    composer's limits, ``mail_comment_ids`` the comments that came by e-mail
+    and ``mail_original_ids`` those whose original message *user* may
+    download (their author or a global administrator, while it is kept).
     """
     files = await _attachments.comment_attachments(db, journals, user)
     comments = [j for j in journals if (j.notes or "").strip() or j.id in files]
@@ -86,4 +88,18 @@ async def comment_files_context(
         "editable_comment_ids": await _comments.editable_ids(db, user, project_id, comments),
         "attach_blocked_ids": {j.id for j in comments if not CommentService.can_add_files(user, j)},
         "comment_limits": composer_limits(),
+        **await _mail_comments(db, user, comments),
     }
+
+
+async def _mail_comments(db: AsyncSession, user: User, comments: Sequence[Journal]) -> dict[str, set[int]]:
+    """The comments that came by e-mail, and those whose original *user* may download (one query at most)."""
+    from specivo.services.api_key_scope import is_global_admin
+    from specivo.services.inbound_mail.message_log import originals_kept
+
+    mailed = {j.id for j in comments if j.source == "email"}
+    if getattr(user, "is_anonymous", False):
+        return {"mail_comment_ids": mailed, "mail_original_ids": set()}
+    admin = is_global_admin(user)
+    readable = [j.id for j in comments if j.id in mailed and (admin or j.user_id == user.id)]
+    return {"mail_comment_ids": mailed, "mail_original_ids": await originals_kept(db, readable)}

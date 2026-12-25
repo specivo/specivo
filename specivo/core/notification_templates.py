@@ -136,6 +136,19 @@ MEETING_ADDED_SINGLE = _l("{actor} added you to a meeting")
 MEETING_CHANGED_SINGLE = _l("{actor} updated a meeting")
 # A recurring series the reader authored was taken over: its next issues are created as the new author.
 PATTERN_TAKEN_OVER_SINGLE = _l("{actor} took over a recurring series you authored")
+# Incoming mail health alerts to administrators; {count} is ``inbound_mail.health.SOURCE_FAILURES``.
+MAIL_SOURCE_FAILING = ngettext_lazy(
+    "Mail source {name} failed {count} poll in a row", "Mail source {name} failed {count} polls in a row"
+)
+MAIL_SOURCE_FAILING_UNNAMED = ngettext_lazy(
+    "A mail source failed {count} poll in a row", "A mail source failed {count} polls in a row"
+)
+INBOUND_FAILED_SINGLE = _l("An incoming message could not be processed")
+INBOUND_FAILED_GROUPED = ngettext_lazy(
+    "{count} incoming message could not be processed", "{count} incoming messages could not be processed"
+)
+INBOUND_PROBE = _l("Many replies with invalid reply addresses arrived: someone may be guessing them")
+INCOMING_MAIL = _l("Incoming mail")
 
 # ---------------------------------------------------------------------------
 # In-app sentences: several events merged into one row
@@ -198,6 +211,7 @@ REASON_LABELS: dict[str, LazyString] = {
     "author": _l("You created it"),
     "watching": _l("You are watching"),
     "participant": _l("You take part"),
+    "administrator": _l("You are an administrator"),
 }
 
 # ---------------------------------------------------------------------------

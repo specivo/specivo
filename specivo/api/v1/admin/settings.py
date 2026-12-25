@@ -31,6 +31,7 @@ from specivo.services.currency_service import REPORTING_CURRENCY_SETTING_KEY, Cu
 from specivo.services.exchange_rate_service import EXCHANGE_RATE_SETTING_KEYS
 from specivo.services.external_images import SETTING_KEY as EXTERNAL_IMAGES_SETTING_KEY
 from specivo.services.external_images import keep_policy, policy_from_input, read_policy, set_policy
+from specivo.services.inbound_mail.settings import MAIL_IN_SETTING_KEYS
 from specivo.services.settings_service import SettingsService
 from specivo.services.sso.auth_settings import AUTH_SETTING_KEYS
 
@@ -49,6 +50,7 @@ _MANAGED_SETTINGS = {
     EMPLOYER_TAX_DEFAULT_KEY: "/api/v1/admin/ai-billing-accounts/tax-default/",
     **dict.fromkeys(sorted(EXCHANGE_RATE_SETTING_KEYS), "/api/v1/admin/exchange-rates/settings/"),
     **dict.fromkeys(sorted(AUTH_SETTING_KEYS), "/api/v1/admin/settings/authentication/"),
+    **dict.fromkeys(sorted(MAIL_IN_SETTING_KEYS), "/api/v1/admin/inbound-mail/settings/"),
 }
 
 
@@ -72,8 +74,8 @@ async def update_settings(
     Keys not in the request body are left unchanged.
     Pass ``null`` as a value to clear a setting. Settings that have their own
     endpoint (the anonymous access and calendar feeds switches, the reporting currency, the
-    exchange rate settings, the ``sso.*`` authentication settings) are
-    refused with 422.
+    exchange rate settings, the ``sso.*`` authentication settings, the
+    ``mail_in.*`` incoming mail settings) are refused with 422.
     """
     for key in sorted(updates):
         if key in _MANAGED_SETTINGS:
