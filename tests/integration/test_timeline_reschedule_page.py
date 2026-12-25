@@ -134,6 +134,49 @@ async def test_the_htmx_body_keeps_the_edit_buttons(client: AsyncClient, tw: Tim
     assert "tl-dates-dialog" not in resp.text  # the dialogs stay from the page itself
 
 
+async def test_a_request_for_the_table_gets_the_table_section_alone(
+    client: AsyncClient, tw: TimelineWorld, issues
+) -> None:
+    """What the refresh after a reschedule asks for: the table, without the toolbar or the chart."""
+    cookies = {"access_token": _make_access_token(tw.alex, get_settings())}
+    resp = await client.get(
+        page_url(tw), cookies=cookies, headers={"HX-Request": "true", "HX-Target": "sp-tl-table-section"}
+    )
+    assert resp.status_code == 200
+    html = resp.text
+    assert html.lstrip().startswith('<section class="sp-tl-table-section" id="sp-tl-table-section"')
+    for absent in ("<h1>", 'id="sp-timeline"', "data-sp-timeline", 'data-testid="tl-groups"', "tl-dates-dialog"):
+        assert absent not in html, absent
+    refs = {name: issue.display_key for name, issue in issues.items()}
+    assert sorted(edit_buttons(html)) == sorted([refs["found"], refs["launch"], refs["survey"], refs["tiles"]])
+    assert "HX-Push-Url" not in resp.headers  # the address does not change
+    assert resp.headers["Cache-Control"] == "private, no-store"
+    assert "HX-Target" in resp.headers["Vary"]
+
+
+async def test_the_table_answer_follows_the_filters_and_may_be_empty(
+    client: AsyncClient, tw: TimelineWorld, issues
+) -> None:
+    cookies = {"access_token": _make_access_token(tw.alex, get_settings())}
+    headers = {"HX-Request": "true", "HX-Target": "sp-tl-table-section"}
+    narrowed = await client.get(page_url(tw) + "&status=closed", cookies=cookies, headers=headers)
+    assert narrowed.status_code == 200
+    assert issues["found"].display_key not in narrowed.text
+    # No dated issue left: no section, so the page keeps the table it has.
+    empty = await client.get(
+        f"/projects/{tw.home.key}/timeline/?since=2030-01-01&until=2030-01-31", cookies=cookies, headers=headers
+    )
+    assert empty.status_code == 200
+    assert "sp-tl-table-section" not in empty.text
+    # Another reader gets only the rows they may see, and a viewer no Edit dates.
+    viewer = await client.get(
+        page_url(tw),
+        cookies={"access_token": _make_access_token(tw.priya, get_settings())},
+        headers=headers,
+    )
+    assert issues["found"].display_key in viewer.text and edit_buttons(viewer.text) == []
+
+
 # ---------------------------------------------------------------------------
 # The date form
 # ---------------------------------------------------------------------------
