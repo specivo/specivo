@@ -7,12 +7,11 @@
 //
 // The server reports what became of the running timer (``replaced``: logged,
 // or discarded when the user may no longer log time where it ran). The page
-// reloads after a start, so the notice is kept in sessionStorage for the
-// reloaded page of the same issue to show once.
+// reloads after a start, and the shared page notice (lib/page-notice.js) says
+// it once on the reloaded page.
 
 import { readI18n } from './header-timer';
-
-var NOTICE_KEY = 'sp-timer-replaced';
+import { reloadWithNotice } from '../lib/page-notice';
 
 export function replacedNotice(replaced, i18n) {
     if (!replaced) return '';
@@ -21,24 +20,6 @@ export function replacedNotice(replaced, i18n) {
         return i18n.replacedLogged.replace('%(target)s', target).replace('%(hours)s', String(replaced.hours));
     }
     return i18n.replacedDiscarded.replace('%(target)s', target);
-}
-
-function storeNotice(issueId, text) {
-    try {
-        window.sessionStorage.setItem(NOTICE_KEY, JSON.stringify({issueId: issueId, text: text}));
-    } catch (_e) { /* storage unavailable: the notice is skipped */ }
-}
-
-function takeNotice(issueId) {
-    try {
-        var raw = window.sessionStorage.getItem(NOTICE_KEY);
-        if (!raw) return '';
-        window.sessionStorage.removeItem(NOTICE_KEY);
-        var data = JSON.parse(raw);
-        return data && data.issueId === issueId ? String(data.text || '') : '';
-    } catch (_e) {
-        return '';
-    }
 }
 
 export function timerStart() {
@@ -50,7 +31,6 @@ export function timerStart() {
         confirming: false,
         busy: false,
         error: '',
-        notice: '',
 
         init() {
             var data = this.$el.dataset;
@@ -63,13 +43,9 @@ export function timerStart() {
             this.projectId = parseInt(data.projectId, 10) || 0;
             this.issueId = parseInt(data.issueId, 10) || 0;
             this.running = data.running || 'none';
-            this.notice = takeNotice(this.issueId);
         },
 
         get hasError() { return this.error !== ''; },
-        get hasNotice() { return this.notice !== ''; },
-
-        dismissNotice() { this.notice = ''; },
 
         start() {
             this.error = '';
@@ -120,9 +96,7 @@ export function timerStart() {
                 });
                 if (res.ok) {
                     var started = await res.json().catch(function () { return {}; });
-                    var text = replacedNotice(started.replaced, this.i18n);
-                    if (text) storeNotice(this.issueId, text);
-                    window.location.reload();
+                    reloadWithNotice(replacedNotice(started.replaced, this.i18n));
                     return;
                 }
                 this.error = await this._message(res);

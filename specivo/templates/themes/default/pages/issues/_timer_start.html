@@ -1,7 +1,8 @@
 {# "Start timer" for a user who may log time on this issue. ``active_timer``
    is the user's running timer (see ``specivo.web.deps``): on this issue the
    button gives way to a note; elsewhere, starting asks first whether to log
-   or discard it. #}
+   or discard it. What became of the replaced timer is said after the reload by
+   the shared page notice of base.html. #}
 {% if active_timer and active_timer.issue_id == issue.id %}
   {% set _running = "here" %}
 {% elif active_timer %}
@@ -34,8 +35,4 @@
   {% endif %}
   <div class="sp-timer-error" role="alert" x-show="hasError" x-text="error" x-cloak></div>
   {% endif %}
-  <div class="sp-timer-notice" role="status" x-show="hasNotice" x-cloak>
-    <span x-text="notice"></span>
-    <button type="button" class="sp-timer-notice-close" aria-label="{{ _('Dismiss') }}" @click="dismissNotice">&times;</button>
-  </div>
 </div>
