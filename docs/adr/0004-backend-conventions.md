@@ -63,6 +63,7 @@ write makes, not the state of the issue (§6).
 **Revised:** 2026-12-21 — recorded that a search's audit row carries its search id as `event_id`, shared with its search impression, and the `search_impressions_purged` event (§18).
 **Revised:** 2026-12-21 — recorded the agent session on history entries, wiki versions and issues, and the evidence trail's read rule (§4).
 **Revised:** 2026-12-23 — recorded the speech service connection, its webhook receiver, the hand-off registry and the polling fallback (§4).
+**Revised:** 2026-12-25 — recorded the inbound mail core: sources, the message log, `accept()`, the pipeline and its handler registry (§4), and the `get_inbound_mail_handlers` plugin hook (§10).
 **Status:** Accepted
 **Deciders:** Maintainers
 
@@ -785,6 +786,31 @@ filtered by the reader gives `Finding.evidence_at` instead, and evidence newer t
 Dismissing needs the subject type's permission (`edit_issues`, `manage_wiki`, `manage_decisions`) plus
 `acting_principal.require`.
 
+**Inbound mail.** Mail gets in through one entry point, `specivo.services.inbound_mail.intake.accept()`, which
+every source (`mail_sources`: `imap`, `http`) calls with the raw bytes. It caps the size
+(`MAIL_IN_MAX_MESSAGE_MB`; larger is a `rejected / too_large` row from the headers only), reads only the header
+block, dedupes on `inbound_messages.message_id_hash` (SHA-256 of the normalized `Message-ID`, or of the bytes
+without one; unique, `ON CONFLICT DO NOTHING`, across all sources; an exact copy of stored bytes (`raw_sha256`) is always a
+redelivery, and a key conflict is one only when the bytes match too, so a message with a taken `Message-ID` and other bytes is stored under `parsing.content_key()`
+and an earlier forged copy cannot suppress it), writes the raw file to `MAIL_IN_STORAGE_DIR`
+(named by its SHA-256, 0600, removed again if the transaction fails), commits, and queues
+`process_inbound_message` after the commit. A source acknowledges the mail only after `accept()` returned. Rows hold
+no body text (subject, addresses and names stay for the log); raw files go after `MAIL_IN_RAW_RETENTION_DAYS`, rows after `MAIL_IN_LOG_RETENTION_DAYS`
+(`purge_inbound_mail`). `pipeline.process()` claims a row in its own transaction (`FOR UPDATE SKIP LOCKED`,
+`processing`, `attempts + 1`), then locks it again for the attempt (fenced by the attempt number), parses
+(`bounded_parser` enforces part count, nesting depth, header length, count and text, and lines in every
+part as it parses; `parse_guard` runs a trial parse in a killable child process with a wall-clock deadline
+before the in-process parse; header text is made storable: no control characters or lone surrogates, mail
+charsets only),
+classifies (anything but `normal` ends `ignored` and never reaches a handler), and asks the handlers of
+`registry.handlers()` in priority order: the first whose `claim()` (synchronous, no database) returns a `Claim`
+owns the message; none is `ignored / unmatched`. The handler's `process()` never commits: its writes and the
+`Outcome` commit together; a raise or a `failed` outcome rolls both back and retries with back-off, at most five
+attempts; `rejected` is final. `status` and `classification` are closed lists; `reason`, `handler` and
+`trust_level` are codes handlers extend, checked only for their format. Nothing is processed or swept while the
+instance setting `mail_in.enabled` is off (`inbound_mail.settings`, the typed accessor of every `mail_in.*` key). Logs
+carry ids, statuses and reasons, never addresses, subjects or bodies.
+
 **Every FK leads an index.** PostgreSQL does not auto-index foreign key columns, so every FK column is the leading column of some index: its own, a composite or unique one it leads, or a partial `WHERE col IS NOT NULL` one when the column is mostly null. No index duplicates another or is led by a longer one with the same predicate. `tests/integration/test_schema_guards.py` enforces both on the migrated catalogue; its allow-list names the foreign keys of small lookup tables that need no index.
 
 **Principals.** A `members` row is held by exactly one principal — a user (`user_id`) or a user group (`group_id`) — with the other column NULL and `ck_members_one_principal` enforcing it. Roles hang off the row through `member_roles` identically either way, so nothing downstream of a resolved role knows which kind granted it. Uniqueness per project is two plain `UniqueConstraint`s rather than partial indexes: PostgreSQL treats NULLs as distinct, so each ignores the other principal's rows.
@@ -1072,10 +1098,11 @@ class PluginConfig(Protocol):
     def get_static_assets(self) -> dict[str, list[str]]: ...
     def get_locale_dirs(self) -> list[tuple[Path, str]]: ...
     def get_password_hashers(self) -> list: ...
+    def get_inbound_mail_handlers(self) -> list: ...
     def on_startup(self, app: Any) -> None: ...
 ```
 
-`BasePluginConfig(ABC)` provides no-op defaults for all hooks. Plugins are specified as dotted paths in `settings.installed_plugins` and loaded via `importlib.import_module`. `get_password_hashers` returns legacy password hashers (`WrappedLegacyHasher` subclasses from `specivo.services.password_hashers`); registering one does not enable it, since only algorithms listed in `LEGACY_PASSWORD_ALGORITHMS` ever verify a sign-in.
+`BasePluginConfig(ABC)` provides no-op defaults for all hooks. Plugins are specified as dotted paths in `settings.installed_plugins` and loaded via `importlib.import_module`. `get_password_hashers` returns legacy password hashers (`WrappedLegacyHasher` subclasses from `specivo.services.password_hashers`); registering one does not enable it, since only algorithms listed in `LEGACY_PASSWORD_ALGORITHMS` ever verify a sign-in. `get_inbound_mail_handlers` returns inbound mail handlers (`specivo.services.inbound_mail.registry.InboundHandler`); `bootstrap()` installs them (replacing those of an earlier bootstrap) in every process, the Celery worker included, and refuses a key another handler holds. Core handlers register through `register_core_handlers()`, called at app start-up and in the worker's `_bootstrap_worker`. A hook a process needs outside the web app goes through `bootstrap()`, never `on_startup(app)`, which runs only in the web app.
 
 **No feature registry.** There is no flag mechanism: a page or route either exists or it does not. A plugin's optional behaviour checks for its own plugin or setting. A plugin class with extra attributes or hooks that core no longer calls keeps loading; nothing reads them.
 
