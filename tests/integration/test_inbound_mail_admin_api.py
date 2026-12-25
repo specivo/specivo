@@ -51,6 +51,7 @@ from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFacto
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
 from tests.fixtures.inbound_mail_http import http_source, post_mail
+from tests.integration.browser_session import browser_headers
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="function"),
@@ -831,14 +832,16 @@ def _original(issue: Issue, journal: Journal) -> str:
 
 
 async def test_a_reader_who_is_neither_the_author_nor_an_administrator_gets_403(
-    auth_client: AsyncClient, db_session: AsyncSession
+    client: AsyncClient, db_session: AsyncSession
 ) -> None:
     author = await _user(db_session)
-    issue, journal = await _commented_issue(db_session, author, reader=auth_client.state.user)  # type: ignore[attr-defined]
+    reader = await _user(db_session)
+    issue, journal = await _commented_issue(db_session, author, reader=reader)
     await _log_row(db_session, raw=build_message(body="Confirmed.\n"), journal_id=journal.id)
 
-    readable = await auth_client.get(f"/api/v1/issues/{issue.display_key}/")
-    resp = await auth_client.get(_original(issue, journal))
+    headers = await browser_headers(client, reader.login)
+    readable = await client.get(f"/api/v1/issues/{issue.display_key}/", headers=headers)
+    resp = await client.get(_original(issue, journal), headers=headers)
 
     assert readable.status_code == 200, readable.text
     assert resp.status_code == 403, resp.text
@@ -846,24 +849,24 @@ async def test_a_reader_who_is_neither_the_author_nor_an_administrator_gets_403(
 
 
 async def test_a_comment_that_did_not_come_by_mail_has_no_original(
-    admin_client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     author = await _user(db_session)
     issue, journal = await _commented_issue(db_session, author)
 
-    resp = await admin_client.get(_original(issue, journal))
+    resp = await admin_browser_client.get(_original(issue, journal))
 
     assert resp.status_code == 404, resp.text
 
 
 async def test_the_original_is_404_for_everyone_once_the_raw_file_is_purged(
-    admin_client: AsyncClient, admin_browser_client: AsyncClient, db_session: AsyncSession
+    admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    author = admin_client.state.user  # type: ignore[attr-defined]
+    author = admin_browser_client.state.user  # type: ignore[attr-defined]
     issue, journal = await _commented_issue(db_session, author)
     await _log_row(db_session, journal_id=journal.id)  # the row stays, its file is gone
 
-    as_author = await admin_client.get(_original(issue, journal))
+    as_author = await admin_browser_client.get(_original(issue, journal))
 
     assert as_author.status_code == 404, as_author.text
     other = await _user(db_session)

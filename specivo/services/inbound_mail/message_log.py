@@ -211,13 +211,12 @@ async def original_for_journal(
 ) -> bytes:
     """The raw message comment *journal_id* was created from, for its author or an administrator.
 
-    An administrator reading someone else's mail needs a browser session and is
-    audited, like the log's raw download (``inbound_message_raw_read``; the
-    caller commits); the author reading their own, also with an API key, is not.
-    Anyone else gets ``PermissionDeniedError``, a
-    comment that came by no mail ``NotFoundError``, and a purged file
-    :class:`RawGoneError`.
+    A browser session is required because the message can contain reply tokens.
+    An administrator reading someone else's mail is audited
+    (``inbound_message_raw_read``; the caller commits).
+    A comment that did not come by e-mail or whose raw file was purged gives 404.
     """
+    require_browser_session(reader.id)
     found = (
         await session.execute(
             select(InboundMessage, Journal.user_id)
@@ -234,8 +233,6 @@ async def original_for_journal(
         return await _read(message)
     if not is_admin:
         raise PermissionDeniedError(_("Only the comment's author and administrators can open the original message"))
-    # Someone else's mail, with their reply token in it: like the log's raw download, a browser session only.
-    require_browser_session(reader.id)
     return await open_raw(session, message, actor=reader, request=request)
 
 
