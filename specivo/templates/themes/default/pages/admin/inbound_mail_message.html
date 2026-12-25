@@ -50,7 +50,7 @@
       {{ fact(_("Envelope recipients"), message.envelope_to | join(", "), "im-msg-envelope-to", true) }}
       {{ fact(_("Received"), message.received_at | localdt(user.timezone)) }}
       {{ fact(_("Source"), message.source_name or (_("Deleted source") if message.source_id is none else none)) }}
-      {{ fact(_("Size"), message.raw_size | filesizeformat) }}
+      {{ fact(_("Size"), mail_size(message.raw_size)) }}
     </dl>
   </section>
 

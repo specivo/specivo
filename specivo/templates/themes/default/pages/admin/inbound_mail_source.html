@@ -43,7 +43,7 @@
     <div><dt>{% trans %}Last success{% endtrans %}</dt><dd>{% if source.last_success_at %}{{ source.last_success_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd></div>
     {% if is_imap %}<div><dt>{% trans %}Last poll{% endtrans %}</dt><dd>{% if source.last_polled_at %}{{ source.last_polled_at | localdt(user.timezone) }}{% else %}{% trans %}Never{% endtrans %}{% endif %}</dd></div>{% endif %}
     <div><dt>{% trans %}Failures in a row{% endtrans %}</dt><dd>{{ source.consecutive_failures }}</dd></div>
-    <div><dt>{% trans %}Stored mail{% endtrans %}</dt><dd data-testid="im-source-stored">{% trans used=stored_bytes | filesizeformat, share=share_bytes | filesizeformat %}%(used)s of %(share)s{% endtrans %}</dd></div>
+    <div><dt>{% trans %}Stored mail{% endtrans %}</dt><dd data-testid="im-source-stored">{% trans used=mail_size(stored_bytes), share=mail_size(share_bytes) %}%(used)s of %(share)s{% endtrans %}</dd></div>
     <div class="sp-im-facts-wide"><dt>{% trans %}Last error{% endtrans %}</dt><dd data-testid="im-source-last-error">{% if source.last_error %}{{ source.last_error }}{% else %}{% trans %}None{% endtrans %}{% endif %}</dd></div>
   </dl>
   <p class="sp-im-facts-link"><a href="{{ base }}/admin/incoming-mail/messages/?source={{ source.id }}">{% trans %}Messages from this source{% endtrans %}</a></p>
@@ -120,7 +120,7 @@
       <form method="post" action="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/purge/" class="sp-im-inline-action">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="sp-btn sp-btn-danger" data-testid="im-src-purge"
-                data-confirm="{% trans name=source.name, used=stored_bytes | filesizeformat %}Remove the stored mail of “%(name)s” (%(used)s) now? The original messages cannot be downloaded or processed again afterwards. This cannot be undone.{% endtrans %}">{% trans %}Purge stored raw mail{% endtrans %}</button>
+                data-confirm="{% trans name=source.name, used=mail_size(stored_bytes) %}Remove the stored mail of “%(name)s” (%(used)s) now? The original messages cannot be downloaded or processed again afterwards. This cannot be undone.{% endtrans %}">{% trans %}Purge stored raw mail{% endtrans %}</button>
       </form>
       <form method="post" action="{{ base }}/admin/incoming-mail/sources/{{ source.id }}/delete/" class="sp-im-inline-action">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

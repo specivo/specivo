@@ -46,6 +46,7 @@ from specivo.services.inbound_mail.sources.delivery import source_share_bytes, s
 from specivo.services.inbound_mail.sources.http import inbound_url
 from specivo.services.inbound_mail.sources.imap_client import ImapConfig
 from specivo.web.deps import redirect_to
+from specivo.web.inbound_mail_labels import mail_size
 from specivo.web.pages.admin import require_admin, require_admin_session
 from specivo.web.pages.admin_inbound_mail import SECTION, render
 
@@ -227,6 +228,7 @@ async def _source_page(
         "crumb": source.name,
         "stored_bytes": await source_stored_bytes(db, source.id),
         "share_bytes": await source_share_bytes(db, source),
+        "mail_size": mail_size,
         **_quota_context(),
     }
     return render(request, "pages/admin/inbound_mail_source.html", user, "sources", context, status_code)

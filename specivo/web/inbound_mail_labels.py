@@ -1,11 +1,13 @@
 """Readable names of incoming mail reason codes, shared by the message log, its filter and the detail page.
 
-A reason a handler adds that has no name here is shown as its code.
+A reason a handler adds that has no name here is shown as its code. Sizes are shown in the
+units of the storage settings.
 """
 
 from __future__ import annotations
 
 from specivo.core.i18n import LazyString
+from specivo.core.i18n import gettext as _
 from specivo.core.i18n import gettext_lazy as _l
 from specivo.models.inbound_mail import InboundReason
 
@@ -45,3 +47,23 @@ def reason_label(code: str | None) -> str:
         return ""
     label = REASON_LABELS.get(code)
     return str(label) if label is not None else code
+
+
+_SIZE_UNITS = (_l("%(n)s KB"), _l("%(n)s MB"), _l("%(n)s GB"), _l("%(n)s TB"))
+
+
+def mail_size(size: int | None) -> str:
+    """*size* bytes in the units of ``MAIL_IN_STORAGE_QUOTA_MB`` and the storage shares (1 MB = 1024 KB).
+
+    Jinja's ``filesizeformat`` counts 1 MB as 1,000,000 bytes, so a 512 MB share
+    would read as 536.9 MB next to the setting that says 512.
+    """
+    value = float(size or 0)
+    if value < 1024:
+        return _("%(n)s bytes") % {"n": int(value)}
+    for unit in _SIZE_UNITS:
+        value /= 1024
+        if value < 1024 or unit is _SIZE_UNITS[-1]:
+            shown = f"{value:.0f}" if value >= 100 or value == int(value) else f"{value:.1f}"
+            return str(unit) % {"n": shown}
+    raise AssertionError("unreachable")

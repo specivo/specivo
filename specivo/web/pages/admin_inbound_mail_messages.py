@@ -36,7 +36,7 @@ from specivo.services.inbound_mail import message_log
 from specivo.services.inbound_mail.settings import load_mail_in_settings
 from specivo.services.inbound_mail.sources.admin import MailSourceService
 from specivo.web.deps import redirect_to
-from specivo.web.inbound_mail_labels import reason_label
+from specivo.web.inbound_mail_labels import mail_size, reason_label
 from specivo.web.pages.admin import require_admin, require_admin_session
 from specivo.web.pages.admin_inbound_mail import SECTION, render
 
@@ -126,6 +126,7 @@ async def _detail(
         "problem": problem,
         "crumb": message.subject or f"#{message.id}",
         "reason_label": reason_label,
+        "mail_size": mail_size,
     }
     return render(request, "pages/admin/inbound_mail_message.html", user, "messages", context, status_code)
 

@@ -311,6 +311,19 @@ async def test_editing_a_source_saves_its_share_and_trust_and_refuses_a_bad_shar
     assert (source.storage_share_mb, source.trust_auth_results) == (50, True)
 
 
+async def test_a_sources_stored_mail_and_share_read_in_the_units_of_the_share_setting(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    source = await _source(db_session, name="Relay", storage_share_mb=512)
+    raw = build_message(subject="Size check")
+    await log_row(db_session, raw=raw, source_id=source.id)
+
+    page = await admin_browser_client.get(f"{SOURCES}{source.id}/")
+
+    stored = page.text.split('data-testid="im-source-stored">', 1)[1].split("</dd>", 1)[0]
+    assert stored == f"{len(raw)} bytes of 512 MB"  # 512 MB as the setting means it, not 536.9 MB
+
+
 async def test_purging_says_how_many_files_went_and_deleting_keeps_the_messages(
     admin_browser_client: AsyncClient, db_session: AsyncSession
 ) -> None:
