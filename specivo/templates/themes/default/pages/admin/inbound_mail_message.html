@@ -59,7 +59,7 @@
       <h3 class="sp-card-h3" id="im-msg-outcome-title">{% trans %}Outcome{% endtrans %}</h3>
       <dl class="sp-im-facts sp-im-facts-stack" data-testid="im-msg-outcome">
         {{ fact(_("Class"), message.classification, "im-msg-class", true) }}
-        {{ fact(_("Reason"), message.reason, "im-msg-reason", true) }}
+        {{ fact(_("Reason"), reason_label(message.reason), "im-msg-reason") }}
         {{ fact(_("Handler"), message.handler, "im-msg-handler", true) }}
         {{ fact(_("Sender"), message.sender_name) }}
         {{ fact(_("Attempts"), message.attempts) }}

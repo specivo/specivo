@@ -36,6 +36,7 @@ from specivo.services.inbound_mail import message_log
 from specivo.services.inbound_mail.settings import load_mail_in_settings
 from specivo.services.inbound_mail.sources.admin import MailSourceService
 from specivo.web.deps import redirect_to
+from specivo.web.inbound_mail_labels import reason_label
 from specivo.web.pages.admin import require_admin, require_admin_session
 from specivo.web.pages.admin_inbound_mail import SECTION, render
 
@@ -91,6 +92,7 @@ async def messages_page(
         "wanted": wanted,
         "statuses": message_log.STATUSES,
         "reasons": reasons,
+        "reason_label": reason_label,
         "sources": await MailSourceService().list_all(db),
         "problem": problem,
         "paged": bool(cursor),
@@ -123,6 +125,7 @@ async def _detail(
         "notice": notice if notice in _NOTICES else "",
         "problem": problem,
         "crumb": message.subject or f"#{message.id}",
+        "reason_label": reason_label,
     }
     return render(request, "pages/admin/inbound_mail_message.html", user, "messages", context, status_code)
 

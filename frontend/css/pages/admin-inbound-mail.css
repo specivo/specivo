@@ -12,6 +12,9 @@
 .sp-im-settings { display: grid; gap: var(--sp-space-lg); max-width: 760px; }
 .sp-im-card { min-width: 0; }
 .sp-im-card .form-group:last-child { margin-bottom: 0; }
+/* A field of a pair keeps its group spacing: as the pair's last child the rule above would drop it,
+   and on a phone the pair stacks, so the next label would sit against its hint. */
+.sp-im-card .sp-im-pair > .form-group { margin-bottom: var(--sp-space-xl); }
 .sp-im-card-lead { margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); line-height: 1.5; }
 .sp-im-check { display: flex; align-items: flex-start; gap: var(--sp-space-sm); font-size: var(--sp-font-size-sm); }
 .sp-im-check input { margin-top: 3px; flex: none; }

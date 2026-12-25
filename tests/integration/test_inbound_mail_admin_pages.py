@@ -359,6 +359,11 @@ async def test_the_log_takes_the_filters_the_notifications_link_with(
     assert failed.status_code == probing.status_code == 200
     assert "Quarterly report" in failed.text and "Fine reply" not in failed.text
     assert "Guessed address" in probing.text and "Quarterly report" not in probing.text
+    # Reasons read as names, in the rows and in the filter; the code stays in the link and the title.
+    assert "Invalid reply address" in probing.text
+    assert '<option value="token_invalid" selected>Invalid reply address</option>' in probing.text
+    assert "Original message missing" in failed.text
+    assert "<code>raw_missing</code>" not in failed.text
 
 
 async def test_the_older_link_carries_the_cursor(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:
@@ -407,6 +412,8 @@ async def test_process_again_is_offered_only_for_a_failed_message_whose_file_is_
     assert 'data-testid="im-msg-reprocess"' in failed_page.text
     assert 'data-testid="im-msg-raw"' in failed_page.text
     assert 'data-testid="im-msg-reprocess"' not in done_page.text
+    reason = failed_page.text.split('data-testid="im-msg-reason"', 1)[1].split("</dd>", 1)[0]
+    assert "Original message missing" in reason
 
     refused = await admin_browser_client.post(f"{MESSAGES}{done.id}/reprocess/")
     queued = await admin_browser_client.post(f"{MESSAGES}{failed.id}/reprocess/", follow_redirects=False)
