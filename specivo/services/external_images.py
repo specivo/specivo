@@ -42,6 +42,7 @@ from starlette.requests import Request
 from specivo.core.config import get_settings
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.i18n import gettext as _
+from specivo.core.i18n import ngettext
 from specivo.models.setting import Setting
 from specivo.models.user import User
 from specivo.services.api_key_scope import is_global_admin
@@ -273,7 +274,10 @@ def parse_sites(text: str) -> ParsedSites:
     hidden = errors.count("")
     errors = [error for error in errors if error]
     if hidden:
-        errors.append(_("%(count)d more entries are not sites.") % {"count": hidden})
+        errors.append(
+            ngettext("%(count)d more entry is not a site.", "%(count)d more entries are not sites.", hidden)
+            % {"count": hidden}
+        )
     if len(sites) > MAX_SITES:
         errors.append(_("The list may hold at most %(count)d sites.") % {"count": MAX_SITES})
     return ParsedSites(tuple(sites), tuple(errors), tuple(_site_warnings(sites)))

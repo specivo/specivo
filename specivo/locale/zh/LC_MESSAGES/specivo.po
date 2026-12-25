@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-25 23:19+0100\n"
+"POT-Creation-Date: 2026-12-25 23:28+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -2406,59 +2406,60 @@ msgid ""
 "action items first."
 msgstr "此摘录已被链接或引用；请先移除其链接、决策来源和行动项。"
 
-#: specivo/services/external_images.py:211
+#: specivo/services/external_images.py:212
 #, python-format
 msgid ""
 "%(value)s is not a site. Write the scheme and the host only, like "
 "https://images.example.com."
 msgstr "%(value)s 不是一个站点。只需填写协议和主机，例如 https://images.example.com。"
 
-#: specivo/services/external_images.py:225
+#: specivo/services/external_images.py:226
 #, python-format
 msgid "%(value)s has an invalid port."
 msgstr "%(value)s 的端口无效。"
 
-#: specivo/services/external_images.py:233
+#: specivo/services/external_images.py:234
 #, python-format
 msgid ""
 "%(value)s: a wildcard may only stand for the subdomains of a site, as in "
 "https://*.example.com."
 msgstr "%(value)s：通配符只能代表某个站点的子域名，例如 https://*.example.com。"
 
-#: specivo/services/external_images.py:238
+#: specivo/services/external_images.py:239
 #, python-format
 msgid "%(value)s would allow images from a whole top-level domain. Name the site."
 msgstr "%(value)s 会允许来自整个顶级域名的图片。请填写具体站点。"
 
-#: specivo/services/external_images.py:244
-#: specivo/services/external_images.py:247
+#: specivo/services/external_images.py:245
+#: specivo/services/external_images.py:248
 #, python-format
 msgid "%(value)s does not name a valid host."
 msgstr "%(value)s 不是有效的主机名。"
 
-#: specivo/services/external_images.py:266
+#: specivo/services/external_images.py:267
 #, python-format
 msgid "An entry is longer than %(count)d characters."
 msgstr "有条目超过 %(count)d 个字符。"
 
-#: specivo/services/external_images.py:276
-#, python-format
-msgid "%(count)d more entries are not sites."
-msgstr "另有 %(count)d 个条目不是站点。"
-
 #: specivo/services/external_images.py:278
+#, python-format
+msgid "%(count)d more entry is not a site."
+msgid_plural "%(count)d more entries are not sites."
+msgstr[0] "另有 %(count)d 个条目不是站点。"
+
+#: specivo/services/external_images.py:282
 #, python-format
 msgid "The list may hold at most %(count)d sites."
 msgstr "列表最多可包含 %(count)d 个站点。"
 
-#: specivo/services/external_images.py:288
+#: specivo/services/external_images.py:292
 #, python-format
 msgid ""
 "%(site)s is plain http: readers on https pages get a mixed-content "
 "warning, and the image can be altered on its way."
 msgstr "%(site)s 使用的是普通 http：在 https 页面上阅读的用户会看到混合内容警告，且图片可能在传输途中被篡改。"
 
-#: specivo/services/external_images.py:296
+#: specivo/services/external_images.py:300
 #, python-format
 msgid ""
 "%(site)s allows every subdomain of %(domain)s. If others can create "
@@ -2468,15 +2469,15 @@ msgstr ""
 "%(site)s 允许 %(domain)s "
 "的所有子域名。如果其他人可以在该域名下创建子域名（云存储、托管页面），任何人都能通过它提供图片；建议填写确切的主机。"
 
-#: specivo/services/external_images.py:315
+#: specivo/services/external_images.py:319
 msgid "Choose what happens to images from other sites."
 msgstr "请选择如何处理来自其他站点的图片。"
 
-#: specivo/services/external_images.py:318
+#: specivo/services/external_images.py:322
 msgid "Name at least one site, or block images from other sites."
 msgstr "请至少填写一个站点，或阻止来自其他站点的图片。"
 
-#: specivo/services/external_images.py:452
+#: specivo/services/external_images.py:456
 msgid "Allowing images from more sites needs a signed-in browser session."
 msgstr "允许更多站点的图片需要已登录的浏览器会话。"
 
@@ -2621,95 +2622,99 @@ msgstr "只有处理失败的邮件才能重新处理"
 msgid "This message is still waiting for its next attempt"
 msgstr "此邮件仍在等待下一次尝试"
 
-#: specivo/services/inbound_mail/settings_admin.py:147
+#: specivo/services/inbound_mail/settings_admin.py:148
 #, python-brace-format
 msgid ""
 "Use one address with {token} once in the part before the @, for example "
 "reply+{token}@example.com"
 msgstr "请使用一个地址，并在 @ 之前的部分包含一次 {token}，例如 reply+{token}@example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:153
+#: specivo/services/inbound_mail/settings_admin.py:154
 msgid ""
 "A reply address must not be the address notifications are sent from "
 "(SMTP_FROM)"
 msgstr "回复地址不能与发送通知的地址（SMTP_FROM）相同"
 
-#: specivo/services/inbound_mail/settings_admin.py:157
+#: specivo/services/inbound_mail/settings_admin.py:158
 msgid ""
 "A reply address must not be a person's address: replies would go to their"
 " mailbox"
 msgstr "回复地址不能是个人地址：否则回复会进入其个人邮箱"
 
-#: specivo/services/inbound_mail/settings_admin.py:163
+#: specivo/services/inbound_mail/settings_admin.py:164
 #, python-format
 msgid "Enter a whole number of days from 0 to %(max)d"
 msgstr "请输入 0 到 %(max)d 之间的整数天数"
 
-#: specivo/services/inbound_mail/settings_admin.py:168
+#: specivo/services/inbound_mail/settings_admin.py:169
 #, python-format
 msgid ""
 "A reply address cannot stay valid longer than the message log is kept "
+"(MAIL_IN_LOG_RETENTION_DAYS, %(days)d day): the log is what stops a reply"
+" being posted twice"
+msgid_plural ""
+"A reply address cannot stay valid longer than the message log is kept "
 "(MAIL_IN_LOG_RETENTION_DAYS, %(days)d days): the log is what stops a "
 "reply being posted twice"
-msgstr ""
+msgstr[0] ""
 "回复地址的有效期不能长于邮件日志的保留期（MAIL_IN_LOG_RETENTION_DAYS，%(days)d "
 "天）：邮件日志用于防止同一回复被发布两次"
 
-#: specivo/services/inbound_mail/settings_admin.py:176
+#: specivo/services/inbound_mail/settings_admin.py:180
 #, python-format
 msgid "Enter at most %(count)d server names"
 msgstr "最多输入 %(count)d 个服务器名称"
 
-#: specivo/services/inbound_mail/settings_admin.py:178
+#: specivo/services/inbound_mail/settings_admin.py:182
 msgid "Enter host names separated by commas, for example mx.example.com"
 msgstr "请输入以逗号分隔的主机名，例如 mx.example.com"
 
-#: specivo/services/inbound_mail/settings_admin.py:186
+#: specivo/services/inbound_mail/settings_admin.py:190
 #, python-format
 msgid "Enter a whole number from 1 to %(max)d"
 msgstr "请输入 1 到 %(max)d 之间的整数"
 
-#: specivo/services/inbound_mail/settings_admin.py:191
+#: specivo/services/inbound_mail/settings_admin.py:195
 msgid ""
 "Moving the key generation back makes reply addresses that were revoked "
 "work again. Confirm it to save it."
 msgstr "将密钥代数调回会让已吊销的回复地址重新生效。请确认后再保存。"
 
-#: specivo/services/inbound_mail/settings_admin.py:195
+#: specivo/services/inbound_mail/settings_admin.py:199
 msgid ""
 "Moving the key generation by more than one gives older reply addresses no"
 " grace period. Confirm the jump to save it."
 msgstr "密钥代数一次调整超过一代时，旧的回复地址将没有宽限期。请确认此跳跃后再保存。"
 
-#: specivo/services/inbound_mail/settings_admin.py:200
+#: specivo/services/inbound_mail/settings_admin.py:204
 msgid "Enter a date and time with a time zone"
 msgstr "请输入带时区的日期和时间"
 
-#: specivo/services/inbound_mail/settings_admin.py:211
+#: specivo/services/inbound_mail/settings_admin.py:215
 #: specivo/web/pages/admin_inbound_mail_sources.py:68
 #: specivo/web/pages/admin_inbound_mail_sources.py:71
 msgid "Choose one of the options"
 msgstr "请选择其中一个选项"
 
-#: specivo/services/inbound_mail/settings_admin.py:218
+#: specivo/services/inbound_mail/settings_admin.py:222
 msgid ""
 "Replies are on but no reply address template is set: notifications carry "
 "no reply address."
 msgstr "回复已开启，但未设置回复地址模板：通知中不会包含回复地址。"
 
-#: specivo/services/inbound_mail/settings_admin.py:222
+#: specivo/services/inbound_mail/settings_admin.py:226
 msgid ""
 "No receiving server is named: no Authentication-Results header is "
 "trusted, and no reply is verified by it."
 msgstr "未指定接收服务器：不会信任任何 Authentication-Results 标头，也不会据此验证任何回复。"
 
-#: specivo/services/inbound_mail/settings_admin.py:227
+#: specivo/services/inbound_mail/settings_admin.py:231
 msgid ""
 "A reply is accepted even when its From address is not the user's own "
 "address."
 msgstr "即使回复的 From 地址不是该用户本人的地址，也会接受该回复。"
 
-#: specivo/services/inbound_mail/settings_admin.py:229
+#: specivo/services/inbound_mail/settings_admin.py:233
 msgid ""
 "APP_URL is a local address: links in notifications will not work for "
 "others."
@@ -10706,10 +10711,14 @@ msgstr "删除数据"
 #: specivo/templates/themes/default/pages/admin/inbound_mail_source.html:119
 #, python-format
 msgid ""
+"Stored mail is removed on its own after %(days)s day. Purging removes the"
+" stored files of this source's finished messages now and frees its share;"
+" their log lines stay. Messages still waiting keep their files."
+msgid_plural ""
 "Stored mail is removed on its own after %(days)s days. Purging removes "
 "the stored files of this source's finished messages now and frees its "
 "share; their log lines stay. Messages still waiting keep their files."
-msgstr ""
+msgstr[0] ""
 "已存储的邮件会在 %(days)s "
 "天后自动删除。清除会立即删除此来源已处理完毕的邮件的存储文件，并释放其配额；日志记录会保留。仍在等待的邮件会保留其文件。"
 
@@ -28897,4 +28906,28 @@ msgstr "表单无效。"
 
 #~ msgid "Replace anyway"
 #~ msgstr "仍然替换"
+
+#~ msgid "%(count)d more entries are not sites."
+#~ msgstr "另有 %(count)d 个条目不是站点。"
+
+#~ msgid ""
+#~ "A reply address cannot stay valid "
+#~ "longer than the message log is "
+#~ "kept (MAIL_IN_LOG_RETENTION_DAYS, %(days)d days):"
+#~ " the log is what stops a reply"
+#~ " being posted twice"
+#~ msgstr ""
+#~ "回复地址的有效期不能长于邮件日志的保留期（MAIL_IN_LOG_RETENTION_DAYS，%(days)d "
+#~ "天）：邮件日志用于防止同一回复被发布两次"
+
+#~ msgid ""
+#~ "Stored mail is removed on its own"
+#~ " after %(days)s days. Purging removes "
+#~ "the stored files of this source's "
+#~ "finished messages now and frees its "
+#~ "share; their log lines stay. Messages"
+#~ " still waiting keep their files."
+#~ msgstr ""
+#~ "已存储的邮件会在 %(days)s "
+#~ "天后自动删除。清除会立即删除此来源已处理完毕的邮件的存储文件，并释放其配额；日志记录会保留。仍在等待的邮件会保留其文件。"
 
