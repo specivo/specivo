@@ -70,6 +70,12 @@ def ngettext_lazy(singular: str, plural: str) -> LazyPlural:
 ASSIGNMENT_EMAIL_LEAD = _l("Assigned to you by {actor_name}")
 ASSIGNMENT_IN_APP_TITLE = _l("[{issue_key}] Assigned to you by {actor_name}")
 
+# --- New issue mirrored from a forge (the repository's notify list) ---
+NEW_ISSUE_EMAIL_LEAD = _l("New issue, created by {actor_name}")
+NEW_ISSUE_IN_APP_TITLE = _l("[{issue_key}] New issue, created by {actor_name}")
+# The line under the subject of a mirrored issue's mail; {reporter} is the forge login, never a Specivo user.
+MIRROR_EMAIL_NOTE = _l("Opened on {provider} by {reporter}, not a member of this instance: {url}")
+
 # --- Issue updated (watcher) ---
 ISSUE_UPDATED_EMAIL_LEAD = _l("Updated by {actor_name}")
 ISSUE_UPDATED_IN_APP_TITLE = _l("[{issue_key}] Updated by {actor_name}")
@@ -120,6 +126,7 @@ PASSWORD_RESET_EMAIL_SUBJECT = _l("Password reset request")
 
 MENTION_SINGLE = _l("{actor} mentioned you")
 ASSIGNMENT_SINGLE = _l("{actor} assigned this to you")
+NEW_ISSUE_SINGLE = _l("{actor} created this issue")
 COMMENT_SINGLE = _l("{actor} commented")
 REPLY_SINGLE = _l("{actor} replied to your comment")
 STATUS_CHANGE_SINGLE = _l("{actor} changed the status to {status}")
@@ -158,6 +165,7 @@ MENTION_GROUPED = ngettext_lazy("{count} mention by {actors}", "{count} mentions
 ASSIGNMENT_GROUPED = ngettext_lazy(
     "Assigned to you {count} time by {actors}", "Assigned to you {count} times by {actors}"
 )
+NEW_ISSUE_GROUPED = ngettext_lazy("{count} new issue by {actors}", "{count} new issues by {actors}")
 COMMENT_GROUPED = ngettext_lazy("{count} comment by {actors}", "{count} comments by {actors}")
 REPLY_GROUPED = ngettext_lazy(
     "{count} reply to your comment by {actors}", "{count} replies to your comment by {actors}"
@@ -197,6 +205,7 @@ INACCESSIBLE_TITLE = _l("An item you can no longer access")
 KIND_LABELS: dict[str, LazyString] = {
     "mention": _l("Mention"),
     "assignment": _l("Assignment"),
+    "new_issue": _l("New issue"),
     "comment": _l("Comment"),
     "status_change": _l("Status change"),
     "issue_change": _l("Issue change"),
@@ -207,6 +216,7 @@ KIND_LABELS: dict[str, LazyString] = {
 REASON_LABELS: dict[str, LazyString] = {
     "mentioned": _l("You were mentioned"),
     "assigned": _l("You are the assignee"),
+    "mirrored": _l("You are told about this repository's new issues"),
     "reply": _l("Reply to your comment"),
     "author": _l("You created it"),
     "watching": _l("You are watching"),
@@ -262,6 +272,7 @@ MEETING_FIELD_LABELS: dict[str, LazyString] = {
 SINGLE: dict[str, LazyString] = {
     "mention": MENTION_SINGLE,
     "assignment": ASSIGNMENT_SINGLE,
+    "new_issue": NEW_ISSUE_SINGLE,
     "comment": COMMENT_SINGLE,
     "status_change": STATUS_CHANGE_SINGLE,
     "issue_change": ISSUE_CHANGE_SINGLE,
@@ -273,6 +284,7 @@ SINGLE: dict[str, LazyString] = {
 GROUPED: dict[str, LazyPlural] = {
     "mention": MENTION_GROUPED,
     "assignment": ASSIGNMENT_GROUPED,
+    "new_issue": NEW_ISSUE_GROUPED,
     "comment": COMMENT_GROUPED,
     "status_change": STATUS_CHANGE_GROUPED,
     "issue_change": ISSUE_CHANGE_GROUPED,

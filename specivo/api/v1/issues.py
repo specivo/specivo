@@ -52,6 +52,7 @@ from specivo.schemas.issue import (
     IssueUpdateOut,
     IssueWithChildren,
     MetadataFieldOut,
+    MirrorLinkOut,
     SimilarIssueOut,
     issue_out,
 )
@@ -607,11 +608,22 @@ async def get_issue(
         **out.model_dump(),
         metadata_fields=await _metadata_fields(db, current_user, issue, out.metadata),
         imported_from=await imported_from(db, issue.id),
+        mirror=await _mirror_out(db, issue),
         children=children,
         journals=journals_out,
         watchers=watchers_out,
         attachments=attachments_out,
     )
+
+
+async def _mirror_out(db: AsyncSession, issue: Issue) -> MirrorLinkOut | None:
+    """The mirror link of an issue the caller may see (``issue_mirror.links``)."""
+    from dataclasses import asdict
+
+    from specivo.services.issue_mirror.links import mirror_link_for_issue
+
+    link = await mirror_link_for_issue(db, issue)
+    return MirrorLinkOut(**asdict(link)) if link is not None else None
 
 
 async def _metadata_fields(db: AsyncSession, user: User, issue: Issue, metadata: dict) -> list[MetadataFieldOut]:

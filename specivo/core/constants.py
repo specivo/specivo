@@ -178,11 +178,26 @@ REPOSITORY_COMMIT_MESSAGE_MAX_CHARS = 10_000
 REPOSITORY_MAX_REFS_PER_COMMIT = 20
 # Delivery log rows older than this are deleted by the scheduled cleanup.
 REPOSITORY_DELIVERY_RETENTION_DAYS = 30
-# An accepted delivery not processed after this long is queued again by the sweeper.
+#: Login of the service account that writes commit journals and creates mirrored issues.
+GIT_LOGIN = "$git"
+# A new accepted delivery is due for the sweeper this long after it arrived
+# (``next_attempt_at``), in case its task was lost.
 REPOSITORY_SWEEP_AGE_SECONDS = 300
-# How often the sweeper runs, and how many deliveries it queues per run.
-REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
+# How often the sweeper runs, and how many deliveries it claims per run. It
+# runs every minute so the first retry (one minute) is not held back.
+REPOSITORY_SWEEP_INTERVAL_SECONDS = 60
 REPOSITORY_SWEEP_BATCH = 200
+# Retries of a delivery whose processing failed with a temporary error (see
+# specivo.services.repository_delivery_retry): the wait after each failed try,
+# and the tries before the row is ``failed`` for good.
+REPOSITORY_RETRY_BACKOFF_SECONDS = (60, 300, 900, 3600)
+REPOSITORY_RETRY_MAX_ATTEMPTS = 5
+# Issue mirroring (see specivo.services.issue_mirror): waiting ``issues``
+# deliveries per integration before new ones are dropped, people one
+# repository may notify, and the longest subject taken from the forge.
+ISSUE_MIRROR_BACKLOG_MAX = 1000
+ISSUE_MIRROR_NOTIFY_MAX = 20
+ISSUE_MIRROR_SUBJECT_MAX_CHARS = 256
 # Commits handled per database round trip while processing a push.
 REPOSITORY_COMMIT_BATCH = 500
 # Linked commits listed by specivo_show_issue before "and N more".

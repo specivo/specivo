@@ -80,6 +80,14 @@ class RateLimiter:
         - ``retry_after`` — seconds until the next request is allowed (0 if
           allowed, positive integer if rate limit was exceeded).
         """
+        allowed, remaining, retry_after, _entry = await self.acquire(identifier)
+        return allowed, remaining, retry_after
+
+    async def acquire(self, identifier: str) -> tuple[bool, int, int, str | None]:
+        """:meth:`check`, plus the window entry an allowed request wrote (None when none was).
+
+        Hand the entry to :meth:`release` when the work it paid for is undone.
+        """
         from specivo.core.redis import get_redis
 
         try:
@@ -88,7 +96,7 @@ class RateLimiter:
             raise pool_exhausted() from None
         except REDIS_ERRORS as exc:
             logger.warning("Rate limiter: Redis unavailable (%s) — allowing request", describe_error(exc))
-            return True, self.max_requests - 1, 0
+            return True, self.max_requests - 1, 0, None
 
         key = f"rl:{self.key_prefix}:{identifier}"
         now_us = int(time.time() * 1_000_000)  # microseconds for uniqueness
@@ -110,7 +118,7 @@ class RateLimiter:
             raise pool_exhausted() from None
         except REDIS_ERRORS as exc:
             logger.warning("Rate limiter: Redis pipeline error (%s) — allowing request", describe_error(exc))
-            return True, self.max_requests - 1, 0
+            return True, self.max_requests - 1, 0, None
 
         count_before = results[1]  # count BEFORE adding the current request
 
@@ -132,10 +140,20 @@ class RateLimiter:
             # The refusal stands without it; the entry then expires with the window.
             with suppress(*REDIS_ERRORS):
                 await redis.zrem(key, str(now_us))
-            return False, 0, retry_after
+            return False, 0, retry_after, None
 
         remaining = self.max_requests - count_before - 1
-        return True, max(0, remaining), 0
+        return True, max(0, remaining), 0, str(now_us)
+
+    async def release(self, identifier: str, entry: str | None) -> None:
+        """Take back the window entry :meth:`acquire` wrote, when its work was undone. Best effort."""
+        if entry is None:
+            return
+        from specivo.core.redis import get_redis
+
+        with suppress(*REDIS_ERRORS, MaxConnectionsError):
+            redis = await get_redis()
+            await redis.zrem(f"rl:{self.key_prefix}:{identifier}", entry)
 
 
 def _get_client_ip(request: Request) -> str:

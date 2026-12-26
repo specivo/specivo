@@ -27,7 +27,10 @@ class RoleBuiltin(IntEnum):
 # custom role some feature relies on, so renaming the role never breaks it.
 # The Automation role ``$git`` holds for merge automation.
 ROLE_SYSTEM_KEY_AUTOMATION = "automation"
-ROLE_SYSTEM_KEY_VALUES: tuple[str, ...] = (ROLE_SYSTEM_KEY_AUTOMATION,)
+# The Issue mirror role ``$git`` holds while a repository mirrors its issues
+# into the project. It is never given to people (``ProjectService``).
+ROLE_SYSTEM_KEY_ISSUE_MIRROR = "issue_mirror"
+ROLE_SYSTEM_KEY_VALUES: tuple[str, ...] = (ROLE_SYSTEM_KEY_AUTOMATION, ROLE_SYSTEM_KEY_ISSUE_MIRROR)
 
 # Name the Non member role is seeded with. Administrators may not rename it
 # through the application, but code finds it by ``builtin``, never by name.
@@ -132,7 +135,7 @@ class Role(Base, TimestampMixin, LockVersionMixin):
             name="ck_roles_builtin_not_assignable",
         ),
         CheckConstraint(
-            "system_key IS NULL OR system_key IN ('automation')",
+            "system_key IS NULL OR system_key IN ('automation', 'issue_mirror')",
             name="ck_roles_system_key",
         ),
         CheckConstraint(

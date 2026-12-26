@@ -33,6 +33,7 @@ from specivo.models.hermes_receiver import HermesDelivery, HermesReceiver
 from specivo.models.import_id_map import ImportIdMapping
 from specivo.models.inbound_mail import InboundMailAlert, InboundMessage, InboundReplyTombstone, MailSource
 from specivo.models.issue import Issue
+from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
@@ -135,6 +136,7 @@ __all__ = [
     "Currency",
     "ImportIdMapping",
     "IssueSourceRef",
+    "MirroredIssue",
     "Issue",
     "IssueCommitLink",
     "IssuePullRequestLink",

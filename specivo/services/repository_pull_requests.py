@@ -56,6 +56,7 @@ from specivo.models.repository import (
     RepositoryIntegration,
 )
 from specivo.services import repository_commands as commands
+from specivo.services.repository_delivery_result import ProcessResult
 
 #: Issue metadata keys pull request URLs and branch names are appended to.
 PULL_REQUESTS_METADATA_KEY = "pull_requests"
@@ -173,7 +174,7 @@ async def _issues(
 
 async def process_pull_request(session: AsyncSession, integration: RepositoryIntegration, payload: dict):
     """Process one accepted pull request delivery; returns a ``ProcessResult``."""
-    from specivo.services.repository_hooks import ProcessResult, get_git_user, scope_project_keys
+    from specivo.services.repository_hooks import get_git_user, scope_project_keys
 
     event = get_provider(integration.provider).parse_pull_request(payload)
     if event is None:

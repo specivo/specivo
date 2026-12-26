@@ -2,6 +2,9 @@
 {% block content %}
 <p><strong>{{ lead }}</strong><br><span style="color: #666; font-size: 13px;">{{ occurred_at }}</span></p>
 <p><strong>{{ issue_key }}</strong> {{ issue_subject }}</p>
+{% if mirror_note %}
+<p style="color: #666; font-size: 13px;">{{ mirror_note }}</p>
+{% endif %}
 {% for event in events %}
 {% if several %}
 <p style="margin: 1em 0 0.25em;">{{ event.lead }} <span style="color: #666; font-size: 13px;">{{ event.occurred_at }}</span></p>

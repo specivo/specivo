@@ -1,0 +1,73 @@
+"""Which delivery errors are retried, and how long a try waits and holds its row."""
+
+from __future__ import annotations
+
+import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError
+from redis.exceptions import TimeoutError as RedisTimeoutError
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+from specivo.core.constants import REPOSITORY_SWEEP_AGE_SECONDS
+from specivo.core.exceptions import AppError, ValidationError
+from specivo.services import repository_delivery_retry as retry
+
+
+class _PgError(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+def _db_error(sqlstate: str) -> OperationalError:
+    return OperationalError("UPDATE projects", {}, _PgError(sqlstate))
+
+
+@pytest.mark.parametrize(
+    ("exc", "kind"),
+    [
+        (_db_error("40P01"), retry.TEMPORARY),
+        (_db_error("55P03"), retry.TEMPORARY),
+        (_db_error("42P01"), retry.PERMANENT),
+        (RedisError("down"), retry.TEMPORARY),
+        (RedisConnectionError("refused"), retry.TEMPORARY),
+        (RedisTimeoutError("slow"), retry.TEMPORARY),
+        (OSError("reset"), retry.TEMPORARY),
+        (TimeoutError(), retry.TEMPORARY),
+        (KeyError("x"), retry.PERMANENT),
+        (ValueError("x"), retry.PERMANENT),
+        (IntegrityError("INSERT", {}, _PgError("23505")), retry.PERMANENT),
+        (AppError(code="rate_limit_exceeded", message="Slow down", status_code=429), retry.TEMPORARY),
+        (AppError(code="service_unavailable", message="Busy", status_code=503), retry.TEMPORARY),
+        (ValidationError("No such tracker"), retry.PERMANENT),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, BaseException) else str(value),
+)
+def test_errors_are_classified(exc, kind):
+    assert retry.classify(exc) == kind
+
+
+def test_an_error_classify_cannot_handle_is_permanent(monkeypatch):
+    def _broken(_exc):
+        raise TypeError("broken")
+
+    monkeypatch.setattr(retry, "classify", _broken)
+    outcome = retry.failure_outcome(_db_error("40P01"), 2)
+    assert (outcome.status, outcome.reason) == ("failed", retry.REASON_PERMANENT)
+
+
+def test_backoff_follows_the_started_tries():
+    assert [retry.backoff_seconds(n) for n in range(1, 6)] == [60, 300, 900, 3600, 3600]
+
+
+def test_a_lease_is_never_shorter_than_the_sweep_age():
+    assert all(retry.lease_seconds(n) >= REPOSITORY_SWEEP_AGE_SECONDS for n in range(6))
+    assert retry.lease_seconds(3) == 3600
+
+
+def test_the_fifth_started_try_is_the_last():
+    assert [retry.tries_left(n) for n in range(1, 6)] == [True, True, True, True, False]
+    temporary = retry.failure_outcome(_db_error("40P01"), 4)
+    assert (temporary.status, "Attempt 5 of 5 in 3600 s" in temporary.detail) == ("accepted", True)
+    final = retry.failure_outcome(_db_error("40P01"), 5)
+    assert (final.status, final.reason) == ("failed", retry.REASON_EXHAUSTED)

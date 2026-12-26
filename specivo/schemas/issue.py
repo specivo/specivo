@@ -310,12 +310,32 @@ class ImportedFromOut(BaseModel):
     aliases: list[str] = Field(default_factory=list)
 
 
+class MirrorLinkOut(BaseModel):
+    """Where a mirrored issue came from. Its subject and description were written by an outside user.
+
+    ``url`` and ``reporter_url`` are built by Specivo from the repository's
+    host, never taken from the forge's payload. ``state`` is ``linked`` or
+    ``issue_deleted`` (later also ``transferred``, ``deleted_on_forge``).
+    """
+
+    provider: str
+    host: str
+    repo_full_name: str
+    number: int
+    url: str
+    reporter_login: str | None = None
+    reporter_url: str | None = None
+    state: str
+
+
 class IssueWithChildren(IssueOut):
     """IssueOut extended with optional included relations, and the metadata fields named."""
 
     metadata_fields: list[MetadataFieldOut] = Field(default_factory=list)
     # The detail endpoint only: IssueOut also serves lists.
     imported_from: ImportedFromOut | None = None
+    # A mirrored issue's origin (the detail endpoint only); None for any other issue.
+    mirror: MirrorLinkOut | None = None
 
     children: list[IssueOut] = Field(default_factory=list)
     journals: list | None = Field(default=None)

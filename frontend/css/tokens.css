@@ -148,11 +148,12 @@
 
   /* Notification kinds (the bell's popup and the notifications page).
      Each reaches at least 3:1 against --sp-bg-surface; the kind is also
-     told apart by its icon and, for mention and assignment, a filled
-     marker. The app has no dark theme yet: a theme that adds one
+     told apart by its icon and, for mention, assignment and new issue, a
+     filled marker. The app has no dark theme yet: a theme that adds one
      redefines these with it. */
   --sp-notif-mention: #7C3AED;
   --sp-notif-assignment: #2563EB;
+  --sp-notif-new-issue: #BE185D;
   --sp-notif-comment: #0E7490;
   --sp-notif-status: #15803D;
   --sp-notif-change: #B45309;

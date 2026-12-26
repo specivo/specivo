@@ -13,12 +13,13 @@ from specivo.core.exceptions import (
 )
 from specivo.core.search_limits import mcp_search_allowed
 from specivo.mcp.client_context import agent_session_id_var
+from specivo.mcp.mirror_lines import marked, outside_issue_ids
 from specivo.mcp.tools._common import _log_tool, _search_svc
 from specivo.mcp.tools.links import _one_line_in_place
 from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.search_impression import CHANNEL_MCP
 from specivo.models.user import User
-from specivo.schemas.search import SearchResult, count_label
+from specivo.schemas.search import SearchResult, SearchResultType, count_label
 from specivo.services import search_impressions, search_projects, search_trace
 from specivo.services.entity_link_compact import compact_edges
 from specivo.services.entity_link_model import LinkGraph
@@ -56,11 +57,12 @@ async def _search(
         results, total, lower_bound = await _run(session, user, query, mode, project_ids, scope, limit)
 
     context = await expand_hits(session, user, results) if expand else {}
+    outside = await outside_issue_ids(session, [r.id for r in results if r.result_type == SearchResultType.ISSUE])
     # The hits are one block: titles and snippets are what people wrote, each on a line of its own.
     lines = [
         f"Search results for '{one_line(query)}' [mode={mode}] ({_total_label(total, mode, lower_bound)} total):",
         "",
-        *(content_block(_hit_lines(results, context), "search results") or ["  (no results)"]),
+        *(content_block(_hit_lines(results, context, outside), "search results") or ["  (no results)"]),
     ]
 
     async def audit(search_id: uuid.UUID) -> None:
@@ -85,11 +87,12 @@ async def _search(
     return "\n".join(lines)
 
 
-def _hit_lines(results: list[SearchResult], context: dict[int, LinkGraph]) -> list[str]:
+def _hit_lines(results: list[SearchResult], context: dict[int, LinkGraph], outside: set[int]) -> list[str]:
     hits: list[str] = []
     for index, r in enumerate(results):
         status = f" [{one_line(r.status)}]" if r.status else ""
-        hits.append(f"  [{r.result_type}] {one_line(r.title)}  —  {one_line(r.subtitle)}{status}")
+        is_outside = r.result_type == SearchResultType.ISSUE and r.id in outside
+        hits.append(marked(f"  [{r.result_type}] {one_line(r.title)}  —  {one_line(r.subtitle)}{status}", is_outside))
         if r.snippet:
             hits.append(f"    {one_line(r.snippet[:SEARCH_SNIPPET_MAX_CHARS])}")
         if index in context:

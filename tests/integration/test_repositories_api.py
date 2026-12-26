@@ -100,6 +100,7 @@ class TestCrud:
             "merge_automation_enabled": False,
             "ignore_external_pull_requests": True,
             "environment_types": {},
+            "issue_mirror": None,
         }
 
         stored = (

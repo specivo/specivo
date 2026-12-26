@@ -34,6 +34,7 @@ from specivo.services.inbound_mail.reply_text import extract_reply
 from specivo.services.issue_service import IssueService
 from specivo.services.journal_service import JournalService
 from specivo.services.mail_reply_settings import ReplyTokenSettings, get_reply_token_settings
+from specivo.services.mention_text import neutralise_quoted_mentions
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -354,9 +355,7 @@ async def _create_comment(
 ) -> Outcome:
     extracted = extract_reply(mail, issue_key=issue.display_key, issue_subject=issue.subject)
     # The mention matcher sees Markdown source, including blockquotes. Preserve the visible @.
-    notes = "\n".join(
-        line.replace("@", "@\u200b") if line.lstrip().startswith(">") else line for line in extracted.text.split("\n")
-    )
+    notes = neutralise_quoted_mentions(extracted.text)
     with ExitStack() as rollback:
         try:
             with ExitStack() as uploads_stack:

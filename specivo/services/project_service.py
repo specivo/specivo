@@ -26,7 +26,7 @@ from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
-from specivo.models.role import Role, RoleBuiltin
+from specivo.models.role import ROLE_SYSTEM_KEY_ISSUE_MIRROR, Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
@@ -765,16 +765,24 @@ class ProjectService:
         :class:`NotFoundError` names ids that do not exist;
         :class:`ValidationError` names builtin roles, which apply to users
         without a membership and are never assigned (the database refuses
-        them too, through ``trg_reject_builtin_role_membership``).
+        them too, through ``trg_reject_builtin_role_membership``), and the
+        Issue mirror role, which only ``$git`` holds, through the repository
+        settings (``repository_git_membership``).
         """
-        result = await session.execute(select(Role.id, Role.builtin).where(Role.id.in_(role_ids)))
-        builtin_by_id = {row.id: row.builtin for row in result}
+        result = await session.execute(select(Role.id, Role.builtin, Role.system_key).where(Role.id.in_(role_ids)))
+        rows = list(result)
+        builtin_by_id = {row.id: row.builtin for row in rows}
         missing = set(role_ids) - set(builtin_by_id)
         if missing:
             raise NotFoundError(f"Roles not found: {sorted(missing)}")
         builtin = sorted(role_id for role_id, kind in builtin_by_id.items() if kind != RoleBuiltin.CUSTOM)
         if builtin:
             raise ValidationError(f"Builtin roles cannot be assigned to a membership: {builtin}", field="role_ids")
+        mirror = sorted(row.id for row in rows if row.system_key == ROLE_SYSTEM_KEY_ISSUE_MIRROR)
+        if mirror:
+            raise ValidationError(
+                f"The Issue mirror role is given by the repository settings only: {mirror}", field="role_ids"
+            )
 
     async def _find_member_row(
         self,

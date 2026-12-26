@@ -104,6 +104,49 @@ class PullRequestEvent:
     external: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class ForgeIssueEvent:
+    """An issue as one ``issues`` event describes it, in the forge's own words, nothing cleaned yet.
+
+    The mirror (``specivo.services.issue_mirror``) decides what of it is kept
+    and how: the text is neutralised there, the links are built from the
+    integration's host, and ``html_url`` is only compared, never stored.
+    ``external_id`` is the forge's issue id (not the number people see) as
+    text; ``repo_id`` the repository's id as text, when the payload names one.
+    """
+
+    action: str
+    external_id: str
+    number: int
+    title: str
+    body: str
+    html_url: str
+    reporter_login: str | None
+    reporter_is_bot: bool
+    reporter_association: str | None
+    state: str | None
+    updated_at: datetime | None
+    repo_full_name: str | None
+    repo_id: str | None
+    repo_private: bool | None
+
+
+def repository_id(payload: Any) -> str | None:
+    """``repository.id`` of a payload, as text; None when it names none."""
+    if not isinstance(payload, dict):
+        return None
+    value = forge_id_or_none(dict_at(payload, "repository").get("id"))
+    return None if value is None else str(value)
+
+
+def repository_private(payload: Any) -> bool | None:
+    """``repository.private`` of a payload; None when it does not say."""
+    if not isinstance(payload, dict):
+        return None
+    value = dict_at(payload, "repository").get("private")
+    return value if isinstance(value, bool) else None
+
+
 class ForgeProvider(Protocol):
     """What the incoming hook endpoint needs from a forge."""
 
@@ -151,6 +194,10 @@ class ForgeProvider(Protocol):
 
     def parse_reviews(self, event: str, payload: dict[str, Any]) -> list[ReviewEvent]:
         """The reviewer verdicts a review or pull/merge request event carries."""
+        ...
+
+    def parse_issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:
+        """Parse an ``issues`` payload; None when the forge's issues are not mirrored or the shape is wrong."""
         ...
 
 

@@ -32,7 +32,7 @@ class TestEventKinds:
             ("github", "create", "release"),
             ("github", "release", "release"),
             ("github", "pull_request_review", "review"),
-            ("github", "issues", None),
+            ("github", "issues", "issue"),
             ("github", "star", None),
             ("gitlab", "pipeline", "ci"),
             ("gitlab", "job", "ci"),
