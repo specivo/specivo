@@ -142,6 +142,11 @@ up to 50 project keys per search and return a validation error for longer lists.
     any search mode, to put that issue at the top of the results. A number on its own, like `123`, is searched
     as ordinary text. Several issues can answer, if they came from different trackers.
 
+!!! tip "Search by a mirrored GitHub issue's number"
+    An issue mirrored from GitHub is found by the reference GitHub shows, such as
+    `example-org/widgets#8`, and by its number with a hash, such as `GitHub #8` or `#8`. As with other
+    references, only issues you may see answer.
+
 !!! note "Semantic results not showing up?"
     Semantic search relies on an embedding model and an index that the operator sets up on the server.
     Until that's in place, keyword search still works — you just won't get the meaning-based matches.
