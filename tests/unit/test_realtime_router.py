@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from specivo.realtime.router import create_runtime, origin_allowed
@@ -68,3 +70,74 @@ def test_uvicorn_is_started_with_a_websocket_frame_limit():
         for line in compose.read_text().splitlines():
             if "uvicorn specivo.main:app" in line:
                 assert "--ws-max-size 65536" in line, compose.name
+
+
+def test_a_broker_reconnect_reaches_the_runtime():
+    runtime = create_runtime()
+    assert runtime.broker is not None
+    assert runtime.broker.on_reconnect == runtime.on_broker_reconnect
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_reconnect_resyncs_and_rechecks_sessions(monkeypatch, caplog):
+    runtime = create_runtime(with_broker=False)
+    calls: list[str] = []
+    monkeypatch.setattr(runtime.hub, "resync_all", lambda: calls.append("resync"))
+
+    async def failing_recheck() -> int:
+        calls.append("recheck")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runtime, "recheck_sessions", failing_recheck)
+    runtime.on_broker_reconnect()
+    assert calls == ["resync"]  # the re-check runs as a task, after the callback returns
+    assert runtime._reconnect_check is not None
+    await runtime._reconnect_check
+    assert calls == ["resync", "recheck"]
+    assert "after a broker reconnect failed" in caplog.text
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_reconnects_during_a_recheck_run_it_once_more(monkeypatch):
+    runtime = create_runtime(with_broker=False)
+    monkeypatch.setattr(runtime.hub, "resync_all", lambda: None)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    runs = 0
+
+    async def slow_recheck() -> int:
+        nonlocal runs
+        runs += 1
+        started.set()
+        await release.wait()
+        return 0
+
+    monkeypatch.setattr(runtime, "recheck_sessions", slow_recheck)
+    runtime.on_broker_reconnect()
+    first = runtime._reconnect_check
+    await started.wait()
+    runtime.on_broker_reconnect()
+    runtime.on_broker_reconnect()
+    assert runtime._reconnect_check is first  # no second task
+    release.set()
+    assert first is not None
+    await first
+    assert runs == 2
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_stop_cancels_a_reconnect_recheck(monkeypatch):
+    runtime = create_runtime(with_broker=False)
+    monkeypatch.setattr(runtime.hub, "resync_all", lambda: None)
+
+    async def endless() -> int:
+        await asyncio.Event().wait()
+        return 0
+
+    monkeypatch.setattr(runtime, "recheck_sessions", endless)
+    runtime.on_broker_reconnect()
+    task = runtime._reconnect_check
+    await asyncio.sleep(0)
+    await runtime.stop()
+    assert task is not None and task.cancelled()
+    assert runtime._reconnect_check is None

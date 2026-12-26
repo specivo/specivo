@@ -740,6 +740,50 @@ class TestSessionBinding:
             assert await ws.wait_closed() == 4401
 
 
+class TestBrokerReconnect:
+    """Control messages published while the broker was away are lost; a reconnect makes up for them."""
+
+    async def test_reconnect_closes_a_session_revoked_meanwhile(
+        self, client: AsyncClient, db_session: AsyncSession, world, runtime
+    ):
+        async with (
+            connected(client, world["reader"]) as (ended, _),
+            connected(client, world["reader2"]) as (alive, _),
+        ):
+            # The revocation's control message never arrived: only the database knows.
+            await db_session.execute(delete(RefreshToken).where(RefreshToken.user_id == world["reader"].id))
+            await db_session.commit()
+            runtime.on_broker_reconnect()
+            assert await ended.wait_closed() == 4401
+            await alive.receive_type("resync")
+
+    async def test_reconnect_reads_every_grant_again_before_delivery(
+        self, client: AsyncClient, db_session: AsyncSession, world, runtime
+    ):
+        async with (
+            connected(client, world["reader"]) as (removed, _),
+            connected(client, world["reader2"]) as (kept, _),
+        ):
+            await subscribe(removed, "project:RWS")
+            await subscribe(kept, "project:RWS")
+            # The member removal's access_changed never arrived.
+            member_id = await db_session.scalar(
+                select(Member.id).where(Member.user_id == world["reader"].id, Member.project_id == world["project"].id)
+            )
+            await db_session.execute(delete(MemberRole).where(MemberRole.member_id == member_id))
+            await db_session.execute(delete(Member).where(Member.id == member_id))
+            await db_session.commit()
+            clear_role_cache(db_session)
+            runtime.on_broker_reconnect()
+            await removed.receive_type("resync")
+            await kept.receive_type("resync")
+            await publish_now(issue_event(world["issues"][0]))
+            await kept.receive_type("issue.updated")
+            lost = await removed.receive_type("unsubscribed")  # read again before delivery
+            assert lost["payload"] == {"topic": "project:RWS", "reason": "forbidden"}
+            await removed.expect_nothing()
+
+
 # ---------------------------------------------------------------------------
 # Limits
 # ---------------------------------------------------------------------------

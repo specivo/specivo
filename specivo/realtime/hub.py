@@ -46,8 +46,11 @@ or person across an access change is read again too. A lost grant is
 reported under every key the client subscribed it with. A person's
 access change finds their agents' grants through an index of ``works_for_id``.
 
-After the broker reconnects, :meth:`Hub.resync_all` sends ``resync`` to every
-connection. Heartbeat: ``ping`` every ``heartbeat_seconds``; a connection
+After the broker reconnects, :meth:`Hub.resync_all` marks every grant stale
+(an access change published while the broker was away is lost, so each grant
+is read again before its next delivery; not at once, so a reconnect does not
+read every grant together) and sends ``resync`` to every connection.
+Heartbeat: ``ping`` every ``heartbeat_seconds``; a connection
 that missed two pongs is closed with 4408. Limits: per-user connections (the
 oldest is closed with 4409), per-process connections (:class:`HubAtCapacity`),
 subscriptions per connection (``limit`` refusal). Counters are logged once a
@@ -694,8 +697,12 @@ class Hub:
         elif event.type == MessageType.CONTROL_ACCESS_CHANGED:
             self.expire_grants(project_id=_int_or_none(payload.get("project_id")), user_id=user_id)
 
-    def expire_grants(self, *, project_id: int | None = None, user_id: int | None = None) -> int:
-        """Mark grants stale for the matching project, subscriber or person."""
+    def expire_grants(self, *, project_id: int | None = None, user_id: int | None = None, read_now: bool = True) -> int:
+        """Mark grants stale for the matching project, subscriber or person.
+
+        With *read_now* each one is read again at once, so a lost one is
+        reported without waiting for an event; otherwise before its next delivery.
+        """
         # Also for a grant being read right now (see _subscribe), which no loop below can reach.
         self._access_epoch += 1
         count = 0
@@ -708,7 +715,8 @@ class Hub:
                     continue
                 sub.grant = sub.grant.expired()
                 count += 1
-                self._enqueue_refresh(conn, topic)
+                if read_now:
+                    self._enqueue_refresh(conn, topic)
         return count
 
     def _conns_concerning(self, user_id: int | None) -> list[_Conn]:
@@ -731,7 +739,14 @@ class Hub:
         )
 
     def resync_all(self) -> None:
-        """Tell every connection to refetch everything (the broker reconnected)."""
+        """Mark every grant stale and tell every connection to refetch everything (the broker reconnected).
+
+        Control messages published while the broker was away are lost, so no
+        grant is trusted until it is read again, before its next delivery.
+        Reading them all at once would queue a read per subscription right when
+        the database may be slow too, ahead of the heartbeat pings.
+        """
+        self.expire_grants(read_now=False)
         for conn in list(self._conns.values()):
             self._enqueue(conn, _Item(Envelope(MessageType.RESYNC), dedup_key=("resync",)))
         logger.info("Realtime resync sent to %d connection(s)", len(self._conns))

@@ -409,6 +409,44 @@ class TestControl:
         await settle(hub)
         assert a.types() == b.types() == ["resync"]
 
+    async def test_resync_all_reads_every_grant_again_before_its_next_delivery(self, hub, authoriser):
+        # An access change published while the broker was away never arrives.
+        alice, bob = FakeConnection(), FakeConnection()
+        await hub.subscribe(hub.register(alice, user_id=ALICE, session_id="a"), "project:ACME")
+        await hub.subscribe(hub.register(bob, user_id=BOB, session_id="b"), "project:ACME")
+        authoriser.revoked.add(ALICE)
+        hub.resync_all()
+        await settle(hub)
+        assert authoriser.reauthorised == 0  # not all at once: before the next delivery
+        assert alice.types() == bob.types() == ["subscribed", "resync"]
+        hub.dispatch(issue_event(users=(ALICE, BOB)))
+        await settle(hub)
+        assert authoriser.reauthorised == 2
+        assert alice.types() == ["subscribed", "resync", "unsubscribed"]
+        assert alice.sent[-1]["payload"] == {"topic": "project:ACME", "reason": "forbidden"}
+        assert bob.types() == ["subscribed", "resync", "issue.updated"]
+
+    async def test_resync_all_with_the_database_down_delivers_nothing(self, hub, authoriser):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="a"), "project:ACME")
+        plain = authoriser.reauthorise
+        down = True
+
+        async def database(user_id, grant):
+            if down:
+                raise ConnectionError("database is down")
+            return await plain(user_id, grant)
+
+        authoriser.reauthorise = database
+        hub.resync_all()
+        hub.dispatch(issue_event())
+        await settle(hub)
+        assert conn.types() == ["subscribed", "resync"]
+        down = False
+        hub.dispatch(issue_event(title="later"))
+        await settle(hub)
+        assert conn.types() == ["subscribed", "resync", "issue.updated", "resync"]
+
 
 class TestHeartbeat:
     async def test_ping_then_close_after_two_missed_pongs(self, hub):
