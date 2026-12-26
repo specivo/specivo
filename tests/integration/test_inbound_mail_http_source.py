@@ -23,6 +23,7 @@ keys are shared by every test) are in
 
 from __future__ import annotations
 
+import hashlib
 import logging
 
 import pytest
@@ -34,7 +35,7 @@ from specivo.cli import inbound_mail as cli
 from specivo.core.config import get_settings
 from specivo.models.inbound_mail import InboundMessage, MailSource
 from specivo.models.security_audit import SecurityAuditLog
-from specivo.services.inbound_mail import storage
+from specivo.services.inbound_mail import parsing, storage
 from specivo.services.inbound_mail.sources.delivery import (
     MailInOffError,
     SourceUnavailableError,
@@ -200,6 +201,8 @@ async def test_a_body_over_the_cap_is_413_by_length_and_while_reading(
     [row] = await _messages(db_session)
     assert (row.status, row.reason, row.raw_path) == ("rejected", "too_large", None)
     assert row.raw_size > _MB
+    # What is kept is the header block with its blank line, so a refusal notice knows it is complete.
+    assert row.raw_sha256 == hashlib.sha256(parsing.header_prefix(big)).hexdigest()
 
 
 @pytest.mark.usefixtures("mail_on")

@@ -57,7 +57,6 @@ from specivo.models.inbound_mail import (
     InboundStatus,
 )
 from specivo.services.inbound_mail import health, notices, parse_guard, registry, storage
-from specivo.services.inbound_mail.auth_results import read_auth_results
 from specivo.services.inbound_mail.classify import classify_delivery
 from specivo.services.inbound_mail.intake import max_message_bytes
 from specivo.services.inbound_mail.parsing import ParsedMail, UnparseableMailError
@@ -318,12 +317,9 @@ async def _classified(session: AsyncSession, mail: ParsedMail, row: InboundMessa
     if not classification.is_normal:
         row.details = {**(row.details or {}), "classified_by": classification.signal}
         return _Final(InboundStatus.IGNORED, InboundReason(classification.kind.value))
-    # Fixed when the message arrived (``intake.accept``), never read from a source changed or deleted since.
-    trusted_ids = settings.authserv_ids if row.trust_auth_results else ()
-    auth = read_auth_results(mail, trusted_ids)
-    row.auth_results = auth.to_json()
+    row.auth_results = mail.auth.to_json()
     row.from_address, row.from_name = mail.from_address, mail.from_name
-    return dataclasses.replace(mail, auth=auth, reply_address_template=settings.reply_address_template)
+    return dataclasses.replace(mail, reply_address_template=settings.reply_address_template)
 
 
 def _pick_handler(mail: ParsedMail, row: InboundMessage) -> tuple[InboundHandler, Claim] | None:

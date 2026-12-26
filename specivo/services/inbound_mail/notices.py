@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -17,10 +18,11 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import recipient_locale
 from specivo.core.redis import get_redis
 from specivo.core.utils import utcnow
-from specivo.models.inbound_mail import ADDRESS_MAX, InboundMessage, InboundReason, InboundStatus, MailClassification
+from specivo.models.inbound_mail import InboundMessage, InboundReason, InboundStatus, MailClassification
 from specivo.models.user import User
 from specivo.services.inbound_mail import parse_guard, storage
 from specivo.services.inbound_mail.attachments import safe_filename
+from specivo.services.inbound_mail.auth_results import normalize_domain
 from specivo.services.inbound_mail.classify import classify_delivery
 from specivo.services.inbound_mail.parsing import HEADER_BLOCK_MAX, ParsedMail, header_block
 from specivo.services.inbound_mail.settings import load_mail_in_settings
@@ -37,6 +39,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SKIPPED = "skipped_attachments"
+#: The longest refused file name a notice shows.
+_SHOWN_FILENAME_MAX = 60
+# Text a mail client would turn into a link: a scheme (``mailto:``, ``https:``), an address, or a www. host.
+# (``safe_filename`` already keeps only what follows the last slash.) A bare domain such as
+# ``invoice.zip`` still gets through: some clients link names whose extension is also a top-level domain.
+_LINK_LIKE = re.compile(r"@|\bwww\.|\b[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 _TEXTS = {
     InboundReason.TOKEN_EXPIRED: tpl.INBOUND_NOTICE_TOKEN_EXPIRED,
     InboundReason.SENDER_MISMATCH: tpl.INBOUND_NOTICE_SENDER_MISMATCH,
@@ -137,6 +145,12 @@ async def _visible_issue(session: AsyncSession, issue_id: int | None, owner: Use
     return None
 
 
+def _shown_filename(raw: str) -> str:
+    """A refused file's name as a notice lists it: short, and never something a mail client turns into a link."""
+    name = safe_filename(raw, limit=_SHOWN_FILENAME_MAX)
+    return safe_filename(None) if _LINK_LIKE.search(name) else name
+
+
 def _render(message: InboundMessage, notice: Notice, owner: User, issue: Issue | None) -> _Mail:
     with recipient_locale(owner.language):
         if issue is None:
@@ -154,13 +168,15 @@ def _render(message: InboundMessage, notice: Notice, owner: User, issue: Issue |
                 event_type="inbound_notice",
             )
         headers["Auto-Submitted"] = "auto-replied"
-        sender = mail_headers.strip_crlf(message.from_address or "")[:ADDRESS_MAX]
+        # Only the domain of the refused sender: the local part and any display text are the sender's
+        # own words, and the owner's mail client would show them inside mail from this instance.
+        sender = normalize_domain(message.from_address, idn=True) or ""
         if notice.template == InboundReason.SENDER_MISMATCH and not sender:
             sentence = str(tpl.INBOUND_NOTICE_SENDER_UNKNOWN)
         else:
             sentence = _TEXTS[notice.template].format(sender=sender)
         filenames = (
-            [safe_filename(name) for name in notice.skipped_filenames[:MAX_FILES_PER_COMMENT]]
+            [_shown_filename(name) for name in notice.skipped_filenames[:MAX_FILES_PER_COMMENT]]
             if notice.template == _SKIPPED
             else []
         )
@@ -246,7 +262,8 @@ async def _verify_core_refusal(
     notice = await ReplyHandler().core_refusal_notice(session, mail, message, reason)
     if notice is not None:
         message.classification = MailClassification.NORMAL
-        message.trust_level = "capability"
+        message.trust_level = notice.trust_level
+        message.auth_results = mail.auth.to_json()
         message.sender_user_id = notice.to_user_id
         message.details = {**message.details, "notice": {"to_user_id": notice.to_user_id, "template": notice.template}}
     return notice
