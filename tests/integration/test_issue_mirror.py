@@ -12,7 +12,7 @@ from specivo.core.exceptions import AppError
 from specivo.core.utils import utcnow
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
-from specivo.models.repository import RepositoryDelivery
+from specivo.models.repository import RepositoryDelivery, RepositoryIntegration
 from specivo.models.watcher import Watcher
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import processing
@@ -217,6 +217,50 @@ class TestEndpoint:
             await db_session.execute(select(RepositoryDelivery).order_by(RepositoryDelivery.id.desc()).limit(1))
         ).scalar_one()
         assert "repository id 777" in (row.detail or "") and row.payload is None
+
+
+class TestRepositoryChange:
+    async def test_a_waiting_delivery_of_the_old_repository_is_ignored(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 202, resp.text
+        # The address changes behind the service's back: processing checks again by itself.
+        await db_session.execute(
+            update(RepositoryIntegration)
+            .where(RepositoryIntegration.id == integration.id)
+            .values(repo_full_name="example-org/gadgets", repo_url="https://forge.example.com/example-org/gadgets")
+        )
+        await db_session.commit()
+        await db_session.refresh(integration)
+        result = await process_delivery(db_session, queued[-1])
+        await db_session.commit()
+        assert result is not None and (result.status, result.reason) == ("ignored", "other_repository")
+        row = await delivery_row(db_session, queued[-1])
+        assert (row.status, row.reason, row.payload) == ("ignored", "other_repository", None)
+        assert await mirrored_issues(db_session, mirror.project) == []
+
+    async def test_changing_the_address_ignores_waiting_deliveries(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 202, resp.text
+        waiting = queued[-1]
+        resp = await client.patch(
+            f"{repositories_path(mirror.project)}{integration.id}/",
+            json={
+                "repo_full_name": "example-org/gadgets",
+                "repo_url": "https://forge.example.com/example-org/gadgets",
+            },
+            headers=mirror.headers,
+        )
+        assert resp.status_code == 200, resp.text
+        row = await delivery_row(db_session, waiting)
+        assert (row.status, row.reason, row.payload, row.next_attempt_at) == (
+            "ignored",
+            "other_repository",
+            None,
+            None,
+        )
+        assert await process_delivery(db_session, waiting) is None
 
 
 class TestRetry:

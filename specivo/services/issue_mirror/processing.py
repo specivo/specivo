@@ -59,8 +59,14 @@ from specivo.schemas.repository import IssueMirrorSettings
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import interim
 from specivo.services.issue_mirror import text as mirror_text
-from specivo.services.issue_mirror.intake import MIRRORED_ACTIONS, REASON_MIRRORING_OFF, REASON_NOT_AN_ISSUE
+from specivo.services.issue_mirror.intake import (
+    MIRRORED_ACTIONS,
+    REASON_MIRRORING_OFF,
+    REASON_NOT_AN_ISSUE,
+    REASON_OTHER_REPOSITORY,
+)
 from specivo.services.issue_mirror.settings import effective_private, mirror_settings, mirroring_enabled
+from specivo.services.repository_delivery_intake import other_repository
 
 if TYPE_CHECKING:
     from specivo.services.repository_hooks import ProcessResult
@@ -84,8 +90,13 @@ async def process_issue_delivery(
     """Mirror one ``issues`` delivery (module docstring); returns the ``ProcessResult`` for the delivery log."""
     from specivo.services.repository_hooks import ProcessResult
 
+    provider = get_provider(integration.provider)
+    mismatch = other_repository(provider, integration, payload)
+    if mismatch is not None:
+        # The address changed while the delivery waited: someone else's issue text is never kept.
+        return ProcessResult(DELIVERY_IGNORED, mismatch, reason=REASON_OTHER_REPOSITORY, clear_payload=True)
     block = mirror_settings(integration)
-    event = get_provider(integration.provider).parse_issue(payload)
+    event = provider.parse_issue(payload)
     if block is None or not mirroring_enabled(integration):
         return ProcessResult(
             DELIVERY_IGNORED,

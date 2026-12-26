@@ -66,7 +66,12 @@ from specivo.models.repository import (
     RepositoryIntegration,
 )
 from specivo.services.issue_mirror.intake import classify_issue_event
-from specivo.services.repository_delivery_intake import find_integration, queue_processing, record_delivery
+from specivo.services.repository_delivery_intake import (
+    find_integration,
+    other_repository,
+    queue_processing,
+    record_delivery,
+)
 from specivo.services.repository_service import REPO_INTEGRATION_SECRET_PURPOSE
 
 logger = logging.getLogger(__name__)
@@ -151,19 +156,6 @@ class _Verdict:
     same_repository: bool = False
 
 
-def _other_repository(provider: ForgeProvider, integration: RepositoryIntegration, payload: dict) -> str | None:
-    """Why *payload* is not about the connected repository, or None when it is."""
-    repo = provider.repo_full_name(payload)
-    if repo is None or repo.lower() != integration.repo_full_name.lower():
-        return f"The payload names repository {repo or '(none)'}, not {integration.repo_full_name}."
-    repo_id = repository_id(payload)
-    if integration.external_repo_id is not None and repo_id is not None and repo_id != integration.external_repo_id:
-        return (
-            f"The payload names repository id {repo_id}, not the connected repository's {integration.external_repo_id}."
-        )
-    return None
-
-
 def _classify(provider: ForgeProvider, integration: RepositoryIntegration, event: str, payload: Any) -> _Verdict:
     """How a new delivery is recorded (:class:`_Verdict`)."""
     if is_confidential(event, payload):
@@ -173,7 +165,7 @@ def _classify(provider: ForgeProvider, integration: RepositoryIntegration, event
     if not isinstance(payload, dict):
         return _Verdict(DELIVERY_FAILED, "The body is not a JSON object.", False)
     issue_event = provider.event_kind(event) == KIND_ISSUE
-    mismatch = _other_repository(provider, integration, payload)
+    mismatch = other_repository(provider, integration, payload)
     if mismatch is not None:
         # Someone else's issue text is never kept.
         return _Verdict(DELIVERY_IGNORED, mismatch, not issue_event)

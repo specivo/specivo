@@ -298,6 +298,27 @@ async def drop(
     return Outcome(DELIVERY_IGNORED, _cut(detail), reason)
 
 
+async def drop_waiting(session: AsyncSession, integration_id: int, detail: str, reason: str) -> int:
+    """Mark every accepted (waiting) row of the integration ``ignored`` without its payload; the count.
+
+    Runs in the caller's transaction (no commit).
+    """
+    result = await session.execute(
+        update(RepositoryDelivery)
+        .where(RepositoryDelivery.integration_id == integration_id, RepositoryDelivery.status == DELIVERY_ACCEPTED)
+        .values(
+            status=DELIVERY_IGNORED,
+            detail=_cut(detail),
+            reason=reason,
+            payload=None,
+            processed_at=utcnow(),
+            next_attempt_at=None,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
 async def waiting_count(session: AsyncSession, integration_id: int, event: str, *, cap: int) -> int:
     """Accepted rows of *event* for the integration, counted up to *cap* (the scan stops there)."""
     capped = (

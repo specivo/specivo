@@ -26,6 +26,8 @@ MIRRORED_ACTIONS = frozenset({"opened"})
 REASON_MIRRORING_OFF = "mirroring_off"
 REASON_ACTION_NOT_MIRRORED = "action_not_mirrored"
 REASON_NOT_AN_ISSUE = "not_an_issue"
+#: The delivery is about another repository than the integration's (it changed while the delivery waited).
+REASON_OTHER_REPOSITORY = "other_repository"
 
 
 def classify_issue_event(

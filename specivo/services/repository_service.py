@@ -181,6 +181,46 @@ automation_role = git_membership.automation_role
 git_role_id = git_membership.git_role_id
 
 
+def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> bool:
+    """Set the sent provider, repository, URL, scope and state on *integration*; whether the address changed.
+
+    Provider, repository and URL are checked together whenever one is sent.
+    """
+    if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
+        data["repo_url"] = check_repository_address(
+            data.get("provider") or integration.provider,
+            data.get("repo_full_name") or integration.repo_full_name,
+            data.get("repo_url") or integration.repo_url,
+        )
+    old_address = (integration.provider, integration.repo_full_name, integration.repo_url)
+    for field in ("provider", "repo_full_name", "repo_url", "scope", "is_active"):
+        if data.get(field) is not None:
+            setattr(integration, field, data[field])
+    if (integration.provider, integration.repo_full_name, integration.repo_url) == old_address:
+        return False
+    # Another repository: what deliveries told about the old one no longer holds.
+    integration.external_repo_id = None
+    integration.external_repo_private = None
+    return True
+
+
+async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int) -> None:
+    """Deliveries still waiting are about the old repository: ignore them and drop their payloads."""
+    from specivo.services.issue_mirror.intake import REASON_OTHER_REPOSITORY
+    from specivo.services.repository_delivery_retry import drop_waiting
+
+    dropped = await drop_waiting(
+        session,
+        integration_id,
+        "The repository address changed before this delivery was processed.",
+        REASON_OTHER_REPOSITORY,
+    )
+    if dropped:
+        logger.info(
+            "Repository integration %s: %s waiting deliveries dropped on an address change", integration_id, dropped
+        )
+
+
 class RepositoryIntegrationService:
     """Stateless service for repository integrations.
 
@@ -305,21 +345,7 @@ class RepositoryIntegrationService:
         integration = await self.get(session, integration_id, project_id)
         integration.created_by_id = actor.id
         old_provider, old_repository = integration.provider, integration.repo_full_name
-        if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
-            provider = data.get("provider") or integration.provider
-            data["repo_url"] = check_repository_address(
-                provider,
-                data.get("repo_full_name") or integration.repo_full_name,
-                data.get("repo_url") or integration.repo_url,
-            )
-        old_address = (integration.provider, integration.repo_full_name, integration.repo_url)
-        for field in ("provider", "repo_full_name", "repo_url", "scope", "is_active"):
-            if data.get(field) is not None:
-                setattr(integration, field, data[field])
-        if (integration.provider, integration.repo_full_name, integration.repo_url) != old_address:
-            # Another repository: what deliveries told about the old one no longer holds.
-            integration.external_repo_id = None
-            integration.external_repo_private = None
+        address_changed = _apply_address(integration, data)
         raw_secret: str | None = None
         if integration.provider != old_provider:
             raw_secret = generate_secret()
@@ -337,6 +363,8 @@ class RepositoryIntegrationService:
         elif data.get("provider") is not None and new_block is not None:
             mirror_settings.provider_check(integration.provider, RepositorySettings(issue_mirror=new_block))
         await self._flush_unique(session)
+        if address_changed:
+            await _drop_waiting_deliveries(session, integration.id)
         if data.get("settings") is not None or data.get("automation_role_id") is not None:
             git = await self._sync_git_membership(
                 session, project_id, data.get("automation_role_id"), actor=actor, request=request

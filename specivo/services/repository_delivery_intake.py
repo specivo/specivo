@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -27,6 +27,9 @@ from specivo.models.repository import (
     RepositoryDelivery,
     RepositoryIntegration,
 )
+
+if TYPE_CHECKING:
+    from specivo.hooks.providers import ForgeProvider
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +58,27 @@ def _prune_commit(commit: Any) -> Any:
     if not isinstance(commit, dict):
         return commit
     return {k: v for k, v in commit.items() if k not in _PRUNED_COMMIT_KEYS}
+
+
+def other_repository(provider: ForgeProvider, integration: RepositoryIntegration, payload: dict) -> str | None:
+    """Why *payload* is not about the integration's repository as it is now, or None when it is.
+
+    A missing or different repository name (case ignored) is another
+    repository; so is a repository id that differs from the verified one
+    when both are known. The endpoint asks it of a new delivery, and issue
+    processing asks it again, since the address may change while a delivery waits.
+    """
+    from specivo.hooks.providers.base import repository_id
+
+    repo = provider.repo_full_name(payload)
+    if repo is None or repo.lower() != integration.repo_full_name.lower():
+        return f"The payload names repository {repo or '(none)'}, not {integration.repo_full_name}."
+    repo_id = repository_id(payload)
+    if integration.external_repo_id is not None and repo_id is not None and repo_id != integration.external_repo_id:
+        return (
+            f"The payload names repository id {repo_id}, not the connected repository's {integration.external_repo_id}."
+        )
+    return None
 
 
 async def find_integration(session: AsyncSession, provider: str, public_id: Any) -> RepositoryIntegration | None:
