@@ -166,6 +166,8 @@
     <p class="sp-roles-section-intro">{% trans %}Built-in role: it can't be deleted.{% endtrans %}</p>
     {% elif delete_block == "automation" %}
     <p class="sp-roles-section-intro">{% trans %}Used by merge automation: repositories act with this role, so it can't be deleted. It can be renamed.{% endtrans %}</p>
+    {% elif delete_block == "issue_mirror" %}
+    <p class="sp-roles-section-intro">{% trans %}Used by issue mirroring: repositories create issues with this role, so it can't be deleted. It can be renamed.{% endtrans %}</p>
     {% elif delete_block == "in_use" %}
     <p class="sp-roles-section-intro">
       {% trans count=membership_count %}%(count)s project membership uses this role. Remove the role from these projects' members first:{% pluralize %}%(count)s project memberships use this role. Remove the role from these projects' members first:{% endtrans %}

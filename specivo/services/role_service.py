@@ -13,7 +13,7 @@ Worth knowing before reading further:
 - **Builtin roles** (Non member) keep their name and are never assignable;
   the database refuses to delete them. Their permissions are editable up to
   the ``NON_MEMBER_ALLOWED`` ceiling, refused with 422 rather than stripped.
-- **System roles** (``system_key`` set, the Automation role) can be renamed
+- **System roles** (``system_key`` set: the Automation and Issue mirror roles) can be renamed
   and edited but not deleted, and the key is never copied.
 - **Edits** carry ``lock_version``. Reordering writes ``position`` with Core
   ``UPDATE`` statements, so it never bumps the version and never breaks an
@@ -375,7 +375,7 @@ class RoleService:
         if role.builtin != RoleBuiltin.CUSTOM:
             raise RoleProtectedError("builtin", "A built-in role cannot be deleted")
         if role.system_key is not None:
-            raise RoleProtectedError(role.system_key, "This role is used by merge automation and cannot be deleted")
+            raise RoleProtectedError(role.system_key, "This role is used by a repository feature and cannot be deleted")
         usage = await self.usage(session, role_id)
         if usage.membership_count:
             raise RoleInUseError(usage)

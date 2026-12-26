@@ -69,6 +69,11 @@ class AuditEvent(StrEnum):
     PROJECT_DELETED = "project_deleted"
     # A connected repository moved to another forge: new hook URL, new secret.
     REPOSITORY_PROVIDER_CHANGED = "repository_provider_changed"
+    # Issue mirroring of a connected repository turned on or off (with the waiting deliveries dropped),
+    # or its settings changed while on.
+    ISSUE_MIRROR_ENABLED = "issue_mirror_enabled"
+    ISSUE_MIRROR_DISABLED = "issue_mirror_disabled"
+    ISSUE_MIRROR_SETTINGS_CHANGED = "issue_mirror_settings_changed"
     # A commit or pull request detached from an issue, or moved to another one, by a person.
     DEVELOPMENT_LINK_DETACHED = "development_link_detached"
     DEVELOPMENT_LINK_MOVED = "development_link_moved"
@@ -927,6 +932,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECT_KEY_RENAMED,
             AuditEvent.PROJECT_DELETED,
             AuditEvent.REPOSITORY_PROVIDER_CHANGED,
+            AuditEvent.ISSUE_MIRROR_ENABLED,
+            AuditEvent.ISSUE_MIRROR_DISABLED,
+            AuditEvent.ISSUE_MIRROR_SETTINGS_CHANGED,
             AuditEvent.METADATA_SCHEMA_CREATED,
             AuditEvent.METADATA_SCHEMA_UPDATED,
             AuditEvent.METADATA_SCHEMA_DELETED,
