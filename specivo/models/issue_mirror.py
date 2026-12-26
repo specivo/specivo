@@ -48,6 +48,8 @@ class MirroredIssue(Base, TimestampMixin):
         Index("uq_mirrored_issues_project_external", "project_id", "provider", "host", "external_id", unique=True),
         Index("uq_mirrored_issues_issue_id", "issue_id", unique=True, postgresql_where=text("issue_id IS NOT NULL")),
         Index("ix_mirrored_issues_integration_id", "integration_id"),
+        # Search finds a linked issue by its forge number ("#8", "GitHub #8").
+        Index("ix_mirrored_issues_external_number", "external_number", postgresql_where=text("issue_id IS NOT NULL")),
         CheckConstraint("link_state IN ('linked', 'issue_deleted')", name="ck_mirrored_issues_link_state"),
     )
 
