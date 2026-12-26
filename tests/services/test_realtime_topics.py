@@ -504,3 +504,55 @@ async def test_group_membership_removal_of_the_person_ends_the_agents_grant(db_s
         assert await _messages_before_resync(messages) == [MessageType.UNSUBSCRIBED]
     finally:
         await hub.close()
+
+
+@pytest.mark.parametrize("change", ["switch_off", "opt_out", "archive", "close"])
+async def test_a_non_members_anonymous_grant_ends_with_anonymous_access(db_session, world, realtime_recorder, change):
+    """A signed-in non-member reads RTA only through its anonymous role; losing it ends the grant at once."""
+    from sqlalchemy import select
+
+    from specivo.models.role import RoleBuiltin
+    from specivo.schemas.project import ProjectUpdate
+    from specivo.services.anonymous_access_service import (
+        list_projects_with_anonymous_permissions,
+        set_anonymous_access_enabled,
+        set_anonymous_permissions,
+    )
+
+    project, admin, service = world["project"], world["admin"], ProjectService()
+    visitor = UserFactory.build(login="rt_visitor")
+    db_session.add(visitor)
+    # The seeded Non member role reads issues by default; without that the
+    # anonymous role is the visitor's only source of view_issues.
+    non_member = (await db_session.execute(select(Role).where(Role.builtin == RoleBuiltin.NON_MEMBER))).scalar_one()
+    non_member.permissions = [p for p in non_member.permissions if p != "view_issues"]
+    await service.update(db_session, project, ProjectUpdate(is_public=True))
+    await set_anonymous_permissions(db_session, project, ["view_issues"], admin)
+    opted_in = [p.key for p in await list_projects_with_anonymous_permissions(db_session)]
+    await set_anonymous_access_enabled(db_session, True, admin, confirmed_projects=opted_in)
+    await db_session.commit()
+    clear_role_cache(db_session)
+    realtime_recorder.flush()
+
+    hub = Hub(authoriser=DatabaseAuthoriser(lambda: nullcontext(db_session)), limits=HubLimits())
+    try:
+        messages = await _open_project_subscription(hub, visitor)
+        hub.dispatch(_public_event(world).to_channel_message())
+        hub.resync_all()
+        assert await _messages_before_resync(messages) == [MessageType.SUBSCRIBED, MessageType.ISSUE_UPDATED]
+
+        if change == "switch_off":
+            await set_anonymous_access_enabled(db_session, False, admin)
+        elif change == "opt_out":
+            await set_anonymous_permissions(db_session, project, [], admin)
+        elif change == "archive":
+            await service.set_archived(db_session, project, archived=True)
+        else:
+            await service.update(db_session, project, ProjectUpdate(status=5))
+        await db_session.commit()
+        clear_role_cache(db_session)
+        await _after_controls(hub, realtime_recorder, world)
+
+        assert await _messages_before_resync(messages) == [MessageType.UNSUBSCRIBED]
+    finally:
+        await hub.close()

@@ -149,3 +149,124 @@ async def test_issue_tracking_toggle_sends_access_changed(db_session: AsyncSessi
     await service.toggle_module(db_session, project, "wiki", False)
     await db_session.commit()
     assert payloads(realtime_recorder, "control.access_changed") == []
+
+
+async def _open_to_anonymous_readers(db_session: AsyncSession, world) -> None:
+    """Make RCT public and opted in to anonymous reading, without the instance switch."""
+    from specivo.services.anonymous_access_service import set_anonymous_permissions
+
+    project = world["project"]
+    await ProjectService().update(db_session, project, ProjectUpdate(is_public=True))
+    await set_anonymous_permissions(db_session, project, ["view_issues"], world["admin"])
+    await db_session.commit()
+
+
+async def test_anonymous_opt_in_change_sends_access_changed(db_session: AsyncSession, world, realtime_recorder):
+    from specivo.services.anonymous_access_service import set_anonymous_permissions
+
+    project, admin = world["project"], world["admin"]
+    expected = [{"project_id": project.id}]
+    await ProjectService().update(db_session, project, ProjectUpdate(is_public=True))
+    await db_session.commit()
+    realtime_recorder.flush()
+
+    await set_anonymous_permissions(db_session, project, ["view_issues", "view_wiki"], admin)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == expected
+
+    # The same list again: nothing changes, nothing is sent.
+    await set_anonymous_permissions(db_session, project, ["view_wiki", "view_issues"], admin)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == []
+
+    await set_anonymous_permissions(db_session, project, ["view_wiki"], admin)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == expected
+
+
+async def test_rolled_back_opt_in_change_sends_nothing(db_session: AsyncSession, world, realtime_recorder):
+    from specivo.services.anonymous_access_service import set_anonymous_permissions
+
+    await _open_to_anonymous_readers(db_session, world)
+    realtime_recorder.flush()
+    await set_anonymous_permissions(db_session, world["project"], [], world["admin"])
+    await db_session.rollback()
+    await db_session.commit()
+    assert realtime_recorder.flush() == []
+
+
+async def test_imported_opt_in_sends_access_changed(db_session: AsyncSession, world, realtime_recorder):
+    from specivo.services.anonymous_access_service import (
+        ImportedAnonymousPermissionsResult,
+        apply_imported_anonymous_permissions,
+    )
+
+    project = world["project"]
+    await ProjectService().update(db_session, project, ProjectUpdate(is_public=True))
+    await db_session.commit()
+    realtime_recorder.flush()
+
+    result = await apply_imported_anonymous_permissions(db_session, project, ["view_issues"], world["user"])
+    await db_session.commit()
+    assert result is ImportedAnonymousPermissionsResult.APPLIED
+    assert payloads(realtime_recorder, "control.access_changed") == [{"project_id": project.id}]
+
+
+async def test_anonymous_access_switch_sends_access_changed_for_every_grant(
+    db_session: AsyncSession, world, realtime_recorder
+):
+    from specivo.services.anonymous_access_service import (
+        list_projects_with_anonymous_permissions,
+        set_anonymous_access_enabled,
+    )
+
+    admin = world["admin"]
+    await _open_to_anonymous_readers(db_session, world)
+    opted_in = [p.key for p in await list_projects_with_anonymous_permissions(db_session)]
+    realtime_recorder.flush()
+
+    await set_anonymous_access_enabled(db_session, True, admin, confirmed_projects=opted_in)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == [{}]
+
+    # Already on: nothing changes, nothing is sent.
+    await set_anonymous_access_enabled(db_session, True, admin, confirmed_projects=opted_in)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == []
+
+    await set_anonymous_access_enabled(db_session, False, admin)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == [{}]
+
+
+async def test_project_status_changes_send_access_changed(db_session: AsyncSession, world, realtime_recorder):
+    service, project = ProjectService(), world["project"]
+    expected = [{"project_id": project.id}]
+    realtime_recorder.flush()
+
+    await service.update(db_session, project, ProjectUpdate(status=5))
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == expected
+
+    # Already closed: nothing changes, nothing is sent.
+    await service.update(db_session, project, ProjectUpdate(status=5))
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == []
+
+    await service.update(db_session, project, ProjectUpdate(status=1))
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == expected
+
+    await service.set_archived(db_session, project, archived=True)
+    await db_session.commit()
+    assert project.status == 9
+    assert payloads(realtime_recorder, "control.access_changed") == expected
+
+    await service.set_archived(db_session, project, archived=True)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == []
+
+    await service.set_archived(db_session, project, archived=False)
+    await db_session.commit()
+    assert project.status == 1
+    assert payloads(realtime_recorder, "control.access_changed") == expected

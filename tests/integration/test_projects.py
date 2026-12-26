@@ -875,6 +875,28 @@ async def test_a_manager_may_close_but_not_archive_or_unarchive(
 
 
 @pytest.mark.asyncio
+async def test_admin_archive_and_unarchive_re_read_live_grants(
+    client: AsyncClient, admin_token: str, realtime_recorder
+) -> None:
+    admin = {"Authorization": f"Bearer {admin_token}"}
+    resp = await client.post(
+        "/api/v1/projects/", json={"name": "Archive live", "identifier": "arc-live", "key": "ARL"}, headers=admin
+    )
+    project_id = resp.json()["id"]
+
+    def access_changes() -> list[dict]:
+        return [dict(e.payload) for e in realtime_recorder.flush() if e.type == "control.access_changed"]
+
+    changed = [{"project_id": project_id}]
+    access_changes()
+    # Archiving an archived project changes nothing and sends nothing.
+    for action, status, expected in (("archive", 9, changed), ("archive", 9, []), ("unarchive", 1, changed)):
+        resp = await client.post(f"/api/v1/admin/projects/ARL/{action}/", headers=admin)
+        assert resp.status_code == 200 and resp.json()["status"] == status
+        assert access_changes() == expected
+
+
+@pytest.mark.asyncio
 async def test_a_manager_cannot_move_the_project_under_one_they_cannot_manage(
     client: AsyncClient, db_session: AsyncSession, admin_token: str
 ) -> None:
