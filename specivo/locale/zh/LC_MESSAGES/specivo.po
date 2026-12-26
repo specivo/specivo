@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-26 10:34+0100\n"
+"POT-Creation-Date: 2026-12-26 11:05+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -1379,36 +1379,36 @@ msgstr "你没有在此添加文件的权限。"
 msgid "You do not have permission to change this file."
 msgstr "你没有修改此文件的权限。"
 
-#: specivo/services/auth_service.py:236 specivo/services/auth_service.py:257
-#: specivo/services/auth_service.py:289
+#: specivo/services/auth_service.py:235 specivo/services/auth_service.py:256
+#: specivo/services/auth_service.py:288
 msgid "Invalid login or password"
 msgstr "登录名或密码不正确"
 
-#: specivo/services/auth_service.py:261
+#: specivo/services/auth_service.py:260
 msgid "Email address not verified"
 msgstr "电子邮件地址未验证"
 
-#: specivo/services/auth_service.py:263
+#: specivo/services/auth_service.py:262
 msgid "Account has been deactivated"
 msgstr "账户已被停用"
 
-#: specivo/services/auth_service.py:267
+#: specivo/services/auth_service.py:266
 msgid "Service accounts cannot log in. Use an API key instead."
 msgstr "服务账户无法登录，请改用 API 密钥。"
 
-#: specivo/services/auth_service.py:273
+#: specivo/services/auth_service.py:272
 msgid "Account is temporarily locked due to too many failed login attempts"
 msgstr "因登录失败次数过多，账户已被临时锁定"
 
-#: specivo/services/auth_service.py:307
+#: specivo/services/auth_service.py:306
 msgid "Account is locked. Contact an administrator."
 msgstr "账户已被锁定，请联系管理员。"
 
-#: specivo/services/auth_service.py:437
+#: specivo/services/auth_service.py:436
 msgid "Refresh token expired or revoked"
 msgstr "刷新令牌已过期或已被吊销"
 
-#: specivo/services/auth_service.py:741
+#: specivo/services/auth_service.py:740
 msgid "Session not found"
 msgstr "未找到会话"
 
@@ -2320,17 +2320,17 @@ msgstr "此电子邮件地址现已被其他账户使用。您的地址未更改
 msgid "The email address could not be changed. Please try again."
 msgstr "无法更改电子邮件地址，请重试。"
 
-#: specivo/services/email_change_service.py:313
+#: specivo/services/email_change_service.py:320
 #, python-format
 msgid "Hi %(name)s,"
 msgstr "%(name)s，您好："
 
-#: specivo/services/email_change_service.py:557
+#: specivo/services/email_change_service.py:564
 #, python-format
 msgid "Confirm your new email address for %(brand)s"
 msgstr "确认您在 %(brand)s 的新电子邮件地址"
 
-#: specivo/services/email_change_service.py:561
+#: specivo/services/email_change_service.py:568
 #, python-format
 msgid ""
 "Someone, hopefully you, asked to use this address for the %(brand)s "
@@ -2338,63 +2338,63 @@ msgid ""
 "address."
 msgstr "有人（希望是您本人）申请将此地址用于 %(brand)s 账户 %(login)s。请确认更改，使其成为该账户的电子邮件地址。"
 
-#: specivo/services/email_change_service.py:566
+#: specivo/services/email_change_service.py:573
 #, python-format
 msgid ""
 "This link expires in %(hours)s hours. Only the most recent link works. "
 "Until you confirm, the account keeps its current address."
 msgstr "此链接将在 %(hours)s 小时后过期。只有最新的链接有效。在您确认之前，该账户仍使用当前地址。"
 
-#: specivo/services/email_change_service.py:570
+#: specivo/services/email_change_service.py:577
 msgid "If you did not ask for this, ignore this email. Nothing changes."
 msgstr "如果这不是您本人的操作，请忽略此邮件，不会有任何更改。"
 
-#: specivo/services/email_change_service.py:573
+#: specivo/services/email_change_service.py:580
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:3
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:16
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:48
 msgid "Confirm email address"
 msgstr "确认电子邮件地址"
 
-#: specivo/services/email_change_service.py:580
+#: specivo/services/email_change_service.py:587
 #, python-format
 msgid "Someone tried to use your email address on %(brand)s"
 msgstr "有人尝试在 %(brand)s 上使用您的电子邮件地址"
 
-#: specivo/services/email_change_service.py:584
+#: specivo/services/email_change_service.py:591
 #, python-format
 msgid ""
 "Someone tried to use this address for another %(brand)s account. This "
 "address already belongs to your account, so nothing was changed."
 msgstr "有人尝试将此地址用于另一个 %(brand)s 账户。此地址已属于您的账户，因此没有任何更改。"
 
-#: specivo/services/email_change_service.py:589
+#: specivo/services/email_change_service.py:596
 msgid ""
 "If it was you, sign in to the account that already uses this address. If "
 "you have forgotten its password, reset it here:"
 msgstr "如果是您本人，请登录已在使用此地址的账户。如果您忘记了它的密码，请在此重置："
 
-#: specivo/services/email_change_service.py:592
+#: specivo/services/email_change_service.py:599
 msgid "If you do not recognise this, you can ignore this email."
 msgstr "如果您不知道这是怎么回事，可以忽略此邮件。"
 
-#: specivo/services/email_change_service.py:595
-#: specivo/services/email_change_service.py:747
+#: specivo/services/email_change_service.py:602
+#: specivo/services/email_change_service.py:755
 msgid "Reset password"
 msgstr "重置密码"
 
-#: specivo/services/email_change_service.py:734
-#: specivo/services/email_change_service.py:845
+#: specivo/services/email_change_service.py:742
+#: specivo/services/email_change_service.py:853
 #, python-format
 msgid "Your %(brand)s email address was changed"
 msgstr "您在 %(brand)s 的电子邮件地址已更改"
 
-#: specivo/services/email_change_service.py:737
+#: specivo/services/email_change_service.py:745
 #, python-format
 msgid "Your %(brand)s email was changed to %(address)s."
 msgstr "您在 %(brand)s 的电子邮件地址已更改为 %(address)s。"
 
-#: specivo/services/email_change_service.py:740
+#: specivo/services/email_change_service.py:748
 #, python-format
 msgid ""
 "If you did not do this, reset your password straight away and contact an "
@@ -2402,19 +2402,19 @@ msgid ""
 "address, so an administrator may have to restore your address first."
 msgstr "如果这不是您本人的操作，请立即重置密码并联系 %(brand)s 的管理员。密码重置邮件现在会发送到新地址，因此管理员可能需要先恢复您的地址。"
 
-#: specivo/services/email_change_service.py:808
-#: specivo/services/email_change_service.py:820 specivo/web/pages/admin.py:329
+#: specivo/services/email_change_service.py:816
+#: specivo/services/email_change_service.py:828 specivo/web/pages/admin.py:329
 msgid "A user with this email already exists"
 msgstr "已存在使用此电子邮件的用户"
 
-#: specivo/services/email_change_service.py:849
+#: specivo/services/email_change_service.py:857
 #, python-format
 msgid ""
 "An administrator changed the email address of your %(brand)s account "
 "%(login)s to %(address)s."
 msgstr "管理员已将您在 %(brand)s 的账户 %(login)s 的电子邮件地址更改为 %(address)s。"
 
-#: specivo/services/email_change_service.py:853
+#: specivo/services/email_change_service.py:861
 #, python-format
 msgid "If you did not expect this, contact an administrator of %(brand)s."
 msgstr "如果这出乎您的意料，请联系 %(brand)s 的管理员。"
@@ -2852,12 +2852,12 @@ msgstr "镜像的工作项将是私有的，而此人无法查看他人的私有
 msgid "There is no active person with this id that you can see."
 msgstr "没有你可以看到的、使用此 ID 的活跃人员。"
 
-#: specivo/services/issue_mirror/text.py:68
+#: specivo/services/issue_mirror/text.py:82
 #, python-brace-format
 msgid "{provider} issue #{number}"
 msgstr "{provider} Issue #{number}"
 
-#: specivo/services/issue_mirror/text.py:80
+#: specivo/services/issue_mirror/text.py:94
 #, python-brace-format
 msgid "*The text was cut here; the whole issue is on {provider}: {url}*"
 msgstr "*文字在此截断；完整的 Issue 在 {provider} 上：{url}*"

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-26 10:34+0100\n"
+"POT-Creation-Date: 2026-12-26 11:05+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <l10n@specivo.app>\n"
 "Language: fr\n"
@@ -1497,40 +1497,40 @@ msgstr "Vous n'avez pas l'autorisation d'ajouter des fichiers ici."
 msgid "You do not have permission to change this file."
 msgstr "Vous n'avez pas l'autorisation de modifier ce fichier."
 
-#: specivo/services/auth_service.py:236 specivo/services/auth_service.py:257
-#: specivo/services/auth_service.py:289
+#: specivo/services/auth_service.py:235 specivo/services/auth_service.py:256
+#: specivo/services/auth_service.py:288
 msgid "Invalid login or password"
 msgstr "Identifiant ou mot de passe invalide"
 
-#: specivo/services/auth_service.py:261
+#: specivo/services/auth_service.py:260
 msgid "Email address not verified"
 msgstr "Adresse e-mail non vérifiée"
 
-#: specivo/services/auth_service.py:263
+#: specivo/services/auth_service.py:262
 msgid "Account has been deactivated"
 msgstr "Le compte a été désactivé"
 
-#: specivo/services/auth_service.py:267
+#: specivo/services/auth_service.py:266
 msgid "Service accounts cannot log in. Use an API key instead."
 msgstr ""
 "Les comptes de service ne peuvent pas se connecter. Utilisez plutôt une "
 "clé API."
 
-#: specivo/services/auth_service.py:273
+#: specivo/services/auth_service.py:272
 msgid "Account is temporarily locked due to too many failed login attempts"
 msgstr ""
 "Le compte est temporairement verrouillé en raison d'un trop grand nombre "
 "de tentatives de connexion échouées"
 
-#: specivo/services/auth_service.py:307
+#: specivo/services/auth_service.py:306
 msgid "Account is locked. Contact an administrator."
 msgstr "Le compte est verrouillé. Contactez un administrateur."
 
-#: specivo/services/auth_service.py:437
+#: specivo/services/auth_service.py:436
 msgid "Refresh token expired or revoked"
 msgstr "Jeton de rafraîchissement expiré ou révoqué"
 
-#: specivo/services/auth_service.py:741
+#: specivo/services/auth_service.py:740
 msgid "Session not found"
 msgstr "Session introuvable"
 
@@ -2493,17 +2493,17 @@ msgstr ""
 msgid "The email address could not be changed. Please try again."
 msgstr "L'adresse e-mail n'a pas pu être modifiée. Veuillez réessayer."
 
-#: specivo/services/email_change_service.py:313
+#: specivo/services/email_change_service.py:320
 #, python-format
 msgid "Hi %(name)s,"
 msgstr "Bonjour %(name)s,"
 
-#: specivo/services/email_change_service.py:557
+#: specivo/services/email_change_service.py:564
 #, python-format
 msgid "Confirm your new email address for %(brand)s"
 msgstr "Confirmez votre nouvelle adresse e-mail pour %(brand)s"
 
-#: specivo/services/email_change_service.py:561
+#: specivo/services/email_change_service.py:568
 #, python-format
 msgid ""
 "Someone, hopefully you, asked to use this address for the %(brand)s "
@@ -2514,7 +2514,7 @@ msgstr ""
 "compte %(login)s de %(brand)s. Confirmez la modification pour en faire "
 "l'adresse e-mail du compte."
 
-#: specivo/services/email_change_service.py:566
+#: specivo/services/email_change_service.py:573
 #, python-format
 msgid ""
 "This link expires in %(hours)s hours. Only the most recent link works. "
@@ -2524,25 +2524,25 @@ msgstr ""
 "fonctionne. Tant que vous n'avez pas confirmé, le compte conserve son "
 "adresse actuelle."
 
-#: specivo/services/email_change_service.py:570
+#: specivo/services/email_change_service.py:577
 msgid "If you did not ask for this, ignore this email. Nothing changes."
 msgstr ""
 "Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail. Rien"
 " ne change."
 
-#: specivo/services/email_change_service.py:573
+#: specivo/services/email_change_service.py:580
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:3
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:16
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:48
 msgid "Confirm email address"
 msgstr "Confirmer l'adresse e-mail"
 
-#: specivo/services/email_change_service.py:580
+#: specivo/services/email_change_service.py:587
 #, python-format
 msgid "Someone tried to use your email address on %(brand)s"
 msgstr "Quelqu'un a essayé d'utiliser votre adresse e-mail sur %(brand)s"
 
-#: specivo/services/email_change_service.py:584
+#: specivo/services/email_change_service.py:591
 #, python-format
 msgid ""
 "Someone tried to use this address for another %(brand)s account. This "
@@ -2552,7 +2552,7 @@ msgstr ""
 "%(brand)s. Cette adresse appartient déjà à votre compte, rien n'a donc "
 "été modifié."
 
-#: specivo/services/email_change_service.py:589
+#: specivo/services/email_change_service.py:596
 msgid ""
 "If it was you, sign in to the account that already uses this address. If "
 "you have forgotten its password, reset it here:"
@@ -2560,27 +2560,27 @@ msgstr ""
 "Si c'était vous, connectez-vous au compte qui utilise déjà cette adresse."
 " Si vous avez oublié son mot de passe, réinitialisez-le ici :"
 
-#: specivo/services/email_change_service.py:592
+#: specivo/services/email_change_service.py:599
 msgid "If you do not recognise this, you can ignore this email."
 msgstr "Si vous ne reconnaissez pas cette action, vous pouvez ignorer cet e-mail."
 
-#: specivo/services/email_change_service.py:595
-#: specivo/services/email_change_service.py:747
+#: specivo/services/email_change_service.py:602
+#: specivo/services/email_change_service.py:755
 msgid "Reset password"
 msgstr "Réinitialiser le mot de passe"
 
-#: specivo/services/email_change_service.py:734
-#: specivo/services/email_change_service.py:845
+#: specivo/services/email_change_service.py:742
+#: specivo/services/email_change_service.py:853
 #, python-format
 msgid "Your %(brand)s email address was changed"
 msgstr "Votre adresse e-mail %(brand)s a été modifiée"
 
-#: specivo/services/email_change_service.py:737
+#: specivo/services/email_change_service.py:745
 #, python-format
 msgid "Your %(brand)s email was changed to %(address)s."
 msgstr "Votre adresse e-mail %(brand)s a été remplacée par %(address)s."
 
-#: specivo/services/email_change_service.py:740
+#: specivo/services/email_change_service.py:748
 #, python-format
 msgid ""
 "If you did not do this, reset your password straight away and contact an "
@@ -2593,12 +2593,12 @@ msgstr ""
 "désormais vers la nouvelle adresse : un administrateur devra peut-être "
 "d'abord rétablir votre adresse."
 
-#: specivo/services/email_change_service.py:808
-#: specivo/services/email_change_service.py:820 specivo/web/pages/admin.py:329
+#: specivo/services/email_change_service.py:816
+#: specivo/services/email_change_service.py:828 specivo/web/pages/admin.py:329
 msgid "A user with this email already exists"
 msgstr "Un utilisateur avec cette adresse e-mail existe déjà"
 
-#: specivo/services/email_change_service.py:849
+#: specivo/services/email_change_service.py:857
 #, python-format
 msgid ""
 "An administrator changed the email address of your %(brand)s account "
@@ -2607,7 +2607,7 @@ msgstr ""
 "Un administrateur a remplacé l'adresse e-mail de votre compte %(login)s "
 "de %(brand)s par %(address)s."
 
-#: specivo/services/email_change_service.py:853
+#: specivo/services/email_change_service.py:861
 #, python-format
 msgid "If you did not expect this, contact an administrator of %(brand)s."
 msgstr "Si vous ne vous y attendiez pas, contactez un administrateur de %(brand)s."
@@ -3118,12 +3118,12 @@ msgstr ""
 msgid "There is no active person with this id that you can see."
 msgstr "Aucune personne active avec cet identifiant n'est visible pour vous."
 
-#: specivo/services/issue_mirror/text.py:68
+#: specivo/services/issue_mirror/text.py:82
 #, python-brace-format
 msgid "{provider} issue #{number}"
 msgstr "Issue {provider} n° {number}"
 
-#: specivo/services/issue_mirror/text.py:80
+#: specivo/services/issue_mirror/text.py:94
 #, python-brace-format
 msgid "*The text was cut here; the whole issue is on {provider}: {url}*"
 msgstr "*Le texte a été coupé ici ; l'issue complète est sur {provider} : {url}*"
