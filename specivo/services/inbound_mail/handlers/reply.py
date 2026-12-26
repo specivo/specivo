@@ -28,6 +28,7 @@ from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.comment_service import CommentService
 from specivo.services.inbound_mail import tombstones
 from specivo.services.inbound_mail.attachments import select_attachments
+from specivo.services.inbound_mail.auth_results import same_address
 from specivo.services.inbound_mail.registry import Claim, HandlerError, InboundHandler, Notice, Outcome
 from specivo.services.inbound_mail.reply_text import extract_reply
 from specivo.services.issue_service import IssueService
@@ -142,9 +143,7 @@ async def _authenticate(session: AsyncSession, token: object) -> _Reply | Outcom
 def _check_sender(reply: _Reply, mail: ParsedMail) -> InboundReason | None:
     if reply.verdict == mail_reply_token.Verdict.EXPIRED:
         return InboundReason.TOKEN_EXPIRED
-    matches = bool(
-        mail.from_address and reply.owner.email and mail.from_address.casefold() == reply.owner.email.casefold()
-    )
+    matches = same_address(mail.from_address, reply.owner.email)
     if not matches and reply.settings.from_match == "required":
         return InboundReason.SENDER_MISMATCH
     if not matches and reply.settings.from_match == "warn":

@@ -320,6 +320,40 @@ def normalize_domain(value: str | None, *, idn: bool = False) -> str | None:
     return domain
 
 
+def _split_address(value: str) -> tuple[str, str] | None:
+    """*value* as ``(local part, domain in lower-case A-labels)``; None when it is no address."""
+    text = value.strip()
+    if text.startswith("<") and text.endswith(">"):
+        text = text[1:-1]
+    part = _domain_part(text)
+    domain = normalize_domain(text, idn=True)
+    if part is None or domain is None or len(part) >= len(text):
+        return None
+    local = text[: len(text) - len(part) - 1]
+    return (local, domain) if local else None
+
+
+def same_address(left: str | None, right: str | None) -> bool:
+    """Whether *left* and *right* name the same mailbox, compared without Unicode case folding.
+
+    ``str.casefold`` maps look-alikes onto ASCII (U+017F to ``s``, U+212A to
+    ``k``, ``ß`` to ``ss``), so a different mailbox would "match". Domains
+    compare as lower-case A-labels. Local parts compare lower-cased when both
+    are ASCII, exactly otherwise. No alias folding: ``a+tag`` is another address.
+    Never NFC-normalize the local parts: NFC maps U+212A to ``K`` too.
+    """
+    sides = [_split_address(value) if value else None for value in (left, right)]
+    if sides[0] is None or sides[1] is None:
+        return False
+    (left_local, left_domain), (right_local, right_domain) = sides[0], sides[1]
+    if left_domain != right_domain:
+        return False
+    left_ascii, right_ascii = _ascii_lower(left_local), _ascii_lower(right_local)
+    if left_ascii is not None and right_ascii is not None:
+        return left_ascii == right_ascii
+    return left_local == right_local
+
+
 def _a_labels(domain: str) -> str | None:
     """*domain* in A-labels by IDNA 2008 (non-transitional UTS #46: ``ß`` stays apart from ``ss``); None if invalid."""
     if _idna is None or len(domain) > 4 * DOMAIN_MAX:
@@ -425,4 +459,5 @@ __all__ = [
     "candidate_authserv_id",
     "normalize_domain",
     "read_auth_results",
+    "same_address",
 ]
