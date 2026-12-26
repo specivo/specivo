@@ -154,11 +154,6 @@ class TestSignatures:
             assert "Captured" not in json.dumps(row.payload or {}), (event, row.status)
 
     @pytest.mark.parametrize("event", ["push", "pull_request"])
-    @pytest.mark.xfail(
-        strict=True,
-        reason="LOW finding: a captured issues body re-sent as a push or pull_request event is stored with "
-        "its payload (the outsider's text) on a processed row until the 30-day purge",
-    )
     async def test_a_captured_issue_body_sent_as_a_used_event_keeps_no_text(
         self, client, db_session, mirror, queued, event
     ):
@@ -222,12 +217,6 @@ class TestShapesAndSizes:
         assert resp.status_code < 500, resp.text
 
     @pytest.mark.parametrize("where", ["title", "body"])
-    @pytest.mark.xfail(
-        strict=True,
-        raises=Exception,
-        reason="LOW finding (all event kinds): a signed body holding \\u0000 fails the jsonb insert, the endpoint "
-        "answers 500 and the delivery is lost",
-    )
     async def test_a_nul_character_does_not_fail_the_endpoint_or_lose_the_issue(
         self, client, db_session, mirror, queued, where
     ):
@@ -235,6 +224,13 @@ class TestShapesAndSizes:
         payload = issues_payload(**{where: "Before\u0000after"})
         resp = await post_issue(client, mirror, integration, payload)
         assert resp.status_code < 500, resp.text
+        await db_session.commit()
+        for row_id in list(queued):
+            await process_delivery(db_session, row_id)
+            await db_session.commit()
+        (issue,) = await mirrored_issues(db_session, mirror.project)
+        assert "\x00" not in issue.subject and "\x00" not in (issue.description or "")
+        assert "Beforeafter" in (issue.subject if where == "title" else issue.description or "")
 
     async def test_control_and_bidi_characters_reach_the_subject_on_one_line(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)
