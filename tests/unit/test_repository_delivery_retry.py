@@ -58,6 +58,29 @@ def test_an_error_classify_cannot_handle_is_permanent(monkeypatch):
     assert (outcome.status, outcome.reason) == ("failed", retry.REASON_PERMANENT)
 
 
+@pytest.mark.parametrize(
+    ("exc", "reason"),
+    [
+        (
+            AppError(code="tracker_requires_metadata", message="Required fields", status_code=422),
+            "tracker_requires_metadata",
+        ),
+        (AppError(code="invalid_tracker", message="The tracker is gone", status_code=422), "permanent_error"),
+        (ValueError("tracker_requires_metadata"), "permanent_error"),
+    ],
+)
+def test_a_named_refusal_keeps_its_code_as_the_reason(exc, reason):
+    outcome = retry.failure_outcome(exc, 1)
+    assert (outcome.status, outcome.reason) == ("failed", reason)
+    assert outcome.detail.endswith("It is not retried.")
+
+
+def test_a_named_code_on_a_temporary_refusal_is_retried_as_usual():
+    exc = AppError(code="tracker_requires_metadata", message="Busy", status_code=503)
+    outcome = retry.failure_outcome(exc, 1)
+    assert (outcome.status, outcome.reason) == ("accepted", "temporary_error")
+
+
 def test_backoff_follows_the_started_tries():
     assert [retry.backoff_seconds(n) for n in range(1, 6)] == [60, 300, 900, 3600, 3600]
 

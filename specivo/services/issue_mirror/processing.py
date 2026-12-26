@@ -84,7 +84,7 @@ _HOUR = 3600
 REASON_ALREADY_MIRRORED = "already_mirrored"
 REASON_ISSUE_DELETED = "issue_deleted"
 REASON_MIRRORED = "mirrored"
-REASON_TRACKER_REQUIRES_METADATA = "tracker_requires_metadata"
+REASON_TRACKER_REQUIRES_METADATA = retry.REASON_TRACKER_REQUIRES_METADATA
 
 
 async def process_issue_delivery(

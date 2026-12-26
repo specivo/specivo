@@ -39,6 +39,7 @@ from specivo.models.project import Project
 from specivo.models.repository import ISSUES_EVENT, RepositoryIntegration
 from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings, RepositorySettings
+from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import interim
 
 #: Providers whose ``parse_issue`` is implemented: the only ones that can mirror issues.
@@ -47,8 +48,9 @@ MIRROR_PROVIDERS: tuple[str, ...] = ("github",)
 logger = logging.getLogger(__name__)
 
 _FIELD = "settings.issue_mirror"
-#: ``details.reason`` of a tracker refused because its metadata schema requires keys.
-REASON_TRACKER_REQUIRES_METADATA = "tracker_requires_metadata"
+#: ``details.reason`` of a tracker refused because its metadata schema requires keys; a delivery
+#: that fails for the same cause later keeps the same code as its reason.
+REASON_TRACKER_REQUIRES_METADATA = retry.REASON_TRACKER_REQUIRES_METADATA
 
 
 def mirror_settings(integration: RepositoryIntegration) -> IssueMirrorSettings | None:
