@@ -31,8 +31,11 @@ A (commit, issue) pair someone detached is never linked again.
 
 The delivery detail never names an issue or a project outside the scope:
 references to them are not references at all (see ``specivo.hooks.refs``).
-A sweeper re-queues ``accepted`` rows that were never processed (broker down
-at commit time); processing is idempotent, so a row handled twice is harmless.
+A sweeper re-queues ``accepted`` rows that are due: never processed (broker
+down at commit time) or waiting for a retry, with a bounded number of tries
+(``specivo.services.repository_delivery_retry``); processing is idempotent,
+so a row handled twice is harmless. ``issues`` deliveries go to the issue
+mirror (``specivo.services.issue_mirror``).
 """
 
 from __future__ import annotations
@@ -53,8 +56,6 @@ from specivo.core.constants import (
     REPOSITORY_COMMIT_MESSAGE_MAX_CHARS,
     REPOSITORY_DELIVERY_RETENTION_DAYS,
     REPOSITORY_MAX_REFS_PER_COMMIT,
-    REPOSITORY_SWEEP_AGE_SECONDS,
-    REPOSITORY_SWEEP_BATCH,
 )
 from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
@@ -64,7 +65,6 @@ from specivo.models.issue import Issue, IssueRefAlias
 from specivo.models.project import Project, ProjectKeyAlias
 from specivo.models.repository import (
     DELIVERY_ACCEPTED,
-    DELIVERY_FAILED,
     DELIVERY_IGNORED,
     DELIVERY_PROCESSED,
     SCOPE_PROJECT_AND_SUBPROJECTS,
@@ -76,6 +76,12 @@ from specivo.models.repository import (
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.anonymous_user_service import real_users_clause
+
+# Receiving lives in repository_delivery_intake; these names stay importable from here.
+from specivo.services.repository_delivery_intake import find_integration as find_integration
+from specivo.services.repository_delivery_intake import prune_payload as prune_payload
+from specivo.services.repository_delivery_intake import queue_processing as queue_processing
+from specivo.services.repository_delivery_intake import record_delivery as record_delivery
 
 if TYPE_CHECKING:
     from specivo.services.repository_commands import FixState
@@ -103,11 +109,12 @@ class CommitRef(NamedTuple):
     branch_named: bool
 
 
-_EVENT_MAX_LENGTH = 50
 _DETAIL_MAX_LENGTH = 1000
 _FIRST_LINE_MAX_CHARS = 200
-# Per-commit lists that can be large and are not needed afterwards.
-_PRUNED_COMMIT_KEYS = ("added", "removed", "modified")
+
+
+def _truncate(value: str | None, limit: int) -> str | None:
+    return None if value is None else value[:limit]
 
 
 async def get_git_user(session: AsyncSession) -> User:
@@ -116,125 +123,6 @@ async def get_git_user(session: AsyncSession) -> User:
     if user is None:
         raise RuntimeError("The $git service account is missing; run the database migrations")
     return user
-
-
-# ---------------------------------------------------------------------------
-# Receiving
-# ---------------------------------------------------------------------------
-
-
-def prune_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """The payload without per-commit file lists, as stored on the delivery."""
-    pruned = dict(payload)
-    for key in ("commits",):
-        if isinstance(pruned.get(key), list):
-            pruned[key] = [_prune_commit(c) for c in pruned[key]]
-    if isinstance(pruned.get("head_commit"), dict):
-        pruned["head_commit"] = _prune_commit(pruned["head_commit"])
-    return pruned
-
-
-def _prune_commit(commit: Any) -> Any:
-    if not isinstance(commit, dict):
-        return commit
-    return {k: v for k, v in commit.items() if k not in _PRUNED_COMMIT_KEYS}
-
-
-def _truncate(value: str | None, limit: int) -> str | None:
-    return None if value is None else value[:limit]
-
-
-async def find_integration(session: AsyncSession, provider: str, public_id: Any) -> RepositoryIntegration | None:
-    """The active integration for this hook URL, or None."""
-    stmt = select(RepositoryIntegration).where(
-        RepositoryIntegration.public_id == public_id,
-        RepositoryIntegration.provider == provider,
-        RepositoryIntegration.is_active.is_(True),
-    )
-    return (await session.execute(stmt)).scalar_one_or_none()
-
-
-async def record_delivery(
-    session: AsyncSession,
-    integration: RepositoryIntegration,
-    *,
-    delivery_id: str,
-    event: str,
-    status: str,
-    payload: dict[str, Any] | None,
-    detail: str | None = None,
-) -> int | None:
-    """Insert the delivery; returns its row id, or None when the delivery id was seen before.
-
-    A redelivery of a delivery whose processing failed is accepted again.
-
-    Also marks the integration as having received a delivery now.
-    """
-    now = utcnow()
-    stmt = (
-        pg_insert(RepositoryDelivery)
-        .values(
-            integration_id=integration.id,
-            delivery_id=delivery_id,
-            provider=integration.provider,
-            event=event[:_EVENT_MAX_LENGTH],
-            status=status,
-            detail=_truncate(detail, _DETAIL_MAX_LENGTH),
-            payload=None if payload is None else prune_payload(payload),
-            received_at=now,
-            processed_at=None if status == DELIVERY_ACCEPTED else now,
-        )
-        .on_conflict_do_nothing(constraint="uq_repository_deliveries_integration_delivery")
-        .returning(RepositoryDelivery.id)
-    )
-    row_id = (await session.execute(stmt)).scalar_one_or_none()
-    if row_id is None and status == DELIVERY_ACCEPTED:
-        # A forge redelivers with the same id. A delivery whose processing
-        # failed (a deadlock, a lost connection) gets another go instead of
-        # being answered as a duplicate for ever.
-        row_id = (
-            await session.execute(
-                update(RepositoryDelivery)
-                .where(
-                    RepositoryDelivery.integration_id == integration.id,
-                    RepositoryDelivery.delivery_id == delivery_id,
-                    RepositoryDelivery.status == DELIVERY_FAILED,
-                )
-                .values(status=DELIVERY_ACCEPTED, detail=None, processed_at=None, received_at=now)
-                .returning(RepositoryDelivery.id)
-                .execution_options(synchronize_session=False)
-            )
-        ).scalar_one_or_none()
-    if row_id is not None:
-        await session.execute(
-            update(RepositoryIntegration)
-            .where(RepositoryIntegration.id == integration.id)
-            .values(last_delivery_at=now)
-            .execution_options(synchronize_session=False)
-        )
-    return row_id
-
-
-def queue_processing(delivery_ids: Iterable[int]) -> int:
-    """Queue ``process_repository_delivery`` for each row; never raises. Returns how many were queued.
-
-    A row that could not be queued stays ``accepted`` and the sweeper queues it later.
-    """
-    from specivo.tasks.repositories import process_repository_delivery
-
-    queued = 0
-    for delivery_id in delivery_ids:
-        try:
-            process_repository_delivery.apply_async(args=[delivery_id], retry=False)
-        except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the forge's request
-            logger.warning(
-                "Could not queue repository delivery %d (%s); the sweeper will retry it",
-                delivery_id,
-                type(exc).__name__,
-            )
-            continue
-        queued += 1
-    return queued
 
 
 # ---------------------------------------------------------------------------
@@ -249,29 +137,52 @@ class ProcessResult:
     status: str
     detail: str
     new_links: list[tuple[int, int]] = field(default_factory=list)
+    #: A fixed code for the delivery log (``repository_deliveries.reason``).
+    reason: str | None = None
+    #: Drop the stored payload with this outcome (a finished ``issues`` delivery).
+    clear_payload: bool = False
+    #: A mirrored issue's ``(integration id, description)``: its images are copied after commit.
+    mirrored_images: tuple[int, str] | None = None
 
 
-async def process_delivery(session: AsyncSession, delivery_row_id: int) -> ProcessResult | None:
+async def after_commit(session: AsyncSession, result: ProcessResult | None) -> None:
+    """The work of a processed delivery that must wait for its commit, in a transaction of its own."""
+    if result is not None and result.mirrored_images is not None:
+        from specivo.services.issue_mirror.images import queue_copies
+
+        integration_id, description = result.mirrored_images
+        await queue_copies(session, description, integration_id=integration_id)
+
+
+async def process_delivery(
+    session: AsyncSession, delivery_row_id: int, attempt: int | None = None
+) -> ProcessResult | None:
     """Process one accepted delivery. Returns None when there is nothing to do.
 
     Takes the row with ``FOR UPDATE SKIP LOCKED``, so two tasks for the same row
-    (a retry next to the sweeper) do not both work on it. The caller commits.
-    When processing raises, the session is rolled back and only the failure
-    is recorded.
+    (a retry next to the sweeper) do not both work on it, and leaves a row that
+    is not due to the task of its current *attempt*
+    (``repository_delivery_retry.is_due``). The caller commits. When
+    processing raises, the session is rolled back and the failure is recorded
+    (and committed) on its own: a temporary error waits for a retry, a
+    permanent one ends the row as ``failed``.
     """
+    from specivo.services import repository_delivery_retry as retry
+
     stmt = (
         select(RepositoryDelivery)
         .where(RepositoryDelivery.id == delivery_row_id, RepositoryDelivery.status == DELIVERY_ACCEPTED)
         .with_for_update(skip_locked=True)
     )
     delivery = (await session.execute(stmt)).scalar_one_or_none()
-    if delivery is None:
+    if delivery is None or not retry.is_due(delivery, attempt):
         return None
     integration = await session.get(RepositoryIntegration, delivery.integration_id)
     if integration is None:  # pragma: no cover - the delivery is deleted with it
         return None
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
+    attempts, delivery_event = delivery.attempts, delivery.event
     if not integration.is_active:
         result = ProcessResult(DELIVERY_IGNORED, "The integration is disabled.")
     elif delivery.provider != integration.provider:
@@ -284,25 +195,31 @@ async def process_delivery(session: AsyncSession, delivery_row_id: int) -> Proce
     else:
         try:
             result = await _dispatch(session, integration, delivery.event, delivery.payload or {})
+        except retry.DeliveryDeferred as wait:
+            # Undo the claim, then give the row back until the window opens (or drop it).
+            await session.rollback()
+            from specivo.services.issue_mirror.processing import wait_or_drop
+
+            outcome = await wait_or_drop(session, delivery_pk, integration_id, delivery_event, wait)
+            return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason)
         except Exception as exc:  # recorded on the delivery, never lost
             logger.exception(
                 "Repository delivery %d failed",
                 delivery_pk,
                 extra={"integration_id": integration_id, "delivery_id": forge_delivery_id},
             )
-            # Undo the partial work, then record the failure on its own.
+            # Undo the partial work, then record the failure in a new transaction.
             await session.rollback()
-            result = ProcessResult(DELIVERY_FAILED, f"Processing failed: {type(exc).__name__}")
-            await session.execute(
-                update(RepositoryDelivery)
-                .where(RepositoryDelivery.id == delivery_pk, RepositoryDelivery.status == DELIVERY_ACCEPTED)
-                .values(status=result.status, detail=result.detail, processed_at=utcnow())
-            )
-            return result
+            outcome = await retry.record_failure(session, delivery_pk, exc, attempts=attempts)
+            return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason)
 
     delivery.status = result.status
     delivery.detail = _truncate(result.detail, _DETAIL_MAX_LENGTH)
+    delivery.reason = result.reason
     delivery.processed_at = utcnow()
+    delivery.next_attempt_at = None
+    if result.clear_payload:
+        delivery.payload = None
     await session.flush()
     logger.info(
         "Repository delivery %d %s: %s",
@@ -327,6 +244,10 @@ async def _dispatch(
     from specivo.services import repository_activity as activity
 
     kind = get_provider(integration.provider).event_kind(event)
+    if kind == dev.KIND_ISSUE:
+        from specivo.services.issue_mirror.processing import process_issue_delivery
+
+        return await process_issue_delivery(session, integration, payload)
     if kind == dev.KIND_PULL_REQUEST:
         from specivo.services.repository_pull_requests import process_pull_request
 
@@ -892,20 +813,12 @@ def commit_journal_note(commit: RepositoryCommit) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def claim_stale(session: AsyncSession) -> list[int]:
-    """Ids of accepted deliveries old enough that their task was probably lost."""
-    cutoff = utcnow() - timedelta(seconds=REPOSITORY_SWEEP_AGE_SECONDS)
-    rows = await session.execute(
-        select(RepositoryDelivery.id)
-        .where(RepositoryDelivery.status == DELIVERY_ACCEPTED, RepositoryDelivery.received_at < cutoff)
-        .order_by(RepositoryDelivery.received_at)
-        .limit(REPOSITORY_SWEEP_BATCH)
-    )
-    return list(rows.scalars().all())
-
-
 async def purge_old_deliveries(session: AsyncSession) -> int:
-    """Delete delivery log rows past the retention period; returns how many."""
+    """Delete delivery log rows past the retention period, except accepted ones still waiting; returns how many."""
     cutoff = utcnow() - timedelta(days=REPOSITORY_DELIVERY_RETENTION_DAYS)
-    result = await session.execute(delete(RepositoryDelivery).where(RepositoryDelivery.received_at < cutoff))
+    result = await session.execute(
+        delete(RepositoryDelivery).where(
+            RepositoryDelivery.received_at < cutoff, RepositoryDelivery.status != DELIVERY_ACCEPTED
+        )
+    )
     return int(getattr(result, "rowcount", 0) or 0)

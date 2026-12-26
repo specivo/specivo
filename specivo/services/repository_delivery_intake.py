@@ -1,0 +1,179 @@
+"""Receiving repository webhook deliveries: store each once, and queue it for processing.
+
+The hook endpoint (``specivo.hooks.router``) calls :func:`record_delivery`
+after it checked size, integration, rate limit and signature; the row is
+inserted with ``ON CONFLICT DO NOTHING``, so a delivery id seen before is a
+duplicate and changes nothing. Accepted rows are queued with
+:func:`queue_processing` after commit; processing is
+``specivo.services.repository_hooks.process_delivery``.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.constants import REPOSITORY_SWEEP_AGE_SECONDS
+from specivo.core.utils import utcnow
+from specivo.models.repository import (
+    DELIVERY_ACCEPTED,
+    DELIVERY_FAILED,
+    RepositoryDelivery,
+    RepositoryIntegration,
+)
+
+logger = logging.getLogger(__name__)
+
+_EVENT_MAX_LENGTH = 50
+_DETAIL_MAX_LENGTH = 1000
+# Per-commit lists that can be large and are not needed afterwards.
+_PRUNED_COMMIT_KEYS = ("added", "removed", "modified")
+
+
+def _truncate(value: str | None, limit: int) -> str | None:
+    return None if value is None else value[:limit]
+
+
+def prune_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """The payload without per-commit file lists, as stored on the delivery."""
+    pruned = dict(payload)
+    for key in ("commits",):
+        if isinstance(pruned.get(key), list):
+            pruned[key] = [_prune_commit(c) for c in pruned[key]]
+    if isinstance(pruned.get("head_commit"), dict):
+        pruned["head_commit"] = _prune_commit(pruned["head_commit"])
+    return pruned
+
+
+def _prune_commit(commit: Any) -> Any:
+    if not isinstance(commit, dict):
+        return commit
+    return {k: v for k, v in commit.items() if k not in _PRUNED_COMMIT_KEYS}
+
+
+async def find_integration(session: AsyncSession, provider: str, public_id: Any) -> RepositoryIntegration | None:
+    """The active integration for this hook URL, or None."""
+    stmt = select(RepositoryIntegration).where(
+        RepositoryIntegration.public_id == public_id,
+        RepositoryIntegration.provider == provider,
+        RepositoryIntegration.is_active.is_(True),
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def record_delivery(
+    session: AsyncSession,
+    integration: RepositoryIntegration,
+    *,
+    delivery_id: str,
+    event: str,
+    status: str,
+    payload: dict[str, Any] | None,
+    detail: str | None = None,
+    reason: str | None = None,
+    repo_id: str | None = None,
+    repo_private: bool | None = None,
+) -> int | None:
+    """Insert the delivery; returns its row id, or None when the delivery id was seen before.
+
+    A redelivery of a delivery whose processing failed is accepted again,
+    with its payload and its retry counters started over.
+
+    Also marks the integration as having received a delivery now, in the same
+    ``UPDATE``: *repo_id* (the forge's repository id of a verified ping or
+    issues delivery) is kept if none is stored yet, and *repo_private* (any
+    verified delivery's ``repository.private``) replaces the stored value.
+    """
+    now = utcnow()
+    accepted = status == DELIVERY_ACCEPTED
+    stored_payload = None if payload is None else prune_payload(payload)
+    first_due = now + timedelta(seconds=REPOSITORY_SWEEP_AGE_SECONDS) if accepted else None
+    stmt = (
+        pg_insert(RepositoryDelivery)
+        .values(
+            integration_id=integration.id,
+            delivery_id=delivery_id,
+            provider=integration.provider,
+            event=event[:_EVENT_MAX_LENGTH],
+            status=status,
+            detail=_truncate(detail, _DETAIL_MAX_LENGTH),
+            reason=reason,
+            payload=stored_payload,
+            received_at=now,
+            processed_at=None if accepted else now,
+            next_attempt_at=first_due,
+        )
+        .on_conflict_do_nothing(constraint="uq_repository_deliveries_integration_delivery")
+        .returning(RepositoryDelivery.id)
+    )
+    row_id = (await session.execute(stmt)).scalar_one_or_none()
+    if row_id is None and status == DELIVERY_ACCEPTED:
+        # A forge redelivers with the same id. A delivery whose processing
+        # failed (a deadlock, a lost connection) gets another go instead of
+        # being answered as a duplicate for ever.
+        row_id = (
+            await session.execute(
+                update(RepositoryDelivery)
+                .where(
+                    RepositoryDelivery.integration_id == integration.id,
+                    RepositoryDelivery.delivery_id == delivery_id,
+                    RepositoryDelivery.status == DELIVERY_FAILED,
+                )
+                .values(
+                    status=DELIVERY_ACCEPTED,
+                    detail=None,
+                    reason=None,
+                    payload=stored_payload,
+                    processed_at=None,
+                    received_at=now,
+                    attempts=0,
+                    next_attempt_at=first_due,
+                )
+                .returning(RepositoryDelivery.id)
+                .execution_options(synchronize_session=False)
+            )
+        ).scalar_one_or_none()
+    if row_id is not None:
+        values: dict[str, Any] = {"last_delivery_at": now}
+        if repo_id is not None:
+            values["external_repo_id"] = func.coalesce(RepositoryIntegration.external_repo_id, repo_id)
+        if repo_private is not None:
+            values["external_repo_private"] = repo_private
+        await session.execute(
+            update(RepositoryIntegration)
+            .where(RepositoryIntegration.id == integration.id)
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+    return row_id
+
+
+def queue_processing(deliveries: Iterable[int | tuple[int, int]]) -> int:
+    """Queue ``process_repository_delivery`` for each row; never raises. Returns how many were queued.
+
+    Each item is a row id (a new delivery, its first try) or ``(row id,
+    attempt)`` as the sweeper claimed it. A row that could not be queued stays
+    ``accepted`` and the sweeper queues it later.
+    """
+    from specivo.tasks.repositories import process_repository_delivery
+
+    queued = 0
+    for item in deliveries:
+        delivery_id, attempt = item if isinstance(item, tuple) else (item, 0)
+        try:
+            process_repository_delivery.apply_async(args=[delivery_id, attempt], retry=False)
+        except Exception as exc:  # noqa: BLE001 - a dead broker must not fail the forge's request
+            logger.warning(
+                "Could not queue repository delivery %d (%s); the sweeper will retry it",
+                delivery_id,
+                type(exc).__name__,
+            )
+            continue
+        queued += 1
+    return queued
