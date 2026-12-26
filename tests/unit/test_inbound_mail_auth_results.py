@@ -8,6 +8,7 @@ import pytest
 
 from specivo.services.inbound_mail.auth_results import (
     RESULTS_MAX,
+    UNREADABLE_RESULTS,
     UNTRUSTED,
     normalize_domain,
     read_auth_results,
@@ -81,6 +82,7 @@ class TestParsing:
             "dkim": [["pass", "example.com"]],
             "spf": ["pass", "example.com"],
             "aligned_pass": True,
+            "unreadable": False,
         }
 
     def test_a_semicolon_inside_a_comment_does_not_split(self):
@@ -93,12 +95,14 @@ class TestParsing:
             "mx.example.com; dmarc=pass (unclosed comment",
             "mx.example.com; dmarc=" + '"pass',
             "mx.example.com; " + "(" * 50 + "x" + ")" * 50 + " dmarc=pass",
-            "; dmarc=pass",
-            "",
             "mx.example.com extra words; dmarc=pass",
         ],
     )
-    def test_an_unreadable_header_counts_as_absent(self, value):
+    def test_an_unreadable_trusted_header_trusts_nothing_and_says_so(self, value):
+        assert _read(value) == UNREADABLE_RESULTS
+
+    @pytest.mark.parametrize("value", ["; dmarc=pass", ""])
+    def test_a_header_without_an_id_counts_as_absent(self, value):
         assert _read(value) == UNTRUSTED
 
     def test_unknown_result_values_are_dropped(self):
@@ -202,11 +206,11 @@ class TestHardening:
 
     def test_an_unparseable_trusted_header_hides_a_forged_pass_below(self):
         result = _read("mx.example.com extra words; dmarc=fail", "mx.example.com; dmarc=pass header.from=example.com")
-        assert result == UNTRUSTED
+        assert result == UNREADABLE_RESULTS
 
     def test_a_header_whose_id_cannot_be_read_stops_the_search(self):
         result = _read("(unclosed; dmarc=fail", "mx.example.com; dmarc=pass header.from=example.com")
-        assert result == UNTRUSTED
+        assert result == UNREADABLE_RESULTS
 
     @pytest.mark.parametrize("header_from", ["", " header.from=", " header.from=bad..example"])
     def test_dmarc_pass_without_a_readable_header_from_is_not_aligned(self, header_from):
@@ -230,11 +234,11 @@ class TestHardening:
     @pytest.mark.parametrize("value", ['a"b@evil.test', "a(b@evil.test"])
     def test_sender_text_that_breaks_the_genuine_header_never_promotes_a_forgery(self, value):
         genuine = f"mx.example.com; spf=fail smtp.mailfrom={value}; dmarc=fail header.from=example.com"
-        assert _read(genuine, "mx.example.com; dmarc=pass header.from=example.com") == UNTRUSTED
+        assert _read(genuine, "mx.example.com; dmarc=pass header.from=example.com") == UNREADABLE_RESULTS
 
     def test_a_deeply_commented_genuine_header_never_promotes_a_forgery(self):
         genuine = "mx.example.com; spf=fail (helo=" + "(" * 9 + "x" + ")" * 9 + "); dmarc=fail"
-        assert _read(genuine, "mx.example.com; dmarc=pass header.from=example.com") == UNTRUSTED
+        assert _read(genuine, "mx.example.com; dmarc=pass header.from=example.com") == UNREADABLE_RESULTS
 
     def test_a_unicode_lookalike_id_is_not_ours(self):
         # U+212A KELVIN SIGN lower-cases to an ASCII "k".

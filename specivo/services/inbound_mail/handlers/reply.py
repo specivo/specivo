@@ -153,7 +153,11 @@ def _check_sender(reply: _Reply, mail: ParsedMail) -> InboundReason | None:
     if reply.settings.auth_results == "off":
         return None
     aligned = mail.auth.trusted and mail.auth.aligned_pass
-    if mail.auth.trusted and mail.auth.dmarc == "fail":
+    # A trusted header must show a pass aligned with the From domain: dmarc=none, a
+    # temperror or an SPF pass for the forger's own domain is no proof, and neither is
+    # a header from a trusted server that cannot be read. When no trusted header is
+    # there, only "required" refuses.
+    if mail.auth.unreadable or (mail.auth.trusted and not aligned):
         return InboundReason.AUTH_FAILED
     if reply.settings.auth_results == "required" and not aligned:
         return InboundReason.AUTH_FAILED

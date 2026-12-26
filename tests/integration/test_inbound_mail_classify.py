@@ -143,6 +143,7 @@ async def test_a_normal_message_reaches_the_handler_with_its_envelope_and_truste
         "dkim": [],
         "spf": ["fail", "example.com"],
         "aligned_pass": False,
+        "unreadable": False,
     }
     (mail,) = handler.mails
     assert (mail.envelope_from, mail.envelope_to) == ("alex@example.com", ("specivo+t@example.com",))

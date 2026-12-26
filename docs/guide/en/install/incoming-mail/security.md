@@ -23,9 +23,12 @@ Two checks are added on top (see [Sender checks](index.md#sender-checks)):
 - **The `From` address** must be the person's own, by default. This stops an honest third party who
   got a forwarded notification. It does not stop a forger: `From` can be faked.
 - **Your receiving server's verdict** (DMARC, DKIM, SPF in an `Authentication-Results` header), when
-  you configure it. A forger cannot make your server record a DMARC pass for a domain that publishes
-  DMARC and did not send the mail. It proves the *domain*, though, not the person: two colleagues on
-  one company domain look the same.
+  you configure it. When your server wrote a verdict, the reply needs a pass aligned with the `From`
+  domain. A forger normally cannot make your server record one for a domain that did not send the
+  mail: DMARC fails for a domain that publishes DMARC, and for one that does not, the forger's own SPF
+  or DKIM pass names their domain, not the person's. (The exception is a sending service that the
+  person's domain authorizes in its SPF record and that the forger can use too.) It proves the
+  *domain*, though, not the person: two colleagues on one company domain look the same.
 
 And always, at the moment the reply is processed: the account must be active and not locked, the issue
 must still be visible to the person, the project must take replies, and the person must still have
@@ -45,7 +48,7 @@ Whoever has it can:
 
 They cannot read the issue, open other issues, change fields, or reach any other part of Specivo. With
 the default **Must be the person's own address**, they also have to fake the person's `From` address,
-and with a trusted DMARC verdict they cannot do so for a domain that publishes DMARC.
+and when your server's verdict is trusted, a faked `From` gets no aligned pass and is refused.
 
 The controls that bound it:
 
@@ -54,7 +57,7 @@ The controls that bound it:
 | One person, one issue, comments only | Built in |
 | Expiry, 90 days by default | **Reply address lifetime** on the settings page |
 | `From` must match | **From address of a reply** |
-| A DMARC failure refuses the reply | **Authentication-Results headers** and **Your receiving servers** |
+| A trusted verdict without an aligned pass refuses the reply | **Authentication-Results headers** and **Your receiving servers** |
 | At most 30 replies an hour per person and 60 per issue | `MAIL_IN_REPLY_USER_PER_HOUR`, `MAIL_IN_REPLY_ISSUE_PER_HOUR` |
 | The person is told when a reply from another address is refused | **Tell people when their reply is refused** |
 | The comment is marked **via e-mail**, and the original can be opened | On the issue |

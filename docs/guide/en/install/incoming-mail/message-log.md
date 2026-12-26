@@ -56,7 +56,7 @@ person whose reply address it was gets a mail about it (see [Refusal notices](#r
 | Reason | Notice | Meaning and what to do |
 |---|---|---|
 | **Sender doesn't match** | yes | The `From` address is not the person's account address. Common causes: a second mailbox, an alias, automatic forwarding. The person should reply from their account address, or update it in their profile. |
-| **Sender check failed** | yes | A trusted `Authentication-Results` header reported a DMARC failure, or **Require a passing header** is set and there was no aligned pass. Open the message to see the verdicts. See [Sender checks](index.md#sender-checks). |
+| **Sender check failed** | yes | A trusted `Authentication-Results` header showed no pass aligned with the `From` domain (a DMARC failure, for example), or **Require a passing header** is set and there was no trusted header. Open the message to see the verdicts. See [Sender checks](index.md#sender-checks). |
 | **Account not active** | no | The account is deactivated, locked, or a service account. |
 
 ### The issue and the project
