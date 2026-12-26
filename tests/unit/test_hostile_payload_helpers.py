@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from specivo.services.repository_delivery_intake import prune_payload, without_nul
+from specivo.services.repository_delivery_intake import decode_payload, prune_payload, without_unstorable_text
 from specivo.services.search_service import extract_forge_refs
 
 pytestmark = pytest.mark.unit
@@ -15,7 +17,7 @@ def test_nul_characters_go_from_strings_and_keys_at_any_depth():
     for _ in range(5000):  # deeper than a recursive walk could take
         nested = {"n": nested}
     payload = {"ti\x00tle": "Before\x00after", "list": ["a\x00", 1, None, {"k": "v\x00"}], "deep": nested}
-    cleaned = without_nul(payload)
+    cleaned = without_unstorable_text(payload)
     assert cleaned["title"] == "Beforeafter"
     assert cleaned["list"] == ["a", 1, None, {"k": "v"}]
     leaf = cleaned["deep"]
@@ -26,10 +28,41 @@ def test_nul_characters_go_from_strings_and_keys_at_any_depth():
     assert payload["ti\x00tle"] == "Before\x00after"
 
 
-def test_a_payload_without_nul_is_copied_unchanged():
-    payload = {"title": "Plain", "text": "a literal \\u0000 stays"}
-    assert without_nul(payload) == payload
-    assert without_nul(payload) is not payload
+def test_a_payload_with_nothing_to_drop_is_copied_unchanged():
+    payload = {"title": "Plain \U0001f600 emoji", "nested": {"n": [1, 2.5, None]}}
+    copied = without_unstorable_text(payload)
+    assert copied == payload
+    assert copied is not payload
+
+
+def test_a_literal_backslash_u0000_is_text_and_stays():
+    payload = {"text": "a literal \\u0000 stays"}
+    assert without_unstorable_text(payload) == payload
+
+
+def test_lone_surrogates_go_and_paired_characters_stay():
+    payload = json.loads('{"title": "a\\ud800b \\ud83d\\ude00", "\\udfffkey": 1}')
+    cleaned = without_unstorable_text(payload)
+    assert cleaned == {"title": "ab \U0001f600", "key": 1}
+
+
+def test_keys_that_differ_only_by_nul_keep_the_last_value():
+    assert without_unstorable_text({"a\x00": 1, "a": 2}) == {"a": 2}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b'{"n": NaN}', b'{"n": Infinity}', b'{"n": -Infinity}', b'{"n": 1e999}', b'{"a": [' * 600 + b"]}" * 600],
+    ids=["nan", "infinity", "minus-infinity", "overflow", "too-deep"],
+)
+def test_a_body_postgresql_cannot_store_is_unparsable(body):
+    assert decode_payload(body) is None
+
+
+def test_an_ordinary_body_decodes():
+    nested = b'{"a": [' * 20 + b'{"x": 1.5}' + b"]}" * 20
+    assert decode_payload(nested) is not None
+    assert decode_payload(b'{"number": 8, "ratio": 0.25}') == {"number": 8, "ratio": 0.25}
 
 
 def test_the_issue_object_is_dropped_only_from_other_events():

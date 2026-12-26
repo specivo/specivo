@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import re
 from collections.abc import Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -38,6 +40,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _EVENT_MAX_LENGTH = 50
+#: Arrays and objects nested deeper than this make a body unparsable (forges nest about ten deep).
+PAYLOAD_MAX_DEPTH = 512
+#: A NUL or a lone surrogate, which PostgreSQL text cannot hold, and their JSON escapes
+#: (an encoded surrogate pair also matches, which only costs a walk).
+_UNSTORABLE_CHARS = re.compile("[\x00\ud800-\udfff]")
+_UNSTORABLE_ESCAPE = re.compile(r"\\u(?:0000|[dD][89a-fA-F])")
 # Per-commit lists that can be large and are not needed afterwards.
 _PRUNED_COMMIT_KEYS = ("added", "removed", "modified")
 
@@ -45,13 +53,13 @@ _PRUNED_COMMIT_KEYS = ("added", "removed", "modified")
 def prune_payload(payload: dict[str, Any], *, issue_text: bool = True) -> dict[str, Any]:
     """The payload as stored on the delivery: no per-commit file lists, no NUL characters.
 
-    PostgreSQL refuses ``\\u0000`` in ``jsonb``, and a signed body may hold it,
-    so it is dropped from every string and key. Without *issue_text* the
+    PostgreSQL refuses ``\\u0000`` and lone surrogates in ``jsonb``, and a
+    signed body may hold them, so they are dropped from every string and key. Without *issue_text* the
     ``issue`` object goes too: an event of another kind never reads it, and a
     captured ``issues`` body sent under another event name must not keep
     someone else's text.
     """
-    pruned = without_nul(payload)
+    pruned = without_unstorable_text(payload)
     if not issue_text:
         pruned.pop("issue", None)
     for key in ("commits",):
@@ -62,13 +70,54 @@ def prune_payload(payload: dict[str, Any], *, issue_text: bool = True) -> dict[s
     return pruned
 
 
-def without_nul(payload: dict[str, Any]) -> dict[str, Any]:
-    """A copy of *payload* with NUL characters dropped from every string and key; *payload* if it has none.
+def decode_payload(body: bytes) -> Any:
+    """The body's JSON, or None when it is not JSON PostgreSQL could store.
 
-    Walked with a stack, not recursion: the endpoint accepts nesting deeper
-    than a recursive walk could take.
+    ``NaN`` and ``Infinity`` (also a number too large for a float) have no
+    ``jsonb`` form, and neither has nesting deeper than
+    :data:`PAYLOAD_MAX_DEPTH`, which no forge sends; such a body is read as
+    unparsable, so the delivery fails with a 400 instead of a 500.
     """
-    if "\\u0000" not in json.dumps(payload):
+    try:
+        payload = json.loads(body, parse_constant=_no_constant, parse_float=_finite_float)
+    except ValueError, UnicodeDecodeError, RecursionError:
+        return None
+    return None if _too_deep(payload, PAYLOAD_MAX_DEPTH) else payload
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(f"{name} has no JSON value")
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("a number too large for a float")
+    return value
+
+
+def _too_deep(payload: Any, limit: int) -> bool:
+    """Whether *payload* nests deeper than *limit* arrays and objects; walked with a stack."""
+    stack: list[tuple[Any, int]] = [(payload, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, dict | list):
+            if depth > limit:
+                return True
+            children = item.values() if isinstance(item, dict) else item
+            stack.extend((child, depth + 1) for child in children)
+    return False
+
+
+def without_unstorable_text(payload: dict[str, Any]) -> dict[str, Any]:
+    """A copy of *payload* without NUL characters and lone surrogates in any string or key.
+
+    PostgreSQL refuses both in ``jsonb`` and text, and a JSON body may hold
+    them as ``\\u0000`` or an unpaired ``\\ud800``. When the encoded payload
+    shows neither escape, the copy is shallow. A NUL that only joins two keys
+    into one keeps the last value. Walked with a stack, not recursion.
+    """
+    if not _UNSTORABLE_ESCAPE.search(json.dumps(payload)):
         return dict(payload)
     root: list[Any] = [payload]
     stack: list[tuple[Any, Any]] = [(root, 0)]
@@ -76,9 +125,9 @@ def without_nul(payload: dict[str, Any]) -> dict[str, Any]:
         container, key = stack.pop()
         item = container[key]
         if isinstance(item, str):
-            container[key] = item.replace("\x00", "")
+            container[key] = _UNSTORABLE_CHARS.sub("", item)
         elif isinstance(item, dict):
-            copy = {k.replace("\x00", ""): v for k, v in item.items()}
+            copy = {_UNSTORABLE_CHARS.sub("", k): v for k, v in item.items()}
             container[key] = copy
             stack.extend((copy, k) for k in copy)
         elif isinstance(item, list):
