@@ -88,19 +88,24 @@ class TestSidebarLink:
         row = _sidebar(text)
         hrefs = re.findall(r'href="([^"]*)"', row)
         assert hrefs == [BUILT_URL, "https://forge.example.com/casey-example"]
-        for anchor in re.findall(r"<a [^>]*>", row):
+        anchors = re.findall(r"<a [^>]*>", row)
+        assert len(anchors) == 2
+        for anchor in anchors:
             assert 'target="_blank"' in anchor and 'rel="noopener noreferrer"' in anchor
         assert "example-org/widgets#8" in row
 
-    @pytest.mark.parametrize("login", ['"><svg onload=alert(1)>', "javascript:alert(1)", "../../admin", "casey‮elpmaxe"])
+    @pytest.mark.parametrize(
+        "login", ['"><svg onload=alert(1)>', "javascript:alert(1)", "../../admin", "casey\u202eelpmaxe"]
+    )
     async def test_a_hostile_login_shows_as_unknown_without_a_link(self, client, db_session, mirror, queued, login):
         integration = await connect(client, db_session, mirror)
         await deliver(client, db_session, mirror, integration, issues_payload(login=login), queued)
         page = await _page(client, mirror.alice, "/issue/GHMIR-1/")
         row = _sidebar(page.text)
+        # The login fails the forge's own rule, so it is stored as "unknown": plain text, no profile link.
         assert re.findall(r'href="([^"]*)"', row) == [BUILT_URL]
-        assert "unknown" in row
-        assert "<svg onload" not in row and "javascript:" not in row and "‮" not in row
+        assert re.search(r'data-testid="issue-mirror-reporter".*?<span>unknown</span>', row, re.S)
+        assert "<svg onload" not in row and "javascript:" not in row and "\u202e" not in row
 
     async def test_anonymous_readers_of_a_public_project_see_only_built_links(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)
@@ -129,9 +134,17 @@ class TestSidebarLink:
         private_block = block(mirror, notify_user_ids=[], private=True)
         integration = await connect(client, db_session, mirror, mirror_block=private_block)
         await deliver(client, db_session, mirror, integration, issues_payload(title="hiddenmarker"), queued)
-        page = await _page(client, mirror.bob, "/issue/GHMIR-1/")
+        (issue,) = await mirrored_issues(db_session, mirror.project)
+        assert issue.is_private
+        page = await _page(client, mirror.bob, f"/issue/{issue.display_key}/")
         assert page.status_code in (403, 404)
         assert "example-org/widgets#8" not in page.text and "hiddenmarker" not in page.text
+
+        # Positive control: a reader who may see private issues gets the row.
+        await _give_private_reader(db_session, mirror, mirror.bob)
+        page = await _page(client, mirror.bob, f"/issue/{issue.display_key}/")
+        assert page.status_code == 200
+        assert "example-org/widgets#8" in _sidebar(page.text)
 
 
 class TestSetupPanel:
@@ -161,15 +174,20 @@ class TestSetupPanel:
     async def test_a_member_without_manage_project_gets_no_panel_or_its_data(self, client, db_session, mirror, queued):
         await connect(client, db_session, mirror)
         page = await _page(client, mirror.alice, f"/projects/{mirror.project.key}/settings/")
+        assert page.status_code == 403
         assert 'id="sp-issue-mirror-data"' not in page.text
-        assert "projectIssueMirror" not in page.text
-        assert mirror.secrets and all(secret not in page.text for secret in mirror.secrets.values())
+        listed = await client.get(repositories_path(mirror.project), headers=await login_headers(client, "ghm_alice"))
+        assert listed.status_code == 403
+        assert mirror.secrets and all(
+            secret not in page.text and secret not in listed.text for secret in mirror.secrets.values()
+        )
 
     async def test_the_settings_page_never_carries_the_secret(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)
         page = await _page(client, mirror.manager, f"/projects/{mirror.project.key}/settings/")
         assert page.status_code == 200
         assert mirror.secrets[integration.id] not in page.text
+        assert "secret" not in _script_json(page.text, "sp-issue-mirror-data")
 
 
 class TestStatusLine:
@@ -197,6 +215,7 @@ class TestStatusLine:
 
         page = await _page(client, mirror.manager, f"/projects/{mirror.project.key}/settings/")
         assert page.status_code == 200
+        assert public.display_key in html.unescape(page.text)
         assert private.display_key not in html.unescape(page.text)
 
         # A manager who may see private issues gets the newest one.
@@ -204,6 +223,8 @@ class TestStatusLine:
         listed = await client.get(repositories_path(mirror.project), headers=mirror.headers)
         (out,) = listed.json()
         assert out["issue_mirror_status"]["last_issue"]["key"] == private.display_key
+        page = await _page(client, mirror.manager, f"/projects/{mirror.project.key}/settings/")
+        assert private.display_key in html.unescape(page.text)
 
     async def test_the_status_line_carries_no_outsider_text(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)
@@ -216,6 +237,9 @@ class TestStatusLine:
             queued,
         )
         listed = await client.get(repositories_path(mirror.project), headers=mirror.headers)
+        (out,) = listed.json()
+        assert out["issue_mirror_status"]["last_issue"]["key"] == "GHMIR-1"
         assert "statusmarker" not in listed.text
         page = await _page(client, mirror.manager, f"/projects/{mirror.project.key}/settings/")
+        assert page.status_code == 200
         assert "statusmarker" not in page.text
