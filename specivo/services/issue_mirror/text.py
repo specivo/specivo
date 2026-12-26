@@ -21,6 +21,7 @@ A public repository lets anyone write text that ends up in the tracker. So:
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from specivo.core.constants import ISSUE_MIRROR_SUBJECT_MAX_CHARS
@@ -61,10 +62,23 @@ def profile_url(host: str, login: str | None) -> str | None:
     return f"https://{host}/{login}"
 
 
+#: Characters of a visible class that render as nothing: the Hangul fillers and the blank Braille pattern.
+_BLANK_LETTERS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
+def _shows(char: str) -> bool:
+    return unicodedata.category(char)[0] not in "CZM" and char not in _BLANK_LETTERS
+
+
 def subject(event: ForgeIssueEvent, provider: str) -> str:
-    """The issue's subject: the title neutralised and cut, or "GitHub issue #<n>" for a blank one."""
+    """The issue's subject: the title neutralised and cut, or "GitHub issue #<n>" for a blank one.
+
+    A title is blank when nothing in it shows: only spaces, control, format
+    and combining characters (zero-width, bidi marks, variation selectors)
+    and the fillers that render as nothing (:data:`_BLANK_LETTERS`).
+    """
     title = " ".join(event.title.split())
-    if not title:
+    if not any(_shows(char) for char in title):
         return _("{provider} issue #{number}").format(provider=provider_label(provider), number=event.number)
     return neutralise_mentions(title)[:ISSUE_MIRROR_SUBJECT_MAX_CHARS]
 

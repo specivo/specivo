@@ -90,7 +90,7 @@ class TestPrivateMirroredIssue:
         hidden = await client.get(f"/api/v1/issues/{issue.display_key}/development/", headers=_bearer(mirror.alice))
         assert hidden.status_code in (403, 404)
 
-    @pytest.mark.parametrize("query", ["GHMIR-1", REF, MARKER, REPORTER, "GitHub #8", "#8"])
+    @pytest.mark.parametrize("query", ["GHMIR-1", REF, MARKER, REPORTER, "GitHub #8", "#8", "bug #8"])
     async def test_search(self, client, db_session, mirror, queued, query):
         _, issue = await _private_issue(client, db_session, mirror, queued)
         svc = SearchService()
@@ -106,12 +106,7 @@ class TestPrivateMirroredIssue:
             shown, _total, _ = await svc.search(db_session, query, user=mirror.bob)
             assert issue.display_key in [r.title for r in shown]
 
-    @pytest.mark.parametrize("query", [REF, "GitHub #8"])
-    @pytest.mark.xfail(
-        strict=True,
-        reason="LOW finding (function, not privacy): the issue_source_refs row 'owner/repo#8' is never matched "
-        "by search, neither as written nor as '<system> #<n>', so the GitHub number does not find the issue",
-    )
+    @pytest.mark.parametrize("query", [REF, "GitHub #8", "#8", "bug #8"])
     async def test_a_reader_who_may_see_it_finds_it_by_the_github_number(
         self, client, db_session, mirror, queued, query
     ):
@@ -153,11 +148,6 @@ class TestPrivateMirroredIssue:
         shown = await client.get(f"/issue/{issue.display_key}/", cookies=_cookies(mirror.bob))
         assert shown.status_code == 200 and MARKER in shown.text
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="LOW finding: the Repositories tab status line names the key of the last mirrored issue "
-        "even when it is private and the manager may not see it",
-    )
     async def test_the_status_line_does_not_name_a_private_issue_its_reader_cannot_see(
         self, client, db_session, mirror, queued
     ):

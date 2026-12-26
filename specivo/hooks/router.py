@@ -38,7 +38,6 @@ server to server and the signature is the proof.
 
 from __future__ import annotations
 
-import json
 import logging
 import uuid
 from dataclasses import dataclass
@@ -67,6 +66,7 @@ from specivo.models.repository import (
 )
 from specivo.services.issue_mirror.intake import classify_issue_event
 from specivo.services.repository_delivery_intake import (
+    decode_payload,
     find_integration,
     other_repository,
     queue_processing,
@@ -240,10 +240,7 @@ async def receive_repository_webhook(
         # and do not spend the integration's budget.
         await _spend_integration_budget(request, response, integration)
     delivery_id = provider.delivery_id(request.headers, body)
-    try:
-        payload: Any = json.loads(body)
-    except ValueError, UnicodeDecodeError, RecursionError:
-        payload = None
+    payload: Any = decode_payload(body)
     verdict = _classify(provider, integration, event, payload)
     status, detail = verdict.status, verdict.detail
     if issue_event and status == DELIVERY_ACCEPTED:

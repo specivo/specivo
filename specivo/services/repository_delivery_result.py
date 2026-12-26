@@ -13,8 +13,11 @@ DETAIL_MAX_LENGTH = 1000
 
 
 def cut_detail(value: str | None, limit: int = DETAIL_MAX_LENGTH) -> str | None:
-    """*value* cut to *limit* characters (the delivery log's limit by default); None stays None."""
-    return None if value is None else value[:limit]
+    """*value* cut to *limit* characters (the delivery log's limit by default), without NUL; None stays None.
+
+    A detail can quote the payload (a repository name), and PostgreSQL text refuses NUL.
+    """
+    return None if value is None else value.replace("\x00", "")[:limit]
 
 
 @dataclass

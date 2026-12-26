@@ -145,13 +145,19 @@ class TestUnicodeInTitles:
     def test_a_title_of_spaces_falls_back(self):
         assert mirror_text.subject(_event(title=" \t\n  "), "github") == "GitHub issue #8"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="LOW finding: a title made only of format characters (zero-width, bidi) is kept as an "
-        "invisible subject instead of the 'GitHub issue #<n>' fallback",
-    )
     def test_a_title_of_only_invisible_characters_falls_back(self):
         assert mirror_text.subject(_event(title="​‍‮⁦"), "github") == "GitHub issue #8"
+
+    @pytest.mark.parametrize(
+        "title",
+        ["\u3164", "\u115f\u1160", "\uffa0", "\u2800\u2800", "\u034f", "\ufe0f\u200b"],
+        ids=["hangul-filler", "hangul-choseong-jungseong", "halfwidth-filler", "braille-blank", "cgj", "vs16"],
+    )
+    def test_a_title_of_blank_letters_or_marks_falls_back(self, title):
+        assert mirror_text.subject(_event(title=title), "github") == "GitHub issue #8"
+
+    def test_a_title_with_one_visible_letter_is_kept(self):
+        assert mirror_text.subject(_event(title="\u200bA\u3164"), "github").replace("\u200b", "").startswith("A")
 
     def test_bidi_and_zero_width_characters_do_not_hide_a_mention(self):
         for title in ("@‮ghm_bob", "@​ghm_bob", "‮@ghm_bob", "@⁦ghm_bob⁩"):

@@ -10,7 +10,10 @@ duplicate and changes nothing. Accepted rows are queued with
 
 from __future__ import annotations
 
+import json
 import logging
+import math
+import re
 from collections.abc import Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -37,19 +40,102 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _EVENT_MAX_LENGTH = 50
+#: Arrays and objects nested deeper than this make a body unparsable (forges nest about ten deep).
+PAYLOAD_MAX_DEPTH = 512
+#: A NUL or a lone surrogate, which PostgreSQL text cannot hold, and their JSON escapes
+#: (an encoded surrogate pair also matches, which only costs a walk).
+_UNSTORABLE_CHARS = re.compile("[\x00\ud800-\udfff]")
+_UNSTORABLE_ESCAPE = re.compile(r"\\u(?:0000|[dD][89a-fA-F])")
 # Per-commit lists that can be large and are not needed afterwards.
 _PRUNED_COMMIT_KEYS = ("added", "removed", "modified")
 
 
-def prune_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """The payload without per-commit file lists, as stored on the delivery."""
-    pruned = dict(payload)
+def prune_payload(payload: dict[str, Any], *, issue_text: bool = True) -> dict[str, Any]:
+    """The payload as stored on the delivery: no per-commit file lists, no NUL characters.
+
+    PostgreSQL refuses ``\\u0000`` and lone surrogates in ``jsonb``, and a
+    signed body may hold them, so they are dropped from every string and key. Without *issue_text* the
+    ``issue`` object goes too: an event of another kind never reads it, and a
+    captured ``issues`` body sent under another event name must not keep
+    someone else's text.
+    """
+    pruned = without_unstorable_text(payload)
+    if not issue_text:
+        pruned.pop("issue", None)
     for key in ("commits",):
         if isinstance(pruned.get(key), list):
             pruned[key] = [_prune_commit(c) for c in pruned[key]]
     if isinstance(pruned.get("head_commit"), dict):
         pruned["head_commit"] = _prune_commit(pruned["head_commit"])
     return pruned
+
+
+def decode_payload(body: bytes) -> Any:
+    """The body's JSON, or None when it is not JSON PostgreSQL could store.
+
+    ``NaN`` and ``Infinity`` (also a number too large for a float) have no
+    ``jsonb`` form, and neither has nesting deeper than
+    :data:`PAYLOAD_MAX_DEPTH`, which no forge sends; such a body is read as
+    unparsable, so the delivery fails with a 400 instead of a 500.
+    """
+    try:
+        payload = json.loads(body, parse_constant=_no_constant, parse_float=_finite_float)
+    except ValueError, UnicodeDecodeError, RecursionError:
+        return None
+    return None if _too_deep(payload, PAYLOAD_MAX_DEPTH) else payload
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(f"{name} has no JSON value")
+
+
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("a number too large for a float")
+    return value
+
+
+def _too_deep(payload: Any, limit: int) -> bool:
+    """Whether *payload* nests deeper than *limit* arrays and objects; walked with a stack."""
+    stack: list[tuple[Any, int]] = [(payload, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, dict | list):
+            if depth > limit:
+                return True
+            children = item.values() if isinstance(item, dict) else item
+            stack.extend((child, depth + 1) for child in children)
+    return False
+
+
+def without_unstorable_text(payload: dict[str, Any]) -> dict[str, Any]:
+    """A copy of *payload* without NUL characters and lone surrogates in any string or key.
+
+    PostgreSQL refuses both in ``jsonb`` and text, and a JSON body may hold
+    them as ``\\u0000`` or an unpaired ``\\ud800``. When the encoded payload
+    shows neither escape, the copy is shallow. A NUL that only joins two keys
+    into one keeps the last value. Walked with a stack, not recursion.
+    """
+    if not _UNSTORABLE_ESCAPE.search(json.dumps(payload)):
+        return dict(payload)
+    root: list[Any] = [payload]
+    stack: list[tuple[Any, Any]] = [(root, 0)]
+    while stack:
+        container, key = stack.pop()
+        item = container[key]
+        if isinstance(item, str):
+            container[key] = _UNSTORABLE_CHARS.sub("", item)
+        elif isinstance(item, dict):
+            copy = {_UNSTORABLE_CHARS.sub("", k): v for k, v in item.items()}
+            container[key] = copy
+            stack.extend((copy, k) for k in copy)
+        elif isinstance(item, list):
+            items = list(item)
+            container[key] = items
+            stack.extend((items, i) for i in range(len(items)))
+    stored: dict[str, Any] = root[0]
+    return stored
 
 
 def _prune_commit(commit: Any) -> Any:
@@ -89,6 +175,14 @@ async def find_integration(session: AsyncSession, provider: str, public_id: Any)
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
+def _reads_issue(integration: RepositoryIntegration, event: str) -> bool:
+    """Whether processing a delivery of *event* reads the payload's ``issue`` object (issue events only)."""
+    from specivo.hooks.development import KIND_ISSUE
+    from specivo.hooks.providers import get_provider
+
+    return get_provider(integration.provider).event_kind(event) == KIND_ISSUE
+
+
 async def record_delivery(
     session: AsyncSession,
     integration: RepositoryIntegration,
@@ -115,7 +209,7 @@ async def record_delivery(
     """
     now = utcnow()
     accepted = status == DELIVERY_ACCEPTED
-    stored_payload = None if payload is None else prune_payload(payload)
+    stored_payload = None if payload is None else prune_payload(payload, issue_text=_reads_issue(integration, event))
     first_due = now + timedelta(seconds=REPOSITORY_SWEEP_AGE_SECONDS) if accepted else None
     stmt = (
         pg_insert(RepositoryDelivery)
