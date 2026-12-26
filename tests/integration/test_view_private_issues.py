@@ -303,9 +303,10 @@ async def test_archived_project_keeps_the_rule(db_session: AsyncSession, world: 
     for name in ("holder", "plain"):
         clause = await _svc.visible_issues_clause(db_session, world.users[name])
         ids = set(await db_session.scalars(select(Issue.id).where(Issue.project_id == world.project.id, clause)))
-        pub_seen = world.pub.id in ids
-        # Whatever an archived project shows, a holder sees its private issue exactly when its public one.
-        assert (world.priv.id in ids) is (pub_seen and name == "holder"), name
+        # An archived project stays readable to its members ...
+        assert world.pub.id in ids, name
+        # ... and only the holder sees the private issue there.
+        assert (world.priv.id in ids) is (name == "holder"), name
 
 
 async def test_public_project_non_members_never_reach_the_permission(db_session: AsyncSession, world: World) -> None:
@@ -373,7 +374,8 @@ async def test_rest_list_and_detail(client: AsyncClient, world: World, name: str
 async def test_rest_key_limited_to_another_project_sees_nothing(client: AsyncClient, world: World) -> None:
     headers = await _bearer(client, world, "holder_limited")
     listed = await client.get(f"/api/v1/projects/{world.project.key}/issues/?status=all", headers=headers)
-    assert listed.status_code in (403, 404) or world.pub.display_key not in listed.text
+    # A project outside the key's limit does not exist for the key.
+    assert listed.status_code == 404, listed.text
     assert world.priv.display_key not in listed.text
     detail = await client.get(f"/api/v1/issues/{world.priv.display_key}/", headers=headers)
     assert detail.status_code == 404
