@@ -128,6 +128,12 @@ class RepositoryIntegration(Base, TimestampMixin):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     last_delivery_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # The forge's id of the repository, as text: taken from the first verified
+    # ``ping`` or ``issues`` delivery, then checked on every delivery that
+    # names one. Cleared when the provider, repository or URL changes.
+    external_repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # ``repository.private`` of the latest verified delivery; None before the first one.
+    external_repo_private: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     def __repr__(self) -> str:
         return f"<RepositoryIntegration id={self.id} provider={self.provider} repo={self.repo_full_name!r}>"
@@ -137,9 +143,10 @@ class RepositoryDelivery(Base):
     """One webhook delivery received for an integration.
 
     ``payload`` is kept for processing and the delivery log, without the
-    per-commit file lists. ``provider`` is the forge that sent it: an
-    integration's provider can change, and old rows keep theirs. Rows older
-    than the retention period are pruned by the scheduled cleanup.
+    per-commit file lists (and cleared once an ``issues`` delivery is done).
+    ``provider`` is the forge that sent it: an integration's provider can
+    change, and old rows keep theirs. Rows older than the retention period are
+    pruned by the scheduled cleanup, except accepted ones still waiting.
     """
 
     __tablename__ = "repository_deliveries"
@@ -149,10 +156,10 @@ class RepositoryDelivery(Base):
         CheckConstraint(_in("provider", PROVIDERS), name="ck_repository_deliveries_provider"),
         # The delivery log, newest first; also serves as the FK index.
         Index("ix_repository_deliveries_integration_received", "integration_id", text("received_at DESC")),
-        # The sweeper looks for accepted rows that were never processed.
+        # The sweeper claims accepted rows that are due (see repository_delivery_retry).
         Index(
-            "ix_repository_deliveries_accepted_received",
-            "received_at",
+            "ix_repository_deliveries_accepted_next_attempt",
+            "next_attempt_at",
             postgresql_where=text("status = 'accepted'"),
         ),
         Index("ix_repository_deliveries_received_at", "received_at"),
@@ -171,6 +178,12 @@ class RepositoryDelivery(Base):
     payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Tries the sweeper has claimed (the first, queued by the endpoint, is not counted).
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # When an accepted row is due again: after a lost task, a failed try, or the hourly window.
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A fixed code for the outcome (``backlog_full``, ``temporary_error``, ...), never text from the payload.
+    reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     def __repr__(self) -> str:
         return f"<RepositoryDelivery id={self.id} event={self.event!r} status={self.status}>"

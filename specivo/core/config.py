@@ -680,6 +680,10 @@ class Settings(BaseSettings):
     git_hook_max_body_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
     git_hook_rate_limit_per_minute: int = Field(default=120, ge=1)
     git_hook_unknown_rate_limit_per_minute: int = Field(default=30, ge=1)
+    # New issues one repository integration may mirror per hour; deliveries
+    # beyond wait for the next window. Kept in Valkey, so it applies only with
+    # RATE_LIMIT_ENABLED on.
+    issue_mirror_issues_per_hour: int = Field(default=60, ge=1)
 
     # AI usage ingest (``/api/v1/ai-usage/ingest``): batches per minute per account.
     ai_usage_ingest_rate_limit_per_minute: int = Field(default=60, ge=1)

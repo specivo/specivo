@@ -59,6 +59,8 @@ class NotificationKind(StrEnum):
 
     MENTION = "mention"
     ASSIGNMENT = "assignment"
+    # A new issue the user was named to hear about (the notify list of issue mirroring).
+    NEW_ISSUE = "new_issue"
     COMMENT = "comment"
     STATUS_CHANGE = "status_change"
     ISSUE_CHANGE = "issue_change"
@@ -74,6 +76,8 @@ class NotificationReason(StrEnum):
 
     MENTIONED = "mentioned"
     ASSIGNED = "assigned"
+    # On the notify list of the repository whose issue was mirrored.
+    MIRRORED = "mirrored"
     REPLY = "reply"
     AUTHOR = "author"
     WATCHING = "watching"
@@ -100,6 +104,7 @@ CATEGORIES: tuple[str, ...] = tuple(c.value for c in NotificationCategory)
 _KIND_CATEGORY: dict[str, NotificationCategory] = {
     NotificationKind.MENTION: NotificationCategory.DIRECT,
     NotificationKind.ASSIGNMENT: NotificationCategory.DIRECT,
+    NotificationKind.NEW_ISSUE: NotificationCategory.DIRECT,
     NotificationKind.COMMENT: NotificationCategory.COMMENTS,
     NotificationKind.STATUS_CHANGE: NotificationCategory.CHANGES,
     NotificationKind.ISSUE_CHANGE: NotificationCategory.CHANGES,
