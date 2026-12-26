@@ -142,7 +142,8 @@ class RealtimeRuntime:
         self.open_session = open_session
         self.unauthenticated: Counter[str] = Counter()
         self._recheck: asyncio.Task[None] | None = None
-        self._reconnect_checks: set[asyncio.Task[None]] = set()
+        self._reconnect_check: asyncio.Task[None] | None = None
+        self._recheck_again = False
 
     async def start(self) -> None:
         await self.hub.start()
@@ -151,7 +152,7 @@ class RealtimeRuntime:
         self._recheck = asyncio.create_task(self._recheck_loop(), name="realtime-session-recheck")
 
     async def stop(self) -> None:
-        """Stop the broker and the re-check, then close every socket with 1001."""
+        """Stop the broker and the re-checks (periodic and after a reconnect), then close every socket with 1001."""
         if self.broker is not None:
             await self.broker.stop()
         if self._recheck is not None:
@@ -159,31 +160,40 @@ class RealtimeRuntime:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._recheck
             self._recheck = None
-        for task in list(self._reconnect_checks):
-            task.cancel()
-        await asyncio.gather(*self._reconnect_checks, return_exceptions=True)
+        if self._reconnect_check is not None:
+            self._reconnect_check.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._reconnect_check
+            self._reconnect_check = None
         await self.hub.close()
 
     def on_broker_reconnect(self) -> None:
         """The broker is back: anything published while it was away is lost.
 
-        Every grant is read again, every client is told to refetch, and the
-        session re-check runs now instead of at its next tick, so a session
-        revoked or a user disabled meanwhile is closed. Synchronous, as the
-        broker's callbacks must be: the re-check runs as a task.
+        Every grant is marked stale (read again before its next delivery),
+        every client is told to refetch, and the session re-check runs now
+        instead of at its next tick, so a session revoked or a user disabled
+        meanwhile is closed. Synchronous, as the broker's callbacks must be: the
+        re-check runs as a task, one at a time; a reconnect during it has it
+        run once more (a flapping broker does not stack re-checks).
         """
         self.hub.resync_all()
-        task = asyncio.get_running_loop().create_task(
+        if self._reconnect_check is not None and not self._reconnect_check.done():
+            self._recheck_again = True
+            return
+        self._reconnect_check = asyncio.get_running_loop().create_task(
             self._recheck_after_reconnect(), name="realtime-reconnect-recheck"
         )
-        self._reconnect_checks.add(task)
-        task.add_done_callback(self._reconnect_checks.discard)
 
     async def _recheck_after_reconnect(self) -> None:
-        try:
-            await self.recheck_sessions()
-        except Exception:
-            logger.exception("Realtime session re-check after a broker reconnect failed")
+        while True:
+            self._recheck_again = False
+            try:
+                await self.recheck_sessions()
+            except Exception:
+                logger.exception("Realtime session re-check after a broker reconnect failed")
+            if not self._recheck_again:
+                return
 
     # -- unauthenticated sockets per client address ----------------------
 

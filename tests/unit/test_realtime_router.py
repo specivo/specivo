@@ -91,8 +91,53 @@ async def test_reconnect_resyncs_and_rechecks_sessions(monkeypatch, caplog):
     monkeypatch.setattr(runtime, "recheck_sessions", failing_recheck)
     runtime.on_broker_reconnect()
     assert calls == ["resync"]  # the re-check runs as a task, after the callback returns
-    await asyncio.gather(*runtime._reconnect_checks)
-    await asyncio.sleep(0)  # the done callback drops the task
+    assert runtime._reconnect_check is not None
+    await runtime._reconnect_check
     assert calls == ["resync", "recheck"]
     assert "after a broker reconnect failed" in caplog.text
-    assert not runtime._reconnect_checks
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_reconnects_during_a_recheck_run_it_once_more(monkeypatch):
+    runtime = create_runtime(with_broker=False)
+    monkeypatch.setattr(runtime.hub, "resync_all", lambda: None)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    runs = 0
+
+    async def slow_recheck() -> int:
+        nonlocal runs
+        runs += 1
+        started.set()
+        await release.wait()
+        return 0
+
+    monkeypatch.setattr(runtime, "recheck_sessions", slow_recheck)
+    runtime.on_broker_reconnect()
+    first = runtime._reconnect_check
+    await started.wait()
+    runtime.on_broker_reconnect()
+    runtime.on_broker_reconnect()
+    assert runtime._reconnect_check is first  # no second task
+    release.set()
+    assert first is not None
+    await first
+    assert runs == 2
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_stop_cancels_a_reconnect_recheck(monkeypatch):
+    runtime = create_runtime(with_broker=False)
+    monkeypatch.setattr(runtime.hub, "resync_all", lambda: None)
+
+    async def endless() -> int:
+        await asyncio.Event().wait()
+        return 0
+
+    monkeypatch.setattr(runtime, "recheck_sessions", endless)
+    runtime.on_broker_reconnect()
+    task = runtime._reconnect_check
+    await asyncio.sleep(0)
+    await runtime.stop()
+    assert task is not None and task.cancelled()
+    assert runtime._reconnect_check is None

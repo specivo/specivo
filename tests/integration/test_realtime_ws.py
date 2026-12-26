@@ -757,7 +757,7 @@ class TestBrokerReconnect:
             assert await ended.wait_closed() == 4401
             await alive.receive_type("resync")
 
-    async def test_reconnect_reads_every_grant_again(
+    async def test_reconnect_reads_every_grant_again_before_delivery(
         self, client: AsyncClient, db_session: AsyncSession, world, runtime
     ):
         async with (
@@ -775,12 +775,12 @@ class TestBrokerReconnect:
             await db_session.commit()
             clear_role_cache(db_session)
             runtime.on_broker_reconnect()
-            lost = await removed.receive_type("unsubscribed")
-            assert lost["payload"] == {"topic": "project:RWS", "reason": "forbidden"}
             await removed.receive_type("resync")
             await kept.receive_type("resync")
             await publish_now(issue_event(world["issues"][0]))
             await kept.receive_type("issue.updated")
+            lost = await removed.receive_type("unsubscribed")  # read again before delivery
+            assert lost["payload"] == {"topic": "project:RWS", "reason": "forbidden"}
             await removed.expect_nothing()
 
 
