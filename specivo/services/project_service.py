@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 # the admin archive and unarchive actions.
 _UPDATABLE_STATUSES = frozenset({1, 5})
 _PROJECT_STATUS_ARCHIVED = 9
+_PROJECT_STATUS_ACTIVE = 1
 
 # Default modules enabled for every new project
 _DEFAULT_MODULES = ("issue_tracking", "wiki", "time_tracking", "meetings")
@@ -525,6 +526,9 @@ class ProjectService:
                     status_code=422,
                 )
             project.status = data.status
+            # A closed project has no anonymous role (``anonymous_role``).
+            access_changed(session, project_id=project.id)
+            clear_role_cache(session)
         if data.color is not None:
             project.color = data.color
         settings_changes = build_settings_changes(data) | await _concept_extraction_changes(
@@ -550,6 +554,21 @@ class ProjectService:
             return await self._move(session, project, data.parent_id, actor, request)
 
         session.add(project)
+        await session.flush()
+        await session.refresh(project)
+        return project
+
+    async def set_archived(self, session: AsyncSession, project: Project, archived: bool) -> Project:
+        """Archive *project*, or restore it to active. The caller checks the actor is an administrator.
+
+        A real change re-reads the live grants of the project: only an active
+        project has an anonymous role (``anonymous_role``).
+        """
+        status = _PROJECT_STATUS_ARCHIVED if archived else _PROJECT_STATUS_ACTIVE
+        if project.status != status:
+            project.status = status
+            access_changed(session, project_id=project.id)
+            clear_role_cache(session)
         await session.flush()
         await session.refresh(project)
         return project
