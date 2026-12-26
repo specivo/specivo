@@ -73,7 +73,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.email_address import email_matches, email_taken_by, same_stored_address
+from specivo.core.email_address import email_matches, email_taken_by, same_stored_address, stored_email
 from specivo.core.utils import utcnow
 from specivo.models.scim import ScimResource
 from specivo.models.sso import SsoProvider, UserIdentity
@@ -161,9 +161,10 @@ def _text_claim(claims: Mapping[str, Any], provider: SsoProvider, key: str, limi
 
 def _email_from(claims: Mapping[str, Any], provider: SsoProvider) -> str | None:
     email = _text_claim(claims, provider, "email_claim", _MAX_EMAIL_LENGTH)
-    # Only a plausible address; anything else is treated as missing.
+    # Only a plausible address, its domain in A-labels (the stored form, so
+    # either IDNA form finds the same account); anything else is treated as missing.
     if email is not None and "@" in email and " " not in email:
-        return email
+        return stored_email(email)
     return None
 
 

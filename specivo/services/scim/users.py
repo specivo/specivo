@@ -53,7 +53,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.email_address import email_matches, email_taken_by, same_stored_address
+from specivo.core.email_address import email_matches, email_taken_by, same_stored_address, stored_email
 from specivo.core.utils import utcnow
 from specivo.models.auth import PasswordResetToken
 from specivo.models.scim import ScimResource
@@ -159,7 +159,8 @@ class ScimUserService:
         if comparison.attribute == "id":
             return ScimResource.scim_id == value
         if comparison.attribute == "emails.value":
-            return email_matches(User.email, value)
+            # Either IDNA form of the domain finds the account (stored in A-labels).
+            return email_matches(User.email, stored_email(value) or value)
         raise ScimError.invalid_filter("Filtering on this attribute is not supported.")  # pragma: no cover
 
     async def search(

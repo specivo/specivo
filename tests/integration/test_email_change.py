@@ -227,6 +227,39 @@ async def test_taken_address_answers_the_same_and_sends_no_link(
     assert second.details["address_in_use"] is True
 
 
+async def test_u_label_of_a_taken_address_is_taken(auth_client: AsyncClient, db_session: AsyncSession) -> None:
+    """The other IDNA form of an address in use is the same address: no link is sent."""
+    await _user(db_session, login="emcidnowner", email="emc-idn-owner@xn--bcher-kva.example")
+
+    resp, [note] = await _request(auth_client, "emc-idn-owner@b\u00fccher.example")
+
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["pending"]["new_email"] == "emc-idn-owner@xn--bcher-kva.example"
+    assert not _TOKEN_RE.search(note["text"])
+    [requested] = await _events(db_session, AuditEvent.EMAIL_CHANGE_REQUESTED)
+    assert requested.details["address_in_use"] is True
+
+
+async def test_new_address_is_stored_with_its_domain_in_a_labels(
+    auth_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    user: User = auth_client.state.user  # type: ignore[attr-defined]
+    _resp, [mail] = await _request(auth_client, "Emc-Idn-New@B\u00dcCHER.example")
+    assert mail["to"] == "Emc-Idn-New@xn--bcher-kva.example"
+    with patch(DELAY):
+        confirmed = await auth_client.post(CONFIRM, json={"token": _token_in(mail)})
+    assert confirmed.status_code == 200, confirmed.text
+    await db_session.refresh(user)
+    assert user.email == "Emc-Idn-New@xn--bcher-kva.example"
+
+
+async def test_address_with_a_domain_that_cannot_be_encoded_is_refused(auth_client: AsyncClient) -> None:
+    resp, mails = await _request(auth_client, "emc-idn@\u2603.example")
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["errors"][0]["field"] == "new_email"
+    assert mails == []
+
+
 async def test_address_taken_between_request_and_confirmation(
     auth_client: AsyncClient, db_session: AsyncSession
 ) -> None:
@@ -371,6 +404,14 @@ async def test_commit_matching_uses_the_new_address_only_after_confirmation(
 # ---------------------------------------------------------------------------
 
 
+async def test_commit_matching_finds_either_idna_form(db_session: AsyncSession) -> None:
+    user = await _user(
+        db_session, login="emcidncommit", email="emc-idn-commit@xn--bcher-kva.example", email_verified_at=utcnow()
+    )
+    matched = await _matched_users(db_session, ["EMC-idn-commit@b\u00fccher.example"])
+    assert list(matched.values()) == [user.id]
+
+
 async def test_mails_render_without_a_request(db_session: AsyncSession) -> None:
     user = await _user(db_session, login="emcsvc", email="emc-svc@example.com", language="th")
     service = EmailChangeService()
@@ -436,6 +477,21 @@ async def test_admin_change_refuses_a_taken_address(
     delay.assert_not_called()
     await db_session.refresh(target)
     assert target.email == "emc-target2@example.com"
+
+
+async def test_admin_change_refuses_the_u_label_of_a_taken_address(
+    admin_browser_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    target = await _user(db_session, login="emcidntarget", email="emc-idn-target@example.com")
+    await _user(db_session, login="emcidnother", email="emc-idn-other@xn--bcher-kva.example")
+    with patch(DELAY) as delay:
+        resp = await admin_browser_client.patch(
+            f"/api/v1/admin/users/{target.id}/email/", json={"email": "emc-idn-other@b\u00fccher.example"}
+        )
+    assert resp.status_code == 409
+    delay.assert_not_called()
+    await db_session.refresh(target)
+    assert target.email == "emc-idn-target@example.com"
 
 
 async def test_admin_web_form_changes_the_address(admin_browser_client: AsyncClient, db_session: AsyncSession) -> None:

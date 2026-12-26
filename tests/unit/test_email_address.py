@@ -6,11 +6,14 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from specivo.core.email_address import (
+    STORED_MAX,
     ascii_lower,
+    email_lookup_key,
     email_matches,
     email_taken_by,
     same_address,
     same_stored_address,
+    stored_email,
 )
 from specivo.models.user import User
 
@@ -64,3 +67,40 @@ def test_email_taken_by_uses_the_index_expression_on_both_sides() -> None:
     clause = email_taken_by(User.email, "\u0130van@example.com")
     sql = str(clause.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert sql == "lower(users.email) = lower('\u0130van@example.com')"
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [
+        ("Kate@B\u00fccher.Example", "Kate@xn--bcher-kva.example"),
+        ("Kate@XN--BCHER-KVA.example", "Kate@xn--bcher-kva.example"),
+        ("kate@xn--bcher-kva.example", "kate@xn--bcher-kva.example"),
+        ("Kate@Example.COM.", "Kate@example.com"),
+        (f"{KELVIN}ate@example.com", f"{KELVIN}ate@example.com"),
+        ('"a@b"@b\u00fccher.example', '"a@b"@xn--bcher-kva.example'),
+    ],
+    ids=["u-label", "a-label-upper", "a-label", "ascii-case-trailing-dot", "kelvin-local-kept", "quoted-local"],
+)
+def test_stored_email_writes_the_domain_in_a_labels_and_keeps_the_local_part(value: str, stored: str) -> None:
+    assert stored_email(value) == stored
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["kate@\u2603.example", "kate@a\u200db.example", "no-address", "@example.com", "kate@"],
+    ids=["symbol-domain", "zero-width-joiner", "no-at", "no-local", "no-domain"],
+)
+def test_stored_email_is_none_when_the_domain_cannot_be_encoded(value: str) -> None:
+    assert stored_email(value) is None
+
+
+def test_stored_email_is_none_when_the_a_labels_do_not_fit_the_column() -> None:
+    label = "\u65e5\u672c\u8a9e" * 5  # 15 characters, 29 in A-labels
+    value = "k" * 160 + "@" + ".".join([label] * 5) + ".example"
+    assert len(value) <= STORED_MAX
+    assert stored_email(value) is None
+
+
+def test_email_lookup_key_finds_either_idna_form() -> None:
+    assert email_lookup_key(" Kate@B\u00fccher.example ") == email_lookup_key("KATE@xn--bcher-kva.example")
+    assert email_lookup_key("Not An Address") == "not an address"

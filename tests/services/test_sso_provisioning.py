@@ -839,22 +839,12 @@ async def test_auto_link_never_matches_a_look_alike_address(
     assert linked == 0
 
 
-@pytest.mark.parametrize(
-    "new_email",
-    [
-        f"prv-{KELVIN}ate-change@example.com",
-        "prv-kate-change@\uff45xample.com",
-        "prv-kate-change@example.com.",
-    ],
-    ids=["kelvin-sign", "full-width-domain-letter", "trailing-dot"],
-)
-async def test_a_look_alike_email_change_is_a_new_address(
-    db_session: AsyncSession, sso_provider: SsoProvider, new_email: str
-) -> None:
-    """Only a change of ASCII case keeps the old address's verified flag; any other spelling is a new address."""
+async def test_a_look_alike_email_change_is_a_new_address(db_session: AsyncSession, sso_provider: SsoProvider) -> None:
+    """Only a change of ASCII case keeps the old address's verified flag; a look-alike local part is a new address."""
     sso_provider.trust_email_verified = True
     user = await _user(db_session, login="prvlookchange", email="prv-kate-change@example.com")
     await link_identity(db_session, user, sso_provider, subject=SUB)
+    new_email = f"prv-{KELVIN}ate-change@example.com"
 
     await _resolve(db_session, sso_provider, email=new_email)
 
@@ -863,6 +853,27 @@ async def test_a_look_alike_email_change_is_a_new_address(
     assert user.mail_reply_epoch == 1
     assert user.email_verified_at is not None
     assert user.email_verified_at > VERIFIED_AT
+
+
+@pytest.mark.parametrize(
+    "same_domain",
+    ["prv-kate-same@\uff45xample.com", "prv-kate-same@example.com."],
+    ids=["full-width-domain-letter", "trailing-dot"],
+)
+async def test_another_spelling_of_the_domain_is_the_same_address(
+    db_session: AsyncSession, sso_provider: SsoProvider, same_domain: str
+) -> None:
+    """IDNA maps the domain to the stored A-labels: the same mailbox, so nothing changes."""
+    sso_provider.trust_email_verified = True
+    user = await _user(db_session, login="prvsamedomain", email="prv-kate-same@example.com")
+    await link_identity(db_session, user, sso_provider, subject=SUB)
+
+    await _resolve(db_session, sso_provider, email=same_domain)
+
+    await db_session.refresh(user)
+    assert user.email == "prv-kate-same@example.com"
+    assert user.mail_reply_epoch == 0
+    assert user.email_verified_at == VERIFIED_AT
 
 
 async def test_jit_look_alike_of_a_taken_email_is_a_conflict_not_an_error(
@@ -875,4 +886,81 @@ async def test_jit_look_alike_of_a_taken_email_is_a_conflict_not_an_error(
 
     with pytest.raises(SsoEmailConflictError):
         await _resolve(db_session, sso_provider, email=f"prv-{DOTTED_I}van@example.com")
+    assert await _user_count(db_session) == before
+
+
+# ---------------------------------------------------------------------------
+# One mailbox, two IDNA forms of its domain
+# ---------------------------------------------------------------------------
+
+#: ``prv-idn@bücher.example`` with its domain as a U-label and as A-labels.
+IDN_U = "prv-idn@b\u00fccher.example"
+IDN_A = "prv-idn@xn--bcher-kva.example"
+
+
+async def test_auto_link_with_the_u_label_finds_the_a_label_account(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    _auto_link(sso_provider)
+    user = await _user(db_session, login="prvidnauto", email=IDN_A)
+
+    account = await _resolve(db_session, sso_provider, email=IDN_U)
+
+    assert account.user.id == user.id
+    assert account.outcome == "auto_linked"
+
+
+async def test_auto_link_with_the_a_label_finds_an_account_written_with_the_u_label(
+    db_session: AsyncSession, sso_provider: SsoProvider, mock_idp
+) -> None:
+    """The account JIT-created from a U-label holds A-labels, so another provider's A-label token finds it."""
+    sso_provider.allow_jit_provisioning = True
+    sso_provider.trust_email_verified = True
+    created = await _resolve(db_session, sso_provider, email=IDN_U, preferred_username="prvidnjit")
+    assert created.outcome == "provisioned"
+    assert created.user.email == IDN_A
+    other = build_sso_provider(mock_idp, slug="prv-idn-other", issuer="https://idn-other.example")
+    _auto_link(other)
+    db_session.add(other)
+    await db_session.flush()
+
+    account = await _resolve(db_session, other, sub="prv-idn-other-sub", email=IDN_A.upper())
+
+    assert account.user.id == created.user.id
+    assert account.outcome == "auto_linked"
+
+
+async def test_jit_with_the_u_label_of_a_taken_email_is_a_conflict(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    sso_provider.allow_jit_provisioning = True
+    await _user(db_session, login="prvidntaken", email=IDN_A)
+    before = await _user_count(db_session)
+
+    with pytest.raises(SsoEmailConflictError):
+        await _resolve(db_session, sso_provider, email=IDN_U, preferred_username="prvidnsecond")
+    assert await _user_count(db_session) == before
+
+
+async def test_profile_email_with_a_u_label_is_stored_in_a_labels(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    sso_provider.trust_email_verified = True
+    user = await _user(db_session, login="prvidnprofile", email="prv-idn-old@example.com")
+    await link_identity(db_session, user, sso_provider, subject=SUB)
+
+    await _resolve(db_session, sso_provider, email="prv-idn-new@B\u00dcCHER.example")
+
+    await db_session.refresh(user)
+    assert user.email == "prv-idn-new@xn--bcher-kva.example"
+
+
+async def test_jit_with_a_domain_that_cannot_be_encoded_is_refused_as_missing(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    sso_provider.allow_jit_provisioning = True
+    before = await _user_count(db_session)
+
+    with pytest.raises(SsoEmailMissingError):
+        await _resolve(db_session, sso_provider, email="prv-idn@\u2603.example", preferred_username="prvidnbad")
     assert await _user_count(db_session) == before

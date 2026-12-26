@@ -41,6 +41,16 @@ async def test_active_user_gets_a_token_and_one_email(db_session: AsyncSession) 
     assert "reset" in email.delay.call_args.args[1].lower()
 
 
+async def test_either_idna_form_of_the_domain_finds_the_account(db_session: AsyncSession) -> None:
+    """Accounts store A-labels; a person may type the Unicode domain."""
+    user = await _add_user(db_session, status="active", email="reset-idn@xn--bcher-kva.example")
+
+    with patch("specivo.services.auth_service.send_notification_email"):
+        user_id = await AuthService().request_password_reset(db_session, email=" Reset-IDN@B\u00fccher.example ")
+
+    assert user_id == user.id
+
+
 async def test_unknown_email_sends_nothing(db_session: AsyncSession) -> None:
     with patch("specivo.services.auth_service.send_notification_email") as email:
         result = await AuthService().request_password_reset(db_session, email="nobody@example.com")

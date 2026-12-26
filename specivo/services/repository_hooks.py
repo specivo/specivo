@@ -56,6 +56,7 @@ from specivo.core.constants import (
     REPOSITORY_SWEEP_AGE_SECONDS,
     REPOSITORY_SWEEP_BATCH,
 )
+from specivo.core.email_address import email_lookup_key
 from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.hooks.providers import CommitData, PushEvent, get_provider
@@ -463,8 +464,8 @@ def _commit_refs(commit: CommitData, branch_refs: Sequence[Ref], known_keys: fro
 
 
 async def _matched_users(session: AsyncSession, emails: Iterable[str]) -> dict[str, int]:
-    """Lower-cased email → user id, for real accounts whose email is verified."""
-    wanted = {e.strip().lower() for e in emails if e and e.strip()}
+    """:func:`email_lookup_key` of an email → user id, for real accounts whose email is verified."""
+    wanted = {email_lookup_key(e) for e in emails if e and e.strip()}
     if not wanted:
         return {}
     rows = await session.execute(
@@ -594,7 +595,7 @@ async def _store_commits(
                     "url": c.url[:2048],
                     "author_name": c.author_name[:255],
                     "author_email": c.author_email[:255],
-                    "matched_user_id": users.get(c.author_email.strip().lower()),
+                    "matched_user_id": users.get(email_lookup_key(c.author_email)),
                     "committed_at": c.timestamp,
                     "branch": push.branch[:255] if push.branch else None,
                 }

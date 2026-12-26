@@ -23,6 +23,8 @@ except ImportError:  # pragma: no cover - the package ships with the web stack
 #: The longest domain and label (RFC 1035).
 DOMAIN_MAX = 253
 LABEL_MAX = 63
+#: The longest stored address (the width of ``users.email``).
+STORED_MAX = 255
 _DOMAIN = re.compile(r"^[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?)*$")
 _ASCII_UPPER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
@@ -99,6 +101,29 @@ def _split_address(value: str) -> tuple[str, str] | None:
     return (local, domain) if local else None
 
 
+def stored_email(value: str) -> str | None:
+    """*value* as an account stores it: the local part exactly as given, the domain in lower-case A-labels.
+
+    One mailbox then has one stored form, whether it came with a Unicode domain
+    (``user@bücher.example``) or its IDNA form (``user@xn--bcher-kva.example``),
+    so the unique index on ``lower(email)`` and :func:`email_matches` see the
+    two as one address. None when *value* is no address or its domain cannot be
+    IDNA-encoded (or its A-labels make it longer than :data:`STORED_MAX`): the
+    caller refuses it as an invalid address. Never lower-cases or
+    NFC-normalizes the local part (NFC maps U+212A to ``K``).
+    """
+    parts = _split_address(value)
+    if parts is None:
+        return None
+    stored = f"{parts[0]}@{parts[1]}"
+    return stored if len(stored) <= STORED_MAX else None
+
+
+def email_lookup_key(value: str) -> str:
+    """The lower-cased stored form of *value*, to compare with ``lower(email)``; *value* lower-cased if it is none."""
+    return (stored_email(value) or value.strip()).lower()
+
+
 def same_address(left: str | None, right: str | None) -> bool:
     """Whether *left* and *right* name the same mailbox, compared without Unicode case folding.
 
@@ -145,8 +170,9 @@ def email_matches(column: Any, address: str) -> ColumnElement[bool]:
     """SQL: *column* holds *address*, ASCII letters compared case-insensitively and everything else exactly.
 
     ``lower()`` under the database's (Unicode) collation folds U+212A to ``k``
-    and U+0130 to ``i``; under ``"C"`` it changes ASCII letters only. An
-    address written with another IDNA form of its domain is not found.
+    and U+0130 to ``i``; under ``"C"`` it changes ASCII letters only. Give
+    *address* in its :func:`stored_email` form, the form every write stores:
+    another IDNA form of its domain is not found.
     """
     return func.lower(column.collate("C")) == ascii_lower(address)
 
@@ -157,7 +183,8 @@ def email_taken_by(column: Any, address: str) -> ColumnElement[bool]:
     For "is this address taken" only, never to pick an account. Both sides go
     through the database's ``lower()``: Python's ``str.lower`` disagrees with it
     (U+0130, final sigma), and a check that misses what the index catches ends
-    in an IntegrityError instead of a clear refusal.
+    in an IntegrityError instead of a clear refusal. Give *address* in its
+    :func:`stored_email` form, as for :func:`email_matches`.
     """
     return func.lower(column) == func.lower(literal(address, String))
 
@@ -165,11 +192,14 @@ def email_taken_by(column: Any, address: str) -> ColumnElement[bool]:
 __all__ = [
     "DOMAIN_MAX",
     "LABEL_MAX",
+    "STORED_MAX",
     "ascii_lower",
     "ascii_lower_or_none",
+    "email_lookup_key",
     "email_matches",
     "email_taken_by",
     "normalize_domain",
     "same_address",
     "same_stored_address",
+    "stored_email",
 ]
