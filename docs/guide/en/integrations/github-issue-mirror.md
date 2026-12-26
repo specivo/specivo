@@ -90,7 +90,7 @@ mirroring is doing:
 | Line | Meaning |
 |---|---|
 | **Last issue** | The latest mirrored issue **you may see**, and when it was created. Someone who may not see private issues sees the latest one they can open, not a newer private one. *None yet* when there is none. |
-| **Last failure** | Shown after a failure: when the last delivery failed, and whether it will be tried again. The delivery log has the cause. |
+| **Last failure** | Shown after a failure: when the last delivery failed, and whether it will be tried again. When the tracker gained required fields, it says *The tracker has required fields that a mirrored issue cannot fill in.*; for other failures, the delivery log has the cause. |
 | **Waiting to be processed** | Shown when issue deliveries wait: for the hourly limit (see [Limits](#limits)), for another attempt, or in the queue. |
 | **Dropped in the last 30 days, because too many were waiting** | Shown when issues were not mirrored because the queue was full. |
 
