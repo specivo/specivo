@@ -26,7 +26,8 @@ long, values are cut to :data:`VALUE_MAX`), ASCII-only where it compares
 (``str.lower`` would fold lookalikes such as U+212A into ASCII), quote-aware
 (a quoted string never splits into words or hides a domain) and never raises
 on malformed input. What it cannot read counts as absent; a trusted header it
-cannot read means nothing is trusted.
+cannot read means nothing is trusted, and :attr:`AuthResults.unreadable` says
+so, because the operator's server did write a verdict there.
 """
 
 from __future__ import annotations
@@ -89,6 +90,9 @@ class AuthResults:
     aligned_pass: bool = False
     #: The ``header.from`` domain the server named for DMARC.
     dmarc_from: str | None = field(default=None, repr=False)
+    #: A header with a configured ``authserv-id`` was there but could not be read
+    #: (or a header above it had an id that could not be read). Nothing is trusted.
+    unreadable: bool = False
 
     def to_json(self) -> dict[str, Any]:
         """The value stored in ``inbound_messages.auth_results``."""
@@ -99,11 +103,14 @@ class AuthResults:
             "dkim": [[result, domain] for result, domain in self.dkim],
             "spf": list(self.spf) if self.spf else None,
             "aligned_pass": self.aligned_pass,
+            "unreadable": self.unreadable,
         }
 
 
 #: Nothing trusted: no configured id, or no header from one.
 UNTRUSTED = AuthResults()
+#: Nothing trusted, although a header from a configured id is there: it could not be read.
+UNREADABLE_RESULTS = AuthResults(unreadable=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,21 +367,26 @@ def _aligned(
     return spf is not None and spf[0] == "pass" and spf[1] == from_domain
 
 
-def _trusted_header(values: Iterable[str], authserv_ids: frozenset[str]) -> tuple[str, list[_Result]] | None:
+def _trusted_header(
+    values: Iterable[str], authserv_ids: frozenset[str]
+) -> tuple[str, list[_Result]] | AuthResults | None:
     """The top-most header whose ``authserv-id`` is trusted; every other one is ignored.
 
-    Fails closed: a header above it whose id cannot be read, or the trusted
-    header itself failing to parse, ends the search with nothing trusted. A lower
-    header is never read instead (it may be the sender's forgery).
+    None when no header has a trusted id. Fails closed: a header above it whose
+    id cannot be read, or the trusted header itself failing to parse, ends the
+    search with :data:`UNREADABLE_RESULTS`. A lower header is never read
+    instead (it may be the sender's forgery).
     """
-    for value in values:
+    values = list(values)
+    for index, value in enumerate(values):
         candidate = candidate_authserv_id(value)
         if candidate is None:
-            return None
+            below = (candidate_authserv_id(v) for v in values[index + 1 :])
+            return UNREADABLE_RESULTS if any(c in authserv_ids for c in below) else None
         if candidate not in authserv_ids:
             continue
         parsed = _parse(value)
-        return parsed if parsed is not None and parsed[0] == candidate else None
+        return parsed if parsed is not None and parsed[0] == candidate else UNREADABLE_RESULTS
     return None
 
 
@@ -386,6 +398,8 @@ def read_auth_results(mail: ParsedMail, authserv_ids: Iterable[str]) -> AuthResu
     found = _trusted_header(mail.headers.values("Authentication-Results"), trusted_ids)
     if found is None:
         return UNTRUSTED
+    if isinstance(found, AuthResults):
+        return found
     authserv_id, results = found
     dmarc, dmarc_from = _dmarc(results)
     dkim_results = [r for r in results if r.method == "dkim"][:RESULTS_MAX]
@@ -404,4 +418,11 @@ def read_auth_results(mail: ParsedMail, authserv_ids: Iterable[str]) -> AuthResu
     )
 
 
-__all__ = ["UNTRUSTED", "AuthResults", "candidate_authserv_id", "normalize_domain", "read_auth_results"]
+__all__ = [
+    "UNREADABLE_RESULTS",
+    "UNTRUSTED",
+    "AuthResults",
+    "candidate_authserv_id",
+    "normalize_domain",
+    "read_auth_results",
+]

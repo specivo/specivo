@@ -159,7 +159,7 @@ then never refuses, and **Require a passing header** refuses every reply.
 
 | Choice | What happens |
 |---|---|
-| **Refuse a reply whose trusted header fails** (default) | A trusted `dmarc=fail` refuses the reply as *Sender check failed*. A pass is recorded. |
+| **Refuse a reply whose trusted header fails** (default) | When a trusted header is there, the reply is refused as *Sender check failed* unless the header shows a pass aligned with the `From` domain (the same pass as below). So `dmarc=fail`, `dmarc=none` with an SPF or DKIM pass for another domain, a `temperror` with no aligned pass, and a header with no results at all (`mx.example.com; none`) all refuse it, and so does a header from a listed server that Specivo cannot read. Mail with no trusted header (none written by a listed server, or through a source that does not trust the header) is not refused by this check. |
 | **Require a passing header** | The reply is refused unless a trusted header shows a pass aligned with the `From` domain: `dmarc=pass`, or `dkim=pass` or `spf=pass` for that domain. Mail without an aligned pass (for example from a domain with no DMARC record whose DKIM signature and SPF check do not match the `From` domain), and mail through sources that do not trust the header, is refused. |
 | **Ignore them** | Headers are not read. |
 

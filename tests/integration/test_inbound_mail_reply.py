@@ -306,6 +306,24 @@ async def test_from_match_policy(world, mode):
     ("header", "mode", "status", "trust"),
     [
         ("mx.example.org; dmarc=fail header.from=example.com", "when_present", "rejected", "capability"),
+        # A trusted header without an aligned pass refuses too: no DMARC record and an SPF pass for the
+        # forger's own domain, a temporary error, or a DKIM pass for another domain.
+        (
+            "mx.example.org; dmarc=none; spf=pass smtp.mailfrom=attacker.example",
+            "when_present",
+            "rejected",
+            "capability",
+        ),
+        ("mx.example.org; dmarc=pass header.from=evil.test", "when_present", "rejected", "capability"),
+        ("mx.example.org; none", "when_present", "rejected", "capability"),
+        # A header from our server that cannot be read is no proof either.
+        ("mx.example.org; dmarc=pass (unclosed", "when_present", "rejected", "capability"),
+        ("mx.example.org; dmarc=pass header.from=example.com\u200b", "when_present", "rejected", "capability"),
+        ("mx.example.org; dmarc=none", "required", "rejected", "capability"),
+        ("mx.example.org; dmarc=temperror", "when_present", "rejected", "capability"),
+        ("mx.example.org; dkim=pass header.d=evil.test", "when_present", "rejected", "capability"),
+        ("mx.example.org; dmarc=pass header.from=example.com", "when_present", "processed", "capability_verified"),
+        ("mx.example.org; dkim=pass header.d=example.com", "when_present", "processed", "capability_verified"),
         ("other.example.org; dmarc=fail header.from=example.com", "when_present", "processed", "capability"),
         ("other.example.org; dmarc=pass header.from=example.com", "when_present", "processed", "capability"),
         ("other.example.org; dmarc=pass header.from=example.com", "required", "rejected", "capability"),
@@ -319,6 +337,15 @@ async def test_authentication_results_policy(world, header, mode, status, trust)
     assert (row.status, row.trust_level) == (status, trust)
     if status == "rejected":
         await _reject(world, row, "auth_failed")
+
+
+async def test_an_aligned_pass_with_another_from_is_logged_but_not_verified(world):
+    """Under warn, a pass for the colleague's own domain proves the domain, not the owner."""
+    await _settings(world.db, {AUTHSERV_IDS_KEY: "mx.example.org", FROM_MATCH_KEY: "warn"})
+    header = ("Authentication-Results", "mx.example.org; dmarc=pass header.from=example.com")
+    row = await world.deliver(world.reply(from_addr="colleague@example.com", headers=[header]))
+    assert (row.status, row.trust_level) == ("processed", "capability")
+    assert row.details.get("sender_mismatch") is True
 
 
 @pytest.mark.parametrize(
