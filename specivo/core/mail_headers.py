@@ -44,6 +44,7 @@ ALLOWED_HEADERS = frozenset(
 # Notification event types (preference keys) to the X-Specivo-Event values.
 _MAIL_EVENTS = {
     "assignment": "assignment",
+    "new_issue": "new_issue",
     "status_change": "updated",
     "updated": "updated",
     "comment": "comment",

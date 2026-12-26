@@ -12,7 +12,11 @@ For one event:
 
    ===============  ==========================================================
    ``created``      the assignee if not the author: ``assignment``; users
-                    mentioned in the description: ``mention``
+                    mentioned in the description: ``mention`` (none when
+                    ``$git`` mirrored the issue); the people named in
+                    ``direct_recipient_ids``: ``new_issue``, reason
+                    ``mirrored`` (an assignee among them keeps
+                    ``assignment``)
    ``updated``      a new assignee: ``assignment``; watchers and the assignee:
                     ``status_change`` when the status changed (the row's
                     ``changes`` list every changed field), else
@@ -39,7 +43,9 @@ For one event:
 5. preferences (:mod:`specivo.services.notification_preferences`): project
    row, global row, built-in default per category; an actor that is an automation (a service
    account or a reserved ``$`` login) is filtered by the recipient's
-   ``agent_activity`` (``all``, ``important``: direct kinds only, ``none``);
+   ``agent_activity`` (``all``, ``important``: direct kinds only, ``none``),
+   except for the people named in ``direct_recipient_ids`` (the notify list
+   and the default assignee of issue mirroring), whatever their row's reason;
    in-app off with e-mail on writes the row already done;
 6. all rows are written by one multi-row ``INSERT ... ON CONFLICT DO UPDATE``
    on the unread group index, after one statement that takes every group
@@ -96,6 +102,7 @@ from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
 from specivo.services import notification_email
+from specivo.services.mention_text import strip_format_characters
 from specivo.services.notification_email import EMAIL_ONLY_KEY
 from specivo.services.notification_preferences import Channels, agent_activity, email_delay, resolve_channels
 from specivo.services.notification_store import UPSERT_MERGED_DATA, lock_user_groups
@@ -113,6 +120,7 @@ REASON_RANK: dict[str, int] = {
             NotificationReason.MENTIONED,
             NotificationReason.REPLY,
             NotificationReason.ASSIGNED,
+            NotificationReason.MIRRORED,
             NotificationReason.AUTHOR,
             NotificationReason.PARTICIPANT,
             NotificationReason.WATCHING,
@@ -324,7 +332,8 @@ async def _rows(session: AsyncSession, event: IssueEvent) -> list[RowSpec]:
         changes=[change_entry(key, old, new) for key, old, new in _attr_changes(event)],
     )
     automation = is_automation(actor)
-    rows = [_row_for(template, user, chosen[user.id], channels, automation) for user in users]
+    named = set(event.direct_recipient_ids)
+    rows = [_row_for(template, user, chosen[user.id], channels, automation and user.id not in named) for user in users]
     return [row for row in rows if row is not None]
 
 
@@ -447,7 +456,16 @@ async def _created(session: AsyncSession, event: IssueEvent, found: _Candidates)
     issue = event.issue
     if issue.assigned_to_id is not None and issue.assigned_to_id != issue.author_id:
         found.add([issue.assigned_to_id], NotificationKind.ASSIGNMENT, NotificationReason.ASSIGNED)
-    found.mentions(await _mentioned_ids(session, _mention_logins(issue.description), event.actor))
+    found.add(event.direct_recipient_ids, NotificationKind.NEW_ISSUE, NotificationReason.MIRRORED)
+    if not _is_git(event.actor):
+        # A mirrored issue's text is an outsider's: it never mentions anyone.
+        found.mentions(await _mentioned_ids(session, _mention_logins(issue.description), event.actor))
+
+
+def _is_git(actor: User | None) -> bool:
+    from specivo.services.repository_hooks import GIT_LOGIN
+
+    return actor is not None and actor.is_system_principal and actor.login == GIT_LOGIN
 
 
 async def _updated(session: AsyncSession, event: IssueEvent, found: _Candidates) -> None:
@@ -470,7 +488,9 @@ async def _updated(session: AsyncSession, event: IssueEvent, found: _Candidates)
         # The full texts: the journal detail is cut at 500 characters, which
         # would miss later mentions and cut a login in two at the boundary.
         old_text = event.before.description if event.before is not None else attrs[_DESCRIPTION][0]
-        before = set(_mention_logins(old_text))
+        # Without format characters: an @login kept from a mention by a zero-width
+        # space (a mirrored issue) is not new when an edit drops the space.
+        before = set(_mention_logins(strip_format_characters(old_text or "")))
         logins += [login for login in _mention_logins(issue.description) if login not in before]
     if event.journal is not None:
         logins += _mention_logins(event.journal.notes)

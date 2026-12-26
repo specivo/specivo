@@ -429,7 +429,8 @@ async def build_mails(
     at = now or utcnow()
     candidates = _projects_by_recipient(todo, issues)
     reply = await _reply_delivery(session, users, candidates, at)
-    assembly = _MailAssembly(journals, files, private_ok, reply, at)
+    mirrors = await _mirror_origins(session, {r.issue_id for r, _, _ in todo if r.kind == NotificationKind.NEW_ISSUE})
+    assembly = _MailAssembly(journals, files, private_ok, reply, at, mirrors)
 
     out: dict[int, tuple[str, str | None, IssueMail]] = {}
     for row, count, events in todo:
@@ -462,6 +463,7 @@ class _MailAssembly:
     private_ok: set[tuple[int, int]]
     reply: _ReplyDelivery | None
     now: datetime
+    mirrors: dict[int, tuple[str, str, str]] = field(default_factory=dict)
 
     def add_reply_token(self, mail: IssueMail, user: User, events: list[dict[str, Any]]) -> None:
         if self.reply is None or (user.id, mail.project_id) not in self.reply.allowed:
@@ -479,6 +481,16 @@ class _MailAssembly:
             self.reply.settings.keys,
         )
         mail.reply_address_template = self.reply.settings.address_template
+
+
+async def _mirror_origins(session: AsyncSession, issue_ids: set[int | None]) -> dict[int, tuple[str, str, str]]:
+    """``{issue id: (provider label, reporter login, link)}`` of the mirrored issues among *issue_ids*: one query."""
+    ids = {i for i in issue_ids if i is not None}
+    if not ids:
+        return {}
+    from specivo.services.issue_mirror.links import origins_for_mail
+
+    return await origins_for_mail(session, ids)
 
 
 def _contains_private_note(events: list[dict[str, Any]], journals: dict[int, Journal]) -> bool:
@@ -543,6 +555,7 @@ def _assemble(
         event_count=count,
         actor_names=[actors[i] for i in newest_first if i in actors],
         hidden_actors=sum(1 for i in newest_first if i not in actors),
+        mirror=assembly.mirrors.get(issue.id) if row.kind == NotificationKind.NEW_ISSUE else None,
     )
 
 

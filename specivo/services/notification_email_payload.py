@@ -26,6 +26,7 @@ _email_env = Environment(
 _TEXTS: dict[str, tuple[LazyString, LazyString]] = {
     NotificationKind.MENTION: (tpl.MENTION_EMAIL_LEAD, tpl.MENTION_IN_APP_TITLE),
     NotificationKind.ASSIGNMENT: (tpl.ASSIGNMENT_EMAIL_LEAD, tpl.ASSIGNMENT_IN_APP_TITLE),
+    NotificationKind.NEW_ISSUE: (tpl.NEW_ISSUE_EMAIL_LEAD, tpl.NEW_ISSUE_IN_APP_TITLE),
     NotificationKind.COMMENT: (tpl.COMMENT_EMAIL_LEAD, tpl.COMMENT_IN_APP_TITLE),
 }
 
@@ -80,6 +81,8 @@ class IssueMail:
     hidden_actors: int = 0
     reply_token: str | None = field(default=None, repr=False)
     reply_address_template: str = ""
+    #: Where a mirrored issue came from and who opened it there (forge login and link, built by Specivo).
+    mirror: tuple[str, str, str] | None = None
 
     @property
     def first_comment(self) -> MailEvent | None:
@@ -118,6 +121,13 @@ def _event_template(event: MailEvent, kind: str, timezone: str | None, locale: s
     }
 
 
+def _mirror_note(mirror: tuple[str, str, str] | None) -> str | None:
+    if mirror is None:
+        return None
+    provider, reporter, url = mirror
+    return str(tpl.MIRROR_EMAIL_NOTE.format(provider=provider, reporter=reporter, url=url))
+
+
 def build_payload(mail: IssueMail) -> NotificationPayload:
     """The channel payload of *mail*, rendered in the active locale (wrap in ``recipient_locale``).
 
@@ -148,6 +158,7 @@ def build_payload(mail: IssueMail) -> NotificationPayload:
         "several": not single,
         "omitted": tpl.EMAIL_EARLIER_EVENTS.format(count=mail.omitted) if mail.omitted else None,
         "attachments_label": str(tpl.EMAIL_ATTACHED_FILES),
+        "mirror_note": _mirror_note(mail.mirror),
         "url": url,
         "link_label": str(tpl.EMAIL_VIEW_COMMENT if first_comment is not None else tpl.EMAIL_VIEW_ISSUE),
     }

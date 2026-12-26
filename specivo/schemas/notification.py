@@ -13,8 +13,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 # Kept equal to the constants in ``specivo.models.notification`` (a unit test checks).
-Kind = Literal["mention", "assignment", "comment", "status_change", "issue_change", "meeting", "system"]
-Reason = Literal["mentioned", "assigned", "reply", "author", "watching", "participant", "administrator"]
+Kind = Literal["mention", "assignment", "new_issue", "comment", "status_change", "issue_change", "meeting", "system"]
+Reason = Literal["mentioned", "assigned", "mirrored", "reply", "author", "watching", "participant", "administrator"]
 Category = Literal["direct", "comments", "changes", "system"]
 State = Literal["inbox", "unread", "done", "all"]
 Action = Literal["read", "unread", "done", "undone"]
