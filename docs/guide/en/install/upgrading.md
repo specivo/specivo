@@ -197,6 +197,14 @@ runs with the usual upgrade. Nothing changes until an administrator chooses the 
 of all copies is limited by `EXTERNAL_IMAGE_COPY_QUOTA_MB` (default 1024), and `EXTERNAL_IMAGE_COPY_BATCH`
 (default 10) sets how many are downloaded each minute. Restart `celery-beat` with the upgrade, as usual.
 
+### Permission to see other people's private issues (migration `0231`)
+
+The new project permission **View private issues of others** lets a role's members see private
+issues they do not own, when the role shows all issues. Migration `0231` gives it to the built-in
+Manager role only, so no role whose permissions are ticked one by one sees more than before. A role
+with **Full access** holds it, as it holds every permission. To give it to another role, tick it in **Administration →
+Roles** under **Issues** (see [Roles](roles.md#permissions)).
+
 ## Upgrading to 0.21.0
 
 ### The bundled nginx reads the proxy settings

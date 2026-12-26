@@ -30,7 +30,7 @@ def test_every_permission_is_in_exactly_one_group() -> None:
     keys = [info.key for group in PERMISSION_GROUPS for info in group.permissions]
     assert len(keys) == len(set(keys))
     assert set(keys) == set(Permission)
-    assert len(CATALOGUE_ORDER) == len(Permission) == 33
+    assert len(CATALOGUE_ORDER) == len(Permission) == 34
 
 
 def test_group_keys_are_unique() -> None:
@@ -121,8 +121,8 @@ class TestNonMemberCeiling:
 def test_payload_shape() -> None:
     payload = catalogue_payload()
     # "Not used yet" permissions are listed but not counted.
-    assert sum(len(g["permissions"]) for g in payload["groups"]) == 33
-    assert payload["total"] == 30
+    assert sum(len(g["permissions"]) for g in payload["groups"]) == 34
+    assert payload["total"] == 31
     assert [g["key"] for g in payload["groups"]] == [
         "issues",
         "comments",

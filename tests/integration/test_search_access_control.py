@@ -287,10 +287,10 @@ async def test_member_all_visibility_hides_others_private(
     member_user: User,
     lookups: tuple[Tracker, IssueStatus, IssuePriority],
 ):
-    """Member with issues_visibility='all' cannot see other users' private issues."""
+    """Member with issues_visibility='all' cannot see other users' private issues (without view_private_issues)."""
     tracker, _, _ = lookups
     await _add_member(db_session, public_project, admin_user)
-    await _add_member(db_session, public_project, member_user, issues_visibility="all")
+    await _add_member(db_session, public_project, member_user, ["view_issues"], issues_visibility="all")
 
     # Admin creates a private issue
     admin_token = await _login(client, admin_user.login)

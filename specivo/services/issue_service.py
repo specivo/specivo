@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import Select, and_, case, delete, false, func, literal, or_, select, tuple_, union_all, update
+from sqlalchemy import Select, and_, case, delete, false, func, literal, or_, select, true, tuple_, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -37,6 +37,7 @@ from specivo.services import (
     issue_ownership,
     issue_privacy,
     issue_read_rule,
+    issue_visibility_level,
 )
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scope_clause
@@ -388,44 +389,41 @@ class IssueService:
     # ------------------------------------------------------------------
 
     async def _get_best_visibility(self, session: AsyncSession, user: User, project: Project) -> str | None:
-        """Return the most permissive ``issues_visibility`` among *user*'s roles that grant ``view_issues``.
+        """Return the most permissive visibility level among *user*'s roles that grant ``view_issues``.
 
         Roles come from ``permission_service.get_user_roles``, so members,
         signed-in non-members and the anonymous user are resolved by the same
         rules as ``check_permission``. Returns None when no role grants
-        ``view_issues``. Precedence: "all" > "default" > "own".
+        ``view_issues``. A level is a role's ``issues_visibility``, or
+        ``issue_visibility_level.ALL_WITH_PRIVATE`` for a membership role that
+        also grants ``view_private_issues``.
         """
-        from specivo.services.permission_service import Permission, get_user_roles
+        from specivo.services.permission_service import get_user_roles
 
         roles = await get_user_roles(session, user, project)
-        return self._best_visibility(r.issues_visibility for r in roles if r.grants(Permission.VIEW_ISSUES))
+        return issue_visibility_level.best_level(issue_visibility_level.role_level(r) for r in roles)
 
     @staticmethod
     def _best_visibility(visibilities: Iterable[str]) -> str | None:
         """Return the most permissive of *visibilities*, or None when there are none.
 
-        Precedence: "all" > "default" > "own".
+        Precedence: ``ALL_WITH_PRIVATE`` > "all" > "default" > "own" (``issue_visibility_level``).
         """
-        seen = set(visibilities)
-        if not seen:
-            return None
-        if "all" in seen:
-            return "all"
-        if "default" in seen:
-            return "default"
-        return "own"
+        return issue_visibility_level.best_level(visibilities)
 
     @staticmethod
     def _visibility_clause(user: User, visibility: str | None) -> ColumnElement[bool]:
         """Return the predicate selecting the issues *user* may see in a project at *visibility*.
 
         "all" / "default": non-private issues, plus private ones that are the
-        user's own (:meth:`_own_clause`). "own": only the latter. None:
-        nothing. The anonymous user owns nothing, so its "own" part is always
-        false.
+        user's own (:meth:`_own_clause`). "own": only the latter.
+        ``ALL_WITH_PRIVATE``: every issue. None: nothing. The anonymous user
+        owns nothing, so its "own" part is always false.
 
         Admins see everything; callers skip the filter for them.
         """
+        if visibility == issue_visibility_level.ALL_WITH_PRIVATE:
+            return true()
         own = IssueService._own_clause(user)
         if visibility in ("all", "default"):
             return or_(Issue.is_private.is_(False), own)
@@ -550,8 +548,9 @@ class IssueService:
             for project_id, roles in (await user_memberships(session, user)).items():
                 member_project_ids.add(project_id)
                 for role in roles:
-                    if role.grants(Permission.VIEW_ISSUES):
-                        visibilities_by_project[project_id].add(role.issues_visibility)
+                    level = issue_visibility_level.role_level(role)
+                    if level is not None:
+                        visibilities_by_project[project_id].add(level)
 
             projects_by_level: dict[str, list[int]] = defaultdict(list)
             for project_id, visibilities in visibilities_by_project.items():
@@ -618,6 +617,8 @@ class IssueService:
     @staticmethod
     def _visible_at(issue: Issue, user: User, visibility: str | None) -> bool:
         """Return whether *user* sees the loaded *issue* at *visibility*: ``_visibility_clause`` in Python."""
+        if visibility == issue_visibility_level.ALL_WITH_PRIVATE:
+            return True
         own = issue_ownership.owns_issue(user, issue)
         if visibility in ("all", "default"):
             return not issue.is_private or own
@@ -687,7 +688,6 @@ class IssueService:
             Permission,
             anonymous_role,
             get_non_member_role,
-            role_grants,
         )
 
         user_ids = {uid for _, uid in pairs}
@@ -716,8 +716,9 @@ class IssueService:
         member_visibilities: dict[tuple[int, int], set[str]] = defaultdict(set)
         for user_id, project_id, visibility, permissions in rows:
             granted = member_visibilities[(user_id, project_id)]
-            if visibility is not None and role_grants(permissions, Permission.VIEW_ISSUES):
-                granted.add(visibility)
+            level = issue_visibility_level.level_of(visibility, permissions or ())
+            if level is not None:
+                granted.add(level)
 
         projects = await session.execute(select(Project).where(Project.id.in_(project_ids)))
         non_member_visibilities: dict[int, set[str]] = {}

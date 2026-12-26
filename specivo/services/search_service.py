@@ -344,8 +344,9 @@ class SearchService:
     # One definition, mirroring ``permission_service.get_user_roles``. The
     # ``user_visibility`` CTE holds one row per project, with:
     #
-    # - ``visibility_level``: 2 for "all"/"default", 1 for "own", 0 for none,
-    #   from the best role that grants ``view_issues``;
+    # - ``visibility_level``: 3 for "all"/"default" with ``view_private_issues``
+    #   (membership roles only, ``issue_visibility_level``), 2 for "all"/"default",
+    #   1 for "own", 0 for none, from the best role that grants ``view_issues``;
     # - ``can_view_wiki``: whether any role grants ``view_wiki``.
     #
     # Its rows come from two disjoint sources joined with UNION ALL:
@@ -396,6 +397,7 @@ class SearchService:
             return ""
 
         grants_issues = _role_grants(Permission.VIEW_ISSUES, "r")
+        grants_private = _role_grants(Permission.VIEW_PRIVATE_ISSUES, "r")
         grants_wiki = _role_grants(Permission.VIEW_WIKI, "r")
         non_member_grants_issues = _role_grants(Permission.VIEW_ISSUES, "nm")
         non_member_grants_wiki = _role_grants(Permission.VIEW_WIKI, "nm")
@@ -408,6 +410,8 @@ class SearchService:
                 SELECT m.project_id,
                        COALESCE(MAX(CASE
                            WHEN r.id IS NULL THEN 0
+                           WHEN {grants_issues} AND {grants_private}
+                                AND r.issues_visibility IN ('all', 'default') THEN 3
                            WHEN {grants_issues} AND r.issues_visibility IN ('all', 'default') THEN 2
                            WHEN {grants_issues} AND r.issues_visibility = 'own' THEN 1
                            ELSE 0
@@ -450,7 +454,7 @@ class SearchService:
     def _issue_visible_sql(alias: str, user: User) -> str:
         """Return a predicate, without a leading AND, admitting issue row *alias* through ``user_visibility``.
 
-        Level 2 admits non-private issues and private ones that are the
+        Level 3 admits every issue; level 2 admits non-private issues and private ones that are the
         user's own (``issue_ownership``: assigned to them, created for them by
         an agent, or authored by them, an agent's authorship only for the
         person it works for now); level 1 admits only the latter;
