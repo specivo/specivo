@@ -535,15 +535,33 @@ async def _private_note_readers(
     group), else on a public project the Non member and anonymous roles;
     administrators hold every permission, by the rule for stored accounts
     (``acting_principal.admin_account_ids``: an administrator agent of a
-    person who is not an administrator counts with its roles only). A
-    constant number of queries.
+    person who is not an administrator counts with its roles only). An
+    agent working for a person needs its person to hold it too, as its reads
+    do (``permission_service._person_reads``). A constant number of queries.
     """
     from specivo.services.acting_principal import admin_account_ids
 
     admins = await admin_account_ids(session, [u.id for u in users if u.is_admin and u.id != note_author_id])
     to_check = [u.id for u in users if u.id not in admins and u.id != note_author_id]
     granted = await _private_note_grants(session, issue, to_check) if to_check else set()
+    granted = await _bound_to_persons(session, issue, users, granted)
     return [u for u in users if u.id in admins or u.id == note_author_id or u.id in granted]
+
+
+async def _bound_to_persons(session: AsyncSession, issue: Issue, users: Sequence[User], granted: set[int]) -> set[int]:
+    """*granted* without the agents whose person may not read the project's private notes (one batch)."""
+    from specivo.services.acting_principal import admin_account_ids
+
+    persons = {
+        u.id: u.works_for_id for u in users if u.id in granted and u.is_service_account and u.works_for_id is not None
+    }
+    if not persons:
+        return granted
+    person_ids = sorted(set(persons.values()))
+    admin_persons = await admin_account_ids(session, person_ids)
+    others = [pid for pid in person_ids if pid not in admin_persons]
+    reading = admin_persons | (await _private_note_grants(session, issue, others) if others else set())
+    return {uid for uid in granted if uid not in persons or persons[uid] in reading}
 
 
 async def _private_note_grants(session: AsyncSession, issue: Issue, user_ids: list[int]) -> set[int]:

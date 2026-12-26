@@ -616,14 +616,11 @@ class IssueService:
         return self._visible_at(issue, user, visibility)
 
     @staticmethod
-    def _visible_at(issue: Issue, user: User, visibility: str | None, owned: bool = False) -> bool:
-        """Return whether *user* sees the loaded *issue* at *visibility*: ``_visibility_clause`` in Python.
-
-        *owned* counts the issue as the user's own whatever its fields say (an agent's issue, for its person).
-        """
+    def _visible_at(issue: Issue, user: User, visibility: str | None) -> bool:
+        """Return whether *user* sees the loaded *issue* at *visibility*: ``_visibility_clause`` in Python."""
         if visibility == issue_visibility_level.ALL_WITH_PRIVATE:
             return True
-        own = owned or issue_ownership.owns_issue(user, issue)
+        own = issue_ownership.owns_issue(user, issue)
         if visibility in ("all", "default"):
             return not issue.is_private or own
         if visibility == "own":
@@ -687,21 +684,16 @@ class IssueService:
     ) -> tuple[dict[int, User], set[tuple[int, int]]]:
         """:meth:`_resolve_viewers`, with an agent bound to its person (``issue_viewer_binding``)."""
 
-        async def by_roles(
-            asked: list[tuple[Issue, int]], owned: Collection[tuple[int, int]] = ()
-        ) -> tuple[dict[int, User], set[tuple[int, int]]]:
-            return await self._resolve_viewers(session, asked, owned)
+        async def by_roles(asked: list[tuple[Issue, int]]) -> tuple[dict[int, User], set[tuple[int, int]]]:
+            return await self._resolve_viewers(session, asked)
 
         users, visible = await by_roles(pairs)
         return users, await issue_viewer_binding.narrow_agents(pairs, users, visible, by_roles)
 
     async def _resolve_viewers(
-        self, session: AsyncSession, pairs: list[tuple[Issue, int]], owned: Collection[tuple[int, int]] = ()
+        self, session: AsyncSession, pairs: list[tuple[Issue, int]]
     ) -> tuple[dict[int, User], set[tuple[int, int]]]:
-        """The active, real users among *pairs* by id, and the ``(issue id, user id)`` pairs that are visible.
-
-        The issues of the *owned* pairs count as their user's own (``_visible_at``).
-        """
+        """The active, real users among *pairs* by id, and the ``(issue id, user id)`` pairs that are visible."""
         if not pairs:
             return {}, set()
 
@@ -765,8 +757,7 @@ class IssueService:
             visibilities = member_visibilities.get(
                 (user_id, issue.project_id), non_member_visibilities.get(issue.project_id, set())
             )
-            level = self._best_visibility(visibilities)
-            if user_id in admins or self._visible_at(issue, user, level, (issue.id, user_id) in owned):
+            if user_id in admins or self._visible_at(issue, user, self._best_visibility(visibilities)):
                 visible.add((issue.id, user_id))
         return users, visible
 
