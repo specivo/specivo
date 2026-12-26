@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-26 00:42+0100\n"
+"POT-Creation-Date: 2026-12-26 01:43+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization <i18n@specivo.app>\n"
 "Language: zh\n"
@@ -1400,7 +1400,7 @@ msgid ""
 msgstr "此账户没有密码。您通过身份提供商登录，因此这里没有可更改的密码。"
 
 #: specivo/services/auth_service.py:965
-#: specivo/services/email_change_service.py:201
+#: specivo/services/email_change_service.py:202
 msgid "Current password is incorrect"
 msgstr "当前密码不正确"
 
@@ -1421,21 +1421,21 @@ msgid ""
 "session."
 msgstr "吊销他人的日历订阅需要已登录的浏览器会话。"
 
-#: specivo/services/calendar_feed_service.py:137
+#: specivo/services/calendar_feed_service.py:138
 msgid "Turning calendar feeds on needs a signed-in browser session."
 msgstr "开启日历订阅需要已登录的浏览器会话。"
 
-#: specivo/services/calendar_feed_service.py:160
+#: specivo/services/calendar_feed_service.py:161
 #: specivo/templates/themes/default/pages/my/calendar_feeds.html:23
 msgid "Calendar feeds are turned off on this instance."
 msgstr "此实例已关闭日历订阅。"
 
-#: specivo/services/calendar_feed_service.py:232
-#: specivo/services/calendar_feed_service.py:322
+#: specivo/services/calendar_feed_service.py:233
+#: specivo/services/calendar_feed_service.py:323
 msgid "Creating or rotating a calendar feed needs a signed-in browser session."
 msgstr "创建日历订阅或更换其地址需要已登录的浏览器会话。"
 
-#: specivo/services/calendar_feed_service.py:274
+#: specivo/services/calendar_feed_service.py:275
 #: specivo/templates/themes/default/pages/my/calendar_feeds.html:22
 #, python-format
 msgid "You have %(count)d calendar feeds, the most allowed. Revoke one first."
@@ -2224,78 +2224,78 @@ msgstr "未知用户：%(login)s"
 msgid "Name at most %(count)s deciders, counting the people you cannot see."
 msgstr "最多填写 %(count)s 位决策人，包括你看不到的人员。"
 
-#: specivo/services/email_change_service.py:194
+#: specivo/services/email_change_service.py:195
 msgid "This account cannot change its email address here."
 msgstr "此账户无法在这里更改电子邮件地址。"
 
-#: specivo/services/email_change_service.py:196
+#: specivo/services/email_change_service.py:197
 #: specivo/templates/themes/default/pages/auth/profile.html:163
 msgid ""
 "Your email address is managed by your identity provider. Change it at "
 "your identity provider."
 msgstr "您的电子邮件地址由身份提供商管理。请在身份提供商处更改。"
 
-#: specivo/services/email_change_service.py:199
+#: specivo/services/email_change_service.py:200
 msgid ""
 "Sign in again with your identity provider, then request the change within"
 " five minutes."
 msgstr "请通过身份提供商重新登录，然后在五分钟内申请更改。"
 
-#: specivo/services/email_change_service.py:202 specivo/web/pages/admin.py:327
+#: specivo/services/email_change_service.py:203 specivo/web/pages/admin.py:327
 msgid "Enter a valid email address."
 msgstr "请输入有效的电子邮件地址。"
 
-#: specivo/services/email_change_service.py:203
+#: specivo/services/email_change_service.py:204
 msgid "This is already your email address."
 msgstr "这已经是您的电子邮件地址。"
 
-#: specivo/services/email_change_service.py:204
+#: specivo/services/email_change_service.py:205
 msgid "There is no pending email change."
 msgstr "没有待处理的电子邮件更改。"
 
-#: specivo/services/email_change_service.py:205
+#: specivo/services/email_change_service.py:206
 msgid "Too many email change requests. Please try again later."
 msgstr "电子邮件更改请求过多，请稍后再试。"
 
-#: specivo/services/email_change_service.py:206
+#: specivo/services/email_change_service.py:207
 msgid "This confirmation link is not valid."
 msgstr "此确认链接无效。"
 
-#: specivo/services/email_change_service.py:207
+#: specivo/services/email_change_service.py:208
 msgid "This confirmation link has already been used."
 msgstr "此确认链接已被使用。"
 
-#: specivo/services/email_change_service.py:209
+#: specivo/services/email_change_service.py:210
 msgid ""
 "This confirmation link is no longer valid. Use the most recent link, or "
 "request the change again."
 msgstr "此确认链接已失效。请使用最新的链接，或重新申请更改。"
 
-#: specivo/services/email_change_service.py:211
+#: specivo/services/email_change_service.py:212
 msgid "This confirmation link has expired. Request the change again."
 msgstr "此确认链接已过期。请重新申请更改。"
 
-#: specivo/services/email_change_service.py:213
+#: specivo/services/email_change_service.py:214
 msgid ""
 "This email address is now used by another account. Your address was not "
 "changed."
 msgstr "此电子邮件地址现已被其他账户使用。您的地址未更改。"
 
-#: specivo/services/email_change_service.py:216
+#: specivo/services/email_change_service.py:217
 msgid "The email address could not be changed. Please try again."
 msgstr "无法更改电子邮件地址，请重试。"
 
-#: specivo/services/email_change_service.py:312
+#: specivo/services/email_change_service.py:313
 #, python-format
 msgid "Hi %(name)s,"
 msgstr "%(name)s，您好："
 
-#: specivo/services/email_change_service.py:556
+#: specivo/services/email_change_service.py:557
 #, python-format
 msgid "Confirm your new email address for %(brand)s"
 msgstr "确认您在 %(brand)s 的新电子邮件地址"
 
-#: specivo/services/email_change_service.py:560
+#: specivo/services/email_change_service.py:561
 #, python-format
 msgid ""
 "Someone, hopefully you, asked to use this address for the %(brand)s "
@@ -2303,63 +2303,63 @@ msgid ""
 "address."
 msgstr "有人（希望是您本人）申请将此地址用于 %(brand)s 账户 %(login)s。请确认更改，使其成为该账户的电子邮件地址。"
 
-#: specivo/services/email_change_service.py:565
+#: specivo/services/email_change_service.py:566
 #, python-format
 msgid ""
 "This link expires in %(hours)s hours. Only the most recent link works. "
 "Until you confirm, the account keeps its current address."
 msgstr "此链接将在 %(hours)s 小时后过期。只有最新的链接有效。在您确认之前，该账户仍使用当前地址。"
 
-#: specivo/services/email_change_service.py:569
+#: specivo/services/email_change_service.py:570
 msgid "If you did not ask for this, ignore this email. Nothing changes."
 msgstr "如果这不是您本人的操作，请忽略此邮件，不会有任何更改。"
 
-#: specivo/services/email_change_service.py:572
+#: specivo/services/email_change_service.py:573
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:3
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:16
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:48
 msgid "Confirm email address"
 msgstr "确认电子邮件地址"
 
-#: specivo/services/email_change_service.py:579
+#: specivo/services/email_change_service.py:580
 #, python-format
 msgid "Someone tried to use your email address on %(brand)s"
 msgstr "有人尝试在 %(brand)s 上使用您的电子邮件地址"
 
-#: specivo/services/email_change_service.py:583
+#: specivo/services/email_change_service.py:584
 #, python-format
 msgid ""
 "Someone tried to use this address for another %(brand)s account. This "
 "address already belongs to your account, so nothing was changed."
 msgstr "有人尝试将此地址用于另一个 %(brand)s 账户。此地址已属于您的账户，因此没有任何更改。"
 
-#: specivo/services/email_change_service.py:588
+#: specivo/services/email_change_service.py:589
 msgid ""
 "If it was you, sign in to the account that already uses this address. If "
 "you have forgotten its password, reset it here:"
 msgstr "如果是您本人，请登录已在使用此地址的账户。如果您忘记了它的密码，请在此重置："
 
-#: specivo/services/email_change_service.py:591
+#: specivo/services/email_change_service.py:592
 msgid "If you do not recognise this, you can ignore this email."
 msgstr "如果您不知道这是怎么回事，可以忽略此邮件。"
 
-#: specivo/services/email_change_service.py:594
-#: specivo/services/email_change_service.py:746
+#: specivo/services/email_change_service.py:595
+#: specivo/services/email_change_service.py:747
 msgid "Reset password"
 msgstr "重置密码"
 
-#: specivo/services/email_change_service.py:733
-#: specivo/services/email_change_service.py:844
+#: specivo/services/email_change_service.py:734
+#: specivo/services/email_change_service.py:845
 #, python-format
 msgid "Your %(brand)s email address was changed"
 msgstr "您在 %(brand)s 的电子邮件地址已更改"
 
-#: specivo/services/email_change_service.py:736
+#: specivo/services/email_change_service.py:737
 #, python-format
 msgid "Your %(brand)s email was changed to %(address)s."
 msgstr "您在 %(brand)s 的电子邮件地址已更改为 %(address)s。"
 
-#: specivo/services/email_change_service.py:739
+#: specivo/services/email_change_service.py:740
 #, python-format
 msgid ""
 "If you did not do this, reset your password straight away and contact an "
@@ -2367,19 +2367,19 @@ msgid ""
 "address, so an administrator may have to restore your address first."
 msgstr "如果这不是您本人的操作，请立即重置密码并联系 %(brand)s 的管理员。密码重置邮件现在会发送到新地址，因此管理员可能需要先恢复您的地址。"
 
-#: specivo/services/email_change_service.py:807
-#: specivo/services/email_change_service.py:819 specivo/web/pages/admin.py:329
+#: specivo/services/email_change_service.py:808
+#: specivo/services/email_change_service.py:820 specivo/web/pages/admin.py:329
 msgid "A user with this email already exists"
 msgstr "已存在使用此电子邮件的用户"
 
-#: specivo/services/email_change_service.py:848
+#: specivo/services/email_change_service.py:849
 #, python-format
 msgid ""
 "An administrator changed the email address of your %(brand)s account "
 "%(login)s to %(address)s."
 msgstr "管理员已将您在 %(brand)s 的账户 %(login)s 的电子邮件地址更改为 %(address)s。"
 
-#: specivo/services/email_change_service.py:852
+#: specivo/services/email_change_service.py:853
 #, python-format
 msgid "If you did not expect this, contact an administrator of %(brand)s."
 msgstr "如果这出乎您的意料，请联系 %(brand)s 的管理员。"
@@ -2406,60 +2406,60 @@ msgid ""
 "action items first."
 msgstr "此摘录已被链接或引用；请先移除其链接、决策来源和行动项。"
 
-#: specivo/services/external_images.py:212
+#: specivo/services/external_images.py:213
 #, python-format
 msgid ""
 "%(value)s is not a site. Write the scheme and the host only, like "
 "https://images.example.com."
 msgstr "%(value)s 不是一个站点。只需填写协议和主机，例如 https://images.example.com。"
 
-#: specivo/services/external_images.py:226
+#: specivo/services/external_images.py:227
 #, python-format
 msgid "%(value)s has an invalid port."
 msgstr "%(value)s 的端口无效。"
 
-#: specivo/services/external_images.py:234
+#: specivo/services/external_images.py:235
 #, python-format
 msgid ""
 "%(value)s: a wildcard may only stand for the subdomains of a site, as in "
 "https://*.example.com."
 msgstr "%(value)s：通配符只能代表某个站点的子域名，例如 https://*.example.com。"
 
-#: specivo/services/external_images.py:239
+#: specivo/services/external_images.py:240
 #, python-format
 msgid "%(value)s would allow images from a whole top-level domain. Name the site."
 msgstr "%(value)s 会允许来自整个顶级域名的图片。请填写具体站点。"
 
-#: specivo/services/external_images.py:245
-#: specivo/services/external_images.py:248
+#: specivo/services/external_images.py:246
+#: specivo/services/external_images.py:249
 #, python-format
 msgid "%(value)s does not name a valid host."
 msgstr "%(value)s 不是有效的主机名。"
 
-#: specivo/services/external_images.py:267
+#: specivo/services/external_images.py:268
 #, python-format
 msgid "An entry is longer than %(count)d characters."
 msgstr "有条目超过 %(count)d 个字符。"
 
-#: specivo/services/external_images.py:278
+#: specivo/services/external_images.py:279
 #, python-format
 msgid "%(count)d more entry is not a site."
 msgid_plural "%(count)d more entries are not sites."
 msgstr[0] "另有 %(count)d 个条目不是站点。"
 
-#: specivo/services/external_images.py:282
+#: specivo/services/external_images.py:283
 #, python-format
 msgid "The list may hold at most %(count)d sites."
 msgstr "列表最多可包含 %(count)d 个站点。"
 
-#: specivo/services/external_images.py:292
+#: specivo/services/external_images.py:293
 #, python-format
 msgid ""
 "%(site)s is plain http: readers on https pages get a mixed-content "
 "warning, and the image can be altered on its way."
 msgstr "%(site)s 使用的是普通 http：在 https 页面上阅读的用户会看到混合内容警告，且图片可能在传输途中被篡改。"
 
-#: specivo/services/external_images.py:300
+#: specivo/services/external_images.py:301
 #, python-format
 msgid ""
 "%(site)s allows every subdomain of %(domain)s. If others can create "
@@ -2469,15 +2469,15 @@ msgstr ""
 "%(site)s 允许 %(domain)s "
 "的所有子域名。如果其他人可以在该域名下创建子域名（云存储、托管页面），任何人都能通过它提供图片；建议填写确切的主机。"
 
-#: specivo/services/external_images.py:319
+#: specivo/services/external_images.py:320
 msgid "Choose what happens to images from other sites."
 msgstr "请选择如何处理来自其他站点的图片。"
 
-#: specivo/services/external_images.py:322
+#: specivo/services/external_images.py:323
 msgid "Name at least one site, or block images from other sites."
 msgstr "请至少填写一个站点，或阻止来自其他站点的图片。"
 
-#: specivo/services/external_images.py:456
+#: specivo/services/external_images.py:458
 msgid "Allowing images from more sites needs a signed-in browser session."
 msgstr "允许更多站点的图片需要已登录的浏览器会话。"
 
