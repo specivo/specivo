@@ -208,9 +208,10 @@ class Hub:
         # One hub per process, so this bounds the process's concurrent grant
         # re-resolutions (each takes a database connection).
         self._refresh_slots = asyncio.Semaphore(self.limits.grant_refresh_concurrency)
-        # Subscribe reads take slots of their own (each holds a database connection) and pass the breaker.
-        self._subscribe_slots = asyncio.Semaphore(self.limits.grant_refresh_concurrency)
-        self._read_breaker = ReadBreaker()
+        # Subscribe reads: slots of their own (each holds a database connection), timeouts, the breaker.
+        self._read_breaker = ReadBreaker(
+            read_timeout=self.limits.grant_read_timeout_seconds, slots=self.limits.grant_refresh_concurrency
+        )
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -587,18 +588,16 @@ class Hub:
         A grant read across an access change may predate it, and the change
         found no subscription to expire. Read up to :data:`SUBSCRIBE_READS`
         times; the second value is True when every read was crossed by one.
-        A refusal is final: refusing fails closed. Each read (slot wait
-        included) is bounded by ``grant_read_timeout_seconds``; a timeout, or
-        the :class:`~specivo.realtime.read_breaker.ReadBreaker` refusing to
-        read, raises ``TimeoutError``, which closes the connection.
+        A refusal is final: refusing fails closed. Reads go through the
+        :class:`~specivo.realtime.read_breaker.ReadBreaker` (slots, timeouts);
+        a read that timed out, or one it refused, raises ``TimeoutError``,
+        which closes the connection.
         """
-        return await self._read_breaker.guard(conn.user_id, lambda: self._read_grant_until_current(conn, ref))
-
-    async def _read_grant_until_current(self, conn: _Conn, ref: TopicRef) -> tuple[Grant | Refusal, bool]:
-        for _ in range(SUBSCRIBE_READS):
+        for attempt in range(SUBSCRIBE_READS):
             epoch = self._access_epoch
-            async with asyncio.timeout(self.limits.grant_read_timeout_seconds), self._subscribe_slots:
-                resolved = await self.authoriser.authorise(conn.user_id, ref)
+            resolved = await self._read_breaker.read(
+                conn.user_id, lambda: self.authoriser.authorise(conn.user_id, ref), first=attempt == 0
+            )
             if conn.closed or isinstance(resolved, Refusal) or self._access_epoch == epoch:
                 return resolved, False
         return resolved, True

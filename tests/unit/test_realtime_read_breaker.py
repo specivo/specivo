@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from specivo.realtime import read_breaker
-from specivo.realtime.read_breaker import STALL_SECONDS, ReadBreaker, ReadsStalled
+from specivo.realtime.read_breaker import PER_USER_READS, STALL_SECONDS, ReadBreaker, ReadsStalled
 
 pytestmark = pytest.mark.unit
 
@@ -30,7 +30,7 @@ def clock(monkeypatch) -> Clock:
 
 
 def test_a_users_timeout_stalls_only_that_user(clock):
-    breaker = ReadBreaker()
+    breaker = ReadBreaker(read_timeout=0.05, slots=2)
     breaker.timed_out(ALICE, probe=False)
     assert breaker.admit(ALICE) is False
     assert breaker.admit(BOB) is True
@@ -40,7 +40,7 @@ def test_a_users_timeout_stalls_only_that_user(clock):
 
 
 def test_timeouts_of_two_users_open_it_for_everyone(clock, caplog):
-    breaker = ReadBreaker()
+    breaker = ReadBreaker(read_timeout=0.05, slots=2)
     breaker.timed_out(ALICE, probe=False)
     clock.now += 1
     breaker.timed_out(BOB, probe=False)
@@ -50,7 +50,7 @@ def test_timeouts_of_two_users_open_it_for_everyone(clock, caplog):
 
 
 def test_timeouts_further_apart_than_the_window_do_not_open_it(clock):
-    breaker = ReadBreaker()
+    breaker = ReadBreaker(read_timeout=0.05, slots=2)
     breaker.timed_out(ALICE, probe=False)
     clock.now += STALL_SECONDS + 0.1
     breaker.timed_out(BOB, probe=False)
@@ -58,7 +58,7 @@ def test_timeouts_further_apart_than_the_window_do_not_open_it(clock):
 
 
 def test_one_probe_when_the_window_ends(clock):
-    breaker = ReadBreaker()
+    breaker = ReadBreaker(read_timeout=0.05, slots=2)
     breaker.timed_out(ALICE, probe=False)
     breaker.timed_out(BOB, probe=False)
     clock.now += STALL_SECONDS + 0.1
@@ -74,7 +74,7 @@ def test_one_probe_when_the_window_ends(clock):
 
 
 def test_a_probe_that_ends_otherwise_lets_another_through(clock):
-    breaker = ReadBreaker()
+    breaker = ReadBreaker(read_timeout=0.05, slots=2)
     breaker.timed_out(ALICE, probe=False)
     breaker.timed_out(BOB, probe=False)
     clock.now += STALL_SECONDS + 0.1
@@ -85,7 +85,7 @@ def test_a_probe_that_ends_otherwise_lets_another_through(clock):
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_concurrent_reads_after_the_window_make_one_probe(clock):
-    breaker = ReadBreaker()
+    breaker = ReadBreaker(read_timeout=0.05, slots=2)
     breaker.timed_out(ALICE, probe=False)
     breaker.timed_out(BOB, probe=False)
     clock.now += STALL_SECONDS + 0.1
@@ -98,7 +98,7 @@ async def test_concurrent_reads_after_the_window_make_one_probe(clock):
         await release.wait()
         return "grant"
 
-    tasks = [asyncio.create_task(breaker.guard(10 + i, read)) for i in range(5)]
+    tasks = [asyncio.create_task(breaker.read(10 + i, read)) for i in range(5)]
     await asyncio.sleep(0)
     release.set()
     results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -110,11 +110,63 @@ async def test_concurrent_reads_after_the_window_make_one_probe(clock):
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_guard_records_a_timeout(clock):
-    breaker = ReadBreaker()
+    breaker = ReadBreaker(read_timeout=0.05, slots=2)
 
     async def read() -> None:
         raise TimeoutError
 
     with pytest.raises(TimeoutError):
-        await breaker.guard(ALICE, read)
+        await breaker.read(ALICE, read)
     assert breaker.admit(ALICE) is False
+
+
+def test_a_slow_probe_does_not_reopen_a_breaker_closed_meanwhile(clock):
+    breaker = ReadBreaker(read_timeout=0.05, slots=2)
+    breaker.timed_out(ALICE, probe=False)
+    breaker.timed_out(BOB, probe=False)
+    clock.now += STALL_SECONDS + 0.1
+    assert breaker.admit(CAROL) is None  # the probe starts
+    breaker.succeeded(4, probe=False)  # a read admitted earlier answers
+    breaker.timed_out(CAROL, probe=True)  # then the probe times out
+    assert not breaker.is_open
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_waiting_for_a_slot_is_not_a_stalled_read():
+    """A queue (a restart burst) is contention: the breaker stays closed."""
+    breaker = ReadBreaker(read_timeout=0.05, slots=1)
+    reads = 0
+
+    async def read() -> None:
+        nonlocal reads
+        reads += 1
+
+    async with breaker._slots:  # the only slot is busy throughout
+        results = await asyncio.gather(
+            *(breaker.read(uid, read) for uid in (ALICE, BOB, CAROL)), return_exceptions=True
+        )
+    assert all(isinstance(r, ReadsStalled) for r in results)
+    assert reads == 0
+    assert not breaker.is_open
+    assert all(breaker.admit(uid) is True for uid in (ALICE, BOB, CAROL))
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_one_user_holds_at_most_a_few_reads():
+    breaker = ReadBreaker(read_timeout=5.0, slots=20)
+    release = asyncio.Event()
+
+    async def read() -> str:
+        await release.wait()
+        return "grant"
+
+    tasks = [asyncio.create_task(breaker.read(ALICE, read)) for _ in range(PER_USER_READS + 2)]
+    await asyncio.sleep(0)
+    other = asyncio.create_task(breaker.read(BOB, read))
+    await asyncio.sleep(0)
+    release.set()
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    assert results.count("grant") == PER_USER_READS
+    assert sum(isinstance(r, ReadsStalled) for r in results) == 2
+    assert await other == "grant"
+    assert breaker.admit(ALICE) is True  # refusals over the cap are not stalls
