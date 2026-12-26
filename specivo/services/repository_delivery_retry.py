@@ -130,10 +130,23 @@ def tries_left(started: int) -> bool:
     return started < REPOSITORY_RETRY_MAX_ATTEMPTS
 
 
-def start_attempt(delivery: RepositoryDelivery) -> int:
-    """Count a try of *delivery* (locked by the caller, flushed before the handler runs); the started count."""
-    delivery.attempts = (delivery.attempts or 0) + 1
-    return delivery.attempts
+async def start_attempt(session: AsyncSession, delivery: RepositoryDelivery, *, now: datetime | None = None) -> int:
+    """Count a try of *delivery* (locked by the caller) and lease the row, and commit; the started count.
+
+    Committed before the handler runs, in a transaction of its own: a worker
+    killed mid-try (out of memory, SIGKILL) has still used up its attempt,
+    so a payload that kills workers ends as ``failed`` after
+    :data:`~specivo.core.constants.REPOSITORY_RETRY_MAX_ATTEMPTS` tries. The
+    lease (the retry's backoff, at least the sweep age) keeps the sweeper away
+    while the try runs, and brings the row back if it never reports.
+    """
+    started = (delivery.attempts or 0) + 1
+    delivery.attempts = started
+    delivery.next_attempt_at = (now or utcnow()) + timedelta(
+        seconds=max(REPOSITORY_SWEEP_AGE_SECONDS, backoff_seconds(started))
+    )
+    await session.commit()
+    return started
 
 
 def _sqlstate(exc: BaseException) -> str | None:
@@ -158,7 +171,7 @@ def classify(exc: BaseException) -> str:
         return TEMPORARY if exc.status_code in _TEMPORARY_STATUSES else PERMANENT
     if isinstance(exc, IntegrityError | ValueError):
         return PERMANENT
-    if isinstance(exc, InterfaceError | ConnectionError | REDIS_ERRORS):
+    if isinstance(exc, (InterfaceError, ConnectionError, *REDIS_ERRORS)):
         return TEMPORARY
     if isinstance(exc, DBAPIError):
         if getattr(exc, "connection_invalidated", False):
@@ -263,8 +276,15 @@ async def _write(session: AsyncSession, delivery_pk: int, values: dict) -> bool:
 
 
 def failure_outcome(exc: BaseException, started: int) -> Outcome:
-    """What the failure of try number *started* does to its row."""
-    kind = classify(exc)
+    """What the failure of try number *started* does to its row.
+
+    An error that cannot even be classified counts as permanent.
+    """
+    try:
+        kind = classify(exc)
+    except Exception:  # noqa: BLE001 - the failure is recorded whatever classify does
+        logger.warning("Could not classify a repository delivery error (%s)", type(exc).__name__)
+        kind = PERMANENT
     cause = describe_error(exc)
     if kind == PERMANENT:
         return Outcome(DELIVERY_FAILED, _cut(f"Processing failed: {cause}. It is not retried."), REASON_PERMANENT)

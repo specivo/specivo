@@ -142,8 +142,9 @@ async def process_delivery(
     Takes the row with ``FOR UPDATE SKIP LOCKED``, so two tasks for the same row
     (a retry next to the sweeper) do not both work on it, and leaves a row that
     is not due to a task queued with its current started count *attempt*
-    (``repository_delivery_retry.is_due``). The try is counted
-    (``attempts``) and flushed before the handler runs. The caller commits. When
+    (``repository_delivery_retry.is_due``). The try is counted (``attempts``)
+    and the row leased in a commit of its own before the handler runs, then
+    the row is locked again for the work. The caller commits. When
     processing raises, the session is rolled back and the failure is recorded
     (and committed) on its own: a temporary error waits for a retry, a
     permanent one ends the row as ``failed``.
@@ -163,7 +164,6 @@ async def process_delivery(
         return None
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
-    delivery_event = delivery.event
     if not integration.is_active:
         result = ProcessResult(DELIVERY_IGNORED, "The integration is disabled.")
     elif delivery.provider != integration.provider:
@@ -174,28 +174,10 @@ async def process_delivery(
             f"Received from {delivery.provider}; the integration now uses {integration.provider}.",
         )
     else:
-        # Counted under the row lock before the handler runs: only tries that started count.
-        started = retry.start_attempt(delivery)
-        await session.flush()
-        try:
-            result = await _dispatch(session, integration, delivery.event, delivery.payload or {})
-        except retry.DeliveryDeferred as wait:
-            # Undo the claim, then give the row back until the window opens (or drop it).
-            await session.rollback()
-            from specivo.services.issue_mirror.processing import wait_or_drop
-
-            outcome = await wait_or_drop(session, delivery_pk, integration_id, delivery_event, wait)
-            return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason)
-        except Exception as exc:  # recorded on the delivery, never lost
-            logger.exception(
-                "Repository delivery %d failed",
-                delivery_pk,
-                extra={"integration_id": integration_id, "delivery_id": forge_delivery_id},
-            )
-            # Undo the partial work, then record the failure in a new transaction.
-            await session.rollback()
-            outcome = await retry.record_failure(session, delivery_pk, exc, started=started, event=delivery_event)
-            return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason)
+        attempt_result, locked = await _attempt(session, delivery, integration)
+        if locked is None or attempt_result is None:
+            return attempt_result
+        delivery, result = locked, attempt_result
 
     delivery.status = result.status
     delivery.detail = cut_detail(result.detail)
@@ -218,6 +200,52 @@ async def process_delivery(
         },
     )
     return result
+
+
+async def _attempt(
+    session: AsyncSession, delivery: RepositoryDelivery, integration: RepositoryIntegration
+) -> tuple[ProcessResult | None, RepositoryDelivery | None]:
+    """One try: count it (committed), lock the row again, run the handler.
+
+    ``(result, row)`` with the row locked in the processing transaction when
+    the handler returned; ``(result, None)`` when the outcome is already
+    recorded (a failure, a wait) or the row moved on (result None).
+    """
+    from specivo.services import repository_delivery_retry as retry
+
+    delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
+    delivery_event = delivery.event
+    started = await retry.start_attempt(session, delivery)
+    # The lock order stays the delivery row first: the handler's locks all come after it.
+    again = (
+        await session.execute(
+            select(RepositoryDelivery)
+            .where(RepositoryDelivery.id == delivery_pk, RepositoryDelivery.status == DELIVERY_ACCEPTED)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if again is None or again.attempts != started:
+        return None, None
+    try:
+        return await _dispatch(session, integration, delivery_event, again.payload or {}), again
+    except retry.DeliveryDeferred as wait:
+        # Undo the work, then give the row back until the window opens (or drop it).
+        await session.rollback()
+        from specivo.services.issue_mirror.processing import wait_or_drop
+
+        outcome = await wait_or_drop(session, delivery_pk, integration_id, delivery_event, wait)
+        return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason), None
+    except Exception as exc:  # recorded on the delivery, never lost
+        logger.exception(
+            "Repository delivery %d failed",
+            delivery_pk,
+            extra={"integration_id": integration_id, "delivery_id": forge_delivery_id},
+        )
+        # Undo the partial work, then record the failure in a new transaction.
+        await session.rollback()
+        outcome = await retry.record_failure(session, delivery_pk, exc, started=started, event=delivery_event)
+        return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason), None
 
 
 async def _dispatch(
