@@ -33,7 +33,7 @@ _PRECEDENCE: tuple[str, ...] = (ALL_WITH_PRIVATE, "all", "default", "own")
 _WIDE: frozenset[str] = frozenset({"all", "default"})
 
 
-def level_of(visibility: str | None, permissions: Collection[Any], *, membership: bool = True) -> str | None:
+def level_of(visibility: str | None, permissions: Collection[Any], *, membership: bool) -> str | None:
     """The level a role with *visibility* and *permissions* gives; None when it grants no ``view_issues``."""
     if visibility is None or not role_grants(permissions, Permission.VIEW_ISSUES):
         return None
@@ -52,3 +52,10 @@ def best_level(levels: Iterable[str | None]) -> str | None:
     """The most permissive of *levels* (None entries ignored), or None when there is none."""
     seen = {level for level in levels if level is not None}
     return next((level for level in _PRECEDENCE if level in seen), None)
+
+
+def stricter(a: str | None, b: str | None) -> str | None:
+    """The less permissive of levels *a* and *b* (an agent and its person); None when either is None."""
+    if a is None or b is None:
+        return None
+    return max(a, b, key=_PRECEDENCE.index)
