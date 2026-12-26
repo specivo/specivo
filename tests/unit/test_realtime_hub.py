@@ -525,6 +525,48 @@ class TestGrantRefresh:
 
         assert conn.types() == [MessageType.SUBSCRIBED, MessageType.UNSUBSCRIBED]
 
+    async def test_a_stalled_grant_read_times_out_and_frees_its_slot(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, grant_read_timeout_seconds=0.05, grant_refresh_concurrency=1)
+        try:
+            conn = FakeConnection()
+            await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+            plain = authoriser.reauthorise
+
+            async def stalled(user_id, grant):
+                await asyncio.Event().wait()  # a database that never answers
+
+            authoriser.reauthorise = stalled
+            clock.now += timedelta(minutes=6)
+            hub.dispatch(issue_event())
+            await asyncio.sleep(0.2)
+            await settle(hub)
+            assert conn.events() == []
+            assert conn.closed_with is None
+            assert hub.counters["grant_refresh_failed"] == 1
+
+            authoriser.reauthorise = plain  # the one slot was released
+            hub.dispatch(issue_event(title="later"))
+            await settle(hub)
+            assert conn.types() == ["subscribed", "issue.updated", "resync"]
+        finally:
+            await hub.close()
+
+    async def test_waiting_for_a_refresh_slot_is_bounded_too(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, grant_read_timeout_seconds=0.05, grant_refresh_concurrency=1)
+        try:
+            conn = FakeConnection()
+            await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="a"), "project:ACME")
+            clock.now += timedelta(minutes=6)
+            async with hub._refresh_slots:  # every slot taken: no read can start
+                hub.dispatch(issue_event())
+                await asyncio.sleep(0.2)
+            await settle(hub)
+            assert authoriser.reauthorised == 0
+            assert conn.events() == []
+            assert hub.counters["grant_refresh_failed"] == 1
+        finally:
+            await hub.close()
+
     async def test_grant_ages_are_jittered(self, hub):
         ttls = set()
         for i in range(10):
