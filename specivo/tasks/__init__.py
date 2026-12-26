@@ -8,7 +8,7 @@ import os
 
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import after_setup_logger, after_setup_task_logger, worker_init
+from celery.signals import after_setup_logger, after_setup_task_logger, worker_init, worker_process_init
 
 from specivo.core.celery_beat import default_schedule_file
 from specivo.core.task_limits import FamilyTimeLimits
@@ -344,22 +344,34 @@ def _redact_worker_logs(**_kwargs) -> None:
     install_feed_token_redaction()
 
 
-@worker_init.connect
-def _bootstrap_worker(**_kwargs) -> None:
-    """Load plugins in the worker the same way ``create_app()`` does.
+# A forked or solo worker keeps the registries installed by worker_init.
+_worker_plugins_loaded = False
 
-    Runs once in the worker's main process, before the pool forks, so every
-    child inherits the plugins and the password hasher registry. Kept out of
-    module import for the same reason the settings are: importing this package
-    must not require a configured environment.
-    """
-    if MEDIA_WORKER:
-        return
+
+def _load_worker_plugins() -> None:
+    global _worker_plugins_loaded
+
     from specivo.core.plugin_manager import bootstrap
 
     bootstrap()
+    _worker_plugins_loaded = True
+
+
+@worker_init.connect
+def _bootstrap_worker(**_kwargs) -> None:
+    """Load plugins in the main worker before starting its pool."""
+    if MEDIA_WORKER:
+        return
+    _load_worker_plugins()
     _register_channels()
     _warn_about_app_url()
+
+
+@worker_process_init.connect
+def _bootstrap_worker_process(**_kwargs) -> None:
+    """Install plugin registries in a child that started with a fresh interpreter."""
+    if not MEDIA_WORKER and not _worker_plugins_loaded:
+        _load_worker_plugins()
 
 
 def _register_channels() -> None:
