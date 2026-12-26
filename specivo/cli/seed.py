@@ -275,10 +275,10 @@ async def is_fresh_database(session: AsyncSession) -> bool:
 
 
 async def place_system_roles_last(session: AsyncSession) -> None:
-    """Give the system roles (Automation) positions after every other custom role.
+    """Give the system roles (Automation, Issue mirror) positions after every other custom role.
 
-    The migrations create Automation before the seed runs, at position 1, so
-    without this it would tie with Manager and, having the lower id, be
+    The migrations create them before the seed runs, Automation at position 1,
+    so without this it would tie with Manager and, having the lower id, be
     listed first.
     """
     last = await session.scalar(

@@ -157,7 +157,7 @@
 .sp-watcher-chip.sp-mirror-chip-unknown { font-style: italic; color: var(--sp-text-secondary); border-style: dashed; }
 .sp-watcher-chip.sp-mirror-chip-refused { border: 2px solid var(--sp-danger); background: var(--sp-danger-subtle); color: var(--sp-danger-text, var(--sp-text-primary)); }
 .sp-mirror-chip-remove:focus-visible { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
-.sp-mirror-chip-mark { display: inline-flex; color: var(--sp-danger); }
+.sp-mirror-chip-mark { display: inline-flex; color: var(--sp-danger-text); }
 .sp-mirror-chip-mark svg { width: 0.875rem; height: 0.875rem; }
 .sp-mirror-status { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs) var(--sp-space-lg); margin: var(--sp-space-md) 0 0; font-size: var(--sp-font-size-sm); }
 .sp-mirror-status dt { font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-muted); }

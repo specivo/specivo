@@ -40,8 +40,13 @@ POLL_RUN_SECONDS = 480
 
 
 def _poll_lock_timeout() -> int:
-    """The run, then the longest an IMAP connection outlives it (one command's deadline), and a margin."""
-    return int(POLL_RUN_SECONDS + get_settings().mail_in_imap_command_seconds + 60)
+    """The run, then the longest an IMAP connection outlives it (one command's deadline), and a margin.
+
+    Never shorter than the task's hard time limit, so a stuck run holds the
+    lock until the worker kills it and no second run starts beside it.
+    """
+    run = int(POLL_RUN_SECONDS + get_settings().mail_in_imap_command_seconds + 60)
+    return max(run, int(poll_mail_sources.time_limit or 0))
 
 
 @celery_app.task(ignore_result=True)

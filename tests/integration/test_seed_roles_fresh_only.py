@@ -23,7 +23,7 @@ from specivo.cli.seed import (
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
-from specivo.models.role import Role, RoleBuiltin
+from specivo.models.role import ROLE_SYSTEM_KEY_VALUES, Role, RoleBuiltin
 from specivo.models.workflow import WorkflowTransition
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.role_service import RoleService
@@ -53,8 +53,10 @@ async def _start_fresh(db: AsyncSession) -> None:
 
 
 async def test_system_roles_do_not_make_a_database_non_fresh(db_session: AsyncSession) -> None:
+    """Both system roles the migrations create (Automation, Issue mirror) leave the database fresh."""
     await _start_fresh(db_session)
-    assert await db_session.scalar(select(func.count()).select_from(Role).where(Role.system_key.is_not(None))) == 1
+    system_keys = (await db_session.scalars(select(Role.system_key).where(Role.system_key.is_not(None)))).all()
+    assert sorted(system_keys) == sorted(ROLE_SYSTEM_KEY_VALUES)
     assert await is_fresh_database(db_session) is True
 
 
@@ -127,8 +129,8 @@ async def test_reseeding_never_changes_roles_or_workflows(db_session: AsyncSessi
     assert await _transitions(db_session, developer.id) == 20
 
 
-async def test_fresh_seed_lists_the_automation_role_after_the_defaults(db_session: AsyncSession) -> None:
-    """The migrations create Automation at position 1 before the seed runs; it must not stay first."""
+async def test_fresh_seed_lists_the_system_roles_after_the_defaults(db_session: AsyncSession) -> None:
+    """The migrations create the system roles before the seed runs; at position 1 they must not stay first."""
     await _start_fresh(db_session)
     await db_session.execute(update(Role).where(Role.system_key.is_not(None)).values(position=1))
     await db_session.flush()
@@ -136,4 +138,11 @@ async def test_fresh_seed_lists_the_automation_role_after_the_defaults(db_sessio
     assert await seed_roles(db_session) is True
 
     custom = [r for r in await RoleService().list_roles(db_session) if r.builtin == RoleBuiltin.CUSTOM]
-    assert [r.name for r in custom] == ["Manager", "Developer", "Reporter", "Agent", "Automation"]
+    assert [r.name for r in custom] == [
+        "Manager",
+        "Developer",
+        "Reporter",
+        "Agent",
+        "Automation",
+        "Issue mirror",
+    ]

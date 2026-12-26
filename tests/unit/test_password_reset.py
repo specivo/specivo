@@ -67,6 +67,41 @@ def _make_reset_token(
     return token
 
 
+def _make_session(new_epoch: int = 2) -> AsyncMock:
+    """An AsyncSession stand-in whose sync parts stay sync, as on the real session.
+
+    ``identity_key`` is a plain classmethod and ``identity_map`` a plain mapping;
+    the mocked users are not mapped instances, so the map holds none of them.
+    ``scalar`` answers the reply-epoch UPDATE ... RETURNING with *new_epoch*.
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    session = AsyncMock()
+    session.identity_key = AsyncSession.identity_key
+    session.identity_map = {}
+    session.scalar = AsyncMock(return_value=new_epoch)
+    return session
+
+
+def _assert_reply_epoch_bumped(session: AsyncMock, user_id: int) -> None:
+    """The reset sent the UPDATE that increments the user's mail_reply_epoch and returns it."""
+    from sqlalchemy import update
+
+    from specivo.models.user import User
+
+    def sql(statement: object) -> str:
+        return str(statement.compile(compile_kwargs={"literal_binds": True}))  # type: ignore[attr-defined]
+
+    expected = (
+        update(User)
+        .where(User.id == user_id)
+        .values(mail_reply_epoch=User.mail_reply_epoch + 1)
+        .returning(User.mail_reply_epoch)
+    )
+    sent = [sql(call.args[0]) for call in session.scalar.await_args_list]
+    assert sql(expected) in sent
+
+
 # ---------------------------------------------------------------------------
 # reset_password_with_token
 # ---------------------------------------------------------------------------
@@ -94,7 +129,7 @@ class TestResetPasswordWithToken:
         """A reset ends every session of the account."""
         from specivo.services.auth_service import AuthService
 
-        session = AsyncMock()
+        session = _make_session()
         user = _make_user()
         token_record = _make_reset_token(user_id=user.id)
         mock_token_result = MagicMock()
@@ -115,6 +150,7 @@ class TestResetPasswordWithToken:
             audit_details={"calendar_feeds_revoked": 3, "email_changes_cancelled": 1},
         )
         self.email_changes.assert_awaited_once_with(session, user.id)
+        _assert_reply_epoch_bumped(session, user.id)
         assert (done.user_id, done.calendar_feeds_revoked, done.email_changes_cancelled) == (user.id, 3, 1)
 
     async def test_resets_password_with_valid_token(self):
@@ -122,7 +158,7 @@ class TestResetPasswordWithToken:
         from specivo.services.auth_service import AuthService
 
         svc = AuthService()
-        session = AsyncMock()
+        session = _make_session()
 
         user = _make_user()
         token_record = _make_reset_token(user_id=user.id)
@@ -139,13 +175,14 @@ class TestResetPasswordWithToken:
             await svc.reset_password_with_token(session, token="raw_token_value", new_password="NewP@ss123")
 
         assert user.password_hash == "$2b$12$newhash"
+        _assert_reply_epoch_bumped(session, user.id)
 
     async def test_resets_lockout_counters(self):
         """reset_password_with_token clears failed_login_count and locked_until."""
         from specivo.services.auth_service import AuthService
 
         svc = AuthService()
-        session = AsyncMock()
+        session = _make_session()
 
         user = _make_user()
         user.failed_login_count = 10
@@ -170,7 +207,7 @@ class TestResetPasswordWithToken:
         from specivo.services.auth_service import AuthService
 
         svc = AuthService()
-        session = AsyncMock()
+        session = _make_session()
 
         user = _make_user()
         token_record = _make_reset_token(user_id=user.id)
@@ -193,7 +230,7 @@ class TestResetPasswordWithToken:
         from specivo.services.auth_service import AuthService
 
         svc = AuthService()
-        session = AsyncMock()
+        session = _make_session()
 
         token_record = _make_reset_token(expired=True)
         mock_result = MagicMock()
@@ -212,7 +249,7 @@ class TestResetPasswordWithToken:
         from specivo.services.auth_service import AuthService
 
         svc = AuthService()
-        session = AsyncMock()
+        session = _make_session()
 
         token_record = _make_reset_token(used=True)
         mock_result = MagicMock()
@@ -230,7 +267,7 @@ class TestResetPasswordWithToken:
         from specivo.services.auth_service import AuthService
 
         svc = AuthService()
-        session = AsyncMock()
+        session = _make_session()
 
         mock_result = MagicMock()
         mock_result.scalar_one_or_none.return_value = None
@@ -246,7 +283,7 @@ class TestResetPasswordWithToken:
         from specivo.services.auth_service import AuthService
 
         svc = AuthService()
-        session = AsyncMock()
+        session = _make_session()
 
         user = _make_user()
         user.password_changed_at = None
