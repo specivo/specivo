@@ -510,7 +510,7 @@ async def test_auto_link_refused_when_two_users_share_the_email(
     async def two_matches(db: AsyncSession, email: str) -> list[User]:
         return [first, second]
 
-    monkeypatch.setattr(provisioning, "_users_with_email", two_matches)
+    monkeypatch.setattr(provisioning, "users_with_address", two_matches)
     with pytest.raises(SsoAccountNotProvisionedError):
         await _resolve(db_session, sso_provider)
     assert await _identity_count(db_session) == 0
@@ -802,3 +802,77 @@ async def test_jit_user_cannot_sign_in_with_a_password(db_session: AsyncSession,
 )
 def test_sanitize_login(raw: str, expected: str | None) -> None:
     assert sanitize_login(raw) == expected
+
+
+# ---------------------------------------------------------------------------
+# Look-alike addresses
+# ---------------------------------------------------------------------------
+
+#: Folds to "k" in ``str.lower`` and in PostgreSQL ``lower()`` under a Unicode collation.
+KELVIN = "K"
+#: glibc ``lower()`` makes it a plain "i" (``str.lower`` gives "i" plus a combining dot).
+DOTTED_I = "İ"
+
+
+@pytest.mark.parametrize(
+    ("stored", "claimed"),
+    [
+        ("prv-kate@example.com", f"prv-{KELVIN}ate@example.com"),
+        (f"prv-{KELVIN}ate@example.com", "prv-kate@example.com"),
+        (f"prv-{DOTTED_I}van@example.com", "prv-ivan@example.com"),
+    ],
+    ids=["kelvin-in-token", "kelvin-in-account", "dotted-i-in-account"],
+)
+async def test_auto_link_never_matches_a_look_alike_address(
+    db_session: AsyncSession, sso_provider: SsoProvider, stored: str, claimed: str
+) -> None:
+    """A verified look-alike is another mailbox: linking it would hand over someone else's account."""
+    _auto_link(sso_provider)
+    user = await _user(db_session, login="prvlookalike", email=stored)
+
+    with pytest.raises(SsoAccountNotProvisionedError):
+        await _resolve(db_session, sso_provider, email=claimed)
+
+    linked = await db_session.scalar(
+        select(func.count()).select_from(UserIdentity).where(UserIdentity.user_id == user.id)
+    )
+    assert linked == 0
+
+
+@pytest.mark.parametrize(
+    "new_email",
+    [
+        f"prv-{KELVIN}ate-change@example.com",
+        "prv-kate-change@\uff45xample.com",
+        "prv-kate-change@example.com.",
+    ],
+    ids=["kelvin-sign", "full-width-domain-letter", "trailing-dot"],
+)
+async def test_a_look_alike_email_change_is_a_new_address(
+    db_session: AsyncSession, sso_provider: SsoProvider, new_email: str
+) -> None:
+    """Only a change of ASCII case keeps the old address's verified flag; any other spelling is a new address."""
+    sso_provider.trust_email_verified = True
+    user = await _user(db_session, login="prvlookchange", email="prv-kate-change@example.com")
+    await link_identity(db_session, user, sso_provider, subject=SUB)
+
+    await _resolve(db_session, sso_provider, email=new_email)
+
+    await db_session.refresh(user)
+    assert user.email == new_email
+    assert user.mail_reply_epoch == 1
+    assert user.email_verified_at is not None
+    assert user.email_verified_at > VERIFIED_AT
+
+
+async def test_jit_look_alike_of_a_taken_email_is_a_conflict_not_an_error(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    """``str.lower`` keeps U+0130 apart from "i" but the unique index folds it: the check must say taken too."""
+    sso_provider.allow_jit_provisioning = True
+    await _user(db_session, login="prvivan", email="prv-ivan@example.com")
+    before = await _user_count(db_session)
+
+    with pytest.raises(SsoEmailConflictError):
+        await _resolve(db_session, sso_provider, email=f"prv-{DOTTED_I}van@example.com")
+    assert await _user_count(db_session) == before

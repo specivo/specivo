@@ -16,6 +16,7 @@ from starlette.datastructures import Headers
 from specivo.core import mail_reply_token, utils
 from specivo.core.config import get_settings
 from specivo.core.constants import MAX_FILES_PER_COMMENT
+from specivo.core.email_address import same_address
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.models.inbound_mail import InboundMessage, InboundReason, InboundStatus
 from specivo.models.issue import Issue
@@ -28,7 +29,6 @@ from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.comment_service import CommentService
 from specivo.services.inbound_mail import tombstones
 from specivo.services.inbound_mail.attachments import select_attachments
-from specivo.services.inbound_mail.auth_results import same_address
 from specivo.services.inbound_mail.registry import Claim, HandlerError, InboundHandler, Notice, Outcome
 from specivo.services.inbound_mail.reply_text import extract_reply
 from specivo.services.issue_service import IssueService

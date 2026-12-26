@@ -63,13 +63,14 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import EmailStr, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.app_url import absolute_url
 from specivo.core.config import get_settings
 from specivo.core.constants import CREDENTIAL_TOKEN_ENTROPY_BYTES
+from specivo.core.email_address import email_taken_by
 from specivo.core.exceptions import AppError, ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import recipient_locale
@@ -519,7 +520,7 @@ class EmailChangeService:
 
     async def _address_owner(self, db: AsyncSession, address: str, *, except_user_id: int) -> User | None:
         return await db.scalar(
-            select(User).where(func.lower(User.email) == address.lower(), User.id != except_user_id).limit(1)
+            select(User).where(email_taken_by(User.email, address), User.id != except_user_id).limit(1)
         )
 
     async def _issue(self, db: AsyncSession, user: User, address: str, *, resend: bool = False) -> PendingEmailChange:

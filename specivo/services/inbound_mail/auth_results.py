@@ -37,12 +37,9 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from specivo.core.email_address import ascii_lower_or_none as _ascii_lower
+from specivo.core.email_address import normalize_domain, same_address
 from specivo.services.inbound_mail.charsets import ASCII_SPACE, UNREADABLE
-
-try:  # IDNA 2008 with UTS #46 (installed with httpx); without it a Unicode domain is none.
-    import idna as _idna
-except ImportError:  # pragma: no cover - the package ships with the web stack
-    _idna = None  # type: ignore[assignment]
 
 if TYPE_CHECKING:
     from specivo.services.inbound_mail.parsing import ParsedMail
@@ -53,9 +50,6 @@ RESULTS_MAX = 50
 PROPERTIES_MAX = 20
 #: The longest authserv-id read.
 VALUE_MAX = 255
-#: The longest domain and label (RFC 1035).
-DOMAIN_MAX = 253
-LABEL_MAX = 63
 #: Result values RFC 8601 and its method registries define; anything else reads as absent.
 RESULT_VALUES = frozenset(
     {"pass", "fail", "softfail", "neutral", "none", "temperror", "permerror", "policy", "hardfail"}
@@ -69,7 +63,6 @@ _PIECE = re.compile(r'\\.|["()]|[^\\"()]+', re.DOTALL)
 _LEADING_COMMENTS = re.compile(r"^\s*(?:\([^()]*\)\s*)*")
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]*$")
 _METHOD = re.compile(r"^([a-z0-9][a-z0-9_\-]*)(?:/\d+)?$")
-_DOMAIN = re.compile(r"^[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?)*$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,11 +174,6 @@ def _unquote(value: str) -> str:
     return value
 
 
-def _ascii_lower(value: str) -> str | None:
-    """*value* lower-cased, or None when it is not ASCII (``str.lower`` folds lookalikes such as U+212A to ASCII)."""
-    return value.lower() if value.isascii() else None
-
-
 def _ascii_words(value: str) -> list[str]:
     """*value* split on ASCII white space only (``str.split`` also splits on U+00A0, U+3000, ...)."""
     return [w for w in ASCII_SPACE.split(value) if w]
@@ -269,99 +257,6 @@ def _parse(value: str) -> tuple[str, list[_Result]] | None:
 # ---------------------------------------------------------------------------
 # Domains and alignment
 # ---------------------------------------------------------------------------
-
-
-def _domain_part(value: str) -> str | None:
-    """The part after the last ``@`` outside a quoted local part; None on unbalanced or stray quotes."""
-    at = -1
-    quoted = escaped = False
-    for index, char in enumerate(value):
-        if escaped:
-            escaped = False
-        elif char == "\\" and quoted:
-            escaped = True
-        elif char == '"':
-            quoted = not quoted
-        elif char == "@" and not quoted:
-            at = index
-    if quoted:
-        return None
-    domain = value[at + 1 :]
-    return None if '"' in domain else domain
-
-
-def normalize_domain(value: str | None, *, idn: bool = False) -> str | None:
-    """*value* as a lower-case ASCII domain (the part after ``@`` of an address); None when it is not one.
-
-    A quoted local part may hold ``@`` and spaces; only the domain after it
-    counts. With *idn*, a Unicode domain (from a ``From`` header) is turned into
-    its A-labels; without it (values in ``Authentication-Results``, which
-    servers write in A-labels) a non-ASCII domain is none.
-    """
-    if not value:
-        return None
-    text = value.strip()
-    if text.startswith("<") and text.endswith(">"):
-        text = text[1:-1]
-    part = _domain_part(text)
-    if part is None:
-        return None
-    domain = part.strip().rstrip(".")
-    if not domain.isascii():
-        converted = _a_labels(domain) if idn else None
-        if converted is None:
-            return None
-        domain = converted
-    domain = domain.lower()
-    if not domain or len(domain) > DOMAIN_MAX or not _DOMAIN.match(domain):
-        return None
-    if any(len(label) > LABEL_MAX for label in domain.split(".")):
-        return None
-    return domain
-
-
-def _split_address(value: str) -> tuple[str, str] | None:
-    """*value* as ``(local part, domain in lower-case A-labels)``; None when it is no address."""
-    text = value.strip()
-    if text.startswith("<") and text.endswith(">"):
-        text = text[1:-1]
-    part = _domain_part(text)
-    domain = normalize_domain(text, idn=True)
-    if part is None or domain is None or len(part) >= len(text):
-        return None
-    local = text[: len(text) - len(part) - 1]
-    return (local, domain) if local else None
-
-
-def same_address(left: str | None, right: str | None) -> bool:
-    """Whether *left* and *right* name the same mailbox, compared without Unicode case folding.
-
-    ``str.casefold`` maps look-alikes onto ASCII (U+017F to ``s``, U+212A to
-    ``k``, ``ß`` to ``ss``), so a different mailbox would "match". Domains
-    compare as lower-case A-labels. Local parts compare lower-cased when both
-    are ASCII, exactly otherwise. No alias folding: ``a+tag`` is another address.
-    Never NFC-normalize the local parts: NFC maps U+212A to ``K`` too.
-    """
-    sides = [_split_address(value) if value else None for value in (left, right)]
-    if sides[0] is None or sides[1] is None:
-        return False
-    (left_local, left_domain), (right_local, right_domain) = sides[0], sides[1]
-    if left_domain != right_domain:
-        return False
-    left_ascii, right_ascii = _ascii_lower(left_local), _ascii_lower(right_local)
-    if left_ascii is not None and right_ascii is not None:
-        return left_ascii == right_ascii
-    return left_local == right_local
-
-
-def _a_labels(domain: str) -> str | None:
-    """*domain* in A-labels by IDNA 2008 (non-transitional UTS #46: ``ß`` stays apart from ``ss``); None if invalid."""
-    if _idna is None or len(domain) > 4 * DOMAIN_MAX:
-        return None
-    try:
-        return _idna.encode(domain, uts46=True, transitional=False).decode("ascii")
-    except _idna.IDNAError, UnicodeError, ValueError:
-        return None
 
 
 def _is_same_or_parent(signing: str, from_domain: str) -> bool:
