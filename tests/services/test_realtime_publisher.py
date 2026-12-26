@@ -200,10 +200,106 @@ class TestRedisOutage:
         assert any(r.levelno == logging.ERROR for r in caplog.records)
         assert publisher_module.stats["publish_failed"] >= 1
 
-    async def test_publish_now_does_not_raise(self, failing_redis, caplog):
+    async def test_publish_now_does_not_raise(self, failing_redis, caplog, monkeypatch):
+        monkeypatch.setattr(publisher_module, "CONTROL_RETRY_DELAYS", (0.0,))
         with caplog.at_level(logging.WARNING, logger="specivo.realtime.publisher"):
             await publish_now(LiveEvent(MessageType.CONTROL_USER_DISABLED, payload={"user_id": 1}))
+            await failing_redis.drain()
+        assert "trying again" in caplog.text
         assert "Lost 1 live event(s)" in caplog.text
+
+
+class FlakyRedis:
+    """Refuses the first *failures* sends (a publish or a pipeline), then records what is published."""
+
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+        self.published: list[str] = []
+
+    def _attempt(self) -> None:
+        if self.failures > 0:
+            self.failures -= 1
+            raise ConnectionError("Redis is busy")
+
+    async def publish(self, channel: str, message: str) -> None:
+        self._attempt()
+        self.published.append(message)
+
+    def pipeline(self, transaction: bool = False) -> FlakyPipeline:
+        return FlakyPipeline(self)
+
+
+class FlakyPipeline:
+    def __init__(self, redis: FlakyRedis) -> None:
+        self.redis = redis
+        self.queued: list[str] = []
+
+    async def __aenter__(self) -> FlakyPipeline:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    def publish(self, channel: str, message: str) -> None:
+        self.queued.append(message)
+
+    async def execute(self) -> None:
+        self.redis._attempt()
+        self.redis.published.extend(self.queued)
+
+
+@pytest.fixture
+def flaky(monkeypatch):
+    """Install a RedisPublisher on a FlakyRedis; no wait between the retries of control messages."""
+
+    def install(failures: int) -> tuple[RedisPublisher, FlakyRedis]:
+        redis = FlakyRedis(failures)
+
+        async def get_redis():
+            return redis
+
+        monkeypatch.setattr(publisher_module, "get_redis", get_redis)
+        monkeypatch.setattr(publisher_module, "CONTROL_RETRY_DELAYS", (0.0, 0.0, 0.0))
+        return RedisPublisher(), redis
+
+    return install
+
+
+def _published_types(redis: FlakyRedis) -> list[str]:
+    import json
+
+    return [json.loads(m)["type"] for m in redis.published]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+class TestControlRetry:
+    async def test_a_failed_control_message_is_sent_again(self, flaky, caplog):
+        publisher, redis = flaky(2)
+        with caplog.at_level(logging.WARNING, logger="specivo.realtime.publisher"):
+            await publisher.send_now(LiveEvent(MessageType.CONTROL_SESSION_REVOKED, payload={"session_id": "s"}))
+            await publisher.drain()
+        assert _published_types(redis) == [MessageType.CONTROL_SESSION_REVOKED]
+        assert caplog.text.count("trying again") == 2
+        assert "Lost" not in caplog.text
+
+    async def test_a_control_message_is_lost_once_the_tries_run_out(self, flaky, caplog):
+        publisher, redis = flaky(10)
+        publisher_module.stats.clear()
+        with caplog.at_level(logging.WARNING, logger="specivo.realtime.publisher"):
+            publisher.dispatch([LiveEvent(MessageType.CONTROL_ACCESS_CHANGED, payload={"project_id": 1})])
+            await publisher.drain()
+        assert redis.published == []
+        assert redis.failures == 6  # the first send and three more
+        assert publisher_module.stats["publish_failed"] == 1
+        assert "Lost 1 live event(s)" in caplog.text
+
+    async def test_only_the_control_messages_of_a_failed_batch_are_sent_again(self, flaky):
+        publisher, redis = flaky(1)
+        publisher_module.stats.clear()
+        publisher.dispatch([_event(), LiveEvent(MessageType.CONTROL_USER_DISABLED, payload={"user_id": 1})])
+        await publisher.drain()
+        assert _published_types(redis) == [MessageType.CONTROL_USER_DISABLED]
+        assert publisher_module.stats["publish_failed"] == 1  # the data event: clients recover on resync
 
 
 class SlowRecorder(RedisPublisher):

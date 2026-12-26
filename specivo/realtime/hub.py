@@ -27,9 +27,10 @@ message):
 * a grant older than ``grant_ttl_seconds`` (minus up to a quarter of
   jitter, so grants resolved together do not expire together) is resolved
   again in the writer before delivery, at most ``grant_refresh_concurrency``
-  at a time per process; if that fails (database busy or down) the old grant
-  is kept and the next event tries again; a lost grant removes the
-  subscription and the client gets ``unsubscribed`` with ``forbidden``;
+  at a time per process, each within ``grant_read_timeout_seconds``; if that
+  fails (database busy, down or stalled) the old grant is kept and the next
+  event tries again; a lost grant removes the subscription and the client
+  gets ``unsubscribed`` with ``forbidden``;
 * an event identical (type, topic, entity id) to one still waiting in the
   queue is dropped;
 * a full queue closes that connection with 4408.
@@ -137,6 +138,7 @@ class HubLimits:
     heartbeat_seconds: float = 25.0
     grant_ttl_seconds: float = 300.0
     grant_refresh_concurrency: int = 8
+    grant_read_timeout_seconds: float = 5.0
 
     @classmethod
     def from_settings(cls) -> HubLimits:
@@ -481,7 +483,7 @@ class Hub:
         grant = sub.grant
         epoch = self._access_epoch
         try:
-            async with self._refresh_slots:
+            async with self._refresh_slots, asyncio.timeout(self.limits.grant_read_timeout_seconds):
                 result = await self.authoriser.reauthorise(conn.user_id, grant)
         except asyncio.CancelledError:
             raise

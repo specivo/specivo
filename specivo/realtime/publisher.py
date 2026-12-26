@@ -29,7 +29,13 @@ The default :class:`RedisPublisher` publishes each event as JSON on
 :data:`CHANNEL` through the shared client from ``specivo.core.redis``. The
 send runs as a task on the running event loop; a failure is logged at ERROR,
 counted in :data:`stats` and never raised, since Redis being down costs live
-updates, not writes.
+updates, not writes. Clients recover lost events on ``resync``, but nothing
+recovers a lost control message (the hubs would trust a grant until its TTL),
+so control messages are sent again after :data:`CONTROL_RETRY_DELAYS`, in a
+task, until one send succeeds or the delays run out. Sending one twice does no harm: expiring grants
+or closing sockets again changes nothing. A Celery task's loop may close
+before a later retry runs (:func:`drain` waits for retries, but only
+:data:`DRAIN_TIMEOUT_SECONDS` in all).
 
 Tests replace the publisher (:func:`set_publisher`) with a
 :class:`RecordingPublisher`; the ``realtime_recorder`` fixture does that.
@@ -41,8 +47,8 @@ import asyncio
 import json
 import logging
 from collections import Counter
-from collections.abc import Iterable, Sequence
-from typing import Protocol
+from collections.abc import Coroutine, Iterable, Sequence
+from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -50,7 +56,7 @@ from sqlalchemy.orm import Session
 from specivo.core.after_commit import AfterCommitQueue
 from specivo.core.error_text import describe_error
 from specivo.core.redis import get_redis
-from specivo.realtime.envelope import MessageType
+from specivo.realtime.envelope import CONTROL_TYPES, MessageType
 from specivo.realtime.events import TOPIC_PROJECT, LiveEvent, lacks_audience, split_topic
 from specivo.services.webhook_events import SUPPRESS_KEY
 
@@ -62,6 +68,8 @@ CHANNEL = "specivo:rt:v1"
 BURST_LIMIT = 20
 #: How long :func:`drain` waits for sends in flight.
 DRAIN_TIMEOUT_SECONDS = 5.0
+#: Seconds before each new try of a control message whose send failed (about 40 s in all).
+CONTROL_RETRY_DELAYS: tuple[float, ...] = (0.5, 2.0, 8.0, 30.0)
 
 #: ``session.info`` key: live events queued by this transaction.
 _PENDING_KEY = "realtime_events_pending"
@@ -105,10 +113,13 @@ class RedisPublisher:
             # A synchronous session outside any event loop (a script): nothing can await a send.
             logger.warning("Live events dropped: committed outside an event loop (%d event(s))", len(events))
             return
+        self._spawn(loop, self._send(list(events)))
+
+    def _spawn(self, loop: asyncio.AbstractEventLoop, coro: Coroutine[Any, Any, None]) -> None:
         # A task of a Celery loop that closed before it ran never finishes, so
         # its done callback never fires: drop such tasks here.
         self._tasks = {t for t in self._tasks if not t.done() and not t.get_loop().is_closed()}
-        task = loop.create_task(self._send(list(events)))
+        task = loop.create_task(coro)
         # Keep a reference until it finishes, or the loop may drop the task.
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -117,15 +128,19 @@ class RedisPublisher:
         await self._send([event])
 
     async def drain(self) -> None:
+        # Again until nothing is left: a failed control message queues its retry as a new task.
         loop = asyncio.get_running_loop()
-        pending = [t for t in self._tasks if not t.done() and t.get_loop() is loop]
-        if not pending:
-            return
-        _done, still = await asyncio.wait(pending, timeout=DRAIN_TIMEOUT_SECONDS)
-        if still:
-            logger.warning("Live events: %d send(s) still running after %.0f s", len(still), DRAIN_TIMEOUT_SECONDS)
+        deadline = loop.time() + DRAIN_TIMEOUT_SECONDS
+        while pending := [t for t in self._tasks if not t.done() and t.get_loop() is loop]:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                logger.warning(
+                    "Live events: %d send(s) still running after %.0f s", len(pending), DRAIN_TIMEOUT_SECONDS
+                )
+                return
+            await asyncio.wait(pending, timeout=remaining)
 
-    async def _send(self, events: list[LiveEvent]) -> None:
+    async def _send(self, events: list[LiveEvent], tries: int = 0) -> None:
         try:
             redis = await get_redis()
             if len(events) == 1:
@@ -136,12 +151,31 @@ class RedisPublisher:
                         pipe.publish(self.channel, encode(event))
                     await pipe.execute()
         except Exception as exc:  # noqa: BLE001 - Redis down costs live updates, never the write
-            stats["publish_failed"] += len(events)
-            logger.error(
-                "Lost %d live event(s): could not publish (%s); clients recover on resync",
-                len(events),
-                describe_error(exc),
-            )
+            controls = [e for e in events if e.type in CONTROL_TYPES]
+            if controls and tries < len(CONTROL_RETRY_DELAYS):
+                self._retry_later(controls, tries, exc)
+                events = [e for e in events if e.type not in CONTROL_TYPES]
+            if events:
+                stats["publish_failed"] += len(events)
+                logger.error(
+                    "Lost %d live event(s): could not publish (%s); clients recover on resync, hubs on grant expiry",
+                    len(events),
+                    describe_error(exc),
+                )
+
+    def _retry_later(self, controls: list[LiveEvent], tries: int, exc: Exception) -> None:
+        delay = CONTROL_RETRY_DELAYS[tries]
+        logger.warning(
+            "Could not publish %d control message(s) (%s); trying again in %.1f s",
+            len(controls),
+            describe_error(exc),
+            delay,
+        )
+        self._spawn(asyncio.get_running_loop(), self._send_later(controls, tries + 1, delay))
+
+    async def _send_later(self, controls: list[LiveEvent], tries: int, delay: float) -> None:
+        await asyncio.sleep(delay)
+        await self._send(controls, tries)
 
 
 class RecordingPublisher:
