@@ -84,3 +84,4 @@ def test_a_used_up_row_gets_no_more_tries(event, clears):
     assert outcome is not None
     assert (outcome.status, outcome.reason, outcome.clear_payload) == ("failed", retry.REASON_EXHAUSTED, clears)
     assert outcome.detail == "Gave up after 5 attempts. Processing failed: OperationalError."
+    assert retry.exhausted(RepositoryDelivery(event=event, attempts=5, detail=None)).detail == retry.GAVE_UP_PREFIX

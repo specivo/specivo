@@ -83,6 +83,8 @@ PERMANENT = "permanent"
 REASON_TEMPORARY = "temporary_error"
 REASON_PERMANENT = "permanent_error"
 REASON_EXHAUSTED = "attempts_exhausted"
+#: The start of a row's detail once its tries are used up; the claim and processing both write it.
+GAVE_UP_PREFIX = f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. "
 REASON_HOURLY_LIMIT = "hourly_limit"
 REASON_BACKLOG_FULL = "backlog_full"
 REASON_MIRRORING_OFF = "mirroring_off"
@@ -137,9 +139,9 @@ def exhausted(delivery: RepositoryDelivery) -> ProcessResult | None:
     last try and the lease ran out) can reach the row first: it must not
     start one more try.
     """
-    if tries_left(delivery.attempts):
+    if tries_left(delivery.attempts or 0):
         return None
-    detail = f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. {delivery.detail or ''}".rstrip()
+    detail = GAVE_UP_PREFIX + (delivery.detail or "")
     return ProcessResult(
         DELIVERY_FAILED,
         cut_detail(detail) or "",
@@ -260,7 +262,7 @@ async def claim_due(
                     used_up,
                     func.left(
                         func.concat(
-                            f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. ",
+                            GAVE_UP_PREFIX,
                             func.coalesce(RepositoryDelivery.detail, ""),
                         ),
                         DETAIL_MAX_LENGTH,
