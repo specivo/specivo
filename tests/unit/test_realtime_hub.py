@@ -409,6 +409,23 @@ class TestControl:
         await settle(hub)
         assert a.types() == b.types() == ["resync"]
 
+    async def test_resync_all_reads_every_grant_again(self, hub, authoriser):
+        # An access change published while the broker was away never arrives.
+        alice, bob = FakeConnection(), FakeConnection()
+        await hub.subscribe(hub.register(alice, user_id=ALICE, session_id="a"), "project:ACME")
+        await hub.subscribe(hub.register(bob, user_id=BOB, session_id="b"), "issue:ACME-1")
+        authoriser.revoked.add(ALICE)
+        hub.resync_all()
+        await settle(hub)
+        assert authoriser.reauthorised == 2
+        assert alice.types() == ["subscribed", "unsubscribed", "resync"]
+        assert alice.sent[1]["payload"] == {"topic": "project:ACME", "reason": "forbidden"}
+        assert bob.types() == ["subscribed", "resync"]
+        hub.dispatch(issue_event(users=(ALICE, BOB)))
+        await settle(hub)
+        assert alice.events() == []
+        assert len(bob.events()) == 1
+
 
 class TestHeartbeat:
     async def test_ping_then_close_after_two_missed_pongs(self, hub):

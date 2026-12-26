@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from specivo.realtime.router import create_runtime, origin_allowed
@@ -68,3 +70,29 @@ def test_uvicorn_is_started_with_a_websocket_frame_limit():
         for line in compose.read_text().splitlines():
             if "uvicorn specivo.main:app" in line:
                 assert "--ws-max-size 65536" in line, compose.name
+
+
+def test_a_broker_reconnect_reaches_the_runtime():
+    runtime = create_runtime()
+    assert runtime.broker is not None
+    assert runtime.broker.on_reconnect == runtime.on_broker_reconnect
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_reconnect_resyncs_and_rechecks_sessions(monkeypatch, caplog):
+    runtime = create_runtime(with_broker=False)
+    calls: list[str] = []
+    monkeypatch.setattr(runtime.hub, "resync_all", lambda: calls.append("resync"))
+
+    async def failing_recheck() -> int:
+        calls.append("recheck")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runtime, "recheck_sessions", failing_recheck)
+    runtime.on_broker_reconnect()
+    assert calls == ["resync"]  # the re-check runs as a task, after the callback returns
+    await asyncio.gather(*runtime._reconnect_checks)
+    await asyncio.sleep(0)  # the done callback drops the task
+    assert calls == ["resync", "recheck"]
+    assert "after a broker reconnect failed" in caplog.text
+    assert not runtime._reconnect_checks

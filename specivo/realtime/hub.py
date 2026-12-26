@@ -46,7 +46,9 @@ or person across an access change is read again too. A lost grant is
 reported under every key the client subscribed it with. A person's
 access change finds their agents' grants through an index of ``works_for_id``.
 
-After the broker reconnects, :meth:`Hub.resync_all` sends ``resync`` to every
+After the broker reconnects, :meth:`Hub.resync_all` expires every grant (an
+access change published while the broker was away is lost, so each grant is
+read again before its next delivery) and sends ``resync`` to every
 connection. Heartbeat: ``ping`` every ``heartbeat_seconds``; a connection
 that missed two pongs is closed with 4408. Limits: per-user connections (the
 oldest is closed with 4409), per-process connections (:class:`HubAtCapacity`),
@@ -731,7 +733,13 @@ class Hub:
         )
 
     def resync_all(self) -> None:
-        """Tell every connection to refetch everything (the broker reconnected)."""
+        """Read every grant again and tell every connection to refetch everything (the broker reconnected).
+
+        Control messages published while the broker was away are lost, so a
+        grant cannot be trusted until it is read again. The refreshes are
+        queued first, so a lost subscription is reported before the ``resync``.
+        """
+        self.expire_grants()
         for conn in list(self._conns.values()):
             self._enqueue(conn, _Item(Envelope(MessageType.RESYNC), dedup_key=("resync",)))
         logger.info("Realtime resync sent to %d connection(s)", len(self._conns))

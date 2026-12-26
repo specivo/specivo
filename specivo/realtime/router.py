@@ -35,7 +35,9 @@ the Redis broker that feeds it, and the session re-check, which every
 ``session_recheck_seconds`` closes with 4401 the connections whose session
 was revoked or has ended, or whose user is no longer active. It is the
 backstop for the control messages (``control.session_revoked``,
-``control.user_disabled``) that close such sockets at once.
+``control.user_disabled``) that close such sockets at once. Those messages
+are lost while the broker is away, so a broker reconnect also runs the
+re-check at once, besides reading every grant again (``Hub.resync_all``).
 
 Database access opens a short session per call (:data:`SessionOpener`); a
 socket never holds one.
@@ -140,6 +142,7 @@ class RealtimeRuntime:
         self.open_session = open_session
         self.unauthenticated: Counter[str] = Counter()
         self._recheck: asyncio.Task[None] | None = None
+        self._reconnect_checks: set[asyncio.Task[None]] = set()
 
     async def start(self) -> None:
         await self.hub.start()
@@ -156,7 +159,31 @@ class RealtimeRuntime:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._recheck
             self._recheck = None
+        for task in list(self._reconnect_checks):
+            task.cancel()
+        await asyncio.gather(*self._reconnect_checks, return_exceptions=True)
         await self.hub.close()
+
+    def on_broker_reconnect(self) -> None:
+        """The broker is back: anything published while it was away is lost.
+
+        Every grant is read again, every client is told to refetch, and the
+        session re-check runs now instead of at its next tick, so a session
+        revoked or a user disabled meanwhile is closed. Synchronous, as the
+        broker's callbacks must be: the re-check runs as a task.
+        """
+        self.hub.resync_all()
+        task = asyncio.get_running_loop().create_task(
+            self._recheck_after_reconnect(), name="realtime-reconnect-recheck"
+        )
+        self._reconnect_checks.add(task)
+        task.add_done_callback(self._reconnect_checks.discard)
+
+    async def _recheck_after_reconnect(self) -> None:
+        try:
+            await self.recheck_sessions()
+        except Exception:
+            logger.exception("Realtime session re-check after a broker reconnect failed")
 
     # -- unauthenticated sockets per client address ----------------------
 
@@ -265,8 +292,11 @@ def create_runtime(
     route_limits = RouteLimits(**{**_asdict(route_limits), **{k: v for k, v in overrides.items() if k in route_fields}})
     opener = open_session or _factory_session
     hub = Hub(authoriser=DatabaseAuthoriser(opener), limits=hub_limits)
-    broker = Broker(hub.dispatch, hub.resync_all) if with_broker else None
-    return RealtimeRuntime(hub=hub, broker=broker, limits=route_limits, open_session=opener)
+    broker = Broker(hub.dispatch) if with_broker else None
+    runtime = RealtimeRuntime(hub=hub, broker=broker, limits=route_limits, open_session=opener)
+    if broker is not None:
+        broker.on_reconnect = runtime.on_broker_reconnect
+    return runtime
 
 
 def _asdict(obj: Any) -> dict[str, Any]:
