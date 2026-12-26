@@ -205,7 +205,7 @@ async def process_delivery(
 async def _attempt(
     session: AsyncSession, delivery: RepositoryDelivery, integration: RepositoryIntegration
 ) -> tuple[ProcessResult | None, RepositoryDelivery | None]:
-    """One try: count it (committed), lock the row again, run the handler.
+    """One try: count it (committed), lock the row again, run the handler in a savepoint.
 
     ``(result, row)`` with the row locked in the processing transaction when
     the handler returned or the tries are used up (no try is started then);
@@ -230,8 +230,11 @@ async def _attempt(
     ).scalar_one_or_none()
     if again is None or again.attempts != started:
         return None, None
+    # The handler runs in a savepoint, so a failure is undone while the row stays locked.
+    handler = await session.begin_nested()
     try:
-        return await _dispatch(session, integration, delivery_event, again.payload or {}), again
+        result = await _dispatch(session, integration, delivery_event, again.payload or {})
+        await handler.commit()
     except retry.DeliveryDeferred as wait:
         # Undo the work, then give the row back until the window opens (or drop it).
         await session.rollback()
@@ -245,10 +248,10 @@ async def _attempt(
             delivery_pk,
             extra={"integration_id": integration_id, "delivery_id": forge_delivery_id},
         )
-        # Undo the partial work, then record the failure in a new transaction.
-        await session.rollback()
+        await retry.undo_try(session, handler)
         outcome = await retry.record_failure(session, delivery_pk, exc, started=started, event=delivery_event)
         return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason), None
+    return result, again
 
 
 async def _dispatch(

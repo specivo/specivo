@@ -50,7 +50,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import case, func, literal, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
 from specivo.core.constants import (
     REPOSITORY_RETRY_BACKOFF_SECONDS,
@@ -167,6 +167,22 @@ async def start_attempt(session: AsyncSession, delivery: RepositoryDelivery, *, 
     )
     await session.commit()
     return started
+
+
+async def undo_try(session: AsyncSession, handler: AsyncSessionTransaction) -> None:
+    """Undo a failed try's work and keep the delivery row locked for recording the failure.
+
+    Rolling back to the handler's savepoint keeps the lock taken before it:
+    the sweeper cannot claim the row (its lease may have run out during a long
+    try) before the failure and its backoff are written. When the connection
+    is gone and the savepoint cannot be rolled back, the whole transaction is,
+    and the failure is recorded in a new one.
+    """
+    try:
+        await handler.rollback()
+    except Exception as exc:  # noqa: BLE001 - the whole transaction is rolled back instead
+        logger.warning("Could not roll back to the try's savepoint (%s)", describe_error(exc))
+        await session.rollback()
 
 
 def _sqlstate(exc: BaseException) -> str | None:
@@ -331,7 +347,7 @@ async def record_failure(
     event: str,
     now: datetime | None = None,
 ) -> Outcome:
-    """Record the failure of try number *started* on a session the caller has rolled back; commits.
+    """Record the failure of try number *started* once the caller has undone the try (:func:`undo_try`); commits.
 
     A failed ``issues`` row loses its payload (someone else's text, never
     needed again). Returns what was recorded.

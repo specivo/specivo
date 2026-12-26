@@ -85,3 +85,25 @@ def test_a_used_up_row_gets_no_more_tries(event, clears):
     assert (outcome.status, outcome.reason, outcome.clear_payload) == ("failed", retry.REASON_EXHAUSTED, clears)
     assert outcome.detail == "Gave up after 5 attempts. Processing failed: OperationalError."
     assert retry.exhausted(RepositoryDelivery(event=event, attempts=5, detail=None)).detail == retry.GAVE_UP_PREFIX
+
+
+@pytest.mark.asyncio
+async def test_a_failed_try_is_undone_to_its_savepoint_and_the_row_stays_locked():
+    from unittest.mock import AsyncMock
+
+    session, handler = AsyncMock(), AsyncMock()
+    await retry.undo_try(session, handler)
+    handler.rollback.assert_awaited_once()
+    session.rollback.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_savepoint_that_cannot_be_rolled_back_undoes_the_whole_transaction():
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.exc import InterfaceError
+
+    session, handler = AsyncMock(), AsyncMock()
+    handler.rollback.side_effect = InterfaceError("ROLLBACK TO SAVEPOINT", {}, Exception("connection is closed"))
+    await retry.undo_try(session, handler)
+    session.rollback.assert_awaited_once()
