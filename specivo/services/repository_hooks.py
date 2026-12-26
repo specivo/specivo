@@ -208,13 +208,16 @@ async def _attempt(
     """One try: count it (committed), lock the row again, run the handler.
 
     ``(result, row)`` with the row locked in the processing transaction when
-    the handler returned; ``(result, None)`` when the outcome is already
+    the handler returned or the tries are used up (no try is started then);
+    ``(result, None)`` when the outcome is already
     recorded (a failure, a wait) or the row moved on (result None).
     """
     from specivo.services import repository_delivery_retry as retry
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
     delivery_event = delivery.event
+    if (gave_up := retry.exhausted(delivery)) is not None:
+        return gave_up, delivery
     started = await retry.start_attempt(session, delivery)
     # The lock order stays the delivery row first: the handler's locks all come after it.
     again = (

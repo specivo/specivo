@@ -69,7 +69,7 @@ from specivo.models.repository import (
     ISSUES_EVENT,
     RepositoryDelivery,
 )
-from specivo.services.repository_delivery_result import DETAIL_MAX_LENGTH
+from specivo.services.repository_delivery_result import DETAIL_MAX_LENGTH, ProcessResult, cut_detail
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +83,8 @@ PERMANENT = "permanent"
 REASON_TEMPORARY = "temporary_error"
 REASON_PERMANENT = "permanent_error"
 REASON_EXHAUSTED = "attempts_exhausted"
+#: The start of a row's detail once its tries are used up; the claim and processing both write it.
+GAVE_UP_PREFIX = f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. "
 REASON_HOURLY_LIMIT = "hourly_limit"
 REASON_BACKLOG_FULL = "backlog_full"
 REASON_MIRRORING_OFF = "mirroring_off"
@@ -128,6 +130,24 @@ def lease_seconds(started: int) -> int:
 def tries_left(started: int) -> bool:
     """Whether a row with *started* tries may have another."""
     return started < REPOSITORY_RETRY_MAX_ATTEMPTS
+
+
+def exhausted(delivery: RepositoryDelivery) -> ProcessResult | None:
+    """The ``failed`` outcome for a row whose tries are used up, or None while it may have another.
+
+    The claim fails such rows too, but a stray task (its worker died on the
+    last try and the lease ran out) can reach the row first: it must not
+    start one more try.
+    """
+    if tries_left(delivery.attempts or 0):
+        return None
+    detail = GAVE_UP_PREFIX + (delivery.detail or "")
+    return ProcessResult(
+        DELIVERY_FAILED,
+        cut_detail(detail) or "",
+        reason=REASON_EXHAUSTED,
+        clear_payload=delivery.event == ISSUES_EVENT,
+    )
 
 
 async def start_attempt(session: AsyncSession, delivery: RepositoryDelivery, *, now: datetime | None = None) -> int:
@@ -242,7 +262,7 @@ async def claim_due(
                     used_up,
                     func.left(
                         func.concat(
-                            f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. ",
+                            GAVE_UP_PREFIX,
                             func.coalesce(RepositoryDelivery.detail, ""),
                         ),
                         DETAIL_MAX_LENGTH,

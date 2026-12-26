@@ -424,6 +424,47 @@ class TestRetry:
         row = await delivery_row(db_session, row_id)
         assert (row.status, row.reason, row.attempts, row.payload) == ("failed", "attempts_exhausted", 5, None)
 
+    # A late task of the fifth try (count 4) or the hook endpoint's first task (no count) reaches the row
+    # after the lease ran out, before the sweeper fails it.
+    @pytest.mark.parametrize("attempt", [4, None], ids=["task_of_the_last_try", "first_task"])
+    async def test_a_task_reaching_a_used_up_row_starts_no_sixth_try(
+        self, client, db_session, mirror, queued, monkeypatch, attempt
+    ):
+        integration = await connect(client, db_session, mirror)
+        calls = {"n": 0}
+
+        async def _counted(*_args, **_kwargs):
+            calls["n"] += 1
+            raise _WorkerKilledError
+
+        monkeypatch.setattr(processing, "_create_issue", _counted)
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 202
+        row_id = queued[-1]
+        # The fifth try killed its worker and left no detail; its lease has run out.
+        await db_session.execute(
+            update(RepositoryDelivery)
+            .where(RepositoryDelivery.id == row_id)
+            .values(attempts=5, next_attempt_at=utcnow() - timedelta(minutes=1), detail=None)
+        )
+        await db_session.commit()
+
+        result = await process_delivery(db_session, row_id, attempt)
+        await db_session.commit()
+
+        assert result is not None and (result.status, result.reason) == ("failed", "attempts_exhausted")
+        assert calls["n"] == 0
+        row = await delivery_row(db_session, row_id)
+        assert (row.status, row.reason, row.attempts, row.payload, row.next_attempt_at) == (
+            "failed",
+            "attempts_exhausted",
+            5,
+            None,
+            None,
+        )
+        assert row.detail == retry.GAVE_UP_PREFIX
+        assert await mirrored_issues(db_session, mirror.project) == []
+
     async def test_a_failure_that_cannot_be_classified_is_still_recorded(
         self, client, db_session, mirror, queued, monkeypatch
     ):
