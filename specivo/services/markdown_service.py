@@ -39,13 +39,13 @@ import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from secrets import token_urlsafe
 from typing import cast
 from urllib.parse import unquote, urlsplit
 from xml.etree.ElementTree import Element
 
 import markdown as _md
 import markupsafe
-import nh3
 from markdown.extensions import Extension
 from markdown.extensions.attr_list import get_attrs_and_remainder
 from markdown.extensions.fenced_code import FencedBlockPreprocessor
@@ -56,7 +56,7 @@ from markdown.treeprocessors import InlineProcessor as InlineTreeprocessor
 from markdown.treeprocessors import Treeprocessor
 from markdown.util import HTML_PLACEHOLDER_RE, AtomicString
 
-from specivo.core.app_url import base_path, prefixed, strip_base
+from specivo.core.app_url import strip_base
 from specivo.core.i18n import gettext as _
 from specivo.services import markdown_budget
 from specivo.services.entity_link_refs import split_project_prefix
@@ -68,6 +68,7 @@ from specivo.services.markdown_budget import (
     render_hazard,
 )
 from specivo.services.markdown_external_images import apply_current_image_policy
+from specivo.services.markdown_html import sanitize_html as _sanitize_html
 from specivo.services.markdown_wiki_links import WIKI_MENTION_PATTERN as _WIKI_MENTION_PATTERN
 from specivo.services.markdown_wiki_links import (
     WikiLinkExtension,
@@ -79,73 +80,9 @@ from specivo.services.wiki_utils import slugify as _wiki_slugify
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Sanitizer configuration — must match what was historically inline in
-# web/deps.py. Any change here changes saved-content rendering everywhere.
-# ---------------------------------------------------------------------------
-
-_ALLOWED_TAGS: set[str] = {
-    "p",
-    "br",
-    "hr",
-    "a",
-    "strong",
-    "em",
-    "b",
-    "i",
-    "u",
-    "s",
-    "del",
-    "code",
-    "pre",
-    "blockquote",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "ul",
-    "ol",
-    "li",
-    "table",
-    "thead",
-    "tbody",
-    "tfoot",
-    "tr",
-    "th",
-    "td",
-    "img",
-    "div",
-    "span",
-    "mark",
-    "sup",
-    "sub",
-    "dl",
-    "dt",
-    "dd",
-}
-
-_ALLOWED_ATTRIBUTES: dict[str, set[str]] = {
-    "a": {"href", "title", "id"},
-    "img": {"src", "alt", "title", "width", "height"},
-    "th": {"align", "colspan", "rowspan"},
-    "td": {"align", "colspan", "rowspan"},
-    "code": {"class"},
-    "pre": {"class"},
-    "div": {"class"},
-    "span": {"class"},
-    "h1": {"id"},
-    "h2": {"id"},
-    "h3": {"id"},
-    "h4": {"id"},
-    "h5": {"id"},
-    "h6": {"id"},
-}
-
 
 class _MermaidPreprocessor(Preprocessor):
-    """Stash each ```` ```mermaid ```` fence as ``<pre class="sp-mermaid">`` with its source escaped.
+    """Stash each Mermaid fence as a marked pre element with its source escaped.
 
     Runs just before ``fenced_code`` and walks the fences as it does, so a
     mermaid fence inside a longer fence stays code. The source is kept as
@@ -153,6 +90,10 @@ class _MermaidPreprocessor(Preprocessor):
     draws the diagram reads it back with ``textContent``. Other fences are
     left for ``fenced_code``.
     """
+
+    def __init__(self, md: _md.Markdown, marker: str) -> None:
+        super().__init__(md)
+        self.marker = marker
 
     def run(self, lines: list[str]) -> list[str]:
         text = "\n".join(lines)
@@ -170,7 +111,7 @@ class _MermaidPreprocessor(Preprocessor):
             if lang != "mermaid":
                 index = m.end()
                 continue
-            html = markupsafe.Markup('<pre class="sp-mermaid">{}</pre>').format(m.group("code"))
+            html = markupsafe.Markup('<pre class="{}">{}</pre>').format(self.marker, m.group("code"))
             placeholder = self.md.htmlStash.store(str(html))
             text = f"{text[: m.start()]}\n{placeholder}\n{text[m.end() :]}"
             index = m.start() + 1 + len(placeholder)
@@ -178,9 +119,13 @@ class _MermaidPreprocessor(Preprocessor):
 
 
 class _MermaidExtension(Extension):
+    def __init__(self, marker: str) -> None:
+        super().__init__()
+        self.marker = marker
+
     def extendMarkdown(self, md: _md.Markdown) -> None:  # Python-Markdown API  # noqa: N802
         # Just above fenced_code (25), so mermaid fences are taken first.
-        md.preprocessors.register(_MermaidPreprocessor(md), "mermaid_fences", 26)
+        md.preprocessors.register(_MermaidPreprocessor(md, self.marker), "mermaid_fences", 26)
 
 
 class _WikiTableProcessor(TableProcessor):
@@ -360,7 +305,6 @@ _MD_EXTENSIONS: list = [
     _WikiTableExtension(),
     "toc",
     "codehilite",
-    _MermaidExtension(),
     _BareUrlExtension(),
 ]
 _MD_EXTENSION_CONFIGS = {
@@ -398,35 +342,6 @@ def find_issue_ref_candidates(text: str | None) -> set[str]:
     return {m.group(1) for m in _ISSUE_REF_RE.finditer(text)}
 
 
-def _prefix_root_relative(base: str):
-    """An nh3 ``attribute_filter`` giving root-relative ``href``/``src`` values the URL prefix.
-
-    Issue and wiki links, attachment URLs and root-relative links typed by
-    hand (``[x](/issue/ACME-1/)``) all leave the renderer as application
-    paths; behind a stealth prefix this is where they get it. A value that
-    already carries it (a link copied from the address bar) is left alone.
-    Applied after sanitizing, so it also covers raw HTML in the source.
-    """
-
-    def _filter(_tag: str, attribute: str, value: str) -> str:
-        if attribute in ("href", "src") and value.startswith("/") and not value.startswith(("//", "/\\")):
-            return prefixed(value)
-        return value
-
-    return _filter if base else None
-
-
-def _sanitize_html(html_str: str) -> str:
-    return nh3.clean(
-        html_str,
-        tags=_ALLOWED_TAGS,
-        attributes=_ALLOWED_ATTRIBUTES,
-        link_rel="noopener noreferrer",
-        url_schemes={"http", "https", "mailto"},
-        attribute_filter=_prefix_root_relative(base_path()),
-    )
-
-
 def _render_markdown(source: str, extensions: list, issue_refs: int = 0) -> markupsafe.Markup:
     """Render *source* to sanitized HTML, or as plain text if that is unsafe.
 
@@ -440,10 +355,11 @@ def _render_markdown(source: str, extensions: list, issue_refs: int = 0) -> mark
             hazard = "request budget"
     if hazard is None:
         started = markdown_budget._cpu_clock()
+        mermaid_marker = token_urlsafe(16)
         try:
             html = _md.markdown(
                 source,
-                extensions=[*extensions, RenderDeadline(allowance)],
+                extensions=[*extensions, _MermaidExtension(mermaid_marker), RenderDeadline(allowance)],
                 extension_configs=_MD_EXTENSION_CONFIGS,
             )
         except RenderDeadlineError:
@@ -451,7 +367,7 @@ def _render_markdown(source: str, extensions: list, issue_refs: int = 0) -> mark
         except RecursionError:
             hazard = "recursion"
         else:
-            return markupsafe.Markup(apply_current_image_policy(_sanitize_html(html)))  # noqa: S704
+            return markupsafe.Markup(apply_current_image_policy(_sanitize_html(html, mermaid_marker)))  # noqa: S704
         finally:
             charge_render(markdown_budget._cpu_clock() - started)
     logger.warning("Markdown shown as plain text (%s, %d characters)", hazard, len(source))

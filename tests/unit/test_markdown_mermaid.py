@@ -141,7 +141,7 @@ def test_entities_in_the_source_are_escaped_again():
     assert html == '<pre class="sp-mermaid">&amp;lt;script&amp;gt; &amp;amp;\n</pre>'
 
 
-def test_raw_html_marker_keeps_only_the_class():
+def test_raw_html_marker_does_not_activate_mermaid():
     html = render('<pre class="sp-mermaid" onclick="alert(1)" data-sp-mermaid style="x">graph TD</pre>')
 
-    assert html == '<pre class="sp-mermaid">graph TD</pre>'
+    assert html == "<pre>graph TD</pre>"

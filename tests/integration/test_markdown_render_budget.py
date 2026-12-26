@@ -219,7 +219,7 @@ async def test_large_wiki_page_renders_normally(
     html, _elapsed = await _timed_get(admin_client, f"/projects/{world.project.key}/wiki/{page.slug}/", world.token)
     assert _FALLBACK not in html
     assert '<a href="https://example.com/p/0"' in html
-    assert '<h2 id="section-0">Section 0</h2>' in html
+    assert '<h2 id="user-content-section-0">Section 0</h2>' in html
 
 
 # ---------------------------------------------------------------------------

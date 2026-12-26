@@ -68,6 +68,24 @@ def test_wiki_page_view(admin_page: Page, api_client: httpx.Client) -> None:
     show.expect_title(title)
 
 
+def test_wiki_toc_links_to_prefixed_heading(admin_page: Page, api_client: httpx.Client) -> None:
+    project = _create_project(api_client)
+    content = "[TOC]\n\n## Setup\n\nInstallation steps."
+    page = _create_wiki_page(api_client, project["key"], f"Wiki with contents {unique_key()}", text=content)
+    path = f"/projects/{project['key']}/wiki/{page['slug']}/"
+    admin_page.goto(path)
+
+    fragment = "#user-content-setup"
+    expect(admin_page.locator(".wiki-content h2")).to_have_attribute("id", fragment[1:])
+    expect(admin_page.locator(".wiki-content .toc").get_by_role("link", name="Setup")).to_have_attribute(
+        "href", fragment
+    )
+    link = admin_page.locator("#wiki-toc").get_by_role("link", name="Setup")
+    expect(link).to_have_attribute("href", fragment)
+    link.click()
+    admin_page.wait_for_url(f"**{path}{fragment}")
+
+
 def test_wiki_history_page(admin_page: Page, api_client: httpx.Client) -> None:
     """Wiki history page loads for a created page."""
     project = _create_project(api_client)
