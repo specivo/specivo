@@ -169,19 +169,27 @@ async def start_attempt(session: AsyncSession, delivery: RepositoryDelivery, *, 
     return started
 
 
-async def undo_try(session: AsyncSession, handler: AsyncSessionTransaction) -> None:
-    """Undo a failed try's work and keep the delivery row locked for recording the failure.
+async def undo_try(session: AsyncSession, handler: AsyncSessionTransaction, exc: BaseException) -> None:
+    """Undo a try that raised *exc*, keeping the delivery row locked for recording its outcome.
 
     Rolling back to the handler's savepoint keeps the lock taken before it:
     the sweeper cannot claim the row (its lease may have run out during a long
-    try) before the failure and its backoff are written. When the connection
-    is gone and the savepoint cannot be rolled back, the whole transaction is,
-    and the failure is recorded in a new one.
+    try) before the failure and its backoff are written. A lost connection
+    has lost the lock too, and SQLAlchemy then skips the savepoint rollback
+    without an error, so the whole transaction is rolled back instead and the
+    outcome is recorded in a new one; the same when the savepoint rollback fails.
     """
+    if getattr(exc, "connection_invalidated", False):
+        await session.rollback()
+        return
     try:
         await handler.rollback()
-    except Exception as exc:  # noqa: BLE001 - the whole transaction is rolled back instead
-        logger.warning("Could not roll back to the try's savepoint (%s)", describe_error(exc))
+        # A disconnect the handler swallowed leaves the connection invalidated all the same.
+        lost = (await session.connection()).invalidated
+    except Exception as err:  # noqa: BLE001 - the whole transaction is rolled back instead
+        logger.warning("Could not roll back to the try's savepoint (%s)", describe_error(err))
+        lost = True
+    if lost:
         await session.rollback()
 
 

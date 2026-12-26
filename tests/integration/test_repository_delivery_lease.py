@@ -57,7 +57,7 @@ async def test_a_try_that_outran_its_lease_is_not_claimed_before_its_failure_is_
         # The try started an hour ago: its lease ran out while the handler ran.
         return await real_start(session, delivery, now=utcnow() - timedelta(hours=1))
 
-    async def _slow_failure(*_args, **_kwargs):
+    async def _failing_dispatch(*_args, **_kwargs):
         raise OperationalError("UPDATE projects", {}, _DeadlockError("deadlock detected"))
 
     async def _record_while_the_sweeper_runs(session, delivery_pk, exc, **kwargs):
@@ -69,7 +69,7 @@ async def test_a_try_that_outran_its_lease_is_not_claimed_before_its_failure_is_
 
     monkeypatch.setattr(retry, "start_attempt", _start_long_ago)
     monkeypatch.setattr(retry, "record_failure", _record_while_the_sweeper_runs)
-    monkeypatch.setattr(repository_hooks, "_dispatch", _slow_failure)
+    monkeypatch.setattr(repository_hooks, "_dispatch", _failing_dispatch)
     try:
         async with AsyncSession(db_engine, expire_on_commit=False) as work:
             result = await repository_hooks.process_delivery(work, row_id, None)
