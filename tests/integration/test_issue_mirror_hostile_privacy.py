@@ -90,7 +90,7 @@ class TestPrivateMirroredIssue:
         hidden = await client.get(f"/api/v1/issues/{issue.display_key}/development/", headers=_bearer(mirror.alice))
         assert hidden.status_code in (403, 404)
 
-    @pytest.mark.parametrize("query", ["GHMIR-1", REF, MARKER, REPORTER, "GitHub #8", "#8"])
+    @pytest.mark.parametrize("query", ["GHMIR-1", REF, MARKER, REPORTER, "GitHub #8", "#8", "bug #8"])
     async def test_search(self, client, db_session, mirror, queued, query):
         _, issue = await _private_issue(client, db_session, mirror, queued)
         svc = SearchService()
