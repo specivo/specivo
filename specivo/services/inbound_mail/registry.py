@@ -11,7 +11,7 @@ Handlers come from two places, kept apart so that loading the plugins again
 replaces the plugin set instead of adding to it:
 
 - core handlers, registered by :func:`register_core_handlers` (called at app
-  start-up and in the Celery worker's ``_bootstrap_worker``);
+  start-up and when the inbound mail tasks are imported);
 - plugin handlers, returned by a plugin's ``get_inbound_mail_handlers()`` and
   installed by ``specivo.core.plugin_manager.bootstrap`` through
   :func:`install_plugin_handlers`.

@@ -359,7 +359,6 @@ def _bootstrap_worker(**_kwargs) -> None:
 
     bootstrap()
     _register_channels()
-    _register_inbound_mail_handlers()
     _warn_about_app_url()
 
 
@@ -368,13 +367,6 @@ def _register_channels() -> None:
     from specivo.services.channels.registry import register_core_channels
 
     register_core_channels()
-
-
-def _register_inbound_mail_handlers() -> None:
-    """Register the core inbound mail handlers: the worker runs the pipeline (plugins come with ``bootstrap``)."""
-    from specivo.services.inbound_mail.registry import register_core_handlers
-
-    register_core_handlers()
 
 
 def _warn_about_app_url() -> None:
