@@ -15,7 +15,9 @@ Which limit stops which input:
 - parts, nesting depth, header length, header count and text, lines: the
   parser itself, as it reads each part (:mod:`.bounded_parser`);
 - anything slow those miss: :data:`PARSE_SECONDS` in the child, then the
-  child's own CPU and memory limits;
+  child's own CPU and memory limits. The child also reads every part's
+  headers as the reply walkers will (``bounded_parser.read_part_headers``),
+  since ``policy.default`` parses them lazily, outside the parse itself;
 - a stuck process: the task's hard time limit (the row is then reclaimed as a
   stale claim and retried, up to ``MAX_ATTEMPTS``).
 

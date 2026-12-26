@@ -13,6 +13,7 @@ actions, back-off, refusals that pause a source, the admin API and the
 
 from __future__ import annotations
 
+import hashlib
 import imaplib
 import ssl
 from collections.abc import Iterator
@@ -26,6 +27,7 @@ from specivo.cli import inbound_mail as cli
 from specivo.core.config import get_settings
 from specivo.models.inbound_mail import InboundMessage, MailSource
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.inbound_mail import parsing
 from specivo.services.inbound_mail.sources import delivery, imap
 from specivo.services.inbound_mail.sources.delivery import SourceBudgetError
 from specivo.services.inbound_mail.sources.imap import check_connection, poll_all, poll_source
@@ -760,6 +762,8 @@ async def test_a_server_that_understates_the_size_still_hits_the_cap(
     assert row.raw_size > _MB
     assert row.message_id == "imap-1@mail.example.com"
     assert server.fetched_bodies() == [f"UID FETCH 1 (BODY.PEEK[]<0.{_MB + 1}>)"]
+    # What is kept is the header block with its blank line, so a refusal notice knows it is complete.
+    assert row.raw_sha256 == hashlib.sha256(parsing.header_prefix(_big(1))).hexdigest()
 
 
 @pytest.mark.usefixtures("one_mb_cap")

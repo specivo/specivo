@@ -13,6 +13,7 @@ import importlib.util
 import os
 import stat
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from specivo.models.inbound_mail import (
     MailSourceKind,
 )
 from specivo.services.inbound_mail import registry, storage
+from specivo.services.inbound_mail.attachments import select_attachments
 from specivo.services.inbound_mail.bounded_parser import (
     HEADER_BYTES_MAX,
     HEADER_VALUE_MAX,
@@ -50,6 +52,7 @@ from specivo.services.inbound_mail.parsing import (
 )
 from specivo.services.inbound_mail.pipeline import BACKOFF_SECONDS, backoff
 from specivo.services.inbound_mail.registry import Claim, HandlerError, Notice, Outcome
+from specivo.services.inbound_mail.reply_text import extract_reply
 from specivo.services.inbound_mail.settings import (
     MAIL_IN_SETTING_KEYS,
     MailInSettings,
@@ -731,6 +734,101 @@ class TestParseGuard:
         with pytest.raises(UnparseableMailError, match="too many parts"):
             await parse_guard.parse_with_deadline(raw)
         assert (await parse_guard.parse_with_deadline(build_message())).subject == "Re: [ACME-1] Login page"
+
+
+def _slow_disposition_mail(parts: int) -> bytes:
+    """Parts whose Content-Disposition is near the header cap and full of parameters: slow to read lazily."""
+    value = ";\r\n ".join(["attachment", *(f"p{i}*={i % 3}" for i in range((HEADER_VALUE_MAX - 200) // 13))])
+    body = "".join(
+        f"--b\r\nContent-Type: text/plain\r\nContent-Disposition: {value}\r\n\r\nx\r\n" for _ in range(parts)
+    )
+    head = "From: a@example.com\r\nTo: b@example.com\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+    return (head + body + "--b--\r\n").encode()
+
+
+def _mixed_mail() -> bytes:
+    """A related body with an inline image, a plain body, a base64 file and an attached message."""
+    return (
+        b"From: a@example.com\r\nTo: b@example.com\r\nMIME-Version: 1.0\r\n"
+        b'Content-Type: multipart/mixed; boundary="m"\r\n\r\n'
+        b'--m\r\nContent-Type: multipart/related; boundary="r"; start="<body@example.com>"\r\n\r\n'
+        b"--r\r\nContent-Type: text/html; charset=utf-8\r\nContent-ID: <body@example.com>\r\n\r\n<p>Done.</p>\r\n"
+        b"--r\r\nContent-Type: image/png\r\nContent-ID: <logo@example.com>\r\nContent-Disposition: inline\r\n"
+        b"Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--r--\r\n"
+        b"--m\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe checklist is done.\r\n"
+        b"--m\r\nContent-Type: text/plain; name=notes.txt\r\nContent-Disposition: attachment; filename=notes.txt\r\n"
+        b"Content-Transfer-Encoding: base64\r\n\r\nTm90ZXMu\r\n"
+        b"--m\r\nContent-Type: message/rfc822\r\n\r\nFrom: c@example.com\r\nSubject: old\r\n\r\nOld.\r\n"
+        b"--m--\r\n"
+    )
+
+
+class TestChildReadsPartHeaders:
+    """The lazy header reads of the reply walkers happen in the child first, under its deadline."""
+
+    def test_the_child_reads_every_header_the_walkers_read(self, monkeypatch):
+        """Record which (part, header) pairs each side reads: the walkers' must be a subset of the child's."""
+        from email.message import Message
+
+        from specivo.services.inbound_mail import bounded_parser
+
+        reads: set[tuple[int, str]] = set()
+        original = Message.get
+
+        def recording_get(self, name, failobj=None):
+            reads.add((id(self), name.lower()))
+            return original(self, name, failobj)
+
+        monkeypatch.setattr(Message, "get", recording_get)
+        mail = parse_mail(_mixed_mail()).message
+        assert mail is not None
+        reads.clear()
+        bounded_parser.read_part_headers(mail)
+        in_child = set(reads)
+        reads.clear()
+        extract_reply(mail)
+        kept, _skipped = select_attachments(mail, max_file_size=1024 * 1024)
+        assert kept
+        for file in kept:
+            with file.open() as handle:
+                handle.read()
+        assert reads and reads <= in_child, sorted(name for _part, name in reads - in_child)
+
+    @pytest.mark.parametrize(
+        "disposition",
+        [b"attachment; filename*=utf-16''%00", b"attachment; filename=x " + b"(" * 1200 + b")" * 1200],
+        ids=["bad_charset", "deep_comments"],
+    )
+    def test_an_unreadable_disposition_fails_neither_the_child_nor_the_walkers(self, disposition):
+        """The child skips what the walkers skip, so both agree the message is readable."""
+        from specivo.services.inbound_mail import bounded_parser
+        from specivo.services.inbound_mail.mime_parts import disposition as part_disposition
+        from specivo.services.inbound_mail.mime_parts import filename as part_filename
+
+        raw = b"From: a@example.com\r\nContent-Disposition: " + disposition + b"\r\n\r\nx\r\n"
+        bounded_parser.read_part_headers(bounded_parser.parse_bounded(raw))
+        mail = parse_mail(raw).message
+        assert mail is not None
+        assert part_disposition(mail) == "attachment" and part_filename(mail)
+        extract_reply(mail)
+        select_attachments(mail, max_file_size=1024)
+
+    def test_the_walkers_cost_about_what_the_child_measured(self):
+        """A ratio, not a wall-clock bound: what passes the child's deadline cannot cost the worker much more."""
+        from specivo.services.inbound_mail import bounded_parser
+
+        raw = _slow_disposition_mail(6)
+        child = bounded_parser.parse_bounded(raw)
+        start = time.monotonic()
+        bounded_parser.read_part_headers(child)
+        in_child = time.monotonic() - start
+        mail = parse_mail(raw).message
+        assert mail is not None
+        start = time.monotonic()
+        extract_reply(mail)
+        select_attachments(mail, max_file_size=1024)
+        in_worker = time.monotonic() - start
+        assert in_worker < 4 * max(in_child, 0.01), f"child {in_child:.3f}s, worker {in_worker:.3f}s"
 
 
 def _assert_gone(pid: int) -> None:
