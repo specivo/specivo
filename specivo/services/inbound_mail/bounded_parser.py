@@ -123,6 +123,34 @@ def parse_bounded(raw: bytes) -> EmailMessage:
 CHILD_MEMORY_MAX = 1024 * 1024 * 1024
 
 
+def read_part_headers(message: EmailMessage) -> None:
+    """Read every part's headers the way the reply walkers will, so their cost counts against the deadline.
+
+    ``policy.default`` parses a header again on every read, and the parse
+    itself never reads ``Content-Disposition``, ``Content-Transfer-Encoding``
+    or ``Content-ID``. The walkers in :mod:`.mime_parts`, :mod:`.attachments`
+    and :mod:`.reply_text` do, in the worker. Reading them here first means a
+    message whose headers are slow to read misses the child's deadline and is
+    unparseable, instead of costing the worker that time on every attempt.
+
+    A ``Content-Disposition`` that cannot be read is the walkers' business
+    (``mime_parts.disposition`` and ``filename`` catch the same errors); any
+    other header that raises would crash the walkers too, so it makes the
+    message unparseable here.
+    """
+    for part in message.walk():
+        part.get_content_type()
+        part.get_content_charset()
+        part.get_param("start")
+        part.get("Content-ID")
+        part.get("Content-Transfer-Encoding")
+        for read in (part.get_content_disposition, part.get_filename):
+            try:
+                read()
+            except LookupError, ValueError, RecursionError:
+                continue
+
+
 def _limit_child(cpu_seconds: int) -> None:
     try:
         import resource
@@ -142,7 +170,7 @@ def _child_main(argv: list[str]) -> int:
     _limit_child(int(argv[1]) if len(argv) > 1 else 60)
     raw = sys.stdin.buffer.read()
     try:
-        parse_bounded(raw)
+        read_part_headers(parse_bounded(raw))
     except MailLimitError as exc:
         sys.stdout.write(str(exc))
         return 2

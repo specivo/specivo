@@ -6,10 +6,12 @@ Read a part's ``Content-Disposition`` only through :func:`disposition` and
 RFC 2231 ``filename*`` with the charset the sender names and catches only
 ``LookupError``. A charset whose decoder fails on the bytes (``utf-16''%00``),
 one that is not a text codec (``idna``) or a NUL in its name raises
-``UnicodeError`` or ``ValueError`` on every read of the header. ``parse_mail``
-cannot see this, because the parser never reads that header itself.
-(``Content-Type`` is read while parsing, so a hostile one already makes the
-mail unparseable.)
+``UnicodeError`` or ``ValueError`` on every read of the header, and comments
+nested a thousand deep raise ``RecursionError``. ``parse_mail`` cannot see
+this, because the parser never reads that header itself. (``Content-Type``
+is read while parsing, so one that raises already makes the mail
+unparseable; one that is merely slow is paid on every read, which the parse
+child measures: ``bounded_parser.read_part_headers``.)
 """
 
 import re
@@ -33,7 +35,7 @@ def disposition(part: Message) -> str | None:
     try:
         return part.get_content_disposition()
     # The stdlib already catches LookupError for the charset; ValueError covers UnicodeError.
-    except LookupError, ValueError:
+    except LookupError, ValueError, RecursionError:
         raw = _raw_disposition(part) or ""
         return raw.partition(";")[0].strip().lower() or None
 
@@ -50,7 +52,7 @@ def filename(part: Message) -> str | None:
     try:
         return part.get_filename()
     # The stdlib already catches LookupError for the charset; ValueError covers UnicodeError.
-    except LookupError, ValueError:
+    except LookupError, ValueError, RecursionError:
         if _FILENAME_PARAM.search(_raw_disposition(part) or ""):
             return UNREADABLE_FILENAME
         name = part.get_param("name")
