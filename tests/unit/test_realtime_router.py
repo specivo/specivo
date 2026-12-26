@@ -85,11 +85,11 @@ async def test_reconnect_resyncs_and_rechecks_sessions(monkeypatch, caplog):
     calls: list[str] = []
     monkeypatch.setattr(runtime.hub, "resync_all", lambda: calls.append("resync"))
 
-    async def failing_recheck() -> int:
+    async def failing_recheck() -> tuple[int, bool]:
         calls.append("recheck")
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(runtime, "recheck_sessions", failing_recheck)
+    monkeypatch.setattr(runtime, "_check_sessions", failing_recheck)
     runtime.on_broker_reconnect()
     assert calls == ["resync"]  # the re-check runs as a task, after the callback returns
     assert runtime._reconnect_check is not None
@@ -106,14 +106,14 @@ async def test_reconnects_during_a_recheck_run_it_once_more(monkeypatch):
     release = asyncio.Event()
     runs = 0
 
-    async def slow_recheck() -> int:
+    async def slow_recheck() -> tuple[int, bool]:
         nonlocal runs
         runs += 1
         started.set()
         await release.wait()
         return 0
 
-    monkeypatch.setattr(runtime, "recheck_sessions", slow_recheck)
+    monkeypatch.setattr(runtime, "_check_sessions", slow_recheck)
     runtime.on_broker_reconnect()
     first = runtime._reconnect_check
     await started.wait()
@@ -131,11 +131,11 @@ async def test_stop_cancels_a_reconnect_recheck(monkeypatch):
     runtime = create_runtime(with_broker=False)
     monkeypatch.setattr(runtime.hub, "resync_all", lambda: None)
 
-    async def endless() -> int:
+    async def endless() -> tuple[int, bool]:
         await asyncio.Event().wait()
         return 0
 
-    monkeypatch.setattr(runtime, "recheck_sessions", endless)
+    monkeypatch.setattr(runtime, "_check_sessions", endless)
     runtime.on_broker_reconnect()
     task = runtime._reconnect_check
     await asyncio.sleep(0)
@@ -145,35 +145,57 @@ async def test_stop_cancels_a_reconnect_recheck(monkeypatch):
 
 
 @pytest.mark.asyncio(loop_scope="function")
-@pytest.mark.parametrize(("skipped", "runs"), [([False], 1), ([True, True, False], 3), ([True] * 6, 4)])
-async def test_a_reconnect_recheck_without_the_database_runs_again(monkeypatch, skipped, runs):
+@pytest.mark.parametrize(("skipped", "runs"), [([False], 1), ([True, True, False], 3), ([True] * 6 + [False], 7)])
+async def test_a_reconnect_recheck_without_the_database_runs_again_until_it_reaches_it(monkeypatch, skipped, runs):
     runtime = create_runtime(with_broker=False)
     monkeypatch.setattr(runtime.hub, "resync_all", lambda: None)
     monkeypatch.setattr(router_module, "RECONNECT_RECHECK_RETRY_SECONDS", (0.0, 0.0, 0.0))
+    monkeypatch.setattr(router_module, "RECONNECT_RECHECK_LATER_SECONDS", 0.0)
     answers = iter(skipped)
     calls = 0
 
-    async def recheck() -> int:
+    async def check() -> tuple[int, bool]:
         nonlocal calls
         calls += 1
-        runtime.recheck_skipped = next(answers)
-        return 0
+        return 0, next(answers)
 
-    monkeypatch.setattr(runtime, "recheck_sessions", recheck)
+    monkeypatch.setattr(runtime, "_check_sessions", check)
     runtime.on_broker_reconnect()
     assert runtime._reconnect_check is not None
     await runtime._reconnect_check
-    assert calls == runs  # the first try and at most three more
+    assert calls == runs
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_stop_drains_the_publisher(monkeypatch):
+async def test_a_reconnect_during_the_retry_wait_runs_the_recheck_at_once(monkeypatch):
     runtime = create_runtime(with_broker=False)
-    drained: list[bool] = []
+    monkeypatch.setattr(runtime.hub, "resync_all", lambda: None)
+    monkeypatch.setattr(router_module, "RECONNECT_RECHECK_RETRY_SECONDS", (3600.0,))
+    answers = iter([True, False])
+    calls = 0
+    checked = asyncio.Event()
 
-    async def drain() -> None:
-        drained.append(True)
+    async def check() -> tuple[int, bool]:
+        nonlocal calls
+        calls += 1
+        checked.set()
+        return 0, next(answers)
 
-    monkeypatch.setattr(router_module, "drain_live_events", drain)
-    await runtime.stop()
-    assert drained == [True]
+    monkeypatch.setattr(runtime, "_check_sessions", check)
+    runtime.on_broker_reconnect()
+    await checked.wait()  # the first one could not reach the database: now waiting an hour
+    runtime.on_broker_reconnect()
+    task = runtime._reconnect_check
+    assert task is not None
+    await asyncio.wait_for(task, timeout=5)
+    assert calls == 2
+
+
+def test_recheck_sessions_returns_the_count(monkeypatch):
+    runtime = create_runtime(with_broker=False)
+
+    async def check() -> tuple[int, bool]:
+        return 3, True
+
+    monkeypatch.setattr(runtime, "_check_sessions", check)
+    assert asyncio.run(runtime.recheck_sessions()) == 3

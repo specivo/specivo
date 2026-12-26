@@ -78,6 +78,17 @@ async def _drain_audit_rows() -> None:
     await flush_local_throttle_counts()
 
 
+async def _close_shared_clients() -> None:
+    """Close the process-wide clients, last thing on shutdown."""
+    from specivo.realtime.publisher import drain as drain_live_events
+
+    await close_relay()
+    # Control messages still waiting for a retry, after every write above and while Redis is open (bounded).
+    await drain_live_events()
+    await close_redis()
+    await get_engine().dispose()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -187,9 +198,7 @@ async def lifespan(app: FastAPI):
         await _drain_audit_rows()
         await flush_open_windows()
 
-    await close_relay()
-    await close_redis()
-    await engine.dispose()
+    await _close_shared_clients()
 
 
 _plugin_manager: PluginManager | None = None
