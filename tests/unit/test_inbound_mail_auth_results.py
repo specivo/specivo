@@ -12,6 +12,7 @@ from specivo.services.inbound_mail.auth_results import (
     UNTRUSTED,
     normalize_domain,
     read_auth_results,
+    same_address,
 )
 from specivo.services.inbound_mail.parsing import parse_mail
 from specivo.services.inbound_mail.settings import parse_mail_in_settings
@@ -291,3 +292,44 @@ class TestSecondHardening:
     @pytest.mark.parametrize("domain", ["exa‍mple.com", "-bad.example", "xn--.example"])
     def test_an_invalid_unicode_domain_is_none(self, domain):
         assert normalize_domain(f"a@{domain}", idn=True) is None
+
+
+class TestSameAddress:
+    """The reply From check: no Unicode case folding, domains as A-labels."""
+
+    @pytest.mark.parametrize(
+        ("left", "right"),
+        [
+            ("sam@shared.example", "sam@shared.example"),
+            ("Sam@Shared.Example", "sam@shared.example"),
+            ("alex@bücher.example", "alex@xn--bcher-kva.example"),
+            ("alex@Bücher.example.", "ALEX@xn--bcher-kva.example"),
+            ('"a@b"@example.com', '"a@b"@EXAMPLE.com'),
+            ("jörg@example.com", "jörg@example.com"),
+            ("<sam@shared.example>", "sam@shared.example"),
+            # UTS 46 maps the domain as DNS does: the same domain, so the same mailbox.
+            ("sam@\u017fhared.example", "sam@shared.example"),
+        ],
+    )
+    def test_the_same_mailbox(self, left, right):
+        assert same_address(left, right) and same_address(right, left)
+
+    @pytest.mark.parametrize(
+        ("left", "right"),
+        [
+            ("\u017fam@shared.example", "sam@shared.example"),  # long s folds to s
+            ("\u212aim@shared.example", "kim@shared.example"),  # Kelvin sign folds to k
+            ("stra\u00dfe@shared.example", "strasse@shared.example"),  # sharp s folds to ss
+            ("J\u00d6RG@example.com", "j\u00f6rg@example.com"),  # non-ASCII local parts compare exactly
+            ("sam+tag@shared.example", "sam@shared.example"),
+            ("sam@shared.example.org", "sam@shared.example"),
+            ("sam@sh\u0430red.example", "sam@shared.example"),  # Cyrillic a
+            ("sam", "sam"),
+            ("@shared.example", "@shared.example"),
+            ('"sam@shared.example', "sam@shared.example"),
+            ("", "sam@shared.example"),
+            (None, "sam@shared.example"),
+        ],
+    )
+    def test_different_or_unreadable_mailboxes(self, left, right):
+        assert not same_address(left, right) and not same_address(right, left)

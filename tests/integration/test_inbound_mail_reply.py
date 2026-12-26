@@ -339,6 +339,23 @@ async def test_authentication_results_policy(world, header, mode, status, trust)
         await _reject(world, row, "auth_failed")
 
 
+async def test_an_owner_address_stored_in_another_case_still_matches(world):
+    world.owner.email = "Sam@Shared.Example"
+    await world.db.commit()
+    row = await world.deliver(world.reply(from_addr="sam@shared.example"))
+    assert (row.status, row.sender_user_id) == ("processed", world.owner.id)
+
+
+async def test_a_unicode_look_alike_of_the_owner_address_is_refused(world):
+    """A long s folds to s under casefold; a mailbox on the same shared domain must not pass as the owner's."""
+    world.owner.email = "sam@shared.example"
+    await world.db.commit()
+    await _settings(world.db, {AUTHSERV_IDS_KEY: "mx.example.org"})
+    header = ("Authentication-Results", "mx.example.org; dmarc=pass header.from=shared.example")
+    row = await world.deliver(world.reply(from_addr="\u017fam@shared.example", headers=[header]))
+    await _reject(world, row, "sender_mismatch")
+
+
 async def test_an_aligned_pass_with_another_from_is_logged_but_not_verified(world):
     """Under warn, a pass for the colleague's own domain proves the domain, not the owner."""
     await _settings(world.db, {AUTHSERV_IDS_KEY: "mx.example.org", FROM_MATCH_KEY: "warn"})
