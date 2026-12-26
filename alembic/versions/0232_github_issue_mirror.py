@@ -22,7 +22,8 @@
   exists already, the new one is called "Issue mirror (system)".
 
 Downgrade drops all of it; ``$git`` memberships that held only the Issue
-mirror role are removed with the role, and ``new_issue`` notifications go.
+mirror role are removed with the role, ``new_issue`` notifications go, and
+waiting ``issues`` deliveries are ignored without their payload.
 """
 
 import sqlalchemy as sa
@@ -30,8 +31,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from alembic import op
 
-revision = "0231"
-down_revision = "0230"
+revision = "0232"
+down_revision = "0231"
 branch_labels = None
 depends_on = None
 
@@ -166,6 +167,11 @@ def upgrade() -> None:
 def downgrade() -> None:
     # The older code knows neither the kind nor the reason.
     op.execute("DELETE FROM notifications WHERE kind = 'new_issue' OR reason = 'mirrored'")
+    # The older code cannot process issues deliveries: they end, without the outsider's text.
+    op.execute(
+        "UPDATE repository_deliveries SET status = 'ignored', payload = NULL, processed_at = now() "
+        "WHERE event = 'issues' AND status = 'accepted'"
+    )
     op.execute(
         """
         DELETE FROM member_roles
