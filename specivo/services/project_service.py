@@ -1127,7 +1127,7 @@ class ProjectService:
         )
         existing = result.scalar_one_or_none()
 
-        changed = (existing is None) == enabled
+        changed = enabled != (existing is not None)
         if enabled and existing is None:
             session.add(EnabledModule(project_id=project.id, name=module_name))
             # Auto-create Wiki record when wiki module is enabled

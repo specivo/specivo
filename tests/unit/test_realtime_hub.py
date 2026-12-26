@@ -564,20 +564,39 @@ def access_changed(**payload: int) -> dict[str, Any]:
     return LiveEvent(MessageType.CONTROL_ACCESS_CHANGED, payload=payload).to_channel_message()
 
 
-def pause_authorise(authoriser: FakeAuthoriser) -> tuple[asyncio.Event, asyncio.Event]:
-    """Make the next ``authorise`` read its grant, then wait: (read, resume)."""
+def pause_authorise(authoriser: FakeAuthoriser, reads: int = 1) -> tuple[asyncio.Event, asyncio.Event]:
+    """Make the next *reads* ``authorise`` calls each read their grant, then wait: (read, resume).
+
+    ``read`` is set after each read; set ``resume`` to let that read return (it is cleared again).
+    """
     read, resume = asyncio.Event(), asyncio.Event()
     original = authoriser.authorise
+    left = reads
+    authoriser.authorise_calls = 0  # type: ignore[attr-defined]
 
     async def paused(user_id, ref):
+        nonlocal left
+        authoriser.authorise_calls += 1  # type: ignore[attr-defined]
         result = await original(user_id, ref)
-        read.set()
-        await resume.wait()
-        authoriser.authorise = original
+        if left > 0:
+            left -= 1
+            read.set()
+            await resume.wait()
+            resume.clear()
         return result
 
     authoriser.authorise = paused
     return read, resume
+
+
+async def cross_with_access_change(hub, authoriser, read, resume, user_id: int, change: str | None) -> None:
+    """Wait for a read, change the access (when *change* is given), send access_changed, let the read return."""
+    await asyncio.wait_for(read.wait(), timeout=5)
+    read.clear()
+    if change is not None:
+        change_access(authoriser, user_id, change)
+    hub.dispatch(access_changed(user_id=user_id))
+    resume.set()
 
 
 #: How the access changes while the grant is read: lost, or narrowed to the user's own issues.
@@ -600,22 +619,25 @@ class TestAccessChangeDuringSubscribe:
         cid = hub.register(conn, user_id=ALICE, session_id="s")
         read, resume = pause_authorise(authoriser)
         subscribing = asyncio.create_task(hub.subscribe(cid, "project:ACME"))
-        await asyncio.wait_for(read.wait(), timeout=5)
-        change_access(authoriser, ALICE, change)
-        hub.dispatch(access_changed(user_id=ALICE))
-        resume.set()
-        assert (await subscribing).ok
+        await cross_with_access_change(hub, authoriser, read, resume, ALICE, change)
+        result = await subscribing
         # Someone else's public issue: the grant read before the change shows it, the current one does not.
         hub.dispatch(issue_event(users=(BOB,)))
         await settle(hub)
 
         assert conn.events() == []
-        assert authoriser.reauthorised >= 1
+        # The grant was read again at once, before the subscription existed.
+        assert authoriser.authorise_calls == 2
         if change == "revoked":
-            assert conn.types() == [MessageType.SUBSCRIBED, MessageType.UNSUBSCRIBED]
+            assert not result.ok
+            assert [(m["type"], m["payload"]) for m in conn.sent] == [
+                ("subscribed", {"topic": "project:ACME", "reason": "not_found"})
+            ]
             assert hub.topics_of(cid) == {}
         else:
+            assert result.ok
             assert hub._get(cid).subs[project_topic(ACME)].grant.visibility == "own"
+            assert authoriser.reauthorised == 0
 
     @pytest.mark.parametrize("change", CHANGES)
     async def test_existing_subscription_under_another_key(self, authoriser, clock, change):
@@ -626,25 +648,74 @@ class TestAccessChangeDuringSubscribe:
         assert (await hub.subscribe(cid, "issue:ACME-1")).ok
         read, resume = pause_authorise(authoriser)
         subscribing = asyncio.create_task(hub.subscribe(cid, "issue:OLD-1"))
-        await asyncio.wait_for(read.wait(), timeout=5)
-        change_access(authoriser, ALICE, change)
-        hub.dispatch(access_changed(user_id=ALICE))
-        resume.set()
-        await subscribing
+        await cross_with_access_change(hub, authoriser, read, resume, ALICE, change)
+        result = await subscribing
         hub.dispatch(issue_event(users=(BOB,)))
         conn.gate.set()
         await settle(hub)
 
         assert conn.events() == []
+        replies = [(m["type"], m["payload"]["topic"], m["payload"].get("reason")) for m in conn.sent]
         if change == "revoked":
-            assert MessageType.UNSUBSCRIBED in conn.types()
+            # The second key is refused; the first is reported lost. No key is left "subscribed".
+            assert not result.ok
+            assert replies == [
+                ("subscribed", "issue:ACME-1", None),
+                ("unsubscribed", "issue:ACME-1", "forbidden"),
+                ("subscribed", "issue:OLD-1", "not_found"),
+            ]
             assert hub.topics_of(cid) == {}
         else:
+            assert result.ok
+            assert replies == [("subscribed", "issue:ACME-1", None), ("subscribed", "issue:OLD-1", None)]
             assert hub._get(cid).subs[issue_topic(100)].grant.visibility == "own"
         await hub.close()
 
+    async def test_access_changing_across_every_read_stores_the_grant_expired(self, hub, authoriser):
+        conn = FakeConnection()
+        cid = hub.register(conn, user_id=ALICE, session_id="s")
+        read, resume = pause_authorise(authoriser, reads=3)
+        subscribing = asyncio.create_task(hub.subscribe(cid, "project:ACME"))
+        for _ in range(2):
+            await cross_with_access_change(hub, authoriser, read, resume, ALICE, None)
+        await cross_with_access_change(hub, authoriser, read, resume, ALICE, "narrowed")
+        assert (await subscribing).ok
+        hub.dispatch(issue_event(users=(BOB,)))
+        await settle(hub)
+
+        assert authoriser.authorise_calls == 3
+        # Stored expired: the writer read it again before the event, with the change applied.
+        assert authoriser.reauthorised == 1
+        assert conn.events() == []
+        assert conn.types() == [MessageType.SUBSCRIBED]
+
+    async def test_resubscribe_while_an_older_refresh_is_queued(self, authoriser, clock):
+        """A refresh queued for the old subscription must not report the new one lost."""
+        hub = make_hub(authoriser, clock)
+        conn = FakeConnection(blocked=True)
+        cid = hub.register(conn, user_id=ALICE, session_id="s")
+        await hub.subscribe(cid, "project:ACME")
+        hub.dispatch(access_changed(user_id=ALICE))  # queues a refresh behind the blocked reply
+        hub.unsubscribe(cid, "project:ACME")
+        read, resume = pause_authorise(authoriser)
+        subscribing = asyncio.create_task(hub.subscribe(cid, "project:ACME"))
+        await cross_with_access_change(hub, authoriser, read, resume, ALICE, "narrowed")
+        assert (await subscribing).ok
+        hub.dispatch(issue_event(users=(ALICE,)))
+        conn.gate.set()
+        await settle(hub)
+
+        assert conn.types() == [
+            MessageType.SUBSCRIBED,
+            MessageType.UNSUBSCRIBED,
+            MessageType.SUBSCRIBED,
+            MessageType.ISSUE_UPDATED,
+        ]
+        assert hub._get(cid).subs[project_topic(ACME)].grant.visibility == "own"
+        await hub.close()
+
     async def test_unrelated_subscribe_keeps_its_fresh_grant(self, hub, authoriser):
-        """Without an access change during the read the grant is used as read: no extra refresh."""
+        """Without an access change during the read the grant is used as read: no extra read."""
         conn = FakeConnection()
         cid = hub.register(conn, user_id=ALICE, session_id="s")
         await hub.subscribe(cid, "project:ACME")
@@ -652,6 +723,18 @@ class TestAccessChangeDuringSubscribe:
         await settle(hub)
         assert len(conn.events()) == 1
         assert authoriser.reauthorised == 0
+
+    async def test_a_lost_grant_is_reported_under_every_key(self, hub, authoriser):
+        conn = FakeConnection()
+        cid = hub.register(conn, user_id=ALICE, session_id="s")
+        await hub.subscribe(cid, "issue:ACME-1")
+        await hub.subscribe(cid, "issue:OLD-1")
+        authoriser.revoked.add(ALICE)
+        hub.dispatch(access_changed(user_id=ALICE))
+        await settle(hub)
+
+        lost = [m["payload"]["topic"] for m in conn.sent if m["type"] == "unsubscribed"]
+        assert sorted(lost) == ["issue:ACME-1", "issue:OLD-1"]
 
 
 class TestAgentGrantsFollowAccessChanges:
@@ -757,3 +840,54 @@ class TestWorksForIndex:
         hub.dispatch(LiveEvent(MessageType.CONTROL_USER_DISABLED, payload={"user_id": BOB}).to_channel_message())
         await settle(hub)
         assert hub._by_works_for == {}
+
+
+class TestRefreshAcrossAccessChange:
+    async def test_a_refresh_moving_to_another_person_is_read_again(self, hub, authoriser):
+        """The new person's access change during the read cannot find the subscription: read again."""
+        carol = 3
+        conn = FakeConnection()
+        authoriser.works_for[BOB] = ALICE
+        cid = hub.register(conn, user_id=BOB, session_id="b")
+        await hub.subscribe(cid, "project:ACME")
+        authoriser.works_for[BOB] = carol
+        reading, resume = asyncio.Event(), asyncio.Event()
+        original = authoriser.reauthorise
+
+        async def paused_reauthorise(user_id, grant):
+            result = await original(user_id, grant)
+            authoriser.reauthorise = original
+            reading.set()
+            await resume.wait()
+            return result
+
+        authoriser.reauthorise = paused_reauthorise
+        hub.dispatch(access_changed(user_id=BOB))  # the agent now works for Carol
+        await asyncio.wait_for(reading.wait(), timeout=5)
+        authoriser.visibility[BOB] = "own"  # Carol lost access to other people's issues
+        hub.dispatch(access_changed(user_id=carol))
+        resume.set()
+        hub.dispatch(issue_event(users=(ALICE,)))
+        await settle(hub)
+
+        grant = hub._get(cid).subs[project_topic(ACME)].grant
+        assert (grant.works_for_id, grant.visibility) == (carol, "own")
+        assert conn.events() == []
+
+
+class TestWorksForIndexMatchesAFullScan:
+    @pytest.mark.parametrize("changed", [1, 2, 3, 4, 5])
+    async def test_expire_reaches_what_a_scan_of_every_grant_would(self, hub, authoriser, changed):
+        # 1 and 3 are people; 2 works for 1, 4 for 3, 5 for 1.
+        authoriser.works_for.update({2: 1, 4: 3, 5: 1})
+        for user_id in (1, 2, 3, 4, 5):
+            cid = hub.register(FakeConnection(), user_id=user_id, session_id=str(user_id))
+            await hub.subscribe(cid, "project:ACME")
+            await hub.subscribe(cid, "issue:ACME-1")
+        expected = sum(
+            1
+            for conn in hub._conns.values()
+            for sub in conn.subs.values()
+            if changed in (conn.user_id, sub.grant.works_for_id)
+        )
+        assert hub.expire_grants(user_id=changed) == expected

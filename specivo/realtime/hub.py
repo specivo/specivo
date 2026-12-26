@@ -40,7 +40,10 @@ with 4401; ``control.access_changed`` (``project_id`` and/or ``user_id``; with
 neither, every grant) expires the matching grants and re-resolves them at
 once, so a lost subscription is reported without waiting for an event. A
 grant that was being read for a subscribe while any access change arrived is
-stored expired, so it is read again before its first delivery. A person's
+read again (up to three times, then stored expired, so it is read again
+before its first delivery); a refresh that moves a grant to another project
+or person across an access change is read again too. A lost grant is
+reported under every key the client subscribed it with. A person's
 access change finds their agents' grants through an index of ``works_for_id``.
 
 After the broker reconnects, :meth:`Hub.resync_all` sends ``resync`` to every
@@ -91,6 +94,7 @@ from specivo.realtime.topics import (
     Grant,
     Refusal,
     TopicError,
+    TopicRef,
     audience_allows,
     parse_topic,
 )
@@ -99,6 +103,9 @@ logger = logging.getLogger(__name__)
 
 #: Pings a connection may leave unanswered before it is closed.
 MAX_MISSED_PONGS = 2
+#: Reads of a subscribe's grant while access changes keep arriving during the read; after
+#: that the last one is stored expired, so the writer reads it again before any delivery.
+SUBSCRIBE_READS = 3
 STATS_INTERVAL_SECONDS = 60.0
 
 
@@ -209,7 +216,8 @@ class Hub:
         # Person -> connections holding a grant that works for them, so an
         # access change of one person reaches their agents without a scan.
         self._by_works_for: dict[int, set[str]] = defaultdict(set)
-        # Counts access changes; a grant read across one may predate it.
+        # Counts access changes; a grant read across one may predate it. Deliberately one counter
+        # for every change: a subscribe crossed by an unrelated one only reads its grant once more.
         self._access_epoch = 0
         self._seq = itertools.count()
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -468,6 +476,7 @@ class Hub:
     async def _refresh_grant(self, conn: _Conn, topic: str, sub: _Subscription) -> bool:
         """Apply the refresh if its grant is current. False stops delivery."""
         grant = sub.grant
+        epoch = self._access_epoch
         try:
             async with self._refresh_slots:
                 result = await self.authoriser.reauthorise(conn.user_id, grant)
@@ -494,18 +503,31 @@ class Hub:
             # An access change or a new subscription superseded this read.
             return True
         if isinstance(result, Refusal):
-            self._remove_subscription(conn, topic)
-            self.counters["grants_lost"] += 1
-            logger.info("Realtime grant lost connection=%s user=%s topic=%s", conn.id, conn.user_id, sub.client_topic)
-            await conn.socket.send_json(
-                Envelope(MessageType.UNSUBSCRIBED, {"topic": sub.client_topic, "reason": REASON_FORBIDDEN}).to_dict()
-            )
+            await self._lose_subscription(conn, topic, sub)
             return False
+        if self._access_epoch != epoch and (result.project_id, result.works_for_id) != (
+            grant.project_id,
+            grant.works_for_id,
+        ):
+            # The grant now rests on another project or person, and an access change for it may
+            # have arrived during the read without finding this subscription: read it again.
+            result = result.expired()
         self._set_grant(conn, sub, result)
         if sub.missed:
             sub.missed = False
             self._enqueue(conn, _Item(Envelope(MessageType.RESYNC), dedup_key=("resync",)))
         return True
+
+    async def _lose_subscription(self, conn: _Conn, topic: str, sub: _Subscription) -> None:
+        """Remove a subscription whose grant is lost and tell the client, under every key it used."""
+        names = [n for n, t in conn.client_topics.items() if t == topic] or [sub.client_topic]
+        self._remove_subscription(conn, topic)
+        self.counters["grants_lost"] += 1
+        logger.info("Realtime grant lost connection=%s user=%s topic=%s", conn.id, conn.user_id, sub.client_topic)
+        for name in names:
+            await conn.socket.send_json(
+                Envelope(MessageType.UNSUBSCRIBED, {"topic": name, "reason": REASON_FORBIDDEN}).to_dict()
+            )
 
     # ------------------------------------------------------------------
     # Subscriptions
@@ -543,16 +565,14 @@ class Hub:
             return SubscribeResult(True, topic_name), None
         if len(conn.client_topics) >= self.limits.max_subscriptions:
             return SubscribeResult(False, topic_name, REASON_LIMIT), None
-        epoch = self._access_epoch
-        resolved = await self.authoriser.authorise(conn.user_id, ref)
+        resolved, superseded = await self._read_grant(conn, ref)
         if conn.closed:
             return SubscribeResult(False, topic_name, REASON_NOT_FOUND), None
         if isinstance(resolved, Refusal):
             return SubscribeResult(False, topic_name, resolved.reason), None
         # Nothing below awaits, so an access change after this point finds the subscription.
-        superseded = self._access_epoch != epoch
         if superseded:
-            # An access change arrived while the grant was read, so the grant may predate it:
+            # Access kept changing while the grant was read, so it may predate a change:
             # the writer reads it again before anything is delivered on it.
             resolved = resolved.expired()
         sub = conn.subs.get(resolved.topic)
@@ -564,6 +584,21 @@ class Hub:
         conn.client_topics[ref.name] = resolved.topic
         self._set_grant(conn, sub, resolved)
         return SubscribeResult(True, topic_name), resolved.topic if superseded else None
+
+    async def _read_grant(self, conn: _Conn, ref: TopicRef) -> tuple[Grant | Refusal, bool]:
+        """Read the grant for *ref* again while access changes arrive during the read.
+
+        A grant read across an access change may predate it, and the change
+        found no subscription to expire. Read up to :data:`SUBSCRIBE_READS`
+        times; the second value is True when every read was crossed by one.
+        A refusal is final: refusing fails closed.
+        """
+        for _ in range(SUBSCRIBE_READS):
+            epoch = self._access_epoch
+            resolved = await self.authoriser.authorise(conn.user_id, ref)
+            if conn.closed or isinstance(resolved, Refusal) or self._access_epoch == epoch:
+                return resolved, False
+        return resolved, True
 
     def unsubscribe(self, connection_id: str, client_topic: Any) -> bool:
         """Drop a subscription; ``unsubscribed`` is queued either way. Returns whether one existed."""
