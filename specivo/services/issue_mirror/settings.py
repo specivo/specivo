@@ -28,18 +28,15 @@ reduces to "the tracker exists".
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
-from specivo.models.issue import Issue
 from specivo.models.lookups import Tracker
 from specivo.models.project import Project
-from specivo.models.repository import RepositoryIntegration
+from specivo.models.repository import ISSUES_EVENT, RepositoryIntegration
 from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings, RepositorySettings
 from specivo.services.issue_mirror import interim
@@ -50,6 +47,8 @@ MIRROR_PROVIDERS: tuple[str, ...] = ("github",)
 logger = logging.getLogger(__name__)
 
 _FIELD = "settings.issue_mirror"
+#: ``details.reason`` of a tracker refused because its metadata schema requires keys.
+REASON_TRACKER_REQUIRES_METADATA = "tracker_requires_metadata"
 
 
 def mirror_settings(integration: RepositoryIntegration) -> IssueMirrorSettings | None:
@@ -139,6 +138,7 @@ async def check_on_save(
             _("Give this tracker a default status first: mirrored issues start in it."),
             field=f"{_FIELD}.tracker_id",
         )
+    await _check_tracker_metadata(session, project, tracker)
     await _check_privacy(session, project, tracker, block, actor)
     if block.assignee_id is not None:
         from specivo.services.issue_assignees import check_assignee
@@ -178,35 +178,36 @@ async def _check_people(
     block: IssueMirrorSettings,
     git: User,
 ) -> None:
-    """Every person to notify is a real, active person who can see the issues the mirror would create.
+    """Every person to notify can see the issues the mirror would create (``settings_checks``)."""
+    from specivo.services.issue_mirror.settings_checks import notify_list_refusal
 
-    Issues in the project, by their roles; private ones too when the issues
-    will be private (``settings_checks.can_see_private``, the one place of
-    that rule).
-    """
-    ids = list(block.notify_user_ids)
-    if not ids:
-        return
-    from specivo.services.issue_mirror.settings_checks import can_see_private
-    from specivo.services.issue_service import IssueService
-
-    # A public issue the mirror would create, never added to the session: who can see it?
-    sample = Issue(project_id=project.id, is_private=False, author_id=git.id, assigned_to_id=None, on_behalf_of_id=None)
-    allowed = {user.id for user in await IssueService().users_who_can_view(session, sample, ids)}
-    allowed -= await _service_account_ids(session, ids)
-    if effective_private(block, integration, project) and allowed:
-        allowed &= await can_see_private(session, project, sorted(allowed))
-    for index, user_id in enumerate(ids):
-        if user_id not in allowed:
-            raise ValidationError(
-                _("This person cannot be told about mirrored issues: they cannot see them, or are not a person."),
-                field=f"{_FIELD}.notify_user_ids.{index}",
-            )
+    refusal = await notify_list_refusal(
+        session, project, block, git, private=effective_private(block, integration, project)
+    )
+    if refusal is not None:
+        raise refusal
 
 
-async def _service_account_ids(session: AsyncSession, ids: Sequence[int]) -> set[int]:
-    rows = await session.scalars(select(User.id).where(User.id.in_(ids), User.is_service_account.is_(True)))
-    return set(rows)
+async def _check_tracker_metadata(session: AsyncSession, project: Project, tracker: Tracker) -> None:
+    """A tracker whose metadata schema in *project* requires keys cannot take mirrored issues: they have none."""
+    if await required_metadata_keys(session, project.id, tracker.id):
+        raise ValidationError(
+            _("This tracker requires metadata in this project, which mirrored issues cannot fill. Choose another."),
+            field=f"{_FIELD}.tracker_id",
+            details={"reason": REASON_TRACKER_REQUIRES_METADATA},
+        )
+
+
+async def required_metadata_keys(session: AsyncSession, project_id: int, tracker_id: int) -> list[str]:
+    """The keys the issue metadata schemas of *project_id* and *tracker_id* require, each once."""
+    from specivo.services.metadata_schema_service import MetadataSchemaService
+
+    keys: list[str] = []
+    for schema in await MetadataSchemaService().schemas_for(session, project_id, tracker_id, "issue"):
+        required = (schema.schema_definition or {}).get("required")
+        if isinstance(required, list):
+            keys.extend(str(key) for key in required)
+    return list(dict.fromkeys(keys))
 
 
 def _audit_details(block: IssueMirrorSettings) -> dict[str, Any]:
@@ -227,12 +228,12 @@ async def audit_change(
     actor: User,
     request: Any = None,
 ) -> None:
-    """The audit row of a save: mirroring turned on, off (with the waiting deliveries it drops), or changed.
+    """The audit row of a save: mirroring turned on, off (:func:`audit_turned_off`), or changed.
 
     Nothing when the block did not change, or stayed off. A failed audit
     never fails the save.
     """
-    from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+    from specivo.services.security_audit_service import AuditEvent
 
     was_on = old is not None and old.enabled
     is_on = new is not None and new.enabled
@@ -240,18 +241,49 @@ async def audit_change(
         return
     if was_on and is_on and old == new:
         return
-    if is_on and new is not None:
-        event = AuditEvent.ISSUE_MIRROR_SETTINGS_CHANGED if was_on else AuditEvent.ISSUE_MIRROR_ENABLED
-        details = _audit_details(new)
-    else:
-        from specivo.core.constants import ISSUE_MIRROR_BACKLOG_MAX
-        from specivo.services.repository_delivery_retry import waiting_count
+    if not is_on or new is None:
+        await audit_turned_off(session, integration, actor=actor, request=request)
+        return
+    event = AuditEvent.ISSUE_MIRROR_SETTINGS_CHANGED if was_on else AuditEvent.ISSUE_MIRROR_ENABLED
+    await _log(session, integration, event, _audit_details(new), actor=actor, request=request)
 
-        event = AuditEvent.ISSUE_MIRROR_DISABLED
-        # Waiting issues deliveries are dropped as they come due (reason mirroring_off).
-        details = {
-            "waiting_dropped": await waiting_count(session, integration.id, "issues", cap=ISSUE_MIRROR_BACKLOG_MAX + 1)
-        }
+
+async def audit_turned_off(
+    session: AsyncSession,
+    integration: RepositoryIntegration,
+    *,
+    actor: User,
+    request: Any = None,
+    deleted: bool = False,
+) -> None:
+    """The ``issue_mirror_disabled`` row: mirroring turned off, or its integration *deleted* while on.
+
+    ``waiting_at_turn_off`` counts the issues deliveries still waiting then;
+    each is dropped as it comes due (reason ``mirroring_off``), or with the
+    integration.
+    """
+    from specivo.core.constants import ISSUE_MIRROR_BACKLOG_MAX
+    from specivo.services.repository_delivery_retry import waiting_count
+    from specivo.services.security_audit_service import AuditEvent
+
+    waiting = await waiting_count(session, integration.id, ISSUES_EVENT, cap=ISSUE_MIRROR_BACKLOG_MAX + 1)
+    details: dict[str, Any] = {"waiting_at_turn_off": waiting}
+    if deleted:
+        details["integration_deleted"] = True
+    await _log(session, integration, AuditEvent.ISSUE_MIRROR_DISABLED, details, actor=actor, request=request)
+
+
+async def _log(
+    session: AsyncSession,
+    integration: RepositoryIntegration,
+    event: Any,
+    details: dict[str, Any],
+    *,
+    actor: User,
+    request: Any,
+) -> None:
+    from specivo.services.security_audit_service import SecurityAuditService
+
     try:
         # Ids, flags and counts only, never text from the forge.
         await SecurityAuditService().log_event(

@@ -25,6 +25,14 @@ _PROVIDERS: dict[str, ForgeProvider] = {
 #: Provider names, in the order the UI lists them.
 PROVIDER_NAMES: tuple[str, ...] = tuple(_PROVIDERS)
 
+#: How each provider's name is written in text people read.
+PROVIDER_LABELS: dict[str, str] = {"github": "GitHub", "gitlab": "GitLab", "gitea": "Gitea", "forgejo": "Forgejo"}
+
+
+def provider_label(name: str) -> str:
+    """*name* as people write it (``GitHub``); an unknown name as it is."""
+    return PROVIDER_LABELS.get(name, name)
+
 
 def get_provider(name: str) -> ForgeProvider:
     """The adapter for *name*; ``KeyError`` for an unknown provider."""
@@ -32,6 +40,7 @@ def get_provider(name: str) -> ForgeProvider:
 
 
 __all__ = [
+    "PROVIDER_LABELS",
     "PROVIDER_NAMES",
     "CommitData",
     "ForgeIssueEvent",
@@ -40,4 +49,5 @@ __all__ = [
     "PushEvent",
     "SignatureError",
     "get_provider",
+    "provider_label",
 ]

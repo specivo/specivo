@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.hooks.providers import provider_label
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredIssue
-from specivo.services.issue_mirror.text import issue_url, profile_url, provider_label
+from specivo.services.issue_mirror.text import issue_url, profile_url
 
 
 @dataclass(frozen=True, slots=True)

@@ -79,6 +79,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import GIT_LOGIN
 from specivo.core.error_text import describe_error
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
@@ -463,8 +464,6 @@ async def _created(session: AsyncSession, event: IssueEvent, found: _Candidates)
 
 
 def _is_git(actor: User | None) -> bool:
-    from specivo.services.repository_hooks import GIT_LOGIN
-
     return actor is not None and actor.is_system_principal and actor.login == GIT_LOGIN
 
 

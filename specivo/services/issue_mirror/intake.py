@@ -19,11 +19,11 @@ from typing import Any
 from specivo.hooks.providers import ForgeProvider
 from specivo.models.repository import DELIVERY_ACCEPTED, DELIVERY_IGNORED, RepositoryIntegration
 from specivo.services.issue_mirror.settings import mirroring_enabled
+from specivo.services.repository_delivery_retry import REASON_MIRRORING_OFF
 
 #: The ``issues`` actions the mirror handles.
 MIRRORED_ACTIONS = frozenset({"opened"})
 
-REASON_MIRRORING_OFF = "mirroring_off"
 REASON_ACTION_NOT_MIRRORED = "action_not_mirrored"
 REASON_NOT_AN_ISSUE = "not_an_issue"
 #: The delivery is about another repository than the integration's (it changed while the delivery waited).

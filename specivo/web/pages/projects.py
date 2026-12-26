@@ -541,7 +541,7 @@ async def _settings_integrations(db: AsyncSession, project: Project, user: User)
         },
         "repositories_data": repositories_data,
         "repository_providers": list(PROVIDER_NAMES),
-        **await mirror_page_data(db, integrations),
+        **await mirror_page_data(db, integrations, user),
     }
 
 

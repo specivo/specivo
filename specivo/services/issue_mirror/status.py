@@ -21,6 +21,7 @@ from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     DELIVERY_FAILED,
     DELIVERY_IGNORED,
+    ISSUES_EVENT,
     RepositoryDelivery,
     RepositoryIntegration,
 )
@@ -31,7 +32,6 @@ from specivo.services.repository_delivery_retry import REASON_BACKLOG_FULL
 IssueMirrorStatus = IssueMirrorStatusOut
 
 _DROPPED_DAYS = 30
-_ISSUES_EVENT = "issues"
 _UNKNOWN_REASON = "unknown"
 
 
@@ -64,7 +64,7 @@ async def mirror_status_for(session: AsyncSession, integration_ids: Iterable[int
         select(func.json_build_object("at", delivery.c.processed_at, "reason", delivery.c.reason))
         .where(
             delivery.c.integration_id == integration.c.id,
-            delivery.c.event == _ISSUES_EVENT,
+            delivery.c.event == ISSUES_EVENT,
             delivery.c.status == DELIVERY_FAILED,
         )
         .order_by(delivery.c.processed_at.desc().nulls_last(), delivery.c.id.desc())
@@ -87,7 +87,7 @@ async def mirror_status_for(session: AsyncSession, integration_ids: Iterable[int
                 ),
             )
         )
-        .where(d2.c.integration_id == integration.c.id, d2.c.event == _ISSUES_EVENT)
+        .where(d2.c.integration_id == integration.c.id, d2.c.event == ISSUES_EVENT)
         .scalar_subquery()
     )
     rows = await session.execute(

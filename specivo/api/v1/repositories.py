@@ -82,6 +82,13 @@ async def _out(db: AsyncSession, integration: RepositoryIntegration, project: Pr
     return integration_out(integration, await git_role_id(db, project.id), mirror_status=statuses.get(integration.id))
 
 
+async def _secret_out(
+    db: AsyncSession, integration: RepositoryIntegration, project: Project, secret: str
+) -> RepositoryIntegrationSecretOut:
+    """The integration with its secret in clear, shown this once (create, rotate, a provider change)."""
+    return RepositoryIntegrationSecretOut(**(await _out(db, integration, project)).model_dump(), secret=secret)
+
+
 @router.get("/", response_model=list[RepositoryIntegrationOut])
 async def list_repositories(
     project_key: str,
@@ -114,7 +121,7 @@ async def create_repository(
     project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)
     integration, secret = await _service.create(db, project.id, data, current_user, request)
-    return RepositoryIntegrationSecretOut(**(await _out(db, integration, project)).model_dump(), secret=secret)
+    return await _secret_out(db, integration, project, secret)
 
 
 @router.get("/{integration_id}/", response_model=RepositoryIntegrationOut)
@@ -150,8 +157,8 @@ async def update_repository(
     Automation role), else the role it holds, else the Automation role.
 
     ``settings.issue_mirror`` left out keeps the stored block; sent, it
-    replaces the block whole; ``null`` is refused (turn it off with
-    ``enabled: false``). Turning it on gives ``$git`` the Issue mirror role.
+    replaces the block whole; ``null`` is refused once a block is stored (turn it
+    off with ``enabled: false``). Turning it on gives ``$git`` the Issue mirror role.
     """
     project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)
@@ -185,7 +192,7 @@ async def rotate_repository_secret(
     """Generate a new secret, returned once. The old secret stops working at once."""
     project = await _managed_project(project_key, current_user, db, write=True)
     integration, secret = await _service.rotate_secret(db, integration_id, project.id, actor=current_user)
-    return RepositoryIntegrationSecretOut(**(await _out(db, integration, project)).model_dump(), secret=secret)
+    return await _secret_out(db, integration, project, secret)
 
 
 @router.get("/{integration_id}/deliveries/", response_model=PaginatedResponse[RepositoryDeliveryOut])

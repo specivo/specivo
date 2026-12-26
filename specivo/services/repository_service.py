@@ -27,6 +27,7 @@ from specivo.core import secret_box
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
+from specivo.hooks.providers import provider_label
 from specivo.hooks.repo_url import (
     COMPATIBLE_PROVIDERS,
     KNOWN_HOSTS,
@@ -128,9 +129,6 @@ def integration_out(
     )
 
 
-_PROVIDER_LABELS = {"github": "GitHub", "gitlab": "GitLab", "gitea": "Gitea", "forgejo": "Forgejo"}
-
-
 def check_repository_address(provider: str, repo_full_name: str, repo_url: str) -> str:
     """Check that provider, repository and URL agree; returns the URL to store.
 
@@ -151,7 +149,7 @@ def check_repository_address(provider: str, repo_full_name: str, repo_url: str) 
         host_provider = KNOWN_HOSTS[address.host]
         if provider not in COMPATIBLE_PROVIDERS[host_provider]:
             raise ValidationError(
-                f"{address.host} repositories use the {_PROVIDER_LABELS[host_provider]} provider.", field="provider"
+                f"{address.host} repositories use the {provider_label(host_provider)} provider.", field="provider"
             )
         if address.repo_full_name.lower() != repo_full_name.lower():
             raise ValidationError(
@@ -181,10 +179,19 @@ automation_role = git_membership.automation_role
 git_role_id = git_membership.git_role_id
 
 
-def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> bool:
-    """Set the sent provider, repository, URL, scope and state on *integration*; whether the address changed.
+#: What an update did to the address (:func:`_apply_address`).
+_ADDRESS_SAME = None
+_ADDRESS_URL = "url"
+_ADDRESS_REPOSITORY = "repository"
+
+
+def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> str | None:
+    """Set the sent provider, repository, URL, scope and state on *integration*; how the address changed.
 
     Provider, repository and URL are checked together whenever one is sent.
+    :data:`_ADDRESS_URL` when only the URL changed (same provider, same
+    repository name, case ignored), :data:`_ADDRESS_REPOSITORY` when the
+    provider or the repository did, None when nothing did.
     """
     if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
         data["repo_url"] = check_repository_address(
@@ -192,20 +199,26 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
             data.get("repo_full_name") or integration.repo_full_name,
             data.get("repo_url") or integration.repo_url,
         )
-    old_address = (integration.provider, integration.repo_full_name, integration.repo_url)
+    old_provider, old_name, old_url = integration.provider, integration.repo_full_name, integration.repo_url
     for field in ("provider", "repo_full_name", "repo_url", "scope", "is_active"):
         if data.get(field) is not None:
             setattr(integration, field, data[field])
-    if (integration.provider, integration.repo_full_name, integration.repo_url) == old_address:
-        return False
-    # Another repository: what deliveries told about the old one no longer holds.
+    if (integration.provider, integration.repo_full_name, integration.repo_url) == (old_provider, old_name, old_url):
+        return _ADDRESS_SAME
+    # Another address: what deliveries told about the old one no longer holds.
     integration.external_repo_id = None
     integration.external_repo_private = None
-    return True
+    same_repository = integration.provider == old_provider and integration.repo_full_name.lower() == old_name.lower()
+    return _ADDRESS_URL if same_repository else _ADDRESS_REPOSITORY
 
 
-async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int) -> None:
-    """Deliveries still waiting are about the old repository: ignore them and drop their payloads."""
+async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, change: str) -> None:
+    """Ignore the deliveries still waiting and drop their payloads: all of them for another repository.
+
+    A new URL of the same repository ends only the ``issues`` deliveries,
+    whose links are built from the address; pushes and the rest still hold.
+    """
+    from specivo.models.repository import ISSUES_EVENT
     from specivo.services.issue_mirror.intake import REASON_OTHER_REPOSITORY
     from specivo.services.repository_delivery_retry import drop_waiting
 
@@ -214,6 +227,7 @@ async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int) -
         integration_id,
         "The repository address changed before this delivery was processed.",
         REASON_OTHER_REPOSITORY,
+        event=ISSUES_EVENT if change == _ADDRESS_URL else None,
     )
     if dropped:
         logger.info(
@@ -345,7 +359,7 @@ class RepositoryIntegrationService:
         integration = await self.get(session, integration_id, project_id)
         integration.created_by_id = actor.id
         old_provider, old_repository = integration.provider, integration.repo_full_name
-        address_changed = _apply_address(integration, data)
+        address_change = _apply_address(integration, data)
         raw_secret: str | None = None
         if integration.provider != old_provider:
             raw_secret = generate_secret()
@@ -363,8 +377,8 @@ class RepositoryIntegrationService:
         elif data.get("provider") is not None and new_block is not None:
             mirror_settings.provider_check(integration.provider, RepositorySettings(issue_mirror=new_block))
         await self._flush_unique(session)
-        if address_changed:
-            await _drop_waiting_deliveries(session, integration.id)
+        if address_change is not None:
+            await _drop_waiting_deliveries(session, integration.id, address_change)
         if data.get("settings") is not None or data.get("automation_role_id") is not None:
             git = await self._sync_git_membership(
                 session, project_id, data.get("automation_role_id"), actor=actor, request=request
@@ -394,7 +408,15 @@ class RepositoryIntegrationService:
         actor: User,
         request: Request | None,
     ) -> None:
-        """The database checks of an enabled block, then its audit row (``issue_mirror.settings``)."""
+        """The checks of a saved block, then its audit row (``issue_mirror.settings``).
+
+        A changed block names only people the saver may see, on or off; an
+        enabled one also passes the database checks of ``check_on_save``.
+        """
+        if new is not None and new != old:
+            from specivo.services.issue_mirror.settings_checks import check_named_people
+
+            await check_named_people(session, new, actor)
         if new is not None and new.enabled:
             from specivo.models.project import Project
 
@@ -443,6 +465,8 @@ class RepositoryIntegrationService:
         integration.created_by_id = actor.id
         raw_secret = generate_secret()
         integration.secret_encrypted = secret_box.encrypt(raw_secret, REPO_INTEGRATION_SECRET_PURPOSE)
+        # Whoever held the old secret could have sent a ping naming another repository id.
+        integration.external_repo_id = None
         await session.flush()
         await session.refresh(integration)
         logger.info("Repository integration %d secret rotated", integration.id)
@@ -457,8 +481,13 @@ class RepositoryIntegrationService:
         actor: User,
         request: Request | None = None,
     ) -> None:
-        """Disconnect: the integration, its deliveries and its commits go; journals stay as history."""
+        """Disconnect: the integration, its deliveries and its commits go; journals stay as history.
+
+        Mirroring that was on ends with an ``issue_mirror_disabled`` audit row.
+        """
         integration = await self.get(session, integration_id, project_id)
+        if mirror_settings.mirroring_enabled(integration):
+            await mirror_settings.audit_turned_off(session, integration, actor=actor, request=request, deleted=True)
         await session.delete(integration)
         await session.flush()
         await self._sync_git_membership(session, project_id, None, actor=actor, request=request)

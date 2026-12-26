@@ -18,15 +18,21 @@ delivery row already locked. In order:
    the issue back, and a reconnected repository finds its old links;
 5. the hourly budget of the integration (Valkey, ``rl:issue_mirror:<id>``,
    ``ISSUE_MIRROR_ISSUES_PER_HOUR``); when it is spent the claim is rolled
-   back with the rest and the row waits for the window
-   (``repository_delivery_retry.DeliveryDeferred``), or is dropped past the
-   backlog limit (:func:`wait_or_drop`);
+   back with the rest and the row waits for its turn in the coming windows
+   (``repository_delivery_retry.DeliveryDeferred``, spread by
+   :func:`wait_or_drop`), or is dropped past the backlog limit. The budget is
+   spent after the claim, while the delivery row and the link's index entry
+   are locked: one Valkey call with a short timeout, an accepted exception to
+   "no network while locked", so that a duplicate never spends the budget.
+   When the work rolls back after that, the entry is taken back;
 6. the issue, created as ``$git`` through ``IssueService.create``: the
    safe subject and description (:mod:`.text`), the tracker's default status,
-   the default assignee if ``$git`` may assign them
-   (``interim.UNASSIGNABLE_ASSIGNEE_LEAVES_UNASSIGNED``), the privacy of
-   :func:`~.settings.effective_private`, the notify list told directly, and
-   ``$git`` not watching it;
+   the default assignee if ``$git`` may assign them (else the issue is left
+   unassigned and the delivery detail says so), the privacy of
+   :func:`~.settings.effective_private`, the notify list and the assignee
+   told by name (past the agent-activity filter), and ``$git`` not watching
+   it. A tracker whose metadata schema requires keys is refused at save; if
+   one does by now, the delivery fails (``tracker_requires_metadata``);
 7. the link row gets the issue; ``issue_source_refs`` gets
    ``(github, owner/repo#8)``; the notify list watches the issue.
 
@@ -39,7 +45,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -47,9 +53,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.constants import ISSUE_MIRROR_BACKLOG_MAX
-from specivo.core.exceptions import PermissionDeniedError
+from specivo.core.exceptions import AppError, PermissionDeniedError, ValidationError
+from specivo.core.rate_limit import RateLimiter
 from specivo.core.utils import utcnow
-from specivo.hooks.providers import ForgeIssueEvent, get_provider
+from specivo.hooks.providers import ForgeIssueEvent, get_provider, provider_label
 from specivo.models.issue_mirror import LINK_ISSUE_DELETED, MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.project import Project
@@ -57,7 +64,6 @@ from specivo.models.repository import DELIVERY_IGNORED, DELIVERY_PROCESSED, Repo
 from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings
 from specivo.services import repository_delivery_retry as retry
-from specivo.services.issue_mirror import interim
 from specivo.services.issue_mirror import text as mirror_text
 from specivo.services.issue_mirror.intake import (
     MIRRORED_ACTIONS,
@@ -67,28 +73,24 @@ from specivo.services.issue_mirror.intake import (
 )
 from specivo.services.issue_mirror.settings import effective_private, mirror_settings, mirroring_enabled
 from specivo.services.repository_delivery_intake import other_repository
-
-if TYPE_CHECKING:
-    from specivo.services.repository_hooks import ProcessResult
+from specivo.services.repository_delivery_result import ProcessResult
 
 logger = logging.getLogger(__name__)
 
 #: Valkey key prefix of the hourly budget: ``rl:issue_mirror:<integration id>``.
 BUDGET_PREFIX = "issue_mirror"
 _HOUR = 3600
-#: The event name GitHub sends issue deliveries under.
-ISSUES_EVENT = "issues"
 
 REASON_ALREADY_MIRRORED = "already_mirrored"
 REASON_ISSUE_DELETED = "issue_deleted"
 REASON_MIRRORED = "mirrored"
+REASON_TRACKER_REQUIRES_METADATA = "tracker_requires_metadata"
 
 
 async def process_issue_delivery(
     session: AsyncSession, integration: RepositoryIntegration, payload: dict[str, Any]
 ) -> ProcessResult:
     """Mirror one ``issues`` delivery (module docstring); returns the ``ProcessResult`` for the delivery log."""
-    from specivo.services.repository_hooks import ProcessResult
 
     provider = get_provider(integration.provider)
     mismatch = other_repository(provider, integration, payload)
@@ -121,8 +123,26 @@ async def process_issue_delivery(
     link_id = await _claim(session, integration, event, facts)
     if link_id is None:
         return await _already_mirrored(session, integration, event, host)
-    await _spend_budget(integration.id)
+    entry = await _spend_budget(integration.id)
+    try:
+        return await _mirror(session, integration, project, block, git, event, facts, link_id)
+    except BaseException:
+        # The work rolls back: the budget it spent is taken back with it.
+        await _release_budget(integration.id, entry)
+        raise
 
+
+async def _mirror(
+    session: AsyncSession,
+    integration: RepositoryIntegration,
+    project: Project,
+    block: IssueMirrorSettings,
+    git: User,
+    event: ForgeIssueEvent,
+    facts: mirror_text.MirrorFacts,
+    link_id: int,
+) -> ProcessResult:
+    """Create the issue for the claimed link *link_id*, and record its source and watchers."""
     issue, unassigned = await _create_issue(session, integration, project, block, git, event, facts)
     await session.execute(
         update(MirroredIssue)
@@ -137,7 +157,7 @@ async def process_issue_delivery(
             issue_id=issue.id,
             source_system=integration.provider,
             ref=ref[:255],
-            label=f"{mirror_text.provider_label(integration.provider)} {ref}"[:300],
+            label=f"{provider_label(integration.provider)} {ref}"[:300],
             is_primary=True,
         )
         .on_conflict_do_nothing()
@@ -211,7 +231,6 @@ async def _claim(
 async def _already_mirrored(
     session: AsyncSession, integration: RepositoryIntegration, event: ForgeIssueEvent, host: str
 ) -> ProcessResult:
-    from specivo.services.repository_hooks import ProcessResult
 
     row = (
         await session.execute(
@@ -241,15 +260,20 @@ async def _already_mirrored(
     )
 
 
-async def _spend_budget(integration_id: int) -> None:
-    """Spend one of the integration's issues this hour; else ``DeliveryDeferred`` until the window opens."""
+def _budget() -> RateLimiter:
+    return RateLimiter(BUDGET_PREFIX, get_settings().issue_mirror_issues_per_hour, _HOUR)
+
+
+async def _spend_budget(integration_id: int) -> str | None:
+    """Spend one of the integration's issues this hour; else ``DeliveryDeferred`` until the window opens.
+
+    Returns the window entry written (None when nothing was: limits off, or
+    Valkey unreachable, which lets the issue through as every limit does).
+    """
     settings = get_settings()
     if not settings.rate_limit_enabled:
-        return
-    from specivo.core.rate_limit import RateLimiter
-
-    limiter = RateLimiter(BUDGET_PREFIX, settings.issue_mirror_issues_per_hour, _HOUR)
-    allowed, _remaining, retry_after = await limiter.check(str(integration_id))
+        return None
+    allowed, _remaining, retry_after, entry = await _budget().acquire(str(integration_id))
     if not allowed:
         wait = max(int(retry_after), 1)
         logger.info("Repository %d mirrored its hourly limit of issues; the next waits %ds", integration_id, wait)
@@ -258,6 +282,12 @@ async def _spend_budget(integration_id: int) -> None:
             f"The hourly limit of {settings.issue_mirror_issues_per_hour} mirrored issues is reached; "
             f"this one waits about {wait // 60 + 1} min.",
         )
+    return entry
+
+
+async def _release_budget(integration_id: int, entry: str | None) -> None:
+    if entry is not None:
+        await _budget().release(str(integration_id), entry)
 
 
 async def _create_issue(
@@ -281,8 +311,6 @@ async def _create_issue(
     if assignee_id is not None:
         assignee_id = await assignable_or_none(session, project, assignee_id, git)
         unassigned = assignee_id is None
-        if unassigned and not interim.UNASSIGNABLE_ASSIGNEE_LEAVES_UNASSIGNED:
-            raise ValueError("The default assignee cannot be assigned issues in this project")
     data = IssueCreate(
         project_key=project.key,
         tracker_id=block.tracker_id,
@@ -291,17 +319,26 @@ async def _create_issue(
         assigned_to_id=assignee_id,
         is_private=effective_private(block, integration, project, repository_private=event.repo_private),
     )
-    issue = await IssueService().create(
-        session,
-        project,
-        data,
-        git,
-        # Privacy was authorised when the settings were saved; the assignee was checked just above;
-        # the issue starts in the tracker's default status, which $git's role needs no transition for.
-        checks=CreateChecks(privacy_permission=False, assignee=False, workflow=False),
-        watch_author=False,
-        notify_user_ids=_named_recipients(block, assignee_id),
-    )
+    try:
+        issue = await IssueService().create(
+            session,
+            project,
+            data,
+            git,
+            # Privacy was authorised when the settings were saved; the assignee was checked just above;
+            # the issue starts in the tracker's default status, which $git's role needs no transition for.
+            checks=CreateChecks(privacy_permission=False, assignee=False, workflow=False),
+            watch_author=False,
+            notify_user_ids=_named_recipients(block, assignee_id),
+        )
+    except ValidationError as exc:
+        if not (exc.field or "").startswith("metadata."):
+            raise
+        raise AppError(
+            code=REASON_TRACKER_REQUIRES_METADATA,
+            message="The tracker requires metadata that mirrored issues cannot fill.",
+            status_code=422,
+        ) from exc
     return issue, unassigned
 
 
@@ -309,10 +346,10 @@ def _named_recipients(block: IssueMirrorSettings, assignee_id: int | None) -> li
     """Who hears about the new issue by name, past the agent-activity filter: the notify list, and the assignee.
 
     The assignee's row keeps its stronger reason (``assigned``); being named
-    only lifts the filter (``interim.ASSIGNEE_SKIPS_AGENT_FILTER``).
+    only lifts the filter.
     """
     named = list(block.notify_user_ids)
-    if assignee_id is not None and interim.ASSIGNEE_SKIPS_AGENT_FILTER:
+    if assignee_id is not None:
         named.append(assignee_id)
     return list(dict.fromkeys(named))
 
@@ -327,12 +364,23 @@ async def backlog_full(session: AsyncSession, integration_id: int, event: str) -
 async def wait_or_drop(
     session: AsyncSession, delivery_pk: int, integration_id: int, event: str, wait: retry.DeliveryDeferred
 ) -> retry.Outcome:
-    """A deferred row waits for ``wait.until``; past the backlog limit it is dropped without its payload."""
+    """A deferred row waits for its turn; past the backlog limit it is dropped without its payload.
+
+    Rows waiting for the hourly window do not all wake when it opens: a row
+    with *n* rows of the integration ahead of it waits ``n // per_hour``
+    more hours, so each window wakes about as many as it can take.
+    """
     if await backlog_full(session, integration_id, event):
         return await retry.drop(
             session,
             delivery_pk,
             "Too many issues wait for the hourly limit; this one was dropped. Redeliver it on the forge later.",
             retry.REASON_BACKLOG_FULL,
+        )
+    if wait.reason == retry.REASON_HOURLY_LIMIT:
+        ahead = await retry.waiting_ahead(session, integration_id, event, delivery_pk, cap=ISSUE_MIRROR_BACKLOG_MAX)
+        per_hour = max(get_settings().issue_mirror_issues_per_hour, 1)
+        wait = retry.DeliveryDeferred(
+            wait.until + timedelta(seconds=(ahead // per_hour) * _HOUR), wait.detail, reason=wait.reason
         )
     return await retry.defer(session, delivery_pk, wait)

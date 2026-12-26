@@ -24,6 +24,7 @@ from fastapi import Request
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import GIT_LOGIN
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.models.member import Member, MemberRole
 from specivo.models.repository import RepositoryIntegration
@@ -52,8 +53,6 @@ async def _system_role(session: AsyncSession, key: str) -> Role | None:
 
 
 def _git_roles(project_id: int):
-    from specivo.services.repository_hooks import GIT_LOGIN
-
     return (
         select(MemberRole.role_id, Role.system_key)
         .join(Member, Member.id == MemberRole.member_id)

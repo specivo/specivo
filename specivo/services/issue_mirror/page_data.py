@@ -7,7 +7,9 @@
   people already chosen without a request each.
 
 The tab requires ``manage_project``; the people listed are the ones a
-manager of the project already put in its settings.
+manager of the project already put in its settings, and only those the
+viewer may list (``visible_users_clause``): an id the viewer cannot see
+stays out, and the form shows it as unknown.
 """
 
 from __future__ import annotations
@@ -36,14 +38,18 @@ def people_ids(integrations: Iterable[RepositoryIntegration]) -> list[int]:
     return list(dict.fromkeys(ids))
 
 
-async def page_data(session: AsyncSession, integrations: list[RepositoryIntegration]) -> dict[str, Any]:
-    """``issue_mirror_providers`` and ``issue_mirror_people`` (module docstring); one query at most."""
+async def page_data(session: AsyncSession, integrations: list[RepositoryIntegration], viewer: User) -> dict[str, Any]:
+    """``issue_mirror_providers`` and ``issue_mirror_people`` (module docstring); one query of users at most."""
+    from specivo.services.user_listing import visible_users_clause
+
     ids = people_ids(integrations)
     people: dict[str, dict[str, Any]] = {}
     if ids:
-        rows = await session.execute(
-            select(User.id, User.display_name, User.login, User.avatar_url).where(User.id.in_(ids))
-        )
+        stmt = select(User.id, User.display_name, User.login, User.avatar_url).where(User.id.in_(ids))
+        visible = await visible_users_clause(session, viewer)
+        if visible is not None:
+            stmt = stmt.where(visible)
+        rows = await session.execute(stmt)
         people = {
             str(row.id): {"display_name": row.display_name, "login": row.login, "avatar_url": row.avatar_url}
             for row in rows

@@ -25,7 +25,7 @@ from dataclasses import dataclass
 
 from specivo.core.constants import ISSUE_MIRROR_SUBJECT_MAX_CHARS
 from specivo.core.i18n import gettext as _
-from specivo.hooks.providers import ForgeIssueEvent
+from specivo.hooks.providers import ForgeIssueEvent, provider_label
 from specivo.hooks.repo_url import parse_repo_address
 from specivo.services.markdown_budget import MAX_MARKDOWN_CHARS
 from specivo.services.mention_text import neutralise_mentions
@@ -33,12 +33,6 @@ from specivo.services.mention_text import neutralise_mentions
 _LOGIN = re.compile(r"[A-Za-z0-9-]{1,39}")
 _BOT_SUFFIX = "[bot]"
 UNKNOWN_REPORTER = "unknown"
-
-_PROVIDER_LABELS = {"github": "GitHub"}
-
-
-def provider_label(provider: str) -> str:
-    return _PROVIDER_LABELS.get(provider, provider)
 
 
 def safe_login(login: str | None, *, is_bot: bool = False) -> str:

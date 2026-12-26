@@ -453,7 +453,7 @@ class TestHourlyLimit:
                 select(SecurityAuditLog).where(SecurityAuditLog.event_type == "issue_mirror_disabled")
             )
         ).scalar_one()
-        assert audit.details == {"waiting_dropped": 1}
+        assert audit.details == {"waiting_at_turn_off": 1}
 
 
 class TestQueries:
