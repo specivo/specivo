@@ -13,7 +13,7 @@ from specivo.core.exceptions import (
     ValidationError,
 )
 from specivo.mcp.client_context import mcp_api_key_id_var, record_working_issue
-from specivo.mcp.mirror_lines import OUTSIDE_MARK, mirror_lines
+from specivo.mcp.mirror_lines import marked, mirror_lines, outside_issue_ids
 from specivo.mcp.tools._common import (
     _get_project,
     _issue_svc,
@@ -48,7 +48,7 @@ from specivo.schemas.issue import IssueCreate, IssueUpdate
 from specivo.services.activity_lookups import metadata_value_names
 from specivo.services.computed_metadata_service import load_project_settings, merge_computed
 from specivo.services.issue_list_paging import check_paging
-from specivo.services.issue_mirror.links import mirror_link_for_issue, mirror_links_for_issues
+from specivo.services.issue_mirror.links import mirror_link_for_issue
 from specivo.services.issue_source_ref_service import imported_from
 from specivo.services.knowledge_health import docs_link_hint
 from specivo.services.metadata_fields import field_labels, humanise, issue_schemas
@@ -189,12 +189,10 @@ async def _issue_lines(
     issue_ids = [i.id for i in issues]
     tags_by_issue = await _tag_svc.tags_for_issues(session, issue_ids)
     spent = await spent_by_issue(session, user, project, issue_ids) if with_spent else {}
-    mirrored = await mirror_links_for_issues(session, issue_ids)
+    outside = await outside_issue_ids(session, issue_ids)
     lines: list[str] = []
     for i in issues:
-        line = f"  {i.display_key}  [{one_line(i.status.name)}]  {one_line(i.subject)}"
-        if i.id in mirrored:
-            line += "  " + OUTSIDE_MARK
+        line = marked(f"  {i.display_key}  [{one_line(i.status.name)}]  {one_line(i.subject)}", i.id in outside)
         tags = tags_by_issue.get(i.id) or []
         if tags:
             line += "  [tags: " + ", ".join(one_line(t.name) for t in tags) + "]"

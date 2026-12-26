@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import recipient_locale
 from specivo.core.utils import utcnow
+from specivo.mcp.mirror_lines import marked, outside_issue_ids
 from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.untrusted import one_line
 from specivo.models.issue import Issue
@@ -53,7 +54,7 @@ def _age(moment: datetime, now: datetime) -> str:
     return f"{seconds // 86400}d"
 
 
-def _line(view: NotificationView, now: datetime) -> str:
+def _line(view: NotificationView, now: datetime, outside: set[int] | frozenset[int] = frozenset()) -> str:
     """One compact line: id, state, kind and reason, issue key and subject, the title, the age.
 
     Every stored text goes through ``one_line``: a display name or a status
@@ -71,7 +72,8 @@ def _line(view: NotificationView, now: datetime) -> str:
         where = f" {one_line(view.subject.ref)} {one_line(view.subject.title)!r}"
     elif view.project is not None:
         where = f" {one_line(view.project.key)}"
-    return f"#{view.id} [{state}] {kind}/{one_line(view.reason)}{where}: {title} ({age} ago)"
+    line = f"#{view.id} [{state}] {kind}/{one_line(view.reason)}{where}: {title} ({age} ago)"
+    return marked(line, view.issue_id is not None and view.issue_id in outside)
 
 
 def _kinds(kind: str | Sequence[str] | None) -> tuple[str, ...]:
@@ -136,7 +138,8 @@ async def _list(
     if not page.items:
         return f"{header}\nNothing here."
     now = utcnow()
-    lines = [header, *(_line(view, now) for view in page.items)]
+    outside = await outside_issue_ids(session, [view.issue_id for view in page.items if view.accessible])
+    lines = [header, *(_line(view, now, outside) for view in page.items)]
     if page.next_cursor is not None:
         lines.append(f"More rows: call again with the same filters and cursor={page.next_cursor}")
     return "\n".join(lines)

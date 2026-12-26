@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.mcp.mirror_lines import marked, outside_issue_ids
 from specivo.mcp.tools.estimates import hours_suffix, listing_totals, spent_by_issue
 from specivo.mcp.untrusted import content_block, one_line
 from specivo.models.issue import Issue
@@ -42,18 +43,22 @@ async def issue_listing_lines(
     lines.append("")
     settings_by_project = {pid: await load_project_settings(session, pid) for pid in {i.project_id for i in issues}}
 
+    outside = await outside_issue_ids(session, [i.id for i in issues])
     entries: list[str] = []
     for i in issues:
         if fields == "minimal":
-            entries.append(f"  {i.display_key}  {one_line(i.subject)}")
+            entries.append(marked(f"  {i.display_key}  {one_line(i.subject)}", i.id in outside))
             continue
         assigned = f" → {one_line(i.assigned_to.display_name)}" if i.assigned_to else ""
         status_name = one_line(i.status.name) if i.status else "?"
         tracker_name = one_line(i.tracker.name) if i.tracker else "?"
         priority_name = one_line(i.priority.name) if i.priority else "?"
         entries.append(
-            f"  {i.display_key}  [{status_name}]  {tracker_name}  {priority_name}  {one_line(i.subject)}{assigned}"
-            + hours_suffix(i, spent)
+            marked(
+                f"  {i.display_key}  [{status_name}]  {tracker_name}  {priority_name}  {one_line(i.subject)}{assigned}"
+                + hours_suffix(i, spent),
+                i.id in outside,
+            )
         )
         if fields == "full":
             entries.extend(_full_lines(i, settings_by_project.get(i.project_id)))
