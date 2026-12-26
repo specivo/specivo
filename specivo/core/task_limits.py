@@ -136,8 +136,9 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}ai_model_prices.load_bundled_ai_model_prices": TaskFamily.DEFAULT,
     # Hands queued image copies to the worker; the copies set their own limits.
     f"{_T}external_images.dispatch_external_image_copies": TaskFamily.DEFAULT,
-    # Not EMAIL: one run polls for up to POLL_RUN_SECONDS (480) plus one IMAP command,
-    # longer than the mail family's soft limit.
+    # Not EMAIL: one run polls for up to POLL_RUN_SECONDS (480) plus one IMAP command
+    # (300 by default), longer than the mail family's soft limit. Its beat lock lasts
+    # at least until the hard limit.
     f"{_T}inbound_mail.poll_mail_sources": TaskFamily.DEFAULT,
 }
 
