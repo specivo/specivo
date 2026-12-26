@@ -143,6 +143,10 @@ _IDENTIFIER_RE = re.compile(IDENTIFIER_PATTERN)
 # is something else, and a bare ``123`` would pin noise on every number search.
 _SOURCE_NUMBER_RE = re.compile(r"(?<![\w&#-])(?:([^\W\d_][\w-]{0,63})\s+)?(?<![\w&#])#([0-9]{1,18})(?!\w)")
 
+# A forge issue as the forge writes it: ``owner/repo#8`` (also ``group/sub/repo#8``).
+# It names a mirrored issue by its source reference (``issue_source_refs``).
+_FORGE_REF_RE = re.compile(r"(?<![\w./-])([A-Za-z0-9][\w.-]{0,99}(?:/[\w.-]{1,100}){1,5})#([0-9]{1,18})(?!\w)")
+
 # Bounds the per-query lookup; further tokens are searched as plain text.
 MAX_QUERY_IDENTIFIERS = 10
 
@@ -174,6 +178,18 @@ def extract_source_numbers(query: str) -> list[tuple[str | None, str]]:
         pair = (None if word is None or _IDENTIFIER_RE.fullmatch(word) else word.lower(), match.group(2))
         if pair not in seen:
             seen.append(pair)
+            if len(seen) == MAX_QUERY_IDENTIFIERS:
+                break
+    return seen
+
+
+def extract_forge_refs(query: str) -> list[str]:
+    """Return the distinct ``owner/repo#n`` references in *query*, lower-cased, in order of appearance."""
+    seen: list[str] = []
+    for match in _FORGE_REF_RE.finditer(query[:MAX_QUERY_CHARS]):
+        ref = f"{match.group(1)}#{match.group(2)}".lower()
+        if ref not in seen:
+            seen.append(ref)
             if len(seen) == MAX_QUERY_IDENTIFIERS:
                 break
     return seen
@@ -637,6 +653,7 @@ class SearchService:
         project_ids: list[int] | None = None,
         filters: SearchFilters | None = None,
         source_numbers: list[tuple[str | None, str]] | None = None,
+        forge_refs: list[str] | None = None,
     ) -> list[SearchResult]:
         """Resolve identifier tokens to the issues they name, in query order.
 
@@ -648,7 +665,9 @@ class SearchService:
         issues the same way: with a word, the system or a word of the label
         should match it; without one, any system does. When no issue the
         reader can see matches the word exactly ("bug #123"), the number is
-        matched alone. The hits go through the
+        matched alone. A number also names a mirrored forge issue by its
+        number, the word then naming the forge ("GitHub #8"); *forge_refs*
+        (``owner/repo#8``) name one by its source reference. The hits go through the
         same visibility, project and metadata filters as full-text results,
         so a reference the user cannot see resolves to nothing.
 
@@ -658,7 +677,8 @@ class SearchService:
         # Narrow to the authenticating API key's project limit, if any.
         project_id, project_ids = scope_project_ids(project_id, project_ids)
         source_numbers = source_numbers or []
-        if not identifiers and not source_numbers:
+        forge_refs = forge_refs or []
+        if not identifiers and not source_numbers and not forge_refs:
             return []
         refs = [(key, int(num)) for key, _, num in (ident.rpartition("-") for ident in identifiers)]
         # Too large to be a sequence number, but it can still be a source key.
@@ -667,10 +687,10 @@ class SearchService:
         params: dict[str, Any] = {
             "ref_keys": [key for key, _ in refs],
             "ref_seqs": [num for _, num in refs],
-            "source_keys": [ident.lower() for ident in identifiers],
+            "source_keys": [ident.lower() for ident in identifiers] + forge_refs,
             "number_words": [word for word, _ in source_numbers],
             "number_values": [number for _, number in source_numbers],
-            "number_ord_base": len(identifiers),
+            "number_ord_base": len(identifiers) + len(forge_refs),
         }
         params.update(await self._visibility_params(session, user))
 
@@ -724,6 +744,14 @@ class SearchService:
                                  OR sn.word = ANY(string_to_array(lower(sr.label), ' '))
                             THEN 0 ELSE 1 END
                 FROM source_numbers sn JOIN issue_source_refs sr ON lower(sr.ref) = sn.number
+                UNION ALL
+                -- A mirrored forge issue by its number: exact without a word or
+                -- with the forge's name ("GitHub #8"), loose with another word.
+                SELECT mi.issue_id, sn.ord, 1,
+                       CASE WHEN sn.word IS NULL OR mi.provider = sn.word THEN 0 ELSE 1 END
+                FROM source_numbers sn
+                JOIN mirrored_issues mi
+                    ON mi.issue_id IS NOT NULL AND CAST(mi.external_number AS text) = sn.number
             )
         """
         with_clause = f"{cte_prefix}, {ref_ctes}" if cte_prefix else f"WITH {ref_ctes}"
@@ -838,7 +866,9 @@ class SearchService:
         # out of the ranked issue rows and their count so they appear once.
         pinned: list[SearchResult] = []
         source_numbers = extract_source_numbers(query)
-        if resolve_identifiers and (parsed.identifiers or source_numbers) and scope in ("all", "issues"):
+        forge_refs = extract_forge_refs(query)
+        named = parsed.identifiers or source_numbers or forge_refs
+        if resolve_identifiers and named and scope in ("all", "issues"):
             pinned = await self._identifier_hits(
                 session,
                 parsed.identifiers,
@@ -847,6 +877,7 @@ class SearchService:
                 project_ids=project_ids,
                 filters=filters,
                 source_numbers=source_numbers,
+                forge_refs=forge_refs,
             )
         if pinned:
             fts.pinned_exclusion = "AND i.id <> ALL(:pinned_issue_ids)"
@@ -1307,7 +1338,8 @@ class SearchService:
         """The issues *query* names by reference or source ticket number, ranked ahead of the semantic hits."""
         identifiers = extract_identifiers(query)
         source_numbers = extract_source_numbers(query)
-        if not identifiers and not source_numbers:
+        forge_refs = extract_forge_refs(query)
+        if not identifiers and not source_numbers and not forge_refs:
             return []
         return await self._identifier_hits(
             session,
@@ -1317,6 +1349,7 @@ class SearchService:
             project_ids=project_ids,
             filters=filters,
             source_numbers=source_numbers,
+            forge_refs=forge_refs,
         )
 
     def _semantic_branches(
