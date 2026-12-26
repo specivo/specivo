@@ -1,4 +1,4 @@
-"""Check migration 0261 (account email domains in A-labels) on data, inside the test's transaction."""
+"""Check migration 0233 (account email domains in A-labels) on data, inside the test's transaction."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from tests.factories.user import UserFactory
 
 pytestmark = pytest.mark.integration
 
-_MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0261_email_domain_a_labels.py"
+_MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0233_email_domain_a_labels.py"
 
 #: login -> (stored before, expected after)
 _ROWS = {
@@ -43,8 +43,8 @@ def _emails(connection: Connection) -> dict[str, str]:
 
 def _exercise(connection: Connection) -> None:
     migration = run_path(str(_MIGRATION))
-    assert migration["revision"] == "0261"
-    assert migration["down_revision"] == "0231"
+    assert migration["revision"] == "0233"
+    assert migration["down_revision"] == "0232"
     with Operations.context(MigrationContext.configure(connection)):
         migration["upgrade"]()
         after = _emails(connection)

@@ -2086,3 +2086,14 @@ and a tracker's private default. It never turns the instance-wide anonymous acce
   See [Link to an attachment by filename](../issues/attachments.md#link-to-an-attachment-by-filename).
 - Imported accounts can keep their old passwords. This is off until you list an algorithm in
   `LEGACY_PASSWORD_ALGORITHMS`; see [Configuration](configuration.md#imported-passwords).
+
+### One stored form for email domains (migration `0233`)
+
+Account email addresses are now stored with the domain in lower-case IDNA form (`user@bücher.example`
+is stored as `user@xn--bcher-kva.example`); the part before `@` is kept as written. Both forms of an
+address now count as one, at sign-in, for SSO and SCIM matching, and in the "address already taken"
+checks. Migration `0233` rewrites the stored addresses in batches and never merges accounts. If two
+accounts hold the same mailbox in its two forms, both are left unchanged and the migration log names
+them by user id (`users.email: user X and user Y hold the same mailbox ...`): resolve each pair by hand.
+Until then, SSO and SCIM pick neither account. An address whose domain is not valid IDNA is left as
+it is and logged.

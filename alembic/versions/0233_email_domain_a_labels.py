@@ -1,8 +1,8 @@
 """Store every account email with its domain in lower-case IDNA A-labels.
 
 Create Date: 2026-12-26
-Revision ID: 0261
-Revises: 0231
+Revision ID: 0233
+Revises: 0232
 
 One mailbox can be written with a Unicode domain (``user@bücher.example``) or
 its A-labels (``user@xn--bcher-kva.example``). From this release every write
@@ -33,8 +33,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0261"
-down_revision = "0231"
+revision = "0233"
+down_revision = "0232"
 branch_labels = None
 depends_on = None
 
