@@ -38,7 +38,13 @@ Control messages: ``control.session_revoked`` (``user_id``, ``session_id``)
 and ``control.user_disabled`` (``user_id``) close the matching connections
 with 4401; ``control.access_changed`` (``project_id`` and/or ``user_id``; with
 neither, every grant) expires the matching grants and re-resolves them at
-once, so a lost subscription is reported without waiting for an event.
+once, so a lost subscription is reported without waiting for an event. A
+grant that was being read for a subscribe while any access change arrived is
+read again (up to three times, then stored expired, so it is read again
+before its first delivery); a refresh that moves a grant to another project
+or person across an access change is read again too. A lost grant is
+reported under every key the client subscribed it with. A person's
+access change finds their agents' grants through an index of ``works_for_id``.
 
 After the broker reconnects, :meth:`Hub.resync_all` sends ``resync`` to every
 connection. Heartbeat: ``ping`` every ``heartbeat_seconds``; a connection
@@ -88,6 +94,7 @@ from specivo.realtime.topics import (
     Grant,
     Refusal,
     TopicError,
+    TopicRef,
     audience_allows,
     parse_topic,
 )
@@ -96,6 +103,9 @@ logger = logging.getLogger(__name__)
 
 #: Pings a connection may leave unanswered before it is closed.
 MAX_MISSED_PONGS = 2
+#: Reads of a subscribe's grant while access changes keep arriving during the read; after
+#: that the last one is stored expired, so the writer reads it again before any delivery.
+SUBSCRIBE_READS = 3
 STATS_INTERVAL_SECONDS = 60.0
 
 
@@ -181,6 +191,7 @@ class _Conn:
     subs: dict[str, _Subscription] = field(default_factory=dict)  # internal topic -> subscription
     client_topics: dict[str, str] = field(default_factory=dict)  # client topic -> internal topic
     queued: set[tuple[Any, ...]] = field(default_factory=set)
+    works_for_keys: set[int] = field(default_factory=set)  # the works_for_id of its grants (the hub's index)
     missed_pongs: int = 0
     writer: asyncio.Task[None] | None = None
     closed: bool = False
@@ -202,6 +213,12 @@ class Hub:
         self._conns: dict[str, _Conn] = {}
         self._by_user: dict[int, dict[str, _Conn]] = defaultdict(dict)
         self._by_topic: dict[str, set[str]] = defaultdict(set)  # internal topic -> connection ids
+        # Person -> connections holding a grant that works for them, so an
+        # access change of one person reaches their agents without a scan.
+        self._by_works_for: dict[int, set[str]] = defaultdict(set)
+        # Counts access changes; a grant read across one may predate it. Deliberately one counter
+        # for every change: a subscribe crossed by an unrelated one only reads its grant once more.
+        self._access_epoch = 0
         self._seq = itertools.count()
         self._tasks: set[asyncio.Task[Any]] = set()
         self._loops: list[asyncio.Task[None]] = []
@@ -337,6 +354,7 @@ class Hub:
             self._unindex(topic, conn.id)
         conn.subs.clear()
         conn.client_topics.clear()
+        self._index_works_for(conn)
         logger.info(
             "Realtime disconnect connection=%s user=%s code=%s lifetime=%.0fs",
             conn.id,
@@ -364,6 +382,25 @@ class Hub:
         task = asyncio.get_running_loop().create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    def _set_grant(self, conn: _Conn, sub: _Subscription, grant: Grant) -> None:
+        """Give *sub* a newly resolved *grant*, with a fresh age limit, and keep the works_for index."""
+        sub.grant = grant
+        sub.ttl = self._ttl()
+        self._index_works_for(conn)
+
+    def _index_works_for(self, conn: _Conn) -> None:
+        """Make the works_for index hold *conn* for exactly the persons its grants work for."""
+        current = {s.grant.works_for_id for s in conn.subs.values() if s.grant.works_for_id is not None}
+        for person_id in conn.works_for_keys - current:
+            ids = self._by_works_for.get(person_id)
+            if ids is not None:
+                ids.discard(conn.id)
+                if not ids:
+                    del self._by_works_for[person_id]
+        for person_id in current - conn.works_for_keys:
+            self._by_works_for[person_id].add(conn.id)
+        conn.works_for_keys = current
 
     def _unindex(self, topic: str, connection_id: str) -> None:
         ids = self._by_topic.get(topic)
@@ -439,6 +476,7 @@ class Hub:
     async def _refresh_grant(self, conn: _Conn, topic: str, sub: _Subscription) -> bool:
         """Apply the refresh if its grant is current. False stops delivery."""
         grant = sub.grant
+        epoch = self._access_epoch
         try:
             async with self._refresh_slots:
                 result = await self.authoriser.reauthorise(conn.user_id, grant)
@@ -465,19 +503,31 @@ class Hub:
             # An access change or a new subscription superseded this read.
             return True
         if isinstance(result, Refusal):
-            self._remove_subscription(conn, topic)
-            self.counters["grants_lost"] += 1
-            logger.info("Realtime grant lost connection=%s user=%s topic=%s", conn.id, conn.user_id, sub.client_topic)
-            await conn.socket.send_json(
-                Envelope(MessageType.UNSUBSCRIBED, {"topic": sub.client_topic, "reason": REASON_FORBIDDEN}).to_dict()
-            )
+            await self._lose_subscription(conn, topic, sub)
             return False
-        sub.grant = result
-        sub.ttl = self._ttl()
+        if self._access_epoch != epoch and (result.project_id, result.works_for_id) != (
+            grant.project_id,
+            grant.works_for_id,
+        ):
+            # The grant now rests on another project or person, and an access change for it may
+            # have arrived during the read without finding this subscription: read it again.
+            result = result.expired()
+        self._set_grant(conn, sub, result)
         if sub.missed:
             sub.missed = False
             self._enqueue(conn, _Item(Envelope(MessageType.RESYNC), dedup_key=("resync",)))
         return True
+
+    async def _lose_subscription(self, conn: _Conn, topic: str, sub: _Subscription) -> None:
+        """Remove a subscription whose grant is lost and tell the client, under every key it used."""
+        names = [n for n, t in conn.client_topics.items() if t == topic] or [sub.client_topic]
+        self._remove_subscription(conn, topic)
+        self.counters["grants_lost"] += 1
+        logger.info("Realtime grant lost connection=%s user=%s topic=%s", conn.id, conn.user_id, sub.client_topic)
+        for name in names:
+            await conn.socket.send_json(
+                Envelope(MessageType.UNSUBSCRIBED, {"topic": name, "reason": REASON_FORBIDDEN}).to_dict()
+            )
 
     # ------------------------------------------------------------------
     # Subscriptions
@@ -487,7 +537,7 @@ class Hub:
         """Resolve a grant for *client_topic* and subscribe; the reply is queued to the client."""
         conn = self._get(connection_id)
         topic_name = client_topic if isinstance(client_topic, str) else ""
-        result = await self._subscribe(conn, client_topic, topic_name)
+        result, refresh_topic = await self._subscribe(conn, client_topic, topic_name)
         payload: dict[str, Any] = {"topic": result.topic}
         if not result.ok:
             payload["reason"] = result.reason
@@ -500,33 +550,55 @@ class Hub:
                 result.reason,
             )
         self._enqueue(conn, _Item(Envelope(MessageType.SUBSCRIBED, payload)))
+        if refresh_topic is not None:
+            # After the reply, so a grant lost meanwhile reads as subscribed, then unsubscribed.
+            self._enqueue_refresh(conn, refresh_topic)
         return result
 
-    async def _subscribe(self, conn: _Conn, client_topic: Any, topic_name: str) -> SubscribeResult:
+    async def _subscribe(self, conn: _Conn, client_topic: Any, topic_name: str) -> tuple[SubscribeResult, str | None]:
+        """Subscribe; the second value is the internal topic whose grant must be read again at once, if any."""
         try:
             ref = parse_topic(client_topic)
         except TopicError:
-            return SubscribeResult(False, topic_name, REASON_NOT_FOUND)
+            return SubscribeResult(False, topic_name, REASON_NOT_FOUND), None
         if ref.name in conn.client_topics:
-            return SubscribeResult(True, topic_name)
+            return SubscribeResult(True, topic_name), None
         if len(conn.client_topics) >= self.limits.max_subscriptions:
-            return SubscribeResult(False, topic_name, REASON_LIMIT)
-        resolved = await self.authoriser.authorise(conn.user_id, ref)
+            return SubscribeResult(False, topic_name, REASON_LIMIT), None
+        resolved, superseded = await self._read_grant(conn, ref)
         if conn.closed:
-            return SubscribeResult(False, topic_name, REASON_NOT_FOUND)
+            return SubscribeResult(False, topic_name, REASON_NOT_FOUND), None
         if isinstance(resolved, Refusal):
-            return SubscribeResult(False, topic_name, resolved.reason)
-        existing = conn.subs.get(resolved.topic)
-        if existing is not None:
-            # Another key for the same target (a retired key): keep one subscription.
-            conn.client_topics[ref.name] = resolved.topic
-            existing.grant = resolved
-            existing.ttl = self._ttl()
-            return SubscribeResult(True, topic_name)
-        conn.subs[resolved.topic] = _Subscription(client_topic=topic_name, grant=resolved, ttl=self._ttl())
+            return SubscribeResult(False, topic_name, resolved.reason), None
+        # Nothing below awaits, so an access change after this point finds the subscription.
+        if superseded:
+            # Access kept changing while the grant was read, so it may predate a change:
+            # the writer reads it again before anything is delivered on it.
+            resolved = resolved.expired()
+        sub = conn.subs.get(resolved.topic)
+        if sub is None:
+            sub = _Subscription(client_topic=topic_name, grant=resolved, ttl=self._ttl())
+            conn.subs[resolved.topic] = sub
+            self._by_topic[resolved.topic].add(conn.id)
+        # else another key for the same target (a retired key): keep one subscription.
         conn.client_topics[ref.name] = resolved.topic
-        self._by_topic[resolved.topic].add(conn.id)
-        return SubscribeResult(True, topic_name)
+        self._set_grant(conn, sub, resolved)
+        return SubscribeResult(True, topic_name), resolved.topic if superseded else None
+
+    async def _read_grant(self, conn: _Conn, ref: TopicRef) -> tuple[Grant | Refusal, bool]:
+        """Read the grant for *ref* again while access changes arrive during the read.
+
+        A grant read across an access change may predate it, and the change
+        found no subscription to expire. Read up to :data:`SUBSCRIBE_READS`
+        times; the second value is True when every read was crossed by one.
+        A refusal is final: refusing fails closed.
+        """
+        for _ in range(SUBSCRIBE_READS):
+            epoch = self._access_epoch
+            resolved = await self.authoriser.authorise(conn.user_id, ref)
+            if conn.closed or isinstance(resolved, Refusal) or self._access_epoch == epoch:
+                return resolved, False
+        return resolved, True
 
     def unsubscribe(self, connection_id: str, client_topic: Any) -> bool:
         """Drop a subscription; ``unsubscribed`` is queued either way. Returns whether one existed."""
@@ -550,6 +622,7 @@ class Hub:
         for name in [n for n, t in conn.client_topics.items() if t == internal_topic]:
             del conn.client_topics[name]
         self._unindex(internal_topic, conn.id)
+        self._index_works_for(conn)
 
     # ------------------------------------------------------------------
     # Routing
@@ -623,8 +696,10 @@ class Hub:
 
     def expire_grants(self, *, project_id: int | None = None, user_id: int | None = None) -> int:
         """Mark grants stale for the matching project, subscriber or person."""
+        # Also for a grant being read right now (see _subscribe), which no loop below can reach.
+        self._access_epoch += 1
         count = 0
-        for conn in list(self._conns.values()):
+        for conn in self._conns_concerning(user_id):
             for topic, sub in list(conn.subs.items()):
                 if project_id is not None and sub.grant.project_id != project_id:
                     continue
@@ -633,16 +708,27 @@ class Hub:
                     continue
                 sub.grant = sub.grant.expired()
                 count += 1
-                self._enqueue(
-                    conn,
-                    _Item(
-                        Envelope(MessageType.RESYNC),  # never sent: refresh_only
-                        topic=topic,
-                        dedup_key=("refresh", topic),
-                        refresh_only=True,
-                    ),
-                )
+                self._enqueue_refresh(conn, topic)
         return count
+
+    def _conns_concerning(self, user_id: int | None) -> list[_Conn]:
+        """Every connection, or those of *user_id* and those holding a grant that works for them."""
+        if user_id is None:
+            return list(self._conns.values())
+        ids = set(self._by_user.get(user_id, {})) | self._by_works_for.get(user_id, set())
+        return [self._conns[i] for i in ids if i in self._conns]
+
+    def _enqueue_refresh(self, conn: _Conn, topic: str) -> None:
+        """Have the writer read *topic*'s grant again now, so a lost one is reported without waiting for an event."""
+        self._enqueue(
+            conn,
+            _Item(
+                Envelope(MessageType.RESYNC),  # never sent: refresh_only
+                topic=topic,
+                dedup_key=("refresh", topic),
+                refresh_only=True,
+            ),
+        )
 
     def resync_all(self) -> None:
         """Tell every connection to refetch everything (the broker reconnected)."""

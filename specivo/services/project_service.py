@@ -37,6 +37,7 @@ from specivo.services.anonymous_user_service import real_users_clause, refuse_an
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
 from specivo.services.entity_link_key_refresh import request_key_refresh
+from specivo.services.issue_module_clause import ISSUE_MODULE
 from specivo.services.permission_service import (
     Permission,
     check_permission,
@@ -1126,6 +1127,7 @@ class ProjectService:
         )
         existing = result.scalar_one_or_none()
 
+        changed = enabled != (existing is not None)
         if enabled and existing is None:
             session.add(EnabledModule(project_id=project.id, name=module_name))
             # Auto-create Wiki record when wiki module is enabled
@@ -1138,6 +1140,9 @@ class ProjectService:
             await session.delete(existing)
 
         await session.flush()
+        if changed and module_name == ISSUE_MODULE:
+            # Live grants need issue tracking on: re-read the project's grants once this commits.
+            access_changed(session, project_id=project.id)
 
     async def set_modules(
         self,
