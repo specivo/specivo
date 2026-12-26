@@ -696,6 +696,7 @@ commands_disabled`):
 | `no_matched_user` | No active account has the commit author email as a verified address. |
 | `no_membership` | The matched person is an administrator without a membership in the issue's project. |
 | `issue_not_visible` | The matched person (or Git) may not see the issue. |
+| `issue_private` | Merge automation never moves a private issue, whoever can see it. |
 | `missing_permission:edit_issues` | The matched person (or Git's role) lacks **Edit issues**. |
 | `missing_permission:log_time` | The matched person lacks **Log time**. |
 | `transition_not_allowed` | The workflow does not allow the move for that person's (or Git's) roles. |

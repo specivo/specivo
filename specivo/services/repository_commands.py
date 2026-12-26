@@ -185,7 +185,7 @@ async def run_merge_automation(
     status_id = integration_settings(integration).merge_status_id
     assert status_id is not None  # merge_applies  # noqa: S101
     if issue.is_private:
-        return "issue_not_visible"
+        return "issue_private"
     try:
         await IssueService().get_by_id(session, issue.id, user=git_user)
     except NotFoundError:
