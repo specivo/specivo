@@ -37,6 +37,7 @@ from specivo.services import (
     issue_ownership,
     issue_privacy,
     issue_read_rule,
+    issue_viewer_binding,
     issue_visibility_level,
 )
 from specivo.services.agent_work_session_service import AgentWorkSessionService
@@ -638,7 +639,9 @@ class IssueService:
         agent working for a person who is not an active administrator counts
         with its own roles only, whoever triggered the change. Only active,
         real accounts qualify, so locked and deactivated users get nothing.
-        Every candidate is resolved at once, in a constant number of queries.
+        An agent working for a person also needs the person to see the issue
+        (``issue_viewer_binding``). Every candidate is resolved at once, in a
+        constant number of queries.
 
         The authenticating API key's project limit does not apply: it narrows
         what the caller reads, not who hears about the caller's changes.
@@ -646,7 +649,7 @@ class IssueService:
         ids = list(dict.fromkeys(user_ids))
         if not ids:
             return []
-        users, visible = await self._resolve_viewers(session, [(issue, uid) for uid in ids])
+        users, visible = await self._bound_viewers(session, [(issue, uid) for uid in ids])
         return [users[uid] for uid in ids if (issue.id, uid) in visible]
 
     async def visible_pairs(self, session: AsyncSession, pairs: Iterable[tuple[Issue, int]]) -> set[tuple[int, int]]:
@@ -656,7 +659,7 @@ class IssueService:
         sweeper's batch): the same rules, in a number of queries that grows
         with the public projects among the issues, not with the pairs.
         """
-        _users, visible = await self._resolve_viewers(session, list(pairs))
+        _users, visible = await self._bound_viewers(session, list(pairs))
         return visible
 
     @staticmethod
@@ -675,6 +678,17 @@ class IssueService:
         )
         rows = result.all()
         return {user.id: user for user, _admin in rows}, {user.id for user, admin in rows if admin}
+
+    async def _bound_viewers(
+        self, session: AsyncSession, pairs: list[tuple[Issue, int]]
+    ) -> tuple[dict[int, User], set[tuple[int, int]]]:
+        """:meth:`_resolve_viewers`, with an agent bound to its person (``issue_viewer_binding``)."""
+
+        async def by_roles(asked: list[tuple[Issue, int]]) -> tuple[dict[int, User], set[tuple[int, int]]]:
+            return await self._resolve_viewers(session, asked)
+
+        users, visible = await by_roles(pairs)
+        return users, await issue_viewer_binding.narrow_agents(pairs, users, visible, by_roles)
 
     async def _resolve_viewers(
         self, session: AsyncSession, pairs: list[tuple[Issue, int]]
@@ -706,7 +720,9 @@ class IssueService:
         )
         principals = union_all(direct, via_group).subquery()
         rows = await session.execute(
-            select(principals.c.user_id, principals.c.project_id, Role.issues_visibility, Role.permissions)
+            select(
+                principals.c.user_id, principals.c.project_id, Role.issues_visibility, Role.permissions, Role.builtin
+            )
             .select_from(principals)
             .outerjoin(MemberRole, MemberRole.member_id == principals.c.member_id)
             .outerjoin(Role, Role.id == MemberRole.role_id)
@@ -714,9 +730,9 @@ class IssueService:
         # A membership whose roles grant no view_issues shows nothing and is
         # not topped up by the Non member role, as in get_user_roles.
         member_visibilities: dict[tuple[int, int], set[str]] = defaultdict(set)
-        for user_id, project_id, visibility, permissions in rows:
+        for user_id, project_id, visibility, permissions, builtin in rows:
             granted = member_visibilities[(user_id, project_id)]
-            level = issue_visibility_level.level_of(visibility, permissions or ())
+            level = issue_visibility_level.level_of(visibility, permissions or (), membership=builtin == 0)
             if level is not None:
                 granted.add(level)
 

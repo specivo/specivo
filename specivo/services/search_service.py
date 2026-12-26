@@ -410,7 +410,7 @@ class SearchService:
                 SELECT m.project_id,
                        COALESCE(MAX(CASE
                            WHEN r.id IS NULL THEN 0
-                           WHEN {grants_issues} AND {grants_private}
+                           WHEN {grants_issues} AND {grants_private} AND r.builtin = 0
                                 AND r.issues_visibility IN ('all', 'default') THEN 3
                            WHEN {grants_issues} AND r.issues_visibility IN ('all', 'default') THEN 2
                            WHEN {grants_issues} AND r.issues_visibility = 'own' THEN 1
