@@ -161,6 +161,9 @@ export function projectRepositories(initial) {
         touched: {},
         submitted: false,
         serverErrors: {},
+        // The repository whose Mirror issues panel is open (project-issue-mirror.js), or null.
+        mirrorId: null,
+        mirrorProviders: initial.mirrorProviders || [],
         // URL auto-fill: the last values filled in, fields changed by hand, and the note with Undo.
         autoFilled: {provider: null, repo_full_name: null},
         manual: {provider: false, repo_full_name: false},
@@ -644,6 +647,23 @@ export function projectRepositories(initial) {
                 }
             } catch (_e) {}
             this.busy = false;
+        },
+
+        mirrorSupported(r) {
+            return this.mirrorProviders.indexOf(r.provider) !== -1;
+        },
+
+        toggleMirror(r) {
+            this.mirrorId = this.mirrorId === r.id ? null : r.id;
+        },
+
+        /* Close the Mirror issues panel and give the focus back to the button that opened it. */
+        closeMirror(r) {
+            this.mirrorId = null;
+            this.$nextTick(function () {
+                var btn = document.getElementById('sp-mirror-toggle-' + r.id);
+                if (btn) btn.focus();
+            });
         },
 
         async openLog(r) {

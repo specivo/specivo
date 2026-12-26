@@ -1364,7 +1364,7 @@
   </div>
 
   <!-- Repositories tab -->
-  <div x-show="tab === 'repositories'" x-cloak x-data='projectRepositories({ repositories: {{ repositories_data | tojson }}, providers: {{ repository_providers | tojson }}, projectKey: {{ project.key | tojson }}, statuses: {{ statuses_data | tojson }}, roles: {{ automation_roles | tojson }}, defaultRoleId: {{ default_automation_role_id | tojson }}, canPickRole: {{ can_manage_members | tojson }}, providerLabels: {{ {
+  <div x-show="tab === 'repositories'" x-cloak x-data='projectRepositories({ repositories: {{ repositories_data | tojson }}, providers: {{ repository_providers | tojson }}, projectKey: {{ project.key | tojson }}, statuses: {{ statuses_data | tojson }}, roles: {{ automation_roles | tojson }}, defaultRoleId: {{ default_automation_role_id | tojson }}, canPickRole: {{ can_manage_members | tojson }}, mirrorProviders: {{ issue_mirror_providers | default([]) | tojson }}, providerLabels: {{ {
     "github": "GitHub",
     "gitlab": "GitLab",
     "gitea": "Gitea",
@@ -1400,6 +1400,7 @@
     "errEnvTooMany": _("At most 100 environments can be listed.")
   } | tojson }} })'>
 
+    {% include "pages/projects/_repository_issue_mirror_data.html" %}
     <div class="card" data-testid="repositories-card">
       <div class="sp-listcard-header">
         <div>
@@ -1497,9 +1498,13 @@
                 <template x-if="!r.is_active"><span> · <span class="sp-webhook-off-label">{% trans %}disabled{% endtrans %}</span></span></template>
                 <template x-if="r.settings && r.settings.commands_enabled"><span> · {% trans %}commit commands on{% endtrans %}</span></template>
                 <template x-if="r.settings && r.settings.merge_automation_enabled"><span> · {% trans %}merge automation on{% endtrans %}</span></template>
+                <template x-if="r.settings && r.settings.issue_mirror && r.settings.issue_mirror.enabled"><span data-testid="repository-mirror-on"> · {% trans %}issue mirror on{% endtrans %}</span></template>
               </div>
             </div>
             <div class="sp-webhook-actions">
+              <template x-if="mirrorSupported(r)">
+                <button class="sp-btn sp-btn-ghost sp-btn-sm" :id="'sp-mirror-toggle-' + r.id" @click="toggleMirror(r)" :aria-expanded="mirrorId === r.id ? 'true' : 'false'" :aria-controls="mirrorId === r.id ? 'sp-mirror-panel-' + r.id : null" data-testid="repository-mirror-toggle">{% trans %}Mirror issues{% endtrans %}</button>
+              </template>
               <button class="sp-btn sp-btn-ghost sp-btn-sm" @click="openLog(r)" :aria-pressed="log && log.id === r.id">{% trans %}Delivery log{% endtrans %}</button>
               <button class="sp-btn sp-btn-ghost sp-btn-sm" @click="rotate(r)" :disabled="busy">{% trans %}New secret{% endtrans %}</button>
               <button class="sp-btn sp-btn-ghost sp-btn-sm" @click="toggle(r)" :disabled="busy">
@@ -1513,6 +1518,7 @@
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
               </button>
             </div>
+            {% include "pages/projects/_repository_issue_mirror.html" %}
           </div>
         </template>
       </div>

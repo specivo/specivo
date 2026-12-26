@@ -1,0 +1,34 @@
+{# Where a mirrored issue lives on its forge: the forge's mark, owner/repo#N
+   linking to it, and who opened it there. The text was written by someone
+   outside the project, which the badge says. Shown to every reader of the
+   issue, anonymous visitors included: the caller has already let them see it.
+   *mirror_link* is a specivo.services.issue_mirror.links.MirrorLink. #}
+{% from "components/macros.html" import forge_icon %}
+{% set forge_name = mirror_link.provider_label %}
+{% set ref = mirror_link.ref %}
+<section class="sp-mirror-link" aria-labelledby="sp-mirror-link-title" data-testid="issue-mirror-link" data-state="{{ mirror_link.state }}">
+  <h3 class="sidebar-field-label sp-mirror-link-title" id="sp-mirror-link-title">{% trans forge=forge_name %}On %(forge)s{% endtrans %}</h3>
+  <div class="sp-mirror-link-row">
+    {{ forge_icon(mirror_link.provider) }}
+    {% if mirror_link.state == 'linked' %}
+    <a class="sp-mirror-link-ref" href="{{ mirror_link.url }}" target="_blank" rel="noopener noreferrer" data-testid="issue-mirror-link-ref">{{ ref }}<span class="sp-visually-hidden"> {% trans %}(opens in a new tab){% endtrans %}</span></a>
+    {% else %}
+    <span class="sp-mirror-link-ref" data-testid="issue-mirror-link-ref">{{ ref }}</span>
+    {% endif %}
+  </div>
+  {% if mirror_link.state != 'linked' %}
+  <p class="sp-mirror-link-note" data-testid="issue-mirror-link-note">{% trans %}No longer linked to this issue.{% endtrans %}</p>
+  {% endif %}
+  {% if mirror_link.reporter_login %}
+  <p class="sp-mirror-link-reporter" data-testid="issue-mirror-reporter">
+    {%- trans %}Reported by{% endtrans %}
+    {% if mirror_link.reporter_url and mirror_link.state == 'linked' -%}
+    <a href="{{ mirror_link.reporter_url }}" target="_blank" rel="noopener noreferrer">{{ mirror_link.reporter_login }}<span class="sp-visually-hidden"> {% trans %}(opens in a new tab){% endtrans %}</span></a>
+    {%- else -%}
+    <span>{{ mirror_link.reporter_login }}</span>
+    {%- endif %}
+    {%- set outsider %}{% trans forge=forge_name %}Someone outside the project, writing on %(forge)s{% endtrans %}{% endset %}
+    <span class="sp-badge-forge" title="{{ outsider }}"><span aria-hidden="true">{{ forge_name }}</span><span class="sp-visually-hidden">{{ outsider }}</span></span>
+  </p>
+  {% endif %}
+</section>
