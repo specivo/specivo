@@ -32,10 +32,13 @@ counted in :data:`stats` and never raised, since Redis being down costs live
 updates, not writes. Clients recover lost events on ``resync``, but nothing
 recovers a lost control message (the hubs would trust a grant until its TTL),
 so control messages are sent again after :data:`CONTROL_RETRY_DELAYS`, in a
-task, until one send succeeds or the delays run out. Sending one twice does no harm: expiring grants
-or closing sockets again changes nothing. A Celery task's loop may close
-before a later retry runs (:func:`drain` waits for retries, but only
-:data:`DRAIN_TIMEOUT_SECONDS` in all).
+task, until one send succeeds or the delays run out. Sending one twice does
+no harm: the hubs read the database again or close sockets again (a late
+``control.user_disabled`` can close the sockets of a user enabled again
+meanwhile; they reconnect). :func:`drain` waits for retries too, up to
+:data:`DRAIN_TIMEOUT_SECONDS` in all, then cancels what is left, so a Celery
+task's loop closes cleanly; a control message cancelled that way is counted
+and logged as lost.
 
 Tests replace the publisher (:func:`set_publisher`) with a
 :class:`RecordingPublisher`; the ``realtime_recorder`` fixture does that.
@@ -46,6 +49,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 from collections import Counter
 from collections.abc import Coroutine, Iterable, Sequence
 from typing import Any, Protocol
@@ -68,7 +72,8 @@ CHANNEL = "specivo:rt:v1"
 BURST_LIMIT = 20
 #: How long :func:`drain` waits for sends in flight.
 DRAIN_TIMEOUT_SECONDS = 5.0
-#: Seconds before each new try of a control message whose send failed (about 40 s in all).
+#: Seconds before each new try of a control message whose send failed (about 40 s in all,
+#: each with up to a quarter of jitter either way, so messages that failed together are not retried together).
 CONTROL_RETRY_DELAYS: tuple[float, ...] = (0.5, 2.0, 8.0, 30.0)
 
 #: ``session.info`` key: live events queued by this transaction.
@@ -135,8 +140,13 @@ class RedisPublisher:
             remaining = deadline - loop.time()
             if remaining <= 0:
                 logger.warning(
-                    "Live events: %d send(s) still running after %.0f s", len(pending), DRAIN_TIMEOUT_SECONDS
+                    "Live events: %d send(s) still running after %.0f s; cancelled",
+                    len(pending),
+                    DRAIN_TIMEOUT_SECONDS,
                 )
+                for task in pending:
+                    task.cancel()
+                await asyncio.wait(pending)
                 return
             await asyncio.wait(pending, timeout=remaining)
 
@@ -156,15 +166,10 @@ class RedisPublisher:
                 self._retry_later(controls, tries, exc)
                 events = [e for e in events if e.type not in CONTROL_TYPES]
             if events:
-                stats["publish_failed"] += len(events)
-                logger.error(
-                    "Lost %d live event(s): could not publish (%s); clients recover on resync, hubs on grant expiry",
-                    len(events),
-                    describe_error(exc),
-                )
+                _count_lost(events, describe_error(exc))
 
     def _retry_later(self, controls: list[LiveEvent], tries: int, exc: Exception) -> None:
-        delay = CONTROL_RETRY_DELAYS[tries]
+        delay = CONTROL_RETRY_DELAYS[tries] * random.uniform(0.75, 1.25)  # noqa: S311 - jitter, not security
         logger.warning(
             "Could not publish %d control message(s) (%s); trying again in %.1f s",
             len(controls),
@@ -174,8 +179,25 @@ class RedisPublisher:
         self._spawn(asyncio.get_running_loop(), self._send_later(controls, tries + 1, delay))
 
     async def _send_later(self, controls: list[LiveEvent], tries: int, delay: float) -> None:
-        await asyncio.sleep(delay)
+        try:
+            await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            _count_lost(controls, "cancelled before the next try")
+            raise
         await self._send(controls, tries)
+
+
+def _count_lost(events: list[LiveEvent], why: str) -> None:
+    """Count and log events that will not be sent; who recovers depends on their kind."""
+    stats["publish_failed"] += len(events)
+    if events[0].type in CONTROL_TYPES:  # a retry carries control messages only
+        logger.error(
+            "Lost %d control message(s): could not publish (%s); hubs catch up on grant expiry and session re-check",
+            len(events),
+            why,
+        )
+    else:
+        logger.error("Lost %d live event(s): could not publish (%s); clients recover on resync", len(events), why)
 
 
 class RecordingPublisher:
