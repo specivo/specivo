@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-26 10:34+0100\n"
+"POT-Creation-Date: 2026-12-26 11:05+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <EMAIL@ADDRESS>\n"
 "Language: es\n"
@@ -1485,40 +1485,40 @@ msgstr "No tienes permiso para añadir archivos aquí."
 msgid "You do not have permission to change this file."
 msgstr "No tienes permiso para modificar este archivo."
 
-#: specivo/services/auth_service.py:236 specivo/services/auth_service.py:257
-#: specivo/services/auth_service.py:289
+#: specivo/services/auth_service.py:235 specivo/services/auth_service.py:256
+#: specivo/services/auth_service.py:288
 msgid "Invalid login or password"
 msgstr "Usuario o contraseña no válidos"
 
-#: specivo/services/auth_service.py:261
+#: specivo/services/auth_service.py:260
 msgid "Email address not verified"
 msgstr "La dirección de correo electrónico no está verificada"
 
-#: specivo/services/auth_service.py:263
+#: specivo/services/auth_service.py:262
 msgid "Account has been deactivated"
 msgstr "La cuenta ha sido desactivada"
 
-#: specivo/services/auth_service.py:267
+#: specivo/services/auth_service.py:266
 msgid "Service accounts cannot log in. Use an API key instead."
 msgstr ""
 "Las cuentas de servicio no pueden iniciar sesión. Usa una clave API en su"
 " lugar."
 
-#: specivo/services/auth_service.py:273
+#: specivo/services/auth_service.py:272
 msgid "Account is temporarily locked due to too many failed login attempts"
 msgstr ""
 "La cuenta está bloqueada temporalmente debido a demasiados intentos "
 "fallidos de inicio de sesión"
 
-#: specivo/services/auth_service.py:307
+#: specivo/services/auth_service.py:306
 msgid "Account is locked. Contact an administrator."
 msgstr "La cuenta está bloqueada. Contacta a un administrador."
 
-#: specivo/services/auth_service.py:437
+#: specivo/services/auth_service.py:436
 msgid "Refresh token expired or revoked"
 msgstr "El token de actualización ha caducado o ha sido revocado"
 
-#: specivo/services/auth_service.py:741
+#: specivo/services/auth_service.py:740
 msgid "Session not found"
 msgstr "Sesión no encontrada"
 
@@ -2483,17 +2483,17 @@ msgstr ""
 msgid "The email address could not be changed. Please try again."
 msgstr "No se pudo cambiar la dirección de correo electrónico. Inténtalo de nuevo."
 
-#: specivo/services/email_change_service.py:313
+#: specivo/services/email_change_service.py:320
 #, python-format
 msgid "Hi %(name)s,"
 msgstr "Hola, %(name)s:"
 
-#: specivo/services/email_change_service.py:557
+#: specivo/services/email_change_service.py:564
 #, python-format
 msgid "Confirm your new email address for %(brand)s"
 msgstr "Confirma tu nueva dirección de correo electrónico para %(brand)s"
 
-#: specivo/services/email_change_service.py:561
+#: specivo/services/email_change_service.py:568
 #, python-format
 msgid ""
 "Someone, hopefully you, asked to use this address for the %(brand)s "
@@ -2504,7 +2504,7 @@ msgstr ""
 "%(login)s de %(brand)s. Confirma el cambio para que pase a ser la "
 "dirección de correo electrónico de la cuenta."
 
-#: specivo/services/email_change_service.py:566
+#: specivo/services/email_change_service.py:573
 #, python-format
 msgid ""
 "This link expires in %(hours)s hours. Only the most recent link works. "
@@ -2513,23 +2513,23 @@ msgstr ""
 "Este enlace caduca en %(hours)s horas. Solo funciona el enlace más "
 "reciente. Hasta que lo confirmes, la cuenta conserva su dirección actual."
 
-#: specivo/services/email_change_service.py:570
+#: specivo/services/email_change_service.py:577
 msgid "If you did not ask for this, ignore this email. Nothing changes."
 msgstr "Si no lo has pedido tú, ignora este correo. No cambiará nada."
 
-#: specivo/services/email_change_service.py:573
+#: specivo/services/email_change_service.py:580
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:3
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:16
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:48
 msgid "Confirm email address"
 msgstr "Confirmar dirección de correo electrónico"
 
-#: specivo/services/email_change_service.py:580
+#: specivo/services/email_change_service.py:587
 #, python-format
 msgid "Someone tried to use your email address on %(brand)s"
 msgstr "Alguien ha intentado usar tu dirección de correo electrónico en %(brand)s"
 
-#: specivo/services/email_change_service.py:584
+#: specivo/services/email_change_service.py:591
 #, python-format
 msgid ""
 "Someone tried to use this address for another %(brand)s account. This "
@@ -2538,7 +2538,7 @@ msgstr ""
 "Alguien ha intentado usar esta dirección para otra cuenta de %(brand)s. "
 "Esta dirección ya pertenece a tu cuenta, así que no se ha cambiado nada."
 
-#: specivo/services/email_change_service.py:589
+#: specivo/services/email_change_service.py:596
 msgid ""
 "If it was you, sign in to the account that already uses this address. If "
 "you have forgotten its password, reset it here:"
@@ -2546,27 +2546,27 @@ msgstr ""
 "Si has sido tú, inicia sesión en la cuenta que ya usa esta dirección. Si "
 "has olvidado su contraseña, restablécela aquí:"
 
-#: specivo/services/email_change_service.py:592
+#: specivo/services/email_change_service.py:599
 msgid "If you do not recognise this, you can ignore this email."
 msgstr "Si no reconoces esta acción, puedes ignorar este correo."
 
-#: specivo/services/email_change_service.py:595
-#: specivo/services/email_change_service.py:747
+#: specivo/services/email_change_service.py:602
+#: specivo/services/email_change_service.py:755
 msgid "Reset password"
 msgstr "Restablecer contraseña"
 
-#: specivo/services/email_change_service.py:734
-#: specivo/services/email_change_service.py:845
+#: specivo/services/email_change_service.py:742
+#: specivo/services/email_change_service.py:853
 #, python-format
 msgid "Your %(brand)s email address was changed"
 msgstr "Se ha cambiado tu dirección de correo electrónico de %(brand)s"
 
-#: specivo/services/email_change_service.py:737
+#: specivo/services/email_change_service.py:745
 #, python-format
 msgid "Your %(brand)s email was changed to %(address)s."
 msgstr "Tu correo electrónico de %(brand)s se ha cambiado a %(address)s."
 
-#: specivo/services/email_change_service.py:740
+#: specivo/services/email_change_service.py:748
 #, python-format
 msgid ""
 "If you did not do this, reset your password straight away and contact an "
@@ -2578,12 +2578,12 @@ msgstr ""
 "la contraseña ahora llegan a la nueva dirección, por lo que puede que un "
 "administrador tenga que restaurar primero tu dirección."
 
-#: specivo/services/email_change_service.py:808
-#: specivo/services/email_change_service.py:820 specivo/web/pages/admin.py:329
+#: specivo/services/email_change_service.py:816
+#: specivo/services/email_change_service.py:828 specivo/web/pages/admin.py:329
 msgid "A user with this email already exists"
 msgstr "Ya existe un usuario con este correo electrónico"
 
-#: specivo/services/email_change_service.py:849
+#: specivo/services/email_change_service.py:857
 #, python-format
 msgid ""
 "An administrator changed the email address of your %(brand)s account "
@@ -2592,7 +2592,7 @@ msgstr ""
 "Un administrador ha cambiado la dirección de correo electrónico de tu "
 "cuenta %(login)s de %(brand)s a %(address)s."
 
-#: specivo/services/email_change_service.py:853
+#: specivo/services/email_change_service.py:861
 #, python-format
 msgid "If you did not expect this, contact an administrator of %(brand)s."
 msgstr "Si no lo esperabas, ponte en contacto con un administrador de %(brand)s."
@@ -3095,12 +3095,12 @@ msgstr ""
 msgid "There is no active person with this id that you can see."
 msgstr "No hay ninguna persona activa con este id que puedas ver."
 
-#: specivo/services/issue_mirror/text.py:68
+#: specivo/services/issue_mirror/text.py:82
 #, python-brace-format
 msgid "{provider} issue #{number}"
 msgstr "Issue de {provider} n.º {number}"
 
-#: specivo/services/issue_mirror/text.py:80
+#: specivo/services/issue_mirror/text.py:94
 #, python-brace-format
 msgid "*The text was cut here; the whole issue is on {provider}: {url}*"
 msgstr "*El texto se cortó aquí; la issue completa está en {provider}: {url}*"

@@ -22,7 +22,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-26 10:34+0100\n"
+"POT-Creation-Date: 2026-12-26 11:05+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <l10n@specivo.local>\n"
 "Language: ru\n"
@@ -1506,38 +1506,38 @@ msgstr "У вас нет права добавлять сюда файлы."
 msgid "You do not have permission to change this file."
 msgstr "У вас нет права изменять этот файл."
 
-#: specivo/services/auth_service.py:236 specivo/services/auth_service.py:257
-#: specivo/services/auth_service.py:289
+#: specivo/services/auth_service.py:235 specivo/services/auth_service.py:256
+#: specivo/services/auth_service.py:288
 msgid "Invalid login or password"
 msgstr "Неверный логин или пароль"
 
-#: specivo/services/auth_service.py:261
+#: specivo/services/auth_service.py:260
 msgid "Email address not verified"
 msgstr "Адрес электронной почты не подтверждён"
 
-#: specivo/services/auth_service.py:263
+#: specivo/services/auth_service.py:262
 msgid "Account has been deactivated"
 msgstr "Учётная запись деактивирована"
 
-#: specivo/services/auth_service.py:267
+#: specivo/services/auth_service.py:266
 msgid "Service accounts cannot log in. Use an API key instead."
 msgstr "Сервисные учётные записи не могут входить в систему. Используйте API-ключ."
 
-#: specivo/services/auth_service.py:273
+#: specivo/services/auth_service.py:272
 msgid "Account is temporarily locked due to too many failed login attempts"
 msgstr ""
 "Учётная запись временно заблокирована из-за слишком большого числа "
 "неудачных попыток входа"
 
-#: specivo/services/auth_service.py:307
+#: specivo/services/auth_service.py:306
 msgid "Account is locked. Contact an administrator."
 msgstr "Учётная запись заблокирована. Обратитесь к администратору."
 
-#: specivo/services/auth_service.py:437
+#: specivo/services/auth_service.py:436
 msgid "Refresh token expired or revoked"
 msgstr "Токен обновления истёк или отозван"
 
-#: specivo/services/auth_service.py:741
+#: specivo/services/auth_service.py:740
 msgid "Session not found"
 msgstr "Сессия не найдена"
 
@@ -2490,17 +2490,17 @@ msgstr ""
 msgid "The email address could not be changed. Please try again."
 msgstr "Не удалось изменить адрес электронной почты. Попробуйте ещё раз."
 
-#: specivo/services/email_change_service.py:313
+#: specivo/services/email_change_service.py:320
 #, python-format
 msgid "Hi %(name)s,"
 msgstr "Здравствуйте, %(name)s!"
 
-#: specivo/services/email_change_service.py:557
+#: specivo/services/email_change_service.py:564
 #, python-format
 msgid "Confirm your new email address for %(brand)s"
 msgstr "Подтвердите новый адрес электронной почты для %(brand)s"
 
-#: specivo/services/email_change_service.py:561
+#: specivo/services/email_change_service.py:568
 #, python-format
 msgid ""
 "Someone, hopefully you, asked to use this address for the %(brand)s "
@@ -2511,7 +2511,7 @@ msgstr ""
 "записи %(login)s в %(brand)s. Подтвердите изменение, чтобы он стал "
 "адресом электронной почты учётной записи."
 
-#: specivo/services/email_change_service.py:566
+#: specivo/services/email_change_service.py:573
 #, python-format
 msgid ""
 "This link expires in %(hours)s hours. Only the most recent link works. "
@@ -2521,25 +2521,25 @@ msgstr ""
 "Пока вы не подтвердите изменение, у учётной записи остаётся текущий "
 "адрес."
 
-#: specivo/services/email_change_service.py:570
+#: specivo/services/email_change_service.py:577
 msgid "If you did not ask for this, ignore this email. Nothing changes."
 msgstr ""
 "Если вы этого не запрашивали, просто проигнорируйте это письмо. Ничего не"
 " изменится."
 
-#: specivo/services/email_change_service.py:573
+#: specivo/services/email_change_service.py:580
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:3
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:16
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:48
 msgid "Confirm email address"
 msgstr "Подтвердить адрес"
 
-#: specivo/services/email_change_service.py:580
+#: specivo/services/email_change_service.py:587
 #, python-format
 msgid "Someone tried to use your email address on %(brand)s"
 msgstr "Кто-то пытался использовать ваш адрес электронной почты в %(brand)s"
 
-#: specivo/services/email_change_service.py:584
+#: specivo/services/email_change_service.py:591
 #, python-format
 msgid ""
 "Someone tried to use this address for another %(brand)s account. This "
@@ -2549,7 +2549,7 @@ msgstr ""
 "%(brand)s. Этот адрес уже принадлежит вашей учётной записи, поэтому "
 "ничего не изменено."
 
-#: specivo/services/email_change_service.py:589
+#: specivo/services/email_change_service.py:596
 msgid ""
 "If it was you, sign in to the account that already uses this address. If "
 "you have forgotten its password, reset it here:"
@@ -2557,27 +2557,27 @@ msgstr ""
 "Если это были вы, войдите в учётную запись, которая уже использует этот "
 "адрес. Если вы забыли её пароль, сбросьте его здесь:"
 
-#: specivo/services/email_change_service.py:592
+#: specivo/services/email_change_service.py:599
 msgid "If you do not recognise this, you can ignore this email."
 msgstr "Если вы не знаете, о чём речь, просто проигнорируйте это письмо."
 
-#: specivo/services/email_change_service.py:595
-#: specivo/services/email_change_service.py:747
+#: specivo/services/email_change_service.py:602
+#: specivo/services/email_change_service.py:755
 msgid "Reset password"
 msgstr "Сбросить пароль"
 
-#: specivo/services/email_change_service.py:734
-#: specivo/services/email_change_service.py:845
+#: specivo/services/email_change_service.py:742
+#: specivo/services/email_change_service.py:853
 #, python-format
 msgid "Your %(brand)s email address was changed"
 msgstr "Ваш адрес электронной почты в %(brand)s изменён"
 
-#: specivo/services/email_change_service.py:737
+#: specivo/services/email_change_service.py:745
 #, python-format
 msgid "Your %(brand)s email was changed to %(address)s."
 msgstr "Ваш адрес электронной почты в %(brand)s изменён на %(address)s."
 
-#: specivo/services/email_change_service.py:740
+#: specivo/services/email_change_service.py:748
 #, python-format
 msgid ""
 "If you did not do this, reset your password straight away and contact an "
@@ -2589,12 +2589,12 @@ msgstr ""
 "новый адрес, поэтому администратору, возможно, сначала придётся вернуть "
 "ваш адрес."
 
-#: specivo/services/email_change_service.py:808
-#: specivo/services/email_change_service.py:820 specivo/web/pages/admin.py:329
+#: specivo/services/email_change_service.py:816
+#: specivo/services/email_change_service.py:828 specivo/web/pages/admin.py:329
 msgid "A user with this email already exists"
 msgstr "Пользователь с таким адресом электронной почты уже существует"
 
-#: specivo/services/email_change_service.py:849
+#: specivo/services/email_change_service.py:857
 #, python-format
 msgid ""
 "An administrator changed the email address of your %(brand)s account "
@@ -2603,7 +2603,7 @@ msgstr ""
 "Администратор изменил адрес электронной почты вашей учётной записи "
 "%(login)s в %(brand)s на %(address)s."
 
-#: specivo/services/email_change_service.py:853
+#: specivo/services/email_change_service.py:861
 #, python-format
 msgid "If you did not expect this, contact an administrator of %(brand)s."
 msgstr "Если вы этого не ожидали, свяжитесь с администратором %(brand)s."
@@ -3105,12 +3105,12 @@ msgstr ""
 msgid "There is no active person with this id that you can see."
 msgstr "Нет активного пользователя с таким id, которого вы можете видеть."
 
-#: specivo/services/issue_mirror/text.py:68
+#: specivo/services/issue_mirror/text.py:82
 #, python-brace-format
 msgid "{provider} issue #{number}"
 msgstr "Issue {provider} №{number}"
 
-#: specivo/services/issue_mirror/text.py:80
+#: specivo/services/issue_mirror/text.py:94
 #, python-brace-format
 msgid "*The text was cut here; the whole issue is on {provider}: {url}*"
 msgstr "*Текст обрезан здесь; полный issue на {provider}: {url}*"
