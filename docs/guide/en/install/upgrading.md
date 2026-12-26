@@ -200,10 +200,24 @@ of all copies is limited by `EXTERNAL_IMAGE_COPY_QUOTA_MB` (default 1024), and `
 ### Permission to see other people's private issues (migration `0231`)
 
 The new project permission **View private issues of others** lets a role's members see private
-issues they do not own, when the role shows all issues. Migration `0231` gives it to the built-in
-Manager role only, so no role whose permissions are ticked one by one sees more than before. A role
-with **Full access** holds it, as it holds every permission. To give it to another role, tick it in **Administration →
-Roles** under **Issues** (see [Roles](roles.md#permissions)).
+issues they do not own, when the role shows all issues. Migration `0231` adds it to the built-in
+Manager role when its permissions are listed one by one; no other role with a list of permissions
+gets it.
+
+Every role with **Full access** holds it too, as it holds every permission, not only Manager: after
+the upgrade, the members of every Full access role see other people's private issues, and so do
+the agents and the built-in Git account if they hold such a role (merge automation never moves a
+private issue, whatever role the Git account holds). The migration logs the Full access roles other
+than Manager and the service accounts that hold one. To find them yourself:
+
+```sql
+SELECT name FROM roles WHERE permissions ? '*';
+```
+
+To keep a Full access role from showing private issues, untick **Full access** on its page in
+**Administration → Roles** and tick the permissions it needs one by one, leaving **View private
+issues of others** off. To give the permission to another role, tick it under **Issues** (see
+[Roles](roles.md#permissions)).
 
 ## Upgrading to 0.21.0
 
