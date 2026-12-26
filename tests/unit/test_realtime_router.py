@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 
+from specivo.realtime import router as router_module
 from specivo.realtime.router import create_runtime, origin_allowed
 
 pytestmark = pytest.mark.unit
@@ -141,3 +142,38 @@ async def test_stop_cancels_a_reconnect_recheck(monkeypatch):
     await runtime.stop()
     assert task is not None and task.cancelled()
     assert runtime._reconnect_check is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(("skipped", "runs"), [([False], 1), ([True, True, False], 3), ([True] * 6, 4)])
+async def test_a_reconnect_recheck_without_the_database_runs_again(monkeypatch, skipped, runs):
+    runtime = create_runtime(with_broker=False)
+    monkeypatch.setattr(runtime.hub, "resync_all", lambda: None)
+    monkeypatch.setattr(router_module, "RECONNECT_RECHECK_RETRY_SECONDS", (0.0, 0.0, 0.0))
+    answers = iter(skipped)
+    calls = 0
+
+    async def recheck() -> int:
+        nonlocal calls
+        calls += 1
+        runtime.recheck_skipped = next(answers)
+        return 0
+
+    monkeypatch.setattr(runtime, "recheck_sessions", recheck)
+    runtime.on_broker_reconnect()
+    assert runtime._reconnect_check is not None
+    await runtime._reconnect_check
+    assert calls == runs  # the first try and at most three more
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_stop_drains_the_publisher(monkeypatch):
+    runtime = create_runtime(with_broker=False)
+    drained: list[bool] = []
+
+    async def drain() -> None:
+        drained.append(True)
+
+    monkeypatch.setattr(router_module, "drain_live_events", drain)
+    await runtime.stop()
+    assert drained == [True]

@@ -81,6 +81,7 @@ from specivo.realtime.envelope import (
     negotiate_version,
 )
 from specivo.realtime.hub import Hub, HubAtCapacity, HubLimits, UnknownConnection
+from specivo.realtime.publisher import drain as drain_live_events
 from specivo.realtime.tickets import TicketOwner, redeem_ticket
 from specivo.realtime.topics import DatabaseAuthoriser
 
@@ -95,6 +96,8 @@ SessionOpener = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 AUDIT_REASON_TICKET = "realtime_ticket_invalid"
 #: How long the route waits for the client to finish a close it started.
 _CLOSE_WAIT_SECONDS = 5.0
+#: Waits before the re-check after a broker reconnect runs again while the database is down.
+RECONNECT_RECHECK_RETRY_SECONDS: tuple[float, ...] = (5.0, 15.0, 45.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +147,7 @@ class RealtimeRuntime:
         self._recheck: asyncio.Task[None] | None = None
         self._reconnect_check: asyncio.Task[None] | None = None
         self._recheck_again = False
+        self.recheck_skipped = False  # the last re-check could not reach the database
 
     async def start(self) -> None:
         await self.hub.start()
@@ -166,6 +170,8 @@ class RealtimeRuntime:
                 await self._reconnect_check
             self._reconnect_check = None
         await self.hub.close()
+        # Control messages still waiting for a retry, while Redis is still open (the drain is bounded).
+        await drain_live_events()
 
     def on_broker_reconnect(self) -> None:
         """The broker is back: anything published while it was away is lost.
@@ -175,7 +181,10 @@ class RealtimeRuntime:
         instead of at its next tick, so a session revoked or a user disabled
         meanwhile is closed. Synchronous, as the broker's callbacks must be: the
         re-check runs as a task, one at a time; a reconnect during it has it
-        run once more (a flapping broker does not stack re-checks).
+        run once more (a flapping broker does not stack re-checks). A re-check
+        that cannot reach the database runs again after
+        :data:`RECONNECT_RECHECK_RETRY_SECONDS`, since the Redis revocation
+        markers written during the outage were lost too.
         """
         self.hub.resync_all()
         if self._reconnect_check is not None and not self._reconnect_check.done():
@@ -188,10 +197,16 @@ class RealtimeRuntime:
     async def _recheck_after_reconnect(self) -> None:
         while True:
             self._recheck_again = False
-            try:
-                await self.recheck_sessions()
-            except Exception:
-                logger.exception("Realtime session re-check after a broker reconnect failed")
+            for delay in (*RECONNECT_RECHECK_RETRY_SECONDS, None):
+                try:
+                    await self.recheck_sessions()
+                except Exception:
+                    logger.exception("Realtime session re-check after a broker reconnect failed")
+                    break
+                # The database was down: Redis markers written during the outage were lost with it.
+                if not self.recheck_skipped or delay is None:
+                    break
+                await asyncio.sleep(delay)
             if not self._recheck_again:
                 return
 
@@ -228,6 +243,7 @@ class RealtimeRuntime:
         revoked: the control messages are the primary signal, and closing every
         socket on a blip would only bring every client back at once.
         """
+        self.recheck_skipped = False
         snapshot = self.hub.connection_sessions()
         if not snapshot:
             return 0
@@ -242,6 +258,7 @@ class RealtimeRuntime:
             # closes nothing (see the docstring). A bug propagates to the loop.
             # Sessions Redis reported revoked are still closed: that answer needs no database.
             logger.warning("Realtime session re-check skipped: database unavailable (%s)", describe_error(exc))
+            self.recheck_skipped = True
             return self._close_where(snapshot, lambda _uid, sid: sid is not None and sid in revoked)
         return self._close_where(
             snapshot,

@@ -740,6 +740,19 @@ class TestSessionBinding:
             assert await ws.wait_closed() == 4401
 
 
+class TestStalledDatabase:
+    async def test_a_subscribe_whose_grant_read_stalls_closes_1013(self, client: AsyncClient, world):
+        async with limited_runtime(grant_read_timeout_seconds=0.05) as rt:
+
+            async def stalled(user_id: int, ref: Any) -> Any:
+                await asyncio.Event().wait()
+
+            rt.hub.authoriser.authorise = stalled
+            async with connected(client, world["reader"]) as (ws, _):
+                await ws.send_json(subscribe_message("project:RWS"))
+                assert await ws.wait_closed() == 1013
+
+
 class TestBrokerReconnect:
     """Control messages published while the broker was away are lost; a reconnect makes up for them."""
 
