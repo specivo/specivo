@@ -20,8 +20,13 @@ import logging
 
 from specivo.core.config import get_settings
 from specivo.core.locks import beat_lock
-from specivo.tasks import celery_app
+from specivo.services.inbound_mail.registry import register_core_handlers
+from specivo.tasks import MEDIA_WORKER, celery_app
 from specivo.tasks._async import run_async, task_session
+
+# Spawned pool children import the tasks without running the parent's worker_init hook.
+if not MEDIA_WORKER:
+    register_core_handlers()
 
 logger = logging.getLogger(__name__)
 
