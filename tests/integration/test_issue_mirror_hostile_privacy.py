@@ -106,7 +106,7 @@ class TestPrivateMirroredIssue:
             shown, _total, _ = await svc.search(db_session, query, user=mirror.bob)
             assert issue.display_key in [r.title for r in shown]
 
-    @pytest.mark.parametrize("query", [REF, "GitHub #8"])
+    @pytest.mark.parametrize("query", [REF, "GitHub #8", "#8", "bug #8"])
     async def test_a_reader_who_may_see_it_finds_it_by_the_github_number(
         self, client, db_session, mirror, queued, query
     ):
