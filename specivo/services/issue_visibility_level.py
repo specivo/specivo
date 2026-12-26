@@ -52,10 +52,3 @@ def best_level(levels: Iterable[str | None]) -> str | None:
     """The most permissive of *levels* (None entries ignored), or None when there is none."""
     seen = {level for level in levels if level is not None}
     return next((level for level in _PRECEDENCE if level in seen), None)
-
-
-def stricter(a: str | None, b: str | None) -> str | None:
-    """The less permissive of levels *a* and *b* (an agent and its person); None when either is None."""
-    if a is None or b is None:
-        return None
-    return max(a, b, key=_PRECEDENCE.index)

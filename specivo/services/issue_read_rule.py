@@ -88,9 +88,10 @@ async def for_both(session: AsyncSession, user: User, rule: ClauseRule) -> Colum
 
     Each reader is judged by the whole *rule*, so an exception it makes for
     a reader's own rows (a time entry its author logged) applies to that
-    reader only; for the person, the agent's own rows count as the person's
-    (:func:`own_ids`), as an agent's writes do. A person who is not active
-    admits nothing.
+    reader only. The agent's own rows count as the person's only for a rule
+    that passes :func:`own_ids` (time entries, AI usage), as an agent's
+    writes do; issue visibility counts the person's own issues only, never
+    those of the person's agents. A person who is not active admits nothing.
     """
     own = await rule(user)
     binding = await acting_principal.read_binding(session, user)

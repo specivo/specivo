@@ -70,6 +70,8 @@ class FakeAuthoriser:
             resolved_at=self.clock(),
             is_agent=False,
             works_for_id=None,
+            person_id=None,
+            person_visibility=None,
         )
 
     async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal:
