@@ -13,6 +13,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.user import User
 from tests.factories.user import UserFactory
 
 pytestmark = pytest.mark.integration
@@ -116,6 +117,51 @@ class TestCreateUser:
             },
         )
         assert resp.status_code == 409
+
+    async def test_u_label_of_a_taken_email_returns_409(
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
+    ):
+        """One mailbox with its domain as a U-label and as A-labels is one address."""
+        await _create_user(db_session, login="idndup1", email="idn-dup@xn--bcher-kva.example")
+        resp = await admin_browser_client.post(
+            USERS_URL,
+            json={
+                "login": "idndup2",
+                "email": "idn-dup@B\u00fccher.example",
+                "display_name": "Dup IDN Email",
+                "password": "securepassword123",
+            },
+        )
+        assert resp.status_code == 409
+
+    async def test_email_domain_is_stored_in_a_labels(
+        self, admin_browser_client: AsyncClient, db_session: AsyncSession
+    ):
+        resp = await admin_browser_client.post(
+            USERS_URL,
+            json={
+                "login": "idnstored",
+                "email": "Idn.Stored@b\u00fccher.example",
+                "display_name": "IDN Stored",
+                "password": "securepassword123",
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        user = await db_session.get(User, resp.json()["id"])
+        assert user is not None and user.email == "Idn.Stored@xn--bcher-kva.example"
+
+    async def test_email_domain_that_cannot_be_encoded_is_a_field_error(self, admin_browser_client: AsyncClient):
+        resp = await admin_browser_client.post(
+            USERS_URL,
+            json={
+                "login": "idnbad",
+                "email": "idn-bad@\u2603.example",
+                "display_name": "IDN Bad",
+                "password": "securepassword123",
+            },
+        )
+        assert resp.status_code == 422
+        assert resp.json()["errors"][0]["field"] == "email"
 
     async def test_is_admin_ignored(self, admin_browser_client: AsyncClient):
         """API must ignore is_admin flag — admin promotion only via CLI."""

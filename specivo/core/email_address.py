@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from sqlalchemy import ColumnElement, String, func, literal
+from sqlalchemy import ColumnElement, String, func, literal, or_
 
 try:  # IDNA 2008 with UTS #46 (installed with httpx); without it a Unicode domain is none.
     import idna as _idna
@@ -23,6 +23,8 @@ except ImportError:  # pragma: no cover - the package ships with the web stack
 #: The longest domain and label (RFC 1035).
 DOMAIN_MAX = 253
 LABEL_MAX = 63
+#: The longest stored address (the width of ``users.email``).
+STORED_MAX = 255
 _DOMAIN = re.compile(r"^[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?)*$")
 _ASCII_UPPER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
@@ -99,6 +101,73 @@ def _split_address(value: str) -> tuple[str, str] | None:
     return (local, domain) if local else None
 
 
+def stored_email(value: str) -> str | None:
+    """*value* as an account stores it: the local part as given, the domain in lower-case A-labels.
+
+    One mailbox then has one stored form, whether it came with a Unicode domain
+    (``user@bücher.example``) or its IDNA form (``user@xn--bcher-kva.example``),
+    so the unique index on ``lower(email)`` and :func:`email_matches` see the
+    two as one address. None when *value* is no address, or its domain is not
+    written exactly as IDNA labels (see :func:`_written_as_labels`), or its
+    A-labels make it longer than :data:`STORED_MAX`: the caller refuses it as
+    an invalid address. This function never folds the local part; a caller that
+    validates with ``EmailStr`` first gets that validator's NFC form of it.
+    """
+    text = value.strip()
+    if text.startswith("<") and text.endswith(">"):
+        text = text[1:-1]
+    raw_domain = _domain_part(text)
+    parts = _split_address(text)
+    if parts is None or raw_domain is None or not _written_as_labels(raw_domain, parts[1]):
+        return None
+    stored = f"{parts[0]}@{parts[1]}"
+    return stored if len(stored) <= STORED_MAX else None
+
+
+def _written_as_labels(raw: str, encoded: str) -> bool:
+    """Whether *raw* is *encoded* (its A-labels) as written: ASCII case aside, nothing UTS #46 mapped.
+
+    UTS #46 maps full-width letters, U+212A, soft hyphens and zero-width
+    characters onto ASCII and drops a trailing dot. An identity provider that
+    checks addresses as strings would let a person own such a spelling of
+    someone else's address; it must not then select that account here.
+    """
+    if raw != raw.strip() or raw.endswith("."):
+        return False
+    if raw.isascii():
+        return True
+    if _idna is None:
+        return False
+    try:
+        decoded = _idna.decode(encoded)
+    except _idna.IDNAError, UnicodeError, ValueError:
+        return False
+    return decoded == ascii_lower(raw)
+
+
+def address_spellings(stored: str) -> tuple[str, ...]:
+    """*stored* and, when its domain has A-labels, the same address with U-labels.
+
+    The upgrade that moved stored domains to A-labels leaves an account
+    unchanged when its rewrite would collide with another one, so a mailbox may
+    still be held in both spellings. Selection looks for both and refuses when
+    it finds more than one account.
+    """
+    local, _at, domain = stored.rpartition("@")
+    if "xn--" not in domain or _idna is None:
+        return (stored,)
+    try:
+        unicode_domain = _idna.decode(domain)
+    except _idna.IDNAError, UnicodeError, ValueError:
+        return (stored,)
+    return (stored, f"{local}@{unicode_domain}") if unicode_domain != domain else (stored,)
+
+
+def email_lookup_key(value: str) -> str:
+    """The lower-cased stored form of *value*, to compare with ``lower(email)``; *value* lower-cased if it is none."""
+    return (stored_email(value) or value.strip()).lower()
+
+
 def same_address(left: str | None, right: str | None) -> bool:
     """Whether *left* and *right* name the same mailbox, compared without Unicode case folding.
 
@@ -145,10 +214,21 @@ def email_matches(column: Any, address: str) -> ColumnElement[bool]:
     """SQL: *column* holds *address*, ASCII letters compared case-insensitively and everything else exactly.
 
     ``lower()`` under the database's (Unicode) collation folds U+212A to ``k``
-    and U+0130 to ``i``; under ``"C"`` it changes ASCII letters only. An
-    address written with another IDNA form of its domain is not found.
+    and U+0130 to ``i``; under ``"C"`` it changes ASCII letters only. Give
+    *address* in its :func:`stored_email` form, the form every write stores:
+    another IDNA form of its domain is not found.
     """
     return func.lower(column.collate("C")) == ascii_lower(address)
+
+
+def email_matches_spelling(column: Any, stored: str) -> ColumnElement[bool]:
+    """SQL: :func:`email_matches` for any of :func:`address_spellings` of *stored*."""
+    return or_(*(email_matches(column, spelling) for spelling in address_spellings(stored)))
+
+
+def same_stored_spelling(value: str, stored: str) -> bool:
+    """:func:`same_stored_address` against any of :func:`address_spellings` of *stored*."""
+    return any(same_stored_address(value, spelling) for spelling in address_spellings(stored))
 
 
 def email_taken_by(column: Any, address: str) -> ColumnElement[bool]:
@@ -157,7 +237,8 @@ def email_taken_by(column: Any, address: str) -> ColumnElement[bool]:
     For "is this address taken" only, never to pick an account. Both sides go
     through the database's ``lower()``: Python's ``str.lower`` disagrees with it
     (U+0130, final sigma), and a check that misses what the index catches ends
-    in an IntegrityError instead of a clear refusal.
+    in an IntegrityError instead of a clear refusal. Give *address* in its
+    :func:`stored_email` form, as for :func:`email_matches`.
     """
     return func.lower(column) == func.lower(literal(address, String))
 
@@ -165,11 +246,17 @@ def email_taken_by(column: Any, address: str) -> ColumnElement[bool]:
 __all__ = [
     "DOMAIN_MAX",
     "LABEL_MAX",
+    "STORED_MAX",
+    "address_spellings",
     "ascii_lower",
     "ascii_lower_or_none",
+    "email_lookup_key",
     "email_matches",
+    "email_matches_spelling",
     "email_taken_by",
     "normalize_domain",
     "same_address",
     "same_stored_address",
+    "same_stored_spelling",
+    "stored_email",
 ]

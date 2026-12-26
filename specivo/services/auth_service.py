@@ -31,6 +31,7 @@ from specivo.core import secret_box
 from specivo.core.access_tokens import access_token_session
 from specivo.core.config import get_settings
 from specivo.core.constants import CREDENTIAL_TOKEN_ENTROPY_BYTES, JWT_ALGORITHM, REFRESH_TOKEN_ENTROPY_BYTES
+from specivo.core.email_address import email_lookup_key
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
@@ -200,10 +201,8 @@ class AuthService:
         passed, inside this sign-in's transaction.
         """
         settings = get_settings()
-        normalized = login_or_email.strip().lower()
-
         # 1. Look up by login or email (case-insensitive)
-        user = await self._find_user(session, normalized)
+        user = await self._find_user(session, login_or_email)
 
         # With ``sso.local_login_admins_only`` (and no SSO_FORCE_LOCAL_LOGIN),
         # a password signs in administrators only: everybody else uses single
@@ -759,7 +758,8 @@ class AuthService:
         from specivo.core.notification_templates import PASSWORD_RESET_EMAIL_SUBJECT
 
         settings = get_settings()
-        normalized = email.strip().lower()
+        # The stored form: either IDNA form of the domain finds the account.
+        normalized = email_lookup_key(email)
 
         # Look up user by email
         stmt = select(User).where(func.lower(User.email) == normalized)
@@ -1013,18 +1013,18 @@ class AuthService:
 
     async def find_account(self, session: AsyncSession, login_or_email: str) -> User | None:
         """The account a sign-in attempt names by login or email, if any; never a system principal."""
-        user = await self._find_user(session, login_or_email.strip().lower())
+        user = await self._find_user(session, login_or_email)
         return None if user is None or user.is_system_principal else user
 
-    async def _find_user(self, session: AsyncSession, normalized: str) -> User | None:
-        """Find a user by login or email (both case-insensitive).
+    async def _find_user(self, session: AsyncSession, login_or_email: str) -> User | None:
+        """Find a user by login or email (both case-insensitive; the email in its stored form).
 
         Uses LIMIT 1 to handle the theoretical edge case where login matches
         another user's email — unique expression indexes prevent this in practice.
         """
-        stmt = (
-            select(User).where((func.lower(User.login) == normalized) | (func.lower(User.email) == normalized)).limit(1)
-        )
+        login = login_or_email.strip().lower()
+        email = email_lookup_key(login_or_email)
+        stmt = select(User).where((func.lower(User.login) == login) | (func.lower(User.email) == email)).limit(1)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 

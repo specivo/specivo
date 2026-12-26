@@ -61,6 +61,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from specivo.core.config import get_settings
+from specivo.core.email_address import stored_email
 from specivo.core.utils import utcnow
 from specivo.importers.core.id_map import IdMapScope, ScopeRenameError, list_scopes, purge_scope, rename_scope
 from specivo.importers.core.links_file import LinksFileError, LinksStore, read_scope
@@ -122,10 +123,14 @@ async def _create_admin(
         print(f"User '{login}' promoted to admin.")
         return
 
+    stored = stored_email(email)
+    if stored is None:
+        print(f"Error: '{email}' is not a valid email address.", file=sys.stderr)
+        sys.exit(1)
     now = utcnow()
     user = User(
         login=login,
-        email=email,
+        email=stored,
         password_hash=hash_password(password),
         display_name=login.capitalize(),
         status="active",

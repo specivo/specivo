@@ -70,7 +70,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.app_url import absolute_url
 from specivo.core.config import get_settings
 from specivo.core.constants import CREDENTIAL_TOKEN_ENTROPY_BYTES
-from specivo.core.email_address import email_taken_by
+from specivo.core.email_address import email_taken_by, stored_email
 from specivo.core.exceptions import AppError, ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.i18n import recipient_locale
@@ -247,12 +247,19 @@ def _address_bucket(address: str) -> str:
 
 
 def normalize_email(raw: str) -> str:
-    """``raw`` checked and normalised like every other address (``EmailStr``); 422 when invalid."""
+    """``raw`` checked like every other address (``EmailStr``), in its stored form; 422 when invalid.
+
+    The stored form has the domain in lower-case A-labels, so both IDNA forms
+    of one mailbox are the same address (see :func:`stored_email`).
+    """
     value = (raw or "").strip()
     try:
         if len(value) > _EMAIL_MAX_LENGTH:
             raise ValueError("too long")
-        return _EMAIL_ADAPTER.validate_python(value)
+        stored = stored_email(_EMAIL_ADAPTER.validate_python(value))
+        if stored is None:
+            raise ValueError("domain not encodable")
+        return stored
     except PydanticValidationError, ValueError:
         raise ValidationError(
             message=email_change_error_message("email_change_address_invalid") or "", field="new_email"
@@ -686,7 +693,8 @@ class EmailChangeService:
             raise await self._fail(db, row.user_id, problem, exc)
         assert row is not None and user is not None  # noqa: S101
 
-        new_email = row.new_email
+        # A change asked for before the upgrade may hold a Unicode domain.
+        new_email = stored_email(row.new_email) or row.new_email
         if await self._address_owner(db, new_email, except_user_id=user.id) is not None:
             row.invalidated_at = utcnow()
             row.invalidation_reason = "address_taken"

@@ -53,7 +53,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.email_address import email_matches, email_taken_by, same_stored_address
+from specivo.core.email_address import email_matches_spelling, email_taken_by, same_stored_address, stored_email
 from specivo.core.utils import utcnow
 from specivo.models.auth import PasswordResetToken
 from specivo.models.scim import ScimResource
@@ -159,7 +159,8 @@ class ScimUserService:
         if comparison.attribute == "id":
             return ScimResource.scim_id == value
         if comparison.attribute == "emails.value":
-            return email_matches(User.email, value)
+            # Either IDNA form of the domain finds the account (stored in A-labels).
+            return email_matches_spelling(User.email, stored_email(value) or value)
         raise ScimError.invalid_filter("Filtering on this attribute is not supported.")  # pragma: no cover
 
     async def search(
@@ -250,7 +251,11 @@ class ScimUserService:
     async def _existing_account(self, db: AsyncSession, attrs: UserAttributes) -> User | None:
         """The account a new SCIM user would be linked to: the one with its email."""
         # The same mailbox only: a look-alike (U+212A for "k") must not adopt someone else's account.
-        by_email = next(iter(await users_with_address(db, attrs.email)), None)
+        holders = await users_with_address(db, attrs.email)
+        if len(holders) > 1:
+            # One mailbox held by two accounts (both spellings of its domain): never pick one.
+            raise ScimError.uniqueness("More than one account has this email address.")
+        by_email = next(iter(holders), None)
         # Only a userName that already is a login may match one: the local part
         # of an email-shaped userName says nothing about who owns that login.
         by_login = (
