@@ -429,7 +429,7 @@ async def build_mails(
     at = now or utcnow()
     candidates = _projects_by_recipient(todo, issues)
     reply = await _reply_delivery(session, users, candidates, at)
-    mirrors = await _mirror_origins(session, {r.issue_id for r, _, _ in todo if r.kind == NotificationKind.NEW_ISSUE})
+    mirrors = await _mirror_origins(session, {row.issue_id for row, _, events in todo if _about_creation(row, events)})
     assembly = _MailAssembly(journals, files, private_ok, reply, at, mirrors)
 
     out: dict[int, tuple[str, str | None, IssueMail]] = {}
@@ -555,8 +555,18 @@ def _assemble(
         event_count=count,
         actor_names=[actors[i] for i in newest_first if i in actors],
         hidden_actors=sum(1 for i in newest_first if i not in actors),
-        mirror=assembly.mirrors.get(issue.id) if row.kind == NotificationKind.NEW_ISSUE else None,
+        mirror=assembly.mirrors.get(issue.id) if _about_creation(row, events) else None,
     )
+
+
+def _about_creation(row: Notification, events: list[dict[str, Any]]) -> bool:
+    """Whether the mail tells of the issue's creation: a new issue, or an event without a journal.
+
+    Creating an issue writes no journal, so the assignee's assignment at
+    creation is one; a later change has its journal. A mirrored issue's
+    mail of its creation names where it came from and who opened it there.
+    """
+    return row.kind == NotificationKind.NEW_ISSUE or any(event.get("journal_id") is None for event in events)
 
 
 async def _still_qualify(
