@@ -277,11 +277,41 @@ async def test_put_changes_user_name_and_login(scim: ScimClient, db_session: Asy
     assert user.login == "scu-renamed"
 
 
+async def test_look_alike_of_a_taken_email_is_409_not_an_error(scim: ScimClient, db_session: AsyncSession) -> None:
+    """The database folds U+0130 to "i" (Python does not): the taken check uses the index's own rule."""
+    await _user(db_session, email="scu-ivan-taken@example.com", login="scuivantaken")
+    created = await _create(scim, "scu-ivan-mover@example.com")
+    look_alike = "scu-\u0130van-taken@example.com"
+    resp = await scim.put(f"/Users/{created['id']}", user_body("scu-ivan-mover@example.com", look_alike))
+    _assert_error(resp, 409, "uniqueness")
+
+
 async def test_email_taken_by_another_account_is_409(scim: ScimClient, db_session: AsyncSession) -> None:
     await _user(db_session, email="scu-taken@example.com", is_admin=True, login="scutaken")
     created = await _create(scim, "scu-mover@example.com")
     resp = await scim.put(f"/Users/{created['id']}", user_body("scu-mover@example.com", "scu-taken@example.com"))
     _assert_error(resp, 409, "uniqueness")
+
+
+#: Folds to "k" in ``str.lower`` and in PostgreSQL ``lower()`` under a Unicode collation.
+KELVIN = "\u212a"
+
+
+async def test_email_filter_never_matches_a_look_alike(scim: ScimClient) -> None:
+    await _create(scim, "scu-kate-filter@example.com")
+    found = (await scim.get("/Users", filter=f'emails.value eq "scu-{KELVIN}ate-filter@example.com"')).json()
+    assert found["totalResults"] == 0
+
+
+async def test_look_alike_email_never_links_an_existing_account(scim: ScimClient, db_session: AsyncSession) -> None:
+    """Another mailbox: it must not adopt the account (the unique address index still refuses a second one)."""
+    existing = await _user(db_session, login="sculookalike", email="scu-kate@example.com")
+    resp = await scim.post("/Users", user_body("scu-lookalike-name", f"scu-{KELVIN}ate@example.com"))
+    _assert_error(resp, 409, "uniqueness")
+    linked = await db_session.scalar(
+        select(func.count()).select_from(ScimResource).where(ScimResource.user_id == existing.id)
+    )
+    assert linked == 0
 
 
 # ---------------------------------------------------------------------------
@@ -552,6 +582,29 @@ async def test_administrator_is_never_deactivated_or_given_another_email(
     assert renamed.status_code == 200, renamed.text
     await db_session.refresh(user)
     assert user.display_name == "Admin Renamed"
+
+
+@pytest.mark.parametrize(
+    "look_alike",
+    [f"scu-{KELVIN}admin@example.com", "scu-kadmin@\uff45xample.com", "scu-kadmin@example.com."],
+    ids=["kelvin-sign", "full-width-domain-letter", "trailing-dot"],
+)
+async def test_administrator_is_never_given_a_look_alike_email(
+    scim: ScimClient, db_session: AsyncSession, look_alike: str
+) -> None:
+    """A look-alike of the administrator's address is another address, not a change of case."""
+    created = await _create(scim, "scu-kadmin@example.com")
+    res = (await db_session.execute(select(ScimResource).where(ScimResource.scim_id == created["id"]))).scalar_one()
+    user = await db_session.get(User, res.user_id)
+    await _user(db_session, AdminUserFactory)
+    user.is_admin = True
+    await db_session.flush()
+
+    resp = await scim.put(f"/Users/{created['id']}", user_body("scu-kadmin@example.com", look_alike))
+
+    assert "administrator" in _assert_error(resp, 400)["detail"]
+    await db_session.refresh(user)
+    assert user.email == "scu-kadmin@example.com"
 
 
 async def test_service_account_is_never_deactivated(scim: ScimClient, db_session: AsyncSession) -> None:

@@ -14,6 +14,7 @@ from specivo.core import mail_headers
 from specivo.core import notification_templates as tpl
 from specivo.core.config import get_settings
 from specivo.core.constants import MAX_FILES_PER_COMMENT
+from specivo.core.email_address import normalize_domain
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import recipient_locale
 from specivo.core.redis import get_redis
@@ -22,7 +23,6 @@ from specivo.models.inbound_mail import InboundMessage, InboundReason, InboundSt
 from specivo.models.user import User
 from specivo.services.inbound_mail import parse_guard, storage
 from specivo.services.inbound_mail.attachments import safe_filename
-from specivo.services.inbound_mail.auth_results import normalize_domain
 from specivo.services.inbound_mail.classify import classify_delivery
 from specivo.services.inbound_mail.parsing import HEADER_BLOCK_MAX, ParsedMail, header_block
 from specivo.services.inbound_mail.settings import load_mail_in_settings

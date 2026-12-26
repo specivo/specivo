@@ -15,6 +15,7 @@ from specivo.api.v1.admin import require_admin_api, require_admin_session_api
 from specivo.api.v1.hermes_receivers import created_out, patched_out
 from specivo.core.access_tokens import request_session_id
 from specivo.core.database import DB_SESSION
+from specivo.core.email_address import email_taken_by
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError
 from specivo.core.utils import utcnow
 from specivo.models.user import User
@@ -166,7 +167,7 @@ async def create_user(
         select(User).where(
             or_(
                 func.lower(User.login) == data.login.lower(),
-                func.lower(User.email) == data.email.lower(),
+                email_taken_by(User.email, data.email),
             )
         )
     )

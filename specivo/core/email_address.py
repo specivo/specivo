@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from sqlalchemy import ColumnElement, func
+from sqlalchemy import ColumnElement, String, func, literal
 
 try:  # IDNA 2008 with UTS #46 (installed with httpx); without it a Unicode domain is none.
     import idna as _idna
@@ -130,15 +130,36 @@ def _a_labels(domain: str) -> str | None:
         return None
 
 
+def same_stored_address(left: str, right: str) -> bool:
+    """Whether two addresses as written are the same, ASCII letters compared case-insensitively.
+
+    The rule for deciding which account an address picks and whether a new
+    address is only a change of case: the same as :func:`email_matches` in SQL.
+    Stricter than :func:`same_address`, which also maps a domain through UTS #46
+    (full-width letters, U+212A, U-labels) and drops trailing dots.
+    """
+    return ascii_lower(left) == ascii_lower(right)
+
+
 def email_matches(column: Any, address: str) -> ColumnElement[bool]:
     """SQL: *column* holds *address*, ASCII letters compared case-insensitively and everything else exactly.
 
     ``lower()`` under the database's (Unicode) collation folds U+212A to ``k``
-    and U+0130 to ``i``; under ``"C"`` it changes ASCII letters only. A
-    candidate this finds can still differ in a domain's IDNA form, so callers
-    that pick an account confirm it with :func:`same_address`.
+    and U+0130 to ``i``; under ``"C"`` it changes ASCII letters only. An
+    address written with another IDNA form of its domain is not found.
     """
     return func.lower(column.collate("C")) == ascii_lower(address)
+
+
+def email_taken_by(column: Any, address: str) -> ColumnElement[bool]:
+    """SQL: *column* holds *address* or a look-alike of it, by the expression of the unique address index.
+
+    For "is this address taken" only, never to pick an account. Both sides go
+    through the database's ``lower()``: Python's ``str.lower`` disagrees with it
+    (U+0130, final sigma), and a check that misses what the index catches ends
+    in an IntegrityError instead of a clear refusal.
+    """
+    return func.lower(column) == func.lower(literal(address, String))
 
 
 __all__ = [
@@ -147,6 +168,8 @@ __all__ = [
     "ascii_lower",
     "ascii_lower_or_none",
     "email_matches",
+    "email_taken_by",
     "normalize_domain",
     "same_address",
+    "same_stored_address",
 ]
