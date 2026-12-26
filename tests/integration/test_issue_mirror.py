@@ -12,6 +12,7 @@ from specivo.core.exceptions import AppError
 from specivo.core.utils import utcnow
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
+from specivo.models.metadata_schema import MetadataSchema
 from specivo.models.repository import RepositoryDelivery, RepositoryIntegration
 from specivo.models.user import User
 from specivo.models.watcher import Watcher
@@ -321,6 +322,30 @@ class TestRetry:
         row = await delivery_row(db_session, queued[-1])
         assert (row.status, row.reason, row.next_attempt_at) == ("failed", "permanent_error", None)
         assert "AppError" in (row.detail or "") and "not retried" in (row.detail or "")
+
+    async def test_a_tracker_gaining_required_fields_is_named_as_the_failure(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        # Set up while the tracker took mirrored issues; its metadata schema gains a required key later.
+        db_session.add(
+            MetadataSchema(
+                project_id=mirror.project.id,
+                tracker_id=mirror.tracker.id,
+                content_type="issue",
+                name="Ghm required team",
+                schema_definition={"type": "object", "required": ["team"], "properties": {"team": {"type": "string"}}},
+            )
+        )
+        await db_session.commit()
+
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        row = await delivery_row(db_session, queued[-1])
+        assert (row.status, row.reason, row.next_attempt_at) == ("failed", "tracker_requires_metadata", None)
+        assert "not retried" in (row.detail or "")
+        assert await mirrored_issues(db_session, mirror.project) == []
+
+        listed = await client.get(repositories_path(mirror.project), headers=mirror.headers)
+        (out,) = listed.json()
+        assert out["issue_mirror_status"]["last_failure"]["reason"] == "tracker_requires_metadata"
 
     async def test_after_five_attempts_a_row_fails(self, client, db_session, mirror, queued, monkeypatch):
         integration = await connect(client, db_session, mirror)

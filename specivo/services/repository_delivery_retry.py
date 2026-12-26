@@ -83,6 +83,11 @@ PERMANENT = "permanent"
 REASON_TEMPORARY = "temporary_error"
 REASON_PERMANENT = "permanent_error"
 REASON_EXHAUSTED = "attempts_exhausted"
+#: A mirrored issue cannot be created: its tracker requires metadata the mirror cannot fill.
+REASON_TRACKER_REQUIRES_METADATA = "tracker_requires_metadata"
+#: ``AppError`` codes a permanent failure keeps as its reason, so the set-up panel can name the
+#: cause; any other permanent failure is ``permanent_error``.
+NAMED_FAILURE_REASONS = frozenset({REASON_TRACKER_REQUIRES_METADATA})
 #: The start of a row's detail once its tries are used up; the claim and processing both write it.
 GAVE_UP_PREFIX = f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. "
 REASON_HOURLY_LIMIT = "hourly_limit"
@@ -319,6 +324,13 @@ async def _write(session: AsyncSession, delivery_pk: int, values: dict) -> bool:
     return True
 
 
+def _permanent_reason(exc: BaseException) -> str:
+    """The reason of a permanent failure: a named ``AppError`` code, else ``permanent_error``."""
+    if isinstance(exc, AppError) and exc.code in NAMED_FAILURE_REASONS:
+        return exc.code
+    return REASON_PERMANENT
+
+
 def failure_outcome(exc: BaseException, started: int) -> Outcome:
     """What the failure of try number *started* does to its row.
 
@@ -331,7 +343,7 @@ def failure_outcome(exc: BaseException, started: int) -> Outcome:
         kind = PERMANENT
     cause = describe_error(exc)
     if kind == PERMANENT:
-        return Outcome(DELIVERY_FAILED, _cut(f"Processing failed: {cause}. It is not retried."), REASON_PERMANENT)
+        return Outcome(DELIVERY_FAILED, _cut(f"Processing failed: {cause}. It is not retried."), _permanent_reason(exc))
     if not tries_left(started):
         return Outcome(
             DELIVERY_FAILED,
