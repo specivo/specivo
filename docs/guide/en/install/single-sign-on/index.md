@@ -277,7 +277,8 @@ administrators)** and turn on **This provider really verifies email addresses**.
 first sign-in Specivo links the identity to a local account only if **all** of these are true:
 
 - the ID token has `email_verified` set to the boolean `true` (the text `"true"` does not count),
-- exactly one local user has that email address, ignoring case,
+- exactly one local user has that email address, ignoring the case of ASCII letters only (a
+  look-alike character, such as the Kelvin sign U+212A in place of `k`, makes it a different address),
 - that user's own email address is marked verified in Specivo,
 - that user is not an administrator, a service account or the anonymous user,
 - that user has no connected account at this provider yet.
