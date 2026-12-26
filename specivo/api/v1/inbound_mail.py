@@ -57,7 +57,7 @@ from specivo.core.exceptions import AppError
 from specivo.core.rate_limit import enforce_rate_limit
 from specivo.schemas.inbound_mail import InboundDeliveryOut
 from specivo.services.inbound_mail.intake import InactiveSourceError, max_message_bytes
-from specivo.services.inbound_mail.parsing import HEADER_BLOCK_MAX, header_block
+from specivo.services.inbound_mail.parsing import HEADER_BLOCK_MAX, header_prefix
 from specivo.services.inbound_mail.sources import http as http_source
 from specivo.services.inbound_mail.sources.delivery import (
     DeliveryRefusedError,
@@ -198,7 +198,7 @@ async def receive_message(source_token: str, request: Request, response: Respons
         return _error(408, "request_timeout", "The message took too long to arrive")
     if body.too_large_size is not None:
         size = max(body.too_large_size, limit + 1)
-        await _deliver(db, request, header_block(body.raw), source_id, checked_secret, request_info, size=size)
+        await _deliver(db, request, header_prefix(body.raw), source_id, checked_secret, request_info, size=size)
         raise _too_large()
     if not body.raw:
         return _error(400, "empty_body", "The request has no message")

@@ -74,7 +74,7 @@ from specivo.core.utils import utcnow
 from specivo.models.inbound_mail import MailSource, MailSourceKind
 from specivo.services.inbound_mail import health
 from specivo.services.inbound_mail.intake import max_message_bytes, record_unreadable
-from specivo.services.inbound_mail.parsing import delivered_to, header_block
+from specivo.services.inbound_mail.parsing import delivered_to, header_prefix
 from specivo.services.inbound_mail.settings import mail_in_enabled
 from specivo.services.inbound_mail.sources.delivery import DeliveryRefusedError, deliver
 from specivo.services.inbound_mail.sources.imap_client import (
@@ -326,7 +326,7 @@ async def _read(run: _Run, uid: int, size: int | None) -> tuple[bytes | None, in
         await _reopen(run)
         return await _header(run, uid), max(size or 0, cap + 1)
     if raw is not None and len(raw) > cap:  # larger than announced
-        return header_block(raw), max(len(raw), size or 0)
+        return header_prefix(raw), max(len(raw), size or 0)
     if raw is None and await asyncio.to_thread(run.box.exists, uid):
         raise ImapError(f"The server answered the fetch of message {uid} in a form this poller cannot read")
     return raw, None

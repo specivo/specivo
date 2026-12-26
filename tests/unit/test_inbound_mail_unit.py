@@ -42,6 +42,7 @@ from specivo.services.inbound_mail.parsing import (
     UnparseableMailError,
     clean_text,
     header_block,
+    header_prefix,
     message_id_hash,
     normalize_message_id,
     parse_mail,
@@ -259,6 +260,23 @@ class TestHeaders:
     def test_the_header_block_is_bounded(self):
         raw = b"X-Long: " + b"a" * (HEADER_BLOCK_MAX * 2)
         assert len(header_block(raw)) == HEADER_BLOCK_MAX
+
+    @pytest.mark.parametrize(
+        ("raw", "kept"),
+        [
+            (b"Subject: hi\r\n\r\nBody", b"Subject: hi\r\n\r\n"),
+            (b"Subject: hi\n\nBody", b"Subject: hi\n\n"),
+            # Cut off inside the blank line, or never reaching one: no terminator, so no notice.
+            (b"Subject: hi\r\n\r", b"Subject: hi\r\n\r"),
+            (b"Subject: hi\r\nFrom: a@example.com", b"Subject: hi\r\nFrom: a@example.com"),
+        ],
+    )
+    def test_the_header_prefix_keeps_the_blank_line_only_of_a_complete_block(self, raw, kept):
+        assert header_prefix(raw) == kept
+
+    def test_the_header_prefix_is_bounded(self):
+        raw = b"X-Long: " + b"a" * (HEADER_BLOCK_MAX * 2) + b"\r\n\r\nBody"
+        assert header_prefix(raw) == header_block(raw)
 
     def test_log_fields_are_read_and_cleaned(self):
         raw = build_message(

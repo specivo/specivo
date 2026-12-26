@@ -80,6 +80,8 @@ class Notice:
     issue_id: int | None = None
     owner_epoch: int | None = None
     skipped_filenames: tuple[str, ...] = ()
+    #: The trust level the handler established for the recipient (``Outcome.trust_level`` values).
+    trust_level: str = "capability"
 
     def __post_init__(self) -> None:
         _check_code(self.template, "Notice template", required=True)

@@ -72,6 +72,7 @@ class _Reply:
             issue_id=self.payload.issue_id,
             owner_epoch=self.owner.mail_reply_epoch,
             skipped_filenames=tuple(self.skipped_filenames[:MAX_FILES_PER_COMMENT]),
+            trust_level=self.trust,
         )
 
 
@@ -94,6 +95,10 @@ class ReplyHandler(InboundHandler):
             return None
         reply = await _authenticate(session, claim.data.get("token"))
         if isinstance(reply, Outcome):
+            return None
+        # The same checks as a reply that is processed: a mail that would be refused for its
+        # sender, its authentication or a switch gets no notice and is not attributed to the owner.
+        if _check_sender(reply, mail) is not None or await _authorize(session, reply) is not None:
             return None
         return await _notice(session, reply, reason)
 

@@ -202,6 +202,21 @@ def header_block(raw: bytes) -> bytes:
     return window[: min(end, HEADER_BLOCK_MAX)]
 
 
+def header_prefix(raw: bytes) -> bytes:
+    """What to keep of an oversized message: its header block with the blank line that ends it.
+
+    The blank line shows the block is complete, which a refusal notice needs
+    (:func:`specivo.services.inbound_mail.notices.send_core_refusal`). A block
+    that is cut off, or longer than :data:`HEADER_BLOCK_MAX`, is kept without one
+    (a block of exactly that size keeps it, but gets no notice either).
+    """
+    window = raw[: HEADER_BLOCK_MAX + 4]
+    match = _BLANK_LINE.search(window)
+    if match is None or match.start() > HEADER_BLOCK_MAX:
+        return header_block(raw)
+    return window[: match.end()]
+
+
 def clean_text(value: object, limit: int) -> str | None:
     """*value* as one line of text (control characters folded to a space), cut to *limit*; None when blank."""
     if value is None:

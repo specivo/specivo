@@ -62,17 +62,17 @@ class SkippedAttachment:
     reason: str
 
 
-def safe_filename(raw: str | None) -> str:
-    """Give an incoming filename a bounded, single-component display name."""
+def safe_filename(raw: str | None, *, limit: int = _FILENAME_LIMIT) -> str:
+    """Give an incoming filename a bounded, single-component display name of at most *limit* characters."""
     basename = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
     clean = "".join(char for char in basename if unicodedata.category(char) not in _FILENAME_CONTROLS)
     name = unicodedata.normalize("NFC", clean.strip())
     if not name or name in {".", ".."}:
         return _FALLBACK_FILENAME
-    if len(name) <= _FILENAME_LIMIT:
+    if len(name) <= limit:
         return name
-    suffix = PurePosixPath(name).suffix[: _FILENAME_LIMIT - 1]
-    return name[: _FILENAME_LIMIT - len(suffix)] + suffix
+    suffix = PurePosixPath(name).suffix[: limit - 1]
+    return name[: limit - len(suffix)] + suffix
 
 
 def _structural_refusal(part: Message, filename: str, disposition: str | None) -> str | None:

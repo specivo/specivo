@@ -52,6 +52,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core import mail_headers
 from specivo.core.config import get_settings
 from specivo.models.inbound_mail import InboundMessage, MailClassification, MailSource
+from specivo.services.inbound_mail.auth_results import read_auth_results
 from specivo.services.inbound_mail.parsing import ParsedMail
 from specivo.services.inbound_mail.settings import MailInSettings
 
@@ -264,8 +265,14 @@ def _spam(mail: ParsedMail) -> str | None:
 async def classify_delivery(
     session: AsyncSession, mail: ParsedMail, row: InboundMessage, settings: MailInSettings
 ) -> tuple[ParsedMail, Classification]:
-    """Use the same envelope and classification rules for processing and core refusals."""
+    """Use the same envelope, authentication results and classification rules for processing and core refusals.
+
+    The authentication results are trusted only as the source was when the message arrived
+    (``row.trust_auth_results``), never as a source changed or deleted since.
+    """
+    trusted_ids = settings.authserv_ids if row.trust_auth_results else ()
     mail = replace(mail, envelope_from=row.envelope_from, envelope_to=tuple(row.envelope_to or ()))
+    mail = replace(mail, auth=read_auth_results(mail, trusted_ids))
     return mail, classify(mail, await load_own_marks(session, settings))
 
 

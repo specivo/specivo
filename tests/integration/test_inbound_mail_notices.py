@@ -15,16 +15,18 @@ from specivo.core.exceptions import ValidationError
 from specivo.core.redis import get_redis
 from specivo.core.utils import utcnow
 from specivo.models.inbound_mail import InboundMessage
-from specivo.services.inbound_mail import intake, notices, pipeline
+from specivo.services.inbound_mail import intake, notices, parsing, pipeline
 from specivo.services.inbound_mail.registry import Notice
 from specivo.services.inbound_mail.settings import (
     AUTH_RESULTS_KEY,
+    AUTHSERV_IDS_KEY,
     FROM_MATCH_KEY,
     REJECTION_NOTICES_KEY,
     REPLY_ENABLED_KEY,
 )
 from specivo.services.journal_service import JournalService
 from specivo.services.mail_reply_settings import TTL_DAYS
+from specivo.services.notification_email_payload import issue_url
 from specivo.services.permission_service import clear_role_cache
 from specivo.tasks import notifications
 from specivo.testing.inbound_mail import ingest, run_pipeline
@@ -34,6 +36,8 @@ from tests.integration.test_inbound_mail_reply import world as world
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("mail_in_storage")]
 
 FROM = "other@example.com"
+# A sender-mismatch notice names only the domain of the refused sender.
+FROM_SHOWN = "example.com"
 REPLY_TO = "reply-elsewhere@example.com"
 RETURN_PATH = "bounces@example.com"
 SENDER = "sender@example.com"
@@ -104,7 +108,7 @@ async def _prepare(world, reason, monkeypatch):
     ("reason", "sentence"),
     [
         ("token_expired", "Your reply address has expired."),
-        ("sender_mismatch", f"Your reply was refused because it came from {FROM}."),
+        ("sender_mismatch", f"Your reply was refused because it came from {FROM_SHOWN}."),
         ("auth_failed", "Your reply did not pass email authentication."),
         ("feature_off", "Reply by email is turned off."),
         ("issue_unavailable", "The issue is no longer available to you."),
@@ -137,12 +141,12 @@ async def test_every_notice_goes_only_to_the_verified_owner(world, reason, sente
     gettext = i18n.gettext
 
     def translate(message):
-        if message.replace("{sender}", FROM) != sentence:
+        if message.replace("{sender}", FROM_SHOWN) != sentence:
             return gettext(message)
         languages.append(i18n.get_locale())
         text = f"Translated for the recipient. {message}" if reason == "empty_reply" else gettext(message)
         # The notice is in the owner's language: expect the sentence as the th catalogue gives it.
-        expected.append(text.replace("{sender}", FROM))
+        expected.append(text.replace("{sender}", FROM_SHOWN))
         return text
 
     monkeypatch.setattr(i18n, "gettext", translate)
@@ -178,10 +182,10 @@ async def test_every_notice_goes_only_to_the_verified_owner(world, reason, sente
         assert world.issue.display_key in plain and f"/issue/{world.issue.display_key}/" in html
         assert notice["In-Reply-To"] == notice["References"] == mail_headers.issue_thread_root(world.issue.id)
     if reason == "sender_mismatch":
-        assert FROM in html and "mailto:" not in html
+        assert FROM not in plain + html and "mailto:" not in html
     if reason == "skipped_attachments":
         names = [line for line in plain.splitlines() if line.startswith("file-")]
-        assert len(names) == 20 and all(len(name) <= 255 and name.endswith(".html") for name in names)
+        assert len(names) == 20 and all(len(name) <= 60 and name.endswith(".html") for name in names)
         assert all(fragment not in plain + html for fragment in ("../", "Private file contents", "file-20-"))
 
 
@@ -302,7 +306,7 @@ async def test_no_notice_when_owner_cannot_be_verified_or_mailed(world, kind, mo
 
 @pytest.mark.parametrize("classification", ["normal", "loop"])
 async def test_limit_reduced_after_intake_checks_only_the_stored_headers(world, monkeypatch, classification):
-    mail = _reply(world, body=BODY * 100)
+    mail = _reply(world, from_addr=world.owner.email, body=BODY * 100)
     if classification == "loop":
         mail["X-Specivo-Loop"] = mail_headers.instance_id()
     accepted = await ingest(world.db, mail.as_bytes())
@@ -359,3 +363,80 @@ async def test_notice_for_ambiguous_from_uses_generic_sender_text(world):
     plain = notice.get_body(preferencelist=("plain",)).get_content()
     assert "it did not identify a single sender" in plain
     assert FROM not in plain and SENDER not in plain
+
+
+async def test_notices_show_no_sender_words_a_mail_client_would_link(world, monkeypatch):
+    """The refused sender appears as its domain only, and a refused file name never as a link."""
+    await _settings(world.db, {FROM_MATCH_KEY: "off"})
+    raw = _reply(world, body=BODY)
+    raw.add_attachment(
+        b"x", maintype="text", subtype="html", filename="Reset your password at https://evil.example/reset.html"
+    )
+    for name in ("see www.evil.example.html", "mailto:help@evil.example.html", "support@evil.example.html"):
+        raw.add_attachment(b"x", maintype="text", subtype="html", filename=name)
+    await world.deliver(raw.as_bytes())
+    plain = _sent(world).get_body(preferencelist=("plain",)).get_content()
+    assert "evil.example" not in plain and "www." not in plain and "@" not in plain.replace(world.owner.email, "")
+    # The only link left is the issue's own address.
+    assert [line for line in plain.splitlines() if "://" in line] == [issue_url(world.issue.display_key)]
+
+    world.notice_mail.reset_mock()
+    await _settings(world.db, {FROM_MATCH_KEY: "required"})
+    long_local = "click.here.to.verify.your.account." + "x" * 40
+    mismatch = _reply(world, message_id="<mismatch@example.com>")
+    mismatch.replace_header("From", f"Support Desk <{long_local}@lookalike.example>")
+    await world.deliver(mismatch.as_bytes())
+    notice = _sent(world)
+    text = "".join(notice.get_body(preferencelist=(kind,)).get_content() for kind in ("plain", "html"))
+    assert "lookalike.example" in text
+    assert long_local not in text and "Support Desk" not in text
+
+
+@pytest.mark.parametrize("cut", ["header_prefix", "header_block"])
+async def test_an_oversized_message_read_only_to_its_headers_still_gets_its_notice(world, monkeypatch, cut):
+    """HTTP and IMAP keep only the start of an oversized message: with the blank line, the block is known complete."""
+    await _settings(world.db, {FROM_MATCH_KEY: "required"})
+    monkeypatch.setattr(intake, "max_message_bytes", lambda: 1024)
+    full = _reply(world, from_addr=world.owner.email, body=BODY * 100).as_bytes()
+    start = parsing.header_prefix(full) if cut == "header_prefix" else parsing.header_block(full)
+    accepted = await intake.accept(world.db, start, size=len(full), trust_auth_results=True)
+    row = await world.db.get_one(InboundMessage, accepted.message_id)
+    assert (row.status, row.reason) == ("rejected", "too_large")
+    if cut == "header_prefix":
+        assert _sent(world)["To"].addresses[0].addr_spec == world.owner.email
+        assert row.sender_user_id == world.owner.id
+    else:
+        # A block without its blank line may be cut off: no notice, and nobody is named.
+        world.notice_mail.assert_not_called()
+        assert row.sender_user_id is None
+
+
+@pytest.mark.parametrize("refusal", ["foreign_from", "dmarc_fail", "reply_off"])
+async def test_a_core_refusal_runs_the_reply_checks_before_its_notice(world, monkeypatch, refusal):
+    """An oversized forgery with a leaked token is neither answered nor attributed to the owner."""
+    settings = {FROM_MATCH_KEY: "required", AUTHSERV_IDS_KEY: "mx.example.org"}
+    if refusal == "reply_off":
+        settings[REPLY_ENABLED_KEY] = "false"
+    await _settings(world.db, settings)
+    monkeypatch.setattr(intake, "max_message_bytes", lambda: 1024)
+    sender = FROM if refusal == "foreign_from" else world.owner.email
+    mail = _reply(world, from_addr=sender, body=BODY * 100)
+    if refusal == "dmarc_fail":
+        mail["Authentication-Results"] = "mx.example.org; dmarc=fail header.from=example.com"
+    accepted = await ingest(world.db, mail.as_bytes())
+    row = await world.db.get_one(InboundMessage, accepted.message_id)
+    assert (row.status, row.reason) == ("rejected", "too_large")
+    world.notice_mail.assert_not_called()
+    assert (row.sender_user_id, row.trust_level, row.notice_sent_at) == (None, None, None)
+
+
+async def test_a_core_refusal_records_the_trust_the_reply_checks_established(world, monkeypatch):
+    await _settings(world.db, {FROM_MATCH_KEY: "required", AUTHSERV_IDS_KEY: "mx.example.org"})
+    monkeypatch.setattr(intake, "max_message_bytes", lambda: 1024)
+    mail = _reply(world, from_addr=world.owner.email, body=BODY * 100)
+    mail["Authentication-Results"] = "mx.example.org; dmarc=pass header.from=example.com"
+    accepted = await ingest(world.db, mail.as_bytes())
+    row = await world.db.get_one(InboundMessage, accepted.message_id)
+    assert _sent(world)["To"].addresses[0].addr_spec == world.owner.email
+    assert (row.sender_user_id, row.trust_level) == (world.owner.id, "capability_verified")
+    assert row.auth_results["aligned_pass"] is True
