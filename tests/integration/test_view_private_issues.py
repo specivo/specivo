@@ -477,10 +477,12 @@ async def test_a_sibling_agent_holding_the_permission_gains_nothing_from_its_per
 
     The first agent's assignment is not its person's own, so the person does
     not see the issue and the sibling, bound to the person, does not either.
+    Both agents are asked in one batch, as the notification writer does, so
+    that what is found for the assignee cannot spill over to the sibling.
     """
     issue, assignee, sibling = await _assigned_agents(db_session, world, "plain", sibling_role="VPI Holder")
-    recipients = {u.id for u in await _svc.users_who_can_view(db_session, issue, [sibling.id])}
-    pairs = await _svc.visible_pairs(db_session, [(issue, sibling.id)])
+    recipients = {u.id for u in await _svc.users_who_can_view(db_session, issue, [assignee.id, sibling.id])}
+    pairs = await _svc.visible_pairs(db_session, [(issue, assignee.id), (issue, sibling.id)])
 
     assert sibling.id not in recipients
     assert (issue.id, sibling.id) not in pairs
