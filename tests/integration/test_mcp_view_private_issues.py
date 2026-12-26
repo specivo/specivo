@@ -21,7 +21,7 @@ from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
 from tests.integration.test_view_private_issues import build_world
 
-pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.serial]
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
 
 @pytest.fixture

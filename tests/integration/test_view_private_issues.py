@@ -7,16 +7,20 @@ Olive wrote (unassigned, so it is nobody else's own). Its readers:
 - ``plain``: ``view_issues`` only;
 - ``own_holder``: both permissions, visibility ``own``: the permission adds nothing;
 - ``group_holder``: the holder role, held through a user group;
+- ``mixed``: a direct ``view_issues`` membership plus the group's holder membership;
+- ``full``: a role with Full access (``*``), which holds every permission;
 - ``split``: a ``view_issues`` role plus a role with ``view_private_issues`` but no
   ``view_issues``: the permission counts only on a role that grants ``view_issues``;
 - ``agent_for_plain`` / ``agent_for_holder``: service accounts with the holder role,
   working for ``plain`` and for ``holder``. An agent sees no more than its person.
 
 Every central reader is checked: the cross-project and per-project clauses,
-the Python check, notification recipients, the search SQL, recurring patterns,
-and the REST and web issue list and issue page (the MCP tools in
-``test_mcp_view_private_issues``). The issue list's statement count is the same
-with and without the permission.
+the Python check, notification recipients, the search SQL (for agents too),
+recurring patterns, live updates, and the REST and web issue list and issue
+page (the MCP tools in ``test_mcp_view_private_issues``). On a public project
+neither a signed-in non-member nor an anonymous visitor reaches the
+permission, even when the Non member row holds it. The issue list's statement
+count is pinned, and is the same with and without the permission.
 """
 
 from __future__ import annotations
@@ -33,20 +37,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.issue import Issue
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
-from specivo.models.role import Role
+from specivo.models.role import Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
-from specivo.services import pattern_visibility
+from specivo.realtime.events import Audience
+from specivo.realtime.topics import Grant, TopicRef, audience_allows, authorise
+from specivo.services import acting_principal, pattern_visibility
+from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
+from specivo.services.anonymous_user_service import get_anonymous_user
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.issue_service import IssueService
-from specivo.services.permission_service import clear_role_cache
+from specivo.services.permission_service import Permission, clear_role_cache
 from specivo.services.search_service import SearchService
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
 from tests.factories.recurring_pattern import RecurringPatternFactory
-from tests.factories.user import TEST_PASSWORD, ServiceAccountFactory, UserFactory
+from tests.factories.user import TEST_PASSWORD, AdminUserFactory, ServiceAccountFactory, UserFactory
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="function"),
@@ -55,8 +63,10 @@ pytestmark = [
 ]
 
 _svc = IssueService()
+# The web issue list of a member, after a warm-up request; the permission adds a condition, not a query.
+ISSUE_LIST_STATEMENTS = 14
 _PRIVATE = ["view_issues", "view_private_issues"]
-_SEES = ("holder", "group_holder", "agent_for_holder")
+_SEES = ("holder", "group_holder", "mixed", "full", "agent_for_holder")
 _BLIND = ("plain", "own_holder", "split", "agent_for_plain")
 
 
@@ -147,8 +157,11 @@ async def build_world(db: AsyncSession) -> World:
     lone_private = await _role(db, "Private without view", ["view_private_issues"])
     await _join(db, project, [plain_role], user=olive)
 
+    full_role = await _role(db, "Full access", ["*"])
     for name, roles in (
         ("holder", [holder_role]),
+        ("full", [full_role]),
+        ("mixed", [plain_role]),
         ("plain", [plain_role]),
         ("own_holder", [own_role]),
         ("split", [plain_role, lone_private]),
@@ -161,6 +174,7 @@ async def build_world(db: AsyncSession) -> World:
     await db.flush()
     group_holder = await _person(db, w, "group_holder")
     db.add(UserGroupMember(group_id=group.id, user_id=group_holder.id))
+    db.add(UserGroupMember(group_id=group.id, user_id=w.users["mixed"].id))
     await _join(db, project, [holder_role], group=group)
 
     for name, person in (("agent_for_plain", "plain"), ("agent_for_holder", "holder")):
@@ -202,7 +216,7 @@ async def _cookies(client: AsyncClient, name: str) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-_PEOPLE_SEE = ("holder", "group_holder")
+_PEOPLE_SEE = ("holder", "group_holder", "mixed", "full")
 _PEOPLE_BLIND = ("plain", "own_holder", "split")
 
 
@@ -221,26 +235,105 @@ async def test_central_rules_agree(db_session: AsyncSession, world: World, name:
 
 
 async def test_notification_recipients_follow_the_rule(db_session: AsyncSession, world: World) -> None:
-    ids = [world.users[n].id for n in (*_PEOPLE_SEE, *_PEOPLE_BLIND)] + [world.olive.id]
+    agents = ("agent_for_plain", "agent_for_holder")
+    ids = [world.users[n].id for n in (*_PEOPLE_SEE, *_PEOPLE_BLIND, *agents)] + [world.olive.id]
     recipients = await _svc.users_who_can_view(db_session, world.priv, ids)
-    assert {u.login for u in recipients} == {"vpi_holder", "vpi_group_holder", "vpi_olive"}
+    # An agent hears only about what its person sees.
+    assert {u.login for u in recipients} == {f"vpi_{n}" for n in (*_PEOPLE_SEE, "agent_for_holder", "olive")}
     # A role that shows only its holder's own issues shows nothing of Olive's.
     everyone = await _svc.users_who_can_view(db_session, world.pub, ids)
-    assert {u.login for u in everyone} == {f"vpi_{n}" for n in ("holder", "group_holder", "plain", "split", "olive")}
+    assert {u.login for u in everyone} == {f"vpi_{n}" for n in (*_PEOPLE_SEE, "plain", "split", "olive", *agents)}
+
+
+async def _search_ids(db: AsyncSession, user: User, project: Project) -> set[int]:
+    """Issue ids of *project* the search visibility SQL admits for *user*."""
+    search = SearchService()
+    params = await search._visibility_params(db, user)
+    sql = (
+        f"{search._visibility_cte_sql(user)}\n"
+        f"SELECT i.id FROM issues i WHERE i.project_id = :pid {search._issue_visibility_cte_clause(user)}"
+    )
+    return {row[0] for row in await db.execute(text(sql), {**params, "pid": project.id})}
 
 
 async def test_search_sql_follows_the_rule(db_session: AsyncSession, world: World) -> None:
-    search = SearchService()
     for name in _PEOPLE_SEE + _PEOPLE_BLIND:
-        user = world.users[name]
-        params = await search._visibility_params(db_session, user)
-        sql = (
-            f"{search._visibility_cte_sql(user)}\n"
-            f"SELECT i.id FROM issues i WHERE i.project_id = :pid {search._issue_visibility_cte_clause(user)}"
-        )
-        ids = {row[0] for row in await db_session.execute(text(sql), {**params, "pid": world.project.id})}
+        ids = await _search_ids(db_session, world.users[name], world.project)
         assert (world.pub.id in ids) is (name != "own_holder"), name
         assert (world.priv.id in ids) is (name in _PEOPLE_SEE), name
+
+
+@pytest.mark.parametrize(("name", "sees"), [("agent_for_holder", True), ("agent_for_plain", False)])
+async def test_search_sql_binds_an_agent_to_its_person(
+    db_session: AsyncSession, world: World, name: str, sees: bool
+) -> None:
+    agent = world.users[name]
+    with acting_principal.as_account(agent):
+        ids = await _search_ids(db_session, agent, world.project)
+    assert world.pub.id in ids
+    assert (world.priv.id in ids) is sees
+
+
+@pytest.mark.parametrize(
+    ("name", "sees"),
+    [("holder", True), ("agent_for_holder", True), ("plain", False), ("agent_for_plain", False), ("own_holder", False)],
+)
+async def test_live_updates_follow_the_rule(db_session: AsyncSession, world: World, name: str, sees: bool) -> None:
+    user = world.users[name]
+    grant = await authorise(db_session, user.id, TopicRef("project", world.project.key))
+    assert isinstance(grant, Grant)
+    private = Audience(project_id=world.project.id, is_private=True, authored_by=(world.olive.id, None))
+    assert audience_allows(grant, user.id, private) is sees
+    public = Audience(project_id=world.project.id, authored_by=(world.olive.id, None))
+    assert audience_allows(grant, user.id, public) is (name != "own_holder")
+    note = Audience(
+        project_id=world.project.id,
+        private_note=True,
+        note_author_id=world.olive.id,
+        authored_by=(world.olive.id, None),
+    )
+    # A private note still needs view_private_notes, which none of these roles grant.
+    assert audience_allows(grant, user.id, note) is False
+
+
+async def test_archived_project_keeps_the_rule(db_session: AsyncSession, world: World) -> None:
+    world.project.status = 9
+    await db_session.commit()
+    clear_role_cache(db_session)
+    for name in ("holder", "plain"):
+        clause = await _svc.visible_issues_clause(db_session, world.users[name])
+        ids = set(await db_session.scalars(select(Issue.id).where(Issue.project_id == world.project.id, clause)))
+        pub_seen = world.pub.id in ids
+        # Whatever an archived project shows, a holder sees its private issue exactly when its public one.
+        assert (world.priv.id in ids) is (pub_seen and name == "holder"), name
+
+
+async def test_public_project_non_members_never_reach_the_permission(db_session: AsyncSession, world: World) -> None:
+    admin = AdminUserFactory.build(login="vpi_admin", status="active")
+    outsider = UserFactory.build(login="vpi_outsider", status="active")
+    db_session.add_all([admin, outsider])
+    world.project.is_public = True
+    await db_session.flush()
+    non_member = await db_session.scalar(select(Role).where(Role.builtin == RoleBuiltin.NON_MEMBER))
+    assert non_member is not None
+    # Written past the role editor's ceiling: the rule ignores it on the Non member role anyway.
+    non_member.permissions = ["view_issues", "view_private_issues"]
+    await set_anonymous_permissions(db_session, world.project, [Permission.VIEW_ISSUES], admin)
+    await set_anonymous_access_enabled(db_session, True, admin, confirmed_projects=[world.project.key])
+    await db_session.commit()
+    clear_role_cache(db_session)
+    anonymous = await get_anonymous_user(db_session)
+    assert anonymous is not None
+    for reader in (outsider, anonymous):
+        cross = await _svc.visible_issues_clause(db_session, reader)
+        per_project = await _svc.project_visible_issues_clause(db_session, reader, world.project)
+        for clause in (cross, per_project):
+            ids = set(await db_session.scalars(select(Issue.id).where(Issue.project_id == world.project.id, clause)))
+            assert ids == {world.pub.id}, reader.login
+        assert await _svc.is_visible(db_session, world.priv, reader) is False
+        assert await _search_ids(db_session, reader, world.project) == {world.pub.id}, reader.login
+    recipients = await _svc.users_who_can_view(db_session, world.priv, [outsider.id])
+    assert recipients == []
 
 
 async def test_private_recurring_patterns_follow_the_rule(db_session: AsyncSession, world: World) -> None:
@@ -279,6 +372,9 @@ async def test_rest_list_and_detail(client: AsyncClient, world: World, name: str
 
 async def test_rest_key_limited_to_another_project_sees_nothing(client: AsyncClient, world: World) -> None:
     headers = await _bearer(client, world, "holder_limited")
+    listed = await client.get(f"/api/v1/projects/{world.project.key}/issues/?status=all", headers=headers)
+    assert listed.status_code in (403, 404) or world.pub.display_key not in listed.text
+    assert world.priv.display_key not in listed.text
     detail = await client.get(f"/api/v1/issues/{world.priv.display_key}/", headers=headers)
     assert detail.status_code == 404
 
@@ -306,4 +402,4 @@ async def test_issue_list_statement_count_does_not_change(
             resp = await client.get(url, cookies=cookies)
         assert resp.status_code == 200
         counts[name] = len(statements)
-    assert counts["holder"] == counts["plain"], counts
+    assert counts["holder"] == counts["plain"] == ISSUE_LIST_STATEMENTS, counts
