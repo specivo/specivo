@@ -150,15 +150,25 @@ async def check_on_save(
 async def _check_privacy(
     session: AsyncSession, project: Project, tracker: Tracker, block: IssueMirrorSettings, actor: User
 ) -> None:
+    """A privacy other than the tracker's default needs ``set_issues_private``.
+
+    The actor's own, and for an agent working for a person, the person's too
+    (``agent_write_guard.issue_privacy``, which audits the refusal); either
+    refusal is a field error on ``private``.
+    """
     if block.private == tracker.private_by_default:
         return
+    from specivo.services import agent_write_guard
+    from specivo.services.acting_principal import OnBehalfOfError
     from specivo.services.permission_service import Permission, check_permission
 
+    message = _("Choosing a privacy other than the tracker's default needs the permission to set issue privacy.")
     if not await check_permission(actor, project.id, Permission.SET_ISSUES_PRIVATE, session):
-        raise ValidationError(
-            _("Choosing a privacy other than the tracker's default needs the permission to set issue privacy."),
-            field=f"{_FIELD}.private",
-        )
+        raise ValidationError(message, field=f"{_FIELD}.private")
+    try:
+        await agent_write_guard.issue_privacy(session, actor, project.id)
+    except OnBehalfOfError as exc:
+        raise ValidationError(message, field=f"{_FIELD}.private") from exc
 
 
 async def _check_people(

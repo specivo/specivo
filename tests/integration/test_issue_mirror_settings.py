@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from sqlalchemy import select
 
@@ -9,10 +11,12 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.api_key_service import ApiKeyService
 from specivo.services.external_images import ExternalImagesMode, ExternalImagesPolicy
 from specivo.services.issue_mirror import images
 from specivo.services.issue_mirror.status import mirror_status_for
-from tests.factories.user import UserFactory
+from specivo.services.permission_service import clear_role_cache
+from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.fixtures.forge_hooks import issues_payload
 from tests.integration import issue_mirror_support as support
 from tests.integration.issue_mirror_support import (
@@ -128,6 +132,30 @@ class TestSettings:
         clear_role_cache(db_session)
         body = await connect(client, db_session, mirror, mirror_block=block(mirror, private=True), expect=422)
         assert "settings.issue_mirror.private" in str(body)
+
+    async def test_an_agent_whose_person_cannot_set_privacy_is_refused(self, client, db_session, mirror):
+        # The person manages the project but may not set issue privacy; the agent may.
+        person_role = Role(
+            name="Ghm Setup", permissions=["view_issues", "add_issues", "manage_project"], issues_visibility="all"
+        )
+        manager_role = (await db_session.execute(select(Role).where(Role.name == "Ghm Manager"))).scalar_one()
+        person = UserFactory.build(login="ghm_carol", email="carol@example.com")
+        db_session.add_all([person_role, person])
+        await db_session.flush()
+        agent = ServiceAccountFactory.build(login="ghm_agent", status="active", works_for_id=person.id)
+        db_session.add(agent)
+        await db_session.flush()
+        await support.grant(db_session, person, mirror.project, person_role)
+        await support.grant(db_session, agent, mirror.project, manager_role)
+        _key, raw = await ApiKeyService().create_key(db_session, agent.id, "ghm-agent", check_scope_access=False)
+        await db_session.commit()
+        clear_role_cache(db_session)
+        as_agent = replace(mirror, headers={"Authorization": f"Bearer {raw}"})
+
+        body = await connect(client, db_session, as_agent, mirror_block=block(mirror, private=True), expect=422)
+        assert "settings.issue_mirror.private" in str(body)
+        # The tracker's own default needs no privacy permission: the same agent saves it.
+        assert await connect(client, db_session, as_agent, mirror_block=block(mirror))
 
     async def test_audit_rows_for_on_and_changed(self, client, db_session, mirror):
         integration = await connect(client, db_session, mirror)
