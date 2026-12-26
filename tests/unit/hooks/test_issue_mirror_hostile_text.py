@@ -145,11 +145,6 @@ class TestUnicodeInTitles:
     def test_a_title_of_spaces_falls_back(self):
         assert mirror_text.subject(_event(title=" \t\n  "), "github") == "GitHub issue #8"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="LOW finding: a title made only of format characters (zero-width, bidi) is kept as an "
-        "invisible subject instead of the 'GitHub issue #<n>' fallback",
-    )
     def test_a_title_of_only_invisible_characters_falls_back(self):
         assert mirror_text.subject(_event(title="​‍‮⁦"), "github") == "GitHub issue #8"
 

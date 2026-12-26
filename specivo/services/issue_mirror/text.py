@@ -21,6 +21,7 @@ A public repository lets anyone write text that ends up in the tracker. So:
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from specivo.core.constants import ISSUE_MIRROR_SUBJECT_MAX_CHARS
@@ -62,9 +63,13 @@ def profile_url(host: str, login: str | None) -> str | None:
 
 
 def subject(event: ForgeIssueEvent, provider: str) -> str:
-    """The issue's subject: the title neutralised and cut, or "GitHub issue #<n>" for a blank one."""
+    """The issue's subject: the title neutralised and cut, or "GitHub issue #<n>" for a blank one.
+
+    A title is blank when nothing in it shows: only spaces, control and
+    format characters (zero-width, bidi marks).
+    """
     title = " ".join(event.title.split())
-    if not title:
+    if not any(unicodedata.category(char)[0] not in "CZ" for char in title):
         return _("{provider} issue #{number}").format(provider=provider_label(provider), number=event.number)
     return neutralise_mentions(title)[:ISSUE_MIRROR_SUBJECT_MAX_CHARS]
 
