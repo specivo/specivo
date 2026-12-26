@@ -308,6 +308,11 @@ class RepositoryIntegrationService:
                 session, project_id, data.automation_role_id, actor=actor, request=request
             )
             await self._after_mirror_save(session, integration, None, block, git, actor=actor, request=request)
+        elif block is not None:
+            # Stored switched off: it still names only people the saver may see.
+            from specivo.services.issue_mirror.settings_checks import check_named_people
+
+            await check_named_people(session, block, actor)
         await session.refresh(integration)
         logger.info("Repository integration %d created for project %d (%s)", integration.id, project_id, data.provider)
         return integration, raw_secret
