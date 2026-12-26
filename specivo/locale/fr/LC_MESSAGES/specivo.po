@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-26 00:42+0100\n"
+"POT-Creation-Date: 2026-12-26 01:43+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <l10n@specivo.app>\n"
 "Language: fr\n"
@@ -1521,7 +1521,7 @@ msgstr ""
 "fournisseur d'identité, il n'y a donc pas de mot de passe à modifier ici."
 
 #: specivo/services/auth_service.py:965
-#: specivo/services/email_change_service.py:201
+#: specivo/services/email_change_service.py:202
 msgid "Current password is incorrect"
 msgstr "Le mot de passe actuel est incorrect"
 
@@ -1544,25 +1544,25 @@ msgstr ""
 "La révocation des flux de calendrier d'une autre personne nécessite une "
 "session connectée dans un navigateur."
 
-#: specivo/services/calendar_feed_service.py:137
+#: specivo/services/calendar_feed_service.py:138
 msgid "Turning calendar feeds on needs a signed-in browser session."
 msgstr ""
 "L'activation des flux de calendrier nécessite une session connectée dans "
 "un navigateur."
 
-#: specivo/services/calendar_feed_service.py:160
+#: specivo/services/calendar_feed_service.py:161
 #: specivo/templates/themes/default/pages/my/calendar_feeds.html:23
 msgid "Calendar feeds are turned off on this instance."
 msgstr "Les flux de calendrier sont désactivés sur cette instance."
 
-#: specivo/services/calendar_feed_service.py:232
-#: specivo/services/calendar_feed_service.py:322
+#: specivo/services/calendar_feed_service.py:233
+#: specivo/services/calendar_feed_service.py:323
 msgid "Creating or rotating a calendar feed needs a signed-in browser session."
 msgstr ""
 "La création ou le renouvellement d'un flux de calendrier nécessite une "
 "session connectée dans un navigateur."
 
-#: specivo/services/calendar_feed_service.py:274
+#: specivo/services/calendar_feed_service.py:275
 #: specivo/templates/themes/default/pages/my/calendar_feeds.html:22
 #, python-format
 msgid "You have %(count)d calendar feeds, the most allowed. Revoke one first."
@@ -2384,11 +2384,11 @@ msgstr ""
 "Indiquez au plus %(count)s décideurs, en comptant les personnes que vous "
 "ne voyez pas."
 
-#: specivo/services/email_change_service.py:194
+#: specivo/services/email_change_service.py:195
 msgid "This account cannot change its email address here."
 msgstr "Ce compte ne peut pas modifier son adresse e-mail ici."
 
-#: specivo/services/email_change_service.py:196
+#: specivo/services/email_change_service.py:197
 #: specivo/templates/themes/default/pages/auth/profile.html:163
 msgid ""
 "Your email address is managed by your identity provider. Change it at "
@@ -2397,7 +2397,7 @@ msgstr ""
 "Votre adresse e-mail est gérée par votre fournisseur d'identité. "
 "Modifiez-la auprès de votre fournisseur d'identité."
 
-#: specivo/services/email_change_service.py:199
+#: specivo/services/email_change_service.py:200
 msgid ""
 "Sign in again with your identity provider, then request the change within"
 " five minutes."
@@ -2405,33 +2405,33 @@ msgstr ""
 "Reconnectez-vous avec votre fournisseur d'identité, puis demandez la "
 "modification dans les cinq minutes."
 
-#: specivo/services/email_change_service.py:202 specivo/web/pages/admin.py:327
+#: specivo/services/email_change_service.py:203 specivo/web/pages/admin.py:327
 msgid "Enter a valid email address."
 msgstr "Saisissez une adresse e-mail valide."
 
-#: specivo/services/email_change_service.py:203
+#: specivo/services/email_change_service.py:204
 msgid "This is already your email address."
 msgstr "C'est déjà votre adresse e-mail."
 
-#: specivo/services/email_change_service.py:204
+#: specivo/services/email_change_service.py:205
 msgid "There is no pending email change."
 msgstr "Aucune modification d'adresse e-mail n'est en attente."
 
-#: specivo/services/email_change_service.py:205
+#: specivo/services/email_change_service.py:206
 msgid "Too many email change requests. Please try again later."
 msgstr ""
 "Trop de demandes de modification d'adresse e-mail. Veuillez réessayer "
 "plus tard."
 
-#: specivo/services/email_change_service.py:206
+#: specivo/services/email_change_service.py:207
 msgid "This confirmation link is not valid."
 msgstr "Ce lien de confirmation n'est pas valide."
 
-#: specivo/services/email_change_service.py:207
+#: specivo/services/email_change_service.py:208
 msgid "This confirmation link has already been used."
 msgstr "Ce lien de confirmation a déjà été utilisé."
 
-#: specivo/services/email_change_service.py:209
+#: specivo/services/email_change_service.py:210
 msgid ""
 "This confirmation link is no longer valid. Use the most recent link, or "
 "request the change again."
@@ -2439,11 +2439,11 @@ msgstr ""
 "Ce lien de confirmation n'est plus valide. Utilisez le lien le plus "
 "récent, ou demandez à nouveau la modification."
 
-#: specivo/services/email_change_service.py:211
+#: specivo/services/email_change_service.py:212
 msgid "This confirmation link has expired. Request the change again."
 msgstr "Ce lien de confirmation a expiré. Demandez à nouveau la modification."
 
-#: specivo/services/email_change_service.py:213
+#: specivo/services/email_change_service.py:214
 msgid ""
 "This email address is now used by another account. Your address was not "
 "changed."
@@ -2451,21 +2451,21 @@ msgstr ""
 "Cette adresse e-mail est désormais utilisée par un autre compte. Votre "
 "adresse n'a pas été modifiée."
 
-#: specivo/services/email_change_service.py:216
+#: specivo/services/email_change_service.py:217
 msgid "The email address could not be changed. Please try again."
 msgstr "L'adresse e-mail n'a pas pu être modifiée. Veuillez réessayer."
 
-#: specivo/services/email_change_service.py:312
+#: specivo/services/email_change_service.py:313
 #, python-format
 msgid "Hi %(name)s,"
 msgstr "Bonjour %(name)s,"
 
-#: specivo/services/email_change_service.py:556
+#: specivo/services/email_change_service.py:557
 #, python-format
 msgid "Confirm your new email address for %(brand)s"
 msgstr "Confirmez votre nouvelle adresse e-mail pour %(brand)s"
 
-#: specivo/services/email_change_service.py:560
+#: specivo/services/email_change_service.py:561
 #, python-format
 msgid ""
 "Someone, hopefully you, asked to use this address for the %(brand)s "
@@ -2476,7 +2476,7 @@ msgstr ""
 "compte %(login)s de %(brand)s. Confirmez la modification pour en faire "
 "l'adresse e-mail du compte."
 
-#: specivo/services/email_change_service.py:565
+#: specivo/services/email_change_service.py:566
 #, python-format
 msgid ""
 "This link expires in %(hours)s hours. Only the most recent link works. "
@@ -2486,25 +2486,25 @@ msgstr ""
 "fonctionne. Tant que vous n'avez pas confirmé, le compte conserve son "
 "adresse actuelle."
 
-#: specivo/services/email_change_service.py:569
+#: specivo/services/email_change_service.py:570
 msgid "If you did not ask for this, ignore this email. Nothing changes."
 msgstr ""
 "Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail. Rien"
 " ne change."
 
-#: specivo/services/email_change_service.py:572
+#: specivo/services/email_change_service.py:573
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:3
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:16
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:48
 msgid "Confirm email address"
 msgstr "Confirmer l'adresse e-mail"
 
-#: specivo/services/email_change_service.py:579
+#: specivo/services/email_change_service.py:580
 #, python-format
 msgid "Someone tried to use your email address on %(brand)s"
 msgstr "Quelqu'un a essayé d'utiliser votre adresse e-mail sur %(brand)s"
 
-#: specivo/services/email_change_service.py:583
+#: specivo/services/email_change_service.py:584
 #, python-format
 msgid ""
 "Someone tried to use this address for another %(brand)s account. This "
@@ -2514,7 +2514,7 @@ msgstr ""
 "%(brand)s. Cette adresse appartient déjà à votre compte, rien n'a donc "
 "été modifié."
 
-#: specivo/services/email_change_service.py:588
+#: specivo/services/email_change_service.py:589
 msgid ""
 "If it was you, sign in to the account that already uses this address. If "
 "you have forgotten its password, reset it here:"
@@ -2522,27 +2522,27 @@ msgstr ""
 "Si c'était vous, connectez-vous au compte qui utilise déjà cette adresse."
 " Si vous avez oublié son mot de passe, réinitialisez-le ici :"
 
-#: specivo/services/email_change_service.py:591
+#: specivo/services/email_change_service.py:592
 msgid "If you do not recognise this, you can ignore this email."
 msgstr "Si vous ne reconnaissez pas cette action, vous pouvez ignorer cet e-mail."
 
-#: specivo/services/email_change_service.py:594
-#: specivo/services/email_change_service.py:746
+#: specivo/services/email_change_service.py:595
+#: specivo/services/email_change_service.py:747
 msgid "Reset password"
 msgstr "Réinitialiser le mot de passe"
 
-#: specivo/services/email_change_service.py:733
-#: specivo/services/email_change_service.py:844
+#: specivo/services/email_change_service.py:734
+#: specivo/services/email_change_service.py:845
 #, python-format
 msgid "Your %(brand)s email address was changed"
 msgstr "Votre adresse e-mail %(brand)s a été modifiée"
 
-#: specivo/services/email_change_service.py:736
+#: specivo/services/email_change_service.py:737
 #, python-format
 msgid "Your %(brand)s email was changed to %(address)s."
 msgstr "Votre adresse e-mail %(brand)s a été remplacée par %(address)s."
 
-#: specivo/services/email_change_service.py:739
+#: specivo/services/email_change_service.py:740
 #, python-format
 msgid ""
 "If you did not do this, reset your password straight away and contact an "
@@ -2555,12 +2555,12 @@ msgstr ""
 "désormais vers la nouvelle adresse : un administrateur devra peut-être "
 "d'abord rétablir votre adresse."
 
-#: specivo/services/email_change_service.py:807
-#: specivo/services/email_change_service.py:819 specivo/web/pages/admin.py:329
+#: specivo/services/email_change_service.py:808
+#: specivo/services/email_change_service.py:820 specivo/web/pages/admin.py:329
 msgid "A user with this email already exists"
 msgstr "Un utilisateur avec cette adresse e-mail existe déjà"
 
-#: specivo/services/email_change_service.py:848
+#: specivo/services/email_change_service.py:849
 #, python-format
 msgid ""
 "An administrator changed the email address of your %(brand)s account "
@@ -2569,7 +2569,7 @@ msgstr ""
 "Un administrateur a remplacé l'adresse e-mail de votre compte %(login)s "
 "de %(brand)s par %(address)s."
 
-#: specivo/services/email_change_service.py:852
+#: specivo/services/email_change_service.py:853
 #, python-format
 msgid "If you did not expect this, contact an administrator of %(brand)s."
 msgstr "Si vous ne vous y attendiez pas, contactez un administrateur de %(brand)s."
@@ -2603,7 +2603,7 @@ msgstr ""
 "L'extrait est lié ou cité ; supprimez d'abord ses liens, la source de "
 "décision et les actions à mener."
 
-#: specivo/services/external_images.py:212
+#: specivo/services/external_images.py:213
 #, python-format
 msgid ""
 "%(value)s is not a site. Write the scheme and the host only, like "
@@ -2612,12 +2612,12 @@ msgstr ""
 "%(value)s n'est pas un site. Indiquez seulement le schéma et l'hôte, par "
 "exemple https://images.example.com."
 
-#: specivo/services/external_images.py:226
+#: specivo/services/external_images.py:227
 #, python-format
 msgid "%(value)s has an invalid port."
 msgstr "%(value)s a un port non valide."
 
-#: specivo/services/external_images.py:234
+#: specivo/services/external_images.py:235
 #, python-format
 msgid ""
 "%(value)s: a wildcard may only stand for the subdomains of a site, as in "
@@ -2626,37 +2626,37 @@ msgstr ""
 "%(value)s : un joker ne peut représenter que les sous-domaines d'un site,"
 " comme dans https://*.example.com."
 
-#: specivo/services/external_images.py:239
+#: specivo/services/external_images.py:240
 #, python-format
 msgid "%(value)s would allow images from a whole top-level domain. Name the site."
 msgstr ""
 "%(value)s autoriserait les images de tout un domaine de premier niveau. "
 "Indiquez le site."
 
-#: specivo/services/external_images.py:245
-#: specivo/services/external_images.py:248
+#: specivo/services/external_images.py:246
+#: specivo/services/external_images.py:249
 #, python-format
 msgid "%(value)s does not name a valid host."
 msgstr "%(value)s n'indique pas un hôte valide."
 
-#: specivo/services/external_images.py:267
+#: specivo/services/external_images.py:268
 #, python-format
 msgid "An entry is longer than %(count)d characters."
 msgstr "Une entrée dépasse %(count)d caractères."
 
-#: specivo/services/external_images.py:278
+#: specivo/services/external_images.py:279
 #, python-format
 msgid "%(count)d more entry is not a site."
 msgid_plural "%(count)d more entries are not sites."
 msgstr[0] "%(count)d autre entrée n'est pas un site."
 msgstr[1] "%(count)d autres entrées ne sont pas des sites."
 
-#: specivo/services/external_images.py:282
+#: specivo/services/external_images.py:283
 #, python-format
 msgid "The list may hold at most %(count)d sites."
 msgstr "La liste peut contenir au plus %(count)d sites."
 
-#: specivo/services/external_images.py:292
+#: specivo/services/external_images.py:293
 #, python-format
 msgid ""
 "%(site)s is plain http: readers on https pages get a mixed-content "
@@ -2666,7 +2666,7 @@ msgstr ""
 "un avertissement de contenu mixte, et l'image peut être modifiée en "
 "chemin."
 
-#: specivo/services/external_images.py:300
+#: specivo/services/external_images.py:301
 #, python-format
 msgid ""
 "%(site)s allows every subdomain of %(domain)s. If others can create "
@@ -2677,15 +2677,15 @@ msgstr ""
 "peuvent y créer des sous-domaines (stockage cloud, pages hébergées), "
 "n'importe qui peut y servir des images ; préférez des hôtes exacts."
 
-#: specivo/services/external_images.py:319
+#: specivo/services/external_images.py:320
 msgid "Choose what happens to images from other sites."
 msgstr "Choisissez ce qui arrive aux images d'autres sites."
 
-#: specivo/services/external_images.py:322
+#: specivo/services/external_images.py:323
 msgid "Name at least one site, or block images from other sites."
 msgstr "Indiquez au moins un site, ou bloquez les images d'autres sites."
 
-#: specivo/services/external_images.py:456
+#: specivo/services/external_images.py:458
 msgid "Allowing images from more sites needs a signed-in browser session."
 msgstr ""
 "Autoriser les images de sites supplémentaires nécessite une session de "

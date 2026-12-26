@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-26 00:42+0100\n"
+"POT-Creation-Date: 2026-12-26 01:43+0100\n"
 "PO-Revision-Date: 2026-06-16 00:53+0200\n"
 "Last-Translator: Specivo Team\n"
 "Language: th\n"
@@ -1456,7 +1456,7 @@ msgstr ""
 "จึงไม่มีรหัสผ่านให้เปลี่ยนที่นี่"
 
 #: specivo/services/auth_service.py:965
-#: specivo/services/email_change_service.py:201
+#: specivo/services/email_change_service.py:202
 msgid "Current password is incorrect"
 msgstr "รหัสผ่านปัจจุบันไม่ถูกต้อง"
 
@@ -1477,21 +1477,21 @@ msgid ""
 "session."
 msgstr "การเพิกถอนฟีดปฏิทินของผู้อื่นต้องใช้เซสชันเบราว์เซอร์ที่เข้าสู่ระบบอยู่"
 
-#: specivo/services/calendar_feed_service.py:137
+#: specivo/services/calendar_feed_service.py:138
 msgid "Turning calendar feeds on needs a signed-in browser session."
 msgstr "การเปิดฟีดปฏิทินต้องใช้เซสชันเบราว์เซอร์ที่เข้าสู่ระบบอยู่"
 
-#: specivo/services/calendar_feed_service.py:160
+#: specivo/services/calendar_feed_service.py:161
 #: specivo/templates/themes/default/pages/my/calendar_feeds.html:23
 msgid "Calendar feeds are turned off on this instance."
 msgstr "ฟีดปฏิทินถูกปิดในระบบนี้"
 
-#: specivo/services/calendar_feed_service.py:232
-#: specivo/services/calendar_feed_service.py:322
+#: specivo/services/calendar_feed_service.py:233
+#: specivo/services/calendar_feed_service.py:323
 msgid "Creating or rotating a calendar feed needs a signed-in browser session."
 msgstr "การสร้างหรือเปลี่ยนที่อยู่ฟีดปฏิทินต้องใช้เซสชันเบราว์เซอร์ที่เข้าสู่ระบบอยู่"
 
-#: specivo/services/calendar_feed_service.py:274
+#: specivo/services/calendar_feed_service.py:275
 #: specivo/templates/themes/default/pages/my/calendar_feeds.html:22
 #, python-format
 msgid "You have %(count)d calendar feeds, the most allowed. Revoke one first."
@@ -2298,11 +2298,11 @@ msgstr "ไม่รู้จักผู้ใช้: %(login)s"
 msgid "Name at most %(count)s deciders, counting the people you cannot see."
 msgstr "ระบุผู้ตัดสินใจได้ไม่เกิน %(count)s คน รวมผู้ที่คุณมองไม่เห็นด้วย"
 
-#: specivo/services/email_change_service.py:194
+#: specivo/services/email_change_service.py:195
 msgid "This account cannot change its email address here."
 msgstr "บัญชีนี้ไม่สามารถเปลี่ยนที่อยู่อีเมลที่นี่ได้"
 
-#: specivo/services/email_change_service.py:196
+#: specivo/services/email_change_service.py:197
 #: specivo/templates/themes/default/pages/auth/profile.html:163
 msgid ""
 "Your email address is managed by your identity provider. Change it at "
@@ -2311,67 +2311,67 @@ msgstr ""
 "ที่อยู่อีเมลของคุณจัดการโดยผู้ให้บริการข้อมูลประจำตัว "
 "โปรดเปลี่ยนที่ผู้ให้บริการข้อมูลประจำตัวของคุณ"
 
-#: specivo/services/email_change_service.py:199
+#: specivo/services/email_change_service.py:200
 msgid ""
 "Sign in again with your identity provider, then request the change within"
 " five minutes."
 msgstr "ลงชื่อเข้าใช้ใหม่ผ่านผู้ให้บริการข้อมูลประจำตัว แล้วขอเปลี่ยนภายในห้านาที"
 
-#: specivo/services/email_change_service.py:202 specivo/web/pages/admin.py:327
+#: specivo/services/email_change_service.py:203 specivo/web/pages/admin.py:327
 msgid "Enter a valid email address."
 msgstr "กรอกที่อยู่อีเมลที่ถูกต้อง"
 
-#: specivo/services/email_change_service.py:203
+#: specivo/services/email_change_service.py:204
 msgid "This is already your email address."
 msgstr "นี่คือที่อยู่อีเมลของคุณอยู่แล้ว"
 
-#: specivo/services/email_change_service.py:204
+#: specivo/services/email_change_service.py:205
 msgid "There is no pending email change."
 msgstr "ไม่มีการเปลี่ยนอีเมลที่รอดำเนินการ"
 
-#: specivo/services/email_change_service.py:205
+#: specivo/services/email_change_service.py:206
 msgid "Too many email change requests. Please try again later."
 msgstr "มีคำขอเปลี่ยนอีเมลมากเกินไป โปรดลองอีกครั้งในภายหลัง"
 
-#: specivo/services/email_change_service.py:206
+#: specivo/services/email_change_service.py:207
 msgid "This confirmation link is not valid."
 msgstr "ลิงก์ยืนยันนี้ไม่ถูกต้อง"
 
-#: specivo/services/email_change_service.py:207
+#: specivo/services/email_change_service.py:208
 msgid "This confirmation link has already been used."
 msgstr "ลิงก์ยืนยันนี้ถูกใช้ไปแล้ว"
 
-#: specivo/services/email_change_service.py:209
+#: specivo/services/email_change_service.py:210
 msgid ""
 "This confirmation link is no longer valid. Use the most recent link, or "
 "request the change again."
 msgstr "ลิงก์ยืนยันนี้ใช้ไม่ได้แล้ว โปรดใช้ลิงก์ล่าสุด หรือขอเปลี่ยนอีกครั้ง"
 
-#: specivo/services/email_change_service.py:211
+#: specivo/services/email_change_service.py:212
 msgid "This confirmation link has expired. Request the change again."
 msgstr "ลิงก์ยืนยันนี้หมดอายุแล้ว โปรดขอเปลี่ยนอีกครั้ง"
 
-#: specivo/services/email_change_service.py:213
+#: specivo/services/email_change_service.py:214
 msgid ""
 "This email address is now used by another account. Your address was not "
 "changed."
 msgstr "ที่อยู่อีเมลนี้ถูกใช้โดยบัญชีอื่นแล้ว ที่อยู่ของคุณไม่ได้ถูกเปลี่ยน"
 
-#: specivo/services/email_change_service.py:216
+#: specivo/services/email_change_service.py:217
 msgid "The email address could not be changed. Please try again."
 msgstr "ไม่สามารถเปลี่ยนที่อยู่อีเมลได้ โปรดลองอีกครั้ง"
 
-#: specivo/services/email_change_service.py:312
+#: specivo/services/email_change_service.py:313
 #, python-format
 msgid "Hi %(name)s,"
 msgstr "สวัสดี %(name)s"
 
-#: specivo/services/email_change_service.py:556
+#: specivo/services/email_change_service.py:557
 #, python-format
 msgid "Confirm your new email address for %(brand)s"
 msgstr "ยืนยันที่อยู่อีเมลใหม่ของคุณสำหรับ %(brand)s"
 
-#: specivo/services/email_change_service.py:560
+#: specivo/services/email_change_service.py:561
 #, python-format
 msgid ""
 "Someone, hopefully you, asked to use this address for the %(brand)s "
@@ -2381,7 +2381,7 @@ msgstr ""
 "มีผู้ขอใช้ที่อยู่นี้สำหรับบัญชี %(login)s ของ %(brand)s "
 "(หวังว่าจะเป็นคุณ) โปรดยืนยันการเปลี่ยนเพื่อให้เป็นที่อยู่อีเมลของบัญชี"
 
-#: specivo/services/email_change_service.py:565
+#: specivo/services/email_change_service.py:566
 #, python-format
 msgid ""
 "This link expires in %(hours)s hours. Only the most recent link works. "
@@ -2390,23 +2390,23 @@ msgstr ""
 "ลิงก์นี้หมดอายุใน %(hours)s ชั่วโมง ใช้ได้เฉพาะลิงก์ล่าสุดเท่านั้น "
 "จนกว่าคุณจะยืนยัน บัญชีจะยังใช้ที่อยู่ปัจจุบัน"
 
-#: specivo/services/email_change_service.py:569
+#: specivo/services/email_change_service.py:570
 msgid "If you did not ask for this, ignore this email. Nothing changes."
 msgstr "หากคุณไม่ได้ขอ โปรดละเว้นอีเมลนี้ จะไม่มีอะไรเปลี่ยนแปลง"
 
-#: specivo/services/email_change_service.py:572
+#: specivo/services/email_change_service.py:573
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:3
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:16
 #: specivo/templates/themes/default/pages/auth/confirm_email.html:48
 msgid "Confirm email address"
 msgstr "ยืนยันที่อยู่อีเมล"
 
-#: specivo/services/email_change_service.py:579
+#: specivo/services/email_change_service.py:580
 #, python-format
 msgid "Someone tried to use your email address on %(brand)s"
 msgstr "มีผู้พยายามใช้ที่อยู่อีเมลของคุณใน %(brand)s"
 
-#: specivo/services/email_change_service.py:583
+#: specivo/services/email_change_service.py:584
 #, python-format
 msgid ""
 "Someone tried to use this address for another %(brand)s account. This "
@@ -2415,7 +2415,7 @@ msgstr ""
 "มีผู้พยายามใช้ที่อยู่นี้สำหรับบัญชีอื่นใน %(brand)s "
 "ที่อยู่นี้เป็นของบัญชีคุณอยู่แล้ว จึงไม่มีการเปลี่ยนแปลงใด ๆ"
 
-#: specivo/services/email_change_service.py:588
+#: specivo/services/email_change_service.py:589
 msgid ""
 "If it was you, sign in to the account that already uses this address. If "
 "you have forgotten its password, reset it here:"
@@ -2423,27 +2423,27 @@ msgstr ""
 "หากเป็นคุณ โปรดลงชื่อเข้าใช้บัญชีที่ใช้ที่อยู่นี้อยู่แล้ว หากลืมรหัสผ่าน "
 "รีเซ็ตได้ที่นี่:"
 
-#: specivo/services/email_change_service.py:591
+#: specivo/services/email_change_service.py:592
 msgid "If you do not recognise this, you can ignore this email."
 msgstr "หากคุณไม่ทราบเรื่องนี้ สามารถละเว้นอีเมลนี้ได้"
 
-#: specivo/services/email_change_service.py:594
-#: specivo/services/email_change_service.py:746
+#: specivo/services/email_change_service.py:595
+#: specivo/services/email_change_service.py:747
 msgid "Reset password"
 msgstr "รีเซ็ตรหัสผ่าน"
 
-#: specivo/services/email_change_service.py:733
-#: specivo/services/email_change_service.py:844
+#: specivo/services/email_change_service.py:734
+#: specivo/services/email_change_service.py:845
 #, python-format
 msgid "Your %(brand)s email address was changed"
 msgstr "ที่อยู่อีเมล %(brand)s ของคุณถูกเปลี่ยนแล้ว"
 
-#: specivo/services/email_change_service.py:736
+#: specivo/services/email_change_service.py:737
 #, python-format
 msgid "Your %(brand)s email was changed to %(address)s."
 msgstr "อีเมล %(brand)s ของคุณถูกเปลี่ยนเป็น %(address)s แล้ว"
 
-#: specivo/services/email_change_service.py:739
+#: specivo/services/email_change_service.py:740
 #, python-format
 msgid ""
 "If you did not do this, reset your password straight away and contact an "
@@ -2454,12 +2454,12 @@ msgstr ""
 "ตอนนี้อีเมลรีเซ็ตรหัสผ่านจะส่งไปยังที่อยู่ใหม่ "
 "ผู้ดูแลระบบจึงอาจต้องกู้คืนที่อยู่ของคุณก่อน"
 
-#: specivo/services/email_change_service.py:807
-#: specivo/services/email_change_service.py:819 specivo/web/pages/admin.py:329
+#: specivo/services/email_change_service.py:808
+#: specivo/services/email_change_service.py:820 specivo/web/pages/admin.py:329
 msgid "A user with this email already exists"
 msgstr "มีผู้ใช้ที่ใช้อีเมลนี้อยู่แล้ว"
 
-#: specivo/services/email_change_service.py:848
+#: specivo/services/email_change_service.py:849
 #, python-format
 msgid ""
 "An administrator changed the email address of your %(brand)s account "
@@ -2468,7 +2468,7 @@ msgstr ""
 "ผู้ดูแลระบบได้เปลี่ยนที่อยู่อีเมลของบัญชี %(login)s ใน %(brand)s "
 "ของคุณเป็น %(address)s"
 
-#: specivo/services/email_change_service.py:852
+#: specivo/services/email_change_service.py:853
 #, python-format
 msgid "If you did not expect this, contact an administrator of %(brand)s."
 msgstr "หากคุณไม่ได้คาดว่าจะเกิดขึ้น โปรดติดต่อผู้ดูแลระบบของ %(brand)s"
@@ -2502,7 +2502,7 @@ msgstr ""
 "ข้อความที่คัดมานี้ถูกลิงก์หรืออ้างอิงอยู่ โปรดลบลิงก์ "
 "แหล่งที่มาของการตัดสินใจ และรายการที่ต้องดำเนินการออกก่อน"
 
-#: specivo/services/external_images.py:212
+#: specivo/services/external_images.py:213
 #, python-format
 msgid ""
 "%(value)s is not a site. Write the scheme and the host only, like "
@@ -2511,12 +2511,12 @@ msgstr ""
 "%(value)s ไม่ใช่เว็บไซต์ ให้ใส่เฉพาะ scheme และโฮสต์ เช่น "
 "https://images.example.com"
 
-#: specivo/services/external_images.py:226
+#: specivo/services/external_images.py:227
 #, python-format
 msgid "%(value)s has an invalid port."
 msgstr "%(value)s มีพอร์ตไม่ถูกต้อง"
 
-#: specivo/services/external_images.py:234
+#: specivo/services/external_images.py:235
 #, python-format
 msgid ""
 "%(value)s: a wildcard may only stand for the subdomains of a site, as in "
@@ -2525,34 +2525,34 @@ msgstr ""
 "%(value)s: ไวลด์การ์ดใช้แทนได้เฉพาะโดเมนย่อยของเว็บไซต์ เช่น "
 "https://*.example.com"
 
-#: specivo/services/external_images.py:239
+#: specivo/services/external_images.py:240
 #, python-format
 msgid "%(value)s would allow images from a whole top-level domain. Name the site."
 msgstr "%(value)s จะอนุญาตรูปภาพจากโดเมนระดับบนสุดทั้งหมด โปรดระบุเว็บไซต์"
 
-#: specivo/services/external_images.py:245
-#: specivo/services/external_images.py:248
+#: specivo/services/external_images.py:246
+#: specivo/services/external_images.py:249
 #, python-format
 msgid "%(value)s does not name a valid host."
 msgstr "%(value)s ไม่ใช่ชื่อโฮสต์ที่ถูกต้อง"
 
-#: specivo/services/external_images.py:267
+#: specivo/services/external_images.py:268
 #, python-format
 msgid "An entry is longer than %(count)d characters."
 msgstr "มีรายการที่ยาวเกิน %(count)d อักขระ"
 
-#: specivo/services/external_images.py:278
+#: specivo/services/external_images.py:279
 #, python-format
 msgid "%(count)d more entry is not a site."
 msgid_plural "%(count)d more entries are not sites."
 msgstr[0] "อีก %(count)d รายการไม่ใช่เว็บไซต์"
 
-#: specivo/services/external_images.py:282
+#: specivo/services/external_images.py:283
 #, python-format
 msgid "The list may hold at most %(count)d sites."
 msgstr "รายการมีเว็บไซต์ได้ไม่เกิน %(count)d แห่ง"
 
-#: specivo/services/external_images.py:292
+#: specivo/services/external_images.py:293
 #, python-format
 msgid ""
 "%(site)s is plain http: readers on https pages get a mixed-content "
@@ -2561,7 +2561,7 @@ msgstr ""
 "%(site)s เป็น http ธรรมดา ผู้อ่านบนหน้า https จะเห็นคำเตือนเนื้อหาผสม "
 "และรูปภาพอาจถูกแก้ไขระหว่างทาง"
 
-#: specivo/services/external_images.py:300
+#: specivo/services/external_images.py:301
 #, python-format
 msgid ""
 "%(site)s allows every subdomain of %(domain)s. If others can create "
@@ -2572,15 +2572,15 @@ msgstr ""
 "หากผู้อื่นสร้างโดเมนย่อยที่นั่นได้ (คลาวด์สตอเรจ หน้าเว็บโฮสต์) "
 "ใครก็ส่งรูปภาพจากที่นั่นได้ ควรระบุโฮสต์ที่แน่นอน"
 
-#: specivo/services/external_images.py:319
+#: specivo/services/external_images.py:320
 msgid "Choose what happens to images from other sites."
 msgstr "เลือกว่าจะทำอย่างไรกับรูปภาพจากเว็บไซต์อื่น"
 
-#: specivo/services/external_images.py:322
+#: specivo/services/external_images.py:323
 msgid "Name at least one site, or block images from other sites."
 msgstr "ระบุเว็บไซต์อย่างน้อยหนึ่งแห่ง หรือบล็อกรูปภาพจากเว็บไซต์อื่น"
 
-#: specivo/services/external_images.py:456
+#: specivo/services/external_images.py:458
 msgid "Allowing images from more sites needs a signed-in browser session."
 msgstr "การอนุญาตรูปภาพจากเว็บไซต์เพิ่มเติมต้องใช้เซสชันเบราว์เซอร์ที่ลงชื่อเข้าใช้แล้ว"
 
