@@ -14,8 +14,10 @@ is redirected (303) to the canonical URL of its state, unless the page dropped
 a filter and says so. With htmx they are boosted
 (:mod:`specivo.web.htmx_body`):
 the page body (``#sp-timeline``, named in ``HX-Target``) is answered alone,
-swapped in, and the URL pushed (``HX-Push-Url``). Every answer is
-``private, no-store``.
+swapped in, and the URL pushed (``HX-Push-Url``). A request that names the
+table section (``#sp-tl-table-section``) gets that section alone, nothing
+pushed: the refresh after a reschedule (``timeline-reschedule.js``). Every
+answer is ``private, no-store``.
 
 A filter the page cannot use is dropped with a notice instead of failing: an
 assignee the reader may not list (the same for an unknown login), a version
@@ -79,6 +81,8 @@ _service = TimelineService()
 
 #: The id of the element the page's own htmx requests target (``_body.html``).
 BODY_ID = "sp-timeline"
+#: The id of the table section (``_table.html``), which the refresh after a reschedule asks for alone.
+TABLE_ID = "sp-tl-table-section"
 #: A login as the notice may repeat it: login characters only, and short.
 _LOGIN_LIKE = re.compile(r"[A-Za-z0-9._@+-]{1,64}")
 
@@ -299,11 +303,16 @@ async def project_timeline(
     redirect = _canonical_redirect(request, read, path)
     if redirect is not None:
         return redirect
-    chips = await _chips(db, user, project, read)
+    table_only = wants_body(request, TABLE_ID)
+    # The table alone shows no filter chips: skip their label queries.
+    chips = {} if table_only else await _chips(db, user, project, read)
     context = _context(user, project, read, chips, await _can_reschedule(db, user, project, read))
+    templates = get_templates()
+    if table_only:
+        return finish(templates.TemplateResponse(request, "pages/timeline/_table_only.html", context=context))
     body_only = wants_body(request, BODY_ID)
     template = "pages/timeline/_body.html" if body_only else "pages/timeline/index.html"
-    response = get_templates().TemplateResponse(request, template, context=context)
+    response = templates.TemplateResponse(request, template, context=context)
     return finish(response, read.state.url(path) if body_only else None)
 
 

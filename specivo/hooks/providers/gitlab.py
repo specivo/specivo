@@ -150,6 +150,10 @@ class GitLabProvider:
     def event_kind(self, event: str) -> str | None:
         return _KINDS.get(event)
 
+    def parse_issue(self, payload: dict[str, Any]) -> None:  # noqa: ARG002
+        """GitLab issues are not mirrored (yet)."""
+        return
+
     def _web_url(self, payload: dict[str, Any]) -> str:
         return (
             web_url(dict_at(payload, "project").get("web_url"))

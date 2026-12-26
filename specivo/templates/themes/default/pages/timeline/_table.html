@@ -8,7 +8,10 @@
     status and done side by side, each with its column's name from data-label, and the markers
     under them, so a phone shows every column without sideways scrolling. The explicit roles keep the
     table a table for screen readers there: some browsers drop the semantics of a table whose parts
-    get another display. -#}
+    get another display. Wider, while the table scrolls sideways, the Edit dates column stays at the
+    right edge (position: sticky).
+
+    Included by _body.html, and alone by _table_only.html (the refresh after a reschedule). -#}
 {% from "pages/calendar/_item.html" import marker_badge %}
 {% from "pages/timeline/_labels.html" import group_label %}
 {% set refs = rows | map(attribute='ref') | list %}
@@ -29,7 +32,7 @@
           <th scope="col" role="columnheader">{% trans %}Status{% endtrans %}</th>
           <th scope="col" role="columnheader">{% trans %}Done{% endtrans %}</th>
           <th scope="col" role="columnheader">{% trans %}Markers{% endtrans %}</th>
-          {%- if can_reschedule %}<th scope="col" role="columnheader"><span class="sp-visually-hidden">{% trans %}Actions{% endtrans %}</span></th>{% endif %}
+          {%- if can_reschedule %}<th scope="col" role="columnheader" class="sp-tl-actions-h"><span class="sp-visually-hidden">{% trans %}Actions{% endtrans %}</span></th>{% endif %}
         </tr>
       </thead>
       {% for group in timeline.groups %}

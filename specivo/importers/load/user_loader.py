@@ -36,6 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.core.email_address import stored_email
 from specivo.core.exceptions import ConflictError
 from specivo.importers.core.backdate import backdate
 from specivo.importers.core.ir import EntityType, IRGroup, IRUser
@@ -479,7 +480,9 @@ async def _unique_email(ctx: PhaseContext, ir: IRUser, login: str) -> tuple[str,
     importable while guaranteeing no mail is ever sent to a real inbox.
     """
     synthesised = False
-    base = (ir.email or "").strip()[:_MAX_EMAIL]
+    raw = (ir.email or "").strip()
+    # The stored form (domain in A-labels); a domain that cannot be encoded is kept as the source wrote it.
+    base = (stored_email(raw) or raw)[:_MAX_EMAIL] if raw else ""
     if not base:
         base = f"{login}@{_PLACEHOLDER_EMAIL_DOMAIN}"
         synthesised = True

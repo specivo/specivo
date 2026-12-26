@@ -93,6 +93,14 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 _l("Mark issues as private, so only their author and assignee (and administrators) can see them."),
             ),
             PermissionInfo(
+                P.VIEW_PRIVATE_ISSUES,
+                _l("View private issues of others"),
+                _l(
+                    "See private issues you do not own. Applies when the role shows all issues; "
+                    "a role that shows only your own issues still sees only those."
+                ),
+            ),
+            PermissionInfo(
                 P.MANAGE_ISSUE_RELATIONS,
                 _l("Manage issue relations"),
                 _l("Add and remove links between issues, such as blocks or relates to."),
@@ -306,6 +314,7 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.EDIT_ISSUES: frozenset({P.VIEW_ISSUES}),
         P.DELETE_ISSUES: frozenset({P.VIEW_ISSUES}),
         P.SET_ISSUES_PRIVATE: frozenset({P.VIEW_ISSUES}),
+        P.VIEW_PRIVATE_ISSUES: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_ISSUE_RELATIONS: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_DECISIONS: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_SUBTASKS: frozenset({P.VIEW_ISSUES}),

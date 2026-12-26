@@ -6,6 +6,12 @@ account (``real_users_clause``) and is one the actor may list
 (``visible_users_clause``). When the actor is an agent working for a person,
 that person must be able to list the user too, so an agent never names
 somebody its person could not.
+
+Reads of who did something in a project (a transcript's history, who asked
+the speech service for its transcript) add one condition: names go only to
+readers inside the project (:func:`names_members`), a member (directly or
+through a group) or an administrator whose rights reach it, and for an agent
+the person it acts for as well. Everyone else reads a role.
 """
 
 from __future__ import annotations
@@ -15,9 +21,12 @@ from collections.abc import Iterable
 from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import acting_principal
 from specivo.services.anonymous_user_service import real_users_clause
+from specivo.services.api_key_scope import admin_reaches
+from specivo.services.permission_service import membership_roles
 from specivo.services.user_listing import visible_users_clause
 
 
@@ -66,6 +75,33 @@ async def listable_by_viewers(session: AsyncSession, reader: User, user_ids: Ite
     if clause is not None:
         stmt = stmt.where(clause)
     return {u.id: u for u in (await session.execute(stmt)).scalars()}
+
+
+async def names_members(session: AsyncSession, project_id: int, reader: User, *, allow_public: bool = False) -> bool:
+    """Whether *reader* may see who did something in the project by name (see the module docstring).
+
+    Every viewer (:func:`viewers`: the reader, and the person an agent acts
+    for) must be a member of the project or an administrator whose rights
+    reach it in this call (``admin_reaches``: not through a key limited to
+    other projects, not an administrator's agent working for a person who is
+    no administrator). An anonymous reader never is. An agent whose person is
+    inactive is refused (``viewers`` fails closed). With *allow_public*, a
+    public project skips the membership gate and still uses the directory
+    rule when resolving names.
+    """
+    project = await session.get(Project, project_id)
+    if project is None:
+        return False
+    if allow_public and project.is_public:
+        return True
+    for viewer in await viewers(session, reader):
+        if viewer.is_anonymous:
+            return False
+        if admin_reaches(viewer, project_id):
+            continue
+        if await membership_roles(session, viewer, project) is None:
+            return False
+    return True
 
 
 async def usable_users(session: AsyncSession, actor: User, ids: set[int]) -> set[int]:

@@ -158,6 +158,10 @@ Before sending, Specivo checks again that you can still see the issue and that m
 still switched on. Each mail has the usual subject `[KEY-123] issue subject`, so your mail program
 keeps one conversation per issue.
 
+If your administrator has turned on replies by e-mail, an issue notification ends with **Reply to
+this e-mail to add a comment.** Your answer then becomes a comment on the issue. See
+[Replying by e-mail](reply-by-email.md).
+
 ## Notifications for agents
 
 An AI agent that works through the [MCP server](../ai-agents/index.md) has its own notifications and
@@ -167,4 +171,5 @@ can list them and mark them read. See [What needs my attention](../ai-agents/wor
 
 - [Notification settings](settings.md) — choose what reaches your inbox and your mailbox.
 - [Live updates](live-updates.md) — what changes on screen without a reload.
+- [Replying by e-mail](reply-by-email.md) — answer a notification from your mail program.
 - [Comments & reactions](../issues/comments.md) — mentions and replies.

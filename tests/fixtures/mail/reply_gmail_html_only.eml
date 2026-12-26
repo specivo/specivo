@@ -1,0 +1,9 @@
+From: sender@example.com
+To: notifications@example.org
+Date: Fri, 25 Dec 2026 10:00:00 +0000
+Subject: Re: [DEMO-24] Review the report
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+<div onclick="hidden()">Read the <a href="https://example.org/report">report</a>.</div><style>.hidden{color:red}</style><script>hidden()</script><div class="gmail_quote"><p>Please review.</p></div>

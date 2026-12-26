@@ -1,0 +1,8 @@
+Date: Tue, 01 Dec 2026 09:30:00 +0000
+To: specivo+abc123@example.com
+From: Alex Doe <alex@example.com>
+Subject: =?x-no-such-charset?q?caf=E9?=
+Message-ID: <charset-1@mail.example.com>
+Content-Type: text/plain; charset=x-no-such-charset
+
+café

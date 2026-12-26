@@ -53,6 +53,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.core.email_address import email_matches_spelling, email_taken_by, same_stored_address, stored_email
 from specivo.core.utils import utcnow
 from specivo.models.auth import PasswordResetToken
 from specivo.models.scim import ScimResource
@@ -62,6 +63,7 @@ from specivo.models.user_group import UserGroupMember
 from specivo.realtime.control import access_changed
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.calendar_feed_revocation import revoke_all_feeds
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.scim import events
 from specivo.services.scim.config_service import scim_base_url
@@ -72,7 +74,7 @@ from specivo.services.scim.patch import apply_patch
 from specivo.services.scim.resources import USER_SCHEMA, meta
 from specivo.services.security_audit_service import AuditEvent
 from specivo.services.session_service import SessionService
-from specivo.services.sso.provisioning import unique_login
+from specivo.services.sso.provisioning import unique_login, users_with_address
 from specivo.services.user_service import LastActiveAdminError, UserService
 
 __all__ = ["SCIM_DEPROVISION_REASON", "ScimUserService"]
@@ -157,7 +159,8 @@ class ScimUserService:
         if comparison.attribute == "id":
             return ScimResource.scim_id == value
         if comparison.attribute == "emails.value":
-            return func.lower(User.email) == value.lower()
+            # Either IDNA form of the domain finds the account (stored in A-labels).
+            return email_matches_spelling(User.email, stored_email(value) or value)
         raise ScimError.invalid_filter("Filtering on this attribute is not supported.")  # pragma: no cover
 
     async def search(
@@ -242,11 +245,17 @@ class ScimUserService:
 
     @staticmethod
     async def _user_with(db: AsyncSession, column: Any, value: str) -> User | None:
-        return (await db.execute(select(User).where(func.lower(column) == value.lower()).limit(1))).scalar_one_or_none()
+        # The unique index's own expression on both sides, so a look-alike counts as taken.
+        return (await db.execute(select(User).where(email_taken_by(column, value)).limit(1))).scalar_one_or_none()
 
     async def _existing_account(self, db: AsyncSession, attrs: UserAttributes) -> User | None:
         """The account a new SCIM user would be linked to: the one with its email."""
-        by_email = await self._user_with(db, User.email, attrs.email)
+        # The same mailbox only: a look-alike (U+212A for "k") must not adopt someone else's account.
+        holders = await users_with_address(db, attrs.email)
+        if len(holders) > 1:
+            # One mailbox held by two accounts (both spellings of its domain): never pick one.
+            raise ScimError.uniqueness("More than one account has this email address.")
+        by_email = next(iter(holders), None)
         # Only a userName that already is a login may match one: the local part
         # of an email-shaped userName says nothing about who owns that login.
         by_login = (
@@ -293,6 +302,7 @@ class ScimUserService:
         await db.flush()
         # Feeds first: the sweep locks the account's row, so no feed is created meanwhile.
         feeds = await revoke_all_feeds(db, user.id)
+        await bump_mail_reply_epoch(db, user.id)
         sessions = await SessionService().revoke_user_sessions(
             db,
             user.id,
@@ -444,7 +454,7 @@ class ScimUserService:
     ) -> list[str]:
         """Write ``attrs`` to ``res`` and ``user``; returns the SCIM attribute names that changed."""
         protection = _protection(user)
-        if protection is not None and attrs.email.lower() != user.email.lower():
+        if protection is not None and not same_stored_address(attrs.email, user.email):
             raise self._refuse(provider, res, user, protection)
         changed = await self._apply_names(
             db, provider, res, user, attrs, follow_login=follow_login and protection is None
@@ -484,9 +494,12 @@ class ScimUserService:
     async def _apply_email(
         self, db: AsyncSession, provider: SsoProvider, user: User, attrs: UserAttributes
     ) -> list[str]:
-        """The email: a new address is checked and verified by the IdP; a change of case is only stored."""
+        """The email: a new address is checked and verified by the IdP; a change of case is only stored.
+
+        A look-alike (U+212A for "k") is a new address, never a change of case.
+        """
         changed: list[str] = []
-        if attrs.email.lower() != user.email.lower():
+        if not same_stored_address(attrs.email, user.email):
             _check_email_domain(provider, attrs.email)
             if user.password_hash is not None:
                 # A password reset would go to the address the IdP chose.
@@ -496,6 +509,7 @@ class ScimUserService:
             owner = await self._user_with(db, User.email, attrs.email)
             if owner is not None and owner.id != user.id:
                 raise ScimError.uniqueness("Another account has this email address.")
+            await bump_mail_reply_epoch(db, user.id)
             user.email = attrs.email
             user.email_verified_at = utcnow()
             changed.append("emails")

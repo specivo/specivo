@@ -12,9 +12,9 @@ exponential backoff and full jitter (``0.5 s`` doubling up to ``30 s``);
 the backoff starts over only after a connection stayed up for
 ``STABLE_SECONDS``, so a flapping Redis is not hammered. Whenever a
 connection is established after a failed attempt (including a first connect
-that only succeeded on a retry) it calls ``on_reconnect`` (the hub's
-``resync_all``), since anything published meanwhile is lost: Redis pub/sub
-delivers at most once. A failure while creating the client is retried like
+that only succeeded on a retry) it calls ``on_reconnect`` (the runtime's
+``on_broker_reconnect``), since anything published meanwhile is lost: Redis
+pub/sub delivers at most once. A failure while creating the client is retried like
 any other.
 
 Callbacks must be quick and synchronous; exceptions they raise are logged and

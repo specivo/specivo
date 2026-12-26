@@ -90,6 +90,25 @@
     {% endif %}
   </div>
   {% endif %}
+  {% if inbound_mail_health is defined %}
+  {% set mail = inbound_mail_health %}
+  <div class="stat-card" data-testid="admin-inbound-mail-card">
+    <div class="stat-icon {{ 'success' if mail.ok else 'sp-im-icon-bad' }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"/></svg>
+    </div>
+    <div class="stat-label">{% trans %}Incoming mail{% endtrans %}</div>
+    {% if mail.ok %}
+    <div class="stat-value" data-testid="admin-inbound-mail-ok">{% trans %}OK{% endtrans %}</div>
+    <div class="sp-stat-note sp-im-tile-links"><a href="{{ base }}/admin/incoming-mail/sources/">{% trans %}Sources{% endtrans %}</a><a href="{{ base }}/admin/incoming-mail/messages/">{% trans %}Messages{% endtrans %}</a></div>
+    {% else %}
+    <ul class="sp-im-tile-list" data-testid="admin-inbound-mail-problems">
+      {% if mail.failing_sources %}<li class="sp-stat-note sp-stat-note--error"><a href="{{ base }}/admin/incoming-mail/sources/" data-testid="admin-inbound-mail-failing">{% trans count=mail.failing_sources %}{{ count }} source failing{% pluralize %}{{ count }} sources failing{% endtrans %}</a></li>{% endif %}
+      {% if mail.failed_messages %}<li class="sp-stat-note sp-stat-note--error"><a href="{{ base }}/admin/incoming-mail/messages/?status=failed" data-testid="admin-inbound-mail-failed">{% trans count=mail.failed_messages %}{{ count }} message failed this week{% pluralize %}{{ count }} messages failed this week{% endtrans %}</a></li>{% endif %}
+      {% if mail.stuck_messages %}<li class="sp-stat-note sp-stat-note--warning"><a href="{{ base }}/admin/incoming-mail/messages/?status=received" data-testid="admin-inbound-mail-stuck">{% trans count=mail.stuck_messages %}{{ count }} message waiting over 15 minutes{% pluralize %}{{ count }} messages waiting over 15 minutes{% endtrans %}</a></li>{% endif %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
 
 {% if media_reprobed is not none %}
@@ -339,6 +358,16 @@
     <div class="admin-card-body">
       <h3>{% trans %}Email{% endtrans %}</h3>
       <p>{% trans %}SMTP configuration and test email delivery.{% endtrans %}</p>
+      <span class="manage-link">{% trans %}Manage{% endtrans %} &rarr;</span>
+    </div>
+  </a>
+  <a href="{{ base }}/admin/incoming-mail/" class="admin-card" style="text-decoration:none;color:inherit;" data-testid="admin-inbound-mail-link">
+    <div class="admin-card-icon muted">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"/></svg>
+    </div>
+    <div class="admin-card-body">
+      <h3>{% trans %}Incoming mail{% endtrans %}</h3>
+      <p>{% trans %}Replies by e-mail, the mail sources and the log of every message received.{% endtrans %}</p>
       <span class="manage-link">{% trans %}Manage{% endtrans %} &rarr;</span>
     </div>
   </a>

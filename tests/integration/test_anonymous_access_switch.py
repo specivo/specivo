@@ -49,6 +49,7 @@ from specivo.services.anonymous_access_service import (
 from specivo.services.auth_service import _make_access_token
 from specivo.services.project_service import ProjectService
 from specivo.services.security_audit_service import AuditEvent
+from specivo.services.settings_service import lock_settings_writes
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -112,6 +113,7 @@ async def _set_raw(db: AsyncSession, value: str | None) -> None:
     # The advisory lock first, then the row, in the order every writer uses:
     # the reverse lets two xdist workers deadlock on the shared settings row.
     await lock_anonymous_access(db)
+    await lock_settings_writes(db)
     await db.execute(text("DELETE FROM settings WHERE key = :k"), {"k": ANONYMOUS_ACCESS_SETTING_KEY})
     db.add(Setting(key=ANONYMOUS_ACCESS_SETTING_KEY, value=value))
     await db.commit()

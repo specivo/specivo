@@ -562,7 +562,42 @@ class TestMergeAutomation:
         result = await _send(client, db_session, integration, payload, queued)
 
         assert (await _reload(db_session, issue)).status_id == world.new.id
-        assert "issue_not_visible" in result.detail
+        assert "issue_private" in result.detail
+        notes = [j.notes or "" for j in await _journals(db_session, issue)]
+        assert not any("merged into" in n for n in notes)
+
+    async def test_private_issue_is_never_touched_with_full_access(self, client, db_session, world, queued):
+        # A role with Full access shows $git other people's private issues; merge automation still skips them.
+        full = Role(name="PR Full access", permissions=["*"], issues_visibility="all")
+        db_session.add(full)
+        await db_session.flush()
+        await _grant_git(db_session, world.project, full)
+        issue = world.issues["PRH-1"]
+        issue.is_private = True
+        await db_session.commit()
+        integration = await make_integration(db_session, world.project, settings=_automation(world))
+        payload = pull_request_payload("github", body="Fixes PRH-1", state="merged")
+        result = await _send(client, db_session, integration, payload, queued)
+
+        assert (await _reload(db_session, issue)).status_id == world.new.id
+        assert "issue_private" in result.detail
+        notes = [j.notes or "" for j in await _journals(db_session, issue)]
+        assert not any("merged into" in n for n in notes)
+
+    async def test_private_issue_git_can_see_as_author_is_never_touched(self, client, db_session, world, queued):
+        # $git wrote the issue (a mirrored one), so it sees it as its author; merge automation still skips it.
+        await _grant_git(db_session, world.project)
+        git = (await db_session.execute(select(User).where(User.login == "$git"))).scalar_one()
+        issue = world.issues["PRH-1"]
+        issue.is_private = True
+        issue.author_id = git.id
+        await db_session.commit()
+        integration = await make_integration(db_session, world.project, settings=_automation(world))
+        payload = pull_request_payload("github", body="Fixes PRH-1", state="merged")
+        result = await _send(client, db_session, integration, payload, queued)
+
+        assert (await _reload(db_session, issue)).status_id == world.new.id
+        assert "issue_private" in result.detail
         notes = [j.notes or "" for j in await _journals(db_session, issue)]
         assert not any("merged into" in n for n in notes)
 

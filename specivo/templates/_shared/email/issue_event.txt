@@ -2,7 +2,8 @@
 {{ occurred_at }}
 
 [{{ issue_key }}] {{ issue_subject }}
-{% for event in events %}{% if several %}
+{% if mirror_note %}{{ mirror_note }}
+{% endif %}{% for event in events %}{% if several %}
 {{ event.lead }} ({{ event.occurred_at }})
 {% endif %}{% if event.comment_text %}
 {{ event.comment_text }}
@@ -13,4 +14,6 @@
 {{ omitted }}
 {% endif %}{% if url %}
 {{ link_label }}: {{ url }}
+{% endif %}{% if reply_footer %}
+{{ reply_footer }}
 {% endif %}

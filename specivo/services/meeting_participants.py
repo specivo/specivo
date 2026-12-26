@@ -22,7 +22,10 @@ being a participant grants nothing without ``view_meetings`` in the project
 
 Reading names users the same way: a user is named only when the reader, and
 the person an agent acts for, may both list them (:func:`people_out`);
-anyone else is "Someone".
+anyone else is "Someone". Who did something in the project (a transcript's
+history, who asked the speech service) is named only to readers inside the
+project as well (:func:`actors_out`); others read "a project member", or "an
+agent" for a service account.
 """
 
 from __future__ import annotations
@@ -48,7 +51,13 @@ from specivo.schemas.meeting import (
 )
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.external_participant_service import ExternalParticipantService, lock_guest_changes
-from specivo.services.nameable_users import listable_by_viewers, usable_by_viewers, usable_users, viewers
+from specivo.services.nameable_users import (
+    listable_by_viewers,
+    names_members,
+    usable_by_viewers,
+    usable_users,
+    viewers,
+)
 from specivo.services.provenance import stamp
 from specivo.services.user_listing import visible_users_clause
 
@@ -368,13 +377,61 @@ async def people_out(session: AsyncSession, reader: User, user_ids: set[int]) ->
     listed = await listable_by_viewers(session, reader, user_ids)
     someone = _("Someone")
     return {
-        uid: (
-            ParticipantUserOut(id=uid, login=listed[uid].login, name=listed[uid].display_name or listed[uid].login)
-            if uid in listed
-            else ParticipantUserOut(id=None, login=None, name=someone)
-        )
+        uid: (_named_person(listed[uid]) if uid in listed else ParticipantUserOut(id=None, login=None, name=someone))
         for uid in user_ids
     }
+
+
+def _named_person(user: User) -> ParticipantUserOut:
+    return ParticipantUserOut(id=user.id, login=user.login, name=user.display_name or user.login)
+
+
+async def actors_out(
+    session: AsyncSession,
+    reader: User,
+    project_id: int,
+    user_ids: set[int],
+    *,
+    allow_public: bool = False,
+    include_unlistable: bool = True,
+) -> dict[int, ParticipantUserOut]:
+    """Who did something in the project, as *reader* sees them.
+
+    With *allow_public*, public projects also use :func:`people_out` for readers
+    outside the project.
+
+    A reader outside the project (``nameable_users.names_members``) gets no
+    id, login or name: "a project member", or "an agent" for a service
+    account, for a user the reader may list (as a member would), else
+    "Someone", as :func:`people_out` says it. Callers with their own fallback
+    text may omit unlistable users by setting *include_unlistable* to false.
+    """
+    if not user_ids:
+        return {}
+    named = await names_members(session, project_id, reader, allow_public=allow_public)
+    listed = await listable_by_viewers(session, reader, user_ids)
+    actors = {
+        uid: _named_person(user) if named else ParticipantUserOut(id=None, login=None, name=_role_of(user))
+        for uid, user in listed.items()
+    }
+    if include_unlistable:
+        actors.update(
+            {uid: ParticipantUserOut(id=None, login=None, name=_("Someone")) for uid in user_ids - listed.keys()}
+        )
+    return actors
+
+
+async def actor_roles(session: AsyncSession, reader: User, user_ids: set[int]) -> dict[int, str]:
+    """Neutral actor labels for provenance shown outside the project."""
+    listed = await listable_by_viewers(session, reader, user_ids)
+    return {uid: _role_of(listed.get(uid)) for uid in user_ids}
+
+
+def _role_of(user: User | None) -> str:
+    """The neutral name of *user* for a reader outside the project; None: one the reader may not list, or gone."""
+    if user is None:
+        return _("Someone")
+    return _("an agent") if user.is_service_account else _("a project member")
 
 
 async def participants_out(

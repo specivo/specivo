@@ -12,7 +12,11 @@ For one event:
 
    ===============  ==========================================================
    ``created``      the assignee if not the author: ``assignment``; users
-                    mentioned in the description: ``mention``
+                    mentioned in the description: ``mention`` (none when
+                    ``$git`` mirrored the issue); the people named in
+                    ``direct_recipient_ids``: ``new_issue``, reason
+                    ``mirrored`` (an assignee among them keeps
+                    ``assignment``)
    ``updated``      a new assignee: ``assignment``; watchers and the assignee:
                     ``status_change`` when the status changed (the row's
                     ``changes`` list every changed field), else
@@ -39,7 +43,9 @@ For one event:
 5. preferences (:mod:`specivo.services.notification_preferences`): project
    row, global row, built-in default per category; an actor that is an automation (a service
    account or a reserved ``$`` login) is filtered by the recipient's
-   ``agent_activity`` (``all``, ``important``: direct kinds only, ``none``);
+   ``agent_activity`` (``all``, ``important``: direct kinds only, ``none``),
+   except for the people named in ``direct_recipient_ids`` (the notify list
+   and the default assignee of issue mirroring), whatever their row's reason;
    in-app off with e-mail on writes the row already done;
 6. all rows are written by one multi-row ``INSERT ... ON CONFLICT DO UPDATE``
    on the unread group index, after one statement that takes every group
@@ -73,6 +79,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import GIT_LOGIN
+from specivo.core.error_text import describe_error
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -95,6 +103,7 @@ from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
 from specivo.services import notification_email
+from specivo.services.mention_text import strip_format_characters
 from specivo.services.notification_email import EMAIL_ONLY_KEY
 from specivo.services.notification_preferences import Channels, agent_activity, email_delay, resolve_channels
 from specivo.services.notification_store import UPSERT_MERGED_DATA, lock_user_groups
@@ -112,6 +121,7 @@ REASON_RANK: dict[str, int] = {
             NotificationReason.MENTIONED,
             NotificationReason.REPLY,
             NotificationReason.ASSIGNED,
+            NotificationReason.MIRRORED,
             NotificationReason.AUTHOR,
             NotificationReason.PARTICIPANT,
             NotificationReason.WATCHING,
@@ -241,9 +251,12 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
         await _store(session, await _rows(session, event))
     except DBAPIError:
         raise
-    except Exception:  # notifications never fail the change itself
-        logger.exception(
-            "Could not write notifications for %s of issue %s", event.kind, getattr(event.issue, "id", None)
+    except Exception as exc:  # noqa: BLE001 - notifications never fail the change itself
+        logger.warning(
+            "Could not write notifications for %s of issue %s (%s)",
+            event.kind,
+            getattr(event.issue, "id", None),
+            describe_error(exc),
         )
 
 
@@ -320,7 +333,8 @@ async def _rows(session: AsyncSession, event: IssueEvent) -> list[RowSpec]:
         changes=[change_entry(key, old, new) for key, old, new in _attr_changes(event)],
     )
     automation = is_automation(actor)
-    rows = [_row_for(template, user, chosen[user.id], channels, automation) for user in users]
+    named = set(event.direct_recipient_ids)
+    rows = [_row_for(template, user, chosen[user.id], channels, automation and user.id not in named) for user in users]
     return [row for row in rows if row is not None]
 
 
@@ -443,7 +457,14 @@ async def _created(session: AsyncSession, event: IssueEvent, found: _Candidates)
     issue = event.issue
     if issue.assigned_to_id is not None and issue.assigned_to_id != issue.author_id:
         found.add([issue.assigned_to_id], NotificationKind.ASSIGNMENT, NotificationReason.ASSIGNED)
-    found.mentions(await _mentioned_ids(session, _mention_logins(issue.description), event.actor))
+    found.add(event.direct_recipient_ids, NotificationKind.NEW_ISSUE, NotificationReason.MIRRORED)
+    if not _is_git(event.actor):
+        # A mirrored issue's text is an outsider's: it never mentions anyone.
+        found.mentions(await _mentioned_ids(session, _mention_logins(issue.description), event.actor))
+
+
+def _is_git(actor: User | None) -> bool:
+    return actor is not None and actor.is_system_principal and actor.login == GIT_LOGIN
 
 
 async def _updated(session: AsyncSession, event: IssueEvent, found: _Candidates) -> None:
@@ -466,7 +487,9 @@ async def _updated(session: AsyncSession, event: IssueEvent, found: _Candidates)
         # The full texts: the journal detail is cut at 500 characters, which
         # would miss later mentions and cut a login in two at the boundary.
         old_text = event.before.description if event.before is not None else attrs[_DESCRIPTION][0]
-        before = set(_mention_logins(old_text))
+        # Without format characters: an @login kept from a mention by a zero-width
+        # space (a mirrored issue) is not new when an edit drops the space.
+        before = set(_mention_logins(strip_format_characters(old_text or "")))
         logins += [login for login in _mention_logins(issue.description) if login not in before]
     if event.journal is not None:
         logins += _mention_logins(event.journal.notes)
@@ -512,15 +535,33 @@ async def _private_note_readers(
     group), else on a public project the Non member and anonymous roles;
     administrators hold every permission, by the rule for stored accounts
     (``acting_principal.admin_account_ids``: an administrator agent of a
-    person who is not an administrator counts with its roles only). A
-    constant number of queries.
+    person who is not an administrator counts with its roles only). An
+    agent working for a person needs its person to hold it too, as its reads
+    do (``permission_service._person_reads``). A constant number of queries.
     """
     from specivo.services.acting_principal import admin_account_ids
 
     admins = await admin_account_ids(session, [u.id for u in users if u.is_admin and u.id != note_author_id])
     to_check = [u.id for u in users if u.id not in admins and u.id != note_author_id]
     granted = await _private_note_grants(session, issue, to_check) if to_check else set()
+    granted = await _bound_to_persons(session, issue, users, granted)
     return [u for u in users if u.id in admins or u.id == note_author_id or u.id in granted]
+
+
+async def _bound_to_persons(session: AsyncSession, issue: Issue, users: Sequence[User], granted: set[int]) -> set[int]:
+    """*granted* without the agents whose person may not read the project's private notes (one batch)."""
+    from specivo.services.acting_principal import admin_account_ids
+
+    persons = {
+        u.id: u.works_for_id for u in users if u.id in granted and u.is_service_account and u.works_for_id is not None
+    }
+    if not persons:
+        return granted
+    person_ids = sorted(set(persons.values()))
+    admin_persons = await admin_account_ids(session, person_ids)
+    others = [pid for pid in person_ids if pid not in admin_persons]
+    reading = admin_persons | (await _private_note_grants(session, issue, others) if others else set())
+    return {uid for uid in granted if uid not in persons or persons[uid] in reading}
 
 
 async def _private_note_grants(session: AsyncSession, issue: Issue, user_ids: list[int]) -> set[int]:

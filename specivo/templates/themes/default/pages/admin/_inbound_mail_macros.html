@@ -1,0 +1,33 @@
+{# Shared pieces of the Incoming mail pages. #}
+
+{# The health of a source: a status chip (health from admin_inbound_mail_sources.health_of). #}
+{% macro health_chip(health) -%}
+{% if health == "off" %}<span class="sp-im-chip sp-im-chip-quiet">{% trans %}Off{% endtrans %}</span>
+{% elif health == "failing" %}<span class="sp-im-chip sp-im-chip-bad">{% trans %}Failing{% endtrans %}</span>
+{% elif health == "warning" %}<span class="sp-im-chip sp-im-chip-warn">{% trans %}Failed lately{% endtrans %}</span>
+{% elif health == "ok" %}<span class="sp-im-chip sp-im-chip-ok">{% trans %}Working{% endtrans %}</span>
+{% else %}<span class="sp-im-chip sp-im-chip-quiet">{% trans %}No mail yet{% endtrans %}</span>{% endif %}
+{%- endmacro %}
+
+{# The name of a message status. #}
+{% macro status_name(status) -%}
+{{ {"processed": _("Processed"), "rejected": _("Rejected"), "ignored": _("Ignored"), "failed": _("Failed"), "received": _("Waiting"), "processing": _("Processing")}.get(status, status) }}
+{%- endmacro %}
+
+{# The status of a logged message. #}
+{% macro status_chip(status) -%}
+{% set tone = {"processed": "ok", "rejected": "warn", "ignored": "quiet", "failed": "bad", "received": "info", "processing": "info"}.get(status, "quiet") %}
+<span class="sp-im-chip sp-im-chip-{{ tone }}" data-status="{{ status }}">{{ status_name(status) }}</span>
+{%- endmacro %}
+
+{# A credential shown once: a read-only field and its Copy button. #}
+{% macro reveal_field(id, label, value, testid) -%}
+<label class="form-label" for="{{ id }}">{{ label }}</label>
+<div class="sp-im-reveal-row">
+  <input id="{{ id }}" class="form-input sp-im-mono" type="text" readonly value="{{ value }}"
+         autocomplete="off" spellcheck="false" autocapitalize="off" data-testid="{{ testid }}">
+  <button type="button" class="sp-btn sp-btn-ghost" data-sp-mail-copy="{{ id }}"
+          data-msg-copied="{{ _('Copied.') }}"
+          data-msg-manual="{{ _('The text is selected. Copy it with your device’s copy command.') }}">{% trans %}Copy{% endtrans %}</button>
+</div>
+{%- endmacro %}

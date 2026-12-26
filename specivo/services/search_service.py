@@ -53,6 +53,13 @@ from specivo.services.search_hybrid import Fused, HybridPage
 from specivo.services.search_hybrid import empty_type_counts as _empty_type_counts
 from specivo.services.search_keyword import run_bounded
 from specivo.services.search_module_gate import WIKI_GATE
+from specivo.services.search_refs import IDENTIFIER_PATTERN as IDENTIFIER_PATTERN
+from specivo.services.search_refs import IDENTIFIER_RE as _IDENTIFIER_RE
+from specivo.services.search_refs import MAX_QUERY_IDENTIFIERS as MAX_QUERY_IDENTIFIERS
+from specivo.services.search_refs import PG_INT_MAX as _PG_INT_MAX
+from specivo.services.search_refs import extract_forge_refs as extract_forge_refs
+from specivo.services.search_refs import extract_identifiers as extract_identifiers
+from specivo.services.search_refs import extract_source_numbers as extract_source_numbers
 from specivo.services.search_semantic_scan import SemanticPage
 from specivo.services.similarity_threshold import min_similarity_for
 from specivo.services.wiki_utils import WIKI_LINK_RE
@@ -122,61 +129,6 @@ def _role_grants(permission: str, alias: str = "r") -> str:
     interpolating it is safe.
     """
     return f"(jsonb_exists({alias}.permissions, '{permission}') OR jsonb_exists({alias}.permissions, '*'))"
-
-
-# ---------------------------------------------------------------------------
-# Identifier tokens (KEY-42)
-# ---------------------------------------------------------------------------
-#
-# PostgreSQL's text-search parser reads ``ACME-42`` as the word ``acme`` and
-# the signed integer ``-42``, in every regconfig. So the index triggers also
-# store each identifier-shaped token as one lowercase lexeme (``'acme-42'``,
-# via ``specivo_fts_identifiers()`` from migration 0034), and the query side
-# pulls identifier tokens out of the query and matches them against that
-# lexeme. The pattern must stay identical to the one in that migration.
-
-IDENTIFIER_PATTERN = r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]{0,63})-([0-9]{1,18})(?![A-Za-z0-9_])"
-_IDENTIFIER_RE = re.compile(IDENTIFIER_PATTERN)
-
-# A number from the system an issue was imported from, as a reader writes it:
-# ``RT #123`` or ``#123``. A hash glued to other text (``repo#123``, ``&#123;``)
-# is something else, and a bare ``123`` would pin noise on every number search.
-_SOURCE_NUMBER_RE = re.compile(r"(?<![\w&#-])(?:([^\W\d_][\w-]{0,63})\s+)?(?<![\w&#])#([0-9]{1,18})(?!\w)")
-
-# Bounds the per-query lookup; further tokens are searched as plain text.
-MAX_QUERY_IDENTIFIERS = 10
-
-_PG_INT_MAX = 2**31 - 1
-
-
-def extract_identifiers(query: str) -> list[str]:
-    """Return the distinct identifier tokens in *query*, uppercased, in order of appearance."""
-    seen: list[str] = []
-    for match in _IDENTIFIER_RE.finditer(query):
-        ident = f"{match.group(1)}-{match.group(2)}".upper()
-        if ident not in seen:
-            seen.append(ident)
-            if len(seen) == MAX_QUERY_IDENTIFIERS:
-                break
-    return seen
-
-
-def extract_source_numbers(query: str) -> list[tuple[str | None, str]]:
-    """Return the distinct ``(word, number)`` pairs in *query*, the word lower-cased or None.
-
-    They are only looked up: free text keeps these tokens, so full-text results
-    still follow the issues they pin.
-    """
-    seen: list[tuple[str | None, str]] = []
-    for match in _SOURCE_NUMBER_RE.finditer(query[:MAX_QUERY_CHARS]):
-        word = match.group(1)
-        # ``ACME-42 #7`` is two references; ACME-42 names no system.
-        pair = (None if word is None or _IDENTIFIER_RE.fullmatch(word) else word.lower(), match.group(2))
-        if pair not in seen:
-            seen.append(pair)
-            if len(seen) == MAX_QUERY_IDENTIFIERS:
-                break
-    return seen
 
 
 @dataclass(frozen=True)
@@ -344,8 +296,9 @@ class SearchService:
     # One definition, mirroring ``permission_service.get_user_roles``. The
     # ``user_visibility`` CTE holds one row per project, with:
     #
-    # - ``visibility_level``: 2 for "all"/"default", 1 for "own", 0 for none,
-    #   from the best role that grants ``view_issues``;
+    # - ``visibility_level``: 3 for "all"/"default" with ``view_private_issues``
+    #   (membership roles only, ``issue_visibility_level``), 2 for "all"/"default",
+    #   1 for "own", 0 for none, from the best role that grants ``view_issues``;
     # - ``can_view_wiki``: whether any role grants ``view_wiki``.
     #
     # Its rows come from two disjoint sources joined with UNION ALL:
@@ -396,6 +349,7 @@ class SearchService:
             return ""
 
         grants_issues = _role_grants(Permission.VIEW_ISSUES, "r")
+        grants_private = _role_grants(Permission.VIEW_PRIVATE_ISSUES, "r")
         grants_wiki = _role_grants(Permission.VIEW_WIKI, "r")
         non_member_grants_issues = _role_grants(Permission.VIEW_ISSUES, "nm")
         non_member_grants_wiki = _role_grants(Permission.VIEW_WIKI, "nm")
@@ -408,6 +362,8 @@ class SearchService:
                 SELECT m.project_id,
                        COALESCE(MAX(CASE
                            WHEN r.id IS NULL THEN 0
+                           WHEN {grants_issues} AND {grants_private} AND r.builtin = 0
+                                AND r.issues_visibility IN ('all', 'default') THEN 3
                            WHEN {grants_issues} AND r.issues_visibility IN ('all', 'default') THEN 2
                            WHEN {grants_issues} AND r.issues_visibility = 'own' THEN 1
                            ELSE 0
@@ -450,7 +406,7 @@ class SearchService:
     def _issue_visible_sql(alias: str, user: User) -> str:
         """Return a predicate, without a leading AND, admitting issue row *alias* through ``user_visibility``.
 
-        Level 2 admits non-private issues and private ones that are the
+        Level 3 admits every issue; level 2 admits non-private issues and private ones that are the
         user's own (``issue_ownership``: assigned to them, created for them by
         an agent, or authored by them, an agent's authorship only for the
         person it works for now); level 1 admits only the latter;
@@ -633,6 +589,7 @@ class SearchService:
         project_ids: list[int] | None = None,
         filters: SearchFilters | None = None,
         source_numbers: list[tuple[str | None, str]] | None = None,
+        forge_refs: list[str] | None = None,
     ) -> list[SearchResult]:
         """Resolve identifier tokens to the issues they name, in query order.
 
@@ -644,7 +601,9 @@ class SearchService:
         issues the same way: with a word, the system or a word of the label
         should match it; without one, any system does. When no issue the
         reader can see matches the word exactly ("bug #123"), the number is
-        matched alone. The hits go through the
+        matched alone. A number also names a mirrored forge issue by its
+        number, the word then naming the forge ("GitHub #8"); *forge_refs*
+        (``owner/repo#8``) name one by its source reference. The hits go through the
         same visibility, project and metadata filters as full-text results,
         so a reference the user cannot see resolves to nothing.
 
@@ -654,7 +613,8 @@ class SearchService:
         # Narrow to the authenticating API key's project limit, if any.
         project_id, project_ids = scope_project_ids(project_id, project_ids)
         source_numbers = source_numbers or []
-        if not identifiers and not source_numbers:
+        forge_refs = forge_refs or []
+        if not identifiers and not source_numbers and not forge_refs:
             return []
         refs = [(key, int(num)) for key, _, num in (ident.rpartition("-") for ident in identifiers)]
         # Too large to be a sequence number, but it can still be a source key.
@@ -663,10 +623,10 @@ class SearchService:
         params: dict[str, Any] = {
             "ref_keys": [key for key, _ in refs],
             "ref_seqs": [num for _, num in refs],
-            "source_keys": [ident.lower() for ident in identifiers],
+            "source_keys": [ident.lower() for ident in identifiers] + forge_refs,
             "number_words": [word for word, _ in source_numbers],
             "number_values": [number for _, number in source_numbers],
-            "number_ord_base": len(identifiers),
+            "number_ord_base": len(identifiers) + len(forge_refs),
         }
         params.update(await self._visibility_params(session, user))
 
@@ -720,6 +680,14 @@ class SearchService:
                                  OR sn.word = ANY(string_to_array(lower(sr.label), ' '))
                             THEN 0 ELSE 1 END
                 FROM source_numbers sn JOIN issue_source_refs sr ON lower(sr.ref) = sn.number
+                UNION ALL
+                -- A mirrored forge issue by its number: exact without a word or
+                -- with the forge's name ("GitHub #8"), loose with another word.
+                SELECT mi.issue_id, sn.ord, 1,
+                       CASE WHEN sn.word IS NULL OR mi.provider = sn.word THEN 0 ELSE 1 END
+                FROM source_numbers sn
+                JOIN mirrored_issues mi
+                    ON mi.issue_id IS NOT NULL AND mi.external_number = CAST(sn.number AS bigint)
             )
         """
         with_clause = f"{cte_prefix}, {ref_ctes}" if cte_prefix else f"WITH {ref_ctes}"
@@ -834,7 +802,9 @@ class SearchService:
         # out of the ranked issue rows and their count so they appear once.
         pinned: list[SearchResult] = []
         source_numbers = extract_source_numbers(query)
-        if resolve_identifiers and (parsed.identifiers or source_numbers) and scope in ("all", "issues"):
+        forge_refs = extract_forge_refs(query)
+        named = parsed.identifiers or source_numbers or forge_refs
+        if resolve_identifiers and named and scope in ("all", "issues"):
             pinned = await self._identifier_hits(
                 session,
                 parsed.identifiers,
@@ -843,6 +813,7 @@ class SearchService:
                 project_ids=project_ids,
                 filters=filters,
                 source_numbers=source_numbers,
+                forge_refs=forge_refs,
             )
         if pinned:
             fts.pinned_exclusion = "AND i.id <> ALL(:pinned_issue_ids)"
@@ -1303,7 +1274,8 @@ class SearchService:
         """The issues *query* names by reference or source ticket number, ranked ahead of the semantic hits."""
         identifiers = extract_identifiers(query)
         source_numbers = extract_source_numbers(query)
-        if not identifiers and not source_numbers:
+        forge_refs = extract_forge_refs(query)
+        if not identifiers and not source_numbers and not forge_refs:
             return []
         return await self._identifier_hits(
             session,
@@ -1313,6 +1285,7 @@ class SearchService:
             project_ids=project_ids,
             filters=filters,
             source_numbers=source_numbers,
+            forge_refs=forge_refs,
         )
 
     def _semantic_branches(

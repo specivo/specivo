@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from specivo.hooks.development import EnvironmentType
@@ -43,6 +43,43 @@ def _validate_repo_url(v: str) -> str:
     return v
 
 
+class IssueMirrorSettings(BaseModel):
+    """Mirror the repository's new issues into the project (GitHub only, for now).
+
+    - ``tracker_id``: the tracker new issues get; required while ``enabled``.
+    - ``assignee_id``: the default assignee, someone ``$git`` may assign.
+    - ``private``: create the issues private. A value other than the
+      tracker's ``private_by_default`` needs the saver's ``set_issues_private``.
+    - ``notify_user_ids``: up to 20 people told about each new issue, who
+      also become its watchers.
+
+    Sending the block replaces it whole; there is no merge inside it.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    version: Literal[1] = 1
+    enabled: bool = False
+    tracker_id: int | None = Field(default=None, gt=0, validate_default=True)
+    assignee_id: int | None = Field(default=None, gt=0)
+    private: bool = False
+    notify_user_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=20)
+
+    @field_validator("notify_user_ids")
+    @classmethod
+    def _unique_people(cls, value: list[int]) -> list[int]:
+        if len(set(value)) != len(value):
+            raise ValueError("notify_user_ids lists a person more than once")
+        return value
+
+    @field_validator("tracker_id")
+    @classmethod
+    def _tracker_when_enabled(cls, value: int | None, info: ValidationInfo) -> int | None:
+        if value is None and info.data.get("enabled") is True:
+            raise ValueError("tracker_id is required while mirroring is enabled")
+        return value
+
+
 class RepositorySettings(BaseModel):
     """What the repository may change on issues; everything is off by default.
 
@@ -55,6 +92,9 @@ class RepositorySettings(BaseModel):
     ``ignore_external_pull_requests`` is the exception: on by default, it
     skips pull request events from forks and from authors who are not
     collaborators, except the merge itself.
+
+    ``issue_mirror`` (:class:`IssueMirrorSettings`) mirrors new forge issues
+    into the project.
 
     ``environment_types`` maps deployment environment names to a type
     (``development``, ``testing``, ``staging``, ``production``), overriding
@@ -72,6 +112,8 @@ class RepositorySettings(BaseModel):
     merge_automation_enabled: bool = False
     ignore_external_pull_requests: bool = True
     environment_types: dict[str, EnvironmentType] = Field(default_factory=dict)
+    # None until it is first saved. A PATCH that leaves it out keeps the stored block.
+    issue_mirror: IssueMirrorSettings | None = None
 
     @field_validator("environment_types")
     @classmethod
@@ -146,8 +188,41 @@ class RepositoryIntegrationUpdate(BaseModel):
         return None if v is None else _validate_repo_url(v)
 
 
+class IssueMirrorLastIssueOut(BaseModel):
+    """The latest issue the repository mirrored."""
+
+    key: str
+    created_at: datetime
+
+
+class IssueMirrorFailureOut(BaseModel):
+    """The latest failed ``issues`` delivery: when, and its delivery-log code (never payload text)."""
+
+    at: datetime
+    reason: str
+
+
+class IssueMirrorStatusOut(BaseModel):
+    """How mirroring of one repository is doing.
+
+    ``waiting`` counts ``issues`` deliveries not processed yet (the hourly
+    limit, a retry); ``dropped`` those dropped for a full backlog in the last
+    30 days.
+    """
+
+    last_issue: IssueMirrorLastIssueOut | None = None
+    last_failure: IssueMirrorFailureOut | None = None
+    waiting: int = 0
+    dropped: int = 0
+
+
 class RepositoryIntegrationOut(BaseModel):
-    """An integration. ``hook_url`` is where the forge sends its webhooks."""
+    """An integration. ``hook_url`` is where the forge sends its webhooks.
+
+    ``issue_mirror_status`` is None for providers whose issues are not
+    mirrored. ``repository_private`` says whether the latest verified delivery
+    showed the repository to be private (None before the first one).
+    """
 
     model_config = {"from_attributes": True}
 
@@ -163,8 +238,10 @@ class RepositoryIntegrationOut(BaseModel):
     is_active: bool
     last_delivery_at: datetime | None
     hook_url: str
-    # The project role $git holds for merge automation, if it holds one.
+    # The project role $git holds, shown while merge automation or issue mirroring is on.
     automation_role_id: int | None = None
+    issue_mirror_status: IssueMirrorStatusOut | None = None
+    repository_private: bool | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -194,6 +271,11 @@ class RepositoryDeliveryOut(BaseModel):
     detail: str | None
     received_at: datetime
     processed_at: datetime | None
+    # A fixed code for the outcome (``hourly_limit``, ``backlog_full``, ``temporary_error``, ...).
+    reason: str | None = None
+    # Tries the sweeper claimed, and when a waiting (accepted) row is due again.
+    attempts: int = 0
+    next_attempt_at: datetime | None = None
 
 
 class DevelopmentCommitOut(BaseModel):

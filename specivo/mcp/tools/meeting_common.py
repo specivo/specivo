@@ -103,7 +103,8 @@ def speaker_line(speaker: SpeakerOut) -> str:
     else:
         who = "not mapped"
     first = f" from p{speaker.sample_passage_number}" if speaker.sample_passage_number is not None else ""
-    how = f"; mapped by {one_line(speaker.mapped_by)}" if speaker.mapped_by else ""
+    author = person(speaker.mapped_by_user) if speaker.mapped_by_user else speaker.mapped_by
+    how = f"; mapped by {one_line(author)}" if author else ""
     if speaker.on_behalf_of is not None:
         how += f" for {person(speaker.on_behalf_of)}"
     return f'- #{speaker.id} "{one_line(speaker.label)}" -> {who}; {speaker.passage_count} passages{first}{how}'

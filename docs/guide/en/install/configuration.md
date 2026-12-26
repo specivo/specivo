@@ -84,6 +84,8 @@ docker compose up -d
 | `MEDIA_QUEUE` | Celery queue of the media tool tasks. Default `media`, read by `celery-media`. For a self-managed worker with ffprobe installed, `celery` routes probes to `celery-worker` when `MEDIA_ALLOW_UNISOLATED=true`. |
 | `MEDIA_ALLOW_UNISOLATED` | Let a worker that is not the isolated media worker run ffprobe. Default `false`. |
 | `MEDIA_ALLOW_UNSANDBOXED` | Let ffprobe run without its sandbox (Landlock, seccomp, prlimit) on a host that cannot apply it. Default `false`; development machines only. See [Recording metadata](#recording-metadata). |
+| `EXTERNAL_IMAGE_COPY_QUOTA_MB` | Total size of all images from other sites that Specivo copies (the **Copied into Specivo** mode of [External images](external-images.md#copy-images-into-specivo)). Default `1024`. An image that would pass it is not stored and is tried again a day later. Each image is also held to `ATTACHMENT_MAX_SIZE_MB`. |
+| `EXTERNAL_IMAGE_COPY_BATCH` | Images from other sites (copy mode) handed to the worker for download each minute, 1 to 100. Default `10`. New image addresses are taken more slowly than this, so the copies never crowd out mail and notifications. |
 | `ATTACHMENT_FILE_SWEEP` | What the nightly attachment sweep (02:40 UTC) does with files in the attachments directory that no attachment row points at and that are over a day old: `delete` moves them to `.sweep-trash/<YYYY-MM-DD>/` inside the attachments directory, `dry_run` only logs each one (path, size, modification time) and touches nothing, `off` leaves them. Default `delete`. Rows whose issue, page, comment or meeting is gone are removed in every mode; their files are then left without a row and go through this sweep like any other. The attachments directory must belong to one Specivo instance: never let two instances share it. See [Attachment sweep trash](#attachment-sweep-trash). |
 | `ATTACHMENT_SWEEP_TRASH_DAYS` | Days a day folder of the sweep trash is kept before the sweep deletes it for good. Default `14`. `0` deletes the files in the same run, with no way back. Old folders are purged only in `delete` mode and only on a night the brake did not stop the sweep. |
 | `ATTACHMENT_FILE_SWEEP_MAX_SHARE_PERCENT` / `ATTACHMENT_FILE_SWEEP_MIN_FILES` / `ATTACHMENT_FILE_SWEEP_MAX_FILES` | The brake on that sweep. It moves nothing and logs an `ERROR` with the counts when the database holds no attachment rows, when no file on disk matches any row, when more than `MAX_FILES` files would go (default `1000`), or when more than `MIN_FILES` would go (default `25`) and they are over `MAX_SHARE_PERCENT` of the attachment files (default `10`; thumbnails are not counted). It catches an empty or wrong database and a large mismatch. It cannot catch a small one, such as a database restored from a dump a few days old: what protects you there is the trash. In `dry_run` the log lists the files (at most 2000 lines) and then says whether the brake would have stopped the run. |
@@ -433,6 +435,7 @@ Everything that must survive a container restart lives under `SPECIVO_DATA_DIR` 
 
 - `postgresql/` — the bundled database files
 - attachments uploaded to issues, wiki pages, and comments
+- `mail_in/` — raw incoming mail, kept for 30 days (see [Incoming mail](#incoming-mail))
 - `logs/` — application and nginx logs
 - themes and the embedding model, if you fetch it
 
@@ -891,6 +894,64 @@ SMTP_MESSAGE_ID_DOMAIN=specivo.example.com
 The value must be a plain host name (letters, digits, hyphens and dots); Specivo refuses to start
 with anything else. If it is not set and the domain of `SMTP_FROM` is not a plain host name, the
 host of `APP_URL` is used.
+
+## Incoming mail {#incoming-mail}
+
+Specivo can receive mail, so people can answer issue notifications by e-mail. It is off until an
+administrator turns it on under **Admin → Incoming mail**, and nothing is stored or processed before
+that. Setting it up, the sources and the settings page are described in
+[Incoming mail](incoming-mail/index.md). The limits and paths are set in `.env`:
+
+```bash
+# .env
+MAIL_IN_STORAGE_DIR=data/mail_in
+MAIL_IN_MAX_MESSAGE_MB=25
+MAIL_IN_RAW_RETENTION_DAYS=30
+MAIL_IN_LOG_RETENTION_DAYS=400
+```
+
+**Storage and retention**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAIL_IN_STORAGE_DIR` | `data/mail_in` | Where each received message is kept as it arrived, one file per message, readable only by the app. Keep it on the data volume (the default is). |
+| `MAIL_IN_MAX_MESSAGE_MB` | `25` | The largest message accepted, `1` to `100`. A larger one is logged from its headers only and refused. |
+| `MAIL_IN_STORAGE_QUOTA_MB` | `10240` | Raw mail kept on disk at once, shared by all sources (each gets an equal share unless an administrator sets one). At least `MAIL_IN_MAX_MESSAGE_MB`. When it is full, sources are told to try again later. |
+| `MAIL_IN_RAW_RETENTION_DAYS` | `30` | Days a received message is kept, `1` to `365`. It holds quoted text and personal data, so a daily job deletes it after that. |
+| `MAIL_IN_LOG_RETENTION_DAYS` | `400` | Days the log line of a message is kept, `30` to `3650`, and at least `MAIL_IN_RAW_RETENTION_DAYS` (Specivo refuses to start otherwise). Once the raw message is deleted, the line keeps only metadata (no subject or addresses); it lets Specivo recognise a reply that is sent again, so the reply address lifetime cannot exceed it. |
+
+**Sources**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAIL_IN_HTTP_RATE_LIMIT_PER_MINUTE` | `120` | Requests per minute to HTTP sources from one client address. More get `429`. Kept in Valkey, so it applies only with `RATE_LIMIT_ENABLED` on. |
+| `MAIL_IN_SOURCE_MESSAGES_PER_HOUR` | `600` | Messages per source per hour. Kept in Valkey, so it applies only with `RATE_LIMIT_ENABLED` on. |
+| `MAIL_IN_HTTP_READ_SECONDS` | `120` | How long an HTTP source waits for the whole message, up to `3600`. |
+| `MAIL_IN_DELIVERY_CONCURRENCY` | `4` | Messages stored at once per process, `1` to `64`. |
+| `MAIL_IN_POLL_INTERVAL_SECONDS` | `60` | Time between IMAP polls, `10` to `3600`. |
+| `MAIL_IN_POLL_BATCH` | `50` | Most messages fetched per mailbox per poll, up to `1000`. |
+| `MAIL_IN_POLL_SOURCE_SECONDS` | `60` | Time budget per mailbox per poll, `5` to `600`. |
+| `MAIL_IN_IMAP_TIMEOUT_SECONDS` | `30` | Timeout of each IMAP network step, up to `300`. |
+| `MAIL_IN_IMAP_COMMAND_SECONDS` | `300` | Longest time one IMAP command may take, up to `3600`. |
+| `MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS` | `false` | Let IMAP sources reach mail servers on private or loopback addresses (and plain-text IMAP). See [Mail servers on your own network](incoming-mail/imap-source.md#mail-servers-on-your-own-network). |
+
+**Replies**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MAIL_IN_REPLY_USER_PER_HOUR` | `30` | Replies one person can add by e-mail in an hour, across all issues. |
+| `MAIL_IN_REPLY_ISSUE_PER_HOUR` | `60` | Replies one issue can receive by e-mail in an hour. |
+| `MAIL_IN_NOTICE_PER_HOUR` | `3` | Refusal notices one person can receive in an hour. |
+| `MAIL_IN_NOTICE_PER_DAY` | `10` | Refusal notices one person can receive in a day. |
+
+The reply limits count replies that became comments. The attachment size limit of mailed attachments
+is `ATTACHMENT_MAX_SIZE_MB`, as for uploads.
+
+A message delivered again with the same bytes, through one source or two, is stored and processed
+once. Jobs the bundled `celery-beat` runs keep it moving: `specivo.tasks.inbound_mail.sweep_inbound_messages`
+(every minute: messages whose processing was lost or is due for a retry), `specivo.tasks.inbound_mail.poll_mail_sources` (every
+`MAIL_IN_POLL_INTERVAL_SECONDS`) and `specivo.tasks.inbound_mail.purge_inbound_mail` (daily, 02:45 UTC:
+raw files and log lines past their retention). If you run your own beat scheduler, schedule all three.
 
 ## Public address (APP_URL)
 
@@ -1791,6 +1852,7 @@ as *Accepted* and outgoing ones as *Pending*, and both are picked up once they r
 | `GIT_HOOK_MAX_BODY_BYTES` | Largest webhook body a repository integration accepts; larger ones are answered 413. Default `5242880` (5 MB), at least `1024`. |
 | `GIT_HOOK_RATE_LIMIT_PER_MINUTE` | Webhook requests per minute one repository integration may receive before Specivo answers 429. Default `120`. |
 | `GIT_HOOK_UNKNOWN_RATE_LIMIT_PER_MINUTE` | Requests per minute one client address may send to hook URLs that match no integration, or with a bad signature. Default `30`. |
+| `ISSUE_MIRROR_ISSUES_PER_HOUR` | New issues one repository may [mirror from GitHub](../integrations/github-issue-mirror.md) per hour; further ones wait for the next hour. Default `60`, at least `1`. Kept in Valkey, so it applies only with `RATE_LIMIT_ENABLED` on. |
 | `HERMES_EVENT_MAX_BODY_BYTES` | Largest event body a [Hermes receiver](../ai-agents/hermes-events.md) accepts; larger ones are answered 413. Default `1048576` (1 MB), at least `1024`. |
 | `HERMES_EVENT_RATE_LIMIT_PER_MINUTE` | Hermes events per minute one client address may send before Specivo answers 429. Default `600`. |
 | `SPEECH_WEBHOOK_MAX_BODY_BYTES` | Largest event body the [speech service](../integrations/speech-service.md) receiver accepts; larger ones are answered 413. Default `262144` (256 KB), at least `1024`. |

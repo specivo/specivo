@@ -1,10 +1,9 @@
 """Server-side request forgery guards for outgoing HTTP calls to user-supplied URLs.
 
 A URL entered by a user (an outgoing webhook) must reach the public internet
-only. :func:`is_public_address` decides that for one address; anything the
-``ipaddress`` module does not call globally routable is refused, which covers
-loopback, private, link-local, carrier-grade NAT, documentation, multicast and
-reserved ranges, and IPv4 addresses wrapped in IPv6.
+only. :func:`is_public_address` checks global unicast reachability, including
+the IPv4 address carried by mapped, 6to4, compatible and well-known NAT64
+addresses. Site-local IPv6 and the local-use NAT64 prefix are refused.
 
 Checking the host when the URL is saved is not enough: its DNS records can
 change afterwards (DNS rebinding). :func:`resolve_public_addresses` resolves
@@ -21,6 +20,10 @@ from collections.abc import Awaitable, Callable
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
+_IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL_USE = ipaddress.IPv6Network("64:ff9b:1::/48")
+
 #: Resolves ``(host, port)`` to addresses; injectable for tests.
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 
@@ -33,12 +36,24 @@ class UnresolvableHostError(OSError):
     """The host name did not resolve; may be temporary."""
 
 
+def unwrap_ipv4(ip: IPAddress) -> IPAddress:
+    """Return the embedded IPv4 address if present, or the original address."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = ip.ipv4_mapped or ip.sixtofour
+        if embedded is not None:
+            return embedded
+        # The IPv6 unspecified and loopback addresses keep their own meaning.
+        if ip in _NAT64_WELL_KNOWN or (ip in _IPV4_COMPATIBLE and int(ip) > 1):
+            return ipaddress.IPv4Address(ip.packed[-4:])
+    return ip
+
+
 def is_public_address(ip: IPAddress) -> bool:
     """Whether *ip* is a globally routable unicast address."""
-    if isinstance(ip, ipaddress.IPv6Address):
-        mapped = ip.ipv4_mapped or ip.sixtofour
-        if mapped is not None:
-            return is_public_address(mapped)
+    # RFC 8215 reserves the local-use block without a fixed IPv4 layout.
+    if isinstance(ip, ipaddress.IPv6Address) and (ip.is_site_local or ip in _NAT64_LOCAL_USE):
+        return False
+    ip = unwrap_ipv4(ip)
     return ip.is_global and not ip.is_multicast
 
 

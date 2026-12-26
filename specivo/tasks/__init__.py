@@ -8,7 +8,7 @@ import os
 
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import after_setup_logger, after_setup_task_logger, worker_init
+from celery.signals import after_setup_logger, after_setup_task_logger, worker_init, worker_process_init
 
 from specivo.core.celery_beat import default_schedule_file
 from specivo.core.task_limits import FamilyTimeLimits
@@ -27,6 +27,10 @@ _RECURRING_BEAT_INTERVAL_SECONDS = int(os.environ.get("RECURRING_TASKS_BEAT_INTE
 _WEBHOOK_SWEEP_INTERVAL_SECONDS = 60
 # How often due notification e-mail is sent (delayed mail, and mail whose hand-off at commit was lost).
 _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS = 60
+# How often inbound mail whose hand-off was lost, whose retry is due or whose claim went stale is queued.
+_INBOUND_MAIL_SWEEP_INTERVAL_SECONDS = 60
+# Mirrors Settings.mail_in_poll_interval_seconds (default 60), read from the environment for the same reason.
+_MAIL_IN_POLL_INTERVAL_SECONDS = int(os.environ.get("MAIL_IN_POLL_INTERVAL_SECONDS", "60"))
 # Mirrors specivo.tasks.agent_sessions.REFRESH_INTERVAL_SECONDS; a literal for the same reason.
 _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 #: How often the AI usage deltas are folded into the daily rollup. Reads are exact without it;
@@ -142,6 +146,18 @@ celery_app.config_from_object(
                 "schedule": crontab(minute=35),
                 "options": {"expires": 3000},
             },
+            # Copies of external images waiting for their download: a small batch a minute
+            # (EXTERNAL_IMAGE_COPY_BATCH), so they never crowd out mail and notifications.
+            "dispatch-external-image-copies": {
+                "task": "specivo.tasks.external_images.dispatch_external_image_copies",
+                "schedule": 60,
+                "options": {"expires": 55},
+            },
+            # Copies of external images (copy mode) nobody asked for in a month and no text holds.
+            "sweep-external-image-copies": {
+                "task": "specivo.tasks.external_images.sweep_external_image_copies",
+                "schedule": crontab(minute=45, hour=2),
+            },
             "sweep-orphan-attachments": {
                 "task": "specivo.tasks.cleanup.sweep_orphan_attachments",
                 "schedule": crontab(minute=40, hour=2),
@@ -206,6 +222,24 @@ celery_app.config_from_object(
             "sweep-notification-emails": {
                 "task": "specivo.tasks.notifications.sweep_notification_emails",
                 "schedule": _NOTIFICATION_EMAIL_SWEEP_INTERVAL_SECONDS,
+            },
+            # Inbound mail: messages whose hand-off was lost, retries that are due, stale claims.
+            # Does nothing while incoming mail is switched off.
+            "sweep-inbound-messages": {
+                "task": "specivo.tasks.inbound_mail.sweep_inbound_messages",
+                "schedule": _INBOUND_MAIL_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _INBOUND_MAIL_SWEEP_INTERVAL_SECONDS - 10},
+            },
+            # IMAP mail sources, each active one once per run. Does nothing while incoming mail is off.
+            "poll-mail-sources": {
+                "task": "specivo.tasks.inbound_mail.poll_mail_sources",
+                "schedule": _MAIL_IN_POLL_INTERVAL_SECONDS,
+                "options": {"expires": max(_MAIL_IN_POLL_INTERVAL_SECONDS - 5, 5)},
+            },
+            # Raw inbound mail past MAIL_IN_RAW_RETENTION_DAYS, log rows past MAIL_IN_LOG_RETENTION_DAYS.
+            "purge-inbound-mail": {
+                "task": "specivo.tasks.inbound_mail.purge_inbound_mail",
+                "schedule": crontab(minute=45, hour=2),
             },
             # Throttled audit rows (on_behalf_of_refused, auth_failure): the count of a key that stopped
             # repeating is written as a summary row once its window has closed, not only on its next row.
@@ -300,29 +334,45 @@ def _redact_worker_logs(**_kwargs) -> None:
     """Put the log redaction (feed tokens, database row details) on the handlers Celery just set up.
 
     Covers the worker, the beat and the media worker, and ``celery.app.trace``
-    (a failed task's traceback).
+    (a failed task's traceback). httpx and httpcore are kept at WARNING too:
+    they log each request URL, and an image URL the copy task fetches can
+    carry a token.
     """
-    from specivo.core.logging import install_feed_token_redaction
+    from specivo.core.logging import install_feed_token_redaction, quiet_http_client_logs
 
+    quiet_http_client_logs()
     install_feed_token_redaction()
+
+
+# A forked or solo worker keeps the registries installed by worker_init.
+_worker_plugins_loaded = False
+
+
+def _load_worker_plugins() -> None:
+    global _worker_plugins_loaded
+
+    from specivo.core.plugin_manager import bootstrap
+
+    bootstrap()
+    _worker_plugins_loaded = True
 
 
 @worker_init.connect
 def _bootstrap_worker(**_kwargs) -> None:
-    """Load plugins in the worker the same way ``create_app()`` does.
-
-    Runs once in the worker's main process, before the pool forks, so every
-    child inherits the plugins and the password hasher registry. Kept out of
-    module import for the same reason the settings are: importing this package
-    must not require a configured environment.
-    """
+    """Load plugins in the main worker before starting its pool."""
     if MEDIA_WORKER:
         return
-    from specivo.core.plugin_manager import bootstrap
-
-    bootstrap()
+    _load_worker_plugins()
     _register_channels()
     _warn_about_app_url()
+
+
+@worker_process_init.connect
+def _bootstrap_worker_process(**_kwargs) -> None:
+    """Install plugin and channel registries in a child that started with a fresh interpreter."""
+    if not MEDIA_WORKER and not _worker_plugins_loaded:
+        _load_worker_plugins()
+        _register_channels()
 
 
 def _register_channels() -> None:
@@ -370,7 +420,9 @@ from specivo.tasks import (  # noqa: E402, F401
     embeddings,
     entity_links,
     exchange_rates,
+    external_images,
     glossary,
+    inbound_mail,
     link_suggestions,
     media,
     meetings,

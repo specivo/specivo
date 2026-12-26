@@ -57,6 +57,7 @@ from specivo.models.time_entry import TimeEntryActivity
 from specivo.models.workflow import WorkflowTransition
 from specivo.search import vectors
 from specivo.services import embedding_model_drop
+from specivo.services.settings_service import lock_settings_writes
 
 logger = logging.getLogger(__name__)
 
@@ -274,10 +275,10 @@ async def is_fresh_database(session: AsyncSession) -> bool:
 
 
 async def place_system_roles_last(session: AsyncSession) -> None:
-    """Give the system roles (Automation) positions after every other custom role.
+    """Give the system roles (Automation, Issue mirror) positions after every other custom role.
 
-    The migrations create Automation before the seed runs, at position 1, so
-    without this it would tie with Manager and, having the lower id, be
+    The migrations create them before the seed runs, Automation at position 1,
+    so without this it would tie with Manager and, having the lower id, be
     listed first.
     """
     last = await session.scalar(
@@ -547,6 +548,7 @@ async def seed_settings(session: AsyncSession) -> None:
         "avatar_color_palette": json.dumps(DEFAULT_AVATAR_PALETTE),
         "reporting_currency": DEFAULT_REPORTING_CURRENCY,
     }
+    await lock_settings_writes(session)
     for key, value in defaults.items():
         result = await session.execute(select(Setting).where(Setting.key == key))
         if result.scalar_one_or_none() is None:

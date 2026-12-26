@@ -1,0 +1,21 @@
+{# "Create as private issues" of the Mirror issues panel. Kept apart so it can be relabelled or dropped
+   on its own. Who may open such an issue: the assignee, administrators and the
+   holders of view_private_issues (the built-in Manager role by default). Unchecked unless the stored block says so. #}
+<template x-if="!privateRepoWarning()">
+  <label class="sp-repo-check">
+    <input type="checkbox" id="sp-mirror-private" x-model="form.private" @change="onPrivate()"
+           :aria-invalid="invalid('private')" :aria-describedby="describedBy('private', 'sp-mirror-private-hint')" data-testid="issue-mirror-private">
+    <span>{% trans %}Create as private issues{% endtrans %}</span>
+  </label>
+</template>
+{# A private repository feeding a public project: the issues are private whatever is chosen, so the box
+   shows that and cannot be changed; the stored choice is still what is saved. #}
+<template x-if="privateRepoWarning()">
+  <label class="sp-repo-check">
+    <input type="checkbox" id="sp-mirror-private" checked disabled aria-describedby="sp-mirror-private-forced sp-mirror-private-hint" data-testid="issue-mirror-private-forced">
+    <span>{% trans %}Create as private issues{% endtrans %}</span>
+  </label>
+</template>
+<div class="form-hint sp-repo-sub" id="sp-mirror-private-forced" x-show="privateRepoWarning()">{% trans %}Always on for this repository: it is private, and this project is public.{% endtrans %}</div>
+<div class="form-hint sp-repo-sub" id="sp-mirror-private-hint">{% trans %}Only the assignee, administrators and people allowed to see other people's private issues can open them. The people you tell need that permission too. Changing this from the tracker's own default needs permission to set issues private.{% endtrans %}</div>
+<div class="form-error sp-repo-sub" id="sp-mirror-private-error" x-show="errorFor('private')" x-text="errorFor('private')"></div>

@@ -27,6 +27,7 @@ from specivo.models.currency import Currency
 from specivo.models.project import Project
 from specivo.models.setting import Setting
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.settings_service import upsert_settings
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -185,9 +186,7 @@ class CurrencyService:
         old = await self.get_instance_reporting_currency(session)
         currency = await self.require_selectable(session, code, field="code") if _normalize(code) != old else None
         new = currency.code if currency else old
-        stmt = pg_insert(Setting).values(key=REPORTING_CURRENCY_SETTING_KEY, value=new)
-        stmt = stmt.on_conflict_do_update(index_elements=["key"], set_={"value": new})
-        await session.execute(stmt)
+        await upsert_settings(session, {REPORTING_CURRENCY_SETTING_KEY: new})
         await session.flush()
         if new != old:
             await self._audit(

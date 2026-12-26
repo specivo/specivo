@@ -214,8 +214,22 @@ async def test_trusted_verified_email_change_marks_the_new_address_verified(
 
     await db_session.refresh(user)
     assert user.email == "prv-addr-new@example.com"
+    assert user.mail_reply_epoch == 1
     assert user.email_verified_at is not None
     assert user.email_verified_at != VERIFIED_AT
+
+
+async def test_case_only_email_change_keeps_reply_epoch(db_session: AsyncSession, sso_provider: SsoProvider) -> None:
+    sso_provider.trust_email_verified = True
+    user = await _user(db_session, login="prvcase", email="PRV-Case@example.com")
+    await link_identity(db_session, user, sso_provider, subject=SUB)
+
+    await _resolve(db_session, sso_provider, email="prv-case@example.com")
+
+    await db_session.refresh(user)
+    assert user.email == "prv-case@example.com"
+    assert user.mail_reply_epoch == 0
+    assert user.email_verified_at == VERIFIED_AT
 
 
 async def test_verified_flag_is_never_carried_to_a_new_address(
@@ -496,7 +510,7 @@ async def test_auto_link_refused_when_two_users_share_the_email(
     async def two_matches(db: AsyncSession, email: str) -> list[User]:
         return [first, second]
 
-    monkeypatch.setattr(provisioning, "_users_with_email", two_matches)
+    monkeypatch.setattr(provisioning, "users_with_address", two_matches)
     with pytest.raises(SsoAccountNotProvisionedError):
         await _resolve(db_session, sso_provider)
     assert await _identity_count(db_session) == 0
@@ -788,3 +802,199 @@ async def test_jit_user_cannot_sign_in_with_a_password(db_session: AsyncSession,
 )
 def test_sanitize_login(raw: str, expected: str | None) -> None:
     assert sanitize_login(raw) == expected
+
+
+# ---------------------------------------------------------------------------
+# Look-alike addresses
+# ---------------------------------------------------------------------------
+
+#: Folds to "k" in ``str.lower`` and in PostgreSQL ``lower()`` under a Unicode collation.
+KELVIN = "K"
+#: glibc ``lower()`` makes it a plain "i" (``str.lower`` gives "i" plus a combining dot).
+DOTTED_I = "İ"
+
+
+@pytest.mark.parametrize(
+    ("stored", "claimed"),
+    [
+        ("prv-kate@example.com", f"prv-{KELVIN}ate@example.com"),
+        (f"prv-{KELVIN}ate@example.com", "prv-kate@example.com"),
+        (f"prv-{DOTTED_I}van@example.com", "prv-ivan@example.com"),
+    ],
+    ids=["kelvin-in-token", "kelvin-in-account", "dotted-i-in-account"],
+)
+async def test_auto_link_never_matches_a_look_alike_address(
+    db_session: AsyncSession, sso_provider: SsoProvider, stored: str, claimed: str
+) -> None:
+    """A verified look-alike is another mailbox: linking it would hand over someone else's account."""
+    _auto_link(sso_provider)
+    user = await _user(db_session, login="prvlookalike", email=stored)
+
+    with pytest.raises(SsoAccountNotProvisionedError):
+        await _resolve(db_session, sso_provider, email=claimed)
+
+    linked = await db_session.scalar(
+        select(func.count()).select_from(UserIdentity).where(UserIdentity.user_id == user.id)
+    )
+    assert linked == 0
+
+
+async def test_a_look_alike_email_change_is_a_new_address(db_session: AsyncSession, sso_provider: SsoProvider) -> None:
+    """Only a change of ASCII case keeps the old address's verified flag; a look-alike local part is a new address."""
+    sso_provider.trust_email_verified = True
+    user = await _user(db_session, login="prvlookchange", email="prv-kate-change@example.com")
+    await link_identity(db_session, user, sso_provider, subject=SUB)
+    new_email = f"prv-{KELVIN}ate-change@example.com"
+
+    await _resolve(db_session, sso_provider, email=new_email)
+
+    await db_session.refresh(user)
+    assert user.email == new_email
+    assert user.mail_reply_epoch == 1
+    assert user.email_verified_at is not None
+    assert user.email_verified_at > VERIFIED_AT
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["prv-kate-same@\uff45xample.com", "prv-kate-same@example.com.", "prv-kate-same@exa\u200bmple.com"],
+    ids=["full-width-domain-letter", "trailing-dot", "zero-width-space"],
+)
+async def test_a_domain_spelling_idna_would_map_is_ignored(
+    db_session: AsyncSession, sso_provider: SsoProvider, spelling: str
+) -> None:
+    """Not written as IDNA labels: treated as no email, so the stored address and its flag stay."""
+    sso_provider.trust_email_verified = True
+    user = await _user(db_session, login="prvsamedomain", email="prv-kate-same@example.com")
+    await link_identity(db_session, user, sso_provider, subject=SUB)
+
+    await _resolve(db_session, sso_provider, email=spelling)
+
+    await db_session.refresh(user)
+    assert user.email == "prv-kate-same@example.com"
+    assert user.mail_reply_epoch == 0
+    assert user.email_verified_at == VERIFIED_AT
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["prv-zwsp@exa\u200bmple.com", "prv-zwsp@ex\u00adample.com", "prv-zwsp@\uff45xample.com"],
+    ids=["zero-width-space", "soft-hyphen", "full-width-domain-letter"],
+)
+async def test_auto_link_never_follows_a_domain_spelling_idna_would_map(
+    db_session: AsyncSession, sso_provider: SsoProvider, spelling: str
+) -> None:
+    """An IdP that checks addresses as strings may let anyone own such a spelling of Alice's address."""
+    _auto_link(sso_provider)
+    user = await _user(db_session, login="prvzwsp", email="prv-zwsp@example.com")
+
+    with pytest.raises(SsoAccountNotProvisionedError):
+        await _resolve(db_session, sso_provider, email=spelling)
+    linked = await db_session.scalar(
+        select(func.count()).select_from(UserIdentity).where(UserIdentity.user_id == user.id)
+    )
+    assert linked == 0
+
+
+async def test_jit_look_alike_of_a_taken_email_is_a_conflict_not_an_error(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    """``str.lower`` keeps U+0130 apart from "i" but the unique index folds it: the check must say taken too."""
+    sso_provider.allow_jit_provisioning = True
+    await _user(db_session, login="prvivan", email="prv-ivan@example.com")
+    before = await _user_count(db_session)
+
+    with pytest.raises(SsoEmailConflictError):
+        await _resolve(db_session, sso_provider, email=f"prv-{DOTTED_I}van@example.com")
+    assert await _user_count(db_session) == before
+
+
+# ---------------------------------------------------------------------------
+# One mailbox, two IDNA forms of its domain
+# ---------------------------------------------------------------------------
+
+#: ``prv-idn@bücher.example`` with its domain as a U-label and as A-labels.
+IDN_U = "prv-idn@b\u00fccher.example"
+IDN_A = "prv-idn@xn--bcher-kva.example"
+
+
+async def test_auto_link_with_the_u_label_finds_the_a_label_account(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    _auto_link(sso_provider)
+    user = await _user(db_session, login="prvidnauto", email=IDN_A)
+
+    account = await _resolve(db_session, sso_provider, email=IDN_U)
+
+    assert account.user.id == user.id
+    assert account.outcome == "auto_linked"
+
+
+async def test_auto_link_with_the_a_label_finds_an_account_written_with_the_u_label(
+    db_session: AsyncSession, sso_provider: SsoProvider, mock_idp
+) -> None:
+    """The account JIT-created from a U-label holds A-labels, so another provider's A-label token finds it."""
+    sso_provider.allow_jit_provisioning = True
+    sso_provider.trust_email_verified = True
+    created = await _resolve(db_session, sso_provider, email=IDN_U, preferred_username="prvidnjit")
+    assert created.outcome == "provisioned"
+    assert created.user.email == IDN_A
+    other = build_sso_provider(mock_idp, slug="prv-idn-other", issuer="https://idn-other.example")
+    _auto_link(other)
+    db_session.add(other)
+    await db_session.flush()
+
+    account = await _resolve(db_session, other, sub="prv-idn-other-sub", email=IDN_A.upper())
+
+    assert account.user.id == created.user.id
+    assert account.outcome == "auto_linked"
+
+
+async def test_jit_with_the_u_label_of_a_taken_email_is_a_conflict(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    sso_provider.allow_jit_provisioning = True
+    await _user(db_session, login="prvidntaken", email=IDN_A)
+    before = await _user_count(db_session)
+
+    with pytest.raises(SsoEmailConflictError):
+        await _resolve(db_session, sso_provider, email=IDN_U, preferred_username="prvidnsecond")
+    assert await _user_count(db_session) == before
+
+
+async def test_profile_email_with_a_u_label_is_stored_in_a_labels(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    sso_provider.trust_email_verified = True
+    user = await _user(db_session, login="prvidnprofile", email="prv-idn-old@example.com")
+    await link_identity(db_session, user, sso_provider, subject=SUB)
+
+    await _resolve(db_session, sso_provider, email="prv-idn-new@B\u00fccher.example")
+
+    await db_session.refresh(user)
+    assert user.email == "prv-idn-new@xn--bcher-kva.example"
+
+
+async def test_jit_with_a_domain_that_cannot_be_encoded_is_refused_as_missing(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    sso_provider.allow_jit_provisioning = True
+    before = await _user_count(db_session)
+
+    with pytest.raises(SsoEmailMissingError):
+        await _resolve(db_session, sso_provider, email="prv-idn@\u2603.example", preferred_username="prvidnbad")
+    assert await _user_count(db_session) == before
+
+
+async def test_auto_link_refuses_a_mailbox_held_in_both_spellings(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    """A pair the upgrade left unchanged (it would have collided): neither account is picked."""
+    _auto_link(sso_provider)
+    await _user(db_session, login="prvidnpaira", email="prv-idn-pair@xn--bcher-kva.example")
+    await _user(db_session, login="prvidnpairu", email="prv-idn-pair@b\u00fccher.example")
+
+    for claimed in ("prv-idn-pair@xn--bcher-kva.example", "prv-idn-pair@b\u00fccher.example"):
+        with pytest.raises(SsoAccountNotProvisionedError):
+            await _resolve(db_session, sso_provider, email=claimed)
+    assert await _identity_count(db_session) == 0

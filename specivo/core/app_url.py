@@ -59,6 +59,7 @@ RESERVED_FIRST_SEGMENTS = frozenset(
         "confirm-email",
         "data",
         "docs",
+        "external-images",
         "forgot-password",
         "health",
         "hooks",

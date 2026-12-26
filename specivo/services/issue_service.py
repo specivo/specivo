@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import Select, and_, case, delete, false, func, literal, or_, select, tuple_, union_all, update
+from sqlalchemy import Select, and_, case, delete, false, func, literal, or_, select, true, tuple_, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -37,6 +37,8 @@ from specivo.services import (
     issue_ownership,
     issue_privacy,
     issue_read_rule,
+    issue_viewer_binding,
+    issue_visibility_level,
 )
 from specivo.services.agent_work_session_service import AgentWorkSessionService
 from specivo.services.api_key_scope import acts_as_admin, project_in_scope, scope_clause
@@ -388,44 +390,41 @@ class IssueService:
     # ------------------------------------------------------------------
 
     async def _get_best_visibility(self, session: AsyncSession, user: User, project: Project) -> str | None:
-        """Return the most permissive ``issues_visibility`` among *user*'s roles that grant ``view_issues``.
+        """Return the most permissive visibility level among *user*'s roles that grant ``view_issues``.
 
         Roles come from ``permission_service.get_user_roles``, so members,
         signed-in non-members and the anonymous user are resolved by the same
         rules as ``check_permission``. Returns None when no role grants
-        ``view_issues``. Precedence: "all" > "default" > "own".
+        ``view_issues``. A level is a role's ``issues_visibility``, or
+        ``issue_visibility_level.ALL_WITH_PRIVATE`` for a membership role that
+        also grants ``view_private_issues``.
         """
-        from specivo.services.permission_service import Permission, get_user_roles
+        from specivo.services.permission_service import get_user_roles
 
         roles = await get_user_roles(session, user, project)
-        return self._best_visibility(r.issues_visibility for r in roles if r.grants(Permission.VIEW_ISSUES))
+        return issue_visibility_level.best_level(issue_visibility_level.role_level(r) for r in roles)
 
     @staticmethod
     def _best_visibility(visibilities: Iterable[str]) -> str | None:
         """Return the most permissive of *visibilities*, or None when there are none.
 
-        Precedence: "all" > "default" > "own".
+        Precedence: ``ALL_WITH_PRIVATE`` > "all" > "default" > "own" (``issue_visibility_level``).
         """
-        seen = set(visibilities)
-        if not seen:
-            return None
-        if "all" in seen:
-            return "all"
-        if "default" in seen:
-            return "default"
-        return "own"
+        return issue_visibility_level.best_level(visibilities)
 
     @staticmethod
     def _visibility_clause(user: User, visibility: str | None) -> ColumnElement[bool]:
         """Return the predicate selecting the issues *user* may see in a project at *visibility*.
 
         "all" / "default": non-private issues, plus private ones that are the
-        user's own (:meth:`_own_clause`). "own": only the latter. None:
-        nothing. The anonymous user owns nothing, so its "own" part is always
-        false.
+        user's own (:meth:`_own_clause`). "own": only the latter.
+        ``ALL_WITH_PRIVATE``: every issue. None: nothing. The anonymous user
+        owns nothing, so its "own" part is always false.
 
         Admins see everything; callers skip the filter for them.
         """
+        if visibility == issue_visibility_level.ALL_WITH_PRIVATE:
+            return true()
         own = IssueService._own_clause(user)
         if visibility in ("all", "default"):
             return or_(Issue.is_private.is_(False), own)
@@ -550,8 +549,9 @@ class IssueService:
             for project_id, roles in (await user_memberships(session, user)).items():
                 member_project_ids.add(project_id)
                 for role in roles:
-                    if role.grants(Permission.VIEW_ISSUES):
-                        visibilities_by_project[project_id].add(role.issues_visibility)
+                    level = issue_visibility_level.role_level(role)
+                    if level is not None:
+                        visibilities_by_project[project_id].add(level)
 
             projects_by_level: dict[str, list[int]] = defaultdict(list)
             for project_id, visibilities in visibilities_by_project.items():
@@ -618,6 +618,8 @@ class IssueService:
     @staticmethod
     def _visible_at(issue: Issue, user: User, visibility: str | None) -> bool:
         """Return whether *user* sees the loaded *issue* at *visibility*: ``_visibility_clause`` in Python."""
+        if visibility == issue_visibility_level.ALL_WITH_PRIVATE:
+            return True
         own = issue_ownership.owns_issue(user, issue)
         if visibility in ("all", "default"):
             return not issue.is_private or own
@@ -637,7 +639,9 @@ class IssueService:
         agent working for a person who is not an active administrator counts
         with its own roles only, whoever triggered the change. Only active,
         real accounts qualify, so locked and deactivated users get nothing.
-        Every candidate is resolved at once, in a constant number of queries.
+        An agent working for a person also needs the person to see the issue
+        (``issue_viewer_binding``). Every candidate is resolved at once, in a
+        constant number of queries.
 
         The authenticating API key's project limit does not apply: it narrows
         what the caller reads, not who hears about the caller's changes.
@@ -645,7 +649,7 @@ class IssueService:
         ids = list(dict.fromkeys(user_ids))
         if not ids:
             return []
-        users, visible = await self._resolve_viewers(session, [(issue, uid) for uid in ids])
+        users, visible = await self._bound_viewers(session, [(issue, uid) for uid in ids])
         return [users[uid] for uid in ids if (issue.id, uid) in visible]
 
     async def visible_pairs(self, session: AsyncSession, pairs: Iterable[tuple[Issue, int]]) -> set[tuple[int, int]]:
@@ -655,7 +659,7 @@ class IssueService:
         sweeper's batch): the same rules, in a number of queries that grows
         with the public projects among the issues, not with the pairs.
         """
-        _users, visible = await self._resolve_viewers(session, list(pairs))
+        _users, visible = await self._bound_viewers(session, list(pairs))
         return visible
 
     @staticmethod
@@ -675,6 +679,17 @@ class IssueService:
         rows = result.all()
         return {user.id: user for user, _admin in rows}, {user.id for user, admin in rows if admin}
 
+    async def _bound_viewers(
+        self, session: AsyncSession, pairs: list[tuple[Issue, int]]
+    ) -> tuple[dict[int, User], set[tuple[int, int]]]:
+        """:meth:`_resolve_viewers`, with an agent bound to its person (``issue_viewer_binding``)."""
+
+        async def by_roles(asked: list[tuple[Issue, int]]) -> tuple[dict[int, User], set[tuple[int, int]]]:
+            return await self._resolve_viewers(session, asked)
+
+        users, visible = await by_roles(pairs)
+        return users, await issue_viewer_binding.narrow_agents(pairs, users, visible, by_roles)
+
     async def _resolve_viewers(
         self, session: AsyncSession, pairs: list[tuple[Issue, int]]
     ) -> tuple[dict[int, User], set[tuple[int, int]]]:
@@ -687,7 +702,6 @@ class IssueService:
             Permission,
             anonymous_role,
             get_non_member_role,
-            role_grants,
         )
 
         user_ids = {uid for _, uid in pairs}
@@ -706,7 +720,9 @@ class IssueService:
         )
         principals = union_all(direct, via_group).subquery()
         rows = await session.execute(
-            select(principals.c.user_id, principals.c.project_id, Role.issues_visibility, Role.permissions)
+            select(
+                principals.c.user_id, principals.c.project_id, Role.issues_visibility, Role.permissions, Role.builtin
+            )
             .select_from(principals)
             .outerjoin(MemberRole, MemberRole.member_id == principals.c.member_id)
             .outerjoin(Role, Role.id == MemberRole.role_id)
@@ -714,10 +730,11 @@ class IssueService:
         # A membership whose roles grant no view_issues shows nothing and is
         # not topped up by the Non member role, as in get_user_roles.
         member_visibilities: dict[tuple[int, int], set[str]] = defaultdict(set)
-        for user_id, project_id, visibility, permissions in rows:
+        for user_id, project_id, visibility, permissions, builtin in rows:
             granted = member_visibilities[(user_id, project_id)]
-            if visibility is not None and role_grants(permissions, Permission.VIEW_ISSUES):
-                granted.add(visibility)
+            level = issue_visibility_level.level_of(visibility, permissions or (), membership=builtin == 0)
+            if level is not None:
+                granted.add(level)
 
         projects = await session.execute(select(Project).where(Project.id.in_(project_ids)))
         non_member_visibilities: dict[int, set[str]] = {}
@@ -779,6 +796,8 @@ class IssueService:
         recurring_pattern_id: int | None = None,
         original_occurrence_at: datetime | None = None,
         checks: CreateChecks = ALL_CHECKS,
+        watch_author: bool = True,
+        notify_user_ids: Sequence[int] = (),
     ) -> Issue:
         """Create an issue with an atomic per-project sequence number.
 
@@ -801,6 +820,11 @@ class IssueService:
         *checks* (:class:`CreateChecks`) turns single checks off for callers
         that keep history or a template saved earlier; every other caller
         keeps the default, all on.
+
+        *watch_author* False keeps a system author (``$git`` mirroring an
+        issue) from watching what it created. *notify_user_ids* are told about
+        the new issue directly (``new_issue``, reason ``mirrored``) by the
+        notification writer, which checks again that each may see it.
         """
         _check_create_input(data, checks)
         await issue_read_rule.require_module_to_create(session, project.id, checked=checks.module)
@@ -895,8 +919,9 @@ class IssueService:
             # Recalculate parent's derived attributes
             await self._nested_set.recalculate_parent_attributes(session, parent)
 
-        # Auto-watch: issue author always watches their own issue
-        await self._watcher_service.auto_watch(session, issue, author)
+        # Auto-watch: the author watches their own issue (a system author does not)
+        if watch_author:
+            await self._watcher_service.auto_watch(session, issue, author)
 
         # Auto-watch: assigned user watches the issue (if assigned at creation)
         if data.assigned_to_id is not None and data.assigned_to_id != author.id:
@@ -925,7 +950,7 @@ class IssueService:
             data.parent_id,
         )
 
-        await domain_events.issue_created(session, issue, author)
+        await domain_events.issue_created(session, issue, author, notify_user_ids=notify_user_ids)
         return issue
 
     async def _validate_create_refs(

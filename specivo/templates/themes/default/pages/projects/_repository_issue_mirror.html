@@ -1,0 +1,118 @@
+{# The "Mirror issues" panel under a repository row (project-issue-mirror.js), inside the x-for of
+   projectRepositories: `r` is the row. One panel is open at a time (mirrorId), so the ids are fixed.
+   Saved with PATCH /api/v1/projects/{key}/repositories/{id}/ (settings.issue_mirror). #}
+{% from "components/filter_combobox.html" import pick_combobox %}
+{% set people_endpoint = base ~ "/api/v1/projects/" ~ project.key ~ "/assignees/search/" %}
+<template x-if="mirrorId === r.id && mirrorSupported(r)">
+  <section class="sp-mirror-panel" :id="'sp-mirror-panel-' + r.id" x-data="projectIssueMirror" aria-labelledby="sp-mirror-title" data-testid="issue-mirror-panel"
+           @sp-mirror-assignee-pick="pickAssignee($event.detail)" @sp-mirror-notify-pick="addNotify($event.detail)">
+    <h3 class="sp-mirror-title" id="sp-mirror-title">{% trans %}Mirror issues from GitHub{% endtrans %}</h3>
+    <p class="sp-mirror-intro">{% trans %}When someone opens an issue in this repository, Git creates an issue in this project and tells the people you choose. The text comes from people outside the project, so it is shown as theirs.{% endtrans %}</p>
+
+    <template x-if="privateRepoWarning()">
+      <div class="sp-repo-warning" role="note" data-testid="issue-mirror-private-repo">{% trans %}This repository is private on GitHub, but this project is public. Issues mirrored from it are created as private issues, so only members who may see private issues can open them.{% endtrans %}</div>
+    </template>
+
+    <label class="sp-repo-check">
+      <input type="checkbox" id="sp-mirror-enabled" x-model="form.enabled" @change="onEnabled()"
+             :aria-invalid="invalid('enabled')" :aria-describedby="describedBy('enabled')" data-testid="issue-mirror-enabled">
+      <span>{% trans %}Create an issue here for each new issue on GitHub{% endtrans %}</span>
+    </label>
+    <div class="form-error" id="sp-mirror-enabled-error" x-show="errorFor('enabled')" x-text="errorFor('enabled')"></div>
+
+    <div class="sp-mirror-fields" x-show="showFields()">
+      <div class="form-group">
+        <label class="form-label" for="sp-mirror-tracker">{% trans %}Tracker{% endtrans %}</label>
+        <select class="form-input" id="sp-mirror-tracker" x-model="form.tracker_id" @change="onTracker()" required aria-required="true"
+                :aria-invalid="invalid('tracker_id')" :aria-describedby="describedBy('tracker_id')" data-testid="issue-mirror-tracker">
+          <option value="">{% trans %}Choose a tracker{% endtrans %}</option>
+          <template x-for="t in cfg.trackers" :key="t.id">
+            <option :value="String(t.id)" x-text="t.name" :selected="String(t.id) === form.tracker_id"></option>
+          </template>
+        </select>
+        <div class="form-error" id="sp-mirror-tracker-error" x-show="errorFor('tracker_id')" x-text="errorFor('tracker_id')" data-testid="issue-mirror-tracker-error"></div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" id="sp-mirror-assignee-label" for="sp-mirror-assignee">{% trans %}Assign new issues to{% endtrans %}</label>
+        <template x-if="form.assignee">
+          <div class="sp-mirror-chips" role="group" aria-labelledby="sp-mirror-assignee-label">
+            <span class="sp-watcher-chip" :class="{ 'sp-mirror-chip-refused': assigneeRefused(), 'sp-mirror-chip-unknown': form.assignee.unknown }" data-testid="issue-mirror-assignee-chip">
+              <template x-if="assigneeRefused()"><span class="sp-mirror-chip-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg><span class="sp-visually-hidden">{% trans %}Refused:{% endtrans %}</span></span></template>
+              <span x-text="form.assignee.label"></span>
+              <button type="button" class="sp-mirror-chip-remove" id="sp-mirror-assignee-clear" @click="clearAssignee()" :aria-label="removeLabel(form.assignee)" :title="removeLabel(form.assignee)"
+                      :aria-describedby="assigneeRefused() ? 'sp-mirror-assignee-error' : null">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </span>
+          </div>
+        </template>
+        <div x-show="!form.assignee">
+          {{ pick_combobox("sp-mirror-assignee", _("Assign new issues to"), _("Nobody: search for a person"), people_endpoint, "user", "sp-mirror-assignee-pick", testid="issue-mirror-assignee", described_by="sp-mirror-assignee-hint sp-mirror-assignee-error") }}
+        </div>
+        <div class="form-hint" id="sp-mirror-assignee-hint">{% trans %}Optional. Git must be allowed to assign issues to this person.{% endtrans %}</div>
+        <div class="form-error" id="sp-mirror-assignee-error" x-show="errorFor('assignee')" x-text="errorFor('assignee')" data-testid="issue-mirror-assignee-error"></div>
+      </div>
+
+      <div class="form-group">
+        <span class="form-label" id="sp-mirror-notify-label">{% trans %}People to tell{% endtrans %}</span>
+        <ul class="sp-mirror-chips" id="sp-mirror-notify-list" tabindex="-1" aria-labelledby="sp-mirror-notify-label" aria-describedby="sp-mirror-notify-hint" x-show="form.notify.length" data-testid="issue-mirror-notify-list">
+          <template x-for="p in form.notify" :key="p.id">
+            <li class="sp-watcher-chip" :class="{ 'sp-mirror-chip-refused': notifyRefused(p), 'sp-mirror-chip-unknown': p.unknown }" data-testid="issue-mirror-notify-chip">
+              <template x-if="notifyRefused(p)"><span class="sp-mirror-chip-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg><span class="sp-visually-hidden">{% trans %}Refused:{% endtrans %}</span></span></template>
+              <span x-text="p.label"></span>
+              <button type="button" class="sp-mirror-chip-remove" :id="'sp-mirror-notify-remove-' + p.id" @click="removeNotify(p)" :aria-label="removeLabel(p)" :title="removeLabel(p)"
+                      :aria-describedby="notifyRefused(p) ? 'sp-mirror-notify-error' : null">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </li>
+          </template>
+        </ul>
+        <div x-show="!notifyFull()">
+          <label class="sp-visually-hidden" for="sp-mirror-notify">{% trans %}Add a person to tell{% endtrans %}</label>
+          {{ pick_combobox("sp-mirror-notify", _("People to tell"), _("Add a person"), people_endpoint, "user", "sp-mirror-notify-pick", testid="issue-mirror-notify", described_by="sp-mirror-notify-hint sp-mirror-notify-error") }}
+        </div>
+        <div class="form-hint" id="sp-mirror-notify-hint"><span x-text="notifyCount()"></span>. {% trans %}They get a notification and an e-mail, and watch the new issue.{% endtrans %}</div>
+        <div class="form-error" id="sp-mirror-notify-error" x-show="errorFor('notify')" x-text="errorFor('notify')" data-testid="issue-mirror-notify-error"></div>
+      </div>
+
+      {% include "pages/projects/_repository_issue_mirror_private.html" %}
+
+      <div class="sp-repo-setup">
+        <div class="sp-repo-field-label">{% trans %}On GitHub{% endtrans %}</div>
+        <ol>
+          <li>{% trans %}Open the repository's webhook in Settings, then Webhooks, and tick Issues under "Let me select individual events".{% endtrans %}</li>
+          <li>{% trans %}GitHub must be able to reach this instance at the webhook URL. A ping in the delivery log shows that it can.{% endtrans %}</li>
+        </ol>
+      </div>
+    </div>
+
+    <template x-if="status()">
+      <dl class="sp-mirror-status" data-testid="issue-mirror-status">
+        <div>
+          <dt>{% trans %}Last issue{% endtrans %}</dt>
+          <dd>
+            <template x-if="status().last_issue"><span><a :href="lastIssueUrl()" x-text="status().last_issue.key" data-testid="issue-mirror-last-issue"></a>, <span x-text="when(status().last_issue.created_at)"></span></span></template>
+            <template x-if="!status().last_issue"><span>{% trans %}None yet{% endtrans %}</span></template>
+          </dd>
+        </div>
+        <template x-if="status().last_failure">
+          <div data-testid="issue-mirror-last-failure">
+            <dt>{% trans %}Last failure{% endtrans %}</dt>
+            <dd><span x-text="when(status().last_failure.at)"></span>, <span x-text="failureText()" data-testid="issue-mirror-last-failure-reason"></span></dd>
+          </div>
+        </template>
+        <template x-if="status().waiting"><div><dt>{% trans %}Waiting to be processed{% endtrans %}</dt><dd x-text="status().waiting" data-testid="issue-mirror-waiting"></dd></div></template>
+        <template x-if="status().dropped"><div><dt>{% trans %}Dropped in the last 30 days, because too many were waiting{% endtrans %}</dt><dd x-text="status().dropped" data-testid="issue-mirror-dropped"></dd></div></template>
+      </dl>
+    </template>
+
+    <div role="status" aria-atomic="true" data-testid="issue-mirror-message"><div x-show="message" x-cloak class="flash sp-mirror-message" :class="failed ? 'flash-error' : 'flash-success'" x-text="message"></div></div>
+
+    <div class="sp-mirror-actions">
+      <button type="button" class="sp-btn sp-btn-primary" @click="save()" :aria-disabled="saving ? 'true' : 'false'" data-testid="issue-mirror-save"><span x-show="!saving">{% trans %}Save{% endtrans %}</span><span x-show="saving" x-cloak>{% trans %}Saving...{% endtrans %}</span></button>
+      <button type="button" class="sp-btn sp-btn-ghost" @click="openLog(r)">{% trans %}Delivery log{% endtrans %}</button>
+      <button type="button" class="sp-btn sp-btn-ghost" @click="closeMirror(r)" data-testid="issue-mirror-close">{% trans %}Close{% endtrans %}</button>
+    </div>
+  </section>
+</template>

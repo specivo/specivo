@@ -31,6 +31,7 @@ from specivo.core import secret_box
 from specivo.core.access_tokens import access_token_session
 from specivo.core.config import get_settings
 from specivo.core.constants import CREDENTIAL_TOKEN_ENTROPY_BYTES, JWT_ALGORITHM, REFRESH_TOKEN_ENTROPY_BYTES
+from specivo.core.email_address import email_lookup_key
 from specivo.core.exceptions import AppError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
@@ -47,6 +48,7 @@ from specivo.services.auth_utils import (
     validate_password_policy,
     verify_password,
 )
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.session_service import SessionService
 from specivo.tasks.notifications import send_notification_email
 
@@ -199,10 +201,8 @@ class AuthService:
         passed, inside this sign-in's transaction.
         """
         settings = get_settings()
-        normalized = login_or_email.strip().lower()
-
         # 1. Look up by login or email (case-insensitive)
-        user = await self._find_user(session, normalized)
+        user = await self._find_user(session, login_or_email)
 
         # With ``sso.local_login_admins_only`` (and no SSO_FORCE_LOCAL_LOGIN),
         # a password signs in administrators only: everybody else uses single
@@ -647,7 +647,7 @@ class AuthService:
         session: AsyncSession,
         user_id: int,
     ) -> int:
-        """Revoke every session and calendar feed of *user_id*. Returns the number of refresh rows deleted.
+        """Revoke sessions, feeds and reply addresses of *user_id*. Return the number of refresh rows deleted.
 
         "Sign out everywhere" is what a person does when a device or a
         credential got away from them, so the feed URLs (long-lived read
@@ -657,6 +657,7 @@ class AuthService:
         from specivo.services.calendar_feed_revocation import revoke_all_feeds
 
         feeds = await revoke_all_feeds(session, user_id)
+        await bump_mail_reply_epoch(session, user_id)
         return await _sessions.revoke_user_sessions(
             session,
             user_id,
@@ -757,7 +758,8 @@ class AuthService:
         from specivo.core.notification_templates import PASSWORD_RESET_EMAIL_SUBJECT
 
         settings = get_settings()
-        normalized = email.strip().lower()
+        # The stored form: either IDNA form of the domain finds the account.
+        normalized = email_lookup_key(email)
 
         # Look up user by email
         stmt = select(User).where(func.lower(User.email) == normalized)
@@ -877,6 +879,7 @@ class AuthService:
         # Feeds first: the sweep locks the account's row, so no feed is created meanwhile. Then a
         # pending email-change link: started before the reset, it could still move the account.
         feeds = await revoke_all_feeds(session, user.id)
+        await bump_mail_reply_epoch(session, user.id)
         email_changes = await invalidate_email_changes(session, user.id)
 
         # Update password
@@ -983,6 +986,8 @@ class AuthService:
         await lock_owner(session, user.id)
         await invalidate_email_changes(session, user.id)
         await invalidate_password_resets(session, user.id)
+        if user.must_change_password:
+            await bump_mail_reply_epoch(session, user.id)
 
         # The current password verified. If it was stored under a legacy or
         # outdated hash, record that it is being upgraded — here by the new
@@ -997,8 +1002,6 @@ class AuthService:
         # this code path at all.
         user.failed_login_count = 0
         user.locked_until = None
-        # The password is now one the owner chose, which is the whole point of
-        # the flag. This is the way out of a forced change.
         user.must_change_password = False
 
         await session.flush()
@@ -1010,18 +1013,18 @@ class AuthService:
 
     async def find_account(self, session: AsyncSession, login_or_email: str) -> User | None:
         """The account a sign-in attempt names by login or email, if any; never a system principal."""
-        user = await self._find_user(session, login_or_email.strip().lower())
+        user = await self._find_user(session, login_or_email)
         return None if user is None or user.is_system_principal else user
 
-    async def _find_user(self, session: AsyncSession, normalized: str) -> User | None:
-        """Find a user by login or email (both case-insensitive).
+    async def _find_user(self, session: AsyncSession, login_or_email: str) -> User | None:
+        """Find a user by login or email (both case-insensitive; the email in its stored form).
 
         Uses LIMIT 1 to handle the theoretical edge case where login matches
         another user's email — unique expression indexes prevent this in practice.
         """
-        stmt = (
-            select(User).where((func.lower(User.login) == normalized) | (func.lower(User.email) == normalized)).limit(1)
-        )
+        login = login_or_email.strip().lower()
+        email = email_lookup_key(login_or_email)
+        stmt = select(User).where((func.lower(User.login) == login) | (func.lower(User.email) == email)).limit(1)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 

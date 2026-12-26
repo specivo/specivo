@@ -1,0 +1,28 @@
+{# Page data of the "Mirror issues" panels (project-issue-mirror.js), read once from #sp-issue-mirror-data.
+   Expects trackers_data, issue_mirror_people ({user_id: {display_name, login, avatar_url}}), project, user. #}
+<script type="application/json" id="sp-issue-mirror-data">{{ {
+  "trackers": trackers_data | default([]),
+  "people": issue_mirror_people | default({}),
+  "me": {"id": user.id, "display_name": user.display_name, "login": user.login, "avatar_url": user.avatar_url},
+  "projectPublic": project.is_public,
+  "i18n": {
+    "errTracker": _("Choose the tracker of the new issues."),
+    "fixFields": _("Not saved: fix the marked fields."),
+    "saveFailed": _("Failed to save the repository."),
+    "connectFailed": _("Unable to connect."),
+    "savedOn": _("Saved. New issues on GitHub now create issues here."),
+    "savedOff": _("Saved. Issues on GitHub no longer create issues here."),
+    "remove": _("Remove {name}"),
+    "notifyCount": _("{count} of {max} people"),
+    "notifyCannotSeePrivate": _("{name} may not see other people's private issues, and these issues are private. Remove them, or ask for that permission for them."),
+    "notifyCannotSeeIssues": _("{name} cannot see issues in this project. Remove them, or make them a member."),
+    "notifyNotAPerson": _("{name} is an agent or a service account. Only people can be told."),
+    "notifyUnknownPerson": _("{name} is no longer an active person you can see. Remove them."),
+    "assigneeUnknownPerson": _("This person is no longer an active person you can see. Choose someone else, or nobody."),
+    "trackerRequiresMetadata": _("This tracker has required fields in this project, which a mirrored issue cannot fill in. Choose another tracker."),
+    "unknownPerson": _("Unknown person"),
+    "failPermanent": _("Processing failed, and it is not retried."),
+    "failExhausted": _("Processing failed on every attempt."),
+    "failTrackerMetadata": _("The tracker has required fields that a mirrored issue cannot fill in.")
+  }
+} | tojson }}</script>

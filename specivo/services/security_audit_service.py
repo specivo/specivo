@@ -69,6 +69,11 @@ class AuditEvent(StrEnum):
     PROJECT_DELETED = "project_deleted"
     # A connected repository moved to another forge: new hook URL, new secret.
     REPOSITORY_PROVIDER_CHANGED = "repository_provider_changed"
+    # Issue mirroring of a connected repository turned on or off (with the waiting deliveries dropped),
+    # or its settings changed while on.
+    ISSUE_MIRROR_ENABLED = "issue_mirror_enabled"
+    ISSUE_MIRROR_DISABLED = "issue_mirror_disabled"
+    ISSUE_MIRROR_SETTINGS_CHANGED = "issue_mirror_settings_changed"
     # A commit or pull request detached from an issue, or moved to another one, by a person.
     DEVELOPMENT_LINK_DETACHED = "development_link_detached"
     DEVELOPMENT_LINK_MOVED = "development_link_moved"
@@ -244,6 +249,7 @@ class AuditEvent(StrEnum):
     CROSS_PROJECT_SUGGESTIONS_CHANGED = "cross_project_suggestions_changed"
     # A project's ``search_impressions`` choice changed (details: ``project_key``, ``old``, ``new``, ``effective``).
     PROJECT_SEARCH_IMPRESSIONS_CHANGED = "project_search_impressions_changed"
+    PROJECT_REPLY_BY_EMAIL_CHANGED = "project_reply_by_email_changed"
     PASSWORD_RESET_REQUESTED = "password_reset_requested"  # noqa: S105
     PASSWORD_RESET_COMPLETED = "password_reset_completed"  # noqa: S105
     PASSWORD_RESET_FAILED = "password_reset_failed"  # noqa: S105
@@ -256,6 +262,9 @@ class AuditEvent(StrEnum):
     EMAIL_CHANGE_REQUESTED = "email_change_requested"
     EMAIL_CHANGE_FAILED = "email_change_failed"
     EMAIL_CHANGED = "email_changed"
+    MAIL_REPLY_ADDRESSES_REVOKED = "mail_reply_addresses_revoked"
+    MAIL_REPLY_ACCEPTED = "mail_reply_accepted"
+    MAIL_REPLY_REJECTED = "mail_reply_rejected"
     PROJECT_ANONYMOUS_PERMISSIONS_CHANGED = "project_anonymous_permissions_changed"
     ANONYMOUS_ACCESS_SWITCH_CHANGED = "anonymous_access_switch_changed"
     # Single sign-on. Details hold the provider slug, the issuer, the hashed
@@ -530,6 +539,31 @@ class AuditEvent(StrEnum):
     # ``missing_headers``, ``invalid_signature``, ``stale``, ``invalid_payload``). Anyone can send these, so
     # written at most once a minute per client address and reason, the rest counted.
     SPEECH_WEBHOOK_REJECTED = "speech_webhook_rejected"
+    # A mail source was created, changed (``changes``: the fields; ``is_active`` when switched), had its
+    # secret rotated, or was deleted by an administrator (``source_id``, ``name``, ``kind``). Never the
+    # URL token or the secret.
+    MAIL_SOURCE_CREATED = "mail_source_created"
+    MAIL_SOURCE_UPDATED = "mail_source_updated"
+    MAIL_SOURCE_SECRET_ROTATED = "mail_source_secret_rotated"  # noqa: S105 - an event name, not a secret
+    MAIL_SOURCE_DELETED = "mail_source_deleted"
+    # A delivery the HTTP mail source refused (``reason``: ``disabled``, ``unknown_source``,
+    # ``inactive_source``, ``missing_secret``, ``invalid_secret``, ``secret_unreadable``; ``source_id``
+    # when the source is known). Anyone can send these, so written at most once a minute per client
+    # address and reason (and source), the rest counted.
+    MAIL_IN_SOURCE_REJECTED = "mail_in_source_rejected"
+    # An administrator saved the incoming mail settings (``changes``: ``{key: {"old", "new"}}`` for each
+    # ``mail_in.*`` key that changed; the values are settings, never a token or a reply address).
+    MAIL_IN_SETTINGS_CHANGED = "mail_in_settings_changed"
+    # An administrator removed the stored raw mail of one source (``source_id``, ``name``, ``files``).
+    MAIL_SOURCE_RAW_PURGED = "mail_source_raw_purged"
+    # An administrator downloaded a stored raw message (``inbound_message_id``, ``source_id``), or had a
+    # failed message processed again (``inbound_message_id``, ``previous_reason``).
+    INBOUND_MESSAGE_RAW_READ = "inbound_message_raw_read"
+    INBOUND_MESSAGE_REPROCESSED = "inbound_message_reprocessed"
+    # The daily inbound mail purge removed something: one row per run that did, no user, and in
+    # ``details`` the counts (``raw_files``, ``orphan_files``, ``rows``, ``tombstones_kept``,
+    # ``tombstones_dropped``) and the retention days in force.
+    INBOUND_MAIL_PURGED = "inbound_mail_purged"
     # A meeting's recording was sent to the speech service (``kind`` transcribe or convert, ``job_id``,
     # ``number``, ``media_sent_external``: true, ``size_bytes``, ``duration_ms``, ``service_host``,
     # ``automatic`` for an upload's auto transcription, and who asked for whom).
@@ -598,6 +632,12 @@ class AuditEvent(StrEnum):
     # The instance switch ``calendar_feeds_enabled`` turned on or off: ``user_id`` the administrator;
     # ``details``: ``setting``, ``old``, ``new`` and ``active_feeds`` (the feeds whose URLs it affects).
     CALENDAR_FEEDS_SWITCH_CHANGED = "calendar_feeds_switch_changed"
+    # The external images policy (``external_images``) changed: ``user_id`` the administrator;
+    # ``details``: ``setting``, ``old_mode``, ``new_mode``, ``old_sites`` and ``new_sites``.
+    EXTERNAL_IMAGES_POLICY_CHANGED = "external_images_policy_changed"
+    # An image from another site could not be copied into Specivo (copy mode) and is not shown:
+    # ``resource_id`` the external_image_copies row; ``details``: ``host``, ``status``, ``attempts``.
+    EXTERNAL_IMAGE_COPY_FAILED = "external_image_copy_failed"
 
 
 _VALID_EVENTS = frozenset(e.value for e in AuditEvent)
@@ -730,6 +770,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.EMAIL_CHANGE_REQUESTED,
             AuditEvent.EMAIL_CHANGE_FAILED,
             AuditEvent.EMAIL_CHANGED,
+            AuditEvent.MAIL_REPLY_ADDRESSES_REVOKED,
+            AuditEvent.MAIL_REPLY_ACCEPTED,
+            AuditEvent.MAIL_REPLY_REJECTED,
         ],
         AuditCategory.SIGN_IN,
     ),
@@ -750,6 +793,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECT_PEOPLE_EDGES_CHANGED,
             AuditEvent.CROSS_PROJECT_SUGGESTIONS_CHANGED,
             AuditEvent.PROJECT_SEARCH_IMPRESSIONS_CHANGED,
+            AuditEvent.PROJECT_REPLY_BY_EMAIL_CHANGED,
             AuditEvent.PROJECT_SPEECH_SETTINGS_CHANGED,
             AuditEvent.ANONYMOUS_ACCESS_SWITCH_CHANGED,
             AuditEvent.CALENDAR_FEED_CREATED,
@@ -757,6 +801,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CALENDAR_FEED_REVOKED,
             AuditEvent.CALENDAR_FEEDS_REVOKED,
             AuditEvent.CALENDAR_FEEDS_SWITCH_CHANGED,
+            AuditEvent.EXTERNAL_IMAGES_POLICY_CHANGED,
+            AuditEvent.EXTERNAL_IMAGE_COPY_FAILED,
             AuditEvent.CREDENTIAL_ISSUED,
             AuditEvent.CREDENTIAL_REVOKED,
         ],
@@ -886,6 +932,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.PROJECT_KEY_RENAMED,
             AuditEvent.PROJECT_DELETED,
             AuditEvent.REPOSITORY_PROVIDER_CHANGED,
+            AuditEvent.ISSUE_MIRROR_ENABLED,
+            AuditEvent.ISSUE_MIRROR_DISABLED,
+            AuditEvent.ISSUE_MIRROR_SETTINGS_CHANGED,
             AuditEvent.METADATA_SCHEMA_CREATED,
             AuditEvent.METADATA_SCHEMA_UPDATED,
             AuditEvent.METADATA_SCHEMA_DELETED,
@@ -943,6 +992,16 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_MEDIA_DOWNLOAD_ONLY_LIFTED,
             AuditEvent.SPEECH_CONNECTION_CHANGED,
             AuditEvent.SPEECH_WEBHOOK_REJECTED,
+            AuditEvent.MAIL_SOURCE_CREATED,
+            AuditEvent.MAIL_SOURCE_UPDATED,
+            AuditEvent.MAIL_SOURCE_SECRET_ROTATED,
+            AuditEvent.MAIL_SOURCE_DELETED,
+            AuditEvent.MAIL_IN_SOURCE_REJECTED,
+            AuditEvent.MAIL_IN_SETTINGS_CHANGED,
+            AuditEvent.MAIL_SOURCE_RAW_PURGED,
+            AuditEvent.INBOUND_MESSAGE_RAW_READ,
+            AuditEvent.INBOUND_MESSAGE_REPROCESSED,
+            AuditEvent.INBOUND_MAIL_PURGED,
             AuditEvent.AUDIT_PARTITION_DROPPED,
             AuditEvent.AUDIT_ROWS_PRUNED,
             AuditEvent.AUDIT_RETENTION_FAILED,

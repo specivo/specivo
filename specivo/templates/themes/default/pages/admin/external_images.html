@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block title %}{% trans %}External images{% endtrans %} - {% trans %}Admin{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+<div class="breadcrumbs">
+  <a href="{{ base }}/">{% trans %}Home{% endtrans %}</a>
+  <span class="sep">/</span>
+  <a href="{{ base }}/admin/">{% trans %}Admin{% endtrans %}</a>
+  <span class="sep">/</span>
+  <a href="{{ base }}/admin/settings/">{% trans %}Settings{% endtrans %}</a>
+  <span class="sep">/</span>
+  <span class="current">{% trans %}External images{% endtrans %}</span>
+</div>
+
+<h1 class="sp-page-h1">{% trans %}External images{% endtrans %}</h1>
+
+<div class="card sp-card-pad" style="max-width: 720px;" data-testid="external-images-form-card">
+  <p class="sp-mb-md">{% trans %}Issues, comments, wiki pages and meeting notes can show images that are stored on other sites. Loading one tells that site the reader's address, browser and when they read the page, so such images can track readers. While they are blocked, readers see a link to the image instead and decide themselves whether to open it.{% endtrans %}</p>
+
+  {% if errors %}
+  <div class="flash flash-error sp-mb-md" role="alert" data-testid="external-images-errors">
+    <ul class="sp-ext-img-list">{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  {% if warnings %}
+  <div class="flash flash-warning sp-mb-md" data-testid="external-images-warnings">
+    <ul class="sp-ext-img-list">{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  <form method="post" action="{{ base }}/admin/settings/external-images/">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <fieldset class="sp-ext-img-modes">
+      <legend>{% trans %}Images from other sites{% endtrans %}</legend>
+      <label class="sp-ext-img-choice">
+        <input type="radio" name="mode" value="blocked" data-testid="external-images-mode-blocked" {{ 'checked' if mode not in ('allowlist', 'copy') else '' }}>
+        <span>{% trans %}Blocked{% endtrans %}
+          <span class="form-hint">{% trans %}No image is loaded from another site. This is the default.{% endtrans %}</span></span>
+      </label>
+      <label class="sp-ext-img-choice">
+        <input type="radio" name="mode" value="allowlist" data-testid="external-images-mode-allowlist" {{ 'checked' if mode == 'allowlist' else '' }}>
+        <span>{% trans %}Allowed from these sites{% endtrans %}
+          <span class="form-hint">{% trans %}Images from the sites below load inline; images from any other site stay blocked.{% endtrans %}</span></span>
+      </label>
+      <label class="sp-ext-img-choice">
+        <input type="radio" name="mode" value="copy" data-testid="external-images-mode-copy" {{ 'checked' if mode == 'copy' else '' }}>
+        <span>{% trans %}Copied into Specivo{% endtrans %}
+          <span class="form-hint">{% trans %}Specivo downloads each image once and shows its own copy, so readers never contact the other site. Images from the sites below still load from there. Only PNG, JPEG, GIF and WebP images are copied; until a copy is ready, readers see a link instead.{% endtrans %}</span></span>
+      </label>
+    </fieldset>
+
+    <div class="form-group">
+      <label class="form-label" for="external-images-sites">{% trans %}Sites{% endtrans %}</label>
+      <textarea id="external-images-sites" name="sites" rows="6" class="form-input sp-ext-img-sites"
+                aria-describedby="external-images-sites-hint" data-testid="external-images-sites"
+                {% if errors %}aria-invalid="true"{% endif %}
+                placeholder="https://images.example.com">{{ sites_text }}</textarea>
+      <div class="form-hint sp-ext-img-hint" id="external-images-sites-hint">
+        <p>{% trans count=max_sites %}One site per line, with its scheme: https://images.example.com. https://*.example.com allows every subdomain of example.com, but not example.com itself. Paths, and wildcards for the whole web, are not accepted. At most {{ count }} sites.{% endtrans %}</p>
+        <p>{% trans %}The browser checks every redirect too. Many image links redirect to another host, so allow the host the image finally loads from. For example, GitHub attachment links on github.com redirect to a separate storage host, and allowing github.com alone does not show them. Allow exact hosts: a wildcard over cloud storage or hosted pages lets anyone serve images.{% endtrans %}</p>
+        <p>{% trans %}The list is kept while images are blocked.{% endtrans %}</p>
+      </div>
+    </div>
+
+    <div class="sp-ext-img-actions">
+      <button type="submit" class="sp-btn sp-btn-primary sp-btn-auto" data-testid="external-images-save">{% trans %}Save{% endtrans %}</button>
+      <a href="{{ base }}/admin/settings/#external-images" class="sp-btn sp-btn-ghost sp-btn-auto">{% trans %}Cancel{% endtrans %}</a>
+    </div>
+  </form>
+  <p class="form-hint sp-mt-md">{% trans %}Every change is recorded in the audit log. Other application workers follow a change within half a minute.{% endtrans %}</p>
+</div>
+
+<div class="card sp-card-pad sp-mt-md" style="max-width: 720px;" data-testid="external-images-copies">
+  <h2 class="sp-card-h3">{% trans %}Copied images{% endtrans %}</h2>
+  <p class="sp-mb-md" data-testid="external-images-copies-usage">{% trans used=copies.stored_bytes|filesizeformat, quota=copies.quota_bytes|filesizeformat %}{{ used }} of {{ quota }} used.{% endtrans %}
+    <span class="form-hint">{% trans %}The limit is set with EXTERNAL_IMAGE_COPY_QUOTA_MB. Copies no page has shown for 30 days, and that no text holds any more, are deleted.{% endtrans %}</span></p>
+  {% if copies.failures %}
+  <div class="sp-table-scroll">
+  <table class="sp-table" data-testid="external-images-failures">
+    <caption class="sp-ext-img-caption">{% trans %}Images that were not copied, latest first{% endtrans %}</caption>
+    <thead><tr><th scope="col">{% trans %}Image{% endtrans %}</th><th scope="col">{% trans %}Reason{% endtrans %}</th><th scope="col">{% trans %}Tries{% endtrans %}</th></tr></thead>
+    <tbody>
+    {% for row in copies.failures %}
+      <tr>
+        <td class="sp-ext-img-url">{{ row.source|truncate(120, true) }}</td>
+        <td>{% if row.status == 'too_large' %}{% trans %}Larger than the attachment size limit{% endtrans %}
+          {% elif row.status == 'not_image' %}{% trans %}Not a PNG, JPEG, GIF or WebP image{% endtrans %}
+          {% elif row.status == 'compressed' %}{% trans %}Sent compressed, which is not accepted{% endtrans %}
+          {% elif row.status == 'blocked_address' %}{% trans %}The address is not on the public internet, or not allowed{% endtrans %}
+          {% elif row.status == 'rate_limited' %}{% trans %}The site asked to wait; it is tried again later{% endtrans %}
+          {% elif row.status == 'over_quota' %}{% trans %}The storage quota is full; it is tried again daily{% endtrans %}
+          {% else %}{% trans %}The download failed{% endtrans %}{% endif %}</td>
+        <td>{{ row.attempts }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="form-hint">{% trans %}No image failed to copy.{% endtrans %}</p>
+  {% endif %}
+</div>
+{% endblock %}

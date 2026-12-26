@@ -3,6 +3,63 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
+## [0.22.0] - 2026-12-26
+
+### Added
+- Added replying to issue notifications by e-mail: a reply becomes a comment on the issue, posted as the person whose signed reply address it went to, with a "via e-mail" mark
+- Added incoming mail, off until an administrator turns it on under **Admin → Incoming mail**: an HTTP source your mail server posts raw messages to, an IMAP mailbox source, and a CLI to feed in a file; limits and paths are the `MAIL_IN_*` settings
+- Added the incoming mail administration pages: settings, sources, a message log with the reason for every refusal, **Process again**, health on the dashboard, raw mail purging and revoking a person's reply addresses
+- Added a per-project **Replies by e-mail** choice, a reply address lifetime and key generations with a grace period for the previous one
+- Added short refusal notices to the owner of a reply address when their reply is refused or attachments were left out, at most 3 an hour and 10 a day
+- Added GitHub issue mirroring: a new GitHub issue creates a Specivo issue, set up per repository with **Mirror issues** on the project's **Repositories** tab (tracker, assignee, privacy, people to tell)
+- Added an **On GitHub** row with the GitHub link and reporter to mirrored issues, a mirror mark in the API and MCP answers, and a mail to the mirror's people for each new issue
+- Added finding a mirrored issue by its GitHub reference or number (`example-org/widgets#8`, `GitHub #8`)
+- Added an external images setting under **Admin → Settings**: allow images from listed sites, or copy them into Specivo (`EXTERNAL_IMAGE_COPY_QUOTA_MB`, `EXTERNAL_IMAGE_COPY_BATCH`)
+- Added the project permission **View private issues of others** (`view_private_issues`), given to the built-in Manager role
+- Added a "Timer started." notice on the issue page, shown through the shared page notice like the notice about a replaced timer
+- Added translations of the 0.22.0 strings in Spanish, French, Russian, Thai and Simplified Chinese, and the Simplified Chinese guide for 0.22.0
+
+### Changed
+- Changed Markdown images stored on other sites to show as a link instead of loading, until an administrator allows the site or turns on copying
+- Changed rendered Markdown to keep only the classes Specivo's renderer sets, and to prefix heading and anchor ids with `user-content-`; links to `#heading` from outside need the prefix
+- Changed every role with Full access to hold `view_private_issues`, so its members, and agents and the Git account holding one, now see other people's private issues; migration `0231` logs these roles
+- Changed stored account email domains to IDNA A-labels (`xn--…`), so a Unicode domain and its A-label are one address; migration `0233` never merges accounts and logs pairs that hold the same mailbox
+- Changed SSO, SCIM, the admin user form and email changes to refuse a domain that IDNA would rewrite (full-width letters, invisible characters, a trailing dot)
+- Changed repository webhook deliveries of every kind to be retried on temporary errors, up to 5 started attempts over about 80 minutes; restart `celery-worker` and `celery-beat` after the upgrade
+- Changed GitHub webhooks to accept **Issues** events; one repository mirrors at most `ISSUE_MIRROR_ISSUES_PER_HOUR` issues an hour (default 60) and holds back up to 1,000
+- Changed notification mail to carry a personal `Reply-To` address and a footer line when replies by e-mail are on for the instance and the project
+- Changed the bundled nginx to serve the inbound mail route `/api/v1/mail/inbound/` with its own body limit and 8 open deliveries per client
+- Changed importing a transcript into a meeting whose redaction was purged to be refused for everyone, administrators included (`403` `transcript_purged_redactions`), and waiting speech transcripts of that meeting to fail
+- Changed merge automation to never move a private issue (`issue_private` in the delivery log)
+
+### Fixed
+- Fixed the new project dialog to scroll on short screens and keep its buttons in view
+- Fixed the project dialogs for keyboards and screen readers: dialog role, focus trap, Escape, labelled fields and keyboard colour choice
+- Fixed **Edit dates** on the timeline to stay in view on phones, and the table to keep its sideways scroll after a reschedule
+- Fixed speaker mappings made with a person's own key to stop reading "on behalf of" the same person
+- Fixed the status of a decided meeting proposal and the day and site counts to translate as whole sentences with plural forms
+- Fixed live updates to follow access changes: during a subscribe, while Valkey is unreachable, when a control message fails to publish, for anonymous access, closed and archived projects, and when an agent's person changes or issue tracking is turned off
+- Fixed live update subscribes to give up after 5 seconds of stalled grant reads (close `1013`) instead of piling up
+- Fixed parallel settings writes deadlocking each other
+- Fixed the Russian catalogue to call an account «пользователь» throughout
+
+### Security
+- Named the people behind transcript history, verification, speaker mapping and speech jobs only to project members and administrators, and the speech service host only to meeting managers
+- Hid a meeting's creator and passage and excerpt provenance names from non-members in private projects
+- Made SSO and SCIM ignore only ASCII letter case when an email address links or selects an account, so a Unicode look-alike is a different address
+- Treated NAT64, IPv4-compatible and site-local IPv6 addresses as non-public in the shared network safety check, kept the speech transport's limits for embedded IPv4, and moved the exchange rate feed to the shared check with pinned connections
+- Redacted the token in logged Hermes event URLs, in the app log and in nginx
+- Hardened incoming mail against hostile messages: bounded parsing, header-only intake, IMAP connections only to checked public addresses (`MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS` for an internal server), and the mail source token cut from logs
+- Required an aligned pass in a trusted Authentication-Results header, compared the reply's From address without Unicode case folding, and ran the sender checks before any refusal notice
+- Required a browser session to download a comment's original mail, and kept reply replay records until the sender account is deleted
+- Hardened GitHub issue mirroring against hostile payloads: the status line names only issues its reader may see, other events keep no issue text, a title of invisible characters falls back to the issue number, and a body with a NUL character no longer loses the delivery
+- Required a browser session to allow more image sites in any external images mode
+
+### Internal
+- 11 migrations (`0206`, `0226` to `0235`); `0233` rewrites account email addresses in batches, `0234` and `0235` add indexes, the others are small
+- Registered core and plugin inbound mail handlers and notification channels in spawned Celery worker children
+- Added `idna` as a direct dependency
+
 ## [0.21.0] - 2026-12-24
 
 ### Added

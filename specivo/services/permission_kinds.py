@@ -73,6 +73,7 @@ PERMISSION_KINDS: Mapping[Permission, PermissionKind] = MappingProxyType(
         P.MANAGE_SUBTASKS: W,
         P.VIEW_PRIVATE_NOTES: R,
         P.SET_ISSUES_PRIVATE: W,
+        P.VIEW_PRIVATE_ISSUES: R,
         P.MANAGE_DECISIONS: W,
         # --- Project management ---
         P.MANAGE_MEMBERS: W,

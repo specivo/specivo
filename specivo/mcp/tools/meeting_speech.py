@@ -2,8 +2,8 @@
 
 ``status`` finds the meeting as the REST route does (``view_meetings``) and
 prints whether a transcription or a conversion may start, then the jobs (the
-service's models and warnings only for a reader with ``manage_meetings``, and
-an agent's person, as ``job_status.status`` gives them).
+service's host, models, warnings and delivery notes only for a reader with
+``manage_meetings``, and an agent's person, as ``job_status.status`` gives them).
 ``transcribe`` and ``convert`` start one through the same service as
 ``POST .../speech/transcribe/`` (``speech.meeting_jobs.submit``): the agent and
 the person it works for both need ``manage_meetings``, and both are recorded
@@ -56,7 +56,9 @@ def _availability_line(available: SpeechAvailabilityOut) -> str:
     if available.reason:
         line += f" (reason: {available.reason})"
     if available.restricted:
-        line += f". Restricted meeting: a person must send it from the browser (audio goes to {available.service_host})"
+        line += ". Restricted meeting: a person must send it from the browser"
+        if available.service_host:  # only for a reader who manages meetings (job_status.sees_service_details)
+            line += f" (audio goes to {available.service_host})"
     return line
 
 

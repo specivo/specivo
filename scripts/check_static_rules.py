@@ -141,6 +141,7 @@ PREFIXED_URL_EXPRESSIONS: dict[str, str] = {
     "sign_in_url()": "login_url_for() prefixes the login page; next is the request path",
     "_shared/email/account_notice.html:action_url": "absolute: public_url() (APP_URL + prefix)",
     "_shared/email/issue_event.html:url": "absolute: public_url() (APP_URL + prefix)",
+    "_shared/email/inbound_notice.html:url": "absolute: public_url() (APP_URL + prefix)",
     "_shared/email/password_reset.html:reset_url": "absolute: public_url() (APP_URL + prefix)",
     "themes/default/base.html:canonical_url": "absolute: APP_URL + the request path",
     "themes/default/components/app_url_warning.html:notice.guide_url": "absolute: the online guide",
@@ -164,6 +165,8 @@ PREFIXED_URL_EXPRESSIONS: dict[str, str] = {
     "themes/default/pages/issues/_development_items.html:timeline_url": "set above with base ~",
     "themes/default/pages/issues/_development_timeline.html:timeline_url": "set above with base ~",
     "themes/default/pages/search.html:pbase": "set above with base ~",
+    "themes/default/pages/issues/_mirror_link.html:mirror_link.url": "absolute: built from the forge host",
+    "themes/default/pages/issues/_mirror_link.html:mirror_link.reporter_url": "absolute: built from the forge host",
 }
 
 # An Alpine URL binding: :href="...", :src="..." (and x-bind:).
@@ -177,6 +180,7 @@ ALPINE_URL_BINDINGS: dict[str, str] = {
     "lightbox.url": "attachments.js: spUrl(downloadPath(att))",
     "val.href": "issue-metadata-panel.js: metadataSearchUrl() returns spUrl(...)",
     "r.repo_url": "absolute: the repository on the forge",
+    "lastIssueUrl()": "project-issue-mirror.js: returns spUrl(...)",
     "targetUser.last_login_url": "admin.py user_audit_link(): built with prefixed()",
     "targetUser.activity_url": "admin.py user_activity_link(): built with prefixed()",
     "p.preview": "comment-form.js: a data: URL of a file picked for upload, not a server path",

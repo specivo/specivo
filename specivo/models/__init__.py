@@ -28,9 +28,12 @@ from specivo.models.currency import Currency
 from specivo.models.decision import Decision, DecisionDecider, DecisionLink
 from specivo.models.entity_link import EntityLink
 from specivo.models.exchange_rate import ExchangeRate
+from specivo.models.external_image_copy import ExternalImageCopy
 from specivo.models.hermes_receiver import HermesDelivery, HermesReceiver
 from specivo.models.import_id_map import ImportIdMapping
+from specivo.models.inbound_mail import InboundMailAlert, InboundMessage, InboundReplyTombstone, MailSource
 from specivo.models.issue import Issue
+from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.knowledge_health import KnowledgeFindingDismissal
@@ -121,6 +124,9 @@ __all__ = [
     "Base",
     "HermesDelivery",
     "HermesReceiver",
+    "InboundMailAlert",
+    "InboundMessage",
+    "InboundReplyTombstone",
     "LockVersionMixin",
     "TimestampMixin",
     "ActiveTimer",
@@ -130,6 +136,7 @@ __all__ = [
     "Currency",
     "ImportIdMapping",
     "IssueSourceRef",
+    "MirroredIssue",
     "Issue",
     "IssueCommitLink",
     "IssuePullRequestLink",
@@ -172,6 +179,7 @@ __all__ = [
     "EntityLink",
     "EntitySuggestion",
     "LinkSourceDigest",
+    "MailSource",
     "MaintenanceJob",
     "EntityConcept",
     "ConceptMention",
@@ -179,6 +187,7 @@ __all__ = [
     "ConceptExtractionSource",
     "ProjectAiProvider",
     "ExchangeRate",
+    "ExternalImageCopy",
     "ExternalParticipant",
     "ProjectKeyAlias",
     "ProjectKeyRefreshRequest",

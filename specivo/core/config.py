@@ -374,6 +374,55 @@ class Settings(BaseSettings):
     # domain of SMTP_FROM.
     smtp_message_id_domain: str = ""
 
+    # Incoming mail (``specivo.services.inbound_mail``): where raw messages are
+    # stored (on the data volume, like ATTACHMENT_UPLOAD_DIR; one file per
+    # message, mode 0600), the largest message accepted (a larger one is
+    # logged as ``rejected / too_large`` from its headers only), how long a raw
+    # message is kept, and how long its log row is kept (the row is the dedupe
+    # record, so it outlives the raw file; at least as long as the raw file).
+    # The instance switch ``mail_in.enabled`` (Administration) turns it on.
+    mail_in_storage_dir: str = "data/mail_in"
+    mail_in_max_message_mb: int = Field(default=25, ge=1, le=100)
+    mail_in_reply_user_per_hour: int = Field(default=30, ge=1)
+    mail_in_reply_issue_per_hour: int = Field(default=60, ge=1)
+    mail_in_notice_per_hour: int = Field(default=3, ge=1)
+    mail_in_notice_per_day: int = Field(default=10, ge=1)
+    mail_in_raw_retention_days: int = Field(default=30, ge=1, le=365)
+    mail_in_log_retention_days: int = Field(default=400, ge=30, le=3650)
+    # Mail sources (``specivo.services.inbound_mail.sources``): requests per
+    # minute per client address on the HTTP source, messages delivered per
+    # source per hour (the HTTP source answers 429 over it, the IMAP poller
+    # stops for the run), and the most raw mail kept on disk at once (a
+    # delivery that would pass it is refused as temporary, so the origin keeps
+    # the mail and retries; at least MAIL_IN_MAX_MESSAGE_MB).
+    mail_in_http_rate_limit_per_minute: int = Field(default=120, ge=1)
+    mail_in_source_messages_per_hour: int = Field(default=600, ge=1)
+    mail_in_storage_quota_mb: int = Field(default=10240, ge=1)
+    # The longest the HTTP source waits for a message's body, in seconds (408
+    # after it): a sender that trickles its body cannot hold a worker.
+    mail_in_http_read_seconds: float = Field(default=120.0, gt=0, le=3600)
+    # How many deliveries one process runs at once (the quota check and the
+    # store); one more waits at most a few seconds, holding no database
+    # connection, and is then refused as temporary.
+    mail_in_delivery_concurrency: int = Field(default=4, ge=1, le=64)
+    # The IMAP poller (``sources.imap``, task ``poll_mail_sources``): how often
+    # it runs (seconds), the most messages and the longest time it spends on
+    # one mailbox per run (the rest waits for the next run), and the timeout
+    # of each network step (connect, every read and write) in seconds.
+    mail_in_poll_interval_seconds: int = Field(default=60, ge=10, le=3600)
+    mail_in_poll_batch: int = Field(default=50, ge=1, le=1000)
+    mail_in_poll_source_seconds: int = Field(default=60, ge=5, le=600)
+    mail_in_imap_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
+    # The longest one IMAP command may take in all (a 25 MB fetch on a slow
+    # line included), in seconds: a server that answers a byte at a time, each
+    # within the timeout above, cannot hold the poller.
+    mail_in_imap_command_seconds: float = Field(default=300.0, gt=0, le=3600)
+    # The IMAP poller connects only to public addresses (it resolves the host
+    # right before connecting); an internal mail server (a local Dovecot, a
+    # server on the LAN) needs this on. An operator setting, not an admin one:
+    # an administrator could otherwise point the poller at internal services.
+    mail_in_imap_allow_private_networks: bool = False
+
     # Custom themes — directory for user-provided theme overrides.
     # Relative to app root, inside the data mount. Missing dir is silently ignored.
     custom_themes_dir: str = "data/themes"
@@ -386,6 +435,14 @@ class Settings(BaseSettings):
     # Attachments
     attachment_upload_dir: str = "data/attachments"
     attachment_max_size_mb: int = 50
+    # Images from other sites that Specivo copies (the "copy" mode of the external images
+    # setting, ``specivo.services.external_image_copies``): the total size of all copies.
+    # A download that would pass it is not stored (status ``over_quota``). Each copy is also
+    # held to ``attachment_max_size_mb``.
+    external_image_copy_quota_mb: int = Field(default=1024, ge=0)
+    # Downloads the beat dispatcher hands to the worker each minute (``dispatch_external_image_copies``):
+    # the drain rate of waiting copies, kept small so they never crowd out mail and notifications.
+    external_image_copy_batch: int = Field(default=10, ge=1, le=100)
     # Nightly sweep of attachment files no row points at (``sweep_orphan_attachments``,
     # ``specivo.services.attachment_file_sweep``): "delete" moves them to
     # ``<upload dir>/.sweep-trash/<day>/``, "dry_run" only logs each one, "off"
@@ -623,6 +680,10 @@ class Settings(BaseSettings):
     git_hook_max_body_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
     git_hook_rate_limit_per_minute: int = Field(default=120, ge=1)
     git_hook_unknown_rate_limit_per_minute: int = Field(default=30, ge=1)
+    # New issues one repository integration may mirror per hour; deliveries
+    # beyond wait for the next window. Kept in Valkey, so it applies only with
+    # RATE_LIMIT_ENABLED on.
+    issue_mirror_issues_per_hour: int = Field(default=60, ge=1)
 
     # AI usage ingest (``/api/v1/ai-usage/ingest``): batches per minute per account.
     ai_usage_ingest_rate_limit_per_minute: int = Field(default=60, ge=1)
@@ -779,6 +840,25 @@ class Settings(BaseSettings):
                 f"{setting} names the bundled {host} service with no password, a published one or one shorter "
                 f"than {MIN_SERVICE_PASSWORD_CHARS} characters. Set a generated password in .env "
                 "(run 'make configure'; see 'Upgrading to 0.16.0' in the upgrade guide)."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def mail_in_quota_holds_a_message(self) -> Settings:
+        if self.mail_in_storage_quota_mb < self.mail_in_max_message_mb:
+            raise ValueError(
+                f"MAIL_IN_STORAGE_QUOTA_MB ({self.mail_in_storage_quota_mb}) must be at least "
+                f"MAIL_IN_MAX_MESSAGE_MB ({self.mail_in_max_message_mb}): a message the quota cannot hold "
+                "would be refused as temporary forever"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def mail_in_log_outlives_raw_mail(self) -> Settings:
+        if self.mail_in_log_retention_days < self.mail_in_raw_retention_days:
+            raise ValueError(
+                f"MAIL_IN_LOG_RETENTION_DAYS ({self.mail_in_log_retention_days}) must be at least "
+                f"MAIL_IN_RAW_RETENTION_DAYS ({self.mail_in_raw_retention_days}): the log row is the dedupe record"
             )
         return self
 

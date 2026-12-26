@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -45,10 +46,11 @@ class FakeConnection:
 
 class AllowAll:
     async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal:
-        return Grant(project_topic(PROJECT), PROJECT, False, "all", False, datetime.now(UTC), False, None)
+        return Grant(project_topic(PROJECT), PROJECT, False, "all", False, datetime.now(UTC), False, None, None, None)
 
     async def reauthorise(self, user_id: int, grant: Grant) -> Grant | Refusal:
-        return grant
+        # A fresh read, as the real authoriser gives: a reconnect marks every grant stale.
+        return replace(grant, resolved_at=datetime.now(UTC))
 
 
 async def wait_until(condition: Callable[[], bool]) -> None:

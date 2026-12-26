@@ -28,6 +28,7 @@ import { initSwapFocus } from './modules/swap-focus';
 import { initSpeechPanel } from './modules/speech-panel';
 import { initContextCopy } from './modules/context-copy';
 import { initCalendarFeeds } from './modules/calendar-feeds';
+import { initMailSourceReveal } from './modules/mail-source-reveal';
 import { initLinkGraphLoader } from './modules/link-graph-loader';
 import { initBoardLanes } from './modules/board-lanes';
 import { initBoardDnd } from './modules/board-dnd';
@@ -41,6 +42,7 @@ import { initTranscriptReview } from './modules/transcript-review';
 import { initTranscriptSelect } from './modules/transcript-select';
 import { initMeetingQuotes } from './modules/meeting-quotes';
 import { initRedactionActions } from './modules/redaction-actions';
+import { initExternalImageCopy } from './modules/external-image-copy';
 
 document.addEventListener('DOMContentLoaded', function () {
     initCsrf();
@@ -64,6 +66,7 @@ document.addEventListener('DOMContentLoaded', function () {
     initSpeechPanel();
     initContextCopy();
     initCalendarFeeds();
+    initMailSourceReveal();
     initLinkGraphLoader();
     initBoardLanes();
     initBoardDnd();
@@ -77,4 +80,5 @@ document.addEventListener('DOMContentLoaded', function () {
     initTranscriptSelect();
     initMeetingQuotes();
     initRedactionActions();
+    initExternalImageCopy();
 });

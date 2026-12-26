@@ -125,13 +125,15 @@ class SpeechJobOut(BaseModel):
     delivery: Literal["webhook", "poll"] = Field(description="How the result comes back.")
     delivery_note: str | None = Field(
         description="webhook_unavailable: webhook mode is set but no endpoint is registered (the key lacks the "
-        "webhooks scope?), so the result is polled."
+        "webhooks scope?), so the result is polled. Null unless the reader holds manage_meetings."
     )
     options: dict[str, Any] = Field(description="The settings sent: language, diarization, processing, playback.")
     media_size_bytes: int | None
     media_duration_ms: int | None
-    requested_by_id: int | None
-    on_behalf_of_id: int | None
+    requested_by_id: int | None = Field(
+        description="Who asked; null for a reader outside the project (not a member or an administrator)."
+    )
+    on_behalf_of_id: int | None = Field(description="The person an agent asked for; null as requested_by_id.")
     origin: str
     pending_expires_at: datetime | None = Field(description="When a pending import is dropped.")
     imported_at: datetime | None
@@ -152,7 +154,9 @@ class SpeechAvailabilityOut(BaseModel):
         description="speech_not_available, speech_not_enabled, remote_not_allowed, no_recording, redacted_meeting, "
         "restricted_meeting (a confirmation or a participant is needed), or null."
     )
-    service_host: str | None
+    service_host: str | None = Field(
+        description="The speech service's host name; null unless the reader holds manage_meetings."
+    )
     processing: Literal["local", "remote_allowed"] | None = Field(
         description="The service's processing policy as last checked."
     )
@@ -177,6 +181,7 @@ class SpeechImportIn(BaseModel):
         default=False,
         description=(
             "Confirms that the import brings redacted text back. Only an instance administrator in a browser "
-            "may import over redactions (else 403 transcript_redactions_forbidden)."
+            "may import over redactions (else 403 transcript_redactions_forbidden); after a purge of a "
+            "redaction nobody may (403 transcript_purged_redactions)."
         ),
     )

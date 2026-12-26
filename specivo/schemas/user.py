@@ -9,9 +9,23 @@ Three schema families:
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+
+from specivo.core.email_address import stored_email
+
+
+def _stored_form(value: str) -> str:
+    stored = stored_email(value)
+    if stored is None:
+        raise ValueError("value is not a valid email address: the domain cannot be written in IDNA form")
+    return stored
+
+
+#: An address as an account stores it: checked like ``EmailStr``, the domain in
+#: lower-case A-labels (see :func:`specivo.core.email_address.stored_email`).
+StoredEmailStr = Annotated[EmailStr, AfterValidator(_stored_form)]
 
 # ---------------------------------------------------------------------------
 # Request schemas
@@ -32,7 +46,7 @@ class UserCreate(BaseModel):
         pattern=r"^[a-z0-9_-]+$",
         description="Username: lowercase alphanumeric, underscore, hyphen only.",
     )
-    email: EmailStr = Field(description="User email address.")
+    email: StoredEmailStr = Field(description="User email address; stored with its domain in IDNA A-labels.")
     password: str | None = Field(
         default=None,
         max_length=128,

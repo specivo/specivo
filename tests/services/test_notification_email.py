@@ -14,12 +14,15 @@ text, headers). Rows due at commit are handed to ``deliver_notification_emails``
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from email.utils import parseaddr
+from gettext import NullTranslations
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -27,6 +30,8 @@ import pytest_asyncio
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core import i18n, mail_reply_token
+from specivo.core.notification_templates import EMAIL_REPLY_FOOTER
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -38,11 +43,14 @@ from specivo.models.user import User
 from specivo.models.watcher import Watcher
 from specivo.services import notification_email
 from specivo.services.domain_events import IssueEvent, IssueSnapshot
+from specivo.services.inbound_mail.settings import ENABLED_KEY, REPLY_ENABLED_KEY, REPLY_PROJECT_DEFAULT_KEY
 from specivo.services.journal_service import JournalService
+from specivo.services.mail_reply_settings import ADDRESS_TEMPLATE, KEY_GENERATION, TTL_DAYS, get_reply_token_settings
 from specivo.services.notification_email import claim_due, deliver_due
 from specivo.services.notification_store import NotificationStore
 from specivo.services.notification_writer import RowSpec, upsert_rows, write_for_event
 from specivo.services.permission_service import clear_role_cache
+from specivo.services.settings_service import SettingsService
 from specivo.testing.notification_email import deliver_handed_over, sweep_mail, wait_for_hand_offs
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
@@ -56,6 +64,7 @@ SEND = "specivo.tasks.notifications.send_notification_email.delay"
 HANDOFF = "specivo.tasks.notifications.deliver_notification_emails.delay"
 #: Past the default delay of 10 minutes.
 LATER = timedelta(minutes=11)
+REPLY_ADDRESS = "notifications+{token}@example.org"
 NAMES = ("actor", "author", "watcher", "thai", "mentioned", "agent")
 
 
@@ -551,10 +560,11 @@ async def test_one_row_that_cannot_be_built_does_not_block_the_others(db_session
     ids = await _due_comment_rows(db_session, w, 3)
     real = notification_email._assemble
 
-    def assemble(row, *args, **kwargs):
+    def assemble(pending, *args, **kwargs):
+        row, _, _ = pending
         if row.id == ids[1]:
             raise RuntimeError("bad row")
-        return real(row, *args, **kwargs)
+        return real(pending, *args, **kwargs)
 
     with _outbox() as (send, _handoff), patch.object(notification_email, "_assemble", assemble):
         assert await sweep_mail(db_session) == 2
@@ -613,3 +623,232 @@ async def test_the_hand_off_does_not_block_the_commit(db_session, w):
         release.set()
         wait_for_hand_offs()
     assert handoff.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Reply addresses
+# ---------------------------------------------------------------------------
+
+
+async def _enable_reply_mail(db: AsyncSession, **overrides: str) -> None:
+    await SettingsService().set_many(
+        db,
+        {
+            ENABLED_KEY: "true",
+            REPLY_ENABLED_KEY: "true",
+            REPLY_PROJECT_DEFAULT_KEY: "on",
+            ADDRESS_TEMPLATE: REPLY_ADDRESS,
+            KEY_GENERATION: "2",
+            TTL_DAYS: "42",
+            **overrides,
+        },
+    )
+
+
+def _sent_parts(send: MagicMock, address: str) -> tuple[str, str, dict[str, str]]:
+    [call] = [c for c in send.call_args_list if c.args[0] == address]
+    return call.args[2], call.args[3], call.args[4]
+
+
+def _assert_no_reply(parts: tuple[str, str, dict[str, str]]) -> None:
+    html, plain, headers = parts
+    assert "Reply-To" not in headers
+    assert headers["References"] == headers["In-Reply-To"]
+    assert str(EMAIL_REPLY_FOOTER) not in html
+    assert str(EMAIL_REPLY_FOOTER) not in plain
+
+
+def _reply_token(headers: dict[str, str]) -> str:
+    name, address = parseaddr(headers["Reply-To"])
+    assert name
+    [(token, source)] = mail_reply_token.find_tokens([address], "", REPLY_ADDRESS)
+    assert source is mail_reply_token.TokenSource.ADDRESS
+    assert mail_reply_token.find_tokens([], headers["References"], REPLY_ADDRESS) == [
+        (token, mail_reply_token.TokenSource.REFERENCES)
+    ]
+    root, reference = headers["References"].split()
+    assert root == headers["In-Reply-To"]
+    assert reference == f"<specivo-reply.{token}@{root.split('@')[1]}"
+    return token
+
+
+@pytest.mark.parametrize(
+    ("overrides", "project_choice"),
+    [
+        ({ENABLED_KEY: "false"}, True),
+        ({REPLY_ENABLED_KEY: "false"}, True),
+        ({ADDRESS_TEMPLATE: ""}, True),
+        ({ADDRESS_TEMPLATE: "bad template"}, True),
+        ({REPLY_PROJECT_DEFAULT_KEY: "off"}, None),
+        ({}, False),
+        ({TTL_DAYS: "bad"}, True),
+    ],
+)
+async def test_reply_requires_all_switches_and_usable_settings(db_session, w, overrides, project_choice):
+    await _enable_reply_mail(db_session, **overrides)
+    if project_choice is not None:
+        w.project.settings = {"reply_by_email": project_choice}
+    with _outbox() as (send, _):
+        await _comment(db_session, w, "Public comment")
+        await sweep_mail(db_session, later=LATER)
+    _assert_no_reply(_sent_parts(send, w.email("watcher")))
+
+
+class _ThaiReplyCatalog(NullTranslations):
+    def __init__(self, source: str, translated: str) -> None:
+        super().__init__()
+        self.source = source
+        self.translated = translated
+
+    def gettext(self, message: str) -> str:
+        return self.translated if message == self.source else message
+
+
+async def test_reply_addresses_are_scoped_to_each_recipient_and_use_their_language(db_session, w, monkeypatch):
+    footer = str(EMAIL_REPLY_FOOTER)
+    thai_footer = "ตอบอีเมลนี้เพื่อเพิ่มความคิดเห็น"
+    monkeypatch.setitem(i18n._translations_cache, "th", _ThaiReplyCatalog(footer, thai_footer))
+    await _enable_reply_mail(db_session, **{REPLY_PROJECT_DEFAULT_KEY: "off"})
+    w.project.settings = {"reply_by_email": True}
+    w.users["thai"].mail_reply_epoch = 3
+    with _outbox() as (send, _):
+        journal = await _comment(db_session, w, "Public comment")
+        await sweep_mail(db_session, later=LATER)
+
+    settings = await get_reply_token_settings(db_session)
+    tokens = set()
+    for recipient, expected in (("watcher", footer), ("thai", thai_footer)):
+        html, plain, headers = _sent_parts(send, w.email(recipient))
+        assert expected in html and expected in plain
+        token = _reply_token(headers)
+        tokens.add(token)
+        parsed = mail_reply_token.parse(token)
+        assert parsed is not None
+        assert (parsed.user_id, parsed.issue_id, parsed.journal_id) == (w.id(recipient), w.issue.id, journal.id)
+        epoch = w.users[recipient].mail_reply_epoch
+        assert (
+            mail_reply_token.verify(token, epoch, utcnow(), settings.ttl_days, settings.keys)
+            == mail_reply_token.Verdict.OK
+        )
+        assert (
+            mail_reply_token.verify(token, epoch + 1, utcnow(), settings.ttl_days, settings.keys)
+            == mail_reply_token.Verdict.BAD_MAC
+        )
+    assert len(tokens) == 2
+
+
+async def _set_watcher_permissions(db: AsyncSession, w: World, permissions: list[str]) -> None:
+    role = Role(name="Reply Mail Watcher", permissions=permissions, builtin=0, issues_visibility="all")
+    db.add(role)
+    await db.flush()
+    member_id = select(Member.id).where(Member.project_id == w.project.id, Member.user_id == w.id("watcher"))
+    await db.execute(
+        update(MemberRole).where(MemberRole.member_id == member_id.scalar_subquery()).values(role_id=role.id)
+    )
+    await db.commit()
+
+
+async def test_reply_rechecks_comment_permission_after_the_row_was_written(db_session, w):
+    await _enable_reply_mail(db_session)
+    with _outbox() as (send, _):
+        await _comment(db_session, w, "Public comment")
+        await _set_watcher_permissions(db_session, w, ["view_issues"])
+        await sweep_mail(db_session, later=LATER)
+    _assert_no_reply(_sent_parts(send, w.email("watcher")))
+    _reply_token(_sent_parts(send, w.email("thai"))[2])
+
+
+async def test_reply_is_suppressed_for_private_note_even_when_the_reader_can_see_it(db_session, w):
+    await _enable_reply_mail(db_session)
+    await _set_watcher_permissions(db_session, w, ["view_issues", "add_issue_notes", "view_private_notes"])
+    with _outbox() as (send, _):
+        await _comment(db_session, w, "Public comment")
+        private = await _comment(db_session, w, "Private comment")
+        private.is_private = True
+        await db_session.commit()
+        await sweep_mail(db_session, later=LATER)
+
+    watcher = _sent_parts(send, w.email("watcher"))
+    assert "Private comment" in watcher[1]
+    _assert_no_reply(watcher)
+    thai = _sent_parts(send, w.email("thai"))
+    assert "Private comment" not in thai[1]
+    _assert_no_reply(thai)
+
+
+@pytest.mark.parametrize("account_state", ["locked", "deactivated", "timed_lock"])
+async def test_reply_is_suppressed_for_locked_or_deactivated_recipients(db_session, w, account_state):
+    await _enable_reply_mail(db_session)
+    with _outbox() as (send, _):
+        await _comment(db_session, w, "Public comment")
+        user = w.users["watcher"]
+        if account_state == "timed_lock":
+            user.locked_until = utcnow() + timedelta(hours=1)
+        else:
+            user.status = account_state
+        await db_session.commit()
+        await sweep_mail(db_session, later=LATER)
+    if account_state == "timed_lock":
+        _assert_no_reply(_sent_parts(send, user.email))
+    else:
+        assert user.email not in _to(send)
+    _reply_token(_sent_parts(send, w.email("thai"))[2])
+
+
+async def test_coalesced_mail_has_one_reply_address_for_the_first_comment(db_session, w):
+    await _enable_reply_mail(db_session)
+    with _outbox() as (send, _):
+        first = await _comment(db_session, w, "First comment")
+        await _comment(db_session, w, "Second comment")
+        await sweep_mail(db_session, later=LATER)
+    html, plain, headers = _sent_parts(send, w.email("watcher"))
+    assert all("First comment" in body and "Second comment" in body for body in (html, plain))
+    parsed = mail_reply_token.parse(_reply_token(headers))
+    assert parsed is not None and parsed.journal_id == first.id
+
+
+async def test_mail_without_a_comment_uses_journal_zero(db_session, w):
+    await _enable_reply_mail(db_session)
+    db_session.add(NotificationPreference(user_id=w.id("watcher"), category="changes", email=True))
+    with _outbox() as (send, _):
+        await _status_change(db_session, w)
+        await sweep_mail(db_session, later=LATER)
+    parsed = mail_reply_token.parse(_reply_token(_sent_parts(send, w.email("watcher"))[2]))
+    assert parsed is not None and parsed.journal_id == 0
+
+
+async def test_reply_address_and_headers_never_reach_delivery_logs(db_session, w, caplog):
+    await _enable_reply_mail(db_session)
+
+    def reject_one(recipient, _subject, _html, _plain, headers):
+        if recipient == w.email("watcher"):
+            raise ValueError(f"Broker rejected arguments with headers {headers}")
+
+    with patch(SEND, side_effect=reject_one) as send, caplog.at_level(logging.DEBUG):
+        await _comment(db_session, w, "Public comment")
+        await sweep_mail(db_session, later=LATER)
+    assert send.call_count == 2
+    assert "Queued email" in caplog.text
+    assert "Could not queue the notification mail" in caplog.text
+    for call in send.call_args_list:
+        headers = call.args[4]
+        assert _reply_token(headers) not in caplog.text
+        assert headers["Reply-To"] not in caplog.text
+        assert str(headers) not in caplog.text
+
+
+async def test_reply_enabled_batch_queries_do_not_grow_with_row_count(db_session, w):
+    await _enable_reply_mail(db_session)
+
+    async def statements_for(count: int) -> list[str]:
+        ids = await _due_comment_rows(db_session, w, count)
+        with patch(SEND) as send, recorded_statements(db_session) as seen:
+            delivered = await deliver_due(db_session, ids=ids)
+        assert delivered.sent == count == send.call_count
+        assert all("Reply-To" in call.args[4] for call in send.call_args_list)
+        assert sum("FROM settings" in sql and "settings.key IN" in sql for sql in seen) == 1
+        return seen
+
+    few = await statements_for(1)
+    many = await statements_for(20)
+    assert len(many) == len(few), (few, many)

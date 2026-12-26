@@ -78,7 +78,7 @@ import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from fastapi import Request
 from sqlalchemy import Select, delete, func, or_, select, tuple_, union_all
@@ -111,16 +111,12 @@ from specivo.models.repository import (
 from specivo.models.user import User
 from specivo.models.version import Version
 from specivo.services import agent_write_guard
-
-if TYPE_CHECKING:
-    from specivo.services.repository_hooks import ProcessResult
+from specivo.services.repository_delivery_result import ProcessResult
 
 logger = logging.getLogger(__name__)
 
 
 def _result(status: str, detail: str) -> ProcessResult:
-    from specivo.services.repository_hooks import ProcessResult
-
     return ProcessResult(status, detail)
 
 

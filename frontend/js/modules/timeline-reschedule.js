@@ -7,7 +7,8 @@
    the plan token. Nothing writes dates from the timeline itself.
 
    Afterwards the chart is read again (keeping the span the user is looking
-   at) and the table under it is replaced by the server's fresh one; the
+   at) and the table under it is replaced by the server's fresh one (the page
+   answers a request that targets the table with that section alone); the
    outcome is said in the page's live region and, when nothing was saved
    because the issue had changed meanwhile, in a visible notice too. */
 
@@ -48,17 +49,17 @@ export function showNotice(controller, text) {
     notice.hidden = !text;
 }
 
-/** The page's body as the server renders it now; null when it could not be read. */
-async function readBody() {
+/** The table section as the server renders it now; null when it could not be read. */
+async function readTable() {
     try {
         const response = await spFetch(window.location.href, {
-            headers: { Accept: 'text/html', 'HX-Request': 'true', 'HX-Target': 'sp-timeline' },
+            headers: { Accept: 'text/html', 'HX-Request': 'true', 'HX-Target': TABLE_ID },
             credentials: 'same-origin',
         });
         // A redirect is the login page: the session ended.
         if (!response.ok || response.redirected) return null;
         const template = document.createElement('template');
-        // Our own server's page body, every value escaped by Jinja; a template runs nothing.
+        // Our own server's table section, every value escaped by Jinja; a template runs nothing.
         template.innerHTML = await response.text();
         return template.content;
     } catch (_e) {
@@ -71,11 +72,18 @@ async function refreshTable() {
     // A grouping or filter swapped in meanwhile (htmx) brought its own, newer table: keep that one.
     const url = window.location.href;
     const body = document.getElementById('sp-timeline');
-    const fresh = await readBody();
+    const fresh = await readTable();
     if (window.location.href !== url || document.getElementById('sp-timeline') !== body) return;
     const table = fresh && fresh.getElementById(TABLE_ID);
     const current = document.getElementById(TABLE_ID);
-    if (table && current) current.replaceWith(table);
+    if (table && current) {
+        // Keep the sideways scroll, so a change made from the Edit dates column leaves the view where it was.
+        const wrap = current.querySelector('.sp-tl-table-wrap');
+        const left = wrap ? wrap.scrollLeft : 0;
+        current.replaceWith(table);
+        const freshWrap = table.querySelector('.sp-tl-table-wrap');
+        if (freshWrap && left) freshWrap.scrollLeft = left;
+    }
     document.dispatchEvent(new CustomEvent('sp:timeline-table'));
 }
 

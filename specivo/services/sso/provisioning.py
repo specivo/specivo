@@ -73,10 +73,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
+from specivo.core.email_address import (
+    email_matches_spelling,
+    email_taken_by,
+    same_stored_address,
+    same_stored_spelling,
+    stored_email,
+)
 from specivo.core.utils import utcnow
 from specivo.models.scim import ScimResource
 from specivo.models.sso import SsoProvider, UserIdentity
 from specivo.models.user import User
+from specivo.services.mail_reply_revocation import bump_mail_reply_epoch
 from specivo.services.sso import events
 from specivo.services.sso.claims import email_verified as _email_verified
 from specivo.services.sso.claims import read_groups
@@ -159,9 +167,10 @@ def _text_claim(claims: Mapping[str, Any], provider: SsoProvider, key: str, limi
 
 def _email_from(claims: Mapping[str, Any], provider: SsoProvider) -> str | None:
     email = _text_claim(claims, provider, "email_claim", _MAX_EMAIL_LENGTH)
-    # Only a plausible address; anything else is treated as missing.
+    # Only a plausible address, its domain in A-labels (the stored form, so
+    # either IDNA form finds the same account); anything else is treated as missing.
     if email is not None and "@" in email and " " not in email:
-        return email
+        return stored_email(email)
     return None
 
 
@@ -239,13 +248,30 @@ def _check_status(user: User, provider: SsoProvider, sub_hash: str, now: datetim
 # ---------------------------------------------------------------------------
 
 
-async def _users_with_email(db: AsyncSession, email: str) -> list[User]:
-    """Every user whose email equals ``email`` case-insensitively (rule 3 only)."""
-    return list((await db.execute(select(User).where(func.lower(User.email) == email.lower()))).scalars().all())
+async def users_with_address(db: AsyncSession, email: str) -> list[User]:
+    """Every user whose email is the same mailbox as ``email``: ASCII case aside, never a look-alike.
+
+    The one lookup where an address selects an account to link or adopt.
+    ``lower()`` under the database's collation would fold U+212A KELVIN SIGN
+    to ``k`` (and glibc U+0130 to ``i``), so an IdP-verified look-alike would
+    reach someone else's account; see :mod:`specivo.core.email_address`.
+    ``email`` is in its stored form; an account the upgrade left with the
+    Unicode spelling of its domain (it collided with another) is found too, so
+    two accounts holding one mailbox give two matches, never a silent pick.
+    """
+    stmt = select(User).where(email_matches_spelling(User.email, email))
+    candidates = (await db.execute(stmt)).scalars().all()
+    return [user for user in candidates if same_stored_spelling(user.email, email)]
 
 
 async def _email_taken(db: AsyncSession, email: str, *, except_user_id: int | None = None) -> bool:
-    stmt = select(User.id).where(func.lower(User.email) == email.lower())
+    """Whether another account holds ``email`` or a look-alike of it.
+
+    Deliberately as broad as the unique index on ``lower(email)``: a
+    look-alike of an address in use counts as taken, so no second account can
+    hold one (an insert would fail on that index anyway).
+    """
+    stmt = select(User.id).where(email_taken_by(User.email, email))
     if except_user_id is not None:
         stmt = stmt.where(User.id != except_user_id)
     return (await db.execute(stmt.limit(1))).first() is not None
@@ -310,9 +336,12 @@ async def _refresh_profile(
     if email is not None and email != user.email:
         if not _trusted_verified_email(provider, claims):
             logger.info("sso.profile.email_unverified provider=%s user_id=%s sub=%s", provider.slug, user.id, sub_hash)
+        elif same_stored_address(email, user.email):
+            user.email = email
         elif await _email_taken(db, email, except_user_id=user.id):
             logger.info("sso.profile.email_conflict provider=%s user_id=%s sub=%s", provider.slug, user.id, sub_hash)
         else:
+            await bump_mail_reply_epoch(db, user.id)
             user.email = email
             user.email_verified_at = utcnow()
 
@@ -401,7 +430,7 @@ async def _auto_link_target(  # noqa: PLR0911
     if email is None:
         skip("no_email")
         return None
-    matches = await _users_with_email(db, email)
+    matches = await users_with_address(db, email)
     if len(matches) != 1:
         skip("no_single_match")
         return None
@@ -476,7 +505,7 @@ async def _scim_link_target(
     username = _text_claim(claims, provider, "username_claim", 255)
     conditions = []
     if email is not None:
-        conditions.append(func.lower(User.email) == email.lower())
+        conditions.append(email_matches_spelling(User.email, email))
     if username is not None:
         conditions.append(func.lower(ScimResource.user_name) == username.lower())
     if not conditions:
@@ -484,7 +513,7 @@ async def _scim_link_target(
     matches = await scim_users(or_(*conditions))
     if not matches:
         return None
-    confirmed = [m for m in matches if email is not None and m.email.lower() == email.lower()]
+    confirmed = [m for m in matches if email is not None and same_stored_spelling(m.email, email)]
     if len(matches) != 1 or len(confirmed) != 1:
         # The username claim names a provisioned account the trusted, verified
         # email does not confirm (no email, another one, an untrusted one): a

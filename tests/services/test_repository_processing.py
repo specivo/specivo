@@ -17,8 +17,8 @@ from specivo.models.member import Member, MemberRole
 from specivo.models.repository import IssueCommitLink, RepositoryCommit, RepositoryDelivery
 from specivo.models.role import Role
 from specivo.services import repository_hooks
+from specivo.services.repository_delivery_retry import claim_due
 from specivo.services.repository_hooks import (
-    claim_stale,
     process_delivery,
     purge_old_deliveries,
     queue_processing,
@@ -219,7 +219,9 @@ class TestOutcomes:
         assert result.status == "failed"
         delivery = await db_session.get(RepositoryDelivery, row_id)
         await db_session.refresh(delivery)
-        assert (delivery.status, delivery.detail) == ("failed", "Processing failed: RuntimeError")
+        # A bug is not retried, and the log names it.
+        assert (delivery.status, delivery.reason) == ("failed", "permanent_error")
+        assert delivery.detail == "Processing failed: RuntimeError. It is not retried."
         assert delivery.processed_at is not None
         assert (await db_session.scalar(select(func.count()).select_from(IssueCommitLink))) == 0
         assert (await db_session.scalar(select(func.count()).select_from(RepositoryCommit))) == 0
@@ -243,7 +245,7 @@ class TestOutcomes:
 
 
 class TestSweepAndRetention:
-    async def test_claim_stale_returns_old_accepted_rows_only(self, db_session, setup):
+    async def test_claim_due_returns_due_accepted_rows_only(self, db_session, setup):
         integration = await make_integration(db_session, setup["parent"])
         now = utcnow()
         rows = [
@@ -254,6 +256,7 @@ class TestSweepAndRetention:
                 event="push",
                 status="accepted",
                 received_at=now - timedelta(minutes=10),
+                next_attempt_at=now - timedelta(minutes=5),
             ),
             RepositoryDelivery(
                 integration_id=integration.id,
@@ -262,6 +265,7 @@ class TestSweepAndRetention:
                 event="push",
                 status="accepted",
                 received_at=now,
+                next_attempt_at=now + timedelta(minutes=5),
             ),
             RepositoryDelivery(
                 integration_id=integration.id,
@@ -274,7 +278,7 @@ class TestSweepAndRetention:
         ]
         db_session.add_all(rows)
         await db_session.commit()
-        assert await claim_stale(db_session) == [rows[0].id]
+        assert await claim_due(db_session) == [(rows[0].id, 0)]
 
     async def test_purge_drops_rows_past_retention(self, db_session, setup):
         integration = await make_integration(db_session, setup["parent"])
@@ -318,8 +322,8 @@ class TestSweepAndRetention:
 
         sent = []
         monkeypatch.setattr(process_repository_delivery, "apply_async", lambda **kw: sent.append(kw["args"]))
-        assert queue_processing([5, 6]) == 2
-        assert sent == [[5], [6]]
+        assert queue_processing([5, (6, 2)]) == 2
+        assert sent == [[5, 0], [6, 2]]
 
 
 class TestLimits:

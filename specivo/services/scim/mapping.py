@@ -27,6 +27,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from specivo.core.email_address import stored_email
 from specivo.core.locales import ALL_TIMEZONES
 from specivo.services.anonymous_user_service import RESERVED_LOGIN_PREFIX
 from specivo.services.scim.errors import ScimError
@@ -120,9 +121,11 @@ def _email(body: dict[str, Any]) -> str:
     for entry in (*primary, *work, *entries):
         value = _text(_get(entry, "value"), _MAX_EMAIL)
         if value is not None:
-            if "@" not in value or " " in value or value.startswith("@") or value.endswith("@"):
+            # Stored with its domain in A-labels, so both IDNA forms are one address.
+            stored = stored_email(value) if " " not in value else None
+            if stored is None:
                 raise ScimError.invalid_value("The email address is not valid.")
-            return value
+            return stored
     raise ScimError.invalid_value(_NO_EMAIL)
 
 

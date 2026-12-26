@@ -31,6 +31,7 @@ def test_the_read_permissions_are_the_reviewed_ones() -> None:
     assert reads == {
         Permission.VIEW_ISSUES,
         Permission.VIEW_PRIVATE_NOTES,
+        Permission.VIEW_PRIVATE_ISSUES,
         Permission.VIEW_WIKI,
         Permission.VIEW_MEETINGS,
         Permission.VIEW_TIME_ENTRIES,

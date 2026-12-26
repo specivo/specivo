@@ -115,8 +115,33 @@ def test_starting_with_a_timer_elsewhere_asks_first(
     confirm.get_by_role("button", name="Discard it and start").click()
 
     expect(admin_page.locator(".sp-timer-start-running")).to_be_visible()
+    # Discarded on request: nothing to report, so no page notice once the reloaded page ran its scripts.
+    wait_for_alpine(admin_page)
+    expect(admin_page.get_by_test_id("page-notice-text")).to_be_hidden()
     assert api_client.get("/api/v1/timer/").json()["issue_id"] == issue["id"]
     assert _entries(api_client, project["key"]) == []
+
+
+def test_plain_start_confirms_through_the_shared_page_notice(admin_page: Page, issue: dict, no_timer: None) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    _start_on_issue_page(admin_page, issue)
+
+    text = admin_page.get_by_test_id("page-notice-text")
+    live = admin_page.get_by_test_id("page-notice-live")
+    expect(text).to_be_visible()
+    expect(text).to_have_text("Timer started.")
+    expect(live).to_have_attribute("aria-live", "polite")
+    expect(live).to_have_text("Timer started.")
+    expect(admin_page.locator(".sp-timer-start [role=status]")).to_have_count(0)
+
+    admin_page.get_by_role("button", name="Dismiss", exact=True).click()
+    expect(text).to_be_hidden()
+    expect(live).to_be_empty()
+    admin_page.reload()
+    wait_for_alpine(admin_page)
+    expect(text).to_be_hidden()
+    expect(live).to_be_empty()
+    tracker.assert_no_errors()
 
 
 def test_log_it_and_start_says_what_happened_to_the_running_timer(
@@ -132,18 +157,25 @@ def test_log_it_and_start_says_what_happened_to_the_running_timer(
     admin_page.locator(".sp-timer-start-confirm").get_by_role("button", name="Log it and start").click()
 
     expect(admin_page.locator(".sp-timer-start-running")).to_be_visible()
-    notice = admin_page.get_by_role("status").filter(has_text="was stopped")
-    expect(notice).to_contain_text(f"The timer on {other['key']} was stopped and")
-    expect(notice).to_contain_text("logged with the default activity")
+    # The shared page notice shows it and reads it out from its polite live region.
+    text = admin_page.get_by_test_id("page-notice-text")
+    live = admin_page.get_by_test_id("page-notice-live")
+    expect(text).to_be_visible()
+    expect(text).to_contain_text(f"The timer on {other['key']} was stopped and")
+    expect(text).to_contain_text("logged with the default activity")
+    expect(live).to_have_text(text.inner_text())
+    expect(admin_page.locator(".sp-timer-start [role=status]")).to_have_count(0)
     [entry] = _entries(api_client, project["key"])
     assert entry["issue_id"] == other["id"]
 
-    # Shown once: the next visit has no notice.
-    notice.get_by_role("button", name="Dismiss").click()
-    expect(notice).to_be_hidden()
+    # Shown once: dismissed, it is gone, and the next visit has no notice.
+    admin_page.get_by_test_id("page-notice-close").click()
+    expect(text).to_be_hidden()
+    expect(live).to_have_text("")
     admin_page.reload()
     wait_for_alpine(admin_page)
-    expect(admin_page.locator(".sp-timer-notice")).to_be_hidden()
+    expect(text).to_be_hidden()
+    expect(live).to_have_text("")
 
 
 def test_header_timer_name_includes_the_elapsed_time(

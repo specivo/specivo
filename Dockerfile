@@ -67,12 +67,12 @@ COPY scripts/healthcheck.py /usr/local/bin/specivo-healthcheck
 # (celery beat's schedule) is in its home. See scripts/entrypoint.sh.
 RUN chmod 0755 /entrypoint.sh /usr/local/bin/specivo-healthcheck \
     && mkdir -p /app/data/attachments /app/data/avatars /app/data/models \
-                /app/data/state /app/data/logs/app \
+                /app/data/state /app/data/mail_in /app/data/logs/app \
                 /home/specivo/.local/state/specivo \
     && chown "$SPECIVO_UID:$SPECIVO_GID" /app/data/attachments /app/data/avatars \
-             /app/data/models /app/data/state /app/data/logs/app \
+             /app/data/models /app/data/state /app/data/mail_in /app/data/logs/app \
     && chown -R "$SPECIVO_UID:$SPECIVO_GID" /home/specivo \
-    && chmod 0700 /app/data/state /home/specivo /home/specivo/.local/state/specivo
+    && chmod 0700 /app/data/state /app/data/mail_in /home/specivo /home/specivo/.local/state/specivo
 ENV SPECIVO_UID=$SPECIVO_UID \
     SPECIVO_GID=$SPECIVO_GID \
     HOME=/home/specivo \

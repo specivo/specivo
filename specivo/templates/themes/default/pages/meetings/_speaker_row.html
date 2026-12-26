@@ -32,7 +32,7 @@
       <span class="sp-speaker-how" data-testid="speaker-how">
         {%- if s.mapped_by == "auto" -%}{% trans %}Matched automatically{% endtrans %}
         {%- elif s.mapped_by == "series" -%}{% trans %}Remembered from the meeting series{% endtrans %}
-        {%- elif s.mapped_by == "agent" and s.on_behalf_of and (not s.mapped_by_user or s.on_behalf_of.id != s.mapped_by_user.id or s.on_behalf_of.id is none) -%}
+        {%- elif s.mapped_by == "agent" and s.on_behalf_of -%}
           {% trans agent=s.mapped_by_user.name if s.mapped_by_user else _("an agent"), person=s.on_behalf_of.name %}Mapped by %(agent)s on behalf of %(person)s{% endtrans %}
         {%- elif s.mapped_by == "agent" -%}{% trans who=s.mapped_by_user.name if s.mapped_by_user else _("someone") %}Mapped by %(who)s through an API key{% endtrans %}
         {%- elif s.mapped_by == "person" -%}{% trans who=s.mapped_by_user.name if s.mapped_by_user else _("someone") %}Mapped by %(who)s{% endtrans %}

@@ -15,6 +15,7 @@ from specivo.hooks.development import CiRunEvent, DeploymentEvent, ReleaseEvent,
 from specivo.hooks.providers.base import (
     PR_BODY_MAX_LENGTH,
     PR_TITLE_MAX_LENGTH,
+    ForgeIssueEvent,
     PullRequestEvent,
     PushEvent,
     SignatureError,
@@ -30,6 +31,8 @@ from specivo.hooks.providers.base import (
     is_null_sha,
     list_at,
     parse_commits,
+    repository_id,
+    repository_private,
     sha_or_none,
     str_or_none,
     timestamp,
@@ -151,6 +154,10 @@ class GitHubShapedPayloads:
 
     def event_kind(self, event: str) -> str | None:
         return self._KINDS.get(event)
+
+    def parse_issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:  # noqa: ARG002
+        """Gitea and Forgejo issues are not mirrored (yet); GitHub overrides this."""
+        return None
 
     def parse_ci(self, event: str, payload: dict[str, Any]) -> CiRunEvent | None:
         obj = dict_at(payload, event)
@@ -306,9 +313,49 @@ class GitHubShapedPayloads:
         ]
 
 
+#: The longest title and body read from an issue payload; the mirror cuts them further.
+_ISSUE_TITLE_MAX_LENGTH = 1024
+_ISSUE_BODY_MAX_LENGTH = 1024 * 1024
+
+
 class GitHubProvider(GitHubShapedPayloads):
     name = "github"
     sends_author_association = True
+
+    _KINDS = {**GitHubShapedPayloads._KINDS, "issues": dev.KIND_ISSUE}
+
+    def parse_issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:
+        """An ``issues`` event: the action, the issue and the repository; None unless the shape is an issue's.
+
+        The payload must name an action, the issue's id and number, and must
+        not be about a pull request (GitHub sends those as pull request events,
+        but a crafted body could claim otherwise).
+        """
+        issue = dict_at(payload, "issue")
+        action = str_or_none(payload.get("action"))
+        external_id = forge_id_or_none(issue.get("id"))
+        number = int_or_none(issue.get("number"))
+        if action is None or external_id is None or number is None or "pull_request" in issue:
+            return None
+        user = dict_at(issue, "user")
+        login = _login(user)
+        is_bot = user.get("type") == "Bot" or (login or "").endswith("[bot]")
+        return ForgeIssueEvent(
+            action=action[:50],
+            external_id=str(external_id),
+            number=number,
+            title=cut_text(issue.get("title"), _ISSUE_TITLE_MAX_LENGTH),
+            body=cut_text(issue.get("body"), _ISSUE_BODY_MAX_LENGTH),
+            html_url=web_url(issue.get("html_url")),
+            reporter_login=login,
+            reporter_is_bot=is_bot,
+            reporter_association=str_or_none(issue.get("author_association")),
+            state=str_or_none(issue.get("state")),
+            updated_at=timestamp(issue.get("updated_at")),
+            repo_full_name=self.repo_full_name(payload),
+            repo_id=repository_id(payload),
+            repo_private=repository_private(payload),
+        )
 
     def verify(self, headers: Mapping[str, str], raw_body: bytes, secret: str) -> None:
         given = header(headers, "X-Hub-Signature-256")

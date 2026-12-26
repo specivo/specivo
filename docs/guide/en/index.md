@@ -57,6 +57,7 @@ sprint, wiki) that the rest of this guide uses.
 | Connect Claude Code, Codex, or another AI client | [AI agents & MCP](ai-agents/index.md) |
 | See what your team spends on AI, per person, project and feature | [AI usage](projects/ai-usage.md), [AI spend reports](projects/ai-spend-reports.md) |
 | Install or self-host Specivo | [Installing Specivo](install/index.md) |
+| Let people reply to notifications by e-mail | [Incoming mail](install/incoming-mail/index.md) |
 | Let people sign in with your identity provider | [Single sign-on](install/single-sign-on/index.md) |
 | Move over from another tracker, such as Jira | [Importing from another tracker](install/importing.md) |
 

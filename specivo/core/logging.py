@@ -44,17 +44,20 @@ _USERNAME_PATTERN = re.compile(
 )
 
 
-# The secret token in a calendar feed URL (``/calendar/feeds/<token>.ics``): only
-# its first eight characters, the prefix the owner's feed list shows, may reach a log.
-_FEED_TOKEN_PATTERN = re.compile(r"(/calendar/feeds/)([A-Za-z0-9_-]{1,8})[A-Za-z0-9_%-]*")
+# Keep only the first eight characters of tokens carried in request paths.
+# The token prefix is possessive so the lookahead makes redaction idempotent
+# when the record passes through both the logger and its handlers.
 FEED_PATH_MARKER = "/calendar/feeds/"
+MAIL_SOURCE_PATH_MARKER = "/mail/inbound/"
+_TOKEN_PATH_MARKERS = (FEED_PATH_MARKER, MAIL_SOURCE_PATH_MARKER, "/hermes/events/")
+_TOKEN_PATH_PATTERN = re.compile(
+    "(" + "|".join(map(re.escape, _TOKEN_PATH_MARKERS)) + r")([A-Za-z0-9_-]{1,8}+)(?!\.\.\.)[A-Za-z0-9_%-]*"
+)
 
 
 def redact_feed_tokens(text: str) -> str:
-    """*text* with every calendar feed token cut to its prefix: ``/calendar/feeds/AbCdEfGh....ics``."""
-    if FEED_PATH_MARKER not in text:
-        return text
-    return _FEED_TOKEN_PATTERN.sub(r"\1\2...", text)
+    """Cut calendar feed, HTTP mail source and Hermes receiver tokens to their prefixes."""
+    return _TOKEN_PATH_PATTERN.sub(r"\1\2...", text)
 
 
 # PostgreSQL's DETAIL of a check or partition violation repeats the whole row ("Failing row contains (...)"),
@@ -80,11 +83,11 @@ def _redact(text: str) -> str:
 
 
 def _needs_redaction(text: str) -> bool:
-    return FEED_PATH_MARKER in text or _FAILING_ROW_MARKER in text
+    return _FAILING_ROW_MARKER in text or any(marker in text for marker in _TOKEN_PATH_MARKERS)
 
 
 class FeedTokenFilter(logging.Filter):
-    """Redact calendar feed tokens and database row details in a record's message (and its arguments).
+    """Redact URL path tokens and database row details in a record's message (and its arguments).
 
     A row detail is the "Failing row contains (...)" PostgreSQL adds to a
     check or partition violation: it can carry a passage's text.
@@ -112,7 +115,7 @@ def _redact_traceback(record: logging.LogRecord) -> None:
     """Format the record's traceback now and keep it redacted in ``exc_text``.
 
     A filter runs before any formatter, when ``exc_text`` is still empty, so
-    the traceback is formatted here. When it names a feed URL, ``exc_info``
+    the traceback is formatted here. When it names a URL carrying a token, ``exc_info``
     is dropped: every formatter then writes the redacted ``exc_text`` instead
     of formatting the exception again.
     """
@@ -219,6 +222,16 @@ _LOG_MAX_BYTES = 1024 * 1024 * 1024  # 1 GB per file
 _LOG_BACKUP_COUNT = 5  # keep 5 rotated files (5 GB total)
 
 
+#: HTTP client libraries that log each request URL at INFO or DEBUG; URLs can carry tokens.
+_HTTP_CLIENT_LOGGERS = ("httpx", "httpcore")
+
+
+def quiet_http_client_logs() -> None:
+    """Keep httpx and httpcore at WARNING, so no request URL (with a token in its query) is logged."""
+    for name in _HTTP_CLIENT_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def setup_logging(debug: bool = False) -> None:
     """Configure root logger.
 
@@ -268,4 +281,5 @@ def setup_logging(debug: bool = False) -> None:
     # Quiet noisy libraries
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    quiet_http_client_logs()
     install_feed_token_redaction()

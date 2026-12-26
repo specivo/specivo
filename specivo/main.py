@@ -28,6 +28,7 @@ from specivo.core.audit_batch import drain as drain_audit_batches
 from specivo.core.close_on_refusal import CloseOnRefusalMiddleware
 from specivo.core.config import get_settings
 from specivo.core.constants import MEETING_MEDIA_SUBDIR
+from specivo.core.csp import ExternalImagesPolicyMiddleware
 from specivo.core.database import DB_SESSION, get_engine
 from specivo.core.error_text import describe_error
 from specivo.core.exceptions import (
@@ -75,6 +76,17 @@ async def _drain_audit_rows() -> None:
     await drain_held_tool_audit()
     # Counts of left-out events kept in this process while Valkey was down: to Valkey, or logged as lost.
     await flush_local_throttle_counts()
+
+
+async def _close_shared_clients() -> None:
+    """Close the process-wide clients, last thing on shutdown."""
+    from specivo.realtime.publisher import drain as drain_live_events
+
+    await close_relay()
+    # Control messages still waiting for a retry, after every write above and while Redis is open (bounded).
+    await drain_live_events()
+    await close_redis()
+    await get_engine().dispose()
 
 
 @asynccontextmanager
@@ -186,9 +198,7 @@ async def lifespan(app: FastAPI):
         await _drain_audit_rows()
         await flush_open_windows()
 
-    await close_relay()
-    await close_redis()
-    await engine.dispose()
+    await _close_shared_clients()
 
 
 _plugin_manager: PluginManager | None = None
@@ -277,6 +287,10 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     # rendered for one request.
     application.add_middleware(MarkdownRenderBudgetMiddleware)
 
+    # External images — one snapshot of the policy per request: Markdown rendering
+    # follows it and the CSP img-src lists the same sites (specivo.core.csp).
+    application.add_middleware(ExternalImagesPolicyMiddleware)
+
     # API key project limit — reset around every request so the limit set by
     # authentication never outlives it.
     application.add_middleware(ApiKeyScopeMiddleware)
@@ -336,6 +350,11 @@ def create_app() -> FastAPI:  # noqa: C901, PLR0915
     from specivo.services.channels.registry import register_core_channels
 
     register_core_channels()
+
+    # Register the core inbound mail handlers (plugin handlers come with ``bootstrap``)
+    from specivo.services.inbound_mail.registry import register_core_handlers
+
+    register_core_handlers()
 
     _plugin_manager = pm
 

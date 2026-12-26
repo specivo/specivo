@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.constants import DEFAULT_PROJECT_COLORS
+from specivo.core.constants import DEFAULT_PROJECT_COLORS, project_color_names
 from specivo.core.database import DB_SESSION
 from specivo.models.issue import Issue
 from specivo.models.project import Project
@@ -41,6 +41,7 @@ from specivo.web.deps import (
     get_web_reader,
     refuse_anonymous_web,
 )
+from specivo.web.project_reply_mail import reply_by_email_context
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -154,6 +155,7 @@ async def projects_list(
             "children_by_parent": by_parent,
             "total": total,
             "project_colors": DEFAULT_PROJECT_COLORS,
+            "project_color_names": project_color_names(),
             "all_projects": all_projects_for_dropdown,
         },
     )
@@ -491,9 +493,11 @@ async def _settings_integrations(db: AsyncSession, project: Project, user: User)
     and repository route asks for; secrets are never sent to the page.
     """
     from specivo.hooks.providers import PROVIDER_NAMES
-    from specivo.models.role import Role
+    from specivo.models.role import ROLE_SYSTEM_KEY_ISSUE_MIRROR, Role
     from specivo.schemas.webhook import SUBSCRIBABLE_EVENTS, WebhookOut
     from specivo.services.branch_name import BranchNameSettings
+    from specivo.services.issue_mirror.page_data import page_data as mirror_page_data
+    from specivo.services.issue_mirror.status import mirror_status_for
     from specivo.services.repository_service import (
         RepositoryIntegrationService,
         automation_role,
@@ -507,13 +511,19 @@ async def _settings_integrations(db: AsyncSession, project: Project, user: User)
         for w in await WebhookService().list_for_project(db, project.id)
     ]
     project_git_role_id = await git_role_id(db, project.id)
+    integrations = await RepositoryIntegrationService().list_for_project(db, project.id)
+    statuses = await mirror_status_for(db, [i.id for i in integrations], user)
     repositories_data = [
-        integration_out(i, project_git_role_id).model_dump(mode="json")
-        for i in await RepositoryIntegrationService().list_for_project(db, project.id)
+        integration_out(i, project_git_role_id, mirror_status=statuses.get(i.id)).model_dump(mode="json")
+        for i in integrations
     ]
     # Roles $git may hold for merge automation: every ordinary role, the
-    # unassignable Automation role included (it is the default).
-    automation_roles_result = await db.execute(select(Role).where(Role.builtin == 0).order_by(Role.position, Role.id))
+    # unassignable Automation role included (it is the default), but not Issue mirror.
+    automation_roles_result = await db.execute(
+        select(Role)
+        .where(Role.builtin == 0, Role.system_key.is_distinct_from(ROLE_SYSTEM_KEY_ISSUE_MIRROR))
+        .order_by(Role.position, Role.id)
+    )
     automation_roles = [{"id": r.id, "name": r.name} for r in automation_roles_result.scalars().all()]
     default_automation_role = await automation_role(db)
     can_manage_members = await check_permission(user, project.id, Permission.MANAGE_MEMBERS, db)
@@ -531,6 +541,7 @@ async def _settings_integrations(db: AsyncSession, project: Project, user: User)
         },
         "repositories_data": repositories_data,
         "repository_providers": list(PROVIDER_NAMES),
+        **await mirror_page_data(db, integrations, user),
     }
 
 
@@ -631,6 +642,7 @@ async def project_settings(
     integrations = await _settings_integrations(db, project, user)
     switches = await _settings_instance_switches(db, project, user)
     speech = await _settings_speech(db, project)
+    reply_mail = await reply_by_email_context(db, project)
 
     templates = get_templates()
     return templates.TemplateResponse(
@@ -654,6 +666,7 @@ async def project_settings(
             **switches,
             **integrations,
             **speech,
+            **reply_mail,
         },
     )
 

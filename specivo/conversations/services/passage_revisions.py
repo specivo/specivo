@@ -20,7 +20,9 @@ was made. A redaction keeps every row it points at in its own month
 (``transcript_redaction``).
 
 Reading needs only that the reader may open the meeting (the router checks);
-users are named as the reader may see them ("Someone" otherwise). The text
+users are named only to a reader inside the project, and as the reader may
+see them ("Someone" otherwise); a reader outside the project reads "a project
+member" or "an agent" (``People.actors_out``). The text
 fields of a row a redaction hid hold the placeholder, and only a reader
 allowed to see redacted text gets the originals
 (:func:`specivo.conversations.services.transcript_redaction.revision_texts`).
@@ -183,8 +185,11 @@ class RevisionReader:
                 await session.execute(select(PassageRevision).where(*where).order_by(order).offset(offset).limit(limit))
             ).scalars()
         )
-        people = await ports.people().people_out(
-            session, reader, {uid for r in rows for uid in (r.user_id, r.on_behalf_of_id) if uid is not None}
+        people = await ports.people().actors_out(
+            session,
+            reader,
+            conversation.project_id,
+            {uid for r in rows for uid in (r.user_id, r.on_behalf_of_id) if uid is not None},
         )
         # Imported here: transcript_redaction writes its rows through this module.
         from specivo.conversations.services import transcript_redaction
@@ -204,6 +209,7 @@ class RevisionReader:
                 user=people.get(r.user_id) if r.user_id is not None else None,
                 on_behalf_of=people.get(r.on_behalf_of_id) if r.on_behalf_of_id is not None else None,
                 via_api_key=r.api_key_id is not None,
+                own_key=r.on_behalf_of_id is not None and r.on_behalf_of_id == r.user_id,
                 autonomous=r.autonomous,
                 created_at=r.created_at,
             )

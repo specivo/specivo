@@ -148,6 +148,20 @@ async def test_user_name_alone_never_links_or_provisions(
     assert await _users(db_session) == before
 
 
+async def test_look_alike_email_never_links_a_provisioned_account(
+    client: AsyncClient, db_session: AsyncSession, sso_provider: SsoProvider, sso_login: SsoLoginDriver, idp_scim
+) -> None:
+    """U+212A KELVIN SIGN lower-cases to "k": the verified look-alike is another mailbox."""
+    sso_provider.trust_email_verified = True
+    await db_session.flush()
+    await _provision(idp_scim, "kate", "kate@example.com")
+
+    response = await sso_login(client, claims={"email": "\u212aate@example.com", "preferred_username": "someone"})
+
+    assert _sso_error(response) == "sso_account_not_provisioned"
+    assert await _identity(db_session, sso_provider) is None
+
+
 async def test_no_match_is_not_provisioned(
     client: AsyncClient, db_session: AsyncSession, sso_provider: SsoProvider, sso_login: SsoLoginDriver, idp_scim
 ) -> None:

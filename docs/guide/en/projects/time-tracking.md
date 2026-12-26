@@ -49,7 +49,10 @@ Every entry is tagged with an **activity** so reports can break effort down by t
 ## Time it with a timer
 
 Instead of adding up the hours yourself, let a timer count them. Open the issue and choose
-**Start timer** next to its key (you need *Log time* in the project). You have one timer at a time:
+**Start timer** next to its key (you need *Log time* in the project). If no timer was running, the
+issue page shows **Timer started.** once. Choose **Dismiss** to close the notice.
+
+You have one timer at a time:
 
 - While it runs, the header shows the issue key and the elapsed time on every page, and the issue
   page says *Timer running*. Click the timer in the header to see the issue and its title.

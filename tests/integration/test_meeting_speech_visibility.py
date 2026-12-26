@@ -2,15 +2,19 @@
 
 Two rules (``specivo.services.speech.job_status``):
 
-- **The service's details** (``error_message``, ``warnings``, ``models``):
+- **The service's details** (``error_message``, ``warnings``, ``models``,
+  ``delivery_note``, the service's host; host and note in
+  ``test_transcript_history_names``):
   only for a reader who holds ``manage_meetings`` (an agent only while the
   person it works for holds it too). Everyone else who may open the meeting
   gets the status, kind, result, error code and times, with those fields
   empty.
 - **Who asked, by name** ("How was this transcript made" on the meeting
-  page): only for members of the project and instance administrators; any
+  page): only for members of the project and instance administrators (the
+  rule of a transcript's history, ``meeting_participants.actors_out``); any
   other reader of a public project reads "a project member", and "an agent"
-  for a service account. REST and MCP give ids only.
+  for a service account. REST and MCP give ids only, and only to readers
+  inside the project.
 
 Readers: ``manager`` (Manager role), ``member`` (Viewer, a member without
 ``manage_meetings``), ``outsider`` (no membership, reading a public project
@@ -197,9 +201,10 @@ async def test_the_rest_status_gives_the_services_details_to_meeting_managers_on
     assert set(jobs) == {made_id, failed_id}
     for job in jobs.values():
         _assert_details(job, shown=shown)
-    # Ids only, never names, for every reader.
-    assert jobs[made_id]["requested_by_id"] == world.user("agent_for_author").id
-    assert jobs[made_id]["on_behalf_of_id"] == world.user("author").id
+    # Ids only, never names; and the ids only for readers inside the project.
+    inside = who != "outsider"
+    assert jobs[made_id]["requested_by_id"] == (world.user("agent_for_author").id if inside else None)
+    assert jobs[made_id]["on_behalf_of_id"] == (world.user("author").id if inside else None)
     assert world.user("author").display_name not in resp.text
 
     for job_id in (made_id, failed_id):

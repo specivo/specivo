@@ -17,6 +17,8 @@
 <circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>
 {%- elif kind == 'assignment' -%}
 <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/>
+{%- elif kind == 'new_issue' -%}
+<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/>
 {%- elif kind == 'comment' -%}
 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
 {%- elif kind == 'status_change' -%}
@@ -33,7 +35,7 @@
 
 {% macro notification_item(n, actors={}, tz='UTC', variant='full') %}
 {% set compact = variant == 'compact' %}
-{% set direct = n.kind in ('mention', 'assignment') %}
+{% set direct = n.kind in ('mention', 'assignment', 'new_issue') %}
 <li class="sp-notif-item sp-notif-item-{{ variant }} sp-notif-kind-{{ n.kind | replace('_', '-') }}{% if direct %} sp-notif-direct{% endif %}{% if n.is_unread %} sp-notif-unread{% endif %}{% if n.is_done %} sp-notif-done{% endif %}{% if not n.accessible %} sp-notif-inaccessible{% endif %}"
     data-notif-id="{{ n.id }}" data-notif-kind="{{ n.kind }}"{% if n.subject %} data-notif-issue="{{ n.subject.ref }}"{% endif %}>
   {% if not compact %}

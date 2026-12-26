@@ -112,6 +112,8 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}webhooks.sweep_webhook_deliveries": TaskFamily.EMAIL,
     f"{_T}repositories.process_repository_delivery": TaskFamily.EMAIL,
     f"{_T}repositories.sweep_repository_deliveries": TaskFamily.EMAIL,
+    f"{_T}inbound_mail.process_inbound_message": TaskFamily.EMAIL,
+    f"{_T}inbound_mail.sweep_inbound_messages": TaskFamily.EMAIL,
     # Partitions and retention.
     f"{_T}cleanup.ensure_audit_partitions": TaskFamily.RETENTION,
     f"{_T}conversations.ensure_conversation_partitions": TaskFamily.RETENTION,
@@ -122,14 +124,22 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}cleanup.purge_credential_audit_logs": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_search_impressions": TaskFamily.RETENTION,
     f"{_T}meetings.expire_meeting_media": TaskFamily.RETENTION,
+    f"{_T}inbound_mail.purge_inbound_mail": TaskFamily.RETENTION,
     # Cleanup.
     f"{_T}cleanup.cleanup_expired_tokens": TaskFamily.CLEANUP,
     f"{_T}cleanup.sweep_orphan_attachments": TaskFamily.CLEANUP,
     f"{_T}conversations.sweep_conversation_orphans": TaskFamily.CLEANUP,
+    f"{_T}external_images.sweep_external_image_copies": TaskFamily.CLEANUP,
     # Other scheduled jobs.
     f"{_T}recurring.generate_recurring_tasks": TaskFamily.DEFAULT,
     f"{_T}exchange_rates.fetch_exchange_rates": TaskFamily.DEFAULT,
     f"{_T}ai_model_prices.load_bundled_ai_model_prices": TaskFamily.DEFAULT,
+    # Hands queued image copies to the worker; the copies set their own limits.
+    f"{_T}external_images.dispatch_external_image_copies": TaskFamily.DEFAULT,
+    # Not EMAIL: one run polls for up to POLL_RUN_SECONDS (480) plus one IMAP command
+    # (300 by default), longer than the mail family's soft limit. Its beat lock lasts
+    # at least until the hard limit.
+    f"{_T}inbound_mail.poll_mail_sources": TaskFamily.DEFAULT,
 }
 
 

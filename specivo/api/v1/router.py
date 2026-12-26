@@ -14,6 +14,8 @@ from specivo.api.v1.admin.agent_issues import router as admin_agent_issues_route
 from specivo.api.v1.admin.audit import router as admin_audit_router
 from specivo.api.v1.admin.email import router as admin_email_router
 from specivo.api.v1.admin.embedding_models import router as admin_embedding_models_router
+from specivo.api.v1.admin.inbound_mail import router as admin_inbound_mail_router
+from specivo.api.v1.admin.mail_sources import router as admin_mail_sources_router
 from specivo.api.v1.admin.maintenance_jobs import router as admin_maintenance_jobs_router
 from specivo.api.v1.admin.meeting_media import router as admin_meeting_media_router
 from specivo.api.v1.admin.metadata_presets import router as admin_metadata_presets_router
@@ -24,6 +26,7 @@ from specivo.api.v1.admin.settings import router as admin_settings_router
 from specivo.api.v1.admin.speech import router as admin_speech_router
 from specivo.api.v1.admin.sso import router as admin_sso_router
 from specivo.api.v1.admin.user_groups import router as admin_user_groups_router
+from specivo.api.v1.admin.user_mail import router as admin_user_mail_router
 from specivo.api.v1.admin.users import router as admin_users_router
 from specivo.api.v1.admin.workflows import router as admin_workflows_router
 from specivo.api.v1.admin_ai_usage import router as admin_ai_usage_router
@@ -53,7 +56,9 @@ from specivo.api.v1.external_participants import router as external_participants
 from specivo.api.v1.glossary import router as glossary_router
 from specivo.api.v1.hermes_events import router as hermes_events_router
 from specivo.api.v1.hermes_receivers import router as hermes_receivers_router
+from specivo.api.v1.inbound_mail import router as inbound_mail_router
 from specivo.api.v1.issues import router as issues_router
+from specivo.api.v1.journal_mail import router as journal_mail_router
 from specivo.api.v1.knowledge_health import router as knowledge_health_router
 from specivo.api.v1.link_graph_admin import router as link_graph_admin_router
 from specivo.api.v1.link_suggestions import router as link_suggestions_router
@@ -160,6 +165,11 @@ api_router.include_router(agent_sessions_router)
 api_router.include_router(evidence_trail_router)
 api_router.include_router(hermes_events_router)
 api_router.include_router(speech_webhook_router)
+api_router.include_router(inbound_mail_router)
+api_router.include_router(admin_mail_sources_router)
+api_router.include_router(admin_inbound_mail_router)
+api_router.include_router(admin_user_mail_router)
+api_router.include_router(journal_mail_router)
 api_router.include_router(hermes_receivers_router)
 api_router.include_router(admin_users_router)
 api_router.include_router(admin_agent_issues_router)

@@ -263,6 +263,7 @@ async def test_entra_patch_attributes(scim: ScimClient, db_session: AsyncSession
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["emails"][0]["value"] == "updatedEmail@example.com"
+    assert await db_session.scalar(select(User.mail_reply_epoch).where(User.email == body["emails"][0]["value"])) == 1
     assert body["displayName"] == "givenName updatedFamilyName"
 
 
@@ -276,11 +277,114 @@ async def test_put_changes_user_name_and_login(scim: ScimClient, db_session: Asy
     assert user.login == "scu-renamed"
 
 
+async def test_look_alike_of_a_taken_email_is_409_not_an_error(scim: ScimClient, db_session: AsyncSession) -> None:
+    """The database folds U+0130 to "i" (Python does not): the taken check uses the index's own rule."""
+    await _user(db_session, email="scu-ivan-taken@example.com", login="scuivantaken")
+    created = await _create(scim, "scu-ivan-mover@example.com")
+    look_alike = "scu-\u0130van-taken@example.com"
+    resp = await scim.put(f"/Users/{created['id']}", user_body("scu-ivan-mover@example.com", look_alike))
+    _assert_error(resp, 409, "uniqueness")
+
+
 async def test_email_taken_by_another_account_is_409(scim: ScimClient, db_session: AsyncSession) -> None:
     await _user(db_session, email="scu-taken@example.com", is_admin=True, login="scutaken")
     created = await _create(scim, "scu-mover@example.com")
     resp = await scim.put(f"/Users/{created['id']}", user_body("scu-mover@example.com", "scu-taken@example.com"))
     _assert_error(resp, 409, "uniqueness")
+
+
+#: Folds to "k" in ``str.lower`` and in PostgreSQL ``lower()`` under a Unicode collation.
+KELVIN = "\u212a"
+
+
+async def test_email_filter_never_matches_a_look_alike(scim: ScimClient) -> None:
+    await _create(scim, "scu-kate-filter@example.com")
+    found = (await scim.get("/Users", filter=f'emails.value eq "scu-{KELVIN}ate-filter@example.com"')).json()
+    assert found["totalResults"] == 0
+
+
+async def test_look_alike_email_never_links_an_existing_account(scim: ScimClient, db_session: AsyncSession) -> None:
+    """Another mailbox: it must not adopt the account (the unique address index still refuses a second one)."""
+    existing = await _user(db_session, login="sculookalike", email="scu-kate@example.com")
+    resp = await scim.post("/Users", user_body("scu-lookalike-name", f"scu-{KELVIN}ate@example.com"))
+    _assert_error(resp, 409, "uniqueness")
+    linked = await db_session.scalar(
+        select(func.count()).select_from(ScimResource).where(ScimResource.user_id == existing.id)
+    )
+    assert linked == 0
+
+
+#: ``scu-idn@bücher.example`` with its domain as a U-label and as A-labels.
+IDN_U = "scu-idn@b\u00fccher.example"
+IDN_A = "scu-idn@xn--bcher-kva.example"
+
+
+async def test_create_stores_the_domain_in_a_labels(scim: ScimClient, db_session: AsyncSession) -> None:
+    body = await _create(scim, "scu-idn-store", "scu-idn-store@B\u00fccher.Example")
+    assert body["emails"][0]["value"] == "scu-idn-store@xn--bcher-kva.example"
+
+
+async def test_create_with_the_u_label_of_a_taken_email_is_409(scim: ScimClient, db_session: AsyncSession) -> None:
+    """An administrator is never linked: the other IDNA form of its address is taken, not a second account."""
+    admin = await _user(db_session, AdminUserFactory, login="scuidnadmin", email=IDN_A)
+    before = int(await db_session.scalar(select(func.count()).select_from(User)))
+
+    resp = await scim.post("/Users", user_body("scu-idn-admin-name", IDN_U))
+
+    _assert_error(resp, 409, "uniqueness")
+    assert int(await db_session.scalar(select(func.count()).select_from(User))) == before
+    linked = await db_session.scalar(
+        select(func.count()).select_from(ScimResource).where(ScimResource.user_id == admin.id)
+    )
+    assert linked == 0
+
+
+async def test_create_with_the_u_label_links_the_a_label_account(scim: ScimClient, db_session: AsyncSession) -> None:
+    existing = await _user(db_session, login="scuidnlink", email="scu-idn-link@xn--bcher-kva.example")
+    body = await _create(scim, "scu-idn-link-name", "scu-idn-link@b\u00fccher.example")
+    res = (await db_session.execute(select(ScimResource).where(ScimResource.scim_id == body["id"]))).scalar_one()
+    assert res.user_id == existing.id
+
+
+async def test_put_with_the_u_label_of_a_taken_email_is_409(scim: ScimClient, db_session: AsyncSession) -> None:
+    await _user(db_session, login="scuidntaken", email="scu-idn-taken@xn--bcher-kva.example")
+    created = await _create(scim, "scu-idn-mover@example.com")
+    resp = await scim.put(
+        f"/Users/{created['id']}", user_body("scu-idn-mover@example.com", "scu-idn-taken@b\u00fccher.example")
+    )
+    _assert_error(resp, 409, "uniqueness")
+
+
+@pytest.mark.parametrize(("written", "searched"), [(IDN_U, IDN_A), (IDN_A, IDN_U)], ids=["u-written", "a-written"])
+async def test_email_filter_finds_either_idna_form(scim: ScimClient, written: str, searched: str) -> None:
+    created = await _create(scim, "scu-idn-filter", written)
+    found = (await scim.get("/Users", filter=f'emails.value eq "{searched}"')).json()
+    assert [r["id"] for r in found["Resources"]] == [created["id"]]
+
+
+async def test_a_domain_spelling_idna_would_map_never_adopts_an_account(
+    scim: ScimClient, db_session: AsyncSession
+) -> None:
+    existing = await _user(db_session, login="scuzwsp", email="scu-zwsp@example.com")
+    resp = await scim.post("/Users", user_body("scu-zwsp-name", "scu-zwsp@exa\u200bmple.com"))
+    _assert_error(resp, 400, "invalidValue")
+    linked = await db_session.scalar(
+        select(func.count()).select_from(ScimResource).where(ScimResource.user_id == existing.id)
+    )
+    assert linked == 0
+
+
+async def test_a_mailbox_held_in_both_spellings_is_never_adopted(scim: ScimClient, db_session: AsyncSession) -> None:
+    """A pair the upgrade left unchanged (it would have collided): SCIM picks neither account."""
+    await _user(db_session, login="scuidnpaira", email="scu-idn-pair@xn--bcher-kva.example")
+    await _user(db_session, login="scuidnpairu", email="scu-idn-pair@b\u00fccher.example")
+    resp = await scim.post("/Users", user_body("scu-idn-pair-name", "scu-idn-pair@b\u00fccher.example"))
+    _assert_error(resp, 409, "uniqueness")
+
+
+async def test_email_with_a_domain_that_cannot_be_encoded_is_refused(scim: ScimClient) -> None:
+    resp = await scim.post("/Users", user_body("scu-idn-bad", "scu-idn@\u2603.example"))
+    _assert_error(resp, 400, "invalidValue")
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +451,7 @@ async def test_adopting_an_unverified_account_wipes_its_credentials(
     res = (await db_session.execute(select(ScimResource).where(ScimResource.scim_id == body["id"]))).scalar_one()
     assert res.user_id == squatter.id  # adopted, so the real person can still be provisioned
     await _assert_wiped(db_session, client, squatter)
+    assert squatter.mail_reply_epoch == 1
 
 
 async def test_adopting_a_pending_account_wipes_its_credentials(
@@ -452,6 +557,7 @@ async def test_patch_active_false_deprovisions(
     assert resp.json()["active"] is False
     await db_session.refresh(user)
     assert user.status == "deactivated"
+    assert user.mail_reply_epoch == 1
     assert await _sessions(db_session, user.id) == 0
     assert await _api_keys_active(db_session, user.id) == 0
 
@@ -549,6 +655,35 @@ async def test_administrator_is_never_deactivated_or_given_another_email(
     assert renamed.status_code == 200, renamed.text
     await db_session.refresh(user)
     assert user.display_name == "Admin Renamed"
+
+
+@pytest.mark.parametrize(
+    ("spelling", "scim_type"),
+    [
+        (f"scu-{KELVIN}admin@example.com", None),
+        ("scu-kadmin@\uff45xample.com", "invalidValue"),
+        ("scu-kadmin@example.com.", "invalidValue"),
+    ],
+    ids=["kelvin-sign", "full-width-domain-letter", "trailing-dot"],
+)
+async def test_administrator_is_never_given_a_look_alike_email(
+    scim: ScimClient, db_session: AsyncSession, spelling: str, scim_type: str | None
+) -> None:
+    """A look-alike local part is another address; a domain spelling IDNA would map is no address at all."""
+    created = await _create(scim, "scu-kadmin@example.com")
+    res = (await db_session.execute(select(ScimResource).where(ScimResource.scim_id == created["id"]))).scalar_one()
+    user = await db_session.get(User, res.user_id)
+    await _user(db_session, AdminUserFactory)
+    user.is_admin = True
+    await db_session.flush()
+
+    resp = await scim.put(f"/Users/{created['id']}", user_body("scu-kadmin@example.com", spelling))
+
+    body = _assert_error(resp, 400, scim_type)
+    if scim_type is None:
+        assert "administrator" in body["detail"]
+    await db_session.refresh(user)
+    assert user.email == "scu-kadmin@example.com"
 
 
 async def test_service_account_is_never_deactivated(scim: ScimClient, db_session: AsyncSession) -> None:

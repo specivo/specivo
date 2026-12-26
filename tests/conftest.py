@@ -24,9 +24,11 @@ import pytest_asyncio
 
 from specivo.testing.conftest_base import (  # noqa: F401
     _create_test_app,
+    _fresh_external_images_policy,
     _make_test_get_db,
     _no_agent_session_rebuild_queue,
     _no_glossary_rematch_queue,
+    _no_inbound_mail_queue,
     _no_notification_mail_queue,
     _no_realtime_redis,
     _test_connection,
@@ -39,6 +41,7 @@ from specivo.testing.conftest_base import (  # noqa: F401
     client,
     db_engine,
     db_session,
+    mail_in_storage,
     pinned_lookup_cache,
     realtime_recorder,
     tool_engine,

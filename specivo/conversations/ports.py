@@ -137,6 +137,13 @@ class People(Protocol):
         """How *reader* sees each user: named when they may list them, else "Someone" without an id."""
         ...
 
+    async def actors_out(
+        self, session: AsyncSession, reader: User, project_id: int, user_ids: set[int]
+    ) -> dict[int, ParticipantUserOut]:
+        """Who did something in the project: as :meth:`people_out` for a reader inside the project
+        (a member or an administrator, and an agent's person too), else a role without an id."""
+        ...
+
     async def lock_users(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
         """Those of *user_ids* that exist, their rows locked ``FOR KEY SHARE`` until the transaction ends.
 

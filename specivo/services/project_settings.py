@@ -11,6 +11,7 @@ from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTING
 from specivo.services.cross_project_suggestions import SETTING as CROSS_PROJECT_SETTING
 from specivo.services.entity_link_nodes import GRAPH_METADATA_KEYS_SETTING
 from specivo.services.entity_link_people import PEOPLE_EDGES_SETTING
+from specivo.services.mail_reply_settings import PROJECT_REPLY_BY_EMAIL
 from specivo.services.search_impressions import PROJECT_SETTING_KEY as SEARCH_IMPRESSIONS_SETTING
 from specivo.services.similar_issues import SIMILAR_ISSUES_PROJECT_KEY
 
@@ -52,4 +53,6 @@ def build_settings_changes(data: ProjectUpdate) -> dict[str, Any]:
     if "search_impressions" in data.model_fields_set:
         # An explicit null puts the project back on the default for its visibility.
         changes[SEARCH_IMPRESSIONS_SETTING] = data.search_impressions
+    if "reply_by_email" in data.model_fields_set:
+        changes[PROJECT_REPLY_BY_EMAIL] = data.reply_by_email
     return changes

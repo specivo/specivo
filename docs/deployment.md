@@ -693,6 +693,29 @@ location /calendar/feeds/ {
 In Caddy (2.8 or later), leave those requests out of the access log with `log_skip /calendar/feeds/*`
 in the site block.
 
+The URL of an HTTP mail source (`/api/v1/mail/inbound/<token>/`) names the source the same way. The
+bundled nginx and Specivo's own logs cut that token too; in your proxy, add a second line to the map,
+`"~^(?<mail>[^?]*/mail/inbound/[A-Za-z0-9_-]{0,8})" "${mail}...";`, and a location for
+`/api/v1/mail/inbound/` like the one above (with `client_max_body_size` at least
+`MAIL_IN_MAX_MESSAGE_MB`). In Caddy, `log_skip /api/v1/mail/inbound/*`.
+
+Hermes event receiver URLs (`/api/v1/hermes/events/<token>/`) receive the same treatment in
+Specivo's app logs and bundled nginx. For an external nginx proxy, add
+`"~^(?<hermes>[^?]*/hermes/events/[A-Za-z0-9_-]{0,8})" "${hermes}...";` to the map and add a
+location for `/api/v1/hermes/events/` with the same proxy headers and `error_log ... crit` as above.
+Include `STEALTH_PREFIX` in the location when configured. In Caddy, use
+`log_skip /api/v1/hermes/events/*` with the configured prefix.
+
+### Incoming mail from an IMAP mailbox on your own network
+
+An IMAP mail source connects only to public addresses: the worker resolves the
+host right before each connection and refuses a private, loopback, link-local
+or reserved address, so an administrator cannot point the poller at internal
+services. A mail server on your own network (a local Dovecot, a server on the
+LAN or on the compose network) needs the operator setting
+`MAIL_IN_IMAP_ALLOW_PRIVATE_NETWORKS=true` in `.env`, then a restart of the
+worker. TLS still checks the certificate against the host name you entered.
+
 ### Option 2: Caddy (auto-HTTPS)
 
 ```Caddyfile

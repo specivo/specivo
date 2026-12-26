@@ -90,7 +90,7 @@ async def create_excerpt(
     """Make an excerpt of the meeting from parts (sorted by time, overlapping or touching parts merged)."""
     meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
     ref = await _excerpts.create(db, meeting, data, current_user)
-    return (await excerpts_out(db, current_user, [ref]))[0]
+    return (await excerpts_out(db, current_user, meeting.project_id, [ref]))[0]
 
 
 @router.patch(f"{_BASE}/{{excerpt_id}}/", response_model=ExcerptOut)
@@ -106,7 +106,7 @@ async def update_excerpt(
     """Change an excerpt's title and/or replace its parts (every quote of it changes with them)."""
     meeting = await _meeting(db, project_key, number, current_user, Permission.MANAGE_MEETINGS, request)
     ref = await _excerpts.update(db, meeting, excerpt_id, data, current_user)
-    return (await excerpts_out(db, current_user, [ref]))[0]
+    return (await excerpts_out(db, current_user, meeting.project_id, [ref]))[0]
 
 
 @router.delete(f"{_BASE}/{{excerpt_id}}/", status_code=status.HTTP_204_NO_CONTENT)

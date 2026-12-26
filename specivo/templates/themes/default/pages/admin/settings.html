@@ -140,6 +140,23 @@
   </form>
 </section>
 
+<section class="card sp-card-pad sp-mb-xl" id="external-images" aria-labelledby="external-images-title" style="max-width: 720px;" data-testid="external-images-card">
+  <h2 id="external-images-title">{% trans %}External images{% endtrans %}</h2>
+  <p class="sp-text-muted sp-mb-md">
+    {% trans %}Images in Markdown that are stored on other sites. Loading one tells that site who reads the page, so by default readers see a link to the image instead. Every change is recorded in the audit log.{% endtrans %}
+  </p>
+  <p class="sp-mb-md" data-testid="external-images-state">
+    {% if external_images.mode.value == 'allowlist' %}
+    <strong>{% trans count=external_images.sites|length %}Images load from {{ count }} site; images from any other site are blocked.{% pluralize %}Images load from {{ count }} sites; images from any other site are blocked.{% endtrans %}</strong>
+    {% elif external_images.mode.value == 'copy' %}
+    <strong>{% trans %}Images from other sites are copied into Specivo.{% endtrans %}</strong>
+    {% else %}
+    <strong>{% trans %}Images from other sites are blocked.{% endtrans %}</strong>
+    {% endif %}
+  </p>
+  <a href="{{ base }}/admin/settings/external-images/" class="sp-btn sp-btn-ghost sp-btn-auto" data-testid="external-images-change">{% trans %}Change{% endtrans %}</a>
+</section>
+
 <section class="card" id="meeting-media" aria-labelledby="meeting-media-title" style="padding: var(--sp-space-lg); margin-bottom: var(--sp-space-xl); max-width: 720px;" data-testid="meeting-media-card">
   <h2 id="meeting-media-title" style="font-size: var(--sp-font-size-md); font-weight: 600; margin-bottom: var(--sp-space-xs);">{% trans %}Meeting recordings{% endtrans %}</h2>
   <p style="font-size: var(--sp-font-size-sm); color: var(--sp-text-muted); margin-bottom: var(--sp-space-md);">

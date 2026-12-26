@@ -134,6 +134,10 @@
   {% if preview.has_redactions %}
   <div class="sp-import-alert sp-import-alert-warning" role="{{ 'alert' if 'redactions' in preview.force_needed or preview.redactions_forbidden else 'note' }}" data-testid="import-redactions">
     <p><strong>{% trans %}Parts of this transcript were redacted{% endtrans %}</strong></p>
+    {% if preview.redactions_purged %}
+    {# A purged redaction refuses every import, an administrator's too (403): nothing to confirm or offer. #}
+    <p data-testid="import-redactions-purged">{% trans %}Redacted text of this transcript was purged. Those words are gone for good, so no one can import a transcript into this meeting, administrators included.{% endtrans %}</p>
+    {% else %}
     <p>{% trans %}Importing brings the file's text in, including what was hidden.{% endtrans %}</p>
     {% if preview.redactions_forbidden %}
     {# The import service refuses anyone else (403): no confirmation and no Import button to offer. #}
@@ -143,6 +147,7 @@
       <input type="checkbox" name="force_redactions" value="1" data-sp-import-confirm data-testid="import-confirm-redactions">
       <span>{% trans %}Bring the redacted text back{% endtrans %}</span>
     </label>
+    {% endif %}
     {% endif %}
   </div>
   {% endif %}

@@ -16,7 +16,7 @@ from specivo.conversations.schemas.people import ExternalParticipantOut, Partici
 from specivo.core.constants import EXTERNAL_NAME_MAX
 
 #: ``auto`` (exact name match at import), ``series`` (the series remembered it), ``person`` (mapped by
-#: a person signed in), ``agent`` (mapped through an API key); null for a label nobody mapped yet.
+#: a person signed in or using their own key), ``agent`` (an agent key); null for a label nobody mapped yet.
 MappedBy = Literal["auto", "series", "person", "agent"]
 
 #: The longest login a mapping may name.
@@ -87,6 +87,7 @@ class SpeakerOut(BaseModel):
     mapped_by_user: ParticipantUserOut | None = None
     on_behalf_of: ParticipantUserOut | None = None
     via_api_key: bool = False
+    own_key: bool = Field(default=False, description="Mapped by the person using their own API key")
     updated_at: datetime
 
 

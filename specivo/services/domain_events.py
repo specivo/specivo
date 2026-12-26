@@ -132,6 +132,10 @@ class IssueEvent:
       ``(property, prop_key, old, new)`` with raw ids, in recording order.
     * ``mentioned_user_ids``: active users named with ``@login`` in a comment,
       without the actor (``commented``).
+    * ``direct_recipient_ids``: people told about a new issue by name
+      (``created``: the notify list and the default assignee of issue
+      mirroring), past the agent-activity filter; each is still checked for
+      whether they may see it.
     """
 
     kind: EventKind
@@ -141,6 +145,7 @@ class IssueEvent:
     before: IssueSnapshot | None = None
     changes: tuple[Change, ...] = ()
     mentioned_user_ids: tuple[int, ...] = field(default=())
+    direct_recipient_ids: tuple[int, ...] = field(default=())
 
 
 async def write_notifications(session: AsyncSession, event: IssueEvent) -> None:
@@ -162,12 +167,16 @@ async def write_notifications(session: AsyncSession, event: IssueEvent) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def issue_created(session: AsyncSession, issue: Issue, actor: User | None) -> None:
-    """``issue.created`` on the project topic."""
+async def issue_created(
+    session: AsyncSession, issue: Issue, actor: User | None, *, notify_user_ids: Sequence[int] = ()
+) -> None:
+    """``issue.created`` on the project topic; *notify_user_ids* are told about it directly."""
     if is_suppressed(session):
         return
     await webhook_events.emit_issue_created(session, issue, actor)
-    await write_notifications(session, IssueEvent("created", issue, actor))
+    await write_notifications(
+        session, IssueEvent("created", issue, actor, direct_recipient_ids=tuple(dict.fromkeys(notify_user_ids)))
+    )
     publish(
         session,
         LiveEvent(

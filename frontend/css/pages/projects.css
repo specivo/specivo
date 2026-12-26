@@ -53,8 +53,12 @@
 .color-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .color-swatch { width: 28px; height: 28px; border-radius: 50%; cursor: pointer; border: 2px solid transparent; transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s; position: relative; display: flex; align-items: center; justify-content: center; }
 .color-swatch:hover { transform: scale(1.15); }
-.color-swatch.selected { border-color: var(--sp-text-primary); box-shadow: 0 0 0 2px var(--sp-bg-surface), 0 0 0 4px var(--sp-text-primary); }
-.color-swatch.selected::after { content: '\2713'; color: #fff; font-size: 13px; font-weight: 700; line-height: 1; }
+.color-swatch.selected, .sp-color-swatch-radio:checked + .color-swatch { border-color: var(--sp-text-primary); box-shadow: 0 0 0 2px var(--sp-bg-surface), 0 0 0 4px var(--sp-text-primary); }
+.color-swatch.selected::after, .sp-color-swatch-radio:checked + .color-swatch::after { content: '\2713'; color: #fff; font-size: 13px; font-weight: 700; line-height: 1; }
+/* Each swatch is a visually hidden radio button with its circle as the label, so the colour can be
+   chosen with the arrow keys; the ring shows where the keyboard focus is. */
+.sp-color-swatch-option { position: relative; display: inline-flex; cursor: pointer; }
+.sp-color-swatch-radio:focus-visible + .color-swatch { outline: var(--sp-focus-ring); outline-offset: 5px; }
 /* Checkbox rows (module selector) — .checkbox-row defined once in pages/wiki.css */
 
 
@@ -140,3 +144,23 @@
 .sp-branch-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0 var(--sp-space-md); }
 .sp-branch-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-space-md); }
 .sp-branch-saved { font-size: var(--sp-font-size-sm); color: var(--sp-success-text); }
+
+/* Mirror issues panel under a repository row (_repository_issue_mirror.html). */
+.sp-mirror-panel { flex: 1 1 100%; min-width: 0; margin-top: var(--sp-space-xs); padding: var(--sp-space-md) var(--sp-space-lg); border-left: 3px solid var(--sp-accent); border-radius: var(--sp-border-radius); background: var(--sp-bg-input); }
+.sp-mirror-title { margin: 0 0 var(--sp-space-xs); font-size: var(--sp-font-size-base); font-weight: 600; }
+.sp-mirror-intro { margin: 0 0 var(--sp-space-md); max-width: 70ch; font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); }
+.sp-mirror-fields { margin-top: var(--sp-space-md); max-width: 36rem; }
+.sp-mirror-chips { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); margin: 0 0 var(--sp-space-xs); padding: 0; list-style: none; }
+.sp-mirror-chip-remove { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; min-height: 1.5rem; margin: -2px -6px -2px 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sp-text-secondary); cursor: pointer; }
+.sp-mirror-chip-remove svg { width: 0.75rem; height: 0.75rem; }
+.sp-mirror-chip-remove:hover { color: var(--sp-text-primary); background: var(--sp-bg-surface); }
+.sp-watcher-chip.sp-mirror-chip-unknown { font-style: italic; color: var(--sp-text-secondary); border-style: dashed; }
+.sp-watcher-chip.sp-mirror-chip-refused { border: 2px solid var(--sp-danger); background: var(--sp-danger-subtle); color: var(--sp-danger-text, var(--sp-text-primary)); }
+.sp-mirror-chip-remove:focus-visible { outline: var(--sp-focus-ring); outline-offset: var(--sp-focus-ring-offset); }
+.sp-mirror-chip-mark { display: inline-flex; color: var(--sp-danger-text); }
+.sp-mirror-chip-mark svg { width: 0.875rem; height: 0.875rem; }
+.sp-mirror-status { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs) var(--sp-space-lg); margin: var(--sp-space-md) 0 0; font-size: var(--sp-font-size-sm); }
+.sp-mirror-status dt { font-size: var(--sp-font-size-xs); font-weight: 600; color: var(--sp-text-muted); }
+.sp-mirror-status dd { margin: 0; }
+.sp-mirror-message { margin: var(--sp-space-md) 0 0; }
+.sp-mirror-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); margin-top: var(--sp-space-md); }

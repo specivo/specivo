@@ -35,6 +35,7 @@ from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import recipient_timezone
 from specivo.core.time_span import ends_on_later_day
 from specivo.core.time_window import parse_window
+from specivo.mcp.mirror_lines import OUTSIDE_KEY, marked, outside_issue_ids
 from specivo.mcp.tools._common import _log_tool
 from specivo.mcp.untrusted import one_line, one_line_strings
 from specivo.models.user import User
@@ -67,6 +68,7 @@ _LABELS = {
     RECURRING: "recur",
 }
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_ISSUE_KINDS = frozenset({ISSUE_DUE, ISSUE_START, ISSUE_SPAN})
 
 _calendar = CalendarService()
 
@@ -88,23 +90,42 @@ async def _agenda(
     if result.project_key is not None:
         details["project_key"] = result.project_key
     await _log_tool(session, user, AuditEvent.RESOURCE_ACCESS, "agenda", details, project_id=result.project_id)
+    outside = await outside_issue_ids(
+        session, [item.source_id for item in (*result.items, *result.overdue) if item.kind in _ISSUE_KINDS]
+    )
     if format == "json":
-        return json.dumps(one_line_strings(result.as_dict()), ensure_ascii=False, indent=1)
-    return agenda_text(result)
+        data = one_line_strings(result.as_dict())
+        for key, items in (("items", result.items), ("overdue", result.overdue)):
+            for entry, item in zip(data[key], items, strict=True):
+                if _is_outside(item, outside):
+                    entry[OUTSIDE_KEY] = True
+        return json.dumps(data, ensure_ascii=False, indent=1)
+    return agenda_text(result, outside)
 
 
-def agenda_text(result: CalendarResult) -> str:
-    """The agenda as text: a header, the days with their items, then the ``Overdue`` block."""
+def _is_outside(item: CalendarItem, outside: set[int] | frozenset[int]) -> bool:
+    """Whether *item* is a mirrored issue: its subject was written by an outside user."""
+    return item.kind in _ISSUE_KINDS and item.source_id is not None and item.source_id in outside
+
+
+def agenda_text(result: CalendarResult, outside: set[int] | frozenset[int] = frozenset()) -> str:
+    """The agenda as text: a header, the days with their items, then the ``Overdue`` block.
+
+    Mirrored issues (*outside*) carry the outside-user mark.
+    """
     window = result.window
     lines = [_header(result)]
     if result.truncated:
         lines.append(f"Truncated: more than {MAX_ITEMS} items; narrow the window, the scope or the kinds.")
     for day, items in result.by_day():
         lines.append(day_heading(day))
-        lines += [f"  {item_line(item, window)}" for item in items]
+        lines += [marked(f"  {item_line(item, window)}", _is_outside(item, outside)) for item in items]
     if result.overdue:
         more = "+" if result.overdue_truncated else ""
-        listed = ", ".join(f"{one_line(item.ref or '')} (due {_iso(item.start)})" for item in result.overdue)
+        listed = ", ".join(
+            marked(f"{one_line(item.ref or '')} (due {_iso(item.start)})", _is_outside(item, outside))
+            for item in result.overdue
+        )
         lines.append(f"Overdue ({len(result.overdue)}{more}): {listed}")
     return "\n".join(lines)
 

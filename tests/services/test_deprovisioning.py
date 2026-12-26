@@ -30,6 +30,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError
+from specivo.core.mail_reply_token import ReplyTokenKeys, Verdict, issue, verify
 from specivo.core.security import _authenticate_jwt
 from specivo.models.auth import ApiKey, RefreshToken
 from specivo.models.sso import SsoProvider, UserIdentity
@@ -235,6 +236,19 @@ class TestDeactivate:
 
 
 class TestReactivate:
+    async def test_reply_addresses_stay_revoked(self, db_session: AsyncSession) -> None:
+        user = await _user(db_session)
+        keys = ReplyTokenKeys("example-secret-for-deactivation-tests")
+        reply = issue(user.id, 1, 0, user.mail_reply_epoch, VERIFIED_AT, keys)
+        assert verify(reply, user.mail_reply_epoch, VERIFIED_AT, 90, keys) == Verdict.OK
+
+        await _users.deactivate(db_session, user, reason="admin", actor_id=None)
+        await _users.reactivate(db_session, user, actor_id=None)
+        await db_session.refresh(user)
+
+        assert user.mail_reply_epoch == 1
+        assert verify(reply, user.mail_reply_epoch, VERIFIED_AT, 90, keys) == Verdict.BAD_MAC
+
     async def test_keys_stay_inactive(self, db_session: AsyncSession) -> None:
         user = await _user(db_session)
         _key_row, raw = await _key(db_session, user)

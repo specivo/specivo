@@ -251,6 +251,7 @@ button.user-dropdown-item { width: 100%; border: none; background: none; font-fa
 .sp-notif-direct .sp-notif-kind { background: var(--sp-notif-color); color: #fff; }
 .sp-notif-kind-mention { --sp-notif-color: var(--sp-notif-mention); }
 .sp-notif-kind-assignment { --sp-notif-color: var(--sp-notif-assignment); }
+.sp-notif-kind-new-issue { --sp-notif-color: var(--sp-notif-new-issue); }
 .sp-notif-kind-comment { --sp-notif-color: var(--sp-notif-comment); }
 .sp-notif-kind-status-change { --sp-notif-color: var(--sp-notif-status); }
 .sp-notif-kind-issue-change { --sp-notif-color: var(--sp-notif-change); }

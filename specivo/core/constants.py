@@ -3,6 +3,8 @@
 Single source of truth -- import from here, never duplicate values.
 """
 
+from specivo.core.i18n import gettext_lazy as _l
+
 # Authentication
 API_KEY_PREFIX = "spv_"
 API_KEY_MIN_LENGTH = 20  # fast reject for obviously invalid keys (prefix + some entropy)
@@ -117,19 +119,27 @@ DEFAULT_AVATAR_PALETTE = [
     "#5F6F80",
 ]
 
-# Project colors — default palette for project card borders
-DEFAULT_PROJECT_COLORS = [
-    "#c49a3c",  # gold
-    "#7C3AED",  # violet
-    "#D97706",  # amber
-    "#2563EB",  # blue
-    "#E11D48",  # rose
-    "#0D9488",  # teal
-    "#4F46E5",  # indigo
-    "#059669",  # emerald
-    "#64748B",  # slate
-    "#EA580C",  # orange
-]
+# Project colors — default palette for project card borders, with the names screen readers say
+# for each swatch in the project dialogs.
+DEFAULT_PROJECT_COLOR_NAMES = {
+    "#c49a3c": _l("Gold"),
+    "#7C3AED": _l("Violet"),
+    "#D97706": _l("Amber"),
+    "#2563EB": _l("Blue"),
+    "#E11D48": _l("Rose"),
+    "#0D9488": _l("Teal"),
+    "#4F46E5": _l("Indigo"),
+    "#059669": _l("Emerald"),
+    "#64748B": _l("Slate"),
+    "#EA580C": _l("Orange"),
+}
+DEFAULT_PROJECT_COLORS = list(DEFAULT_PROJECT_COLOR_NAMES)
+
+
+def project_color_names() -> dict[str, str]:
+    """The palette's colour names in the current locale, keyed by colour."""
+    return {color: str(name) for color, name in DEFAULT_PROJECT_COLOR_NAMES.items()}
+
 
 # Outgoing webhooks
 # Response body kept on a delivery for the log (an excerpt, in characters).
@@ -168,11 +178,26 @@ REPOSITORY_COMMIT_MESSAGE_MAX_CHARS = 10_000
 REPOSITORY_MAX_REFS_PER_COMMIT = 20
 # Delivery log rows older than this are deleted by the scheduled cleanup.
 REPOSITORY_DELIVERY_RETENTION_DAYS = 30
-# An accepted delivery not processed after this long is queued again by the sweeper.
+#: Login of the service account that writes commit journals and creates mirrored issues.
+GIT_LOGIN = "$git"
+# A new accepted delivery is due for the sweeper this long after it arrived
+# (``next_attempt_at``), in case its task was lost.
 REPOSITORY_SWEEP_AGE_SECONDS = 300
-# How often the sweeper runs, and how many deliveries it queues per run.
-REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
+# How often the sweeper runs, and how many deliveries it claims per run. It
+# runs every minute so the first retry (one minute) is not held back.
+REPOSITORY_SWEEP_INTERVAL_SECONDS = 60
 REPOSITORY_SWEEP_BATCH = 200
+# Retries of a delivery whose processing failed with a temporary error (see
+# specivo.services.repository_delivery_retry): the wait after each failed try,
+# and the tries before the row is ``failed`` for good.
+REPOSITORY_RETRY_BACKOFF_SECONDS = (60, 300, 900, 3600)
+REPOSITORY_RETRY_MAX_ATTEMPTS = 5
+# Issue mirroring (see specivo.services.issue_mirror): waiting ``issues``
+# deliveries per integration before new ones are dropped, people one
+# repository may notify, and the longest subject taken from the forge.
+ISSUE_MIRROR_BACKLOG_MAX = 1000
+ISSUE_MIRROR_NOTIFY_MAX = 20
+ISSUE_MIRROR_SUBJECT_MAX_CHARS = 256
 # Commits handled per database round trip while processing a push.
 REPOSITORY_COMMIT_BATCH = 500
 # Linked commits listed by specivo_show_issue before "and N more".
@@ -453,3 +478,6 @@ MEDIA_PROBE_KEPT_DOWNLOAD_ONLY = "download_only"
 
 #: The largest value an INTEGER column holds; a larger id in a form or URL names nothing.
 MAX_DB_INT = 2_147_483_647
+
+#: Most files one comment save may carry.
+MAX_FILES_PER_COMMENT = 20

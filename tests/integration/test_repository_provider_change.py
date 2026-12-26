@@ -27,6 +27,7 @@ from specivo.models.repository import (
     IssueCommitLink,
     IssuePullRequestLink,
     PullRequest,
+    RepositoryDelivery,
     RepositoryIntegration,
 )
 from specivo.models.role import Role
@@ -265,10 +266,12 @@ class TestProviderChange:
         changed = await client.patch(f"{_base(world)}{created['id']}/", json=_TO_GITLAB, headers=world.manager)
         assert changed.status_code == 200, changed.text
         db_session.expire_all()
-        result = await process_delivery(db_session, pending)
+        # The change itself ignores the waiting delivery and drops its payload.
+        row = await db_session.get(RepositoryDelivery, pending)
+        assert row is not None
+        assert (row.status, row.reason, row.payload) == ("ignored", "other_repository", None)
+        assert await process_delivery(db_session, pending) is None
         await db_session.commit()
-        assert result is not None and result.status == "ignored"
-        assert "now uses gitlab" in (result.detail or "")
         assert await _links(db_session, world.issue_id) == (0, 0)
 
     async def test_user_without_manage_project_is_refused(self, client, db_session, world):

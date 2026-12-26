@@ -156,6 +156,10 @@ class ProjectUpdate(BaseModel):
     # true or false; an explicit null follows the visibility (a private project stores none, a public
     # one stores). Left out: unchanged.
     search_impressions: bool | None = None
+    reply_by_email: bool | None = Field(
+        default=None,
+        description="Allow replies to issue notification mail. Explicit null restores the instance default.",
+    )
     # The knowledge health rule parameters; replaces the stored object (what it leaves out takes the defaults).
     knowledge_health: KnowledgeHealthConfig | None = Field(
         default=None,
@@ -422,6 +426,8 @@ class ProjectOut(BaseModel):
     # Who pays for AI usage when no billing account decides (employer,
     # employee or none). ``None`` in list responses and for anonymous visitors.
     ai_usage_payer_default: str | None = None
+    # Detail only. Null follows the instance default.
+    reply_by_email: bool | None = None
 
 
 # ---------------------------------------------------------------------------

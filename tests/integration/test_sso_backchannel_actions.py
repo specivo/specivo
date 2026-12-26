@@ -116,6 +116,8 @@ async def test_revoke_all_sessions_ends_every_session_of_the_identity(
     resp = await _post(client, mock_idp.mint_logout_token(sid="idp-session-a"))
 
     assert resp.status_code == 200, resp.text
+    await db_session.refresh(user)
+    assert user.mail_reply_epoch == 1
     assert await _status(client, target) == 401
     assert await _status(client, other) == 401
     # Not the password session, and never the API keys.
@@ -142,13 +144,15 @@ async def test_revoke_session_is_still_the_default(
     client: AsyncClient, db_session: AsyncSession, sso_login: SsoLoginDriver, provider: SsoProvider, mock_idp: MockIdP
 ) -> None:
     assert provider.backchannel_action == "revoke_session"
-    await _member(db_session, provider, mock_idp, password=False)
+    user = await _member(db_session, provider, mock_idp, password=False)
     target = await _sso_session(client, sso_login, sid="idp-session-a")
     other = await _sso_session(client, sso_login, sid="idp-session-b")
 
     assert (await _post(client, mock_idp.mint_logout_token(sid="idp-session-a"))).status_code == 200
     assert await _status(client, target) == 401
     assert await _status(client, other) == 200
+    await db_session.refresh(user)
+    assert user.mail_reply_epoch == 0
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +182,8 @@ async def test_deprovision_suspends_the_keys_of_an_sso_only_account(
     assert resp.status_code == 200, resp.text
     assert await _status(client, target) == 401
     assert await _status(client, other) == 401
+    await db_session.refresh(user)
+    assert user.mail_reply_epoch == 1
     assert await _keys(db_session, user_id) == [False, False]
     assert await _status(client, plain) == 401
     assert await _status(client, mcp) == 401

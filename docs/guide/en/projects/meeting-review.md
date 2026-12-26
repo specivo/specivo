@@ -98,6 +98,16 @@ a change of speaker, a split, a merge, a delete, or a verification.
 - A change of speaker shows "Old → New".
 - A split shows the second part; a merge shows the text after it.
 
+Names show only to members of the project (a membership through a group counts) and to
+administrators. Other readers of a public project see "a project member", or "an agent" for an
+agent, in place of each name. The same holds for `GET .../meetings/12/revisions/`: there
+`user` and `on_behalf_of` come without an id or login for those readers, and `own_key` says when
+a person used their own API key. An agent sees names only while the person it works for would too.
+The same rule names who verified the transcript ("Verified by", `verified_by`), who deleted the
+recording (`media_deleted_by`), who redacted or purged (`GET .../redactions/`) and who mapped a
+speaker ("Mapped by", `mapped_by_user` and `on_behalf_of` in `GET .../speakers/`). On a speaker
+mapping made with a person's own API key, `own_key` is true and `on_behalf_of` is null.
+
 To follow one passage, type its number in **Passage number** and select **Show its changes** (or use
 **History** on the passage in review mode). Its changes page the same way, and the pager keeps the
 passage. **All changes** shows everything again.
@@ -170,7 +180,7 @@ Only an instance administrator can undo a redaction (see
 (`POST /api/v1/projects/ACME/meetings/12/passages/34/redact/`), by someone who may review the
 transcript; API keys cannot redact. Importing the transcript again into a meeting with redactions
 brings the file's text back, so the import dialog asks first, and only an instance administrator
-signed in in a browser may do it, as for an undo (see
+signed in in a browser may do it, as for an undo. After a purge nobody may (see
 [A meeting that already has a transcript](meetings.md#a-meeting-that-already-has-a-transcript)).
 
 ### Undoing a redaction
@@ -229,6 +239,12 @@ What a purge does:
 - The security audit log records who purged which redaction (`meeting_transcript_redaction_purged`),
   never the text.
 - Purging an already purged redaction changes nothing.
+- No transcript can be imported into the meeting any more, by anyone, administrators included,
+  whether replacing the transcript or adding after it: the original file would bring the purged
+  words back. The import dialog says so and offers no **Import** button (see
+  [A meeting that already has a transcript](meetings.md#a-meeting-that-already-has-a-transcript)).
+  A speech service transcript waiting for an import is dropped, and its job shows why. This holds
+  for this meeting only: Specivo cannot recognise the same file imported into another meeting.
 
 !!! warning "A purge cannot be undone"
     There is no way to get purged text back from Specivo. Copies outside the transcript are not

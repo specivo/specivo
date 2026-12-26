@@ -859,6 +859,8 @@ ANONYMOUS_WEB_ROUTES: frozenset[str] = frozenset(
         "/projects/{project_key}/wiki/",
         "/projects/{project_key}/wiki/{slug}/",
         "/search/",
+        # Copies of external images on those pages (copy mode); the key proves the reader saw the page.
+        "/external-images/{key}/",
     }
 )
 

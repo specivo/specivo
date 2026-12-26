@@ -27,6 +27,7 @@ from specivo.core import secret_box
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
+from specivo.hooks.providers import provider_label
 from specivo.hooks.repo_url import (
     COMPATIBLE_PROVIDERS,
     KNOWN_HOSTS,
@@ -35,7 +36,6 @@ from specivo.hooks.repo_url import (
     repo_name_in_path,
 )
 from specivo.models.lookups import IssueStatus
-from specivo.models.member import Member, MemberRole
 from specivo.models.repository import (
     IssueCommitLink,
     IssuePullRequestLink,
@@ -45,7 +45,6 @@ from specivo.models.repository import (
     RepositoryIntegration,
     RepositoryRelease,
 )
-from specivo.models.role import ROLE_SYSTEM_KEY_AUTOMATION, Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.repository import (
@@ -62,11 +61,14 @@ from specivo.schemas.repository import (
     DevelopmentSummaryOut,
     DevelopmentTimelineItemOut,
     IssueDevelopmentOut,
+    IssueMirrorSettings,
+    IssueMirrorStatusOut,
     RepositoryIntegrationCreate,
     RepositoryIntegrationOut,
-    RepositoryIntegrationSecretOut,
     RepositorySettings,
 )
+from specivo.services import repository_git_membership as git_membership
+from specivo.services.issue_mirror import settings as mirror_settings
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +90,24 @@ def hook_url(integration: RepositoryIntegration) -> str:
     return get_settings().app_url.rstrip("/") + hook_path(integration)
 
 
-def integration_out(integration: RepositoryIntegration, git_role_id: int | None = None) -> RepositoryIntegrationOut:
-    """The API shape; *git_role_id* is the project role ``$git`` holds, shown while merge automation is on."""
+def integration_out(
+    integration: RepositoryIntegration,
+    git_role_id: int | None = None,
+    *,
+    mirror_status: IssueMirrorStatusOut | None = None,
+) -> RepositoryIntegrationOut:
+    """The API shape.
+
+    *git_role_id* is the project role ``$git`` holds, shown while merge
+    automation or issue mirroring is on. *mirror_status* comes from
+    ``issue_mirror.status.mirror_status_for``; a provider that cannot mirror
+    issues shows none, one that can shows an empty status without it.
+    """
+    from specivo.services.issue_mirror.settings import supports_mirroring
+
     settings = RepositorySettings.model_validate(integration.settings or {}, strict=False)
+    mirror_on = settings.issue_mirror is not None and settings.issue_mirror.enabled
+    status = (mirror_status or IssueMirrorStatusOut()) if supports_mirroring(integration.provider) else None
     return RepositoryIntegrationOut(
         id=integration.id,
         public_id=integration.public_id,
@@ -104,19 +121,12 @@ def integration_out(integration: RepositoryIntegration, git_role_id: int | None 
         is_active=integration.is_active,
         last_delivery_at=integration.last_delivery_at,
         hook_url=hook_url(integration),
-        automation_role_id=git_role_id if settings.merge_automation_enabled else None,
+        automation_role_id=git_role_id if settings.merge_automation_enabled or mirror_on else None,
+        issue_mirror_status=status,
+        repository_private=integration.external_repo_private,
         created_at=integration.created_at,
         updated_at=integration.updated_at,
     )
-
-
-def integration_secret_out(
-    integration: RepositoryIntegration, secret: str, git_role_id: int | None = None
-) -> RepositoryIntegrationSecretOut:
-    return RepositoryIntegrationSecretOut(**integration_out(integration, git_role_id).model_dump(), secret=secret)
-
-
-_PROVIDER_LABELS = {"github": "GitHub", "gitlab": "GitLab", "gitea": "Gitea", "forgejo": "Forgejo"}
 
 
 def check_repository_address(provider: str, repo_full_name: str, repo_url: str) -> str:
@@ -139,7 +149,7 @@ def check_repository_address(provider: str, repo_full_name: str, repo_url: str) 
         host_provider = KNOWN_HOSTS[address.host]
         if provider not in COMPATIBLE_PROVIDERS[host_provider]:
             raise ValidationError(
-                f"{address.host} repositories use the {_PROVIDER_LABELS[host_provider]} provider.", field="provider"
+                f"{address.host} repositories use the {provider_label(host_provider)} provider.", field="provider"
             )
         if address.repo_full_name.lower() != repo_full_name.lower():
             raise ValidationError(
@@ -164,41 +174,75 @@ class RepositoryAlreadyConnectedError(AppError):
         )
 
 
-async def automation_role(session: AsyncSession) -> Role | None:
-    """The Automation role ``$git`` gets for merge automation unless a manager picks another.
+# The $git membership lives in repository_git_membership; these names stay importable from here.
+automation_role = git_membership.automation_role
+git_role_id = git_membership.git_role_id
 
-    Found by its ``system_key``, so an administrator may rename it.
+
+#: What an update did to the address (:func:`_apply_address`).
+_ADDRESS_SAME = None
+_ADDRESS_URL = "url"
+_ADDRESS_REPOSITORY = "repository"
+
+
+def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> str | None:
+    """Set the sent provider, repository, URL, scope and state on *integration*; how the address changed.
+
+    Provider, repository and URL are checked together whenever one is sent.
+    :data:`_ADDRESS_URL` when only the URL changed (same provider, same
+    repository name, case ignored), :data:`_ADDRESS_REPOSITORY` when the
+    provider or the repository did, None when nothing did.
     """
-    return (
-        await session.execute(select(Role).where(Role.system_key == ROLE_SYSTEM_KEY_AUTOMATION))
-    ).scalar_one_or_none()
-
-
-async def git_role_id(session: AsyncSession, project_id: int) -> int | None:
-    """The (first) project role ``$git`` holds in the project, or None without a membership."""
-    from specivo.services.repository_hooks import GIT_LOGIN
-
-    return (
-        await session.execute(
-            select(MemberRole.role_id)
-            .join(Member, Member.id == MemberRole.member_id)
-            .join(User, User.id == Member.user_id)
-            .where(User.login == GIT_LOGIN, Member.project_id == project_id)
-            .order_by(MemberRole.id)
-            .limit(1)
+    if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
+        data["repo_url"] = check_repository_address(
+            data.get("provider") or integration.provider,
+            data.get("repo_full_name") or integration.repo_full_name,
+            data.get("repo_url") or integration.repo_url,
         )
-    ).scalar_one_or_none()
+    old_provider, old_name, old_url = integration.provider, integration.repo_full_name, integration.repo_url
+    for field in ("provider", "repo_full_name", "repo_url", "scope", "is_active"):
+        if data.get(field) is not None:
+            setattr(integration, field, data[field])
+    if (integration.provider, integration.repo_full_name, integration.repo_url) == (old_provider, old_name, old_url):
+        return _ADDRESS_SAME
+    # Another address: what deliveries told about the old one no longer holds.
+    integration.external_repo_id = None
+    integration.external_repo_private = None
+    same_repository = integration.provider == old_provider and integration.repo_full_name.lower() == old_name.lower()
+    return _ADDRESS_URL if same_repository else _ADDRESS_REPOSITORY
+
+
+async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, change: str) -> None:
+    """Ignore the deliveries still waiting and drop their payloads: all of them for another repository.
+
+    A new URL of the same repository ends only the ``issues`` deliveries,
+    whose links are built from the address; pushes and the rest still hold.
+    """
+    from specivo.models.repository import ISSUES_EVENT
+    from specivo.services.issue_mirror.intake import REASON_OTHER_REPOSITORY
+    from specivo.services.repository_delivery_retry import drop_waiting
+
+    dropped = await drop_waiting(
+        session,
+        integration_id,
+        "The repository address changed before this delivery was processed.",
+        REASON_OTHER_REPOSITORY,
+        event=ISSUES_EVENT if change == _ADDRESS_URL else None,
+    )
+    if dropped:
+        logger.info(
+            "Repository integration %s: %s waiting deliveries dropped on an address change", integration_id, dropped
+        )
 
 
 class RepositoryIntegrationService:
     """Stateless service for repository integrations.
 
-    Merge automation runs as ``$git`` with a real project role. Turning it on
-    gives ``$git`` a membership in the project holding exactly that role (the
-    Automation role unless the caller picks one); turning it off on the
-    project's last integration that had it removes the membership. Each of
-    those membership changes writes the audit row the members API writes,
-    with whoever changed the setting as the actor.
+    Merge automation and issue mirroring run as ``$git`` with real project
+    roles, one per switch (``repository_git_membership``). Saving an enabled
+    ``issue_mirror`` block runs its database checks once ``$git`` holds its
+    role, and writes an audit row when mirroring is turned on, off, or
+    changed (``issue_mirror.settings``).
     """
 
     async def _validate_settings(self, session: AsyncSession, settings: RepositorySettings) -> None:
@@ -206,53 +250,6 @@ class RepositoryIntegrationService:
             status_id = getattr(settings, name)
             if status_id is not None and await session.get(IssueStatus, status_id) is None:
                 raise ValidationError(f"Status {status_id} does not exist", field=f"settings.{name}")
-
-    async def _git_role(self, session: AsyncSession, project_id: int, role_id: int | None) -> Role:
-        """The role ``$git`` should hold: *role_id*, else its current one, else Automation."""
-        if role_id is None:
-            role_id = await git_role_id(session, project_id)
-        if role_id is None:
-            role = await automation_role(session)
-            if role is None:
-                raise ValidationError("Pick a project role for merge automation", field="automation_role_id")
-            return role
-        role = await session.get(Role, role_id)
-        if role is None:
-            raise NotFoundError(f"Role {role_id} not found")
-        if role.builtin != RoleBuiltin.CUSTOM:
-            raise ValidationError("Builtin roles cannot be given to a membership", field="automation_role_id")
-        return role
-
-    async def _audit_git_membership(
-        self,
-        session: AsyncSession,
-        action: str,
-        project_id: int,
-        git: User,
-        actor: User,
-        roles: list[str] | None,
-        request: Request | None,
-    ) -> None:
-        """The members API's audit row; like there, a failed audit never fails the change it describes.
-
-        The savepoint keeps a failed insert from breaking the settings change's transaction.
-        """
-        from specivo.services.security_audit_service import MemberAction, SecurityAuditService
-
-        try:
-            async with session.begin_nested():
-                await SecurityAuditService().log_member_change(
-                    session=session,
-                    action=MemberAction(action),
-                    user_id=actor.id,
-                    project_id=project_id,
-                    target_user_id=git.id,
-                    target_login=git.login,
-                    roles=roles,
-                    request=request,
-                )
-        except Exception:
-            logger.warning("Audit of the $git membership in project %d failed", project_id, exc_info=True)
 
     async def _sync_git_membership(
         self,
@@ -262,45 +259,9 @@ class RepositoryIntegrationService:
         *,
         actor: User,
         request: Request | None = None,
-    ) -> None:
-        """Give ``$git`` its role while an integration of the project has merge automation on; else no membership."""
-        from specivo.services.repository_hooks import get_git_user
-
-        git = await get_git_user(session)
-        integrations = await self.list_for_project(session, project_id)
-        wanted = any(
-            RepositorySettings.model_validate(i.settings or {}, strict=False).merge_automation_enabled
-            for i in integrations
-        )
-        member = (
-            await session.execute(select(Member).where(Member.user_id == git.id, Member.project_id == project_id))
-        ).scalar_one_or_none()
-        if not wanted:
-            if member is not None:
-                await session.delete(member)
-                await session.flush()
-                await self._audit_git_membership(session, "removed", project_id, git, actor, None, request)
-                logger.info("Merge automation off in project %d: $git membership removed", project_id)
-            return
-        role = await self._git_role(session, project_id, role_id)
-        action = "roles_changed"
-        if member is None:
-            member = Member(user_id=git.id, project_id=project_id)
-            session.add(member)
-            await session.flush()
-            action = "added"
-        current = list(
-            (await session.execute(select(MemberRole).where(MemberRole.member_id == member.id))).scalars().all()
-        )
-        if [mr.role_id for mr in current] == [role.id]:
-            return
-        for member_role in current:
-            await session.delete(member_role)
-        await session.flush()
-        session.add(MemberRole(member_id=member.id, role_id=role.id))
-        await session.flush()
-        await self._audit_git_membership(session, action, project_id, git, actor, [role.name], request)
-        logger.info("Merge automation in project %d: $git holds role %d", project_id, role.id)
+    ) -> User:
+        """``$git``'s roles for the project's switches (``repository_git_membership.sync``); returns ``$git``."""
+        return await git_membership.sync(session, project_id, role_id, actor=actor, request=request)
 
     async def git_role_id(self, session: AsyncSession, project_id: int) -> int | None:
         return await git_role_id(session, project_id)
@@ -325,6 +286,7 @@ class RepositoryIntegrationService:
     ) -> tuple[RepositoryIntegration, str]:
         """Connect a repository; returns the integration and its secret in clear."""
         repo_url = check_repository_address(data.provider, data.repo_full_name, data.repo_url)
+        mirror_settings.provider_check(data.provider, data.settings)
         await self._validate_settings(session, data.settings)
         raw_secret = generate_secret()
         integration = RepositoryIntegration(
@@ -340,8 +302,17 @@ class RepositoryIntegrationService:
         )
         session.add(integration)
         await self._flush_unique(session)
-        if data.settings.merge_automation_enabled:
-            await self._sync_git_membership(session, project_id, data.automation_role_id, actor=actor, request=request)
+        block = data.settings.issue_mirror
+        if data.settings.merge_automation_enabled or (block is not None and block.enabled):
+            git = await self._sync_git_membership(
+                session, project_id, data.automation_role_id, actor=actor, request=request
+            )
+            await self._after_mirror_save(session, integration, None, block, git, actor=actor, request=request)
+        elif block is not None:
+            # Stored switched off: it still names only people the saver may see.
+            from specivo.services.issue_mirror.settings_checks import check_named_people
+
+            await check_named_people(session, block, actor)
         await session.refresh(integration)
         logger.info("Repository integration %d created for project %d (%s)", integration.id, project_id, data.provider)
         return integration, raw_secret
@@ -393,29 +364,31 @@ class RepositoryIntegrationService:
         integration = await self.get(session, integration_id, project_id)
         integration.created_by_id = actor.id
         old_provider, old_repository = integration.provider, integration.repo_full_name
-        if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
-            provider = data.get("provider") or integration.provider
-            data["repo_url"] = check_repository_address(
-                provider,
-                data.get("repo_full_name") or integration.repo_full_name,
-                data.get("repo_url") or integration.repo_url,
-            )
-        for field in ("provider", "repo_full_name", "repo_url", "scope", "is_active"):
-            if data.get(field) is not None:
-                setattr(integration, field, data[field])
+        address_change = _apply_address(integration, data)
         raw_secret: str | None = None
         if integration.provider != old_provider:
             raw_secret = generate_secret()
             integration.secret_encrypted = secret_box.encrypt(raw_secret, REPO_INTEGRATION_SECRET_PURPOSE)
+        old_block = mirror_settings.mirror_settings(integration)
+        new_block = old_block
         if data.get("settings") is not None:
-            settings = RepositorySettings.model_validate(data["settings"])
+            settings = RepositorySettings.model_validate(
+                mirror_settings.merged_settings(integration.settings, data["settings"])
+            )
+            mirror_settings.provider_check(integration.provider, settings)
             await self._validate_settings(session, settings)
             integration.settings = settings.model_dump()
+            new_block = settings.issue_mirror
+        elif data.get("provider") is not None and new_block is not None:
+            mirror_settings.provider_check(integration.provider, RepositorySettings(issue_mirror=new_block))
         await self._flush_unique(session)
+        if address_change is not None:
+            await _drop_waiting_deliveries(session, integration.id, address_change)
         if data.get("settings") is not None or data.get("automation_role_id") is not None:
-            await self._sync_git_membership(
+            git = await self._sync_git_membership(
                 session, project_id, data.get("automation_role_id"), actor=actor, request=request
             )
+            await self._after_mirror_save(session, integration, old_block, new_block, git, actor=actor, request=request)
         if raw_secret is not None:
             await self._audit_provider_change(
                 session, integration, old_provider, old_repository, actor=actor, request=request
@@ -428,6 +401,35 @@ class RepositoryIntegrationService:
             )
         await session.refresh(integration)
         return integration, raw_secret
+
+    async def _after_mirror_save(
+        self,
+        session: AsyncSession,
+        integration: RepositoryIntegration,
+        old: IssueMirrorSettings | None,
+        new: IssueMirrorSettings | None,
+        git: User,
+        *,
+        actor: User,
+        request: Request | None,
+    ) -> None:
+        """The checks of a saved block, then its audit row (``issue_mirror.settings``).
+
+        A changed block names only people the saver may see, on or off; an
+        enabled one also passes the database checks of ``check_on_save``.
+        """
+        if new is not None and new != old:
+            from specivo.services.issue_mirror.settings_checks import check_named_people
+
+            await check_named_people(session, new, actor)
+        if new is not None and new.enabled:
+            from specivo.models.project import Project
+
+            project = await session.get(Project, integration.project_id)
+            if project is None:  # pragma: no cover - the route found the project
+                raise NotFoundError("Project not found")
+            await mirror_settings.check_on_save(session, integration, project, new, actor=actor, git=git)
+        await mirror_settings.audit_change(session, integration, old, new, actor=actor, request=request)
 
     async def _audit_provider_change(
         self,
@@ -468,6 +470,8 @@ class RepositoryIntegrationService:
         integration.created_by_id = actor.id
         raw_secret = generate_secret()
         integration.secret_encrypted = secret_box.encrypt(raw_secret, REPO_INTEGRATION_SECRET_PURPOSE)
+        # Whoever held the old secret could have sent a ping naming another repository id.
+        integration.external_repo_id = None
         await session.flush()
         await session.refresh(integration)
         logger.info("Repository integration %d secret rotated", integration.id)
@@ -482,8 +486,13 @@ class RepositoryIntegrationService:
         actor: User,
         request: Request | None = None,
     ) -> None:
-        """Disconnect: the integration, its deliveries and its commits go; journals stay as history."""
+        """Disconnect: the integration, its deliveries and its commits go; journals stay as history.
+
+        Mirroring that was on ends with an ``issue_mirror_disabled`` audit row.
+        """
         integration = await self.get(session, integration_id, project_id)
+        if mirror_settings.mirroring_enabled(integration):
+            await mirror_settings.audit_turned_off(session, integration, actor=actor, request=request, deleted=True)
         await session.delete(integration)
         await session.flush()
         await self._sync_git_membership(session, project_id, None, actor=actor, request=request)

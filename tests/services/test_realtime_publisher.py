@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+from collections import Counter
 
 import pytest
 from sqlalchemy import text
@@ -200,10 +202,133 @@ class TestRedisOutage:
         assert any(r.levelno == logging.ERROR for r in caplog.records)
         assert publisher_module.stats["publish_failed"] >= 1
 
-    async def test_publish_now_does_not_raise(self, failing_redis, caplog):
+    async def test_publish_now_does_not_raise(self, failing_redis, caplog, monkeypatch):
+        monkeypatch.setattr(publisher_module, "CONTROL_RETRY_DELAYS", (0.0,))
         with caplog.at_level(logging.WARNING, logger="specivo.realtime.publisher"):
             await publish_now(LiveEvent(MessageType.CONTROL_USER_DISABLED, payload={"user_id": 1}))
-        assert "Lost 1 live event(s)" in caplog.text
+            await failing_redis.drain()
+        assert "trying again" in caplog.text
+        assert "Lost 1 control message(s)" in caplog.text
+
+
+class FlakyRedis:
+    """Refuses the first *failures* sends (a publish or a pipeline), then records what is published."""
+
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+        self.published: list[str] = []
+
+    def _attempt(self) -> None:
+        if self.failures > 0:
+            self.failures -= 1
+            raise ConnectionError("Redis is busy")
+
+    async def publish(self, channel: str, message: str) -> None:
+        self._attempt()
+        self.published.append(message)
+
+    def pipeline(self, transaction: bool = False) -> FlakyPipeline:
+        return FlakyPipeline(self)
+
+
+class FlakyPipeline:
+    def __init__(self, redis: FlakyRedis) -> None:
+        self.redis = redis
+        self.queued: list[str] = []
+
+    async def __aenter__(self) -> FlakyPipeline:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    def publish(self, channel: str, message: str) -> None:
+        self.queued.append(message)
+
+    async def execute(self) -> None:
+        self.redis._attempt()
+        self.redis.published.extend(self.queued)
+
+
+@pytest.fixture
+def flaky(monkeypatch):
+    """Install a RedisPublisher on a FlakyRedis; no wait between the retries of control messages."""
+
+    def install(failures: int) -> tuple[RedisPublisher, FlakyRedis]:
+        redis = FlakyRedis(failures)
+
+        async def get_redis():
+            return redis
+
+        monkeypatch.setattr(publisher_module, "get_redis", get_redis)
+        monkeypatch.setattr(publisher_module, "CONTROL_RETRY_DELAYS", (0.0, 0.0, 0.0))
+        monkeypatch.setattr(publisher_module, "stats", Counter())
+        return RedisPublisher(), redis
+
+    return install
+
+
+def _published_types(redis: FlakyRedis) -> list[str]:
+    return [json.loads(m)["type"] for m in redis.published]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+class TestControlRetry:
+    async def test_a_failed_control_message_is_sent_again(self, flaky, caplog):
+        publisher, redis = flaky(2)
+        with caplog.at_level(logging.WARNING, logger="specivo.realtime.publisher"):
+            await publisher.send_now(LiveEvent(MessageType.CONTROL_SESSION_REVOKED, payload={"session_id": "s"}))
+            await publisher.drain()
+        assert _published_types(redis) == [MessageType.CONTROL_SESSION_REVOKED]
+        assert caplog.text.count("trying again") == 2
+        assert "Lost" not in caplog.text
+
+    async def test_a_control_message_is_lost_once_the_tries_run_out(self, flaky, caplog):
+        publisher, redis = flaky(10)
+        with caplog.at_level(logging.WARNING, logger="specivo.realtime.publisher"):
+            publisher.dispatch([LiveEvent(MessageType.CONTROL_ACCESS_CHANGED, payload={"project_id": 1})])
+            await publisher.drain()
+        assert redis.published == []
+        assert redis.failures == 6  # the first send and three more
+        assert publisher_module.stats["publish_failed"] == 1
+        assert "Lost 1 control message(s)" in caplog.text
+
+    async def test_only_the_control_messages_of_a_failed_batch_are_sent_again(self, flaky):
+        publisher, redis = flaky(1)
+        publisher.dispatch([_event(), LiveEvent(MessageType.CONTROL_USER_DISABLED, payload={"user_id": 1})])
+        await publisher.drain()
+        assert _published_types(redis) == [MessageType.CONTROL_USER_DISABLED]
+        assert publisher_module.stats["publish_failed"] == 1  # the data event: clients recover on resync
+
+    async def test_the_retry_delays_are_used_in_order_with_jitter(self, flaky, monkeypatch):
+        publisher, _redis = flaky(10)
+        monkeypatch.setattr(publisher_module, "CONTROL_RETRY_DELAYS", (0.5, 2.0, 8.0, 30.0))
+        waits: list[float] = []
+        real_sleep = asyncio.sleep
+
+        async def sleep(seconds: float) -> None:
+            waits.append(seconds)
+            await real_sleep(0)
+
+        monkeypatch.setattr(publisher_module.asyncio, "sleep", sleep)
+        await publisher.send_now(LiveEvent(MessageType.CONTROL_USER_DISABLED, payload={"user_id": 1}))
+        await publisher.drain()
+        assert len(waits) == 4
+        for wait, base in zip(waits, (0.5, 2.0, 8.0, 30.0), strict=True):
+            assert 0.75 * base <= wait <= 1.25 * base
+
+    async def test_drain_cancels_a_retry_past_its_deadline_and_counts_it_lost(self, flaky, monkeypatch, caplog):
+        publisher, redis = flaky(1)
+        monkeypatch.setattr(publisher_module, "CONTROL_RETRY_DELAYS", (60.0,))
+        monkeypatch.setattr(publisher_module, "DRAIN_TIMEOUT_SECONDS", 0.05)
+        with caplog.at_level(logging.WARNING, logger="specivo.realtime.publisher"):
+            await publisher.send_now(LiveEvent(MessageType.CONTROL_SESSION_REVOKED, payload={"session_id": "s"}))
+            await publisher.drain()
+        assert redis.published == []
+        assert not [t for t in publisher._tasks if not t.done()]
+        assert publisher_module.stats["publish_failed"] == 1
+        assert "cancelled" in caplog.text
+        assert "Lost 1 control message(s)" in caplog.text
 
 
 class SlowRecorder(RedisPublisher):

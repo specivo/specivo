@@ -737,14 +737,15 @@ class TranscriptReviewService:
     async def status_out(
         self, session: AsyncSession, conversation: Conversation, reader: User
     ) -> TranscriptVerificationOut:
-        """The transcript's review status as *reader* sees it (the verifier named as they may see them)."""
+        """The transcript's review status as *reader* sees it (the verifier named as the history names them)."""
         owner = await policy_for(conversation.kind).owner(session, conversation)
         return await self._status(session, owner, reader)
 
     async def _status(self, session: AsyncSession, owner: TranscriptOwner, reader: User) -> TranscriptVerificationOut:
         await session.refresh(owner)
-        people = await ports.people().people_out(
-            session, reader, {owner.verified_by_id} if owner.verified_by_id is not None else set()
+        # Who verified is who made the ``verify`` revision: named by the history's rule (``People.actors_out``).
+        people = await ports.people().actors_out(
+            session, reader, owner.project_id, {owner.verified_by_id} if owner.verified_by_id is not None else set()
         )
         return TranscriptVerificationOut(
             transcript_status=cast("TranscriptStatus", owner.transcript_status),

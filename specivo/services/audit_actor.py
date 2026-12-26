@@ -85,6 +85,7 @@ DENIED_EVENTS: tuple[AuditEvent, ...] = (
     AuditEvent.MEETING_TRANSCRIPT_IMPORT_REFUSED,
     AuditEvent.HERMES_EVENT_REJECTED,
     AuditEvent.SPEECH_WEBHOOK_REJECTED,
+    AuditEvent.MAIL_IN_SOURCE_REJECTED,
 )
 
 #: The event types the identity provider itself causes (its SCIM calls, its back-channel messages, the

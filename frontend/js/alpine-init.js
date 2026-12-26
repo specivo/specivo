@@ -14,6 +14,7 @@ import { apiKeyManager } from './components/api-key-manager';
 import { hermesReceiverManager } from './components/hermes-receiver-manager';
 import { projectGeneralSettings } from './components/project-general-settings';
 import { projectSpeechSettings } from './components/project-speech-settings';
+import { projectReplyByEmail } from './components/project-reply-by-email';
 import { projectAnonymousAccess } from './components/project-anonymous-access';
 import { projectConceptExtraction } from './components/project-concept-extraction';
 import { projectMembers } from './components/project-members';
@@ -52,6 +53,7 @@ import { meetingSeriesForm, meetingSeriesTopics } from './components/meeting-ser
 import { projectTagsSettings } from './components/project-tags-settings';
 import { projectWebhooks } from './components/project-webhooks';
 import { projectRepositories } from './components/project-repositories';
+import { projectIssueMirror } from './components/project-issue-mirror';
 import { agentSessionTree, agentSessionsHint } from './components/agent-session-tree';
 import { copyBranchName } from './components/copy-branch-name';
 import { issueTabs } from './components/issue-tabs';
@@ -59,6 +61,7 @@ import { issueDevelopment } from './components/issue-development';
 import { projectBranchName } from './components/project-branch-name';
 import { entityAutocomplete } from './components/entity-autocomplete';
 import { projectCreateModal } from './components/project-create-modal';
+import { dialogDirective } from './lib/dialog-focus';
 import { adminProjects } from './components/admin-projects';
 import { versionIssues } from './components/version-issues';
 import { adminVersions } from './components/admin-versions';
@@ -106,6 +109,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('hermesReceiverManager', hermesReceiverManager);
   Alpine.data('projectGeneralSettings', projectGeneralSettings);
   Alpine.data('projectSpeechSettings', projectSpeechSettings);
+  Alpine.data('projectReplyByEmail', projectReplyByEmail);
   Alpine.data('projectConceptExtraction', projectConceptExtraction);
   Alpine.data('projectAnonymousAccess', projectAnonymousAccess);
   Alpine.data('projectMembers', projectMembers);
@@ -147,6 +151,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('projectTagsSettings', projectTagsSettings);
   Alpine.data('projectWebhooks', projectWebhooks);
   Alpine.data('projectRepositories', projectRepositories);
+  Alpine.data('projectIssueMirror', projectIssueMirror);
   Alpine.data('copyBranchName', copyBranchName);
   Alpine.data('agentSessionTree', agentSessionTree);
   Alpine.data('agentSessionsHint', agentSessionsHint);
@@ -155,6 +160,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('projectBranchName', projectBranchName);
   Alpine.data('entityAutocomplete', entityAutocomplete);
   Alpine.data('projectCreateModal', projectCreateModal);
+  Alpine.directive('dialog', dialogDirective);
   Alpine.data('adminProjects', adminProjects);
   Alpine.data('versionIssues', versionIssues);
   Alpine.data('adminVersions', adminVersions);

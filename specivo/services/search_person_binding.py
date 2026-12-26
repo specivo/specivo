@@ -73,10 +73,12 @@ def issue_level_sql(alias: str, own: str, level: str = "visibility_level") -> st
 
     The project sets are uncorrelated so PostgreSQL can hash them once per
     statement. Only the private flag and ownership need the candidate row.
+    Level 3 (``view_private_issues``) admits private issues of others too.
     """
     project = f"{alias}.project_id"
     return f"""(({alias}.is_private = false
                  AND {project} IN (SELECT project_id FROM user_visibility WHERE {level} >= 2))
+                OR {project} IN (SELECT project_id FROM user_visibility WHERE {level} >= 3)
                 OR ({own}
                     AND {project} IN (SELECT project_id FROM user_visibility WHERE {level} > 0)))"""  # noqa: S608
 

@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "pages/admin/_inbound_mail_macros.html" import status_chip, status_name %}
+
+{# Administration → Incoming mail → Messages (specivo.web.pages.admin_inbound_mail_messages).
+   Subjects and addresses are the sender's text: rendered escaped, never |safe. #}
+
+{% block title %}{% trans %}Messages{% endtrans %} - {% trans %}Incoming mail{% endtrans %} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{% include "pages/admin/_inbound_mail_head.html" %}
+
+<form method="get" action="{{ base }}/admin/incoming-mail/messages/" class="sp-form-row sp-mb-md" data-testid="im-log-filter">
+  <div class="sp-form-field">
+    <label class="filter-label" for="im-f-status">{% trans %}Status{% endtrans %}</label>
+    <select class="filter-select" id="im-f-status" name="status" data-testid="im-f-status">
+      <option value="">{% trans %}Any status{% endtrans %}</option>
+      {% for s in statuses %}<option value="{{ s }}"{% if wanted.status == s %} selected{% endif %}>{{ status_name(s) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="im-f-reason">{% trans %}Reason{% endtrans %}</label>
+    <select class="filter-select" id="im-f-reason" name="reason" data-testid="im-f-reason">
+      <option value="">{% trans %}Any reason{% endtrans %}</option>
+      {% for r in reasons %}<option value="{{ r }}"{% if wanted.reason == r %} selected{% endif %}>{{ reason_label(r) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="im-f-source">{% trans %}Source{% endtrans %}</label>
+    <select class="filter-select" id="im-f-source" name="source" data-testid="im-f-source">
+      <option value="">{% trans %}Any source{% endtrans %}</option>
+      {% for s in sources %}<option value="{{ s.id }}"{% if wanted.source_id == s.id %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="im-f-since">{% trans %}From (UTC){% endtrans %}</label>
+    <input class="filter-input" type="date" id="im-f-since" name="since" value="{{ wanted.since.isoformat() if wanted.since else '' }}" data-testid="im-f-since">
+  </div>
+  <div class="sp-form-field">
+    <label class="filter-label" for="im-f-until">{% trans %}Until (UTC){% endtrans %}</label>
+    <input class="filter-input" type="date" id="im-f-until" name="until" value="{{ wanted.until.isoformat() if wanted.until else '' }}" data-testid="im-f-until">
+  </div>
+  <button type="submit" class="sp-btn sp-btn-ghost" data-testid="im-f-apply">{% trans %}Filter{% endtrans %}</button>
+  {% if filtered %}<a href="{{ base }}/admin/incoming-mail/messages/" class="sp-btn sp-btn-ghost">{% trans %}Reset{% endtrans %}</a>{% endif %}
+</form>
+
+{% if problem %}<div class="flash flash-error" role="alert" data-testid="im-problem">{{ problem }} <a href="{{ base }}{{ first_url }}">{% trans %}Go to the newest messages{% endtrans %}</a></div>{% endif %}
+
+{% if messages %}
+<div class="sp-table-scroll">
+  <table class="sp-table sp-im-table" data-testid="im-log-table">
+    <thead>
+      <tr>
+        <th scope="col">{% trans %}Received{% endtrans %}</th>
+        <th scope="col">{% trans %}From{% endtrans %}</th>
+        <th scope="col">{% trans %}Subject{% endtrans %}</th>
+        <th scope="col">{% trans %}Status{% endtrans %}</th>
+        <th scope="col">{% trans %}Reason{% endtrans %}</th>
+        <th scope="col">{% trans %}Source{% endtrans %}</th>
+        <th scope="col">{% trans %}Became{% endtrans %}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for m in messages %}
+      <tr data-testid="im-log-row" data-message="{{ m.id }}">
+        <td data-label="{{ _('Received') }}" class="sp-nowrap"><a href="{{ base }}/admin/incoming-mail/messages/{{ m.id }}/">{{ m.received_at | localdt(user.timezone) }}</a></td>
+        <td data-label="{{ _('From') }}" class="sp-im-wrap">{% if m.from_name %}{{ m.from_name }} {% endif %}{% if m.from_address %}<span class="sp-text-muted">&lt;{{ m.from_address }}&gt;</span>{% endif %}{% if not m.from_name and not m.from_address %}<span class="sp-text-muted">{% trans %}Unknown{% endtrans %}</span>{% endif %}</td>
+        <td data-label="{{ _('Subject') }}" class="sp-im-main sp-im-wrap"><a href="{{ base }}/admin/incoming-mail/messages/{{ m.id }}/">{{ m.subject | truncate(90) if m.subject else _('(no subject)') }}</a></td>
+        <td data-label="{{ _('Status') }}">{{ status_chip(m.status) }}</td>
+        <td data-label="{{ _('Reason') }}">{% if m.reason %}<span title="{{ m.reason }}" data-reason="{{ m.reason }}">{{ reason_label(m.reason) }}</span>{% endif %}</td>
+        <td data-label="{{ _('Source') }}">{{ m.source_name or '' }}</td>
+        <td data-label="{{ _('Became') }}">{% if m.issue_key %}<a href="{{ base }}/issue/{{ m.issue_key }}/{% if m.journal_id %}#journal-{{ m.journal_id }}{% endif %}">{{ m.issue_key }}</a>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<nav class="sp-im-pager" aria-label="{{ _('Pages of the log') }}">
+  {% if paged %}<a href="{{ base }}{{ first_url }}" class="sp-btn sp-btn-ghost" data-testid="im-log-newest">{% trans %}Newest{% endtrans %}</a>{% endif %}
+  {% if older_url %}<a href="{{ base }}{{ older_url }}" class="sp-btn sp-btn-ghost" rel="next" data-testid="im-log-older">{% trans %}Older{% endtrans %}</a>{% endif %}
+</nav>
+{% elif not problem %}
+<p class="sp-im-empty" data-testid="im-log-empty">{% if filtered %}{% trans %}No message matches these filters.{% endtrans %}{% elif paged %}{% trans %}No older messages.{% endtrans %}{% else %}{% trans %}No mail has come in yet. Messages appear here once a source receives one.{% endtrans %}{% endif %}</p>
+{% endif %}
+{% endblock %}

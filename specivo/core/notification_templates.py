@@ -70,6 +70,12 @@ def ngettext_lazy(singular: str, plural: str) -> LazyPlural:
 ASSIGNMENT_EMAIL_LEAD = _l("Assigned to you by {actor_name}")
 ASSIGNMENT_IN_APP_TITLE = _l("[{issue_key}] Assigned to you by {actor_name}")
 
+# --- New issue mirrored from a forge (the repository's notify list) ---
+NEW_ISSUE_EMAIL_LEAD = _l("New issue, created by {actor_name}")
+NEW_ISSUE_IN_APP_TITLE = _l("[{issue_key}] New issue, created by {actor_name}")
+# The line under the subject of a mirrored issue's mail; {reporter} is the forge login, never a Specivo user.
+MIRROR_EMAIL_NOTE = _l("Opened on {provider} by {reporter}, not a member of this instance: {url}")
+
 # --- Issue updated (watcher) ---
 ISSUE_UPDATED_EMAIL_LEAD = _l("Updated by {actor_name}")
 ISSUE_UPDATED_IN_APP_TITLE = _l("[{issue_key}] Updated by {actor_name}")
@@ -85,6 +91,24 @@ MENTION_IN_APP_TITLE = _l("[{issue_key}] {actor_name} mentioned you")
 # --- Link at the end of every issue mail ---
 EMAIL_VIEW_ISSUE = _l("View issue")
 EMAIL_VIEW_COMMENT = _l("View comment")
+EMAIL_REPLY_FOOTER = _l("Reply to this e-mail to add a comment.")
+
+# Reply-by-email feedback to the token owner.
+INBOUND_NOTICE_SUBJECT = _l("Your reply by email")
+INBOUND_NOTICE_TOKEN_EXPIRED = _l("Your reply address has expired.")
+INBOUND_NOTICE_SENDER_MISMATCH = _l("Your reply was refused because it came from {sender}.")
+INBOUND_NOTICE_SENDER_UNKNOWN = _l("Your reply was refused because it did not identify a single sender.")
+INBOUND_NOTICE_AUTH_FAILED = _l("Your reply did not pass email authentication.")
+INBOUND_NOTICE_FEATURE_OFF = _l("Reply by email is turned off.")
+INBOUND_NOTICE_ISSUE_UNAVAILABLE = _l("The issue is no longer available to you.")
+INBOUND_NOTICE_PERMISSION_DENIED = _l("You no longer have permission to comment on this issue.")
+INBOUND_NOTICE_RATE_LIMITED = _l("You have reached the limit for replies by email.")
+INBOUND_NOTICE_EMPTY_REPLY = _l("Your reply did not contain a comment or an accepted attachment.")
+INBOUND_NOTICE_INVALID_CONTENT = _l("Your reply could not be added because its content was invalid.")
+INBOUND_NOTICE_TOO_LARGE = _l("Your reply was too large to process.")
+INBOUND_NOTICE_FAILED = _l("Your reply could not be processed, so please comment on the web.")
+INBOUND_NOTICE_SKIPPED_ATTACHMENTS = _l("Your comment was added with the following attachments skipped.")
+
 # Heads the list of files sent with a comment.
 EMAIL_ATTACHED_FILES = _l("Attached files:")
 # Closes a mail that covers more events than the notification still keeps.
@@ -102,6 +126,7 @@ PASSWORD_RESET_EMAIL_SUBJECT = _l("Password reset request")
 
 MENTION_SINGLE = _l("{actor} mentioned you")
 ASSIGNMENT_SINGLE = _l("{actor} assigned this to you")
+NEW_ISSUE_SINGLE = _l("{actor} created this issue")
 COMMENT_SINGLE = _l("{actor} commented")
 REPLY_SINGLE = _l("{actor} replied to your comment")
 STATUS_CHANGE_SINGLE = _l("{actor} changed the status to {status}")
@@ -118,6 +143,19 @@ MEETING_ADDED_SINGLE = _l("{actor} added you to a meeting")
 MEETING_CHANGED_SINGLE = _l("{actor} updated a meeting")
 # A recurring series the reader authored was taken over: its next issues are created as the new author.
 PATTERN_TAKEN_OVER_SINGLE = _l("{actor} took over a recurring series you authored")
+# Incoming mail health alerts to administrators; {count} is ``inbound_mail.health.SOURCE_FAILURES``.
+MAIL_SOURCE_FAILING = ngettext_lazy(
+    "Mail source {name} failed {count} poll in a row", "Mail source {name} failed {count} polls in a row"
+)
+MAIL_SOURCE_FAILING_UNNAMED = ngettext_lazy(
+    "A mail source failed {count} poll in a row", "A mail source failed {count} polls in a row"
+)
+INBOUND_FAILED_SINGLE = _l("An incoming message could not be processed")
+INBOUND_FAILED_GROUPED = ngettext_lazy(
+    "{count} incoming message could not be processed", "{count} incoming messages could not be processed"
+)
+INBOUND_PROBE = _l("Many replies with invalid reply addresses arrived: someone may be guessing them")
+INCOMING_MAIL = _l("Incoming mail")
 
 # ---------------------------------------------------------------------------
 # In-app sentences: several events merged into one row
@@ -127,6 +165,7 @@ MENTION_GROUPED = ngettext_lazy("{count} mention by {actors}", "{count} mentions
 ASSIGNMENT_GROUPED = ngettext_lazy(
     "Assigned to you {count} time by {actors}", "Assigned to you {count} times by {actors}"
 )
+NEW_ISSUE_GROUPED = ngettext_lazy("{count} new issue by {actors}", "{count} new issues by {actors}")
 COMMENT_GROUPED = ngettext_lazy("{count} comment by {actors}", "{count} comments by {actors}")
 REPLY_GROUPED = ngettext_lazy(
     "{count} reply to your comment by {actors}", "{count} replies to your comment by {actors}"
@@ -166,6 +205,7 @@ INACCESSIBLE_TITLE = _l("An item you can no longer access")
 KIND_LABELS: dict[str, LazyString] = {
     "mention": _l("Mention"),
     "assignment": _l("Assignment"),
+    "new_issue": _l("New issue"),
     "comment": _l("Comment"),
     "status_change": _l("Status change"),
     "issue_change": _l("Issue change"),
@@ -176,10 +216,12 @@ KIND_LABELS: dict[str, LazyString] = {
 REASON_LABELS: dict[str, LazyString] = {
     "mentioned": _l("You were mentioned"),
     "assigned": _l("You are the assignee"),
+    "mirrored": _l("You are told about this repository's new issues"),
     "reply": _l("Reply to your comment"),
     "author": _l("You created it"),
     "watching": _l("You are watching"),
     "participant": _l("You take part"),
+    "administrator": _l("You are an administrator"),
 }
 
 # ---------------------------------------------------------------------------
@@ -230,6 +272,7 @@ MEETING_FIELD_LABELS: dict[str, LazyString] = {
 SINGLE: dict[str, LazyString] = {
     "mention": MENTION_SINGLE,
     "assignment": ASSIGNMENT_SINGLE,
+    "new_issue": NEW_ISSUE_SINGLE,
     "comment": COMMENT_SINGLE,
     "status_change": STATUS_CHANGE_SINGLE,
     "issue_change": ISSUE_CHANGE_SINGLE,
@@ -241,6 +284,7 @@ SINGLE: dict[str, LazyString] = {
 GROUPED: dict[str, LazyPlural] = {
     "mention": MENTION_GROUPED,
     "assignment": ASSIGNMENT_GROUPED,
+    "new_issue": NEW_ISSUE_GROUPED,
     "comment": COMMENT_GROUPED,
     "status_change": STATUS_CHANGE_GROUPED,
     "issue_change": ISSUE_CHANGE_GROUPED,

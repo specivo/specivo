@@ -19,6 +19,7 @@ from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import PermissionDeniedError
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
+from specivo.models.repository import RepositoryIntegration
 from specivo.models.user import User
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.repository import (
@@ -30,6 +31,7 @@ from specivo.schemas.repository import (
     RepositoryIntegrationUpdateOut,
 )
 from specivo.services import acting_principal, agent_read_guard, agent_write_guard
+from specivo.services.issue_mirror.status import mirror_status_for
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.repository_service import (
@@ -37,7 +39,6 @@ from specivo.services.repository_service import (
     automation_role,
     git_role_id,
     integration_out,
-    integration_secret_out,
 )
 
 router = APIRouter(prefix="/projects/{project_key}/repositories", tags=["repositories"])
@@ -76,6 +77,20 @@ async def _check_role_choice(role_id: int | None, project: Project, user: User, 
     await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_MEMBERS, project.id)
 
 
+async def _out(
+    db: AsyncSession, integration: RepositoryIntegration, project: Project, viewer: User
+) -> RepositoryIntegrationOut:
+    statuses = await mirror_status_for(db, [integration.id], viewer)
+    return integration_out(integration, await git_role_id(db, project.id), mirror_status=statuses.get(integration.id))
+
+
+async def _secret_out(
+    db: AsyncSession, integration: RepositoryIntegration, project: Project, secret: str, viewer: User
+) -> RepositoryIntegrationSecretOut:
+    """The integration with its secret in clear, shown this once (create, rotate, a provider change)."""
+    return RepositoryIntegrationSecretOut(**(await _out(db, integration, project, viewer)).model_dump(), secret=secret)
+
+
 @router.get("/", response_model=list[RepositoryIntegrationOut])
 async def list_repositories(
     project_key: str,
@@ -85,7 +100,9 @@ async def list_repositories(
     """List the repositories connected to the project."""
     project = await _managed_project(project_key, current_user, db)
     role_id = await git_role_id(db, project.id)
-    return [integration_out(i, role_id) for i in await _service.list_for_project(db, project.id)]
+    integrations = await _service.list_for_project(db, project.id)
+    statuses = await mirror_status_for(db, [i.id for i in integrations], current_user)
+    return [integration_out(i, role_id, mirror_status=statuses.get(i.id)) for i in integrations]
 
 
 @router.post("/", response_model=RepositoryIntegrationSecretOut, status_code=status.HTTP_201_CREATED)
@@ -106,7 +123,7 @@ async def create_repository(
     project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)
     integration, secret = await _service.create(db, project.id, data, current_user, request)
-    return integration_secret_out(integration, secret, await git_role_id(db, project.id))
+    return await _secret_out(db, integration, project, secret, current_user)
 
 
 @router.get("/{integration_id}/", response_model=RepositoryIntegrationOut)
@@ -119,7 +136,7 @@ async def get_repository(
     """One connected repository."""
     project = await _managed_project(project_key, current_user, db)
     integration = await _service.get(db, integration_id, project.id)
-    return integration_out(integration, await git_role_id(db, project.id))
+    return await _out(db, integration, project, current_user)
 
 
 @router.patch("/{integration_id}/", response_model=RepositoryIntegrationUpdateOut)
@@ -140,13 +157,17 @@ async def update_repository(
     Turning ``settings.merge_automation_enabled`` on gives ``$git`` a project
     role: ``automation_role_id`` (needs ``manage_members`` unless it is the
     Automation role), else the role it holds, else the Automation role.
+
+    ``settings.issue_mirror`` left out keeps the stored block; sent, it
+    replaces the block whole; ``null`` is refused once a block is stored (turn it
+    off with ``enabled: false``). Turning it on gives ``$git`` the Issue mirror role.
     """
     project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)
     integration, secret = await _service.update(
         db, integration_id, project.id, data.model_dump(exclude_unset=True), actor=current_user, request=request
     )
-    out = integration_out(integration, await git_role_id(db, project.id))
+    out = await _out(db, integration, project, current_user)
     return RepositoryIntegrationUpdateOut(**out.model_dump(), secret=secret)
 
 
@@ -173,7 +194,7 @@ async def rotate_repository_secret(
     """Generate a new secret, returned once. The old secret stops working at once."""
     project = await _managed_project(project_key, current_user, db, write=True)
     integration, secret = await _service.rotate_secret(db, integration_id, project.id, actor=current_user)
-    return integration_secret_out(integration, secret, await git_role_id(db, project.id))
+    return await _secret_out(db, integration, project, secret, current_user)
 
 
 @router.get("/{integration_id}/deliveries/", response_model=PaginatedResponse[RepositoryDeliveryOut])

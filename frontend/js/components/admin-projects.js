@@ -1,5 +1,5 @@
 import { apiErrorMessage } from '../lib/api-error';
-import { projectCreateBody } from '../lib/project-form';
+import { projectCreateBody, showModalError } from '../lib/project-form';
 
 export function adminProjects(initial) {
         var i18n = Object.assign({
@@ -107,6 +107,7 @@ export function adminProjects(initial) {
                     this.formError = i18n.connectFailed;
                 }
                 this.saving = false;
+                if (this.formError) showModalError(this.$el);
             },
 
             async archiveProject(p) {

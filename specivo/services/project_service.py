@@ -26,7 +26,7 @@ from specivo.models.issue import Issue
 from specivo.models.lookups import IssueStatus
 from specivo.models.member import Member, MemberRole
 from specivo.models.project import EnabledModule, Project
-from specivo.models.role import Role, RoleBuiltin
+from specivo.models.role import ROLE_SYSTEM_KEY_ISSUE_MIRROR, Role, RoleBuiltin
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.models.wiki import Wiki, WikiPage
@@ -37,6 +37,7 @@ from specivo.services.anonymous_user_service import real_users_clause, refuse_an
 from specivo.services.api_key_scope import is_global_admin, project_in_scope, scope_clause
 from specivo.services.computed_metadata_service import COMPUTED_METADATA_SETTINGS_KEY
 from specivo.services.entity_link_key_refresh import request_key_refresh
+from specivo.services.issue_module_clause import ISSUE_MODULE
 from specivo.services.permission_service import (
     Permission,
     check_permission,
@@ -53,6 +54,7 @@ logger = logging.getLogger(__name__)
 # the admin archive and unarchive actions.
 _UPDATABLE_STATUSES = frozenset({1, 5})
 _PROJECT_STATUS_ARCHIVED = 9
+_PROJECT_STATUS_ACTIVE = 1
 
 # Default modules enabled for every new project
 _DEFAULT_MODULES = ("issue_tracking", "wiki", "time_tracking", "meetings")
@@ -524,6 +526,9 @@ class ProjectService:
                     status_code=422,
                 )
             project.status = data.status
+            # A closed project has no anonymous role (``anonymous_role``).
+            access_changed(session, project_id=project.id)
+            clear_role_cache(session)
         if data.color is not None:
             project.color = data.color
         settings_changes = build_settings_changes(data) | await _concept_extraction_changes(
@@ -549,6 +554,21 @@ class ProjectService:
             return await self._move(session, project, data.parent_id, actor, request)
 
         session.add(project)
+        await session.flush()
+        await session.refresh(project)
+        return project
+
+    async def set_archived(self, session: AsyncSession, project: Project, archived: bool) -> Project:
+        """Archive *project*, or restore it to active. The caller checks the actor is an administrator.
+
+        A real change re-reads the live grants of the project: only an active
+        project has an anonymous role (``anonymous_role``).
+        """
+        status = _PROJECT_STATUS_ARCHIVED if archived else _PROJECT_STATUS_ACTIVE
+        if project.status != status:
+            project.status = status
+            access_changed(session, project_id=project.id)
+            clear_role_cache(session)
         await session.flush()
         await session.refresh(project)
         return project
@@ -765,16 +785,24 @@ class ProjectService:
         :class:`NotFoundError` names ids that do not exist;
         :class:`ValidationError` names builtin roles, which apply to users
         without a membership and are never assigned (the database refuses
-        them too, through ``trg_reject_builtin_role_membership``).
+        them too, through ``trg_reject_builtin_role_membership``), and the
+        Issue mirror role, which only ``$git`` holds, through the repository
+        settings (``repository_git_membership``).
         """
-        result = await session.execute(select(Role.id, Role.builtin).where(Role.id.in_(role_ids)))
-        builtin_by_id = {row.id: row.builtin for row in result}
+        result = await session.execute(select(Role.id, Role.builtin, Role.system_key).where(Role.id.in_(role_ids)))
+        rows = list(result)
+        builtin_by_id = {row.id: row.builtin for row in rows}
         missing = set(role_ids) - set(builtin_by_id)
         if missing:
             raise NotFoundError(f"Roles not found: {sorted(missing)}")
         builtin = sorted(role_id for role_id, kind in builtin_by_id.items() if kind != RoleBuiltin.CUSTOM)
         if builtin:
             raise ValidationError(f"Builtin roles cannot be assigned to a membership: {builtin}", field="role_ids")
+        mirror = sorted(row.id for row in rows if row.system_key == ROLE_SYSTEM_KEY_ISSUE_MIRROR)
+        if mirror:
+            raise ValidationError(
+                f"The Issue mirror role is given by the repository settings only: {mirror}", field="role_ids"
+            )
 
     async def _find_member_row(
         self,
@@ -1118,6 +1146,7 @@ class ProjectService:
         )
         existing = result.scalar_one_or_none()
 
+        changed = enabled != (existing is not None)
         if enabled and existing is None:
             session.add(EnabledModule(project_id=project.id, name=module_name))
             # Auto-create Wiki record when wiki module is enabled
@@ -1130,6 +1159,9 @@ class ProjectService:
             await session.delete(existing)
 
         await session.flush()
+        if changed and module_name == ISSUE_MODULE:
+            # Live grants need issue tracking on: re-read the project's grants once this commits.
+            access_changed(session, project_id=project.id)
 
     async def set_modules(
         self,

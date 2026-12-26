@@ -159,39 +159,41 @@
 
 {% if user is defined and user and user.is_admin %}
 <div class="sp-scrim" x-show="showCreateSub" x-cloak x-transition.opacity @click="showCreateSub = false"></div>
-<div class="sp-modal" x-show="showCreateSub" x-cloak @click.stop x-data='projectCreateModal({ parentKey: {{ project.key | tojson }}, i18n: {{ {
+<div class="sp-modal" x-show="showCreateSub" x-cloak @click.stop
+     role="dialog" aria-modal="true" aria-labelledby="sp-nsp-title" x-dialog="showCreateSub"
+     x-data='projectCreateModal({ parentKey: {{ project.key | tojson }}, i18n: {{ {
        "createFailed": _("Failed to create project"),
        "connectFailed": _("Unable to connect.")
      } | tojson }} })'>
     <div class="sp-modal-header">
-      <h2>{% trans %}New Subproject{% endtrans %}</h2>
-      <button class="sp-modal-close" @click="showCreateSub = false">&times;</button>
+      <h2 id="sp-nsp-title">{% trans %}New Subproject{% endtrans %}</h2>
+      <button type="button" class="sp-modal-close" @click="showCreateSub = false" aria-label="{{ _('Close') }}">&times;</button>
     </div>
     <form @submit.prevent="submit()">
       <div class="sp-modal-body">
+        <div x-show="error" class="flash flash-error sp-mb-md" role="alert" x-text="error"></div>
         <div class="sp-info-banner">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-14 sp-icon-inline-baseline"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>
           {% trans %}Parent project:{% endtrans %} <strong>{{ project.name }}</strong> ({{ project.key }})
         </div>
         <div class="form-group sp-form-group-mb-lg">
-          <label class="form-label">{% trans %}Name{% endtrans %}</label>
-          <input class="form-input" type="text" x-model="name" @input="onNameInput()" required autofocus placeholder="{% trans %}My Subproject{% endtrans %}">
+          <label class="form-label" for="sp-nsp-name">{% trans %}Name{% endtrans %}</label>
+          <input class="form-input" id="sp-nsp-name" type="text" x-model="name" @input="onNameInput()" required autofocus placeholder="{% trans %}My Subproject{% endtrans %}">
         </div>
         <div class="sp-form-cols-2">
           <div class="form-group">
-            <label class="form-label">{% trans %}Identifier{% endtrans %}</label>
-            <input class="form-input" type="text" x-model="identifier" required placeholder="my-subproject">
+            <label class="form-label" for="sp-nsp-identifier">{% trans %}Identifier{% endtrans %}</label>
+            <input class="form-input" id="sp-nsp-identifier" type="text" x-model="identifier" required placeholder="my-subproject">
           </div>
           <div class="form-group">
-            <label class="form-label">{% trans %}Key{% endtrans %}</label>
-            <input class="form-input sp-text-upper" type="text" x-model="key" required placeholder="MYSUB">
+            <label class="form-label" for="sp-nsp-key">{% trans %}Key{% endtrans %}</label>
+            <input class="form-input sp-text-upper" id="sp-nsp-key" type="text" x-model="key" required placeholder="MYSUB">
           </div>
         </div>
         <div class="form-group">
-          <label class="form-label">{% trans %}Description{% endtrans %} <span class="sp-text-muted-normal">({% trans %}optional{% endtrans %})</span></label>
-          <textarea class="form-input" x-model="description" rows="3" placeholder="{% trans %}What is this subproject about?{% endtrans %}"></textarea>
+          <label class="form-label" for="sp-nsp-description">{% trans %}Description{% endtrans %} <span class="sp-text-muted-normal">({% trans %}optional{% endtrans %})</span></label>
+          <textarea class="form-input" id="sp-nsp-description" x-model="description" rows="3" placeholder="{% trans %}What is this subproject about?{% endtrans %}"></textarea>
         </div>
-        <div x-show="error" class="flash flash-error sp-mt-md" x-text="error"></div>
       </div>
       <div class="sp-modal-footer">
         <button class="sp-btn sp-btn-ghost" type="button" @click="showCreateSub = false">{% trans %}Cancel{% endtrans %}</button>

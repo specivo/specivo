@@ -1,0 +1,78 @@
+"""Mirrored forge issues: which Specivo issue mirrors which issue of a connected repository.
+
+One row per (project, provider, host, forge issue id). The row is claimed
+(inserted) before the Specivo issue is created, in the same transaction, so a
+second delivery for the same forge issue waits on the unique key and then
+finds the finished link instead of creating a second issue.
+
+The row outlives the issue and the integration on purpose:
+
+- deleting the Specivo issue sets ``issue_id`` to null, and the trigger
+  ``trg_mirrored_issues_issue_deleted`` (migration 0231) clears the reporter
+  and the URL and sets ``link_state = 'issue_deleted'``, so a redelivery does
+  not bring the issue back;
+- disconnecting the repository sets ``integration_id`` to null, so
+  reconnecting it finds the old links.
+
+``project_id`` is the integration's project and never changes, even when the
+Specivo issue is moved later, so a move creates no second copy.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from specivo.models.base import Base, TimestampMixin
+
+LINK_LINKED = "linked"
+LINK_ISSUE_DELETED = "issue_deleted"
+LINK_STATES = (LINK_LINKED, LINK_ISSUE_DELETED)
+
+
+class MirroredIssue(Base, TimestampMixin):
+    """A forge issue and the Specivo issue that mirrors it.
+
+    ``external_id`` is the forge's issue id as text (not the number people
+    see). ``external_url`` is built from the host, the repository and the
+    number, never taken from the payload. ``reporter_login`` is a login that
+    matched GitHub's login pattern, else ``unknown``. ``applied`` keeps the
+    values last taken from the forge, for later updates.
+    """
+
+    __tablename__ = "mirrored_issues"
+    __table_args__ = (
+        Index("uq_mirrored_issues_project_external", "project_id", "provider", "host", "external_id", unique=True),
+        Index("uq_mirrored_issues_issue_id", "issue_id", unique=True, postgresql_where=text("issue_id IS NOT NULL")),
+        Index("ix_mirrored_issues_integration_id", "integration_id"),
+        # Search finds a linked issue by its forge number ("#8", "GitHub #8").
+        Index("ix_mirrored_issues_external_number", "external_number", postgresql_where=text("issue_id IS NOT NULL")),
+        CheckConstraint("link_state IN ('linked', 'issue_deleted')", name="ck_mirrored_issues_link_state"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # The unique key leads with project_id, so it also serves as the foreign key's index.
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    integration_id: Mapped[int | None] = mapped_column(
+        ForeignKey("repository_integrations.id", ondelete="SET NULL"), nullable=True
+    )
+    issue_id: Mapped[int | None] = mapped_column(ForeignKey("issues.id", ondelete="SET NULL"), nullable=True)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    host: Mapped[str] = mapped_column(String(255), nullable=False)
+    external_repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    external_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    external_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    repo_full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    external_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    reporter_login: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reporter_association: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    external_state: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    applied: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    link_state: Mapped[str] = mapped_column(String(20), nullable=False, default=LINK_LINKED, server_default=LINK_LINKED)
+
+    def __repr__(self) -> str:
+        return f"<MirroredIssue id={self.id} {self.repo_full_name}#{self.external_number} issue={self.issue_id}>"

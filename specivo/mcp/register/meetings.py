@@ -461,7 +461,9 @@ async def specivo_import_transcript(
     force flag. A flag is a confirmation, not a right: importing over a
     transcript with redactions needs an instance administrator in the
     browser, so over MCP it is always refused (transcript_redactions_forbidden),
-    whatever the flags. A file the parser cannot read
+    whatever the flags. Once a redaction of the meeting was purged, no import
+    is taken from anyone (transcript_purged_redactions), and a dry run answers
+    that refusal too. A file the parser cannot read
     returns its errors with line numbers as the answer, and nothing is stored.
     After an import, speaker labels are matched to people where the name is
     unambiguous; map the rest with specivo_meeting_speakers. An agent acting

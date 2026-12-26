@@ -179,7 +179,7 @@ def test_other_table_cells_split_as_before(row):
 def test_heading_link_keeps_its_anchor():
     html = render("# [[Heading Link]]")
     assert link("heading-link", "Heading Link") in html
-    assert 'id="heading-link"' in html
+    assert 'id="user-content-heading-link"' in html
 
 
 def test_issue_key_in_a_label_is_not_linked_twice():

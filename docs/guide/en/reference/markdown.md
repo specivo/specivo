@@ -59,6 +59,10 @@ you don't need the `[text](url)` form just to make an address clickable.
 To attach and embed an image on an issue or wiki page, upload it as an
 [attachment](../issues/attachments.md) first, then link to it.
 
+An image stored on another site is shown as a link to it, unless your administrator allows images
+from that site. This keeps readers' data away from other sites; see
+[External images](../install/external-images.md).
+
 ## Blockquotes
 
 ```markdown

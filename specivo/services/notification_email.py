@@ -55,28 +55,28 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
-from datetime import datetime
-from pathlib import Path
+from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from specivo.core import notification_templates as tpl
 from specivo.core.after_commit import AfterCommitQueue
-from specivo.core.app_url import public_url
-from specivo.core.i18n import LazyString, format_datetime_for, get_locale, recipient_locale
+from specivo.core.i18n import recipient_locale
+from specivo.core.mail_reply_token import issue as issue_reply_token
 from specivo.core.sql_ids import id_in
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal, JournalDetail
-from specivo.models.notification import Notification, NotificationKind, NotificationReason, category_for
+from specivo.models.notification import Notification, NotificationKind, category_for
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services.channels.base import NotificationChannel, NotificationPayload
+from specivo.services.mail_reply_settings import ReplyTokenSettings, get_reply_token_settings
+from specivo.services.notification_email_payload import IssueMail, MailEvent, build_payload
+from specivo.services.notification_email_payload import issue_url as issue_url
+from specivo.services.permission_service import Permission, clear_role_cache, projects_granting
 
 logger = logging.getLogger(__name__)
 
@@ -100,167 +100,6 @@ _ATTACHMENT = "attachment"
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="notification-mail")
 _inflight: set[Future[None]] = set()
 _inflight_lock = threading.Lock()
-
-_EMAIL_TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates" / "_shared"
-_email_env = Environment(
-    loader=FileSystemLoader(str(_EMAIL_TEMPLATES_DIR)),
-    # HTML bodies are escaped, plain-text (.txt) bodies are not.
-    autoescape=select_autoescape(default_for_string=True),
-)
-
-#: The lead line and the payload title of each kind; anything else reads "Updated by".
-_TEXTS: dict[str, tuple[LazyString, LazyString]] = {
-    NotificationKind.MENTION: (tpl.MENTION_EMAIL_LEAD, tpl.MENTION_IN_APP_TITLE),
-    NotificationKind.ASSIGNMENT: (tpl.ASSIGNMENT_EMAIL_LEAD, tpl.ASSIGNMENT_IN_APP_TITLE),
-    NotificationKind.COMMENT: (tpl.COMMENT_EMAIL_LEAD, tpl.COMMENT_IN_APP_TITLE),
-}
-
-
-def issue_url(issue_key: str, journal_id: int | None = None) -> str | None:
-    """The public link to an issue, or to one of its comments, built from ``APP_URL``.
-
-    ``None`` when ``APP_URL`` has no host (see ``specivo.core.app_url.public_url``).
-    """
-    anchor = f"#journal-{int(journal_id)}" if journal_id is not None else ""
-    return public_url(f"/issue/{quote(issue_key, safe='')}/{anchor}")
-
-
-# ---------------------------------------------------------------------------
-# The mail
-# ---------------------------------------------------------------------------
-
-
-@dataclass(slots=True)
-class MailEvent:
-    """One event of a mail. ``comment_text`` is set (possibly empty) when the event is a comment."""
-
-    actor_name: str | None
-    occurred_at: datetime
-    journal_id: int | None = None
-    comment_text: str | None = None
-    attachment_names: list[str] = field(default_factory=list)
-
-    @property
-    def has_comment(self) -> bool:
-        return self.journal_id is not None and self.comment_text is not None
-
-
-@dataclass(slots=True)
-class IssueMail:
-    """One recipient's mail about one notification row: the events not mailed yet, oldest first.
-
-    ``kind`` picks the lead line and the ``X-Specivo-Event`` header.
-    ``event_count`` is the number of new events, which may exceed the events
-    the row still keeps (``omitted`` is the difference). ``actor_names`` are
-    the names of the new events' actors the recipient may see, newest first;
-    ``hidden_actors`` counts the others.
-    """
-
-    kind: str
-    reason: str
-    to_email: str
-    timezone: str | None
-    issue_id: int
-    issue_key: str
-    issue_subject: str
-    project_id: int
-    actor_id: int | None
-    events: list[MailEvent]
-    event_count: int = 1
-    actor_names: list[str] = field(default_factory=list)
-    hidden_actors: int = 0
-
-    @property
-    def omitted(self) -> int:
-        return max(0, self.event_count - len(self.events))
-
-
-def _render_email(template_name: str, **context: object) -> str:
-    """Render an email body from a Jinja2 template in ``_shared/email/``."""
-    template = _email_env.get_template(f"email/{template_name}")
-    return template.render(**context)
-
-
-def _event_lead(kind: str, actor_name: str | None) -> str:
-    lead, _title = _TEXTS.get(kind, (tpl.ISSUE_UPDATED_EMAIL_LEAD, tpl.ISSUE_UPDATED_IN_APP_TITLE))
-    return str(lead.format(actor_name=actor_name or str(tpl.SOMEONE)))
-
-
-def _grouped_lead(mail: IssueMail) -> str:
-    from specivo.services.notification_render import join_names
-
-    reply = mail.kind == NotificationKind.COMMENT and mail.reason == NotificationReason.REPLY
-    grouped = tpl.REPLY_GROUPED if reply else tpl.GROUPED.get(mail.kind, tpl.ISSUE_CHANGE_GROUPED)
-    return grouped.format(count=mail.event_count, actors=join_names(mail.actor_names, mail.hidden_actors))
-
-
-def build_payload(mail: IssueMail) -> NotificationPayload:
-    """The channel payload of *mail*, rendered in the active locale (wrap in ``recipient_locale``).
-
-    One event reads as the single event mail always has: what happened, when,
-    the issue, the comment and its files, a link. Several events start with
-    the grouped sentence and list each event. Everything user-supplied goes
-    into the HTML through the autoescaping template; the plain-text part is
-    rendered from its own template. The mail links to the first new comment
-    when there is one, else to the issue.
-    """
-    if not mail.events:
-        raise ValueError("a mail needs at least one event")
-    latest = mail.events[-1]
-    single = len(mail.events) == 1 and mail.omitted == 0
-    lead = _event_lead(mail.kind, latest.actor_name) if single else _grouped_lead(mail)
-    locale = get_locale()
-    events = [
-        {
-            "lead": _event_lead(mail.kind, e.actor_name),
-            "occurred_at": format_datetime_for(e.occurred_at, mail.timezone, locale),
-            "comment_text": e.comment_text if e.has_comment else None,
-            "attachment_names": list(e.attachment_names) if e.has_comment else [],
-        }
-        for e in mail.events
-    ]
-    first_comment = next((e for e in mail.events if e.has_comment), None)
-    url = issue_url(mail.issue_key, first_comment.journal_id if first_comment is not None else None)
-    actor_name = latest.actor_name or str(tpl.SOMEONE)
-    ctx = {"issue_key": mail.issue_key, "issue_subject": mail.issue_subject, "actor_name": actor_name}
-    body = {
-        "issue_key": mail.issue_key,
-        "issue_subject": mail.issue_subject,
-        "lead": lead,
-        "occurred_at": format_datetime_for(latest.occurred_at, mail.timezone, locale),
-        "events": events,
-        "several": not single,
-        "omitted": tpl.EMAIL_EARLIER_EVENTS.format(count=mail.omitted) if mail.omitted else None,
-        "attachments_label": str(tpl.EMAIL_ATTACHED_FILES),
-        "url": url,
-        "link_label": str(tpl.EMAIL_VIEW_COMMENT if first_comment is not None else tpl.EMAIL_VIEW_ISSUE),
-    }
-    _lead, title = _TEXTS.get(mail.kind, (tpl.ISSUE_UPDATED_EMAIL_LEAD, tpl.ISSUE_UPDATED_IN_APP_TITLE))
-    comments = [e for e in mail.events if e.has_comment]
-    last_comment = comments[-1] if comments else None
-    if last_comment is not None:
-        body_plain = last_comment.comment_text or ", ".join(last_comment.attachment_names)
-    else:
-        body_plain = mail.issue_subject
-    return NotificationPayload(
-        event_type=str(mail.kind),
-        entity_type="issue",
-        entity_id=mail.issue_id,
-        project_id=mail.project_id,
-        project_key=mail.issue_key.split("-")[0],
-        actor_name=actor_name,
-        actor_id=mail.actor_id or 0,
-        title=str(title.format(**ctx)),
-        body_plain=body_plain,
-        body_html=_render_email("issue_event.html", **body),
-        body_text=_render_email("issue_event.txt", **body),
-        issue_key=mail.issue_key,
-        issue_subject=mail.issue_subject,
-        comment_text=last_comment.comment_text if last_comment is not None else None,
-        entity_url=url,
-        event_text=lead,
-    )
-
 
 # ---------------------------------------------------------------------------
 # Who is mailed
@@ -377,7 +216,7 @@ async def claim_due(
     if not rows:
         return claim
 
-    mails = await build_mails(session, rows)
+    mails = await build_mails(session, rows, now=now)
     for row in rows:
         mail = mails.get(row.id)
         if mail is None:
@@ -412,7 +251,7 @@ def send(outgoing: Sequence[Outgoing]) -> tuple[int, list[Outgoing]]:
     for index, mail in enumerate(outgoing):
         try:
             channel.dispatch(mail.payload, {"email": mail.to_email})
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a single refusal must not block the rest of the batch
             if broker_down(exc):
                 logger.warning(
                     "Broker unreachable (%s): %d notification mail(s) stay due",
@@ -420,7 +259,11 @@ def send(outgoing: Sequence[Outgoing]) -> tuple[int, list[Outgoing]]:
                     len(outgoing) - index,
                 )
                 return sent, list(outgoing[index:])
-            logger.exception("Could not queue the notification mail of row %s; it is skipped", mail.row_id)
+            logger.error(
+                "Could not queue the notification mail of row %s (%s); it is skipped",
+                mail.row_id,
+                type(exc).__name__,
+            )
             continue
         sent += 1
     return sent, []
@@ -480,9 +323,6 @@ async def sweep(
     loaded for an earlier batch (an issue, a journal, a user, a role) is
     reused, so a change made meanwhile is respected.
     """
-    from specivo.services.enabled_module_cache import clear_module_cache
-    from specivo.services.permission_service import clear_role_cache
-
     started = clock()
     sent = 0
     for _ in range(max_batches):
@@ -490,7 +330,6 @@ async def sweep(
         sent += result.sent
         session.expunge_all()
         clear_role_cache(session)
-        clear_module_cache(session)
         if result.stopped or result.selected < batch_size or clock() - started >= budget_seconds:
             break
     return sent
@@ -528,7 +367,7 @@ def _actor_ids(events: Iterable[dict[str, Any]]) -> list[int]:
 
 
 async def build_mails(
-    session: AsyncSession, rows: Sequence[Notification]
+    session: AsyncSession, rows: Sequence[Notification], *, now: datetime | None = None
 ) -> dict[int, tuple[str, str | None, IssueMail]]:
     """``{row id: (address, language, mail)}`` for the rows of *rows* that should be mailed now.
 
@@ -540,7 +379,7 @@ async def build_mails(
     not with its rows. A row whose mail cannot be put together is logged and
     left out.
     """
-    todo: list[tuple[Notification, int, list[dict[str, Any]]]] = []
+    todo: list[_PendingMail] = []
     for row in rows:
         if row.issue_id is None or not wants_mail(row):
             continue
@@ -575,6 +414,7 @@ async def build_mails(
             )
         ).all()
     }
+    clear_role_cache(session)
     keep = await _still_qualify(session, [row for row, _, _ in todo], issues)
     todo = [t for t in todo if t[0].id in keep]
     if not todo:
@@ -586,61 +426,147 @@ async def build_mails(
     )
     private_ok = await _private_note_readers(session, users, issues, todo, journals)
 
+    at = now or utcnow()
+    candidates = _projects_by_recipient(todo, issues)
+    reply = await _reply_delivery(session, users, candidates, at)
+    mirrors = await _mirror_origins(session, {row.issue_id for row, _, events in todo if _about_creation(row, events)})
+    assembly = _MailAssembly(journals, files, private_ok, reply, at, mirrors)
+
     out: dict[int, tuple[str, str | None, IssueMail]] = {}
     for row, count, events in todo:
         try:
-            out[row.id] = _assemble(
-                row,
-                count,
-                events,
-                users[row.user_id],
-                issues[row.issue_id],  # type: ignore[index]
-                journals,
-                files,
-                actor_names.get(row.user_id, {}),
-                private_ok,
-            )
+            issue, _ = issues[row.issue_id]  # type: ignore[index]
+            user = users[row.user_id]
+            actors = actor_names.get(user.id, {})
+            mail = _assemble((row, count, events), user, issue, actors, assembly)
+            assembly.add_reply_token(mail, user, events)
+            out[row.id] = (user.email, user.language, mail)
         except Exception:  # one bad row must not hold back the others
             logger.exception("Could not build the notification mail of row %s; it is skipped", row.id)
     return out
 
 
+_PendingMail = tuple[Notification, int, list[dict[str, Any]]]
+_ProjectsByRecipient = dict[int, dict[int, Project]]
+
+
+@dataclass(slots=True)
+class _ReplyDelivery:
+    settings: ReplyTokenSettings
+    allowed: set[tuple[int, int]]
+
+
+@dataclass(slots=True)
+class _MailAssembly:
+    journals: dict[int, Journal]
+    files: dict[int, list[str]]
+    private_ok: set[tuple[int, int]]
+    reply: _ReplyDelivery | None
+    now: datetime
+    mirrors: dict[int, tuple[str, str, str]] = field(default_factory=dict)
+
+    def add_reply_token(self, mail: IssueMail, user: User, events: list[dict[str, Any]]) -> None:
+        if self.reply is None or (user.id, mail.project_id) not in self.reply.allowed:
+            return
+        if _contains_private_note(events, self.journals):
+            return
+        first = mail.first_comment
+        journal_id = (first.journal_id or 0) if first is not None else 0
+        mail.reply_token = issue_reply_token(
+            user.id,
+            mail.issue_id,
+            journal_id,
+            user.mail_reply_epoch,
+            self.now.astimezone(UTC).date(),
+            self.reply.settings.keys,
+        )
+        mail.reply_address_template = self.reply.settings.address_template
+
+
+async def _mirror_origins(session: AsyncSession, issue_ids: set[int | None]) -> dict[int, tuple[str, str, str]]:
+    """``{issue id: (provider label, reporter login, link)}`` of the mirrored issues among *issue_ids*: one query."""
+    ids = {i for i in issue_ids if i is not None}
+    if not ids:
+        return {}
+    from specivo.services.issue_mirror.links import origins_for_mail
+
+    return await origins_for_mail(session, ids)
+
+
+def _contains_private_note(events: list[dict[str, Any]], journals: dict[int, Journal]) -> bool:
+    # Check before redaction so a private note never enables replies, even when its text was left out.
+    return any(journals[jid].is_private for jid in _journal_ids(events) if jid in journals)
+
+
+def _projects_by_recipient(
+    todo: Sequence[_PendingMail], issues: dict[int, tuple[Issue, Project]]
+) -> _ProjectsByRecipient:
+    projects: _ProjectsByRecipient = defaultdict(dict)
+    for row, _, _ in todo:
+        project = issues[row.issue_id][1]  # type: ignore[index]
+        projects[row.user_id][project.id] = project
+    return projects
+
+
+async def _reply_delivery(
+    session: AsyncSession, users: dict[int, User], candidates: _ProjectsByRecipient, now: datetime
+) -> _ReplyDelivery | None:
+    try:
+        settings = await get_reply_token_settings(session)
+    except ValueError:
+        logger.warning("Invalid reply-token settings; notification mail will be sent without reply addresses")
+        return None
+    if not settings.enabled or not settings.reply_enabled or not settings.address_template:
+        return None
+
+    # The batch equivalent of the comment API's permission check, once per recipient.
+    allowed: set[tuple[int, int]] = set()
+    for uid, projects in candidates.items():
+        user = users[uid]
+        if user.locked_until is not None and user.locked_until > now:
+            continue
+        enabled = [project for project in projects.values() if settings.project_enabled(project.settings)]
+        if enabled:
+            permitted = await projects_granting(session, user, enabled, Permission.ADD_ISSUE_NOTES)
+            allowed.update((uid, pid) for pid in permitted)
+    return _ReplyDelivery(settings, allowed)
+
+
 def _assemble(
-    row: Notification,
-    count: int,
-    events: list[dict[str, Any]],
-    user: User,
-    found: tuple[Issue, Project],
-    journals: dict[int, Journal],
-    files: dict[int, list[str]],
-    actors: dict[int, str],
-    private_ok: set[tuple[int, int]],
-) -> tuple[str, str | None, IssueMail]:
-    issue, project = found
-    reads_private = (user.id, project.id) in private_ok
-    mail_events = [_mail_event(row, issue, user, e, journals, files, actors, reads_private) for e in events] or [
-        MailEvent(actor_name=None, occurred_at=row.last_event_at)
-    ]
+    pending: _PendingMail, user: User, issue: Issue, actors: dict[int, str], assembly: _MailAssembly
+) -> IssueMail:
+    row, count, events = pending
+    reads_private = (user.id, issue.project_id) in assembly.private_ok
+    mail_events = [
+        _mail_event(row, issue, user, event, actors, assembly, private_ok=reads_private) for event in events
+    ] or [MailEvent(actor_name=None, occurred_at=row.last_event_at)]
     newest_first = list(dict.fromkeys(reversed(_actor_ids(events))))
-    return (
-        user.email,
-        user.language,
-        IssueMail(
-            kind=row.kind,
-            reason=row.reason,
-            to_email=user.email,
-            timezone=user.timezone,
-            issue_id=issue.id,
-            issue_key=issue.display_key,
-            issue_subject=issue.subject,
-            project_id=issue.project_id,
-            actor_id=row.actor_id,
-            events=mail_events,
-            event_count=count,
-            actor_names=[actors[i] for i in newest_first if i in actors],
-            hidden_actors=sum(1 for i in newest_first if i not in actors),
-        ),
+    return IssueMail(
+        kind=row.kind,
+        reason=row.reason,
+        to_email=user.email,
+        timezone=user.timezone,
+        issue_id=issue.id,
+        issue_key=issue.display_key,
+        issue_subject=issue.subject,
+        project_id=issue.project_id,
+        actor_id=row.actor_id,
+        events=mail_events,
+        event_count=count,
+        actor_names=[actors[i] for i in newest_first if i in actors],
+        hidden_actors=sum(1 for i in newest_first if i not in actors),
+        mirror=assembly.mirrors.get(issue.id) if _about_creation(row, events) else None,
     )
+
+
+def _about_creation(row: Notification, events: list[dict[str, Any]]) -> bool:
+    """Whether the mail tells of the issue's creation: a new issue, or an event without a journal.
+
+    Creating an issue writes no journal, so the assignee's assignment at
+    creation is one; a later change has its journal. A mirrored issue's
+    mail of its creation names where it came from and who opened it there.
+    """
+    return row.kind == NotificationKind.NEW_ISSUE or any(event.get("journal_id") is None for event in events)
 
 
 async def _still_qualify(
@@ -704,14 +630,14 @@ def _mail_event(
     issue: Issue,
     reader: User,
     event: dict[str, Any],
-    journals: dict[int, Journal],
-    files: dict[int, list[str]],
     actors: dict[int, str],
+    assembly: _MailAssembly,
+    *,
     private_ok: bool,
 ) -> MailEvent:
     actor_id = event.get("actor_id")
     journal_id = event.get("journal_id")
-    journal = journals.get(int(journal_id)) if journal_id is not None else None
+    journal = assembly.journals.get(int(journal_id)) if journal_id is not None else None
     if journal is not None and (
         journal.issue_id != issue.id or (journal.is_private and journal.user_id != reader.id and not private_ok)
     ):
@@ -725,14 +651,14 @@ def _mail_event(
         occurred_at=_at(event.get("at"), row.last_event_at),
         journal_id=journal.id if with_comment and journal is not None else None,
         comment_text=(journal.notes or "") if with_comment and journal is not None else None,
-        attachment_names=list(files.get(journal.id, [])) if with_comment and journal is not None else [],
+        attachment_names=list(assembly.files.get(journal.id, [])) if with_comment and journal is not None else [],
     )
 
 
 async def _visible_actor_names(
     session: AsyncSession,
     recipients: dict[int, User],
-    todo: Sequence[tuple[Notification, int, list[dict[str, Any]]]],
+    todo: Sequence[_PendingMail],
 ) -> dict[int, dict[int, str]]:
     """``{recipient id: {actor id: name}}`` for the actors each recipient may list; the others are "Someone".
 
@@ -774,7 +700,7 @@ async def _private_note_readers(
     session: AsyncSession,
     users: dict[int, User],
     issues: dict[int, tuple[Issue, Project]],
-    todo: Sequence[tuple[Notification, int, list[dict[str, Any]]]],
+    todo: Sequence[_PendingMail],
     journals: dict[int, Journal],
 ) -> set[tuple[int, int]]:
     """``(user id, project id)`` where the recipient may read private notes; only asked where one is in the mail.
@@ -782,8 +708,6 @@ async def _private_note_readers(
     One ``projects_granting`` call per recipient with such a note, for all of
     their projects in the batch.
     """
-    from specivo.services.permission_service import Permission, projects_granting
-
     wanted: dict[int, dict[int, Project]] = defaultdict(dict)
     for row, _count, events in todo:
         for journal_id in _journal_ids(events):

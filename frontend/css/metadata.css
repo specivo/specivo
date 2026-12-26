@@ -54,7 +54,6 @@
 .sp-modal-close { background: none; border: none; cursor: pointer; color: var(--sp-text-muted); padding: 4px; border-radius: 4px; display: flex; align-items: center; justify-content: center; }
 .sp-modal-close:hover { background: var(--sp-bg-input); color: var(--sp-text-primary); }
 .sp-modal-close svg { width: 18px; height: 18px; }
-.sp-modal-body { padding: var(--sp-space-xl); overflow-y: auto; flex: 1; }
 .sp-modal-footer { display: flex; justify-content: flex-end; gap: var(--sp-space-sm); padding: var(--sp-space-lg) var(--sp-space-xl); border-top: 1px solid var(--sp-border); }
 
 /* Confirm modal (smaller) */

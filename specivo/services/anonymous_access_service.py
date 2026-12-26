@@ -47,6 +47,7 @@ from specivo.core.exceptions import AppError, PermissionDeniedError
 from specivo.models.project import Project
 from specivo.models.setting import Setting
 from specivo.models.user import User
+from specivo.realtime.control import access_changed
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.key_access_widening import adds_permissions, refuse_key_widening_access
 from specivo.services.permission_service import ANONYMOUS_PERMISSION_CEILING
@@ -134,6 +135,8 @@ async def set_anonymous_permissions(
 
     project.anonymous_permissions = new
     await session.flush()
+    # A signed-in non-member's live grant may rest on the anonymous role alone.
+    access_changed(session, project_id=project.id)
     await _audit.log_project_anonymous_permissions_change(
         session=session,
         user_id=actor.id,
@@ -202,6 +205,9 @@ async def apply_imported_anonymous_permissions(
 
     project.anonymous_permissions = new
     await session.flush()
+    # The switch is off, so no grant reads this yet; sent so that every write
+    # to the list re-reads the grants, whatever the switch does later.
+    access_changed(session, project_id=project.id)
     await _audit.log_project_anonymous_permissions_change(
         session=session,
         user_id=actor.id,
@@ -225,7 +231,8 @@ async def clear_anonymous_permissions_for_private(
     Call it before ``is_public`` is set to false, in the same transaction, so
     the list is already empty when the project stops being public and
     ``ck_projects_anonymous_permissions_public`` holds at every flush. Does
-    nothing, and audits nothing, when the list is already empty.
+    nothing, and audits nothing, when the list is already empty. Sends no
+    ``access_changed``: the caller sends one for the visibility change.
     """
     await lock_anonymous_access(session)
     await session.refresh(project, attribute_names=["anonymous_permissions"])
@@ -368,6 +375,8 @@ async def set_anonymous_access_enabled(
             raise AnonymousAccessConfirmationStaleError(projects)
 
     await _settings.set_many(session, {ANONYMOUS_ACCESS_SETTING_KEY: _ENABLED_VALUE if enabled else _DISABLED_VALUE})
+    # Every opted-in project's anonymous role turns on or off at once.
+    access_changed(session)
     await _audit.log_anonymous_access_switch_change(
         session=session,
         user_id=actor.id,

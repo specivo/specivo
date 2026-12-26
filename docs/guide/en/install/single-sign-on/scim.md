@@ -203,7 +203,8 @@ belong to system accounts.
 ### Existing accounts
 
 Most installs already have accounts when SCIM is turned on. When the IdP creates a user and an
-account with the same email address (ignoring case) already exists, Specivo links that account
+account with the same email address (ignoring the case of ASCII letters; a Unicode domain and its IDNA
+`xn--` form count as one) already exists, Specivo links that account
 instead of creating a second one, but only when the provider's **Existing accounts** setting is
 **Link automatically by verified email (never for administrators)**. That is the same choice that
 lets sign-in link existing accounts ([Linking an existing account](index.md#linking-an-existing-account));

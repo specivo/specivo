@@ -1,0 +1,9 @@
+Date: Tue, 01 Dec 2026 09:30:00 +0000
+To: specivo+abc123@example.com
+Authentication-Results: mx.attacker.example.net; dmarc=pass header.from=example.com; dkim=pass header.d=example.com; spf=pass smtp.mailfrom=alex@example.com
+From: Alex Doe <alex@example.com>
+Subject: Re: [ACME-1] Login page
+Message-ID: <ar-foreign-1@mail.example.net>
+Content-Type: text/plain; charset=utf-8
+
+Hello.

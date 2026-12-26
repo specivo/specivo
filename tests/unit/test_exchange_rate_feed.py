@@ -219,6 +219,61 @@ async def test_host_names_resolving_to_internal_addresses_are_refused(address: s
         )
 
 
+# Resolver replies and literals are both checked before the transport is called.
+_EMBEDDED_OR_LOCAL_IPV6 = [
+    pytest.param("::ffff:7f00:1", id="mapped"),
+    pytest.param("::a00:1", id="compatible"),
+    pytest.param("64:ff9b::7f00:1", id="nat64"),
+    pytest.param("64:ff9b:1::a00:1", id="nat64-local-use"),
+    pytest.param("2002:a00:1::", id="6to4"),
+    pytest.param("fec0::a00:1", id="site-local"),
+]
+
+
+@pytest.mark.parametrize("address", _EMBEDDED_OR_LOCAL_IPV6)
+@pytest.mark.parametrize("literal", [False, True], ids=["dns", "literal"])
+async def test_fetch_refuses_embedded_or_local_ipv6(address: str, literal: bool) -> None:
+    url = f"https://[{address}]/daily.xml" if literal else "https://rates.example.com/daily.xml"
+    with pytest.raises(FeedError, match="cannot be used"):
+        await fetch_feed(
+            url,
+            transport=httpx.MockTransport(_never_called),
+            resolver=_resolver({"rates.example.com": [address]}),
+            allow_private=False,
+        )
+
+
+@pytest.mark.parametrize("address", ["::a9fe:a9fe", "2002:a9fe:a9fe::"])
+async def test_private_network_opt_in_still_refuses_embedded_metadata(address: str) -> None:
+    with pytest.raises(FeedError, match="cannot be used"):
+        await fetch_feed(
+            "https://rates.example.com/daily.xml",
+            transport=httpx.MockTransport(_never_called),
+            resolver=_resolver({"rates.example.com": [address]}),
+            allow_private=True,
+        )
+
+
+@pytest.mark.parametrize(("address", "allow_private"), [("64:ff9b::5db8:d70e", False), ("64:ff9b::a00:1", True)])
+async def test_fetch_pins_the_original_ipv6_address(address: str, allow_private: bool) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=ECB_XML)
+
+    await fetch_feed(
+        "https://rates.example.com/daily.xml",
+        transport=httpx.MockTransport(handler),
+        resolver=_resolver({"rates.example.com": [address]}),
+        allow_private=allow_private,
+    )
+    [request] = seen
+    assert request.url.host == address
+    assert request.headers["host"] == "rates.example.com"
+    assert request.extensions["sni_hostname"] == "rates.example.com"
+
+
 async def test_private_networks_can_be_allowed_but_metadata_never() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=ECB_XML)

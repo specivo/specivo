@@ -8,6 +8,10 @@ from specivo.web.pages.admin_agent_issues import router as admin_agent_issue_pag
 from specivo.web.pages.admin_ai_model_prices import router as admin_ai_model_price_pages
 from specivo.web.pages.admin_audit import router as admin_audit_pages
 from specivo.web.pages.admin_exchange_rates import router as admin_exchange_rate_pages
+from specivo.web.pages.admin_external_images import router as admin_external_images_pages
+from specivo.web.pages.admin_inbound_mail import router as admin_inbound_mail_pages
+from specivo.web.pages.admin_inbound_mail_messages import router as admin_inbound_mail_message_pages
+from specivo.web.pages.admin_inbound_mail_sources import router as admin_inbound_mail_source_pages
 from specivo.web.pages.admin_meeting_media import router as admin_meeting_media_pages
 from specivo.web.pages.admin_roles import router as admin_role_pages
 from specivo.web.pages.admin_settings import router as admin_settings_pages
@@ -29,6 +33,7 @@ from specivo.web.pages.dashboard import router as dashboard_pages
 from specivo.web.pages.decision_actions import router as decision_action_pages
 from specivo.web.pages.decisions import router as decision_pages
 from specivo.web.pages.email_change import router as email_change_pages
+from specivo.web.pages.external_image_copies import router as external_image_copies_pages
 from specivo.web.pages.glossary import router as glossary_pages
 from specivo.web.pages.glossary_actions import router as glossary_action_pages
 from specivo.web.pages.hermes_receivers import router as hermes_receiver_pages
@@ -113,12 +118,17 @@ web_router.include_router(search_pages)
 web_router.include_router(admin_pages)
 web_router.include_router(admin_audit_pages)
 web_router.include_router(admin_settings_pages)
+web_router.include_router(admin_external_images_pages)
+web_router.include_router(external_image_copies_pages)
 web_router.include_router(admin_agent_issue_pages)
 web_router.include_router(admin_role_pages)
 web_router.include_router(admin_sso_pages)
 web_router.include_router(admin_exchange_rate_pages)
 web_router.include_router(admin_meeting_media_pages)
 web_router.include_router(admin_speech_pages)
+web_router.include_router(admin_inbound_mail_pages)
+web_router.include_router(admin_inbound_mail_source_pages)
+web_router.include_router(admin_inbound_mail_message_pages)
 web_router.include_router(admin_ai_model_price_pages)
 web_router.include_router(ai_subscription_pages)
 web_router.include_router(ai_company_plan_pages)
