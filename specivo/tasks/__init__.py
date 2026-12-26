@@ -369,9 +369,10 @@ def _bootstrap_worker(**_kwargs) -> None:
 
 @worker_process_init.connect
 def _bootstrap_worker_process(**_kwargs) -> None:
-    """Install plugin registries in a child that started with a fresh interpreter."""
+    """Install plugin and channel registries in a child that started with a fresh interpreter."""
     if not MEDIA_WORKER and not _worker_plugins_loaded:
         _load_worker_plugins()
+        _register_channels()
 
 
 def _register_channels() -> None:

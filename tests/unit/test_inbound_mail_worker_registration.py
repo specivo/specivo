@@ -24,6 +24,7 @@ def _check_pool_child(start_method):
     from celery.concurrency.prefork import process_initializer
     from celery.signals import worker_process_init
 
+    from specivo.services.channels.registry import get_channel
     from specivo.services.inbound_mail.registry import get_handler, handlers
     from specivo.tasks import celery_app
 
@@ -34,6 +35,7 @@ def _check_pool_child(start_method):
     handler = get_handler("plugin_echo")
     assert handler is not None, "The plugin handler is missing after Celery pool initialization"
     assert get_handler("reply") is not None
+    assert get_channel("email") is not None, "The e-mail channel is missing after Celery pool initialization"
     assert [entry.key for entry in handlers()].count("plugin_echo") == 1
     if start_method == "fork":
         assert handler is inherited
