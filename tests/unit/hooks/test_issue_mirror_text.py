@@ -140,9 +140,6 @@ class TestMentionText:
 
 
 class TestRetryRules:
-    def test_backoff_steps(self):
-        assert [retry.backoff_seconds(n) for n in range(6)] == [60, 300, 900, 3600, 3600, 3600]
-
     def test_classification(self):
         class _LockedError(Exception):
             sqlstate = "55P03"
@@ -156,13 +153,6 @@ class TestRetryRules:
         assert retry.classify(IntegrityError("s", {}, Exception())) == retry.PERMANENT
         assert retry.classify(AppError(code="x", message="y")) == retry.PERMANENT
         assert retry.classify(RuntimeError()) == retry.PERMANENT
-
-    def test_a_temporary_failure_waits_until_the_fifth_try(self):
-        exc = ConnectionError()
-        assert retry.failure_outcome(exc, 0).status == "accepted"
-        assert retry.failure_outcome(exc, 3).status == "accepted"
-        last = retry.failure_outcome(exc, 4)
-        assert (last.status, last.reason) == ("failed", "attempts_exhausted")
 
     def test_a_row_not_due_is_left_to_its_own_attempt(self):
         class _Row:

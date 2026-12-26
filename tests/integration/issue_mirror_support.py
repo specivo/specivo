@@ -205,3 +205,13 @@ async def delivery_row(db: AsyncSession, row_id: int) -> RepositoryDelivery:
 
 async def git_user(db: AsyncSession) -> User:
     return (await db.execute(select(User).where(User.login == "$git"))).scalar_one()
+
+
+def errors(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ``errors`` list of an error answer."""
+    return list(body.get("errors") or [])
+
+
+def error_fields(body: dict[str, Any]) -> list[str]:
+    """The ``field`` of each error of an error answer, in order."""
+    return [str(error.get("field")) for error in errors(body)]

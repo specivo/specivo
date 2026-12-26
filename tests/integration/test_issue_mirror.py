@@ -13,19 +13,23 @@ from specivo.core.utils import utcnow
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.repository import RepositoryDelivery, RepositoryIntegration
+from specivo.models.user import User
 from specivo.models.watcher import Watcher
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import processing
 from specivo.services.repository_delivery_retry import claim_due
 from specivo.services.repository_hooks import process_delivery
 from specivo.testing.sql_recorder import recorded_statements
-from tests.fixtures.forge_hooks import commit, issues_payload, push_payload
+from tests.factories.user import UserFactory
+from tests.fixtures.forge_hooks import REPO, commit, issues_payload, push_payload
 from tests.integration import issue_mirror_support as support
 from tests.integration.issue_mirror_support import (
+    block,
     connect,
     deliver,
     delivery_row,
     git_user,
+    grant,
     mirrored_issues,
     post_issue,
     repositories_path,
@@ -40,6 +44,15 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 
 class _DeadlockError(Exception):
     sqlstate = "40P01"
+
+
+class _WorkerKilledError(BaseException):
+    """A worker killed mid-try (out of memory, SIGKILL): nothing below it gets to record anything."""
+
+
+async def _make_due(db, row_id: int) -> None:
+    await db.execute(update(RepositoryDelivery).where(RepositoryDelivery.id == row_id).values(next_attempt_at=utcnow()))
+    await db.commit()
 
 
 def _deadlock() -> OperationalError:
@@ -278,7 +291,7 @@ class TestRetry:
         monkeypatch.setattr(processing, "_create_issue", _flaky)
         await deliver(client, db_session, mirror, integration, issues_payload(), queued)
         row = await delivery_row(db_session, queued[-1])
-        assert (row.status, row.reason, row.attempts) == ("accepted", "temporary_error", 0)
+        assert (row.status, row.reason, row.attempts) == ("accepted", "temporary_error", 1)
         assert row.next_attempt_at is not None and row.next_attempt_at > utcnow() + timedelta(seconds=30)
         assert await mirrored_issues(db_session, mirror.project) == []
         assert await db_session.scalar(select(func.count()).select_from(MirroredIssue)) == 0
@@ -328,7 +341,7 @@ class TestRetry:
             await process_delivery(db_session, row_id, attempt)
             await db_session.commit()
         row = await delivery_row(db_session, row_id)
-        assert (row.status, row.reason, row.attempts) == ("failed", "attempts_exhausted", 4)
+        assert (row.status, row.reason, row.attempts, row.payload) == ("failed", "attempts_exhausted", 5, None)
         assert "Gave up after 5 attempts" in (row.detail or "")
 
     async def test_a_claim_of_a_used_up_row_fails_it(self, client, db_session, mirror):
@@ -341,7 +354,7 @@ class TestRetry:
             delivery_id="used-up",
             event="push",
             status="accepted",
-            attempts=4,
+            attempts=5,
             next_attempt_at=utcnow() - timedelta(minutes=1),
             detail="Processing failed: OperationalError.",
         )
@@ -351,6 +364,82 @@ class TestRetry:
         await db_session.commit()
         await db_session.refresh(row)
         assert (row.status, row.reason) == ("failed", "attempts_exhausted")
+
+    async def test_claims_while_no_worker_runs_use_up_no_attempt(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 202
+        row_id = queued[-1]
+        for _ in range(8):  # The sweeper queues it again and again; no task ever runs.
+            await _make_due(db_session, row_id)
+            assert await claim_due(db_session) == [(row_id, 0)]
+            await db_session.commit()
+        row = await delivery_row(db_session, row_id)
+        assert (row.status, row.attempts) == ("accepted", 0)
+        # The lease keeps a lagging sweeper off for at least the sweep age.
+        assert row.next_attempt_at is not None and row.next_attempt_at > utcnow() + timedelta(seconds=290)
+        assert await claim_due(db_session) == []
+        await db_session.commit()
+
+    async def test_a_stale_task_with_an_old_attempt_number_does_nothing(
+        self, client, db_session, mirror, queued, monkeypatch
+    ):
+        integration = await connect(client, db_session, mirror)
+
+        async def _always(*_args, **_kwargs):
+            raise _deadlock()
+
+        monkeypatch.setattr(processing, "_create_issue", _always)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        row_id = queued[-1]
+        # The first try failed and waits; a duplicate of the first task (attempt 0) comes late.
+        assert await process_delivery(db_session, row_id, 0) is None
+        assert await process_delivery(db_session, row_id) is None
+        row = await delivery_row(db_session, row_id)
+        assert (row.status, row.attempts) == ("accepted", 1)
+
+    async def test_a_try_that_dies_still_counts_and_the_row_ends(self, client, db_session, mirror, queued, monkeypatch):
+        integration = await connect(client, db_session, mirror)
+
+        async def _killed(*_args, **_kwargs):
+            raise _WorkerKilledError
+
+        monkeypatch.setattr(processing, "_create_issue", _killed)
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 202
+        await db_session.commit()
+        row_id = queued[-1]
+        for attempt in range(5):
+            # The worker dies mid-try: no failure is recorded, the session is thrown away.
+            with pytest.raises(_WorkerKilledError):
+                await process_delivery(db_session, row_id, attempt)
+            await db_session.rollback()
+            row = await delivery_row(db_session, row_id)
+            assert (row.status, row.attempts) == ("accepted", attempt + 1)
+            # The lease runs out; the sweeper takes it again.
+            await _make_due(db_session, row_id)
+            claimed = await claim_due(db_session)
+            await db_session.commit()
+            assert claimed == ([(row_id, attempt + 1)] if attempt < 4 else [])
+        row = await delivery_row(db_session, row_id)
+        assert (row.status, row.reason, row.attempts, row.payload) == ("failed", "attempts_exhausted", 5, None)
+
+    async def test_a_failure_that_cannot_be_classified_is_still_recorded(
+        self, client, db_session, mirror, queued, monkeypatch
+    ):
+        integration = await connect(client, db_session, mirror)
+
+        async def _always(*_args, **_kwargs):
+            raise _deadlock()
+
+        def _broken(_exc):
+            raise TypeError("classify is broken")
+
+        monkeypatch.setattr(processing, "_create_issue", _always)
+        monkeypatch.setattr(retry, "classify", _broken)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        row = await delivery_row(db_session, queued[-1])
+        assert (row.status, row.reason, row.attempts, row.payload) == ("failed", "permanent_error", 1, None)
 
     async def test_a_lost_push_is_swept_while_issues_wait_for_the_hour(self, client, db_session, mirror):
         from tests.fixtures.forge_hooks import make_integration
@@ -380,7 +469,7 @@ class TestRetry:
         )
         db_session.add_all([lost, waiting])
         await db_session.commit()
-        assert await claim_due(db_session) == [(lost.id, 1)]
+        assert await claim_due(db_session) == [(lost.id, 0)]
 
 
 class TestHourlyLimit:
@@ -406,9 +495,9 @@ class TestHourlyLimit:
             update(RepositoryDelivery).where(RepositoryDelivery.id == row.id).values(next_attempt_at=utcnow())
         )
         await db_session.commit()
-        assert await claim_due(db_session) == [(row.id, 1)]
+        assert await claim_due(db_session) == [(row.id, 0)]
         await db_session.commit()
-        await process_delivery(db_session, row.id, 1)
+        await process_delivery(db_session, row.id, 0)
         await db_session.commit()
         assert len(await mirrored_issues(db_session, mirror.project)) == 1
 
@@ -425,9 +514,88 @@ class TestHourlyLimit:
         await deliver(client, db_session, mirror, integration, issues_payload(), queued)
         first = await delivery_row(db_session, queued[-1])
         assert first.status == "accepted"
-        await deliver(client, db_session, mirror, integration, issues_payload(number=9, issue_id=9), queued)
+        later = issues_payload(number=9, issue_id=9)
+        await deliver(client, db_session, mirror, integration, later, queued, delivery="ghm-backlog-9")
         second = await delivery_row(db_session, queued[-1])
         assert (second.status, second.reason, second.payload) == ("ignored", "backlog_full", None)
+
+        # Dropped unjudged, so a redelivery from the forge is taken in again.
+        async def _free(_integration_id):
+            return None
+
+        monkeypatch.setattr(processing, "ISSUE_MIRROR_BACKLOG_MAX", 50)
+        monkeypatch.setattr(processing, "_spend_budget", _free)
+        result = await deliver(client, db_session, mirror, integration, later, queued, delivery="ghm-backlog-9")
+        assert queued[-1] == second.id
+        assert result is not None and result.status == "processed"
+
+    async def test_a_redelivery_after_mirroring_was_off_is_taken_in(self, client, db_session, mirror, queued):
+        integration = await connect(
+            client, db_session, mirror, mirror_block={"enabled": False, "tracker_id": mirror.tracker.id}
+        )
+        resp = await post_issue(client, mirror, integration, issues_payload(), delivery="ghm-off-1")
+        assert resp.status_code in (200, 202), resp.text
+        await db_session.commit()
+        first = (
+            await db_session.execute(select(RepositoryDelivery).where(RepositoryDelivery.delivery_id == "ghm-off-1"))
+        ).scalar_one()
+        assert (first.status, first.reason) == ("ignored", "mirroring_off")
+        resp = await client.patch(
+            f"{repositories_path(mirror.project)}{integration.id}/",
+            json={"settings": {"issue_mirror": block(mirror)}},
+            headers=mirror.headers,
+        )
+        assert resp.status_code == 200, resp.text
+        await db_session.refresh(integration)
+        result = await deliver(client, db_session, mirror, integration, issues_payload(), queued, delivery="ghm-off-1")
+        assert result is not None and result.status == "processed"
+        assert len(await mirrored_issues(db_session, mirror.project)) == 1
+
+    async def test_a_try_that_rolls_back_takes_back_its_budget(self, client, db_session, mirror, queued, monkeypatch):
+        from specivo.core.config import get_settings
+        from specivo.core.redis import get_redis
+
+        monkeypatch.setattr(get_settings(), "rate_limit_enabled", True)
+        integration = await connect(client, db_session, mirror)
+        key = f"rl:{processing.BUDGET_PREFIX}:{integration.id}"
+        redis = await get_redis()
+        await redis.delete(key)
+
+        async def _fails(*_args, **_kwargs):
+            raise _deadlock()
+
+        monkeypatch.setattr(processing, "_create_issue", _fails)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        assert await redis.zcard(key) == 0
+        monkeypatch.undo()
+        monkeypatch.setattr(get_settings(), "rate_limit_enabled", True)
+        await _make_due(db_session, queued[-1])
+        await process_delivery(db_session, queued[-1], 1)
+        await db_session.commit()
+        assert await redis.zcard(key) == 1
+        await redis.delete(key)
+
+    @pytest.mark.parametrize("off", ["limits", "valkey"])
+    async def test_without_limits_or_valkey_the_issue_goes_through(
+        self, client, db_session, mirror, queued, monkeypatch, off
+    ):
+        from specivo.core.config import get_settings
+
+        if off == "limits":
+            monkeypatch.setattr(get_settings(), "rate_limit_enabled", False)
+        else:
+            from redis.exceptions import ConnectionError as RedisConnectionError
+
+            async def _down():
+                raise RedisConnectionError("Valkey is down")
+
+            monkeypatch.setattr(get_settings(), "rate_limit_enabled", True)
+        integration = await connect(client, db_session, mirror)
+        if off == "valkey":
+            # After the login: token checks need Valkey; the hook and the budget let the issue through without it.
+            monkeypatch.setattr("specivo.core.redis.get_redis", _down)
+        result = await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        assert result is not None and result.status == "processed"
 
     async def test_turning_mirroring_off_drops_waiting_deliveries(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)
@@ -457,13 +625,155 @@ class TestHourlyLimit:
 
 
 class TestQueries:
+    """Statements per mirrored issue: fixed whatever the notify list, and little over a plain create."""
+
+    _STATEMENTS = 44
+    # Over a plain create: the delivery row (lock, the committed start, the lock again, the result: 4),
+    # lock_timeout (1), $git and its roles (2), the link (claim, issue id, source ref: 3), the assignee
+    # check (1), the notify list as watchers (visibility: 3, insert: 1).
+    _OVER_CREATE = 15
+
+    async def _people(self, db, mirror, count: int) -> list[int]:
+        ids = [mirror.alice.id]
+        for n in range(count - 1):
+            person = UserFactory.build(login=f"ghm_reader{n}", email=f"reader{n}@example.com")
+            db.add(person)
+            await db.flush()
+            await grant(db, person, mirror.project, mirror.reader_role)
+        await db.commit()
+        rows = await db.execute(select(User.id).where(User.login.like("ghm_reader%")))
+        return ids + list(rows.scalars())
+
     @pytest.mark.usefixtures("pinned_lookup_cache")
-    async def test_mirroring_an_issue_runs_a_fixed_number_of_statements(self, client, db_session, mirror, queued):
-        integration = await connect(client, db_session, mirror)
+    @pytest.mark.parametrize("people", [1, 5])
+    async def test_mirroring_an_issue_runs_a_fixed_number_of_statements(
+        self, client, db_session, mirror, queued, people
+    ):
+        notify = await self._people(db_session, mirror, people)
+        chosen = block(mirror, notify_user_ids=notify, assignee_id=mirror.bob.id)
+        integration = await connect(client, db_session, mirror, mirror_block=chosen)
         resp = await post_issue(client, mirror, integration, issues_payload())
         assert resp.status_code == 202
+        await db_session.commit()
         with recorded_statements(db_session) as statements:
             result = await process_delivery(db_session, queued[-1])
         await db_session.commit()
         assert result is not None and result.status == "processed"
-        assert len(statements) == 38, "\n".join(statements)
+        assert len(statements) == self._STATEMENTS, f"{len(statements)}\n" + "\n".join(statements)
+
+    @pytest.mark.usefixtures("pinned_lookup_cache")
+    async def test_mirroring_costs_little_over_a_plain_create(self, client, db_session, mirror, queued):
+        from specivo.schemas.issue import IssueCreate
+        from specivo.services.issue_service import CreateChecks, IssueService
+
+        git = await git_user(db_session)
+        integration = await connect(client, db_session, mirror, mirror_block=block(mirror, assignee_id=mirror.bob.id))
+        await db_session.refresh(mirror.project)
+        data = IssueCreate(
+            project_key=mirror.project.key,
+            tracker_id=mirror.tracker.id,
+            subject="A plain issue",
+            description="Created directly.",
+            assigned_to_id=mirror.bob.id,
+        )
+        with recorded_statements(db_session) as plain:
+            await IssueService().create(
+                db_session,
+                mirror.project,
+                data,
+                git,
+                checks=CreateChecks(privacy_permission=False, assignee=False, workflow=False),
+                watch_author=False,
+                notify_user_ids=[mirror.alice.id, mirror.bob.id],
+            )
+        await db_session.commit()
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 202
+        await db_session.commit()
+        with recorded_statements(db_session) as mirrored:
+            result = await process_delivery(db_session, queued[-1])
+        await db_session.commit()
+        assert result is not None and result.status == "processed"
+        assert len(mirrored) - len(plain) <= self._OVER_CREATE, f"{len(mirrored)} vs {len(plain)}\n" + "\n".join(
+            mirrored
+        )
+
+
+class TestAddressChange:
+    """A changed address ends waiting deliveries that would now be read as another repository's."""
+
+    async def _waiting(self, db, integration) -> tuple[int, int]:
+        now = utcnow()
+        rows = [
+            RepositoryDelivery(
+                integration_id=integration.id,
+                provider="github",
+                delivery_id=f"waiting-{event}",
+                event=event,
+                status="accepted",
+                payload=issues_payload() if event == "issues" else push_payload("github", [commit("w", "No refs")]),
+                received_at=now,
+                next_attempt_at=now + timedelta(minutes=30),
+            )
+            for event in ("push", "issues")
+        ]
+        db.add_all(rows)
+        await db.commit()
+        return rows[0].id, rows[1].id
+
+    async def _change(self, client, mirror, integration, body):
+        resp = await client.patch(
+            f"{repositories_path(mirror.project)}{integration.id}/", json=body, headers=mirror.headers
+        )
+        assert resp.status_code == 200, resp.text
+
+    async def test_a_new_url_for_the_same_repository_ends_only_waiting_issues(self, client, db_session, mirror):
+        integration = await connect(client, db_session, mirror)
+        push_id, issues_id = await self._waiting(db_session, integration)
+        owner, name = REPO.split("/")
+        await self._change(
+            client,
+            mirror,
+            integration,
+            {
+                "repo_full_name": f"{owner.upper()}/{name}",
+                "repo_url": f"https://git.example.org/{owner.upper()}/{name}",
+            },
+        )
+        db_session.expire_all()
+        push, issues = await delivery_row(db_session, push_id), await delivery_row(db_session, issues_id)
+        assert push.status == "accepted" and push.payload is not None
+        assert (issues.status, issues.payload) == ("ignored", None)
+
+    async def test_another_repository_ends_every_waiting_delivery(self, client, db_session, mirror):
+        integration = await connect(client, db_session, mirror)
+        push_id, issues_id = await self._waiting(db_session, integration)
+        await self._change(
+            client,
+            mirror,
+            integration,
+            {"repo_full_name": "example-org/elsewhere", "repo_url": "https://forge.example.com/example-org/elsewhere"},
+        )
+        db_session.expire_all()
+        for row_id in (push_id, issues_id):
+            row = await delivery_row(db_session, row_id)
+            assert (row.status, row.payload) == ("ignored", None)
+
+    async def test_rotating_the_secret_forgets_the_verified_repository(self, client, db_session, mirror):
+        integration = await connect(client, db_session, mirror)
+        integration_id = integration.id
+        await db_session.execute(
+            update(RepositoryIntegration)
+            .where(RepositoryIntegration.id == integration_id)
+            .values(external_repo_id="123")
+        )
+        await db_session.commit()
+        resp = await client.post(
+            f"{repositories_path(mirror.project)}{integration_id}/rotate-secret/", headers=mirror.headers
+        )
+        assert resp.status_code == 200, resp.text
+        db_session.expire_all()
+        stored = await db_session.scalar(
+            select(RepositoryIntegration.external_repo_id).where(RepositoryIntegration.id == integration_id)
+        )
+        assert stored is None

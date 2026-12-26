@@ -59,9 +59,9 @@ def _project(connection: Connection, key: str) -> int:
     return connection.scalar(
         text(
             "INSERT INTO projects (name, identifier, key, path, is_public, status, issue_sequence, settings) "
-            "VALUES (:k, lower(:k), :k, lower(:k), false, 1, 0, '{}'::jsonb) RETURNING id"
+            "VALUES (:name, :ident, :k, :p, false, 1, 0, '{}'::jsonb) RETURNING id"
         ),
-        {"k": key},
+        {"name": key, "ident": key.lower(), "k": key, "p": key.lower()},
     )
 
 

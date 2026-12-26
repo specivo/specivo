@@ -23,6 +23,7 @@ from tests.integration.issue_mirror_support import (
     block,
     connect,
     deliver,
+    error_fields,
     git_user,
     mirrored_issues,
     post_issue,
@@ -52,11 +53,6 @@ async def _patch(client, world, integration, body):
     return await client.patch(f"{repositories_path(world.project)}{integration.id}/", json=body, headers=world.headers)
 
 
-def _field(resp) -> str | None:
-    body = resp.json()
-    return body.get("field") or (body.get("error") or {}).get("field") or str(body)
-
-
 class TestSettings:
     async def test_a_patch_without_the_block_keeps_it(self, client, db_session, mirror):
         integration = await connect(client, db_session, mirror)
@@ -73,7 +69,7 @@ class TestSettings:
         integration = await connect(client, db_session, mirror)
         resp = await _patch(client, mirror, integration, {"settings": {"issue_mirror": None}})
         assert resp.status_code == 422
-        assert "settings.issue_mirror" in _field(resp)
+        assert error_fields(resp.json()) == ["settings.issue_mirror"]
 
     @pytest.mark.parametrize(
         ("changes", "path"),
@@ -89,17 +85,17 @@ class TestSettings:
         integration = await connect(client, db_session, mirror, mirror_block={"enabled": False})
         resp = await _patch(client, mirror, integration, {"settings": {"issue_mirror": block(mirror, **changes)}})
         assert resp.status_code == 422
-        assert path in resp.text
+        assert error_fields(resp.json()) == [path]
 
     async def test_a_provider_without_issues_is_refused(self, client, db_session, mirror):
         body = await connect(client, db_session, mirror, provider="gitlab", expect=422)
-        assert "settings.issue_mirror.enabled" in str(body)
+        assert error_fields(body) == ["settings.issue_mirror.enabled"]
 
     async def test_a_tracker_without_a_default_status_is_refused(self, client, db_session, mirror):
         mirror.tracker.default_status_id = None
         await db_session.commit()
         body = await connect(client, db_session, mirror, expect=422)
-        assert "settings.issue_mirror.tracker_id" in str(body)
+        assert error_fields(body) == ["settings.issue_mirror.tracker_id"]
 
     async def test_a_person_who_cannot_see_the_issues_is_refused(self, client, db_session, mirror):
         outsider = UserFactory.build(login="ghm_outsider")
@@ -112,7 +108,7 @@ class TestSettings:
             mirror_block=block(mirror, notify_user_ids=[mirror.alice.id, outsider.id]),
             expect=422,
         )
-        assert "settings.issue_mirror.notify_user_ids.1" in str(body)
+        assert error_fields(body) == ["settings.issue_mirror.notify_user_ids.1"]
 
     async def test_an_assignee_git_cannot_assign_is_refused(self, client, db_session, mirror):
         outsider = UserFactory.build(login="ghm_far")
@@ -121,7 +117,7 @@ class TestSettings:
         body = await connect(
             client, db_session, mirror, mirror_block=block(mirror, assignee_id=outsider.id), expect=422
         )
-        assert "settings.issue_mirror.assignee_id" in str(body)
+        assert error_fields(body) == ["settings.issue_mirror.assignee_id"]
 
     async def test_choosing_private_needs_the_privacy_permission(self, client, db_session, mirror):
         role = (await db_session.execute(select(Role).where(Role.name == "Ghm Manager"))).scalar_one()
@@ -131,7 +127,7 @@ class TestSettings:
 
         clear_role_cache(db_session)
         body = await connect(client, db_session, mirror, mirror_block=block(mirror, private=True), expect=422)
-        assert "settings.issue_mirror.private" in str(body)
+        assert error_fields(body) == ["settings.issue_mirror.private"]
 
     async def test_an_agent_whose_person_cannot_set_privacy_is_refused(self, client, db_session, mirror):
         # The person manages the project but may not set issue privacy; the agent may.
@@ -153,7 +149,7 @@ class TestSettings:
         as_agent = replace(mirror, headers={"Authorization": f"Bearer {raw}"})
 
         body = await connect(client, db_session, as_agent, mirror_block=block(mirror, private=True), expect=422)
-        assert "settings.issue_mirror.private" in str(body)
+        assert error_fields(body) == ["settings.issue_mirror.private"]
         # The tracker's own default needs no privacy permission: the same agent saves it.
         assert await connect(client, db_session, as_agent, mirror_block=block(mirror))
 
@@ -242,7 +238,7 @@ class TestGitMembership:
             headers=mirror.headers,
         )
         assert resp.status_code == 422, resp.text
-        assert "role_ids" in resp.text
+        assert error_fields(resp.json()) == ["role_ids"]
 
 
 class TestStatusAndReading:
@@ -329,6 +325,18 @@ class TestNotifications:
         payload = build_payload(mail)
         assert "Opened on GitHub by casey-example, not a member of this instance" in payload.body_text
         assert "Opened on GitHub by casey-example" in payload.body_html
+
+    async def test_the_assignees_mail_says_who_opened_it_too(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror, mirror_block=block(mirror, assignee_id=mirror.bob.id))
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        row = (await db_session.execute(select(Notification).where(Notification.user_id == mirror.bob.id))).scalar_one()
+        assert row.kind == "assignment"
+        from specivo.services.notification_email import build_mails
+        from specivo.services.notification_email_payload import build_payload
+
+        built = await build_mails(db_session, [row])
+        _address, _language, mail = built[row.id]
+        assert "Opened on GitHub by casey-example, not a member of this instance" in build_payload(mail).body_text
 
 
 class TestImages:

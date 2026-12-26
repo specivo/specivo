@@ -234,7 +234,7 @@ async def test_every_filter_combination(
     # The active tab, the active chips and the hidden inputs carry the view.
     assert re.search(rf'data-notif-tab="{state}" aria-current="page"', html)
     assert len(re.findall(r'aria-current="page"', html)) == 1
-    for k in ("mention", "assignment", "comment", "status_change", "issue_change"):
+    for k in ("mention", "assignment", "comment", "status_change", "issue_change", "new_issue"):
         active = re.search(rf'data-notif-chip="{k}" aria-current="true"', html) is not None
         assert active == (k in kind_list), k
     for k in kind_list:
@@ -245,7 +245,7 @@ async def test_every_filter_combination(
 
     # Every chip toggles its kind and keeps the state and the project; no link carries a cursor.
     chip_hrefs = re.findall(r'href="([^"]+)" data-notif-chip="(\w+)"', html)
-    assert len(chip_hrefs) == 5
+    assert len(chip_hrefs) == 6
     for href, k in chip_hrefs:
         href = unescape(href)
         assert ("kind=" + k in href) == (k not in kind_list), (k, href)
@@ -347,7 +347,14 @@ async def test_counts_by_kind_and_unread_tab(
 ) -> None:
     html = (await auth_client.get(PAGE)).text
     counts = dict(re.findall(r'data-notif-kind-count="(\w+)"[^>]*>.*?</span>(\d+)</span>', html))
-    assert counts == {"mention": "0", "assignment": "1", "comment": "2", "status_change": "0", "issue_change": "0"}
+    assert counts == {
+        "mention": "0",
+        "assignment": "1",
+        "comment": "2",
+        "status_change": "0",
+        "issue_change": "0",
+        "new_issue": "0",
+    }
     assert re.search(r'data-notif-kind-count="mention" hidden', html)
     assert re.search(r"data-notif-unread-total><span[^>]*>: </span>3</span>", html)
 

@@ -278,7 +278,7 @@ class TestSweepAndRetention:
         ]
         db_session.add_all(rows)
         await db_session.commit()
-        assert await claim_due(db_session) == [(rows[0].id, 1)]
+        assert await claim_due(db_session) == [(rows[0].id, 0)]
 
     async def test_purge_drops_rows_past_retention(self, db_session, setup):
         integration = await make_integration(db_session, setup["parent"])
