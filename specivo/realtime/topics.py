@@ -117,8 +117,11 @@ class Grant:
     of the own-issue rule, as of the resolution. They have no defaults, so a
     grant never treats an agent's authorship as a person's by omission.
     ``visibility`` is the user's own. ``person_id`` / ``person_visibility``
-    are set for an agent whose reads its person binds (not an administrator):
-    the person's visibility, checked with the person's own issues on top.
+    are set for an agent whose reads its person binds: the person's
+    visibility, checked with the person's own issues on top. Both are None
+    when nobody binds the user (a person, an autonomous agent) or the person
+    is an administrator. They have no defaults either, so a grant never skips
+    the person's check by omission.
     """
 
     topic: str
@@ -129,8 +132,8 @@ class Grant:
     resolved_at: datetime
     is_agent: bool
     works_for_id: int | None
-    person_id: int | None = None
-    person_visibility: Visibility | None = None
+    person_id: int | None
+    person_visibility: Visibility | None
 
     def is_stale(self, now: datetime, max_age_seconds: float) -> bool:
         return (now - self.resolved_at).total_seconds() > max_age_seconds
@@ -147,7 +150,7 @@ class Refusal:
     reason: str
 
 
-def _at(visibility: Visibility, is_private: bool, own: bool) -> bool:
+def _passes_level(visibility: Visibility, is_private: bool, own: bool) -> bool:
     if visibility == "all_with_private":
         return True
     if visibility == "all":
@@ -167,13 +170,13 @@ def _visible(
         and authored_by[0] == user_id
         and authorship_counts(is_agent=grant.is_agent, works_for_id=grant.works_for_id, on_behalf_of_id=authored_by[1])
     )
-    if not _at(grant.visibility, is_private, own):
+    if not _passes_level(grant.visibility, is_private, own):
         return False
     if grant.person_visibility is None:
         return True
     # The person's own issues: a person's authorship always counts.
     person_own = grant.person_id in user_ids or (authored_by is not None and authored_by[0] == grant.person_id)
-    return _at(grant.person_visibility, is_private, person_own)
+    return _passes_level(grant.person_visibility, is_private, person_own)
 
 
 def audience_allows(grant: Grant, user_id: int, audience: Audience | None) -> bool:

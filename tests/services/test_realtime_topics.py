@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.member import Member, MemberRole
 from specivo.models.role import Role
-from specivo.realtime.topics import Grant, Refusal, authorise, parse_topic, reauthorise
+from specivo.realtime.events import Audience
+from specivo.realtime.topics import Grant, Refusal, audience_allows, authorise, parse_topic, reauthorise
 from specivo.services.permission_service import clear_role_cache
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -239,6 +240,12 @@ class TestAgentWorkingForAPerson:
         # The agent's own visibility, with its person's checked on top of it.
         assert isinstance(grant, Grant) and grant.visibility == "all"
         assert (grant.person_id, grant.person_visibility) == (world["own_reader"].id, "own")
+        # A public issue of someone else: the agent's role shows it, its person's does not.
+        others = Audience(project_id=world["project"].id, is_private=False, user_ids=[world["reader"].id])
+        assert audience_allows(grant, agent.id, others) is False
+        # One assigned to the person is the person's own.
+        persons = Audience(project_id=world["project"].id, is_private=False, user_ids=[world["own_reader"].id])
+        assert audience_allows(grant, agent.id, persons) is True
 
         agent.works_for_id = world["outsider"].id
         await db_session.commit()

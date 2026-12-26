@@ -412,12 +412,18 @@ async def test_issue_list_statement_count_does_not_change(
 # ---------------------------------------------------------------------------
 
 
-async def _assigned_agents(db: AsyncSession, w: World, person: str) -> tuple[Issue, User, User]:
-    """Two agents of *person* with a role showing only public and own issues; a private issue assigned to the first."""
-    role = await db.scalar(select(Role).where(Role.name == "VPI Plain"))
-    assert role is not None
+async def _assigned_agents(
+    db: AsyncSession, w: World, person: str, sibling_role: str = "VPI Plain"
+) -> tuple[Issue, User, User]:
+    """Two agents of *person*; a private issue assigned to the first.
+
+    The first has a role showing only public and own issues, the second
+    (the sibling) *sibling_role*.
+    """
     agents = []
-    for n in (1, 2):
+    for n, name in ((1, "VPI Plain"), (2, sibling_role)):
+        role = await db.scalar(select(Role).where(Role.name == name))
+        assert role is not None
         agent = await _person(db, w, f"agent{n}_of_{person}", works_for_id=w.users[person].id)
         await _join(db, w.project, [role], user=agent)
         agents.append(agent)
@@ -462,3 +468,20 @@ async def test_agent_assigned_a_private_issue_is_judged_like_its_reads(
     assert await _reads(db_session, issue, sibling) == (False, False, False)
     assert recipients == ({assignee.id} if assignee_sees else set())
     assert pairs == ({(issue.id, assignee.id)} if assignee_sees else set())
+
+
+async def test_a_sibling_agent_holding_the_permission_gains_nothing_from_its_persons_agent(
+    db_session: AsyncSession, world: World
+) -> None:
+    """The person may not see others' private issues; the sibling may, and the issue is assigned to the first agent.
+
+    The first agent's assignment is not its person's own, so the person does
+    not see the issue and the sibling, bound to the person, does not either.
+    """
+    issue, assignee, sibling = await _assigned_agents(db_session, world, "plain", sibling_role="VPI Holder")
+    recipients = {u.id for u in await _svc.users_who_can_view(db_session, issue, [sibling.id])}
+    pairs = await _svc.visible_pairs(db_session, [(issue, sibling.id)])
+
+    assert sibling.id not in recipients
+    assert (issue.id, sibling.id) not in pairs
+    assert await _reads(db_session, issue, sibling) == (False, False, False)
