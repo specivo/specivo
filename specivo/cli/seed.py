@@ -57,6 +57,7 @@ from specivo.models.time_entry import TimeEntryActivity
 from specivo.models.workflow import WorkflowTransition
 from specivo.search import vectors
 from specivo.services import embedding_model_drop
+from specivo.services.settings_service import lock_settings_writes
 
 logger = logging.getLogger(__name__)
 
@@ -547,6 +548,7 @@ async def seed_settings(session: AsyncSession) -> None:
         "avatar_color_palette": json.dumps(DEFAULT_AVATAR_PALETTE),
         "reporting_currency": DEFAULT_REPORTING_CURRENCY,
     }
+    await lock_settings_writes(session)
     for key, value in defaults.items():
         result = await session.execute(select(Setting).where(Setting.key == key))
         if result.scalar_one_or_none() is None:

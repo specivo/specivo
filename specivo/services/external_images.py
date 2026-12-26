@@ -48,6 +48,7 @@ from specivo.models.user import User
 from specivo.services.api_key_scope import is_global_admin
 from specivo.services.browser_session import require_browser_session
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.settings_service import lock_settings_writes
 
 logger = logging.getLogger(__name__)
 
@@ -443,6 +444,7 @@ async def set_policy(
     if not is_global_admin(actor):
         raise PermissionDeniedError("Only instance administrators can change the external images policy")
     new = ExternalImagesPolicy(mode, tuple(sites[:MAX_SITES]))
+    await lock_settings_writes(session)
     await session.execute(
         insert(Setting).values(key=SETTING_KEY, value=BLOCKED.to_json()).on_conflict_do_nothing(index_elements=["key"])
     )

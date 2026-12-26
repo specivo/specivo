@@ -26,6 +26,7 @@ from specivo.models.user_group import UserGroup, UserGroupMember
 from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import Permission, clear_role_cache
+from specivo.services.settings_service import lock_settings_writes
 from specivo.services.similar_issues import SIMILAR_ISSUES_SETTING_KEY
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
@@ -156,6 +157,7 @@ async def keys(client: AsyncClient, headers: dict[str, str], project_key: str = 
 
 
 async def set_instance(db: AsyncSession, value: str | None) -> None:
+    await lock_settings_writes(db)
     row = await db.scalar(select(Setting).where(Setting.key == SIMILAR_ISSUES_SETTING_KEY))
     if value is None:
         if row is not None:

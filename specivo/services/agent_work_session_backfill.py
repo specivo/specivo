@@ -76,6 +76,7 @@ from specivo.services.agent_work_session_service import (
     PROJECTION_VERSION,
     AgentWorkSessionService,
 )
+from specivo.services.settings_service import lock_settings_writes, upsert_settings
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Connection, Engine
@@ -232,14 +233,7 @@ def _forget_marker_cache() -> None:
 
 
 async def _set_setting(session: AsyncSession, key: str, value: str) -> None:
-    stmt = pg_insert(Setting).values(key=key, value=value)
-    await session.execute(
-        stmt.on_conflict_do_update(
-            index_elements=["key"],
-            set_={"value": value},
-            where=Setting.value.is_distinct_from(stmt.excluded.value),
-        )
-    )
+    await upsert_settings(session, {key: value}, only_if_changed=True)
 
 
 async def _load_cursor(factory: async_sessionmaker[AsyncSession]) -> Cursor:
@@ -258,6 +252,7 @@ async def _save_cursor(factory: async_sessionmaker[AsyncSession], cursor: Cursor
 async def _finish(factory: async_sessionmaker[AsyncSession]) -> None:
     """Set the marker to this code's version and drop the cursor, in one transaction."""
     async with factory() as session:
+        await lock_settings_writes(session)
         await _set_setting(session, MARKER_KEY, str(PROJECTION_VERSION))
         await session.execute(delete(Setting).where(Setting.key == CURSOR_KEY))
         await session.commit()

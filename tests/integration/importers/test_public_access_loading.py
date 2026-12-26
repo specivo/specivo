@@ -38,6 +38,7 @@ from specivo.services.anonymous_access_service import (
     lock_anonymous_access,
 )
 from specivo.services.security_audit_service import AuditEvent
+from specivo.services.settings_service import lock_settings_writes
 from tests.factories.project import ProjectFactory
 from tests.factories.user import UserFactory
 
@@ -204,6 +205,7 @@ async def _turn_switch_on(db_session) -> None:
     other writer, and two xdist workers doing so deadlock.
     """
     await lock_anonymous_access(db_session)
+    await lock_settings_writes(db_session)
     db_session.add(Setting(key=ANONYMOUS_ACCESS_SETTING_KEY, value="true"))
     await db_session.flush()
 

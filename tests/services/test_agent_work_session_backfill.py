@@ -53,6 +53,7 @@ from specivo.services.agent_work_session_backfill import (
 from specivo.services.agent_work_session_service import PROJECTION_VERSION, AgentWorkSessionService
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
+from specivo.services.settings_service import lock_settings_writes
 from specivo.tasks import agent_sessions as tasks
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
@@ -604,6 +605,7 @@ async def test_a_failed_rebuild_is_retried_once_at_the_end(
 
 async def test_a_stored_cursor_of_the_wrong_shape_starts_its_step_over(db_session: AsyncSession, world: World) -> None:
     await _entry(db_session, world, None, session_id="awbf-cursor")
+    await lock_settings_writes(db_session)
     db_session.add(
         Setting(key=CURSOR_KEY, value=json.dumps({"version": PROJECTION_VERSION, "phase": "sessions", "after": ["x"]}))
     )

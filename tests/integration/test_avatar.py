@@ -16,6 +16,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.setting import Setting
+from specivo.services.settings_service import lock_settings_writes
 from specivo.testing.factories.user import TEST_PASSWORD, UserFactory
 
 # ---------------------------------------------------------------------------
@@ -29,6 +30,7 @@ async def _upsert_palette(db_session: AsyncSession, value: str) -> None:
     """Upsert the avatar_color_palette setting (handles existing seed data)."""
     from sqlalchemy import select
 
+    await lock_settings_writes(db_session)
     result = await db_session.execute(select(Setting).where(Setting.key == "avatar_color_palette"))
     existing = result.scalar_one_or_none()
     if existing:
