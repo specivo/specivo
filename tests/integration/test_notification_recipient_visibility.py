@@ -50,7 +50,7 @@ from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
-from tests.factories.user import AdminUserFactory, UserFactory
+from tests.factories.user import AdminUserFactory, ServiceAccountFactory, UserFactory
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -488,6 +488,32 @@ async def test_batch_check_uses_a_constant_number_of_queries(db_session: AsyncSe
 
     few, few_queries = await count([u.id for u in extra[:2]])
     many, many_queries = await count([u.id for u in extra])
+
+    assert (few, many) == (2, 20)
+    assert many_queries == few_queries
+
+
+async def test_batch_check_with_agents_uses_a_constant_number_of_queries(db_session: AsyncSession, world: World):
+    # Each agent works for a different person, so each one's person is resolved too.
+    issue = await world.issue(db_session, private=False, watchers=())
+    agents: list[User] = []
+    for n in range(20):
+        person = await _user(db_session, f"nrv_person_{n}")
+        agent = ServiceAccountFactory.build(login=f"nrv_agent_{n}", status="active", works_for_id=person.id)
+        db_session.add(agent)
+        await db_session.flush()
+        for user in (person, agent):
+            await _member(db_session, world.project, user, world.role)
+        agents.append(agent)
+
+    async def count(user_ids: list[int]) -> tuple[int, int]:
+        clear_role_cache(db_session)
+        with recorded_statements(db_session) as statements:
+            allowed = await _issues.users_who_can_view(db_session, issue, user_ids)
+        return len(allowed), len(statements)
+
+    few, few_queries = await count([a.id for a in agents[:2]])
+    many, many_queries = await count([a.id for a in agents])
 
     assert (few, many) == (2, 20)
     assert many_queries == few_queries

@@ -21,6 +21,8 @@ applied to an event's :class:`~specivo.realtime.events.Audience`:
 
 * the audience's project must be the grant's project;
 * admin: always;
+* ``all_with_private`` (a role that also grants ``view_private_issues``,
+  ``issue_visibility_level.ALL_WITH_PRIVATE``): always;
 * ``all`` (which covers the role setting ``default``): the issue is not
   private, or it is the user's own (``specivo.services.issue_ownership``):
   its assignee or the person an agent created it for (the audience's
@@ -57,7 +59,7 @@ from specivo.realtime.envelope import REASON_FORBIDDEN, REASON_NOT_FOUND
 from specivo.realtime.events import TOPIC_ISSUE, TOPIC_PROJECT, Audience, issue_topic, project_topic, split_topic
 from specivo.services.issue_ownership import authorship_counts
 
-Visibility = Literal["all", "own"]
+Visibility = Literal["all_with_private", "all", "own"]
 TopicKind = Literal["project", "issue"]
 
 _PROJECT_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,127}$")
@@ -104,7 +106,7 @@ class Grant:
     ``topic`` is the internal topic the subscription routes on
     (``project:12`` or ``issue:345``); the other fields are the grant of the
     design: ``project_id`` (of the topic, or of the issue), ``is_admin``,
-    ``visibility`` (``all`` or ``own``), ``private_notes``
+    ``visibility`` (``all_with_private``, ``all`` or ``own``), ``private_notes``
     (``JournalService.can_view_private_notes``) and ``resolved_at``.
     ``is_agent`` / ``works_for_id`` describe the user for the authorship part
     of the own-issue rule, as of the resolution. They have no defaults, so a
@@ -147,6 +149,8 @@ def _visible(
         and authored_by[0] == user_id
         and authorship_counts(is_agent=grant.is_agent, works_for_id=grant.works_for_id, on_behalf_of_id=authored_by[1])
     )
+    if grant.visibility == "all_with_private":
+        return True
     if grant.visibility == "all":
         return not is_private or own
     return own
@@ -220,12 +224,13 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
 
 
 async def _bound_visibility(session: AsyncSession, user: User, project: Project) -> Visibility | None:
-    """*user*'s issue visibility on *project* ("own" or "all"), the stricter of its and its person's for an agent.
+    """*user*'s issue visibility on *project*, the stricter of its and its person's for an agent.
 
-    None when *user* (or the person an agent works for, or a person who is not
-    active) has no ``view_issues`` there.
+    ``all_with_private`` for the level ``ALL_WITH_PRIVATE``, ``own`` for
+    ``own``, ``all`` otherwise. None when *user* (or the person an agent works
+    for, or a person who is not active) has no ``view_issues`` there.
     """
-    from specivo.services import acting_principal
+    from specivo.services import acting_principal, issue_visibility_level
     from specivo.services.issue_service import IssueService
 
     issues = IssueService()
@@ -235,16 +240,16 @@ async def _bound_visibility(session: AsyncSession, user: User, project: Project)
         if binding.person is None:
             return None
         readers.append(binding.person)
-    visibility: Visibility = "all"
+    level: str | None = issue_visibility_level.ALL_WITH_PRIVATE
     for reader in readers:
         if reader is not user and reader.is_admin:
             continue
-        best = await issues._get_best_visibility(session, reader, project)
-        if best is None:
+        level = issue_visibility_level.stricter(level, await issues._get_best_visibility(session, reader, project))
+        if level is None:
             return None
-        if best == "own":
-            visibility = "own"
-    return visibility
+    if level == issue_visibility_level.ALL_WITH_PRIVATE:
+        return "all_with_private"
+    return "own" if level == "own" else "all"
 
 
 async def _issue_grant(session: AsyncSession, user: User, issue: Issue) -> Grant | None:

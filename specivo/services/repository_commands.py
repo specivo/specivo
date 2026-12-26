@@ -172,8 +172,9 @@ async def run_merge_automation(
     """Move *issue* to the merge status as ``$git``; returns ``moved`` or why not.
 
     The caller has checked :func:`merge_applies` and that the link qualified
-    at the merge. An issue ``$git`` may not see (a private one) is never
-    touched: no status check, note or move.
+    at the merge. A private issue is never touched, whatever role ``$git``
+    holds (a role with Full access would show it), and neither is any other
+    issue ``$git`` may not see: no status check, note or move.
     A move the update path refused (:func:`is_refusal`) writes a note on the
     issue saying why, unless *note* is false (the issue already has one).
     """
@@ -183,6 +184,8 @@ async def run_merge_automation(
 
     status_id = integration_settings(integration).merge_status_id
     assert status_id is not None  # merge_applies  # noqa: S101
+    if issue.is_private:
+        return "issue_not_visible"
     try:
         await IssueService().get_by_id(session, issue.id, user=git_user)
     except NotFoundError:

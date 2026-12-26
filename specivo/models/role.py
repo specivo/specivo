@@ -72,6 +72,8 @@ class Role(Base, TimestampMixin, LockVersionMixin):
     ``issues_visibility``:
     - ``"default"`` - non-private issues, plus the user's own private ones
     - ``"all"``     - currently the same as ``"default"``
+    - with ``"all"`` or ``"default"``, a role that also grants ``view_private_issues``
+      shows its members other people's private issues too (``issue_visibility_level``)
     - ``"own"``     - only the user's own issues: assigned to them, created for them by an agent
       (``Issue.on_behalf_of_id``), or authored by them; an agent's authorship counts only for
       the person it works for now (``specivo.services.issue_ownership``)

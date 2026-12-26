@@ -334,6 +334,18 @@ async def test_patch_non_member_ceiling_is_422(admin_client: AsyncClient, db_ses
     assert error["details"]["not_allowed"] == ["manage_members"]
 
 
+async def test_patch_non_member_view_private_issues_is_422(admin_client: AsyncClient, db_session: AsyncSession) -> None:
+    non_member = (await db_session.execute(select(Role).where(Role.builtin == RoleBuiltin.NON_MEMBER))).scalar_one()
+    resp = await admin_client.patch(
+        f"{URL}{non_member.id}/",
+        json={"lock_version": non_member.lock_version, "permissions": ["view_issues", "view_private_issues"]},
+    )
+    assert resp.status_code == 422
+    error = _error(resp)
+    assert error["code"] == "role_permission_not_allowed"
+    assert error["details"]["not_allowed"] == ["view_private_issues"]
+
+
 # ---------------------------------------------------------------------------
 # Move
 # ---------------------------------------------------------------------------

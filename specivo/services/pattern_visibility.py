@@ -7,7 +7,9 @@ project when:
 2. the reader holds ``view_issues`` there, and the pattern passes the reader's
    issue visibility (``IssueService._get_best_visibility``): at ``all`` or
    ``default`` a pattern that is not private, or a private one that is theirs;
-   at ``own`` only a pattern that is theirs. Theirs is
+   at ``own`` only a pattern that is theirs; a role that also shows other
+   people's private issues (``issue_visibility_level.ALL_WITH_PRIVATE``)
+   shows every pattern of the project. Theirs is
    ``issue_ownership.own_clause_on`` over the pattern's author, template
    assignee and the person the author worked for (``author_person_id``), the
    same rule the issue visibility applies. Administrators see every pattern
@@ -31,7 +33,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 
-from sqlalchemy import and_, false, or_, select
+from sqlalchemy import and_, false, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -39,7 +41,7 @@ from specivo.core.exceptions import NotFoundError
 from specivo.models.project import Project
 from specivo.models.recurring_pattern import RecurringPattern
 from specivo.models.user import User
-from specivo.services import acting_principal, issue_ownership
+from specivo.services import acting_principal, issue_ownership, issue_visibility_level
 from specivo.services.api_key_scope import acts_as_admin, project_in_scope
 from specivo.services.issue_service import IssueService
 
@@ -63,6 +65,8 @@ def own_patterns_clause(user: User) -> ColumnElement[bool]:
 
 def patterns_at_visibility(user: User, visibility: str | None) -> ColumnElement[bool]:
     """The patterns *user* sees at issue *visibility* (``IssueService._visibility_clause`` over patterns)."""
+    if visibility == issue_visibility_level.ALL_WITH_PRIVATE:
+        return true()
     if visibility in ("all", "default"):
         return or_(RecurringPattern.is_private.is_(False), own_patterns_clause(user))
     if visibility == "own":
