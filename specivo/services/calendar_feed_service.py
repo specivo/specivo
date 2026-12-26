@@ -59,7 +59,7 @@ from specivo.services.calendar_access import resolve_scope
 from specivo.services.calendar_model import SCOPE_ME, CalendarScope
 from specivo.services.ics_service import FeedOptions, parse_feed_kinds
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
-from specivo.services.settings_service import SettingsService
+from specivo.services.settings_service import SettingsService, lock_settings_writes
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -123,6 +123,7 @@ async def set_feeds_enabled(session: AsyncSession, enabled: bool, actor: User, r
     """
     if not is_global_admin(actor):
         raise PermissionDeniedError("Only instance administrators can turn calendar feeds on or off")
+    await lock_settings_writes(session)
     # Absent means on, so the row created to lock it says the same.
     await session.execute(
         insert(Setting).values(key=ENABLED_SETTING_KEY, value="true").on_conflict_do_nothing(index_elements=["key"])

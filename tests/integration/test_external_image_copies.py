@@ -22,6 +22,7 @@ from specivo.services import external_image_copies as copies
 from specivo.services import external_images as ei
 from specivo.services.external_image_keys import copy_key, copy_src
 from specivo.services.security_audit_service import AuditEvent
+from specivo.services.settings_service import lock_settings_writes
 from specivo.testing.conftest_base import only_own_audit_rows
 from specivo.web.pages import external_image_copies as route
 from tests.factories.issue import IssueFactory
@@ -79,6 +80,7 @@ async def _try(db: AsyncSession, key: str, **kwargs: object) -> copies.CopyOutco
 
 
 async def _save_copy_mode(db: AsyncSession) -> None:
+    await lock_settings_writes(db)
     existing = await db.scalar(select(Setting).where(Setting.key == ei.SETTING_KEY))
     if existing is None:
         db.add(Setting(key=ei.SETTING_KEY, value=COPY.to_json()))

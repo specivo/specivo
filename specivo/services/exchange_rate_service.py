@@ -57,6 +57,7 @@ from specivo.models.setting import Setting
 from specivo.services.currency_service import CurrencyService
 from specivo.services.exchange_rate_feed import DEFAULT_FEED_URL, FeedError, fetch_feed, validate_feed_url
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+from specivo.services.settings_service import upsert_settings
 
 if TYPE_CHECKING:
     import httpx
@@ -287,9 +288,7 @@ class ExchangeRateService:
         toggled = fetch_enabled is not None and fetch_enabled != current.fetch_enabled
         if toggled:
             writes[FETCH_ENABLED_SETTING_KEY] = "true" if fetch_enabled else "false"
-        for key, value in writes.items():
-            stmt = pg_insert(Setting).values(key=key, value=value)
-            await session.execute(stmt.on_conflict_do_update(index_elements=["key"], set_={"value": value}))
+        await upsert_settings(session, writes)
         await session.flush()
         if changes:
             await self._audit(session, AuditEvent.EXCHANGE_RATE_SETTINGS_CHANGED, actor, request, {"changes": changes})
@@ -688,8 +687,7 @@ class ExchangeRateService:
                 "error": result.error,
             }
         )
-        stmt = pg_insert(Setting).values(key=LAST_FETCH_SETTING_KEY, value=value)
-        await session.execute(stmt.on_conflict_do_update(index_elements=["key"], set_={"value": value}))
+        await upsert_settings(session, {LAST_FETCH_SETTING_KEY: value})
         await session.flush()
 
     # -- conversion -------------------------------------------------------------------

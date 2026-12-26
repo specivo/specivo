@@ -18,6 +18,7 @@ from specivo.models.user import User
 from specivo.models.wiki import Wiki, WikiPage
 from specivo.services import link_suggestion_policy as policy
 from specivo.services.link_suggestion_policy import SuggestionMethod
+from specivo.services.settings_service import lock_settings_writes
 
 SETTING = "similar_links_cross_project"
 
@@ -108,6 +109,7 @@ async def peer_projects(session: AsyncSession, project_id: int, method: Suggesti
 
 async def set_instance_opt_in(session: AsyncSession, enabled: bool, actor: User, request: Any = None) -> None:
     """Save and audit a real change, serializing concurrent edits of the instance setting."""
+    await lock_settings_writes(session)
     await session.execute(insert(Setting).values(key=SETTING, value="false").on_conflict_do_nothing())
     old = await session.scalar(select(Setting.value).where(Setting.key == SETTING).with_for_update()) == "true"
     if old == enabled:

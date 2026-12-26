@@ -36,6 +36,7 @@ from specivo.services.currency_service import (
 )
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.security_audit_service import AuditEvent
+from specivo.services.settings_service import lock_settings_writes
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.project import ProjectFactory
 from tests.factories.user import AdminUserFactory, UserFactory
@@ -127,6 +128,7 @@ async def _set_active(db: AsyncSession, code: str, is_active: bool) -> None:
 
 
 async def _set_reporting_raw(db: AsyncSession, value: str | None) -> None:
+    await lock_settings_writes(db)
     await db.execute(text("DELETE FROM settings WHERE key = :k"), {"k": REPORTING_CURRENCY_SETTING_KEY})
     if value is not None:
         db.add(Setting(key=REPORTING_CURRENCY_SETTING_KEY, value=value))

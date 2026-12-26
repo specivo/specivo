@@ -64,6 +64,9 @@ class LockNamespace(enum.IntEnum):
     #: The final quota check of a meeting recording upload (``meeting_media_limits``, the second key is
     #: the project id).
     MEETING_MEDIA_QUOTA = 0x5350_0007
+    #: Every write to the settings table (``settings_service.lock_settings_writes``, the second key is 0): writers
+    #: queue here before they lock any setting row, so two transactions never lock rows in opposite orders.
+    SETTINGS_WRITE = 0x5350_0008
     #: The incoming mail storage quota check and the store that follows it (``inbound_mail.sources.delivery``,
     #: the second key is 0: one quota for the instance).
     MAIL_IN_STORAGE_QUOTA = 0x5350_0020
