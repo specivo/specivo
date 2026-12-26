@@ -71,3 +71,16 @@ def test_the_fifth_started_try_is_the_last():
     assert (temporary.status, "Attempt 5 of 5 in 3600 s" in temporary.detail) == ("accepted", True)
     final = retry.failure_outcome(_db_error("40P01"), 5)
     assert (final.status, final.reason) == ("failed", retry.REASON_EXHAUSTED)
+
+
+@pytest.mark.parametrize(("event", "clears"), [("issues", True), ("push", False)])
+def test_a_used_up_row_gets_no_more_tries(event, clears):
+    from specivo.models.repository import RepositoryDelivery
+
+    fresh = RepositoryDelivery(event=event, attempts=4, detail=None)
+    assert retry.exhausted(fresh) is None
+    used_up = RepositoryDelivery(event=event, attempts=5, detail="Processing failed: OperationalError.")
+    outcome = retry.exhausted(used_up)
+    assert outcome is not None
+    assert (outcome.status, outcome.reason, outcome.clear_payload) == ("failed", retry.REASON_EXHAUSTED, clears)
+    assert outcome.detail == "Gave up after 5 attempts. Processing failed: OperationalError."
