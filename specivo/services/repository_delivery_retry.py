@@ -3,41 +3,43 @@
 Forges do not resend a failed delivery, so Specivo retries it itself, for
 every delivery kind. Two columns on ``repository_deliveries`` drive it:
 
-- ``attempts``: the tries the sweeper has claimed. The first try, queued by
-  the hook endpoint right after the delivery arrived, is not counted.
+- ``attempts``: the tries that started. ``process_delivery`` counts one
+  under the row lock, before the handler runs (:func:`start_attempt`), so
+  time a row spends queued while no worker runs is never counted.
 - ``next_attempt_at``: when an ``accepted`` row is due again. A new row is
   due :data:`~specivo.core.constants.REPOSITORY_SWEEP_AGE_SECONDS` after it
-  arrived, in case its task was lost; a failed try or the hourly window of
-  issue mirroring moves it later.
+  arrived, in case its task was lost (a row without the column is due then
+  too); a failed try or the hourly window of issue mirroring moves it later.
 
 A row waiting for a retry or for the hourly window stays ``accepted``, with
 ``detail`` saying why; ``failed`` is final.
 
 **The claim** (:func:`claim_due`) is one ``UPDATE ... WHERE id IN (SELECT ...
-FOR UPDATE SKIP LOCKED) RETURNING``: it counts the attempt and moves
-``next_attempt_at`` by the backoff *before* the task runs, then the caller
-commits and queues the rows. A worker that dies mid-way has therefore still
-used up its attempt. A row whose tries are used up is marked ``failed`` by
-the claim instead of being queued again.
+FOR UPDATE SKIP LOCKED) RETURNING``. It only sets a lease: ``next_attempt_at``
+moves by :func:`lease_seconds` (at least the sweep age), so a sweeper that
+runs again while the queue lags does not queue the row twice. A row with
+:data:`~specivo.core.constants.REPOSITORY_RETRY_MAX_ATTEMPTS` started tries
+is marked ``failed`` by the claim instead of being queued again.
 
-**A task carries the attempt it was queued for.** ``process_delivery`` takes
-a row that is not due yet only from the task of its current attempt
-(:func:`is_due`), so a stale or duplicated task never runs a row that waits
-for its backoff or its hourly window.
+**A task carries the attempt count it was queued with.** ``process_delivery``
+takes a row that is not due yet only from a task whose count matches the
+row's (:func:`is_due`), so a stale or duplicated task never runs a row that
+waits for its backoff or its hourly window.
 
 **Errors** (:func:`classify`): temporary ones are retried with the backoff
 :data:`~specivo.core.constants.REPOSITORY_RETRY_BACKOFF_SECONDS` (deadlock
-40P01, serialization 40001, lock timeout 55P03, statement cancelled 57014,
-and a lost connection); everything else is permanent and ends the row as
-``failed`` with the cause in the delivery log. After
-:data:`~specivo.core.constants.REPOSITORY_RETRY_MAX_ATTEMPTS` tries a row is
+40P01, serialization 40001, lock timeout 55P03, statement cancelled 57014, a
+lost connection, Valkey unreachable or timing out, and our own 429 and 503
+refusals); everything else is permanent and ends the row as ``failed`` with
+the cause in the delivery log. After the last started try a row is
 ``failed`` whatever the error.
 
 **Recording** (:func:`record_failure`, :func:`defer`, :func:`drop`) happens
 after the caller rolled the failed work back, in a new transaction: a broken
 connection is replaced on rollback, so the record never goes through the
-connection that failed. When that write fails too, it is logged and the
-claim has already counted the attempt.
+connection that failed. The record writes the started count again, since
+the rollback undid it. When that write fails too, it is logged, and the
+lease brings the row back.
 """
 
 from __future__ import annotations
@@ -53,12 +55,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.constants import (
     REPOSITORY_RETRY_BACKOFF_SECONDS,
     REPOSITORY_RETRY_MAX_ATTEMPTS,
+    REPOSITORY_SWEEP_AGE_SECONDS,
     REPOSITORY_SWEEP_BATCH,
 )
 from specivo.core.error_text import describe_error
 from specivo.core.exceptions import AppError
+from specivo.core.redis import REDIS_ERRORS
 from specivo.core.utils import utcnow
-from specivo.models.repository import DELIVERY_ACCEPTED, DELIVERY_FAILED, DELIVERY_IGNORED, RepositoryDelivery
+from specivo.models.repository import (
+    DELIVERY_ACCEPTED,
+    DELIVERY_FAILED,
+    DELIVERY_IGNORED,
+    ISSUES_EVENT,
+    RepositoryDelivery,
+)
+from specivo.services.repository_delivery_result import DETAIL_MAX_LENGTH
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +85,11 @@ REASON_PERMANENT = "permanent_error"
 REASON_EXHAUSTED = "attempts_exhausted"
 REASON_HOURLY_LIMIT = "hourly_limit"
 REASON_BACKLOG_FULL = "backlog_full"
-
-_DETAIL_MAX_LENGTH = 1000
+REASON_MIRRORING_OFF = "mirroring_off"
+#: Ignored rows a forge redelivery accepts again, as it does failed ones: dropped while waiting, not judged.
+REDELIVERABLE_REASONS = (REASON_BACKLOG_FULL, REASON_MIRRORING_OFF)
+#: HTTP statuses of our own refusals that pass: too many requests, a pool or service busy.
+_TEMPORARY_STATUSES = frozenset({429, 503})
 
 
 class DeliveryDeferred(Exception):  # noqa: N818 - a signal, not an error
@@ -100,15 +114,26 @@ class Outcome:
     reason: str
 
 
-def backoff_seconds(attempts: int) -> int:
-    """The wait after a failed try when *attempts* tries have been claimed so far (0 for the first try)."""
+def backoff_seconds(started: int) -> int:
+    """The wait after the failure of try number *started* (1 for the first)."""
     steps = REPOSITORY_RETRY_BACKOFF_SECONDS
-    return steps[min(max(attempts, 0), len(steps) - 1)]
+    return steps[min(max(started - 1, 0), len(steps) - 1)]
 
 
-def tries_left(attempts: int) -> bool:
-    """Whether a row that has had ``attempts + 1`` tries may have another."""
-    return attempts + 1 < REPOSITORY_RETRY_MAX_ATTEMPTS
+def lease_seconds(started: int) -> int:
+    """How long a claim holds a row with *started* tries: the next backoff, never under the sweep age."""
+    return max(REPOSITORY_SWEEP_AGE_SECONDS, backoff_seconds(started + 1))
+
+
+def tries_left(started: int) -> bool:
+    """Whether a row with *started* tries may have another."""
+    return started < REPOSITORY_RETRY_MAX_ATTEMPTS
+
+
+def start_attempt(delivery: RepositoryDelivery) -> int:
+    """Count a try of *delivery* (locked by the caller, flushed before the handler runs); the started count."""
+    delivery.attempts = (delivery.attempts or 0) + 1
+    return delivery.attempts
 
 
 def _sqlstate(exc: BaseException) -> str | None:
@@ -126,11 +151,14 @@ def classify(exc: BaseException) -> str:
     Our own refusals (``AppError``: a deleted tracker, ``$git`` without
     ``add_issues``), integrity and validation errors never get better by
     waiting; neither does a bug. A lost connection, a deadlock, a lock or
-    statement timeout do.
+    statement timeout, Valkey unreachable, and our own 429 and 503 (a busy
+    connection pool) do.
     """
-    if isinstance(exc, AppError | IntegrityError | ValueError):
+    if isinstance(exc, AppError):
+        return TEMPORARY if exc.status_code in _TEMPORARY_STATUSES else PERMANENT
+    if isinstance(exc, IntegrityError | ValueError):
         return PERMANENT
-    if isinstance(exc, InterfaceError | OSError | ConnectionError):
+    if isinstance(exc, InterfaceError | ConnectionError | REDIS_ERRORS):
         return TEMPORARY
     if isinstance(exc, DBAPIError):
         if getattr(exc, "connection_invalidated", False):
@@ -140,28 +168,28 @@ def classify(exc: BaseException) -> str:
 
 
 def is_due(delivery: RepositoryDelivery, attempt: int | None, now: datetime | None = None) -> bool:
-    """Whether a task queued for *attempt* may process *delivery* now.
+    """Whether a task queued with the started count *attempt* may process *delivery* now.
 
     A row that is due may be processed by any task. One that is not due yet
     (just received, claimed a moment ago, or waiting for a retry or the
-    hourly window) only by the task queued for its current attempt. ``None``
-    (a direct call, or a task queued before tasks carried their attempt)
-    counts as the current attempt.
+    hourly window) only by a task queued with the row's current count: once
+    a try started, older tasks are stale. ``None`` (the hook endpoint's
+    first task, a direct call) counts as no try yet.
     """
     due_at = delivery.next_attempt_at
     if due_at is None or due_at <= (now or utcnow()):
         return True
-    return attempt is None or attempt == delivery.attempts
+    return (attempt or 0) == delivery.attempts
 
 
 def _cut(text: str) -> str:
-    return text[:_DETAIL_MAX_LENGTH]
+    return text[:DETAIL_MAX_LENGTH]
 
 
 async def claim_due(
     session: AsyncSession, *, now: datetime | None = None, limit: int = REPOSITORY_SWEEP_BATCH
 ) -> list[tuple[int, int]]:
-    """Claim the accepted rows that are due: ``(id, attempt)`` of each row to queue. The caller commits.
+    """Lease the accepted rows that are due: ``(id, started count)`` of each row to queue. The caller commits.
 
     A row whose tries are used up becomes ``failed`` (reason
     ``attempts_exhausted``) instead. Rows another sweeper or a worker holds are
@@ -169,28 +197,33 @@ async def claim_due(
     hourly window of issue mirroring never hold up a lost push.
     """
     at = now or utcnow()
+    due_at = func.coalesce(
+        RepositoryDelivery.next_attempt_at,
+        RepositoryDelivery.received_at + func.make_interval(0, 0, 0, 0, 0, 0, REPOSITORY_SWEEP_AGE_SECONDS),
+    )
     due = (
         select(RepositoryDelivery.id)
-        .where(RepositoryDelivery.status == DELIVERY_ACCEPTED, RepositoryDelivery.next_attempt_at <= at)
-        .order_by(RepositoryDelivery.next_attempt_at)
+        .where(RepositoryDelivery.status == DELIVERY_ACCEPTED, due_at <= at)
+        .order_by(due_at)
         .limit(limit)
         .with_for_update(skip_locked=True)
     )
-    used_up = RepositoryDelivery.attempts + 1 >= REPOSITORY_RETRY_MAX_ATTEMPTS
-    steps = REPOSITORY_RETRY_BACKOFF_SECONDS
+    used_up = RepositoryDelivery.attempts >= REPOSITORY_RETRY_MAX_ATTEMPTS
     lease = case(
-        *((RepositoryDelivery.attempts == n, literal(steps[n])) for n in range(len(steps) - 1)),
-        else_=literal(steps[-1]),
+        *((RepositoryDelivery.attempts == n, literal(lease_seconds(n))) for n in range(REPOSITORY_RETRY_MAX_ATTEMPTS)),
+        else_=literal(lease_seconds(REPOSITORY_RETRY_MAX_ATTEMPTS)),
     )
     rows = await session.execute(
         update(RepositoryDelivery)
         .where(RepositoryDelivery.id.in_(due.scalar_subquery()))
         .values(
             status=case((used_up, DELIVERY_FAILED), else_=DELIVERY_ACCEPTED),
-            attempts=case((used_up, RepositoryDelivery.attempts), else_=RepositoryDelivery.attempts + 1),
             next_attempt_at=case((used_up, None), else_=literal(at) + func.make_interval(0, 0, 0, 0, 0, 0, lease)),
             processed_at=case((used_up, literal(at)), else_=None),
             reason=case((used_up, REASON_EXHAUSTED), else_=RepositoryDelivery.reason),
+            payload=case(
+                (used_up & (RepositoryDelivery.event == ISSUES_EVENT), None), else_=RepositoryDelivery.payload
+            ),
             detail=case(
                 (
                     used_up,
@@ -199,7 +232,7 @@ async def claim_due(
                             f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. ",
                             func.coalesce(RepositoryDelivery.detail, ""),
                         ),
-                        _DETAIL_MAX_LENGTH,
+                        DETAIL_MAX_LENGTH,
                     ),
                 ),
                 else_=RepositoryDelivery.detail,
@@ -222,44 +255,56 @@ async def _write(session: AsyncSession, delivery_pk: int, values: dict) -> bool:
             .execution_options(synchronize_session=False)
         )
         await session.commit()
-    except Exception as exc:  # noqa: BLE001 - the sweeper's claim already counted the attempt
+    except Exception as exc:  # noqa: BLE001 - the lease brings the row back
         logger.warning("Could not record the outcome of repository delivery %d (%s)", delivery_pk, describe_error(exc))
         await session.rollback()
         return False
     return True
 
 
-def failure_outcome(exc: BaseException, attempts: int) -> Outcome:
-    """What a failed try does to a row that has had *attempts* claimed tries before it."""
+def failure_outcome(exc: BaseException, started: int) -> Outcome:
+    """What the failure of try number *started* does to its row."""
     kind = classify(exc)
     cause = describe_error(exc)
     if kind == PERMANENT:
         return Outcome(DELIVERY_FAILED, _cut(f"Processing failed: {cause}. It is not retried."), REASON_PERMANENT)
-    if not tries_left(attempts):
+    if not tries_left(started):
         return Outcome(
             DELIVERY_FAILED,
-            _cut(f"Processing failed: {cause}. Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts."),
+            _cut(f"Processing failed: {cause}. Gave up after {started} attempts."),
             REASON_EXHAUSTED,
         )
-    wait = backoff_seconds(attempts)
+    wait = backoff_seconds(started)
     return Outcome(
         DELIVERY_ACCEPTED,
-        _cut(f"Processing failed: {cause}. Attempt {attempts + 2} of {REPOSITORY_RETRY_MAX_ATTEMPTS} in {wait} s."),
+        _cut(f"Processing failed: {cause}. Attempt {started + 1} of {REPOSITORY_RETRY_MAX_ATTEMPTS} in {wait} s."),
         REASON_TEMPORARY,
     )
 
 
 async def record_failure(
-    session: AsyncSession, delivery_pk: int, exc: BaseException, *, attempts: int, now: datetime | None = None
+    session: AsyncSession,
+    delivery_pk: int,
+    exc: BaseException,
+    *,
+    started: int,
+    event: str,
+    now: datetime | None = None,
 ) -> Outcome:
-    """Record a failed try on a session the caller has rolled back; commits. Returns what was recorded."""
+    """Record the failure of try number *started* on a session the caller has rolled back; commits.
+
+    A failed ``issues`` row loses its payload (someone else's text, never
+    needed again). Returns what was recorded.
+    """
     at = now or utcnow()
-    outcome = failure_outcome(exc, attempts)
-    values: dict = {"detail": outcome.detail, "reason": outcome.reason}
+    outcome = failure_outcome(exc, started)
+    values: dict = {"detail": outcome.detail, "reason": outcome.reason, "attempts": started}
     if outcome.status == DELIVERY_ACCEPTED:
-        values["next_attempt_at"] = at + timedelta(seconds=backoff_seconds(attempts))
+        values["next_attempt_at"] = at + timedelta(seconds=backoff_seconds(started))
     else:
         values |= {"status": outcome.status, "processed_at": at, "next_attempt_at": None}
+        if event == ISSUES_EVENT:
+            values["payload"] = None
     await _write(session, delivery_pk, values)
     return outcome
 
@@ -298,25 +343,45 @@ async def drop(
     return Outcome(DELIVERY_IGNORED, _cut(detail), reason)
 
 
-async def drop_waiting(session: AsyncSession, integration_id: int, detail: str, reason: str) -> int:
-    """Mark every accepted (waiting) row of the integration ``ignored`` without its payload; the count.
+async def drop_waiting(
+    session: AsyncSession, integration_id: int, detail: str, reason: str, *, event: str | None = None
+) -> int:
+    """Mark the accepted (waiting) rows of the integration ``ignored`` without their payload; the count.
 
-    Runs in the caller's transaction (no commit).
+    Only rows of *event* when given. Runs in the caller's transaction (no commit).
     """
+    stmt = update(RepositoryDelivery).where(
+        RepositoryDelivery.integration_id == integration_id, RepositoryDelivery.status == DELIVERY_ACCEPTED
+    )
+    if event is not None:
+        stmt = stmt.where(RepositoryDelivery.event == event)
     result = await session.execute(
-        update(RepositoryDelivery)
-        .where(RepositoryDelivery.integration_id == integration_id, RepositoryDelivery.status == DELIVERY_ACCEPTED)
-        .values(
+        stmt.values(
             status=DELIVERY_IGNORED,
             detail=_cut(detail),
             reason=reason,
             payload=None,
             processed_at=utcnow(),
             next_attempt_at=None,
-        )
-        .execution_options(synchronize_session=False)
+        ).execution_options(synchronize_session=False)
     )
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def waiting_ahead(session: AsyncSession, integration_id: int, event: str, delivery_pk: int, *, cap: int) -> int:
+    """Accepted rows of *event* of the integration received before row *delivery_pk*, counted up to *cap*."""
+    ahead = (
+        select(RepositoryDelivery.id)
+        .where(
+            RepositoryDelivery.integration_id == integration_id,
+            RepositoryDelivery.event == event,
+            RepositoryDelivery.status == DELIVERY_ACCEPTED,
+            RepositoryDelivery.id < delivery_pk,
+        )
+        .limit(cap)
+        .subquery()
+    )
+    return int(await session.scalar(select(func.count()).select_from(ahead)) or 0)
 
 
 async def waiting_count(session: AsyncSession, integration_id: int, event: str, *, cap: int) -> int:

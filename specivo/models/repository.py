@@ -64,6 +64,9 @@ DELIVERY_PROCESSED = "processed"
 DELIVERY_FAILED = "failed"
 DELIVERY_STATUSES = (DELIVERY_ACCEPTED, DELIVERY_DUPLICATE, DELIVERY_IGNORED, DELIVERY_PROCESSED, DELIVERY_FAILED)
 
+#: The forge event of an issue opened or changed (GitHub's name); its deliveries hold someone else's text.
+ISSUES_EVENT = "issues"
+
 #: ``manual``: moved to the issue by a person (``specivo.services.repository_activity``).
 LINK_SOURCES = ("message", "branch", "manual")
 LINK_KEYWORDS = ("refs", "fixes")

@@ -178,6 +178,8 @@ REPOSITORY_COMMIT_MESSAGE_MAX_CHARS = 10_000
 REPOSITORY_MAX_REFS_PER_COMMIT = 20
 # Delivery log rows older than this are deleted by the scheduled cleanup.
 REPOSITORY_DELIVERY_RETENTION_DAYS = 30
+#: Login of the service account that writes commit journals and creates mirrored issues.
+GIT_LOGIN = "$git"
 # A new accepted delivery is due for the sweeper this long after it arrived
 # (``next_attempt_at``), in case its task was lost.
 REPOSITORY_SWEEP_AGE_SECONDS = 300

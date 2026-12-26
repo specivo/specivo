@@ -219,6 +219,14 @@ To keep a Full access role from showing private issues, untick **Full access** o
 issues of others** off. To give the permission to another role, tick it under **Issues** (see
 [Roles](roles.md#permissions)).
 
+### Repository deliveries are retried (migration `0232`)
+
+Every repository webhook delivery (pushes, pull requests, CI and the rest) that fails on a
+temporary error is now tried again: up to 5 attempts that actually started, waiting 1, 5, 15 and
+60 minutes between them. The sweeper runs every 60 seconds, so restart `celery-beat` with the
+upgrade. A `failed` delivery is final; a forge redelivery starts it over. Deliveries that still wait
+for a try are never purged by the delivery log's clean-up.
+
 ## Upgrading to 0.21.0
 
 ### The bundled nginx reads the proxy settings

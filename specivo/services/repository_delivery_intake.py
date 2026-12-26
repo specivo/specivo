@@ -15,7 +15,7 @@ from collections.abc import Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,9 +24,12 @@ from specivo.core.utils import utcnow
 from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     DELIVERY_FAILED,
+    DELIVERY_IGNORED,
     RepositoryDelivery,
     RepositoryIntegration,
 )
+from specivo.services.repository_delivery_result import cut_detail
+from specivo.services.repository_delivery_retry import REDELIVERABLE_REASONS
 
 if TYPE_CHECKING:
     from specivo.hooks.providers import ForgeProvider
@@ -34,13 +37,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _EVENT_MAX_LENGTH = 50
-_DETAIL_MAX_LENGTH = 1000
 # Per-commit lists that can be large and are not needed afterwards.
 _PRUNED_COMMIT_KEYS = ("added", "removed", "modified")
-
-
-def _truncate(value: str | None, limit: int) -> str | None:
-    return None if value is None else value[:limit]
 
 
 def prune_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -106,8 +104,9 @@ async def record_delivery(
 ) -> int | None:
     """Insert the delivery; returns its row id, or None when the delivery id was seen before.
 
-    A redelivery of a delivery whose processing failed is accepted again,
-    with its payload and its retry counters started over.
+    A redelivery of a delivery whose processing failed, or that was dropped
+    unjudged while it waited (the backlog was full, mirroring was off), is
+    accepted again, with its payload and its retry counters started over.
 
     Also marks the integration as having received a delivery now, in the same
     ``UPDATE``: *repo_id* (the forge's repository id of a verified ping or
@@ -126,7 +125,7 @@ async def record_delivery(
             provider=integration.provider,
             event=event[:_EVENT_MAX_LENGTH],
             status=status,
-            detail=_truncate(detail, _DETAIL_MAX_LENGTH),
+            detail=cut_detail(detail),
             reason=reason,
             payload=stored_payload,
             received_at=now,
@@ -139,15 +138,22 @@ async def record_delivery(
     row_id = (await session.execute(stmt)).scalar_one_or_none()
     if row_id is None and status == DELIVERY_ACCEPTED:
         # A forge redelivers with the same id. A delivery whose processing
-        # failed (a deadlock, a lost connection) gets another go instead of
-        # being answered as a duplicate for ever.
+        # failed (a deadlock, a lost connection), or that was dropped without
+        # being judged, gets another go instead of being answered as a
+        # duplicate for ever.
         row_id = (
             await session.execute(
                 update(RepositoryDelivery)
                 .where(
                     RepositoryDelivery.integration_id == integration.id,
                     RepositoryDelivery.delivery_id == delivery_id,
-                    RepositoryDelivery.status == DELIVERY_FAILED,
+                    or_(
+                        RepositoryDelivery.status == DELIVERY_FAILED,
+                        and_(
+                            RepositoryDelivery.status == DELIVERY_IGNORED,
+                            RepositoryDelivery.reason.in_(REDELIVERABLE_REASONS),
+                        ),
+                    ),
                 )
                 .values(
                     status=DELIVERY_ACCEPTED,

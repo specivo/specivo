@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import quote
@@ -51,6 +50,7 @@ from sqlalchemy import delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.constants import GIT_LOGIN as GIT_LOGIN
 from specivo.core.constants import (
     REPOSITORY_COMMIT_BATCH,
     REPOSITORY_COMMIT_MESSAGE_MAX_CHARS,
@@ -82,14 +82,14 @@ from specivo.services.repository_delivery_intake import find_integration as find
 from specivo.services.repository_delivery_intake import prune_payload as prune_payload
 from specivo.services.repository_delivery_intake import queue_processing as queue_processing
 from specivo.services.repository_delivery_intake import record_delivery as record_delivery
+from specivo.services.repository_delivery_result import ProcessResult as ProcessResult
+from specivo.services.repository_delivery_result import cut_detail
 
 if TYPE_CHECKING:
     from specivo.services.repository_commands import FixState
 
 logger = logging.getLogger(__name__)
 
-#: Login of the service account that writes commit journals.
-GIT_LOGIN = "$git"
 #: The issue metadata keys commit SHAs and branch names are appended to.
 COMMITS_METADATA_KEY = "commits"
 BRANCHES_METADATA_KEY = "branches"
@@ -109,12 +109,7 @@ class CommitRef(NamedTuple):
     branch_named: bool
 
 
-_DETAIL_MAX_LENGTH = 1000
 _FIRST_LINE_MAX_CHARS = 200
-
-
-def _truncate(value: str | None, limit: int) -> str | None:
-    return None if value is None else value[:limit]
 
 
 async def get_git_user(session: AsyncSession) -> User:
@@ -128,21 +123,6 @@ async def get_git_user(session: AsyncSession) -> User:
 # ---------------------------------------------------------------------------
 # Processing
 # ---------------------------------------------------------------------------
-
-
-@dataclass
-class ProcessResult:
-    """What processing a delivery did; ``detail`` goes to the delivery log."""
-
-    status: str
-    detail: str
-    new_links: list[tuple[int, int]] = field(default_factory=list)
-    #: A fixed code for the delivery log (``repository_deliveries.reason``).
-    reason: str | None = None
-    #: Drop the stored payload with this outcome (a finished ``issues`` delivery).
-    clear_payload: bool = False
-    #: A mirrored issue's ``(integration id, description)``: its images are copied after commit.
-    mirrored_images: tuple[int, str] | None = None
 
 
 async def after_commit(session: AsyncSession, result: ProcessResult | None) -> None:
@@ -161,8 +141,9 @@ async def process_delivery(
 
     Takes the row with ``FOR UPDATE SKIP LOCKED``, so two tasks for the same row
     (a retry next to the sweeper) do not both work on it, and leaves a row that
-    is not due to the task of its current *attempt*
-    (``repository_delivery_retry.is_due``). The caller commits. When
+    is not due to a task queued with its current started count *attempt*
+    (``repository_delivery_retry.is_due``). The try is counted
+    (``attempts``) and flushed before the handler runs. The caller commits. When
     processing raises, the session is rolled back and the failure is recorded
     (and committed) on its own: a temporary error waits for a retry, a
     permanent one ends the row as ``failed``.
@@ -182,7 +163,7 @@ async def process_delivery(
         return None
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
-    attempts, delivery_event = delivery.attempts, delivery.event
+    delivery_event = delivery.event
     if not integration.is_active:
         result = ProcessResult(DELIVERY_IGNORED, "The integration is disabled.")
     elif delivery.provider != integration.provider:
@@ -193,6 +174,9 @@ async def process_delivery(
             f"Received from {delivery.provider}; the integration now uses {integration.provider}.",
         )
     else:
+        # Counted under the row lock before the handler runs: only tries that started count.
+        started = retry.start_attempt(delivery)
+        await session.flush()
         try:
             result = await _dispatch(session, integration, delivery.event, delivery.payload or {})
         except retry.DeliveryDeferred as wait:
@@ -210,11 +194,11 @@ async def process_delivery(
             )
             # Undo the partial work, then record the failure in a new transaction.
             await session.rollback()
-            outcome = await retry.record_failure(session, delivery_pk, exc, attempts=attempts)
+            outcome = await retry.record_failure(session, delivery_pk, exc, started=started, event=delivery_event)
             return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason)
 
     delivery.status = result.status
-    delivery.detail = _truncate(result.detail, _DETAIL_MAX_LENGTH)
+    delivery.detail = cut_detail(result.detail)
     delivery.reason = result.reason
     delivery.processed_at = utcnow()
     delivery.next_attempt_at = None
