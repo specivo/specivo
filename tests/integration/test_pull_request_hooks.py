@@ -566,6 +566,24 @@ class TestMergeAutomation:
         notes = [j.notes or "" for j in await _journals(db_session, issue)]
         assert not any("merged into" in n for n in notes)
 
+    async def test_private_issue_is_never_touched_with_full_access(self, client, db_session, world, queued):
+        # A role with Full access shows $git other people's private issues; merge automation still skips them.
+        full = Role(name="PR Full access", permissions=["*"], issues_visibility="all")
+        db_session.add(full)
+        await db_session.flush()
+        await _grant_git(db_session, world.project, full)
+        issue = world.issues["PRH-1"]
+        issue.is_private = True
+        await db_session.commit()
+        integration = await make_integration(db_session, world.project, settings=_automation(world))
+        payload = pull_request_payload("github", body="Fixes PRH-1", state="merged")
+        result = await _send(client, db_session, integration, payload, queued)
+
+        assert (await _reload(db_session, issue)).status_id == world.new.id
+        assert "issue_not_visible" in result.detail
+        notes = [j.notes or "" for j in await _journals(db_session, issue)]
+        assert not any("merged into" in n for n in notes)
+
     async def test_git_without_membership_does_nothing(self, client, db_session, world, queued):
         world.project.is_public = True  # the Non member role must not stand in for a membership
         await db_session.commit()
