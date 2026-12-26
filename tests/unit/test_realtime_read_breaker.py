@@ -109,7 +109,7 @@ async def test_concurrent_reads_after_the_window_make_one_probe(clock):
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_guard_records_a_timeout(clock):
+async def test_a_read_that_times_out_is_recorded(clock):
     breaker = ReadBreaker(read_timeout=0.05, slots=2)
 
     async def read() -> None:
@@ -170,3 +170,19 @@ async def test_one_user_holds_at_most_a_few_reads():
     assert sum(isinstance(r, ReadsStalled) for r in results) == 2
     assert await other == "grant"
     assert breaker.admit(ALICE) is True  # refusals over the cap are not stalls
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_the_slot_wait_is_bounded_below_the_read_timeout(monkeypatch):
+    monkeypatch.setattr(read_breaker, "SLOT_WAIT_SECONDS", 0.05)
+    breaker = ReadBreaker(read_timeout=60.0, slots=1)
+    loop = asyncio.get_running_loop()
+
+    async def read() -> None:
+        return None
+
+    async with breaker._slots:
+        started = loop.time()
+        with pytest.raises(ReadsStalled):
+            await breaker.read(ALICE, read)
+    assert loop.time() - started < 1.0  # the slot wait, not the 60 s read timeout

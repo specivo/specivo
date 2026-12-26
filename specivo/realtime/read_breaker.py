@@ -4,10 +4,11 @@ Every subscribe's grant read goes through :meth:`ReadBreaker.read`:
 
 * it takes one of the process's read slots (each read holds a database
   connection) and at most :data:`PER_USER_READS` at a time per user, so one
-  user cannot hold every slot; waiting for a slot is bounded by the read
-  timeout too, and running out of it fails fast (:class:`ReadsStalled`)
-  without counting as a stalled read: a queue after a restart is contention,
-  not a slow database;
+  user cannot hold every slot; waiting for a slot is bounded by
+  :data:`SLOT_WAIT_SECONDS` (below the client's 5 s mark for a connection that
+  lasted, so the close still grows its backoff), and running out of it fails
+  fast (:class:`ReadsStalled`) without counting as a stalled read: a queue
+  after a restart is contention, not a slow database;
 * the read itself is bounded by the read timeout. A read that times out
   closes its connection with 1013 (see ``Hub.subscribe``).
 
@@ -44,6 +45,8 @@ STALL_SECONDS = 15.0
 OPEN_AFTER_USERS = 2
 #: Reads of one user at a time (waiting for a slot included); more fail fast for that user only.
 PER_USER_READS = 4
+#: The longest wait for a read slot (and never longer than the read timeout).
+SLOT_WAIT_SECONDS = 3.0
 
 
 class ReadsStalled(TimeoutError):  # noqa: N818 - a timeout, raised without reading
@@ -87,7 +90,7 @@ class ReadBreaker:
 
     async def _read_in_a_slot[T](self, user_id: int, read: Callable[[], Awaitable[T]], *, probe: bool) -> T:
         try:
-            async with asyncio.timeout(self._read_timeout):
+            async with asyncio.timeout(min(self._read_timeout, SLOT_WAIT_SECONDS)):
                 await self._slots.acquire()
         except BaseException as exc:
             self.released(probe=probe)
