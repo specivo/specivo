@@ -27,14 +27,6 @@ from specivo.core import secret_box
 from specivo.core.app_url import prefixed
 from specivo.core.config import get_settings
 from specivo.core.exceptions import AppError, NotFoundError, ValidationError
-from specivo.hooks.providers import provider_label
-from specivo.hooks.repo_url import (
-    COMPATIBLE_PROVIDERS,
-    KNOWN_HOSTS,
-    is_ssh_address,
-    parse_repo_address,
-    repo_name_in_path,
-)
 from specivo.models.lookups import IssueStatus
 from specivo.models.repository import (
     IssueCommitLink,
@@ -67,8 +59,10 @@ from specivo.schemas.repository import (
     RepositoryIntegrationOut,
     RepositorySettings,
 )
+from specivo.services import repository_address
 from specivo.services import repository_git_membership as git_membership
 from specivo.services.issue_mirror import settings as mirror_settings
+from specivo.services.repository_address import check_repository_address as check_repository_address
 
 logger = logging.getLogger(__name__)
 
@@ -129,41 +123,6 @@ def integration_out(
     )
 
 
-def check_repository_address(provider: str, repo_full_name: str, repo_url: str) -> str:
-    """Check that provider, repository and URL agree; returns the URL to store.
-
-    Read with ``specivo.hooks.repo_url``. On a known host (github.com,
-    gitlab.com, codeberg.org) the provider must be the host's and the
-    repository the one the URL names, and the URL is stored cut back to the
-    repository root. On another host the repository must appear in the URL
-    path; the URL is stored as given, except that an SSH address becomes the
-    web URL. A mismatch is a 422 naming the field at fault.
-    """
-    address = parse_repo_address(repo_url, provider)
-    if address is None:
-        raise ValidationError(
-            "The URL does not point at a repository: use its web address, such as https://example.org/owner/repository.",
-            field="repo_url",
-        )
-    if address.known_host:
-        host_provider = KNOWN_HOSTS[address.host]
-        if provider not in COMPATIBLE_PROVIDERS[host_provider]:
-            raise ValidationError(
-                f"{address.host} repositories use the {provider_label(host_provider)} provider.", field="provider"
-            )
-        if address.repo_full_name.lower() != repo_full_name.lower():
-            raise ValidationError(
-                f"The repository does not match the URL, which names {address.repo_full_name}.",
-                field="repo_full_name",
-            )
-        return address.url
-    if not repo_name_in_path(repo_full_name, address.path):
-        raise ValidationError(
-            f"The repository does not match the URL: {repo_full_name} is not in its path.", field="repo_full_name"
-        )
-    return address.url if is_ssh_address(repo_url) else repo_url.strip()
-
-
 class RepositoryAlreadyConnectedError(AppError):
     def __init__(self) -> None:
         super().__init__(
@@ -177,62 +136,6 @@ class RepositoryAlreadyConnectedError(AppError):
 # The $git membership lives in repository_git_membership; these names stay importable from here.
 automation_role = git_membership.automation_role
 git_role_id = git_membership.git_role_id
-
-
-#: What an update did to the address (:func:`_apply_address`).
-_ADDRESS_SAME = None
-_ADDRESS_URL = "url"
-_ADDRESS_REPOSITORY = "repository"
-
-
-def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> str | None:
-    """Set the sent provider, repository, URL, scope and state on *integration*; how the address changed.
-
-    Provider, repository and URL are checked together whenever one is sent.
-    :data:`_ADDRESS_URL` when only the URL changed (same provider, same
-    repository name, case ignored), :data:`_ADDRESS_REPOSITORY` when the
-    provider or the repository did, None when nothing did.
-    """
-    if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
-        data["repo_url"] = check_repository_address(
-            data.get("provider") or integration.provider,
-            data.get("repo_full_name") or integration.repo_full_name,
-            data.get("repo_url") or integration.repo_url,
-        )
-    old_provider, old_name, old_url = integration.provider, integration.repo_full_name, integration.repo_url
-    for field in ("provider", "repo_full_name", "repo_url", "scope", "is_active"):
-        if data.get(field) is not None:
-            setattr(integration, field, data[field])
-    if (integration.provider, integration.repo_full_name, integration.repo_url) == (old_provider, old_name, old_url):
-        return _ADDRESS_SAME
-    # Another address: what deliveries told about the old one no longer holds.
-    integration.external_repo_id = None
-    integration.external_repo_private = None
-    same_repository = integration.provider == old_provider and integration.repo_full_name.lower() == old_name.lower()
-    return _ADDRESS_URL if same_repository else _ADDRESS_REPOSITORY
-
-
-async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, change: str) -> None:
-    """Ignore the deliveries still waiting and drop their payloads: all of them for another repository.
-
-    A new URL of the same repository ends only the ``issues`` deliveries,
-    whose links are built from the address; pushes and the rest still hold.
-    """
-    from specivo.models.repository import ISSUES_EVENT
-    from specivo.services.issue_mirror.intake import REASON_OTHER_REPOSITORY
-    from specivo.services.repository_delivery_retry import drop_waiting
-
-    dropped = await drop_waiting(
-        session,
-        integration_id,
-        "The repository address changed before this delivery was processed.",
-        REASON_OTHER_REPOSITORY,
-        event=ISSUES_EVENT if change == _ADDRESS_URL else None,
-    )
-    if dropped:
-        logger.info(
-            "Repository integration %s: %s waiting deliveries dropped on an address change", integration_id, dropped
-        )
 
 
 class RepositoryIntegrationService:
@@ -364,7 +267,7 @@ class RepositoryIntegrationService:
         integration = await self.get(session, integration_id, project_id)
         integration.created_by_id = actor.id
         old_provider, old_repository = integration.provider, integration.repo_full_name
-        address_change = _apply_address(integration, data)
+        address_change = repository_address.apply_address(integration, data)
         raw_secret: str | None = None
         if integration.provider != old_provider:
             raw_secret = generate_secret()
@@ -383,7 +286,7 @@ class RepositoryIntegrationService:
             mirror_settings.provider_check(integration.provider, RepositorySettings(issue_mirror=new_block))
         await self._flush_unique(session)
         if address_change is not None:
-            await _drop_waiting_deliveries(session, integration.id, address_change)
+            await repository_address.drop_waiting_deliveries(session, integration.id, address_change)
         if data.get("settings") is not None or data.get("automation_role_id") is not None:
             git = await self._sync_git_membership(
                 session, project_id, data.get("automation_role_id"), actor=actor, request=request
