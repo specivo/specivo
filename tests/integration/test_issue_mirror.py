@@ -1,0 +1,425 @@
+"""Mirroring GitHub issues end to end: the hook endpoint, the worker, deduplication, retries and the hourly limit."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import OperationalError
+
+from specivo.core.exceptions import AppError
+from specivo.core.utils import utcnow
+from specivo.models.issue_mirror import MirroredIssue
+from specivo.models.issue_source_ref import IssueSourceRef
+from specivo.models.repository import RepositoryDelivery
+from specivo.models.watcher import Watcher
+from specivo.services import repository_delivery_retry as retry
+from specivo.services.issue_mirror import processing
+from specivo.services.repository_delivery_retry import claim_due
+from specivo.services.repository_hooks import process_delivery
+from specivo.testing.sql_recorder import recorded_statements
+from tests.fixtures.forge_hooks import commit, issues_payload, push_payload
+from tests.integration import issue_mirror_support as support
+from tests.integration.issue_mirror_support import (
+    connect,
+    deliver,
+    delivery_row,
+    git_user,
+    mirrored_issues,
+    post_issue,
+    repositories_path,
+)
+
+# The shared fixtures.
+mirror = support.mirror
+queued = support.queued
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+
+class _DeadlockError(Exception):
+    sqlstate = "40P01"
+
+
+def _deadlock() -> OperationalError:
+    return OperationalError("UPDATE projects", {}, _DeadlockError("deadlock detected"))
+
+
+class TestCreate:
+    async def test_an_opened_issue_becomes_one_issue_written_by_git(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        result = await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+
+        assert result is not None and result.status == "processed", result
+        (issue,) = await mirrored_issues(db_session, mirror.project)
+        git = await git_user(db_session)
+        assert (issue.author_id, issue.tracker_id, issue.status_id) == (git.id, mirror.tracker.id, mirror.status.id)
+        assert issue.subject == "Login form loses the password field on resize"
+        assert issue.description.startswith("When the window is narrower")
+        assert issue.is_private is False
+        link = (await db_session.execute(select(MirroredIssue))).scalar_one()
+        assert (link.issue_id, link.external_number, link.reporter_login, link.link_state) == (
+            issue.id,
+            8,
+            "casey-example",
+            "linked",
+        )
+        assert link.external_url == "https://forge.example.com/example-org/widgets/issues/8"
+        ref = (await db_session.execute(select(IssueSourceRef))).scalar_one()
+        assert (ref.source_system, ref.ref) == ("github", "example-org/widgets#8")
+        watchers = set(
+            (await db_session.execute(select(Watcher.user_id).where(Watcher.issue_id == issue.id))).scalars()
+        )
+        assert watchers == {mirror.alice.id}
+        row = await delivery_row(db_session, queued[-1])
+        assert (row.status, row.reason, row.payload) == ("processed", "mirrored", None)
+        assert f"Created {issue.display_key} from example-org/widgets#8." in (row.detail or "")
+
+    async def test_the_same_delivery_twice_is_one_issue(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued, delivery="dup-1")
+        again = await post_issue(client, mirror, integration, issues_payload(), delivery="dup-1")
+        assert again.status_code == 200 and again.json()["status"] == "duplicate"
+        # A redelivery under a new id is processed and finds the link.
+        result = await deliver(client, db_session, mirror, integration, issues_payload(), queued, delivery="dup-2")
+        assert result is not None and result.reason == "already_mirrored"
+        assert len(await mirrored_issues(db_session, mirror.project)) == 1
+
+    async def test_one_repository_in_two_projects_makes_one_issue_in_each(self, client, db_session, mirror, queued):
+        first = await connect(client, db_session, mirror)
+        second = await connect(client, db_session, mirror, mirror.other)
+        await deliver(client, db_session, mirror, first, issues_payload(), queued)
+        await deliver(client, db_session, mirror, second, issues_payload(), queued)
+        assert len(await mirrored_issues(db_session, mirror.project)) == 1
+        assert len(await mirrored_issues(db_session, mirror.other)) == 1
+
+    async def test_a_deleted_issue_is_not_brought_back(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        (issue,) = await mirrored_issues(db_session, mirror.project)
+        await db_session.delete(issue)
+        await db_session.commit()
+
+        link = (await db_session.execute(select(MirroredIssue))).scalar_one()
+        await db_session.refresh(link)
+        assert (link.issue_id, link.link_state, link.reporter_login, link.external_url) == (
+            None,
+            "issue_deleted",
+            None,
+            None,
+        )
+        result = await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        assert result is not None and result.reason == "issue_deleted"
+        assert await mirrored_issues(db_session, mirror.project) == []
+
+    async def test_reconnecting_the_repository_makes_no_duplicate(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        resp = await client.delete(f"{repositories_path(mirror.project)}{integration.id}/", headers=mirror.headers)
+        assert resp.status_code == 204
+        again = await connect(client, db_session, mirror)
+        result = await deliver(client, db_session, mirror, again, issues_payload(), queued)
+        assert result is not None and result.reason == "already_mirrored"
+        assert len(await mirrored_issues(db_session, mirror.project)) == 1
+
+    async def test_a_blank_title_and_a_forged_link(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        payload = issues_payload(title="   \n ", body="", html_url="https://attacker.example.net/phish")
+        result = await deliver(client, db_session, mirror, integration, payload, queued)
+        (issue,) = await mirrored_issues(db_session, mirror.project)
+        assert issue.subject == "GitHub issue #8"
+        assert issue.description is None
+        assert "did not match the repository" in (result.detail if result else "")
+        link = (await db_session.execute(select(MirroredIssue))).scalar_one()
+        assert link.external_url == "https://forge.example.com/example-org/widgets/issues/8"
+
+    async def test_a_private_repository_into_a_public_project_makes_private_issues(
+        self, client, db_session, mirror, queued
+    ):
+        mirror.project.is_public = True
+        await db_session.commit()
+        integration = await connect(client, db_session, mirror)
+        await deliver(client, db_session, mirror, integration, issues_payload(private=True), queued)
+        (issue,) = await mirrored_issues(db_session, mirror.project)
+        assert issue.is_private is True
+        await db_session.refresh(integration)
+        assert (integration.external_repo_private, integration.external_repo_id) == (True, "186853002")
+
+    async def test_an_unassignable_default_assignee_leaves_the_issue_unassigned(
+        self, client, db_session, mirror, queued
+    ):
+        integration = await connect(client, db_session, mirror, mirror_block=None)
+        # The assignee leaves the project after the settings were saved.
+        settings = dict(integration.settings)
+        settings["issue_mirror"] = {**settings["issue_mirror"], "assignee_id": mirror.manager.id}
+        integration.settings = settings
+        await db_session.commit()
+        from specivo.models.member import Member
+
+        member = (
+            await db_session.execute(
+                select(Member).where(Member.user_id == mirror.manager.id, Member.project_id == mirror.project.id)
+            )
+        ).scalar_one()
+        await db_session.delete(member)
+        await db_session.commit()
+        from specivo.services.permission_service import clear_role_cache
+
+        clear_role_cache(db_session)
+        result = await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        (issue,) = await mirrored_issues(db_session, mirror.project)
+        assert issue.assigned_to_id is None
+        assert "left unassigned" in (result.detail if result else "")
+
+
+class TestEndpoint:
+    async def test_ignored_actions_do_not_spend_the_budget_or_keep_text(
+        self, client, db_session, mirror, queued, monkeypatch
+    ):
+        spent: list[int] = []
+
+        async def _spend(_request, _response, integration):
+            spent.append(integration.id)
+
+        monkeypatch.setattr("specivo.hooks.router._spend_integration_budget", _spend)
+        integration = await connect(client, db_session, mirror)
+        resp = await post_issue(client, mirror, integration, issues_payload(action="edited"))
+        assert resp.status_code == 200 and resp.json()["status"] == "ignored"
+        row = (await db_session.execute(select(RepositoryDelivery))).scalar_one()
+        assert (row.status, row.reason, row.payload) == ("ignored", "action_not_mirrored", None)
+        assert spent == [] and queued == []
+
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 202
+        assert spent == [integration.id]
+
+    async def test_mirroring_off_stores_nothing(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror, mirror_block={"enabled": False})
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 200 and resp.json()["status"] == "ignored"
+        row = (await db_session.execute(select(RepositoryDelivery))).scalar_one()
+        assert (row.reason, row.payload) == ("mirroring_off", None)
+
+    async def test_another_repository_keeps_no_payload(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        resp = await post_issue(client, mirror, integration, issues_payload(repo="outsider/widgets"))
+        assert resp.status_code == 200 and resp.json()["status"] == "ignored"
+        row = (await db_session.execute(select(RepositoryDelivery))).scalar_one()
+        assert row.payload is None
+
+    async def test_another_repository_id_is_ignored_once_one_is_known(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        resp = await post_issue(client, mirror, integration, issues_payload(number=9, issue_id=99, repo_id=777))
+        assert resp.status_code == 200 and resp.json()["status"] == "ignored"
+        row = (
+            await db_session.execute(select(RepositoryDelivery).order_by(RepositoryDelivery.id.desc()).limit(1))
+        ).scalar_one()
+        assert "repository id 777" in (row.detail or "") and row.payload is None
+
+
+class TestRetry:
+    async def test_a_temporary_error_waits_then_succeeds(self, client, db_session, mirror, queued, monkeypatch):
+        integration = await connect(client, db_session, mirror)
+        real = processing._create_issue
+        calls = {"n": 0}
+
+        async def _flaky(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise _deadlock()
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(processing, "_create_issue", _flaky)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        row = await delivery_row(db_session, queued[-1])
+        assert (row.status, row.reason, row.attempts) == ("accepted", "temporary_error", 0)
+        assert row.next_attempt_at is not None and row.next_attempt_at > utcnow() + timedelta(seconds=30)
+        assert await mirrored_issues(db_session, mirror.project) == []
+        assert await db_session.scalar(select(func.count()).select_from(MirroredIssue)) == 0
+
+        # Not due yet: a task of another attempt leaves it alone.
+        assert await process_delivery(db_session, row.id, 3) is None
+        await db_session.execute(
+            update(RepositoryDelivery).where(RepositoryDelivery.id == row.id).values(next_attempt_at=utcnow())
+        )
+        await db_session.commit()
+        claimed = await claim_due(db_session)
+        await db_session.commit()
+        assert claimed == [(row.id, 1)]
+        result = await process_delivery(db_session, row.id, 1)
+        await db_session.commit()
+        assert result is not None and result.status == "processed"
+        assert len(await mirrored_issues(db_session, mirror.project)) == 1
+
+    async def test_a_permanent_error_is_not_retried_and_is_named(self, client, db_session, mirror, queued, monkeypatch):
+        integration = await connect(client, db_session, mirror)
+
+        async def _refused(*_args, **_kwargs):
+            raise AppError(code="invalid_tracker", message="The tracker is gone", status_code=422)
+
+        monkeypatch.setattr(processing, "_create_issue", _refused)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        row = await delivery_row(db_session, queued[-1])
+        assert (row.status, row.reason, row.next_attempt_at) == ("failed", "permanent_error", None)
+        assert "AppError" in (row.detail or "") and "not retried" in (row.detail or "")
+
+    async def test_after_five_attempts_a_row_fails(self, client, db_session, mirror, queued, monkeypatch):
+        integration = await connect(client, db_session, mirror)
+
+        async def _always(*_args, **_kwargs):
+            raise _deadlock()
+
+        monkeypatch.setattr(processing, "_create_issue", _always)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        row_id = queued[-1]
+        for attempt in range(1, 5):
+            await db_session.execute(
+                update(RepositoryDelivery).where(RepositoryDelivery.id == row_id).values(next_attempt_at=utcnow())
+            )
+            await db_session.commit()
+            assert await claim_due(db_session) == [(row_id, attempt)]
+            await db_session.commit()
+            await process_delivery(db_session, row_id, attempt)
+            await db_session.commit()
+        row = await delivery_row(db_session, row_id)
+        assert (row.status, row.reason, row.attempts) == ("failed", "attempts_exhausted", 4)
+        assert "Gave up after 5 attempts" in (row.detail or "")
+
+    async def test_a_claim_of_a_used_up_row_fails_it(self, client, db_session, mirror):
+        from tests.fixtures.forge_hooks import make_integration
+
+        integration = await make_integration(db_session, mirror.project)
+        row = RepositoryDelivery(
+            integration_id=integration.id,
+            provider="github",
+            delivery_id="used-up",
+            event="push",
+            status="accepted",
+            attempts=4,
+            next_attempt_at=utcnow() - timedelta(minutes=1),
+            detail="Processing failed: OperationalError.",
+        )
+        db_session.add(row)
+        await db_session.commit()
+        assert await claim_due(db_session) == []
+        await db_session.commit()
+        await db_session.refresh(row)
+        assert (row.status, row.reason) == ("failed", "attempts_exhausted")
+
+    async def test_a_lost_push_is_swept_while_issues_wait_for_the_hour(self, client, db_session, mirror):
+        from tests.fixtures.forge_hooks import make_integration
+
+        integration = await make_integration(db_session, mirror.project)
+        now = utcnow()
+        lost = RepositoryDelivery(
+            integration_id=integration.id,
+            provider="github",
+            delivery_id="lost-push",
+            event="push",
+            status="accepted",
+            payload=push_payload("github", [commit("lost", "No refs")]),
+            received_at=now - timedelta(minutes=10),
+            next_attempt_at=now - timedelta(minutes=5),
+        )
+        waiting = RepositoryDelivery(
+            integration_id=integration.id,
+            provider="github",
+            delivery_id="waiting-issue",
+            event="issues",
+            status="accepted",
+            payload=issues_payload(),
+            received_at=now - timedelta(minutes=10),
+            next_attempt_at=now + timedelta(minutes=40),
+            reason="hourly_limit",
+        )
+        db_session.add_all([lost, waiting])
+        await db_session.commit()
+        assert await claim_due(db_session) == [(lost.id, 1)]
+
+
+class TestHourlyLimit:
+    async def test_over_the_limit_a_delivery_waits_and_is_mirrored_later(
+        self, client, db_session, mirror, queued, monkeypatch
+    ):
+        integration = await connect(client, db_session, mirror)
+        until = utcnow() + timedelta(minutes=30)
+
+        async def _spent(_integration_id):
+            raise retry.DeliveryDeferred(until, "The hourly limit of 60 mirrored issues is reached.")
+
+        monkeypatch.setattr(processing, "_spend_budget", _spent)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        row = await delivery_row(db_session, queued[-1])
+        assert (row.status, row.reason, row.attempts) == ("accepted", "hourly_limit", 0)
+        assert abs((row.next_attempt_at - until).total_seconds()) < 1
+        assert row.payload is not None
+        assert await db_session.scalar(select(func.count()).select_from(MirroredIssue)) == 0
+
+        monkeypatch.undo()
+        await db_session.execute(
+            update(RepositoryDelivery).where(RepositoryDelivery.id == row.id).values(next_attempt_at=utcnow())
+        )
+        await db_session.commit()
+        assert await claim_due(db_session) == [(row.id, 1)]
+        await db_session.commit()
+        await process_delivery(db_session, row.id, 1)
+        await db_session.commit()
+        assert len(await mirrored_issues(db_session, mirror.project)) == 1
+
+    async def test_past_the_backlog_a_delivery_is_dropped_without_payload(
+        self, client, db_session, mirror, queued, monkeypatch
+    ):
+        integration = await connect(client, db_session, mirror)
+        monkeypatch.setattr(processing, "ISSUE_MIRROR_BACKLOG_MAX", 1)
+
+        async def _spent(_integration_id):
+            raise retry.DeliveryDeferred(utcnow() + timedelta(minutes=30), "Hourly limit.")
+
+        monkeypatch.setattr(processing, "_spend_budget", _spent)
+        await deliver(client, db_session, mirror, integration, issues_payload(), queued)
+        first = await delivery_row(db_session, queued[-1])
+        assert first.status == "accepted"
+        await deliver(client, db_session, mirror, integration, issues_payload(number=9, issue_id=9), queued)
+        second = await delivery_row(db_session, queued[-1])
+        assert (second.status, second.reason, second.payload) == ("ignored", "backlog_full", None)
+
+    async def test_turning_mirroring_off_drops_waiting_deliveries(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 202
+        resp = await client.patch(
+            f"{repositories_path(mirror.project)}{integration.id}/",
+            json={"settings": {"issue_mirror": {"enabled": False}}},
+            headers=mirror.headers,
+        )
+        assert resp.status_code == 200, resp.text
+        await db_session.refresh(integration)
+        result = await process_delivery(db_session, queued[-1])
+        await db_session.commit()
+        assert result is not None and result.reason == "mirroring_off"
+        row = await delivery_row(db_session, queued[-1])
+        assert (row.status, row.payload) == ("ignored", None)
+
+        from specivo.models.security_audit import SecurityAuditLog
+
+        audit = (
+            await db_session.execute(
+                select(SecurityAuditLog).where(SecurityAuditLog.event_type == "issue_mirror_disabled")
+            )
+        ).scalar_one()
+        assert audit.details == {"waiting_dropped": 1}
+
+
+class TestQueries:
+    @pytest.mark.usefixtures("pinned_lookup_cache")
+    async def test_mirroring_an_issue_runs_a_fixed_number_of_statements(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        resp = await post_issue(client, mirror, integration, issues_payload())
+        assert resp.status_code == 202
+        with recorded_statements(db_session) as statements:
+            result = await process_delivery(db_session, queued[-1])
+        await db_session.commit()
+        assert result is not None and result.status == "processed"
+        assert len(statements) == 38, "\n".join(statements)

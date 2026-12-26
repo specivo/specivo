@@ -167,6 +167,39 @@ def pull_request_payload(
     return payload
 
 
+def issues_payload(
+    *,
+    action: str = "opened",
+    number: int = 8,
+    issue_id: int = 2861440153,
+    title: str = "Login form loses the password field on resize",
+    body: str | None = "When the window is narrower than 600px the password field disappears.",
+    login: str = "casey-example",
+    user_type: str = "User",
+    repo: str = REPO,
+    repo_id: int | None = 186853002,
+    private: bool = False,
+    html_url: str | None = None,
+) -> dict[str, Any]:
+    """A GitHub ``issues`` payload, built on its fixture."""
+    payload = copy.deepcopy(fixture_payload("github_issues.json"))
+    payload["action"] = action
+    payload["repository"].update(full_name=repo, private=private)
+    if repo_id is None:
+        payload["repository"].pop("id")
+    else:
+        payload["repository"]["id"] = repo_id
+    payload["issue"].update(
+        id=issue_id,
+        number=number,
+        title=title,
+        body=body,
+        html_url=html_url or f"https://forge.example.com/{repo}/issues/{number}",
+        user={"login": login, "id": 58010001, "type": user_type},
+    )
+    return payload
+
+
 def signed_headers(
     provider: str, body: bytes, *, secret: str = SECRET, event: str = "push", delivery: str | None = None
 ) -> dict[str, str]:

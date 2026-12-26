@@ -202,8 +202,22 @@ def test_plural_forms_pick_by_count_in_english() -> None:
 
 
 def test_placeholders_are_whole_values_never_sentence_parts() -> None:
-    # ``sender`` (an address) and ``name`` (a mail source's name) are whole values too.
-    allowed = {"actor", "actors", "count", "status", "issue_key", "issue_subject", "actor_name", "sender", "name"}
+    # ``sender`` (an address), ``name`` (a mail source's name) and the mirror note's
+    # ``provider``, ``reporter`` (a forge login) and ``url`` are whole values too.
+    allowed = {
+        "actor",
+        "actors",
+        "count",
+        "status",
+        "issue_key",
+        "issue_subject",
+        "actor_name",
+        "sender",
+        "name",
+        "provider",
+        "reporter",
+        "url",
+    }
     import string
 
     texts = [str(getattr(tpl, n)._message) for n in dir(tpl) if isinstance(getattr(tpl, n), type(tpl.SOMEONE))]
