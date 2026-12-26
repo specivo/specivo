@@ -29,6 +29,7 @@ from specivo.services.issue_list_filters import (
     list_query_string,
     saved_filter_params,
 )
+from specivo.services.issue_mirror.links import mirror_link_for_issue
 from specivo.services.issue_service import IssueService
 from specivo.services.issue_source_ref_service import imported_from, is_plain_number, visible_issue_keys
 from specivo.services.journal_service import JournalService
@@ -740,6 +741,8 @@ async def issue_detail(
 
     # Anonymous visitors get it too: on an issue they may see, the number is no secret.
     issue_imported_from = await imported_from(db, issue.id)
+    # The forge issue this one mirrors; the reader may see the issue, so its link is no secret either.
+    issue_mirror_link = await mirror_link_for_issue(db, issue)
 
     # Names for the ids the activity feed's field changes hold.
     issue_schemas_here = [s for s in sidebar["issue_schemas"] if s.content_type == "issue"]
@@ -779,6 +782,7 @@ async def issue_detail(
             "members": members,
             "lookup_maps": lookup_maps,
             "imported_from": issue_imported_from,
+            "mirror_link": issue_mirror_link,
             "time_entry_count": counts.time_entries,
             "time_logged": counts.time_logged,
             "agent_time_logged": counts.agent_time_logged,

@@ -53,6 +53,7 @@ import { meetingSeriesForm, meetingSeriesTopics } from './components/meeting-ser
 import { projectTagsSettings } from './components/project-tags-settings';
 import { projectWebhooks } from './components/project-webhooks';
 import { projectRepositories } from './components/project-repositories';
+import { projectIssueMirror } from './components/project-issue-mirror';
 import { agentSessionTree, agentSessionsHint } from './components/agent-session-tree';
 import { copyBranchName } from './components/copy-branch-name';
 import { issueTabs } from './components/issue-tabs';
@@ -150,6 +151,7 @@ document.addEventListener('alpine:init', function () {
   Alpine.data('projectTagsSettings', projectTagsSettings);
   Alpine.data('projectWebhooks', projectWebhooks);
   Alpine.data('projectRepositories', projectRepositories);
+  Alpine.data('projectIssueMirror', projectIssueMirror);
   Alpine.data('copyBranchName', copyBranchName);
   Alpine.data('agentSessionTree', agentSessionTree);
   Alpine.data('agentSessionsHint', agentSessionsHint);
