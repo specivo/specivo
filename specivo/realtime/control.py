@@ -9,8 +9,9 @@ every hub and never reach a client:
   revocation, password change and deactivation goes through. Every hub closes
   the sockets of those sessions with 4401.
 * :func:`user_disabled` (``control.user_disabled``): queued on the session,
-  sent after commit. Every hub closes the user's sockets with 4401. Used where
-  an account is deactivated or locked.
+  sent after commit. Every hub closes the user's sockets with 4401 and
+  re-resolves grants for agents working for that user. Used where an account
+  is deactivated or locked.
 * :func:`access_changed` (``control.access_changed``): queued on the session,
   sent after commit, from the services that change memberships, roles, group
   membership or a project's visibility. Every hub re-resolves the matching

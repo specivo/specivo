@@ -58,6 +58,7 @@ class FakeAuthoriser:
         self.clock = clock
         self.visibility: dict[int, str] = {}
         self.revoked: set[int] = set()
+        self.works_for: dict[int, int] = {}
         self.reauthorised = 0
 
     def _grant(self, user_id: int, topic: str, project_id: int) -> Grant:
@@ -68,8 +69,8 @@ class FakeAuthoriser:
             visibility=self.visibility.get(user_id, "all"),  # type: ignore[arg-type]
             private_notes=False,
             resolved_at=self.clock(),
-            is_agent=False,
-            works_for_id=None,
+            is_agent=user_id in self.works_for,
+            works_for_id=self.works_for.get(user_id),
             person_id=None,
             person_visibility=None,
         )
@@ -459,6 +460,31 @@ class TestGrantRefresh:
         await settle(hub)
         assert all(len(c.events()) == 1 for c in conns)
         await hub.close()
+
+    async def test_person_deactivation_supersedes_an_inflight_refresh(self, hub, authoriser, clock):
+        conn = FakeConnection()
+        authoriser.works_for[BOB] = ALICE
+        await hub.subscribe(hub.register(conn, user_id=BOB, session_id="b"), "project:ACME")
+        reading = asyncio.Event()
+        resume = asyncio.Event()
+        original = authoriser.reauthorise
+
+        async def paused_reauthorise(user_id, grant):
+            result = await original(user_id, grant)
+            reading.set()
+            await resume.wait()
+            return result
+
+        authoriser.reauthorise = paused_reauthorise
+        clock.now += timedelta(minutes=6)
+        hub.dispatch(issue_event())
+        await asyncio.wait_for(reading.wait(), timeout=5)
+        authoriser.revoked.add(BOB)
+        hub.dispatch(LiveEvent(MessageType.CONTROL_USER_DISABLED, payload={"user_id": ALICE}).to_channel_message())
+        resume.set()
+        await settle(hub)
+
+        assert conn.types() == [MessageType.SUBSCRIBED, MessageType.UNSUBSCRIBED]
 
     async def test_grant_ages_are_jittered(self, hub):
         ttls = set()

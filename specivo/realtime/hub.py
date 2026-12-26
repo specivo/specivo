@@ -426,51 +426,57 @@ class Hub:
         sub = conn.subs.get(item.topic)
         if sub is None:
             return False
-        if self._is_stale(sub):
-            try:
-                async with self._refresh_slots:
-                    result = await self.authoriser.reauthorise(conn.user_id, sub.grant)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - fails closed: no delivery on a grant that cannot be refreshed
-                # Fail closed: a stale grant may no longer be valid (it can be
-                # one that an access change expired), so nothing is delivered
-                # on it. The connection stays open, the grant stays stale so
-                # the next event tries again, and the client is told to resync
-                # once a refresh succeeds.
-                self.counters["grant_refresh_failed"] += 1
-                logger.warning(
-                    "Realtime grant refresh failed connection=%s topic=%s (%s); event not delivered",
-                    conn.id,
-                    sub.client_topic,
-                    type(exc).__name__,
-                )
-                sub.missed = True
+        while self._is_stale(sub):
+            if not await self._refresh_grant(conn, item.topic, sub):
                 return False
-            if conn.closed or conn.subs.get(item.topic) is not sub:
-                return False
-            if isinstance(result, Refusal):
-                self._remove_subscription(conn, item.topic)
-                self.counters["grants_lost"] += 1
-                logger.info(
-                    "Realtime grant lost connection=%s user=%s topic=%s", conn.id, conn.user_id, sub.client_topic
-                )
-                await conn.socket.send_json(
-                    Envelope(
-                        MessageType.UNSUBSCRIBED, {"topic": sub.client_topic, "reason": REASON_FORBIDDEN}
-                    ).to_dict()
-                )
-                return False
-            sub.grant = result
-            sub.ttl = self._ttl()
-            if sub.missed:
-                sub.missed = False
-                self._enqueue(conn, _Item(Envelope(MessageType.RESYNC), dedup_key=("resync",)))
         if item.refresh_only:
             return False
         if item.event is not None and not audience_allows(sub.grant, conn.user_id, item.event.audience):
             self.counters["dropped_audience"] += 1
             return False
+        return True
+
+    async def _refresh_grant(self, conn: _Conn, topic: str, sub: _Subscription) -> bool:
+        """Apply the refresh if its grant is current. False stops delivery."""
+        grant = sub.grant
+        try:
+            async with self._refresh_slots:
+                result = await self.authoriser.reauthorise(conn.user_id, grant)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - fails closed: no delivery on a grant that cannot be refreshed
+            # Fail closed: a stale grant may no longer be valid (it can be
+            # one that an access change expired), so nothing is delivered
+            # on it. The connection stays open, the grant stays stale so
+            # the next event tries again, and the client is told to resync
+            # once a refresh succeeds.
+            self.counters["grant_refresh_failed"] += 1
+            logger.warning(
+                "Realtime grant refresh failed connection=%s topic=%s (%s); event not delivered",
+                conn.id,
+                sub.client_topic,
+                type(exc).__name__,
+            )
+            sub.missed = True
+            return False
+        if conn.closed or conn.subs.get(topic) is not sub:
+            return False
+        if sub.grant is not grant:
+            # An access change or a new subscription superseded this read.
+            return True
+        if isinstance(result, Refusal):
+            self._remove_subscription(conn, topic)
+            self.counters["grants_lost"] += 1
+            logger.info("Realtime grant lost connection=%s user=%s topic=%s", conn.id, conn.user_id, sub.client_topic)
+            await conn.socket.send_json(
+                Envelope(MessageType.UNSUBSCRIBED, {"topic": sub.client_topic, "reason": REASON_FORBIDDEN}).to_dict()
+            )
+            return False
+        sub.grant = result
+        sub.ttl = self._ttl()
+        if sub.missed:
+            sub.missed = False
+            self._enqueue(conn, _Item(Envelope(MessageType.RESYNC), dedup_key=("resync",)))
         return True
 
     # ------------------------------------------------------------------
@@ -611,16 +617,19 @@ class Hub:
                 return
             for conn in list(self._by_user.get(user_id, {}).values()):
                 self._drop(conn, CLOSE_UNAUTHENTICATED, "user disabled")
+            self.expire_grants(user_id=user_id)
         elif event.type == MessageType.CONTROL_ACCESS_CHANGED:
             self.expire_grants(project_id=_int_or_none(payload.get("project_id")), user_id=user_id)
 
     def expire_grants(self, *, project_id: int | None = None, user_id: int | None = None) -> int:
-        """Mark matching grants stale and queue their re-resolution; returns how many."""
-        conns = self._by_user.get(user_id, {}).values() if user_id is not None else self._conns.values()
+        """Mark grants stale for the matching project, subscriber or person."""
         count = 0
-        for conn in list(conns):
+        for conn in list(self._conns.values()):
             for topic, sub in list(conn.subs.items()):
                 if project_id is not None and sub.grant.project_id != project_id:
+                    continue
+                # Even administrator grants depend on works_for_id, though they have no person_visibility.
+                if user_id is not None and user_id not in (conn.user_id, sub.grant.works_for_id):
                     continue
                 sub.grant = sub.grant.expired()
                 count += 1

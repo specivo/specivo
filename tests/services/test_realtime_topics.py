@@ -2,15 +2,33 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import nullcontext
+from unittest.mock import AsyncMock
+
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.member import Member, MemberRole
 from specivo.models.role import Role
-from specivo.realtime.events import Audience
-from specivo.realtime.topics import Grant, Refusal, audience_allows, authorise, parse_topic, reauthorise
+from specivo.realtime.envelope import MessageType
+from specivo.realtime.events import Audience, LiveEvent, project_topic
+from specivo.realtime.hub import Connection, Hub, HubLimits
+from specivo.realtime.topics import (
+    DatabaseAuthoriser,
+    Grant,
+    Refusal,
+    audience_allows,
+    authorise,
+    parse_topic,
+    reauthorise,
+)
+from specivo.schemas.role import RoleUpdate
 from specivo.services.permission_service import clear_role_cache
+from specivo.services.project_service import Principal, ProjectService
+from specivo.services.role_service import RoleService
+from specivo.services.user_service import UserService
 from tests.factories.issue import IssueFactory
 from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
 from tests.factories.project import ProjectFactory
@@ -262,6 +280,101 @@ class TestAgentWorkingForAPerson:
         await db_session.commit()
 
         assert isinstance(await reauthorise(db_session, agent.id, grant), Refusal)
+
+
+async def _open_project_subscription(hub, agent):
+    messages = asyncio.Queue()
+    socket = AsyncMock(spec=Connection)
+    socket.send_json.side_effect = messages.put_nowait
+    connection = hub.register(socket, user_id=agent.id, session_id=None)
+    assert (await hub.subscribe(connection, "project:RTA")).ok
+    return messages
+
+
+async def _messages_before_resync(messages):
+    received = []
+    async with asyncio.timeout(5):
+        while (message := await messages.get())["type"] != MessageType.RESYNC:
+            received.append(message["type"])
+    return received
+
+
+@pytest.mark.parametrize("change", ["deactivate", "remove_role", "lose_view", "lose_private", "gain_private"])
+async def test_open_agent_grants_follow_person_changes(db_session, world, realtime_recorder, change):
+    project, person = world["project"], world["reader"]
+    private = change in {"lose_private", "gain_private"}
+    permissions = ["view_issues", "view_private_issues"] if private else ["view_issues"]
+    agent = await _agent(db_session, world, person, member_permissions=permissions)
+    other_agent = await _agent(db_session, world, world["note_reader"], member_permissions=permissions)
+    person_role = Role(name="rt-person-private", permissions=permissions, builtin=0, issues_visibility="default")
+    db_session.add(person_role)
+    await db_session.flush()
+    projects = ProjectService()
+    # The other person must keep their grant even when the changed role loses a permission.
+    if private:
+        other_role = Role(name="rt-other-private", permissions=permissions, builtin=0, issues_visibility="default")
+        db_session.add(other_role)
+        await db_session.flush()
+        await projects.update_member_roles(
+            db_session, project, Principal.user(world["note_reader"].id), [other_role.id]
+        )
+    if change != "gain_private":
+        await projects.update_member_roles(db_session, project, Principal.user(person.id), [person_role.id])
+    await db_session.commit()
+    realtime_recorder.flush()
+
+    authoriser = DatabaseAuthoriser(lambda: nullcontext(db_session))
+    hub = Hub(authoriser=authoriser, limits=HubLimits(grant_refresh_concurrency=1))
+    try:
+        agent_messages = await _open_project_subscription(hub, agent)
+        other_messages = await _open_project_subscription(hub, other_agent)
+        issue = world["private_issue"] if private else world["public_issue"]
+        event = LiveEvent(
+            MessageType.ISSUE_UPDATED,
+            (project_topic(project.id),),
+            {"issue_id": issue.id},
+            Audience(project_id=project.id, is_private=private, user_ids=[issue.author_id]),
+        )
+        hub.dispatch(event.to_channel_message())
+        hub.resync_all()
+        before = [] if change == "gain_private" else [MessageType.ISSUE_UPDATED]
+        assert await _messages_before_resync(agent_messages) == [MessageType.SUBSCRIBED, *before]
+        assert await _messages_before_resync(other_messages) == [MessageType.SUBSCRIBED, MessageType.ISSUE_UPDATED]
+
+        await _change_person_access(db_session, world, person_role, change)
+        for control in realtime_recorder.flush():
+            hub.dispatch(control.to_channel_message())
+        hub.dispatch(event.to_channel_message())
+        hub.resync_all()
+
+        expected = {
+            "deactivate": [MessageType.UNSUBSCRIBED],
+            "remove_role": [MessageType.UNSUBSCRIBED],
+            "lose_view": [MessageType.UNSUBSCRIBED],
+            "lose_private": [],
+            "gain_private": [MessageType.ISSUE_UPDATED],
+        }
+        assert await _messages_before_resync(other_messages) == [MessageType.ISSUE_UPDATED]
+        assert await _messages_before_resync(agent_messages) == expected[change]
+    finally:
+        await hub.close()
+
+
+async def _change_person_access(db_session, world, role, change):
+    project, person = world["project"], world["reader"]
+    principal = Principal.user(person.id)
+    if change == "deactivate":
+        await UserService().deactivate(db_session, person, reason="admin", actor_id=world["admin"].id)
+    elif change == "remove_role":
+        await ProjectService().remove_member(db_session, project, principal)
+    elif change == "gain_private":
+        await ProjectService().update_member_roles(db_session, project, principal, [role.id])
+    else:
+        permissions = ["view_issues"] if change == "lose_private" else ["view_wiki"]
+        await RoleService().update(
+            db_session, role.id, RoleUpdate(lock_version=role.lock_version, permissions=permissions)
+        )
+    await db_session.commit()
 
 
 class TestIssueModuleOff:
