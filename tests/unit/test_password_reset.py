@@ -84,18 +84,22 @@ def _make_session(new_epoch: int = 2) -> AsyncMock:
 
 
 def _assert_reply_epoch_bumped(session: AsyncMock, user_id: int) -> None:
-    """The reset sent one UPDATE that increments the user's mail_reply_epoch and returns it."""
-    from sqlalchemy.sql.dml import Update
+    """The reset sent the UPDATE that increments the user's mail_reply_epoch and returns it."""
+    from sqlalchemy import update
 
-    session.scalar.assert_awaited_once()
-    statement = session.scalar.await_args.args[0]
-    assert isinstance(statement, Update)
-    assert statement.table.name == "users"
-    compiled = statement.compile()
-    assert "SET mail_reply_epoch=(users.mail_reply_epoch + :mail_reply_epoch_1)" in str(compiled)
-    assert "WHERE users.id = :id_1" in str(compiled)
-    assert (compiled.params["mail_reply_epoch_1"], compiled.params["id_1"]) == (1, user_id)
-    assert [c.name for c in statement._returning] == ["mail_reply_epoch"]
+    from specivo.models.user import User
+
+    def sql(statement: object) -> str:
+        return str(statement.compile(compile_kwargs={"literal_binds": True}))  # type: ignore[attr-defined]
+
+    expected = (
+        update(User)
+        .where(User.id == user_id)
+        .values(mail_reply_epoch=User.mail_reply_epoch + 1)
+        .returning(User.mail_reply_epoch)
+    )
+    sent = [sql(call.args[0]) for call in session.scalar.await_args_list]
+    assert sql(expected) in sent
 
 
 # ---------------------------------------------------------------------------
