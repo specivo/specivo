@@ -129,10 +129,16 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}cleanup.cleanup_expired_tokens": TaskFamily.CLEANUP,
     f"{_T}cleanup.sweep_orphan_attachments": TaskFamily.CLEANUP,
     f"{_T}conversations.sweep_conversation_orphans": TaskFamily.CLEANUP,
+    f"{_T}external_images.sweep_external_image_copies": TaskFamily.CLEANUP,
     # Other scheduled jobs.
     f"{_T}recurring.generate_recurring_tasks": TaskFamily.DEFAULT,
     f"{_T}exchange_rates.fetch_exchange_rates": TaskFamily.DEFAULT,
     f"{_T}ai_model_prices.load_bundled_ai_model_prices": TaskFamily.DEFAULT,
+    # Hands queued image copies to the worker; the copies set their own limits.
+    f"{_T}external_images.dispatch_external_image_copies": TaskFamily.DEFAULT,
+    # Not EMAIL: one run polls for up to POLL_RUN_SECONDS (480) plus one IMAP command,
+    # longer than the mail family's soft limit.
+    f"{_T}inbound_mail.poll_mail_sources": TaskFamily.DEFAULT,
 }
 
 
