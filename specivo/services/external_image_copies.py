@@ -48,6 +48,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from specivo.core.config import get_settings
+from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.net_safety import Resolver
 from specivo.core.utils import utcnow
 from specivo.models.decision import Decision
@@ -92,8 +93,6 @@ SWEEP_BATCH = 200
 #: The nightly sweep stops starting batches after this long (its beat lock lasts 600 s).
 SWEEP_BUDGET_SECONDS = 300.0
 _RETRYABLE = frozenset({CopyStatus.FAILED, CopyStatus.RATE_LIMITED})
-#: Advisory lock id serialising quota checks and writes of copies (an arbitrary constant).
-_QUOTA_LOCK = 0x5E1A_1155
 
 
 def store_dir() -> Path:
@@ -318,7 +317,10 @@ def _write_file(key: str, body: bytes) -> None:
 
 async def _store(session: AsyncSession, row: ExternalImageCopy, result: FetchResult) -> CopyStatus:
     """Write the downloaded image if the quota still has room for it (checked under a lock)."""
-    await session.execute(text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": _QUOTA_LOCK})
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:namespace, 0)"),
+        {"namespace": int(LockNamespace.EXTERNAL_IMAGE_COPY_QUOTA)},
+    )
     if await stored_bytes(session) + len(result.body) > quota_bytes():
         return CopyStatus.OVER_QUOTA
     _write_file(row.key, result.body)
