@@ -22,7 +22,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-26 01:43+0100\n"
+"POT-Creation-Date: 2026-12-26 10:34+0100\n"
 "PO-Revision-Date: 2026-06-16 00:11+0200\n"
 "Last-Translator: Specivo Localization Team <l10n@specivo.local>\n"
 "Language: ru\n"
@@ -50,15 +50,15 @@ msgstr "У этого проекта нет ИИ-провайдера"
 msgid "A run of this project was queued a short while ago; try again later"
 msgstr "Запуск для этого проекта уже поставлен в очередь недавно; повторите позже"
 
-#: specivo/api/v1/issues.py:1174
+#: specivo/api/v1/issues.py:1186
 msgid "remove_attachment_ids must hold attachment ids."
 msgstr "remove_attachment_ids должен содержать идентификаторы вложений."
 
-#: specivo/api/v1/issues.py:1227
+#: specivo/api/v1/issues.py:1239
 msgid "reply_to_id must be a comment id."
 msgstr "reply_to_id должен быть идентификатором комментария."
 
-#: specivo/api/v1/issues.py:1310
+#: specivo/api/v1/issues.py:1322
 msgid "You do not have permission to edit this comment."
 msgstr "У вас нет прав на изменение этого комментария."
 
@@ -408,108 +408,125 @@ msgstr "[{issue_key}] Назначена вам пользователем {acto
 
 #: specivo/core/notification_templates.py:74
 #, python-brace-format
+msgid "New issue, created by {actor_name}"
+msgstr "Новая задача, автор: {actor_name}"
+
+#: specivo/core/notification_templates.py:75
+#, python-brace-format
+msgid "[{issue_key}] New issue, created by {actor_name}"
+msgstr "[{issue_key}] Новая задача, автор: {actor_name}"
+
+#: specivo/core/notification_templates.py:77
+#, python-brace-format
+msgid "Opened on {provider} by {reporter}, not a member of this instance: {url}"
+msgstr ""
+"Открыто на {provider} пользователем {reporter}, который не "
+"зарегистрирован в этом экземпляре: {url}"
+
+#: specivo/core/notification_templates.py:80
+#, python-brace-format
 msgid "Updated by {actor_name}"
 msgstr "Обновлено: {actor_name}"
 
-#: specivo/core/notification_templates.py:75
+#: specivo/core/notification_templates.py:81
 #, python-brace-format
 msgid "[{issue_key}] Updated by {actor_name}"
 msgstr "[{issue_key}] Обновлена пользователем {actor_name}"
 
-#: specivo/core/notification_templates.py:78
+#: specivo/core/notification_templates.py:84
 #, python-brace-format
 msgid "{actor_name} commented"
 msgstr "{actor_name} оставил(а) комментарий"
 
-#: specivo/core/notification_templates.py:79
+#: specivo/core/notification_templates.py:85
 #, python-brace-format
 msgid "[{issue_key}] {actor_name} commented"
 msgstr "[{issue_key}] {actor_name} оставил комментарий"
 
-#: specivo/core/notification_templates.py:82
+#: specivo/core/notification_templates.py:88
 #, python-brace-format
 msgid "{actor_name} mentioned you"
 msgstr "{actor_name} упомянул(а) вас"
 
-#: specivo/core/notification_templates.py:83
+#: specivo/core/notification_templates.py:89
 #, python-brace-format
 msgid "[{issue_key}] {actor_name} mentioned you"
 msgstr "[{issue_key}] {actor_name} упомянул(а) вас"
 
-#: specivo/core/notification_templates.py:86
+#: specivo/core/notification_templates.py:92
 msgid "View issue"
 msgstr "Открыть задачу"
 
-#: specivo/core/notification_templates.py:87
+#: specivo/core/notification_templates.py:93
 msgid "View comment"
 msgstr "Открыть комментарий"
 
-#: specivo/core/notification_templates.py:88
+#: specivo/core/notification_templates.py:94
 msgid "Reply to this e-mail to add a comment."
 msgstr "Ответьте на это письмо, чтобы добавить комментарий."
 
-#: specivo/core/notification_templates.py:91
+#: specivo/core/notification_templates.py:97
 msgid "Your reply by email"
 msgstr "Ваш ответ по электронной почте"
 
-#: specivo/core/notification_templates.py:92
+#: specivo/core/notification_templates.py:98
 msgid "Your reply address has expired."
 msgstr "Срок действия адреса для ответа истёк."
 
-#: specivo/core/notification_templates.py:93
+#: specivo/core/notification_templates.py:99
 #, python-brace-format
 msgid "Your reply was refused because it came from {sender}."
 msgstr "Ваш ответ отклонён, потому что пришёл с адреса {sender}."
 
-#: specivo/core/notification_templates.py:94
+#: specivo/core/notification_templates.py:100
 msgid "Your reply was refused because it did not identify a single sender."
 msgstr "Ваш ответ отклонён, потому что в нём нельзя определить одного отправителя."
 
-#: specivo/core/notification_templates.py:95
+#: specivo/core/notification_templates.py:101
 msgid "Your reply did not pass email authentication."
 msgstr "Ваш ответ не прошёл проверку подлинности почты."
 
-#: specivo/core/notification_templates.py:96
+#: specivo/core/notification_templates.py:102
 msgid "Reply by email is turned off."
 msgstr "Ответы по электронной почте отключены."
 
-#: specivo/core/notification_templates.py:97
+#: specivo/core/notification_templates.py:103
 msgid "The issue is no longer available to you."
 msgstr "Эта задача вам больше недоступна."
 
-#: specivo/core/notification_templates.py:98
+#: specivo/core/notification_templates.py:104
 msgid "You no longer have permission to comment on this issue."
 msgstr "У вас больше нет права комментировать эту задачу."
 
-#: specivo/core/notification_templates.py:99
+#: specivo/core/notification_templates.py:105
 msgid "You have reached the limit for replies by email."
 msgstr "Вы достигли лимита ответов по электронной почте."
 
-#: specivo/core/notification_templates.py:100
+#: specivo/core/notification_templates.py:106
 msgid "Your reply did not contain a comment or an accepted attachment."
 msgstr "В вашем ответе нет ни комментария, ни допустимого вложения."
 
-#: specivo/core/notification_templates.py:101
+#: specivo/core/notification_templates.py:107
 msgid "Your reply could not be added because its content was invalid."
 msgstr "Ваш ответ не удалось добавить: его содержимое некорректно."
 
-#: specivo/core/notification_templates.py:102
+#: specivo/core/notification_templates.py:108
 msgid "Your reply was too large to process."
 msgstr "Ваш ответ слишком большой для обработки."
 
-#: specivo/core/notification_templates.py:103
+#: specivo/core/notification_templates.py:109
 msgid "Your reply could not be processed, so please comment on the web."
 msgstr "Ваш ответ не удалось обработать, поэтому оставьте комментарий на сайте."
 
-#: specivo/core/notification_templates.py:104
+#: specivo/core/notification_templates.py:110
 msgid "Your comment was added with the following attachments skipped."
 msgstr "Ваш комментарий добавлен, но следующие вложения пропущены."
 
-#: specivo/core/notification_templates.py:107
+#: specivo/core/notification_templates.py:113
 msgid "Attached files:"
 msgstr "Прикреплённые файлы:"
 
-#: specivo/core/notification_templates.py:110
+#: specivo/core/notification_templates.py:116
 #, python-brace-format
 msgid "{count} earlier event is not shown here."
 msgid_plural "{count} earlier events are not shown here."
@@ -517,46 +534,51 @@ msgstr[0] "Ещё {count} более раннее событие здесь не
 msgstr[1] "Ещё {count} более ранних события здесь не показаны."
 msgstr[2] "Ещё {count} более ранних событий здесь не показаны."
 
-#: specivo/core/notification_templates.py:114
+#: specivo/core/notification_templates.py:120
 msgid "Password reset request"
 msgstr "Запрос на сброс пароля"
 
-#: specivo/core/notification_templates.py:121
+#: specivo/core/notification_templates.py:127
 #, python-brace-format
 msgid "{actor} mentioned you"
 msgstr "{actor} упомянул(а) вас"
 
-#: specivo/core/notification_templates.py:122
+#: specivo/core/notification_templates.py:128
 #, python-brace-format
 msgid "{actor} assigned this to you"
 msgstr "{actor} назначил(а) вас исполнителем"
 
-#: specivo/core/notification_templates.py:123
+#: specivo/core/notification_templates.py:129
+#, python-brace-format
+msgid "{actor} created this issue"
+msgstr "{actor} создал(а) эту задачу"
+
+#: specivo/core/notification_templates.py:130
 #, python-brace-format
 msgid "{actor} commented"
 msgstr "{actor} оставил(а) комментарий"
 
-#: specivo/core/notification_templates.py:124
+#: specivo/core/notification_templates.py:131
 #, python-brace-format
 msgid "{actor} replied to your comment"
 msgstr "{actor} ответил(а) на ваш комментарий"
 
-#: specivo/core/notification_templates.py:125
+#: specivo/core/notification_templates.py:132
 #, python-brace-format
 msgid "{actor} changed the status to {status}"
 msgstr "{actor} сменил(а) статус на «{status}»"
 
-#: specivo/core/notification_templates.py:127
+#: specivo/core/notification_templates.py:134
 #, python-brace-format
 msgid "{actor} changed the status"
 msgstr "{actor} сменил(а) статус"
 
-#: specivo/core/notification_templates.py:128
+#: specivo/core/notification_templates.py:135
 #, python-brace-format
 msgid "{actor} updated the issue"
 msgstr "{actor} обновил(а) задачу"
 
-#: specivo/core/notification_templates.py:131
+#: specivo/core/notification_templates.py:138
 #, python-brace-format
 msgid "{actor} rescheduled this and {count} other issue"
 msgid_plural "{actor} rescheduled this and {count} other issues"
@@ -564,26 +586,26 @@ msgstr[0] "{actor} перенёс(ла) сроки этой и ещё {count} з
 msgstr[1] "{actor} перенёс(ла) сроки этой и ещё {count} задач"
 msgstr[2] "{actor} перенёс(ла) сроки этой и ещё {count} задач"
 
-#: specivo/core/notification_templates.py:133
+#: specivo/core/notification_templates.py:140
 msgid "System notice"
 msgstr "Системное уведомление"
 
-#: specivo/core/notification_templates.py:135
+#: specivo/core/notification_templates.py:142
 #, python-brace-format
 msgid "{actor} added you to a meeting"
 msgstr "{actor} добавил(а) вас во встречу"
 
-#: specivo/core/notification_templates.py:136
+#: specivo/core/notification_templates.py:143
 #, python-brace-format
 msgid "{actor} updated a meeting"
 msgstr "{actor} обновил(а) встречу"
 
-#: specivo/core/notification_templates.py:138
+#: specivo/core/notification_templates.py:145
 #, python-brace-format
 msgid "{actor} took over a recurring series you authored"
 msgstr "{actor} взял(а) на себя повторяющуюся серию, автором которой были вы"
 
-#: specivo/core/notification_templates.py:141
+#: specivo/core/notification_templates.py:148
 #, python-brace-format
 msgid "Mail source {name} failed {count} poll in a row"
 msgid_plural "Mail source {name} failed {count} polls in a row"
@@ -591,7 +613,7 @@ msgstr[0] "Источник почты {name}: {count} неудачный опр
 msgstr[1] "Источник почты {name}: {count} неудачных опроса подряд"
 msgstr[2] "Источник почты {name}: {count} неудачных опросов подряд"
 
-#: specivo/core/notification_templates.py:144
+#: specivo/core/notification_templates.py:151
 #, python-brace-format
 msgid "A mail source failed {count} poll in a row"
 msgid_plural "A mail source failed {count} polls in a row"
@@ -599,11 +621,11 @@ msgstr[0] "Источник почты: {count} неудачный опрос п
 msgstr[1] "Источник почты: {count} неудачных опроса подряд"
 msgstr[2] "Источник почты: {count} неудачных опросов подряд"
 
-#: specivo/core/notification_templates.py:146
+#: specivo/core/notification_templates.py:153
 msgid "An incoming message could not be processed"
 msgstr "Не удалось обработать входящее письмо"
 
-#: specivo/core/notification_templates.py:148
+#: specivo/core/notification_templates.py:155
 #, python-brace-format
 msgid "{count} incoming message could not be processed"
 msgid_plural "{count} incoming messages could not be processed"
@@ -611,7 +633,7 @@ msgstr[0] "Не удалось обработать {count} входящее п�
 msgstr[1] "Не удалось обработать {count} входящих письма"
 msgstr[2] "Не удалось обработать {count} входящих писем"
 
-#: specivo/core/notification_templates.py:150
+#: specivo/core/notification_templates.py:157
 msgid ""
 "Many replies with invalid reply addresses arrived: someone may be "
 "guessing them"
@@ -619,7 +641,7 @@ msgstr ""
 "Пришло много ответов с неверными адресами для ответа: возможно, кто-то их"
 " подбирает"
 
-#: specivo/core/notification_templates.py:151
+#: specivo/core/notification_templates.py:158
 #: specivo/templates/themes/default/pages/admin/_inbound_mail_head.html:14
 #: specivo/templates/themes/default/pages/admin/_inbound_mail_head.html:20
 #: specivo/templates/themes/default/pages/admin/_inbound_mail_head.html:25
@@ -634,7 +656,7 @@ msgstr ""
 msgid "Incoming mail"
 msgstr "Входящая почта"
 
-#: specivo/core/notification_templates.py:157
+#: specivo/core/notification_templates.py:164
 #, python-brace-format
 msgid "{count} mention by {actors}"
 msgid_plural "{count} mentions by {actors}"
@@ -642,7 +664,7 @@ msgstr[0] "{count} упоминание от {actors}"
 msgstr[1] "{count} упоминания от {actors}"
 msgstr[2] "{count} упоминаний от {actors}"
 
-#: specivo/core/notification_templates.py:159
+#: specivo/core/notification_templates.py:166
 #, python-brace-format
 msgid "Assigned to you {count} time by {actors}"
 msgid_plural "Assigned to you {count} times by {actors}"
@@ -650,7 +672,15 @@ msgstr[0] "Назначено на вас {count} раз — {actors}"
 msgstr[1] "Назначено на вас {count} раза — {actors}"
 msgstr[2] "Назначено на вас {count} раз — {actors}"
 
-#: specivo/core/notification_templates.py:161
+#: specivo/core/notification_templates.py:168
+#, python-brace-format
+msgid "{count} new issue by {actors}"
+msgid_plural "{count} new issues by {actors}"
+msgstr[0] "{count} новая задача от {actors}"
+msgstr[1] "{count} новые задачи от {actors}"
+msgstr[2] "{count} новых задач от {actors}"
+
+#: specivo/core/notification_templates.py:169
 #, python-brace-format
 msgid "{count} comment by {actors}"
 msgid_plural "{count} comments by {actors}"
@@ -658,7 +688,7 @@ msgstr[0] "{count} комментарий от {actors}"
 msgstr[1] "{count} комментария от {actors}"
 msgstr[2] "{count} комментариев от {actors}"
 
-#: specivo/core/notification_templates.py:163
+#: specivo/core/notification_templates.py:171
 #, python-brace-format
 msgid "{count} reply to your comment by {actors}"
 msgid_plural "{count} replies to your comment by {actors}"
@@ -666,7 +696,7 @@ msgstr[0] "{count} ответ на ваш комментарий от {actors}"
 msgstr[1] "{count} ответа на ваш комментарий от {actors}"
 msgstr[2] "{count} ответов на ваш комментарий от {actors}"
 
-#: specivo/core/notification_templates.py:165
+#: specivo/core/notification_templates.py:173
 #, python-brace-format
 msgid "{count} status change by {actors}"
 msgid_plural "{count} status changes by {actors}"
@@ -674,7 +704,7 @@ msgstr[0] "{count} смена статуса от {actors}"
 msgstr[1] "{count} смены статуса от {actors}"
 msgstr[2] "{count} смен статуса от {actors}"
 
-#: specivo/core/notification_templates.py:166
+#: specivo/core/notification_templates.py:174
 #, python-brace-format
 msgid "{count} change by {actors}"
 msgid_plural "{count} changes by {actors}"
@@ -682,7 +712,7 @@ msgstr[0] "{count} изменение от {actors}"
 msgstr[1] "{count} изменения от {actors}"
 msgstr[2] "{count} изменений от {actors}"
 
-#: specivo/core/notification_templates.py:167
+#: specivo/core/notification_templates.py:175
 #, python-brace-format
 msgid "{count} system notice"
 msgid_plural "{count} system notices"
@@ -690,7 +720,7 @@ msgstr[0] "{count} системное уведомление"
 msgstr[1] "{count} системных уведомления"
 msgstr[2] "{count} системных уведомлений"
 
-#: specivo/core/notification_templates.py:168
+#: specivo/core/notification_templates.py:176
 #, python-brace-format
 msgid "{count} meeting update by {actors}"
 msgid_plural "{count} meeting updates by {actors}"
@@ -698,7 +728,7 @@ msgstr[0] "{count} обновление встречи от {actors}"
 msgstr[1] "{count} обновления встреч от {actors}"
 msgstr[2] "{count} обновлений встреч от {actors}"
 
-#: specivo/core/notification_templates.py:170
+#: specivo/core/notification_templates.py:178
 #, python-brace-format
 msgid "Your recurring series was taken over {count} time by {actors}"
 msgid_plural "Your recurring series was taken over {count} times by {actors}"
@@ -706,7 +736,7 @@ msgstr[0] "Вашу повторяющуюся серию {count} раз взя�
 msgstr[1] "Вашу повторяющуюся серию {count} раза взяли на себя: {actors}"
 msgstr[2] "Вашу повторяющуюся серию {count} раз взяли на себя: {actors}"
 
-#: specivo/core/notification_templates.py:179
+#: specivo/core/notification_templates.py:187
 #: specivo/services/meeting_participants.py:378
 #: specivo/services/meeting_participants.py:419
 #: specivo/services/meeting_participants.py:433
@@ -717,7 +747,7 @@ msgstr[2] "Вашу повторяющуюся серию {count} раз взя�
 msgid "Someone"
 msgstr "Кто-то"
 
-#: specivo/core/notification_templates.py:182
+#: specivo/core/notification_templates.py:190
 #, python-brace-format
 msgid "{count} other"
 msgid_plural "{count} others"
@@ -725,27 +755,31 @@ msgstr[0] "ещё {count}"
 msgstr[1] "ещё {count}"
 msgstr[2] "ещё {count}"
 
-#: specivo/core/notification_templates.py:184
+#: specivo/core/notification_templates.py:192
 msgid "AI agent"
 msgstr "ИИ-агент"
 
-#: specivo/core/notification_templates.py:185 specivo/web/boards.py:367
+#: specivo/core/notification_templates.py:193 specivo/web/boards.py:367
 msgid "Automation"
 msgstr "Автоматизация"
 
-#: specivo/core/notification_templates.py:191
+#: specivo/core/notification_templates.py:199
 msgid "An item you can no longer access"
 msgstr "Объект, к которому у вас больше нет доступа"
 
-#: specivo/core/notification_templates.py:198
+#: specivo/core/notification_templates.py:206
 msgid "Mention"
 msgstr "Упоминание"
 
-#: specivo/core/notification_templates.py:199
+#: specivo/core/notification_templates.py:207
 msgid "Assignment"
 msgstr "Назначение"
 
-#: specivo/core/notification_templates.py:200
+#: specivo/core/notification_templates.py:208
+msgid "New issue"
+msgstr "Новая задача"
+
+#: specivo/core/notification_templates.py:209
 #: specivo/templates/themes/default/components/attachments.html:106
 #: specivo/templates/themes/default/components/attachments.html:167
 #: specivo/templates/themes/default/components/header.html:77
@@ -757,15 +791,15 @@ msgstr "Назначение"
 msgid "Comment"
 msgstr "Комментарий"
 
-#: specivo/core/notification_templates.py:201
+#: specivo/core/notification_templates.py:210
 msgid "Status change"
 msgstr "Смена статуса"
 
-#: specivo/core/notification_templates.py:202
+#: specivo/core/notification_templates.py:211
 msgid "Issue change"
 msgstr "Изменение задачи"
 
-#: specivo/core/notification_templates.py:203
+#: specivo/core/notification_templates.py:212
 #: specivo/templates/themes/default/pages/_link_graph.html:50
 #: specivo/templates/themes/default/pages/_link_graph.html:167
 #: specivo/templates/themes/default/pages/admin/speech.html:193
@@ -774,43 +808,47 @@ msgstr "Изменение задачи"
 msgid "Meeting"
 msgstr "Встреча"
 
-#: specivo/core/notification_templates.py:204
+#: specivo/core/notification_templates.py:213
 #: specivo/templates/themes/default/pages/admin/audit_log.html:126
 #: specivo/templates/themes/default/pages/admin/audit_log.html:149
 #: specivo/web/pages/admin_audit_view.py:188
 msgid "System"
 msgstr "Система"
 
-#: specivo/core/notification_templates.py:208
+#: specivo/core/notification_templates.py:217
 msgid "You were mentioned"
 msgstr "Вас упомянули"
 
-#: specivo/core/notification_templates.py:209
+#: specivo/core/notification_templates.py:218
 msgid "You are the assignee"
 msgstr "Вы исполнитель"
 
-#: specivo/core/notification_templates.py:210
+#: specivo/core/notification_templates.py:219
+msgid "You are told about this repository's new issues"
+msgstr "Вам сообщают о новых issues этого репозитория"
+
+#: specivo/core/notification_templates.py:220
 msgid "Reply to your comment"
 msgstr "Ответ на ваш комментарий"
 
-#: specivo/core/notification_templates.py:211
+#: specivo/core/notification_templates.py:221
 msgid "You created it"
 msgstr "Вы автор"
 
-#: specivo/core/notification_templates.py:212
+#: specivo/core/notification_templates.py:222
 msgid "You are watching"
 msgstr "Вы следите"
 
-#: specivo/core/notification_templates.py:213
+#: specivo/core/notification_templates.py:223
 msgid "You take part"
 msgstr "Вы участвуете"
 
-#: specivo/core/notification_templates.py:214
+#: specivo/core/notification_templates.py:224
 msgid "You are an administrator"
 msgstr "Вы администратор"
 
-#: specivo/core/notification_templates.py:222
-#: specivo/core/notification_templates.py:248
+#: specivo/core/notification_templates.py:232
+#: specivo/core/notification_templates.py:258
 #: specivo/templates/themes/default/pages/_my_issues.html:32
 #: specivo/templates/themes/default/pages/_my_issues.html:50
 #: specivo/templates/themes/default/pages/admin/ai_billing_accounts.html:50
@@ -853,7 +891,7 @@ msgstr "Вы администратор"
 #: specivo/templates/themes/default/pages/projects/settings.html:536
 #: specivo/templates/themes/default/pages/projects/settings.html:632
 #: specivo/templates/themes/default/pages/projects/settings.html:1250
-#: specivo/templates/themes/default/pages/projects/settings.html:1547
+#: specivo/templates/themes/default/pages/projects/settings.html:1553
 #: specivo/templates/themes/default/pages/projects/sprint_analytics.html:109
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:173
 #: specivo/templates/themes/default/pages/projects/version_detail.html:98
@@ -861,11 +899,11 @@ msgstr "Вы администратор"
 #: specivo/templates/themes/default/pages/timeline/_table.html:32
 #: specivo/templates/themes/default/pages/timeline/_table.html:50
 #: specivo/templates/themes/default/pages/timeline/_toolbar.html:67
-#: specivo/web/pages/notifications.py:53
+#: specivo/web/pages/notifications.py:54
 msgid "Status"
 msgstr "Статус"
 
-#: specivo/core/notification_templates.py:223
+#: specivo/core/notification_templates.py:233
 #: specivo/templates/themes/default/pages/_link_graph.html:47
 #: specivo/templates/themes/default/pages/calendar/_toolbar.html:66
 #: specivo/templates/themes/default/pages/calendar/_toolbar.html:68
@@ -884,7 +922,7 @@ msgstr "Статус"
 msgid "Assignee"
 msgstr "Исполнитель"
 
-#: specivo/core/notification_templates.py:224
+#: specivo/core/notification_templates.py:234
 #: specivo/templates/themes/default/pages/_my_issues.html:29
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:29
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:110
@@ -893,7 +931,7 @@ msgstr "Исполнитель"
 msgid "Priority"
 msgstr "Приоритет"
 
-#: specivo/core/notification_templates.py:225
+#: specivo/core/notification_templates.py:235
 #: specivo/templates/themes/default/pages/admin/trackers.html:23
 #: specivo/templates/themes/default/pages/admin/workflows.html:20
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:34
@@ -902,18 +940,19 @@ msgstr "Приоритет"
 #: specivo/templates/themes/default/pages/issues/list.html:147
 #: specivo/templates/themes/default/pages/meetings/_outcomes_dialog.html:17
 #: specivo/templates/themes/default/pages/meetings/_selection.html:109
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:25
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:168
 #: specivo/templates/themes/default/pages/projects/version_detail.html:97
 msgid "Tracker"
 msgstr "Трекер"
 
-#: specivo/core/notification_templates.py:226
+#: specivo/core/notification_templates.py:236
 #: specivo/templates/themes/default/pages/admin/audit_log.html:33
 msgid "Category"
 msgstr "Категория"
 
-#: specivo/core/notification_templates.py:227
-#: specivo/core/notification_templates.py:249
+#: specivo/core/notification_templates.py:237
+#: specivo/core/notification_templates.py:259
 #: specivo/templates/themes/default/pages/_link_graph.html:45
 #: specivo/templates/themes/default/pages/admin/versions.html:80
 #: specivo/templates/themes/default/pages/calendar/_item.html:16
@@ -931,8 +970,8 @@ msgstr "Категория"
 msgid "Version"
 msgstr "Версия"
 
-#: specivo/core/notification_templates.py:228
-#: specivo/core/notification_templates.py:250
+#: specivo/core/notification_templates.py:238
+#: specivo/core/notification_templates.py:260
 #: specivo/templates/themes/default/pages/_link_graph.html:46
 #: specivo/templates/themes/default/pages/ai_usage/project.html:80
 #: specivo/templates/themes/default/pages/ai_usage/report.html:18
@@ -949,8 +988,8 @@ msgstr "Версия"
 msgid "Sprint"
 msgstr "Спринт"
 
-#: specivo/core/notification_templates.py:229
-#: specivo/services/permission_catalogue.py:252
+#: specivo/core/notification_templates.py:239
+#: specivo/services/permission_catalogue.py:260
 #: specivo/templates/themes/default/pages/_my_issues.html:34
 #: specivo/templates/themes/default/pages/_my_issues.html:52
 #: specivo/templates/themes/default/pages/admin/audit_log.html:56
@@ -985,11 +1024,11 @@ msgstr "Спринт"
 msgid "Project"
 msgstr "Проект"
 
-#: specivo/core/notification_templates.py:230
+#: specivo/core/notification_templates.py:240
 msgid "Parent issue"
 msgstr "Родительская задача"
 
-#: specivo/core/notification_templates.py:231
+#: specivo/core/notification_templates.py:241
 #: specivo/templates/themes/default/pages/_my_issues.html:31
 #: specivo/templates/themes/default/pages/admin/email.html:88
 #: specivo/templates/themes/default/pages/admin/inbound_mail_message.html:47
@@ -1006,7 +1045,7 @@ msgstr "Родительская задача"
 msgid "Subject"
 msgstr "Тема"
 
-#: specivo/core/notification_templates.py:232
+#: specivo/core/notification_templates.py:242
 #: specivo/templates/themes/default/pages/admin/groups.html:50
 #: specivo/templates/themes/default/pages/admin/groups.html:92
 #: specivo/templates/themes/default/pages/admin/groups.html:117
@@ -1021,13 +1060,13 @@ msgstr "Тема"
 msgid "Description"
 msgstr "Описание"
 
-#: specivo/core/notification_templates.py:233
+#: specivo/core/notification_templates.py:243
 #: specivo/templates/themes/default/pages/issues/form.html:117
 #: specivo/templates/themes/default/pages/projects/detail.html:78
 msgid "Private"
 msgstr "Приватный"
 
-#: specivo/core/notification_templates.py:234
+#: specivo/core/notification_templates.py:244
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:73
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:85
 #: specivo/templates/themes/default/pages/issues/list.html:125
@@ -1035,7 +1074,7 @@ msgstr "Приватный"
 msgid "Start date"
 msgstr "Дата начала"
 
-#: specivo/core/notification_templates.py:235
+#: specivo/core/notification_templates.py:245
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:74
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:86
 #: specivo/templates/themes/default/pages/admin/versions.html:83
@@ -1047,15 +1086,15 @@ msgstr "Дата начала"
 msgid "Due date"
 msgstr "Срок"
 
-#: specivo/core/notification_templates.py:236
+#: specivo/core/notification_templates.py:246
 msgid "% Done"
 msgstr "% готовности"
 
-#: specivo/core/notification_templates.py:237
+#: specivo/core/notification_templates.py:247
 msgid "Estimated time"
 msgstr "Оценка времени"
 
-#: specivo/core/notification_templates.py:242
+#: specivo/core/notification_templates.py:252
 #: specivo/templates/themes/default/pages/decisions/form.html:62
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:75
 #: specivo/templates/themes/default/pages/meetings/_selection.html:159
@@ -1065,7 +1104,7 @@ msgstr "Оценка времени"
 msgid "Title"
 msgstr "Заголовок"
 
-#: specivo/core/notification_templates.py:243
+#: specivo/core/notification_templates.py:253
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:131
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:87
 #: specivo/templates/themes/default/pages/timeline/_table.html:30
@@ -1073,27 +1112,27 @@ msgstr "Заголовок"
 msgid "Start"
 msgstr "Начало"
 
-#: specivo/core/notification_templates.py:244
+#: specivo/core/notification_templates.py:254
 msgid "End"
 msgstr "Окончание"
 
-#: specivo/core/notification_templates.py:245
+#: specivo/core/notification_templates.py:255
 #: specivo/templates/themes/default/pages/meetings/form.html:100
 #: specivo/templates/themes/default/pages/meetings/series_form.html:77
 msgid "Time zone"
 msgstr "Часовой пояс"
 
-#: specivo/core/notification_templates.py:246
+#: specivo/core/notification_templates.py:256
 msgid "Location"
 msgstr "Место"
 
-#: specivo/core/notification_templates.py:247
+#: specivo/core/notification_templates.py:257
 #: specivo/templates/themes/default/pages/admin/role_detail.html:124
 #: specivo/templates/themes/default/pages/projects/detail.html:77
 msgid "Visibility"
 msgstr "Видимость"
 
-#: specivo/core/notification_templates.py:251
+#: specivo/core/notification_templates.py:261
 #: specivo/templates/themes/default/pages/calendar/_toolbar.html:36
 #: specivo/templates/themes/default/pages/meetings/_summary_panel.html:17
 #: specivo/templates/themes/default/pages/meetings/detail.html:114
@@ -1102,40 +1141,40 @@ msgstr "Видимость"
 msgid "Agenda"
 msgstr "Повестка"
 
-#: specivo/core/notification_templates.py:252
+#: specivo/core/notification_templates.py:262
 #: specivo/templates/themes/default/pages/admin/inbound_mail_message.html:90
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:73
 #: specivo/templates/themes/default/pages/meetings/_agenda.html:60
 msgid "Notes"
 msgstr "Заметки"
 
-#: specivo/core/notification_templates.py:253
+#: specivo/core/notification_templates.py:263
 #: specivo/templates/themes/default/pages/meetings/_participants_field.html:17
 #: specivo/templates/themes/default/pages/meetings/detail.html:180
 #: specivo/templates/themes/default/pages/meetings/series_detail.html:154
 msgid "Participants"
 msgstr "Участники"
 
-#: specivo/core/notification_templates.py:254
+#: specivo/core/notification_templates.py:264
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:70
 #: specivo/templates/themes/default/pages/meetings/_summary_panel.html:10
 #: specivo/web/meeting_proposal_view.py:222
 msgid "Summary"
 msgstr "Итоги"
 
-#: specivo/core/notification_templates.py:255
+#: specivo/core/notification_templates.py:265
 msgid "Proposals"
 msgstr "Предложения"
 
-#: specivo/core/notification_templates.py:256
+#: specivo/core/notification_templates.py:266
 msgid "Transcript ready from the speech service"
 msgstr "Расшифровка от сервиса распознавания речи готова"
 
-#: specivo/core/notification_templates.py:257
+#: specivo/core/notification_templates.py:267
 msgid "Playback copy from the speech service"
 msgstr "Копия для воспроизведения от сервиса распознавания речи"
 
-#: specivo/core/notification_templates.py:258
+#: specivo/core/notification_templates.py:268
 msgid "Speech service job failed"
 msgstr "Задание сервиса распознавания речи не выполнено"
 
@@ -3004,6 +3043,78 @@ msgstr "Заменить bearer-секрет можно только у исто
 msgid "This user cannot be assigned issues in this project."
 msgstr "Этому пользователю нельзя назначать задачи в этом проекте."
 
+#: specivo/services/issue_mirror/settings.py:101
+msgid "Turn mirroring off with enabled: false instead."
+msgstr "Чтобы выключить зеркалирование, передайте enabled: false."
+
+#: specivo/services/issue_mirror/settings.py:110
+msgid "Issues of this provider cannot be mirrored yet."
+msgstr "Issues этого провайдера пока нельзя зеркалировать."
+
+#: specivo/services/issue_mirror/settings.py:132
+msgid "Turn on issue tracking in this project first."
+msgstr "Сначала включите трекер задач в этом проекте."
+
+#: specivo/services/issue_mirror/settings.py:135
+msgid "This tracker does not exist."
+msgstr "Такого трекера нет."
+
+#: specivo/services/issue_mirror/settings.py:138
+msgid "Give this tracker a default status first: mirrored issues start in it."
+msgstr ""
+"Сначала задайте трекеру статус по умолчанию: зеркальные задачи создаются "
+"в нём."
+
+#: specivo/services/issue_mirror/settings.py:165
+msgid ""
+"Choosing a privacy other than the tracker's default needs the permission "
+"to set issue privacy."
+msgstr ""
+"Чтобы выбрать приватность, отличную от трекера по умолчанию, нужно право "
+"задавать приватность задач."
+
+#: specivo/services/issue_mirror/settings.py:195
+msgid ""
+"This tracker requires metadata in this project, which mirrored issues "
+"cannot fill. Choose another."
+msgstr ""
+"Этот трекер требует в проекте метаданные, которые зеркальные задачи "
+"заполнить не могут. Выберите другой."
+
+#: specivo/services/issue_mirror/settings_checks.py:46
+msgid ""
+"This is a service account, not a person: it cannot be told about mirrored"
+" issues."
+msgstr ""
+"Это служебная учётная запись, а не пользователь-человек: ей нельзя "
+"сообщать о зеркальных задачах."
+
+#: specivo/services/issue_mirror/settings_checks.py:47
+msgid "This person cannot see the issues of this project."
+msgstr "Этот пользователь не видит задачи этого проекта."
+
+#: specivo/services/issue_mirror/settings_checks.py:49
+msgid ""
+"Mirrored issues will be private, and this person cannot see other "
+"people's private issues."
+msgstr ""
+"Зеркальные задачи будут приватными, а этот пользователь не видит чужие "
+"приватные задачи."
+
+#: specivo/services/issue_mirror/settings_checks.py:51
+msgid "There is no active person with this id that you can see."
+msgstr "Нет активного пользователя с таким id, которого вы можете видеть."
+
+#: specivo/services/issue_mirror/text.py:68
+#, python-brace-format
+msgid "{provider} issue #{number}"
+msgstr "Issue {provider} №{number}"
+
+#: specivo/services/issue_mirror/text.py:80
+#, python-brace-format
+msgid "*The text was cut here; the whole issue is on {provider}: {url}*"
+msgstr "*Текст обрезан здесь; полный issue на {provider}: {url}*"
+
 #: specivo/services/issue_priorities.py:27
 msgid "Unknown or inactive priority"
 msgstr "Неизвестный или неактивный приоритет"
@@ -3031,64 +3142,64 @@ msgstr "У вас нет прав менять видимость задач"
 msgid "Issue tracking is not enabled for this project"
 msgstr "Учёт задач не включён в этом проекте"
 
-#: specivo/services/issue_service.py:156
+#: specivo/services/issue_service.py:158
 #: specivo/services/scheduling_service.py:772
 msgid "The start date would be after the due date."
 msgstr "Дата начала окажется позже срока."
 
-#: specivo/services/issue_service.py:285
+#: specivo/services/issue_service.py:287
 msgid "No issue priorities found; run seed data first"
 msgstr "Приоритеты задач не найдены; сначала загрузите начальные данные"
 
-#: specivo/services/issue_service.py:305
+#: specivo/services/issue_service.py:307
 #, python-format
 msgid "Version %(id)s not found"
 msgstr "Версия %(id)s не найдена"
 
-#: specivo/services/issue_service.py:311
+#: specivo/services/issue_service.py:313
 msgid "Version does not belong to this project"
 msgstr "Версия не относится к этому проекту"
 
-#: specivo/services/issue_service.py:317
+#: specivo/services/issue_service.py:319
 #, python-format
 msgid "Cannot assign issues to a %(status)s version"
 msgstr "Нельзя назначать задачи версии со статусом «%(status)s»"
 
-#: specivo/services/issue_service.py:333
+#: specivo/services/issue_service.py:335
 #, python-format
 msgid "Category %(id)s not found in this project"
 msgstr "Категория %(id)s не найдена в этом проекте"
 
-#: specivo/services/issue_service.py:370
+#: specivo/services/issue_service.py:372
 #, python-format
 msgid "Sprint %(id)s not found"
 msgstr "Спринт %(id)s не найден"
 
-#: specivo/services/issue_service.py:376
+#: specivo/services/issue_service.py:378
 msgid "Sprint does not belong to this project"
 msgstr "Спринт не относится к этому проекту"
 
-#: specivo/services/issue_service.py:382
+#: specivo/services/issue_service.py:384
 msgid "Cannot assign issues to a completed sprint"
 msgstr "Нельзя назначать задачи завершённому спринту"
 
-#: specivo/services/issue_service.py:1371
+#: specivo/services/issue_service.py:1396
 #: specivo/services/sprint_service.py:315
 msgid "Issue was modified by another request. Reload and retry."
 msgstr ""
 "Задача была изменена другим запросом. Обновите страницу и повторите "
 "попытку."
 
-#: specivo/services/issue_service.py:1391
+#: specivo/services/issue_service.py:1416
 #: specivo/services/recurring_pattern_service.py:425
 msgid "Project not found"
 msgstr "Проект не найден"
 
-#: specivo/services/issue_service.py:1503
+#: specivo/services/issue_service.py:1528
 msgid "Issue is already in this project."
 msgstr "Задача уже находится в этом проекте."
 
-#: specivo/services/issue_service.py:1513
+#: specivo/services/issue_service.py:1538
 msgid ""
 "Cannot move an issue that is part of a hierarchy. Detach it from its "
 "parent and move or detach its children first."
@@ -3096,12 +3207,12 @@ msgstr ""
 "Нельзя переместить задачу, входящую в иерархию. Сначала отвяжите её от "
 "родительской задачи и переместите или отвяжите её подзадачи."
 
-#: specivo/services/issue_service.py:1586
+#: specivo/services/issue_service.py:1611
 #, python-brace-format
 msgid "Moved from {old} to {new}."
 msgstr "Перемещено из {old} в {new}."
 
-#: specivo/services/issue_service.py:1629
+#: specivo/services/issue_service.py:1654
 #, python-format
 msgid ""
 "%(key)s has %(count)d subtask(s). Delete them or move them to another "
@@ -3339,10 +3450,12 @@ msgid "External image, blocked by your administrator"
 msgstr "Внешнее изображение, заблокировано администратором"
 
 #: specivo/services/markdown_external_images.py:97
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:14
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:26
 msgid "(opens in a new tab)"
 msgstr "(откроется в новой вкладке)"
 
-#: specivo/services/markdown_service.py:463
+#: specivo/services/markdown_service.py:379
 msgid "This text is too complex to format, so it is shown as plain text."
 msgstr ""
 "Этот текст слишком сложен для форматирования, поэтому он показан как "
@@ -3916,20 +4029,33 @@ msgstr ""
 "(и администраторы)."
 
 #: specivo/services/permission_catalogue.py:97
+msgid "View private issues of others"
+msgstr "Просмотр чужих приватных задач"
+
+#: specivo/services/permission_catalogue.py:99
+msgid ""
+"See private issues you do not own. Applies when the role shows all "
+"issues; a role that shows only your own issues still sees only those."
+msgstr ""
+"Видеть приватные задачи, которые вам не принадлежат. Действует, когда "
+"роль показывает все задачи; роль, которая показывает только ваши задачи, "
+"по-прежнему видит только их."
+
+#: specivo/services/permission_catalogue.py:105
 msgid "Manage issue relations"
 msgstr "Управление связями задач"
 
-#: specivo/services/permission_catalogue.py:98
+#: specivo/services/permission_catalogue.py:106
 msgid "Add and remove links between issues, such as blocks or relates to."
 msgstr ""
 "Добавлять и удалять связи между задачами, например «блокирует» или "
 "«связана с»."
 
-#: specivo/services/permission_catalogue.py:102
+#: specivo/services/permission_catalogue.py:110
 msgid "Manage decisions"
 msgstr "Управление решениями"
 
-#: specivo/services/permission_catalogue.py:104
+#: specivo/services/permission_catalogue.py:112
 msgid ""
 "Record, edit, supersede and delete the project's decisions and link them "
 "to issues and pages (needs issue tracking). Anyone who can view the "
@@ -3939,11 +4065,11 @@ msgstr ""
 " их с задачами и страницами (нужен модуль задач). Все, кто может "
 "просматривать задачи или вики проекта, читают решения, включая текст."
 
-#: specivo/services/permission_catalogue.py:111
+#: specivo/services/permission_catalogue.py:119
 msgid "Manage subtasks"
 msgstr "Управление подзадачами"
 
-#: specivo/services/permission_catalogue.py:112
+#: specivo/services/permission_catalogue.py:120
 msgid ""
 "Reserved for subtask management; changing an issue's parent is covered by"
 " Edit issues."
@@ -3951,63 +4077,63 @@ msgstr ""
 "Зарезервировано для управления подзадачами; смена родительской задачи "
 "входит в «Редактирование задач»."
 
-#: specivo/services/permission_catalogue.py:119
+#: specivo/services/permission_catalogue.py:127
 #: specivo/templates/themes/default/pages/_backlinks.html:14
 #: specivo/templates/themes/default/pages/ai_usage/form.html:181
 #: specivo/templates/themes/default/pages/auth/_notification_preferences.html:11
 #: specivo/templates/themes/default/pages/search.html:62
 #: specivo/templates/themes/default/pages/time/form.html:46
 #: specivo/templates/themes/default/pages/time/list.html:80
-#: specivo/web/pages/notifications.py:52
+#: specivo/web/pages/notifications.py:53
 msgid "Comments"
 msgstr "Комментарии"
 
-#: specivo/services/permission_catalogue.py:122
+#: specivo/services/permission_catalogue.py:130
 msgid "Add comments"
 msgstr "Добавление комментариев"
 
-#: specivo/services/permission_catalogue.py:122
+#: specivo/services/permission_catalogue.py:130
 msgid "Write comments on issues."
 msgstr "Писать комментарии к задачам."
 
-#: specivo/services/permission_catalogue.py:125
+#: specivo/services/permission_catalogue.py:133
 msgid "Edit own comments"
 msgstr "Редактирование своих комментариев"
 
-#: specivo/services/permission_catalogue.py:126
+#: specivo/services/permission_catalogue.py:134
 msgid "Add and remove attachments on your own comments."
 msgstr "Добавлять и удалять вложения в своих комментариях."
 
-#: specivo/services/permission_catalogue.py:130
+#: specivo/services/permission_catalogue.py:138
 msgid "Edit any comment"
 msgstr "Редактирование любых комментариев"
 
-#: specivo/services/permission_catalogue.py:131
+#: specivo/services/permission_catalogue.py:139
 msgid "Add and remove attachments on anyone's comments."
 msgstr "Добавлять и удалять вложения в чужих комментариях."
 
-#: specivo/services/permission_catalogue.py:135
+#: specivo/services/permission_catalogue.py:143
 msgid "Delete own comments"
 msgstr "Удаление своих комментариев"
 
-#: specivo/services/permission_catalogue.py:136
-#: specivo/services/permission_catalogue.py:142
+#: specivo/services/permission_catalogue.py:144
+#: specivo/services/permission_catalogue.py:150
 msgid "Reserved: comments cannot be deleted yet."
 msgstr "Зарезервировано: комментарии пока нельзя удалять."
 
-#: specivo/services/permission_catalogue.py:141
+#: specivo/services/permission_catalogue.py:149
 msgid "Delete any comment"
 msgstr "Удаление любых комментариев"
 
-#: specivo/services/permission_catalogue.py:147
+#: specivo/services/permission_catalogue.py:155
 msgid "View private comments"
 msgstr "Просмотр скрытых комментариев"
 
-#: specivo/services/permission_catalogue.py:148
+#: specivo/services/permission_catalogue.py:156
 msgid "Read comments marked as private."
 msgstr "Читать комментарии, помеченные как скрытые."
 
-#: specivo/services/permission_catalogue.py:154
+#: specivo/services/permission_catalogue.py:162
 #: specivo/templates/themes/default/components/sidebar.html:67
 #: specivo/templates/themes/default/pages/admin/anonymous_access_confirm.html:31
 #: specivo/templates/themes/default/pages/admin/projects.html:168
@@ -4028,37 +4154,37 @@ msgstr "Читать комментарии, помеченные как скр�
 msgid "Wiki"
 msgstr "Вики"
 
-#: specivo/services/permission_catalogue.py:157
+#: specivo/services/permission_catalogue.py:165
 msgid "View wiki"
 msgstr "Просмотр вики"
 
-#: specivo/services/permission_catalogue.py:157
+#: specivo/services/permission_catalogue.py:165
 msgid "Read the project's wiki pages."
 msgstr "Читать вики-страницы проекта."
 
-#: specivo/services/permission_catalogue.py:160
+#: specivo/services/permission_catalogue.py:168
 msgid "Create and edit wiki pages"
 msgstr "Создание и редактирование вики-страниц"
 
-#: specivo/services/permission_catalogue.py:161
+#: specivo/services/permission_catalogue.py:169
 msgid "Create, edit, move and tag wiki pages and their attachments."
 msgstr ""
 "Создавать, редактировать, перемещать и помечать тегами вики-страницы и их"
 " вложения."
 
-#: specivo/services/permission_catalogue.py:163
+#: specivo/services/permission_catalogue.py:171
 msgid "Delete wiki pages"
 msgstr "Удаление вики-страниц"
 
-#: specivo/services/permission_catalogue.py:163
+#: specivo/services/permission_catalogue.py:171
 msgid "Delete wiki pages."
 msgstr "Удалять вики-страницы."
 
-#: specivo/services/permission_catalogue.py:166
+#: specivo/services/permission_catalogue.py:174
 msgid "Manage the glossary"
 msgstr "Управление глоссарием"
 
-#: specivo/services/permission_catalogue.py:168
+#: specivo/services/permission_catalogue.py:176
 msgid ""
 "Create, edit, archive, promote and merge the project's glossary concepts "
 "and their aliases. Anyone who can view the project's issues or wiki reads"
@@ -4068,7 +4194,7 @@ msgstr ""
 "глоссария проекта и их синонимы. Все, кто может просматривать задачи или "
 "вики проекта, читают глоссарий."
 
-#: specivo/services/permission_catalogue.py:176
+#: specivo/services/permission_catalogue.py:184
 #: specivo/templates/themes/default/components/sidebar.html:92
 #: specivo/templates/themes/default/pages/_link_graph.html:25
 #: specivo/templates/themes/default/pages/calendar/_item.html:30
@@ -4090,11 +4216,11 @@ msgstr ""
 msgid "Meetings"
 msgstr "Встречи"
 
-#: specivo/services/permission_catalogue.py:181
+#: specivo/services/permission_catalogue.py:189
 msgid "View meetings"
 msgstr "Просмотр встреч"
 
-#: specivo/services/permission_catalogue.py:183
+#: specivo/services/permission_catalogue.py:191
 msgid ""
 "Open the project's meetings. A meeting visible to its participants only "
 "stays hidden from everyone but its participants, its author and "
@@ -4103,11 +4229,11 @@ msgstr ""
 "Открывать встречи проекта. Встреча, видимая только участникам, скрыта от "
 "всех, кроме участников, автора и администраторов."
 
-#: specivo/services/permission_catalogue.py:189
+#: specivo/services/permission_catalogue.py:197
 msgid "Create and edit meetings"
 msgstr "Создание и редактирование встреч"
 
-#: specivo/services/permission_catalogue.py:190
+#: specivo/services/permission_catalogue.py:198
 msgid ""
 "Create and edit meetings, their participants and what they are attached "
 "to."
@@ -4115,39 +4241,39 @@ msgstr ""
 "Создавать и редактировать встречи, их участников и объекты, к которым они"
 " привязаны."
 
-#: specivo/services/permission_catalogue.py:192
+#: specivo/services/permission_catalogue.py:200
 msgid "Delete meetings"
 msgstr "Удаление встреч"
 
-#: specivo/services/permission_catalogue.py:192
+#: specivo/services/permission_catalogue.py:200
 msgid "Delete meetings permanently."
 msgstr "Удалять встречи безвозвратно."
 
-#: specivo/services/permission_catalogue.py:197
+#: specivo/services/permission_catalogue.py:205
 msgid "Planning"
 msgstr "Планирование"
 
-#: specivo/services/permission_catalogue.py:200
+#: specivo/services/permission_catalogue.py:208
 msgid "Manage versions"
 msgstr "Управление версиями"
 
-#: specivo/services/permission_catalogue.py:200
+#: specivo/services/permission_catalogue.py:208
 msgid "Create, edit, close and delete versions."
 msgstr "Создавать, редактировать, закрывать и удалять версии."
 
-#: specivo/services/permission_catalogue.py:203
+#: specivo/services/permission_catalogue.py:211
 msgid "Manage sprints"
 msgstr "Управление спринтами"
 
-#: specivo/services/permission_catalogue.py:204
+#: specivo/services/permission_catalogue.py:212
 msgid "Create, start, complete, edit and delete sprints."
 msgstr "Создавать, запускать, завершать, редактировать и удалять спринты."
 
-#: specivo/services/permission_catalogue.py:208
+#: specivo/services/permission_catalogue.py:216
 msgid "Manage recurring tasks"
 msgstr "Управление повторяющимися задачами"
 
-#: specivo/services/permission_catalogue.py:209
+#: specivo/services/permission_catalogue.py:217
 msgid ""
 "Create, edit, skip and delete recurring tasks, which open issues on a "
 "schedule."
@@ -4155,7 +4281,7 @@ msgstr ""
 "Создавать, редактировать, пропускать и удалять повторяющиеся задачи, "
 "которые создают задачи по расписанию."
 
-#: specivo/services/permission_catalogue.py:215
+#: specivo/services/permission_catalogue.py:223
 #: specivo/templates/themes/default/pages/_link_graph.html:140
 #: specivo/templates/themes/default/pages/admin/audit_log.html:103
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:59
@@ -4163,38 +4289,38 @@ msgstr ""
 #: specivo/templates/themes/default/pages/projects/detail.html:51
 #: specivo/templates/themes/default/pages/projects/list.html:199
 #: specivo/templates/themes/default/pages/projects/settings.html:1248
-#: specivo/templates/themes/default/pages/projects/settings.html:1545
+#: specivo/templates/themes/default/pages/projects/settings.html:1551
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:121
 msgid "Time"
 msgstr "Время"
 
-#: specivo/services/permission_catalogue.py:218
+#: specivo/services/permission_catalogue.py:226
 msgid "View time entries"
 msgstr "Просмотр трудозатрат"
 
-#: specivo/services/permission_catalogue.py:218
+#: specivo/services/permission_catalogue.py:226
 msgid "See time logged in the project."
 msgstr "Видеть время, учтённое в проекте."
 
-#: specivo/services/permission_catalogue.py:219
+#: specivo/services/permission_catalogue.py:227
 msgid "Log time on the project and its issues."
 msgstr "Учитывать время по проекту и его задачам."
 
-#: specivo/services/permission_catalogue.py:219
+#: specivo/services/permission_catalogue.py:227
 #: specivo/templates/themes/default/components/header.html:80
 #: specivo/templates/themes/default/pages/issues/detail.html:486
 msgid "Log time"
 msgstr "Учесть время"
 
-#: specivo/services/permission_catalogue.py:222
+#: specivo/services/permission_catalogue.py:230
 msgid "Edit any time entry"
 msgstr "Редактирование любых трудозатрат"
 
-#: specivo/services/permission_catalogue.py:223
+#: specivo/services/permission_catalogue.py:231
 msgid "Edit and delete time entries other people logged."
 msgstr "Редактировать и удалять трудозатраты, учтённые другими."
 
-#: specivo/services/permission_catalogue.py:229
+#: specivo/services/permission_catalogue.py:237
 #: specivo/templates/themes/default/components/sidebar.html:105
 #: specivo/templates/themes/default/pages/ai_usage/form.html:15
 #: specivo/templates/themes/default/pages/ai_usage/issue.html:8
@@ -4211,21 +4337,21 @@ msgstr "Редактировать и удалять трудозатраты, �
 msgid "AI usage"
 msgstr "Использование ИИ"
 
-#: specivo/services/permission_catalogue.py:234
+#: specivo/services/permission_catalogue.py:242
 msgid "View AI usage"
 msgstr "Просмотр использования ИИ"
 
-#: specivo/services/permission_catalogue.py:235
+#: specivo/services/permission_catalogue.py:243
 msgid "See AI usage logged in the project; people always see their own entries."
 msgstr ""
 "Видеть использование ИИ, учтённое в проекте; свои записи пользователь "
 "видит всегда."
 
-#: specivo/services/permission_catalogue.py:237
+#: specivo/services/permission_catalogue.py:245
 msgid "Log AI usage in your own name."
 msgstr "Учитывать использование ИИ от своего имени."
 
-#: specivo/services/permission_catalogue.py:237
+#: specivo/services/permission_catalogue.py:245
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:51
 #: specivo/templates/themes/default/pages/ai_usage/form.html:6
 #: specivo/templates/themes/default/pages/ai_usage/form.html:20
@@ -4236,27 +4362,27 @@ msgstr "Учитывать использование ИИ от своего и�
 msgid "Log AI usage"
 msgstr "Учесть использование ИИ"
 
-#: specivo/services/permission_catalogue.py:240
+#: specivo/services/permission_catalogue.py:248
 msgid "Log AI usage for others"
 msgstr "Учёт использования ИИ за других"
 
-#: specivo/services/permission_catalogue.py:241
+#: specivo/services/permission_catalogue.py:249
 msgid "Log AI usage in another project member's name."
 msgstr "Учитывать использование ИИ от имени другого участника проекта."
 
-#: specivo/services/permission_catalogue.py:245
+#: specivo/services/permission_catalogue.py:253
 msgid "Edit any AI usage entry"
 msgstr "Редактирование любых записей об использовании ИИ"
 
-#: specivo/services/permission_catalogue.py:246
+#: specivo/services/permission_catalogue.py:254
 msgid "Edit and exclude AI usage entries other people logged."
 msgstr "Редактировать и исключать записи об использовании ИИ, учтённые другими."
 
-#: specivo/services/permission_catalogue.py:257
+#: specivo/services/permission_catalogue.py:265
 msgid "Manage project settings"
 msgstr "Управление настройками проекта"
 
-#: specivo/services/permission_catalogue.py:258
+#: specivo/services/permission_catalogue.py:266
 msgid ""
 "Change the project's settings, modules, tags, metadata schemas, webhooks "
 "and repositories."
@@ -4264,11 +4390,11 @@ msgstr ""
 "Менять настройки, модули, теги, схемы метаданных, вебхуки и репозитории "
 "проекта."
 
-#: specivo/services/permission_catalogue.py:262
+#: specivo/services/permission_catalogue.py:270
 msgid "Manage members"
 msgstr "Управление участниками"
 
-#: specivo/services/permission_catalogue.py:263
+#: specivo/services/permission_catalogue.py:271
 msgid "Add and remove project members and change their roles."
 msgstr "Добавлять и удалять участников проекта и менять их роли."
 
@@ -4832,7 +4958,7 @@ msgstr "Войти"
 #: specivo/templates/themes/default/pages/auth/api_keys.html:64
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:60
 #: specivo/templates/themes/default/pages/projects/settings.html:1174
-#: specivo/templates/themes/default/pages/projects/settings.html:1467
+#: specivo/templates/themes/default/pages/projects/settings.html:1468
 msgid "Dismiss"
 msgstr "Закрыть"
 
@@ -5028,6 +5154,7 @@ msgstr "Как задать APP_URL"
 #: specivo/templates/themes/default/pages/meetings/_selection.html:12
 #: specivo/templates/themes/default/pages/meetings/_speech_panel.html:93
 #: specivo/templates/themes/default/pages/meetings/_speech_pending.html:16
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:115
 #: specivo/templates/themes/default/pages/projects/detail.html:170
 #: specivo/templates/themes/default/pages/projects/list.html:37
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:106
@@ -5035,8 +5162,8 @@ msgstr "Как задать APP_URL"
 #: specivo/templates/themes/default/pages/projects/settings.html:671
 #: specivo/templates/themes/default/pages/projects/settings.html:1288
 #: specivo/templates/themes/default/pages/projects/settings.html:1350
-#: specivo/templates/themes/default/pages/projects/settings.html:1578
-#: specivo/templates/themes/default/pages/projects/settings.html:1740
+#: specivo/templates/themes/default/pages/projects/settings.html:1584
+#: specivo/templates/themes/default/pages/projects/settings.html:1746
 #: specivo/templates/themes/default/pages/timeline/_date_form.html:49
 #: specivo/templates/themes/default/pages/timeline/_date_form.html:62
 #: specivo/templates/themes/default/pages/wiki/show.html:64
@@ -5087,6 +5214,7 @@ msgstr "Не удалось сохранить комментарий."
 #: specivo/templates/themes/default/pages/projects/_concept_extraction.html:14
 #: specivo/templates/themes/default/pages/projects/_recurring_i18n.html:15
 #: specivo/templates/themes/default/pages/projects/_reply_by_email.html:9
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:12
 #: specivo/templates/themes/default/pages/projects/_speech_settings.html:10
 #: specivo/templates/themes/default/pages/projects/detail.html:166
 #: specivo/templates/themes/default/pages/projects/list.html:33
@@ -5098,7 +5226,7 @@ msgstr "Не удалось сохранить комментарий."
 #: specivo/templates/themes/default/pages/projects/settings.html:992
 #: specivo/templates/themes/default/pages/projects/settings.html:1140
 #: specivo/templates/themes/default/pages/projects/settings.html:1374
-#: specivo/templates/themes/default/pages/projects/settings.html:1760
+#: specivo/templates/themes/default/pages/projects/settings.html:1766
 #: specivo/templates/themes/default/pages/wiki/show.html:158
 msgid "Unable to connect."
 msgstr "Не удалось подключиться."
@@ -5188,8 +5316,8 @@ msgstr ""
 #: specivo/templates/themes/default/pages/projects/settings.html:1119
 #: specivo/templates/themes/default/pages/projects/settings.html:1334
 #: specivo/templates/themes/default/pages/projects/settings.html:1358
-#: specivo/templates/themes/default/pages/projects/settings.html:1724
-#: specivo/templates/themes/default/pages/projects/settings.html:1748
+#: specivo/templates/themes/default/pages/projects/settings.html:1730
+#: specivo/templates/themes/default/pages/projects/settings.html:1754
 #: specivo/templates/themes/default/pages/projects/sprint_backlog.html:47
 #: specivo/templates/themes/default/pages/projects/sprint_board.html:72
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:100
@@ -5240,12 +5368,13 @@ msgstr "Отмена"
 #: specivo/templates/themes/default/pages/meetings/_review_editor.html:35
 #: specivo/templates/themes/default/pages/projects/_concept_extraction.html:80
 #: specivo/templates/themes/default/pages/projects/_reply_by_email.html:31
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:113
 #: specivo/templates/themes/default/pages/projects/_speech_settings.html:80
 #: specivo/templates/themes/default/pages/projects/settings.html:156
 #: specivo/templates/themes/default/pages/projects/settings.html:182
 #: specivo/templates/themes/default/pages/projects/settings.html:372
 #: specivo/templates/themes/default/pages/projects/settings.html:980
-#: specivo/templates/themes/default/pages/projects/settings.html:1789
+#: specivo/templates/themes/default/pages/projects/settings.html:1795
 #: specivo/templates/themes/default/pages/wiki/edit.html:133
 msgid "Save"
 msgstr "Сохранить"
@@ -5436,12 +5565,12 @@ msgstr[1] "Непрочитанных уведомлений: %(num)s"
 msgstr[2] "Непрочитанных уведомлений: %(num)s"
 
 #: specivo/templates/themes/default/components/header.html:117
-#: specivo/web/pages/notifications.py:97
+#: specivo/web/pages/notifications.py:98
 msgid "Could not load the notifications."
 msgstr "Не удалось загрузить уведомления."
 
 #: specivo/templates/themes/default/components/header.html:118
-#: specivo/web/pages/notifications.py:95
+#: specivo/web/pages/notifications.py:96
 msgid "Could not update the notification."
 msgstr "Не удалось обновить уведомление."
 
@@ -5606,21 +5735,21 @@ msgstr "Создать"
 msgid "No tags yet — type to create one"
 msgstr "Тегов пока нет — начните вводить, чтобы создать"
 
-#: specivo/templates/themes/default/components/macros.html:168
+#: specivo/templates/themes/default/components/macros.html:182
 #, python-format
 msgid "Page %(page)s is past the end of the list."
 msgstr "Страница %(page)s за пределами списка."
 
-#: specivo/templates/themes/default/components/macros.html:169
+#: specivo/templates/themes/default/components/macros.html:183
 #, python-format
 msgid "Go to the last page (%(last)s)"
 msgstr "Перейти на последнюю страницу (%(last)s)"
 
-#: specivo/templates/themes/default/components/macros.html:173
+#: specivo/templates/themes/default/components/macros.html:187
 msgid "Pagination"
 msgstr "Навигация по страницам"
 
-#: specivo/templates/themes/default/components/macros.html:175
+#: specivo/templates/themes/default/components/macros.html:189
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:33
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:161
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:154
@@ -5629,26 +5758,26 @@ msgstr "Навигация по страницам"
 msgid "%(first)s–%(last)s of %(total)s"
 msgstr "%(first)s–%(last)s из %(total)s"
 
-#: specivo/templates/themes/default/components/macros.html:176
+#: specivo/templates/themes/default/components/macros.html:190
 #, python-format
 msgid "Page %(page)s of %(pages)s"
 msgstr "Страница %(page)s из %(pages)s"
 
-#: specivo/templates/themes/default/components/macros.html:181
+#: specivo/templates/themes/default/components/macros.html:195
 #: specivo/templates/themes/default/pages/_my_issues.html:70
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:201
 #: specivo/templates/themes/default/pages/issues/_board_lane.html:90
 msgid "Previous page"
 msgstr "Предыдущая страница"
 
-#: specivo/templates/themes/default/components/macros.html:193
+#: specivo/templates/themes/default/components/macros.html:207
 #: specivo/templates/themes/default/pages/_my_issues.html:90
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:207
 #: specivo/templates/themes/default/pages/issues/_board_lane.html:99
 msgid "Next page"
 msgstr "Следующая страница"
 
-#: specivo/templates/themes/default/components/macros.html:199
+#: specivo/templates/themes/default/components/macros.html:213
 #: specivo/templates/themes/default/pages/_my_issues.html:15
 #: specivo/templates/themes/default/pages/admin/audit_log.html:146
 #: specivo/templates/themes/default/pages/admin/currencies.html:42
@@ -5663,32 +5792,32 @@ msgstr "Следующая страница"
 msgid "Show"
 msgstr "Показать"
 
-#: specivo/templates/themes/default/components/macros.html:200
+#: specivo/templates/themes/default/components/macros.html:214
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:46
 msgid "Rows per page"
 msgstr "Строк на странице"
 
-#: specivo/templates/themes/default/components/macros.html:243
+#: specivo/templates/themes/default/components/macros.html:257
 msgid "Due date (soonest first)"
 msgstr "Срок (сначала ближайшие)"
 
-#: specivo/templates/themes/default/components/macros.html:244
+#: specivo/templates/themes/default/components/macros.html:258
 msgid "Due date (latest first)"
 msgstr "Срок (сначала поздние)"
 
-#: specivo/templates/themes/default/components/macros.html:245
+#: specivo/templates/themes/default/components/macros.html:259
 msgid "Version number (lowest first)"
 msgstr "Номер версии (по возрастанию)"
 
-#: specivo/templates/themes/default/components/macros.html:246
+#: specivo/templates/themes/default/components/macros.html:260
 msgid "Version number (highest first)"
 msgstr "Номер версии (по убыванию)"
 
-#: specivo/templates/themes/default/components/macros.html:247
+#: specivo/templates/themes/default/components/macros.html:261
 msgid "Status (open first)"
 msgstr "Статус (сначала открытые)"
 
-#: specivo/templates/themes/default/components/macros.html:248
+#: specivo/templates/themes/default/components/macros.html:262
 msgid "Status (closed first)"
 msgstr "Статус (сначала закрытые)"
 
@@ -6238,12 +6367,13 @@ msgstr "Переиндексация..."
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:82
 #: specivo/templates/themes/default/pages/auth/_change_password_form.html:28
 #: specivo/templates/themes/default/pages/issues/detail.html:158
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:113
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:285
 #: specivo/templates/themes/default/pages/projects/settings.html:373
 #: specivo/templates/themes/default/pages/projects/settings.html:555
 #: specivo/templates/themes/default/pages/projects/settings.html:1095
 #: specivo/templates/themes/default/pages/projects/settings.html:1336
-#: specivo/templates/themes/default/pages/projects/settings.html:1726
+#: specivo/templates/themes/default/pages/projects/settings.html:1732
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:97
 #: specivo/templates/themes/default/pages/wiki/edit.html:134
 msgid "Saving..."
@@ -6600,7 +6730,7 @@ msgid "accepted by an agent"
 msgstr "принято агентом"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:108
-#: specivo/templates/themes/default/pages/issues/_sidebar.html:437
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:440
 #, python-format
 msgid "by %(name)s"
 msgstr "пользователем %(name)s"
@@ -7132,7 +7262,7 @@ msgstr "Ключ"
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:43
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:163
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:173
-#: specivo/templates/themes/default/pages/projects/settings.html:1695
+#: specivo/templates/themes/default/pages/projects/settings.html:1701
 msgid "Type"
 msgstr "Тип"
 
@@ -7253,8 +7383,8 @@ msgstr "Без даты"
 #: specivo/templates/themes/default/pages/issues/_activity.html:101
 #: specivo/templates/themes/default/pages/issues/_activity.html:126
 #: specivo/templates/themes/default/pages/issues/_activity.html:147
-#: specivo/templates/themes/default/pages/notifications/_item.html:74
 #: specivo/templates/themes/default/pages/notifications/_item.html:76
+#: specivo/templates/themes/default/pages/notifications/_item.html:78
 msgid "to"
 msgstr "на"
 
@@ -7524,7 +7654,7 @@ msgstr "Удалить ссылку %(type)s %(ref)s"
 #: specivo/templates/themes/default/pages/meetings/series_form.html:143
 #: specivo/templates/themes/default/pages/projects/settings.html:343
 #: specivo/templates/themes/default/pages/projects/settings.html:741
-#: specivo/templates/themes/default/pages/projects/settings.html:1707
+#: specivo/templates/themes/default/pages/projects/settings.html:1713
 msgid "Remove"
 msgstr "Удалить"
 
@@ -7548,7 +7678,7 @@ msgstr "Ключ задачи, название страницы или wiki:KEY
 #: specivo/templates/themes/default/pages/ai_usage/report.html:23
 #: specivo/templates/themes/default/pages/ai_usage/report.html:41
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:25
-#: specivo/templates/themes/default/pages/projects/settings.html:1599
+#: specivo/templates/themes/default/pages/projects/settings.html:1605
 msgid "Provider"
 msgstr "Провайдер"
 
@@ -8292,7 +8422,7 @@ msgstr "Бюджет на этот месяц"
 #: specivo/templates/themes/default/pages/projects/settings.html:828
 #: specivo/templates/themes/default/pages/projects/settings.html:1049
 #: specivo/templates/themes/default/pages/projects/settings.html:1212
-#: specivo/templates/themes/default/pages/projects/settings.html:1509
+#: specivo/templates/themes/default/pages/projects/settings.html:1514
 #: specivo/templates/themes/default/pages/projects/sprint_backlog.html:159
 #: specivo/templates/themes/default/pages/projects/sprint_board.html:43
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:59
@@ -8495,7 +8625,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/projects/settings.html:831
 #: specivo/templates/themes/default/pages/projects/settings.html:1052
 #: specivo/templates/themes/default/pages/projects/settings.html:1215
-#: specivo/templates/themes/default/pages/projects/settings.html:1512
+#: specivo/templates/themes/default/pages/projects/settings.html:1517
 #: specivo/templates/themes/default/pages/wiki/show.html:55
 #: specivo/templates/themes/default/pages/wiki/show.html:221
 #: specivo/templates/themes/default/pages/wiki/show.html:256
@@ -8717,7 +8847,7 @@ msgstr[2] "Оценивает %(count)s записей использовани�
 
 #: specivo/templates/themes/default/pages/admin/ai_model_price_history.html:69
 #: specivo/templates/themes/default/pages/admin/audit_log.html:109
-#: specivo/templates/themes/default/pages/projects/settings.html:1548
+#: specivo/templates/themes/default/pages/projects/settings.html:1554
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:82
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:116
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:164
@@ -9364,7 +9494,7 @@ msgstr "Нет проекта с таким ключом."
 #: specivo/templates/themes/default/pages/admin/audit_log.html:104
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:62
 #: specivo/templates/themes/default/pages/projects/settings.html:1249
-#: specivo/templates/themes/default/pages/projects/settings.html:1546
+#: specivo/templates/themes/default/pages/projects/settings.html:1552
 msgid "Event"
 msgstr "Событие"
 
@@ -9543,14 +9673,14 @@ msgstr "Специальный код"
 #: specivo/templates/themes/default/pages/projects/_recurring_i18n.html:29
 #: specivo/templates/themes/default/pages/projects/settings.html:748
 #: specivo/templates/themes/default/pages/projects/settings.html:1210
-#: specivo/templates/themes/default/pages/projects/settings.html:1507
+#: specivo/templates/themes/default/pages/projects/settings.html:1512
 msgid "Enable"
 msgstr "Включить"
 
 #: specivo/templates/themes/default/pages/admin/currencies.html:87
 #: specivo/templates/themes/default/pages/projects/_recurring_i18n.html:30
 #: specivo/templates/themes/default/pages/projects/settings.html:1209
-#: specivo/templates/themes/default/pages/projects/settings.html:1506
+#: specivo/templates/themes/default/pages/projects/settings.html:1511
 msgid "Disable"
 msgstr "Отключить"
 
@@ -10855,7 +10985,7 @@ msgstr ""
 "отозвано."
 
 #: specivo/templates/themes/default/pages/admin/groups.html:175
-#: specivo/templates/themes/default/pages/admin/role_detail.html:198
+#: specivo/templates/themes/default/pages/admin/role_detail.html:200
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:457
 #: specivo/templates/themes/default/pages/issues/_tab_attachments.html:139
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:118
@@ -11045,7 +11175,7 @@ msgstr "Новые"
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:19
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:157
 #: specivo/templates/themes/default/pages/projects/settings.html:1277
-#: specivo/templates/themes/default/pages/projects/settings.html:1567
+#: specivo/templates/themes/default/pages/projects/settings.html:1573
 msgid "Older"
 msgstr "Старее"
 
@@ -11154,7 +11284,7 @@ msgstr ""
 "из источников."
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:68
-#: specivo/templates/themes/default/pages/projects/settings.html:1770
+#: specivo/templates/themes/default/pages/projects/settings.html:1776
 msgid "Example:"
 msgstr "Пример:"
 
@@ -11362,7 +11492,7 @@ msgid "no reason given"
 msgstr "причина не указана"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_source.html:34
-#: specivo/templates/themes/default/pages/projects/settings.html:1504
+#: specivo/templates/themes/default/pages/projects/settings.html:1509
 msgid "New secret"
 msgstr "Новый секрет"
 
@@ -11380,7 +11510,7 @@ msgstr ""
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_source.html:36
 #: specivo/templates/themes/default/pages/admin/inbound_mail_sources.html:24
-#: specivo/templates/themes/default/pages/projects/settings.html:1433
+#: specivo/templates/themes/default/pages/projects/settings.html:1434
 msgid "Secret"
 msgstr "Секрет"
 
@@ -12162,7 +12292,7 @@ msgid "Reload"
 msgstr "Перезагрузить"
 
 #: specivo/templates/themes/default/pages/admin/role_detail.html:164
-#: specivo/templates/themes/default/pages/admin/role_detail.html:197
+#: specivo/templates/themes/default/pages/admin/role_detail.html:199
 msgid "Delete role"
 msgstr "Удалить роль"
 
@@ -12178,7 +12308,15 @@ msgstr ""
 "Используется автоматизацией слияний: репозитории действуют с этой ролью, "
 "поэтому её нельзя удалить. Переименовать её можно."
 
-#: specivo/templates/themes/default/pages/admin/role_detail.html:171
+#: specivo/templates/themes/default/pages/admin/role_detail.html:170
+msgid ""
+"Used by issue mirroring: repositories create issues with this role, so it"
+" can't be deleted. It can be renamed."
+msgstr ""
+"Используется зеркалированием issues: репозитории создают задачи с этой "
+"ролью, поэтому её нельзя удалить. Её можно переименовать."
+
+#: specivo/templates/themes/default/pages/admin/role_detail.html:173
 #, python-format
 msgid ""
 "%(count)s project membership uses this role. Remove the role from these "
@@ -12196,7 +12334,7 @@ msgstr[2] ""
 "Эта роль используется в %(count)s участиях в проектах. Сначала снимите её"
 " с участников этих проектов:"
 
-#: specivo/templates/themes/default/pages/admin/role_detail.html:180
+#: specivo/templates/themes/default/pages/admin/role_detail.html:182
 #, python-format
 msgid "Deleting the role also deletes its %(count)s workflow transition."
 msgid_plural "Deleting the role also deletes its %(count)s workflow transitions."
@@ -12204,7 +12342,7 @@ msgstr[0] "Вместе с ролью будет удалён её %(count)s п�
 msgstr[1] "Вместе с ролью будут удалены её %(count)s перехода рабочего процесса."
 msgstr[2] "Вместе с ролью будут удалены её %(count)s переходов рабочего процесса."
 
-#: specivo/templates/themes/default/pages/admin/role_detail.html:183
+#: specivo/templates/themes/default/pages/admin/role_detail.html:185
 msgid "No project membership uses this role, so it can be deleted."
 msgstr ""
 "Эта роль не используется ни в одном участии в проектах, поэтому её можно "
@@ -12618,7 +12756,7 @@ msgstr "Без автоматического перенаправления"
 
 #: specivo/templates/themes/default/pages/admin/settings.html:206
 #: specivo/templates/themes/default/pages/projects/settings.html:1202
-#: specivo/templates/themes/default/pages/projects/settings.html:1497
+#: specivo/templates/themes/default/pages/projects/settings.html:1498
 msgid "disabled"
 msgstr "отключён"
 
@@ -14160,7 +14298,7 @@ msgstr "Последний вход"
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:293
 #: specivo/templates/themes/default/pages/auth/profile.html:254
-#: specivo/templates/themes/default/pages/projects/settings.html:1749
+#: specivo/templates/themes/default/pages/projects/settings.html:1755
 msgid "Disconnect"
 msgstr "Отключить"
 
@@ -14725,7 +14863,7 @@ msgstr "Сессия"
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:18
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:156
 #: specivo/templates/themes/default/pages/projects/settings.html:1275
-#: specivo/templates/themes/default/pages/projects/settings.html:1565
+#: specivo/templates/themes/default/pages/projects/settings.html:1571
 msgid "Newer"
 msgstr "Новее"
 
@@ -14810,7 +14948,7 @@ msgstr "Поток"
 #: specivo/web/pages/ai_spend_reports/form.py:456
 #: specivo/web/pages/ai_spend_reports/view.py:217
 #: specivo/web/pages/ai_usage/charts.py:109
-#: specivo/web/pages/ai_usage/charts.py:153 specivo/web/pages/issues.py:193
+#: specivo/web/pages/ai_usage/charts.py:153 specivo/web/pages/issues.py:194
 #: specivo/web/pages/timeline.py:242
 msgid "Unassigned"
 msgstr "Не назначен"
@@ -16413,7 +16551,7 @@ msgstr "Личный аккаунт"
 #: specivo/templates/themes/default/pages/issues/list.html:80
 #: specivo/web/pages/ai_spend_reports/form.py:563
 #: specivo/web/pages/ai_spend_reports/view.py:220
-#: specivo/web/pages/ai_usage/filters.py:141 specivo/web/pages/issues.py:213
+#: specivo/web/pages/ai_usage/filters.py:141 specivo/web/pages/issues.py:214
 msgid "No release"
 msgstr "Без релиза"
 
@@ -18648,7 +18786,7 @@ msgstr "скоро"
 #: specivo/templates/themes/default/pages/calendar/_toolbar.html:73
 #: specivo/templates/themes/default/pages/issues/list.html:61
 #: specivo/templates/themes/default/pages/timeline/_toolbar.html:64
-#: specivo/web/pages/issues.py:195 specivo/web/pages/timeline.py:245
+#: specivo/web/pages/issues.py:196 specivo/web/pages/timeline.py:245
 msgid "Me"
 msgstr "Я"
 
@@ -20692,7 +20830,7 @@ msgstr "Последняя страница"
 
 #: specivo/templates/themes/default/pages/issues/_development.html:12
 #: specivo/templates/themes/default/pages/issues/detail.html:353
-#: specivo/templates/themes/default/pages/projects/settings.html:1703
+#: specivo/templates/themes/default/pages/projects/settings.html:1709
 msgid "Development"
 msgstr "Разработка"
 
@@ -20902,6 +21040,24 @@ msgstr "Связать страницу"
 msgid "Documentation not needed"
 msgstr "Документация не требуется"
 
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:10
+#, python-format
+msgid "On %(forge)s"
+msgstr "На %(forge)s"
+
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:20
+msgid "No longer linked to this issue."
+msgstr "Больше не связано с этой задачей."
+
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:24
+msgid "Reported by"
+msgstr "Автор:"
+
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:30
+#, python-format
+msgid "Someone outside the project, writing on %(forge)s"
+msgstr "Человек вне проекта, пишет на %(forge)s"
+
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:48
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:294
 #: specivo/templates/themes/default/pages/issues/form.html:181
@@ -21024,7 +21180,7 @@ msgid "+ Watch"
 msgstr "+ Следить"
 
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:360
-#: specivo/templates/themes/default/pages/notifications/_item.html:104
+#: specivo/templates/themes/default/pages/notifications/_item.html:106
 msgid "Unwatch"
 msgstr "Не следить"
 
@@ -21069,17 +21225,17 @@ msgstr ""
 "Версия, спринт, категория и теги будут сброшены. История и старый "
 "идентификатор сохранятся."
 
-#: specivo/templates/themes/default/pages/issues/_sidebar.html:434
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:437
 #, python-format
 msgid "Imported from: %(label)s"
 msgstr "Импортировано из: %(label)s"
 
-#: specivo/templates/themes/default/pages/issues/_sidebar.html:437
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:440
 #, python-format
 msgid "Created %(ago)s"
 msgstr "Создано %(ago)s"
 
-#: specivo/templates/themes/default/pages/issues/_sidebar.html:440
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:443
 #, python-format
 msgid "Updated %(ago)s"
 msgstr "Обновлено %(ago)s"
@@ -22276,7 +22432,7 @@ msgstr "Alex Kim: Начнём со сроков поставки?"
 #: specivo/templates/themes/default/pages/meetings/_import.html:45
 #: specivo/templates/themes/default/pages/meetings/_import.html:67
 #: specivo/templates/themes/default/pages/meetings/_import_preview.html:58
-#: specivo/templates/themes/default/pages/projects/settings.html:1768
+#: specivo/templates/themes/default/pages/projects/settings.html:1774
 msgid "Format"
 msgstr "Формат"
 
@@ -23409,7 +23565,7 @@ msgid "Nobody chose who this is yet"
 msgstr "Пока никто не указал, кто это"
 
 #: specivo/templates/themes/default/pages/meetings/_speaker_row.html:42
-#: specivo/templates/themes/default/pages/projects/settings.html:1758
+#: specivo/templates/themes/default/pages/projects/settings.html:1764
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:98
 msgid "Saved"
 msgstr "Сохранено"
@@ -25179,13 +25335,13 @@ msgid "Select all on this page"
 msgstr "Выбрать все на этой странице"
 
 #: specivo/templates/themes/default/pages/notifications.html:108
-#: specivo/templates/themes/default/pages/notifications/_item.html:102
+#: specivo/templates/themes/default/pages/notifications/_item.html:104
 msgid "Move to inbox"
 msgstr "Вернуть во входящие"
 
 #: specivo/templates/themes/default/pages/notifications.html:110
-#: specivo/templates/themes/default/pages/notifications/_item.html:95
-#: specivo/templates/themes/default/pages/notifications/_item.html:99
+#: specivo/templates/themes/default/pages/notifications/_item.html:97
+#: specivo/templates/themes/default/pages/notifications/_item.html:101
 msgid "Mark read"
 msgstr "Отметить прочитанным"
 
@@ -25193,12 +25349,12 @@ msgstr "Отметить прочитанным"
 #: specivo/templates/themes/default/pages/meetings/_citations.html:10
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:6
 #: specivo/templates/themes/default/pages/notifications.html:111
-#: specivo/templates/themes/default/pages/notifications/_item.html:101
+#: specivo/templates/themes/default/pages/notifications/_item.html:103
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:160
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:60
 #: specivo/templates/themes/default/pages/timeline/_table.html:33
 #: specivo/templates/themes/default/pages/timeline/_table.html:51
-#: specivo/web/pages/notifications.py:168 specivo/web/speech_view.py:142
+#: specivo/web/pages/notifications.py:169 specivo/web/speech_view.py:142
 msgid "Done"
 msgstr "Готово"
 
@@ -25210,27 +25366,27 @@ msgstr "Снять выделение"
 msgid "Back to the newest"
 msgstr "Вернуться к новым"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:40
+#: specivo/templates/themes/default/pages/notifications/_item.html:42
 msgid "Select notification"
 msgstr "Выбрать уведомление"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:56
+#: specivo/templates/themes/default/pages/notifications/_item.html:58
 msgid "Unread:"
 msgstr "Не прочитано:"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:57
+#: specivo/templates/themes/default/pages/notifications/_item.html:59
 msgid "No longer in this view:"
 msgstr "Больше не в этом представлении:"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:78
+#: specivo/templates/themes/default/pages/notifications/_item.html:80
 msgid "changed"
 msgstr "изменено"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:89
+#: specivo/templates/themes/default/pages/notifications/_item.html:91
 msgid "No longer in this view"
 msgstr "Больше не в этом представлении"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:100
+#: specivo/templates/themes/default/pages/notifications/_item.html:102
 msgid "Mark unread"
 msgstr "Отметить непрочитанным"
 
@@ -25579,6 +25735,237 @@ msgstr "Как по умолчанию для экземпляра (сейчас
 #: specivo/templates/themes/default/pages/projects/_reply_by_email.html:19
 msgid "Follow the instance default (now: off)"
 msgstr "Как по умолчанию для экземпляра (сейчас: выключено)"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:9
+msgid "Mirror issues from GitHub"
+msgstr "Зеркалировать issues с GitHub"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:10
+msgid ""
+"When someone opens an issue in this repository, Git creates an issue in "
+"this project and tells the people you choose. The text comes from people "
+"outside the project, so it is shown as theirs."
+msgstr ""
+"Когда кто-то открывает issue в этом репозитории, Git создаёт задачу в "
+"этом проекте и сообщает выбранным пользователям. Текст пишут люди вне "
+"проекта, поэтому он показан как их текст."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:13
+msgid ""
+"This repository is private on GitHub, but this project is public. Issues "
+"mirrored from it are created as private issues, so only members who may "
+"see private issues can open them."
+msgstr ""
+"Этот репозиторий на GitHub закрытый, а проект публичный. Задачи из него "
+"создаются приватными, и открыть их могут только участники, которым видны "
+"приватные задачи."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:19
+msgid "Create an issue here for each new issue on GitHub"
+msgstr "Создавать здесь задачу для каждого нового issue на GitHub"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:28
+msgid "Choose a tracker"
+msgstr "Выберите трекер"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:37
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:51
+msgid "Assign new issues to"
+msgstr "Назначать новые задачи"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:41
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:62
+msgid "Refused:"
+msgstr "Отклонён:"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:51
+msgid "Nobody: search for a person"
+msgstr "Никому: найдите пользователя"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:53
+msgid "Optional. Git must be allowed to assign issues to this person."
+msgstr "Необязательно. Git должен иметь право назначать задачи этому пользователю."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:58
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:73
+msgid "People to tell"
+msgstr "Кому сообщать"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:72
+msgid "Add a person to tell"
+msgstr "Добавить пользователя для уведомления"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:73
+msgid "Add a person"
+msgstr "Добавить пользователя"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:75
+msgid "They get a notification and an e-mail, and watch the new issue."
+msgstr "Они получают уведомление и письмо и становятся наблюдателями новой задачи."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:82
+msgid "On GitHub"
+msgstr "На GitHub"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:84
+msgid ""
+"Open the repository's webhook in Settings, then Webhooks, and tick Issues"
+" under \"Let me select individual events\"."
+msgstr ""
+"Откройте веб-хук репозитория в Settings, затем Webhooks, и отметьте "
+"Issues в разделе «Let me select individual events»."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:85
+msgid ""
+"GitHub must be able to reach this instance at the webhook URL. A ping in "
+"the delivery log shows that it can."
+msgstr ""
+"GitHub должен достучаться до этого экземпляра по URL веб-хука. Ping в "
+"журнале доставки показывает, что это получается."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:93
+msgid "Last issue"
+msgstr "Последняя задача"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:96
+msgid "None yet"
+msgstr "Пока нет"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:101
+msgid "Last failure"
+msgstr "Последний сбой"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:105
+msgid "Waiting to be processed"
+msgstr "Ждут обработки"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:106
+msgid "Dropped in the last 30 days, because too many were waiting"
+msgstr "Отброшено за 30 дней из-за переполненной очереди"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:114
+#: specivo/templates/themes/default/pages/projects/settings.html:1206
+#: specivo/templates/themes/default/pages/projects/settings.html:1229
+#: specivo/templates/themes/default/pages/projects/settings.html:1508
+#: specivo/templates/themes/default/pages/projects/settings.html:1532
+msgid "Delivery log"
+msgstr "Журнал доставки"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:9
+msgid "Choose the tracker of the new issues."
+msgstr "Выберите трекер для новых задач."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:10
+msgid "Not saved: fix the marked fields."
+msgstr "Не сохранено: исправьте отмеченные поля."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:11
+#: specivo/templates/themes/default/pages/projects/settings.html:1373
+msgid "Failed to save the repository."
+msgstr "Не удалось сохранить репозиторий."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:13
+msgid "Saved. New issues on GitHub now create issues here."
+msgstr "Сохранено. Новые issues на GitHub теперь создают задачи здесь."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:14
+msgid "Saved. Issues on GitHub no longer create issues here."
+msgstr "Сохранено. Issues на GitHub больше не создают задачи здесь."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:15
+#, python-brace-format
+msgid "Remove {name}"
+msgstr "Удалить {name}"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:16
+#, python-brace-format
+msgid "{count} of {max} people"
+msgstr "Пользователей: {count} из {max}"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:17
+#, python-brace-format
+msgid ""
+"{name} may not see other people's private issues, and these issues are "
+"private. Remove them, or ask for that permission for them."
+msgstr ""
+"{name} не может видеть чужие приватные задачи, а эти задачи приватные. "
+"Удалите этого пользователя или запросите для него это право."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:18
+#, python-brace-format
+msgid ""
+"{name} cannot see issues in this project. Remove them, or make them a "
+"member."
+msgstr ""
+"{name} не видит задачи этого проекта. Удалите этого пользователя или "
+"сделайте его участником."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:19
+#, python-brace-format
+msgid "{name} is an agent or a service account. Only people can be told."
+msgstr "{name} — агент или служебная учётная запись. Сообщать можно только людям."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:20
+#, python-brace-format
+msgid "{name} is no longer an active person you can see. Remove them."
+msgstr "{name} больше не активный пользователь, которого вы видите. Удалите его."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:21
+msgid ""
+"This person is no longer an active person you can see. Choose someone "
+"else, or nobody."
+msgstr ""
+"Этот пользователь больше не активен или не виден вам. Выберите другого "
+"или никого."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:22
+msgid ""
+"This tracker has required fields in this project, which a mirrored issue "
+"cannot fill in. Choose another tracker."
+msgstr ""
+"У этого трекера в проекте есть обязательные поля, которые зеркальная "
+"задача заполнить не может. Выберите другой трекер."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:23
+#: specivo/web/pages/ai_usage/filters.py:255 specivo/web/pages/issues.py:203
+#: specivo/web/pages/time.py:151
+msgid "Unknown person"
+msgstr "Неизвестный пользователь"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:24
+msgid "Processing failed, and it is not retried."
+msgstr "Обработка не удалась и не будет повторена."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:25
+msgid "Processing failed on every attempt."
+msgstr "Обработка не удалась ни с одной попытки."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:26
+msgid "The tracker has required fields that a mirrored issue cannot fill in."
+msgstr ""
+"У трекера есть обязательные поля, которые зеркальная задача заполнить не "
+"может."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_private.html:8
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_private.html:16
+msgid "Create as private issues"
+msgstr "Создавать как приватные задачи"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_private.html:19
+msgid "Always on for this repository: it is private, and this project is public."
+msgstr "Всегда включено для этого репозитория: он закрытый, а проект публичный."
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_private.html:20
+msgid ""
+"Only the assignee, administrators and people allowed to see other "
+"people's private issues can open them. The people you tell need that "
+"permission too. Changing this from the tracker's own default needs "
+"permission to set issues private."
+msgstr ""
+"Открыть их могут только исполнитель, администраторы и те, кому разрешено "
+"видеть чужие приватные задачи. Пользователям, которым вы сообщаете, это "
+"право тоже нужно. Чтобы отступить от значения трекера по умолчанию, нужно"
+" право делать задачи приватными."
 
 #: specivo/templates/themes/default/pages/projects/_speech_settings.html:11
 msgid "Tick the box to confirm that originals are deleted."
@@ -26360,7 +26747,7 @@ msgstr "Предпросмотр в реальном времени"
 
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:231
 #: specivo/templates/themes/default/pages/projects/settings.html:1232
-#: specivo/templates/themes/default/pages/projects/settings.html:1529
+#: specivo/templates/themes/default/pages/projects/settings.html:1535
 msgid "Refresh"
 msgstr "Обновить"
 
@@ -26656,7 +27043,7 @@ msgid "Webhooks"
 msgstr "Веб-хуки"
 
 #: specivo/templates/themes/default/pages/projects/settings.html:32
-#: specivo/templates/themes/default/pages/projects/settings.html:1406
+#: specivo/templates/themes/default/pages/projects/settings.html:1407
 msgid "Repositories"
 msgstr "Репозитории"
 
@@ -27384,19 +27771,12 @@ msgstr "Создать первый веб-хук"
 msgid "includes private content"
 msgstr "включает приватное содержимое"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1206
-#: specivo/templates/themes/default/pages/projects/settings.html:1229
-#: specivo/templates/themes/default/pages/projects/settings.html:1503
-#: specivo/templates/themes/default/pages/projects/settings.html:1526
-msgid "Delivery log"
-msgstr "Журнал доставки"
-
 #: specivo/templates/themes/default/pages/projects/settings.html:1207
 msgid "Send test"
 msgstr "Отправить тест"
 
 #: specivo/templates/themes/default/pages/projects/settings.html:1239
-#: specivo/templates/themes/default/pages/projects/settings.html:1536
+#: specivo/templates/themes/default/pages/projects/settings.html:1542
 msgid "No deliveries yet"
 msgstr "Доставок пока нет"
 
@@ -27471,12 +27851,8 @@ msgstr ""
 "Удалить этот веб-хук и его журнал доставки? Сюда больше ничего не будет "
 "отправляться:"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1373
-msgid "Failed to save the repository."
-msgstr "Не удалось сохранить репозиторий."
-
 #: specivo/templates/themes/default/pages/projects/settings.html:1376
-#: specivo/templates/themes/default/pages/projects/settings.html:1411
+#: specivo/templates/themes/default/pages/projects/settings.html:1412
 msgid "Connect a repository"
 msgstr "Подключить репозиторий"
 
@@ -27562,15 +27938,15 @@ msgstr "Выберите тип."
 msgid "At most 100 environments can be listed."
 msgstr "Можно указать не более 100 окружений."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1426
+#: specivo/templates/themes/default/pages/projects/settings.html:1427
 msgid "Webhook URL"
 msgstr "URL веб-хука"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1439
+#: specivo/templates/themes/default/pages/projects/settings.html:1440
 msgid "Copy the secret now: it is not shown again."
 msgstr "Скопируйте секрет сейчас: он больше не будет показан."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1443
+#: specivo/templates/themes/default/pages/projects/settings.html:1444
 msgid ""
 "In the repository on GitHub, open Settings, then Webhooks, then Add "
 "webhook."
@@ -27578,7 +27954,7 @@ msgstr ""
 "В репозитории на GitHub откройте Settings, затем Webhooks, затем Add "
 "webhook."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1444
+#: specivo/templates/themes/default/pages/projects/settings.html:1445
 msgid ""
 "Paste the webhook URL into Payload URL and set Content type to "
 "application/json."
@@ -27586,12 +27962,12 @@ msgstr ""
 "Вставьте URL веб-хука в поле Payload URL и выберите Content type "
 "application/json."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1445
-#: specivo/templates/themes/default/pages/projects/settings.html:1461
+#: specivo/templates/themes/default/pages/projects/settings.html:1446
+#: specivo/templates/themes/default/pages/projects/settings.html:1462
 msgid "Paste the secret into Secret."
 msgstr "Вставьте секрет в поле Secret."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1446
+#: specivo/templates/themes/default/pages/projects/settings.html:1447
 msgid ""
 "Choose \"Let me select individual events\", tick Pushes and Pull "
 "requests, and save. GitHub sends a ping at once; it appears in the "
@@ -27601,7 +27977,7 @@ msgstr ""
 "requests и сохраните. GitHub сразу отправит ping — он появится в журнале "
 "доставки."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1451
+#: specivo/templates/themes/default/pages/projects/settings.html:1452
 msgid ""
 "In the project on GitLab, open Settings, then Webhooks, then Add new "
 "webhook."
@@ -27609,21 +27985,21 @@ msgstr ""
 "В проекте на GitLab откройте Settings, затем Webhooks, затем Add new "
 "webhook."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1452
+#: specivo/templates/themes/default/pages/projects/settings.html:1453
 msgid "Paste the webhook URL into URL and the secret into Secret token."
 msgstr "Вставьте URL веб-хука в поле URL, а секрет — в поле Secret token."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1453
+#: specivo/templates/themes/default/pages/projects/settings.html:1454
 msgid "Under Trigger, select Push events and Merge request events."
 msgstr "В разделе Trigger выберите Push events и Merge request events."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1454
+#: specivo/templates/themes/default/pages/projects/settings.html:1455
 msgid "Save, then use Test, Push events to send a first delivery."
 msgstr ""
 "Сохраните, затем нажмите Test → Push events, чтобы отправить первую "
 "доставку."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1459
+#: specivo/templates/themes/default/pages/projects/settings.html:1460
 msgid ""
 "In the repository, open Settings, then Webhooks, then Add webhook, and "
 "pick the Gitea or Forgejo webhook type, matching the server."
@@ -27631,7 +28007,7 @@ msgstr ""
 "В репозитории откройте Settings, затем Webhooks, затем Add webhook и "
 "выберите тип веб-хука Gitea или Forgejo — в зависимости от сервера."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1460
+#: specivo/templates/themes/default/pages/projects/settings.html:1461
 msgid ""
 "Paste the webhook URL into Target URL. Keep the HTTP method POST and set "
 "the POST content type to application/json."
@@ -27639,7 +28015,7 @@ msgstr ""
 "Вставьте URL веб-хука в поле Target URL. Оставьте метод HTTP POST и "
 "выберите POST content type application/json."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1462
+#: specivo/templates/themes/default/pages/projects/settings.html:1463
 msgid ""
 "Under Trigger on, choose Custom events, tick Push and Pull request, then "
 "add the webhook. Test delivery sends a push."
@@ -27647,11 +28023,11 @@ msgstr ""
 "В разделе Trigger on выберите Custom events, отметьте Push и Pull "
 "request, затем добавьте веб-хук. Test delivery отправит push."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1480
+#: specivo/templates/themes/default/pages/projects/settings.html:1481
 msgid "No repositories connected"
 msgstr "Нет подключённых репозиториев"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1481
+#: specivo/templates/themes/default/pages/projects/settings.html:1482
 msgid ""
 "Connect a GitHub, GitLab, Gitea or Forgejo repository: commits that "
 "mention an issue key, such as \"Fixes KEY-12\", or are pushed to a branch"
@@ -27661,37 +28037,45 @@ msgstr ""
 "которых упомянут ключ задачи (например, «Fixes KEY-12») или отправленные "
 "в ветку, названную по ключу, будут связаны с задачей."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1482
+#: specivo/templates/themes/default/pages/projects/settings.html:1483
 msgid "Connect the first repository"
 msgstr "Подключить первый репозиторий"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1495
+#: specivo/templates/themes/default/pages/projects/settings.html:1496
 msgid "Last delivery:"
 msgstr "Последняя доставка:"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1496
+#: specivo/templates/themes/default/pages/projects/settings.html:1497
 msgid "includes subprojects"
 msgstr "включая подпроекты"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1498
+#: specivo/templates/themes/default/pages/projects/settings.html:1499
 msgid "commit commands on"
 msgstr "команды в коммитах включены"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1499
+#: specivo/templates/themes/default/pages/projects/settings.html:1500
 msgid "merge automation on"
 msgstr "автоматизация слияний включена"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1537
+#: specivo/templates/themes/default/pages/projects/settings.html:1501
+msgid "issue mirror on"
+msgstr "зеркалирование issues включено"
+
+#: specivo/templates/themes/default/pages/projects/settings.html:1506
+msgid "Mirror issues"
+msgstr "Зеркалировать issues"
+
+#: specivo/templates/themes/default/pages/projects/settings.html:1543
 msgid "Deliveries appear here once the forge sends its first webhook to this URL."
 msgstr ""
 "Доставки появятся здесь, когда Git-хостинг отправит на этот URL первый "
 "веб-хук."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1587
+#: specivo/templates/themes/default/pages/projects/settings.html:1593
 msgid "Repository URL"
 msgstr "URL репозитория"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1590
+#: specivo/templates/themes/default/pages/projects/settings.html:1596
 msgid ""
 "Paste the address of the repository's page, or its clone address. "
 "Provider and Repository are filled in from it."
@@ -27699,15 +28083,15 @@ msgstr ""
 "Вставьте адрес страницы репозитория или адрес для клонирования. Поля "
 "«Провайдер» и «Репозиторий» заполнятся по нему."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1594
+#: specivo/templates/themes/default/pages/projects/settings.html:1600
 msgid "Undo"
 msgstr "Отменить"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1611
+#: specivo/templates/themes/default/pages/projects/settings.html:1617
 msgid "Repository"
 msgstr "Репозиторий"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1614
+#: specivo/templates/themes/default/pages/projects/settings.html:1620
 msgid ""
 "The full name as the forge shows it, owner and repository. Deliveries "
 "that name another repository are ignored."
@@ -27715,27 +28099,27 @@ msgstr ""
 "Полное имя в том виде, как его показывает Git-хостинг: владелец и "
 "репозиторий. Доставки для другого репозитория игнорируются."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1617
+#: specivo/templates/themes/default/pages/projects/settings.html:1623
 msgid "Issues commits may link to"
 msgstr "Задачи, с которыми могут связываться коммиты"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1619
+#: specivo/templates/themes/default/pages/projects/settings.html:1625
 msgid "This project"
 msgstr "Этот проект"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1620
+#: specivo/templates/themes/default/pages/projects/settings.html:1626
 msgid "This project and its subprojects"
 msgstr "Этот проект и его подпроекты"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1622
+#: specivo/templates/themes/default/pages/projects/settings.html:1628
 msgid "Keys of other projects in commit messages are ignored."
 msgstr "Ключи других проектов в сообщениях коммитов игнорируются."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1625
+#: specivo/templates/themes/default/pages/projects/settings.html:1631
 msgid "Changes to issues"
 msgstr "Изменения задач"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1626
+#: specivo/templates/themes/default/pages/projects/settings.html:1632
 msgid ""
 "Commit commands trust the commit author email, which anyone with push "
 "access can set to any address. With commands on, anyone who can push to "
@@ -27748,11 +28132,11 @@ msgstr ""
 "действовать от имени любого участника проекта, чей подтверждённый email "
 "он укажет."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1629
+#: specivo/templates/themes/default/pages/projects/settings.html:1635
 msgid "Commit commands"
 msgstr "Команды в коммитах"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1631
+#: specivo/templates/themes/default/pages/projects/settings.html:1637
 msgid ""
 "\"Fixes KEY-12\" in a commit on the default branch moves the issue to the"
 " fixing status, as the Specivo user whose verified email wrote the "
@@ -27762,19 +28146,19 @@ msgstr ""
 "исправления от имени пользователя Specivo, чей подтверждённый email "
 "указан в коммите. Действуют его права и рабочий процесс."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1633
+#: specivo/templates/themes/default/pages/projects/settings.html:1639
 msgid "Fixing status"
 msgstr "Статус исправления"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1635
+#: specivo/templates/themes/default/pages/projects/settings.html:1641
 msgid "Do not change the status"
 msgstr "Не менять статус"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1643
+#: specivo/templates/themes/default/pages/projects/settings.html:1649
 msgid "Time logging"
 msgstr "Учёт времени"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1645
+#: specivo/templates/themes/default/pages/projects/settings.html:1651
 msgid ""
 "\"KEY-12 @1h30m\" (also @2h, @90m, @1.5h) logs the time on the issue for "
 "the commit's author, on any branch. They need permission to log time."
@@ -27782,11 +28166,11 @@ msgstr ""
 "«KEY-12 @1h30m» (а также @2h, @90m, @1.5h) учитывает время в задаче за "
 "автором коммита, в любой ветке. Нужно право на учёт времени."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1649
+#: specivo/templates/themes/default/pages/projects/settings.html:1655
 msgid "Merge automation"
 msgstr "Автоматизация слияний"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1651
+#: specivo/templates/themes/default/pages/projects/settings.html:1657
 msgid ""
 "When a pull or merge request that says \"Fixes KEY-12\" is merged into "
 "the default branch, the issue moves to the merge status. The change is "
@@ -27797,19 +28181,19 @@ msgstr ""
 "выполняет Git с выбранной здесь ролью в проекте, с соблюдением рабочего "
 "процесса."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1654
+#: specivo/templates/themes/default/pages/projects/settings.html:1660
 msgid "Merge status"
 msgstr "Статус слияния"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1656
+#: specivo/templates/themes/default/pages/projects/settings.html:1662
 msgid "Choose a status"
 msgstr "Выберите статус"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1664
+#: specivo/templates/themes/default/pages/projects/settings.html:1670
 msgid "Role of Git in this project"
 msgstr "Роль Git в этом проекте"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1670
+#: specivo/templates/themes/default/pages/projects/settings.html:1676
 msgid ""
 "The Automation role may edit issues but has no workflow transitions until"
 " an administrator grants them. Changing the role needs permission to "
@@ -27819,11 +28203,11 @@ msgstr ""
 "процесса, пока их не выдаст администратор. Для смены роли нужно право "
 "управлять участниками."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1676
+#: specivo/templates/themes/default/pages/projects/settings.html:1682
 msgid "Ignore pull requests from forks and outsiders"
 msgstr "Игнорировать запросы на слияние из форков и от посторонних"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1678
+#: specivo/templates/themes/default/pages/projects/settings.html:1684
 msgid ""
 "Requests from another repository, or on GitHub by someone who is not a "
 "collaborator, are not linked to issues until they are merged."
@@ -27831,11 +28215,11 @@ msgstr ""
 "Запросы из другого репозитория или, на GitHub, от того, кто не является "
 "соавтором (collaborator), не связываются с задачами, пока не будут слиты."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1681
+#: specivo/templates/themes/default/pages/projects/settings.html:1687
 msgid "Environment types"
 msgstr "Типы окружений"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1682
+#: specivo/templates/themes/default/pages/projects/settings.html:1688
 msgid ""
 "Deployments are grouped by environment type, guessed from the "
 "environment's name (\"prod-eu\" is production). List the environments the"
@@ -27847,39 +28231,39 @@ msgstr ""
 "неверна. Имя, оканчивающееся на *, охватывает все окружения, начинающиеся"
 " с него, например review/*. Регистр в именах не учитывается."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1687
+#: specivo/templates/themes/default/pages/projects/settings.html:1693
 msgid "Environment name or prefix*"
 msgstr "Имя окружения или префикс*"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1688
+#: specivo/templates/themes/default/pages/projects/settings.html:1694
 msgid "e.g. github-pages or review/*"
 msgstr "например, github-pages или review/*"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1699
+#: specivo/templates/themes/default/pages/projects/settings.html:1705
 msgid "Choose a type"
 msgstr "Выберите тип"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1700
+#: specivo/templates/themes/default/pages/projects/settings.html:1706
 msgid "Production"
 msgstr "Продакшн"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1701
+#: specivo/templates/themes/default/pages/projects/settings.html:1707
 msgid "Staging"
 msgstr "Стейджинг"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1702
+#: specivo/templates/themes/default/pages/projects/settings.html:1708
 msgid "Testing"
 msgstr "Тестирование"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1707
+#: specivo/templates/themes/default/pages/projects/settings.html:1713
 msgid "Remove this environment"
 msgstr "Удалить это окружение"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1716
+#: specivo/templates/themes/default/pages/projects/settings.html:1722
 msgid "Add an environment"
 msgstr "Добавить окружение"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1720
+#: specivo/templates/themes/default/pages/projects/settings.html:1726
 msgid ""
 "A webhook URL and a secret are generated and shown once after the "
 "repository is connected."
@@ -27887,11 +28271,11 @@ msgstr ""
 "После подключения репозитория будут сгенерированы URL веб-хука и секрет; "
 "они показываются один раз."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1739
+#: specivo/templates/themes/default/pages/projects/settings.html:1745
 msgid "Disconnect repository"
 msgstr "Отключить репозиторий"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1745
+#: specivo/templates/themes/default/pages/projects/settings.html:1751
 msgid ""
 "Disconnect this repository? Its webhook URL stops working and its "
 "delivery log is deleted. Commit notes already on issues stay."
@@ -27900,15 +28284,15 @@ msgstr ""
 "журнал доставки будет удалён. Комментарии о коммитах в задачах "
 "сохранятся."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1759
+#: specivo/templates/themes/default/pages/projects/settings.html:1765
 msgid "Could not save the branch name settings."
 msgstr "Не удалось сохранить настройки имён веток."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1764
+#: specivo/templates/themes/default/pages/projects/settings.html:1770
 msgid "Branch names"
 msgstr "Имена веток"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1766
+#: specivo/templates/themes/default/pages/projects/settings.html:1772
 #, python-brace-format
 msgid ""
 "The \"Copy branch name\" button on an issue builds the name from this "
@@ -27921,15 +28305,15 @@ msgstr ""
 " нижнем регистре, не более 40 символов. Коммиты в ветках с таким именем "
 "связываются с задачей."
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1780
+#: specivo/templates/themes/default/pages/projects/settings.html:1786
 msgid "Other trackers"
 msgstr "Другие трекеры"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1803
+#: specivo/templates/themes/default/pages/projects/settings.html:1809
 msgid "Search indexing"
 msgstr "Поисковое индексирование"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1805
+#: specivo/templates/themes/default/pages/projects/settings.html:1811
 msgid ""
 "Full-text search analyzer language for this project. Leave on Inherit to "
 "use the instance default."
@@ -30396,16 +30780,11 @@ msgstr ""
 "«%(source)s» объединено с «%(target)s». Его названия теперь синонимы "
 "здесь."
 
-#: specivo/web/pages/ai_usage/filters.py:255 specivo/web/pages/issues.py:202
-#: specivo/web/pages/time.py:151
-msgid "Unknown person"
-msgstr "Неизвестный пользователь"
-
-#: specivo/web/pages/issues.py:209
+#: specivo/web/pages/issues.py:210
 msgid "Unknown tag"
 msgstr "Неизвестный тег"
 
-#: specivo/web/pages/issues.py:216
+#: specivo/web/pages/issues.py:217
 msgid "Unknown release"
 msgstr "Неизвестный релиз"
 
@@ -30429,48 +30808,52 @@ msgstr "Нет задачи или страницы с таким ключом, 
 msgid "Assigned"
 msgstr "Назначения"
 
-#: specivo/web/pages/notifications.py:54
+#: specivo/web/pages/notifications.py:52
+msgid "New issues"
+msgstr "Новые задачи"
+
+#: specivo/web/pages/notifications.py:55
 msgid "Changes"
 msgstr "Изменения"
 
-#: specivo/web/pages/notifications.py:89
+#: specivo/web/pages/notifications.py:90
 msgid "Marked read."
 msgstr "Отмечено как прочитанное."
 
-#: specivo/web/pages/notifications.py:90
+#: specivo/web/pages/notifications.py:91
 msgid "Marked unread."
 msgstr "Отмечено как непрочитанное."
 
-#: specivo/web/pages/notifications.py:91
+#: specivo/web/pages/notifications.py:92
 msgid "Marked done."
 msgstr "Отмечено как готовое."
 
-#: specivo/web/pages/notifications.py:92
+#: specivo/web/pages/notifications.py:93
 msgid "Moved to the inbox."
 msgstr "Перемещено во входящие."
 
-#: specivo/web/pages/notifications.py:93
+#: specivo/web/pages/notifications.py:94
 msgid "All notifications in this view are marked read."
 msgstr "Все уведомления в этом представлении отмечены как прочитанные."
 
-#: specivo/web/pages/notifications.py:94
+#: specivo/web/pages/notifications.py:95
 #, python-format
 msgid "You no longer watch %(ref)s."
 msgstr "Вы больше не следите за %(ref)s."
 
-#: specivo/web/pages/notifications.py:96
+#: specivo/web/pages/notifications.py:97
 msgid "Could not update the notifications."
 msgstr "Не удалось обновить уведомления."
 
-#: specivo/web/pages/notifications.py:98
+#: specivo/web/pages/notifications.py:99
 msgid "Could not stop watching the issue."
 msgstr "Не удалось перестать следить за задачей."
 
-#: specivo/web/pages/notifications.py:166
+#: specivo/web/pages/notifications.py:167
 msgid "Inbox"
 msgstr "Входящие"
 
-#: specivo/web/pages/notifications.py:167
+#: specivo/web/pages/notifications.py:168
 msgid "Unread"
 msgstr "Непрочитанные"
 

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-26 01:43+0100\n"
+"POT-Creation-Date: 2026-12-26 10:34+0100\n"
 "PO-Revision-Date: 2026-06-16 00:53+0200\n"
 "Last-Translator: Specivo Team\n"
 "Language: th\n"
@@ -34,15 +34,15 @@ msgstr "โปรเจกต์นี้ไม่มีผู้ให้บร
 msgid "A run of this project was queued a short while ago; try again later"
 msgstr "มีการเข้าคิวการรันของโปรเจกต์นี้ไปเมื่อสักครู่ โปรดลองอีกครั้งภายหลัง"
 
-#: specivo/api/v1/issues.py:1174
+#: specivo/api/v1/issues.py:1186
 msgid "remove_attachment_ids must hold attachment ids."
 msgstr "remove_attachment_ids ต้องเป็นรหัสไฟล์แนบ"
 
-#: specivo/api/v1/issues.py:1227
+#: specivo/api/v1/issues.py:1239
 msgid "reply_to_id must be a comment id."
 msgstr "reply_to_id ต้องเป็นรหัสความคิดเห็น"
 
-#: specivo/api/v1/issues.py:1310
+#: specivo/api/v1/issues.py:1322
 msgid "You do not have permission to edit this comment."
 msgstr "คุณไม่มีสิทธิ์แก้ไขความคิดเห็นนี้"
 
@@ -385,200 +385,220 @@ msgstr "[{issue_key}] มอบหมายให้คุณโดย {actor_na
 
 #: specivo/core/notification_templates.py:74
 #, python-brace-format
+msgid "New issue, created by {actor_name}"
+msgstr "งานใหม่ สร้างโดย {actor_name}"
+
+#: specivo/core/notification_templates.py:75
+#, python-brace-format
+msgid "[{issue_key}] New issue, created by {actor_name}"
+msgstr "[{issue_key}] งานใหม่ สร้างโดย {actor_name}"
+
+#: specivo/core/notification_templates.py:77
+#, python-brace-format
+msgid "Opened on {provider} by {reporter}, not a member of this instance: {url}"
+msgstr "เปิดบน {provider} โดย {reporter} ซึ่งไม่ใช่สมาชิกของอินสแตนซ์นี้: {url}"
+
+#: specivo/core/notification_templates.py:80
+#, python-brace-format
 msgid "Updated by {actor_name}"
 msgstr "อัปเดตโดย {actor_name}"
 
-#: specivo/core/notification_templates.py:75
+#: specivo/core/notification_templates.py:81
 #, python-brace-format
 msgid "[{issue_key}] Updated by {actor_name}"
 msgstr "[{issue_key}] อัปเดตโดย {actor_name}"
 
-#: specivo/core/notification_templates.py:78
+#: specivo/core/notification_templates.py:84
 #, python-brace-format
 msgid "{actor_name} commented"
 msgstr "{actor_name} แสดงความคิดเห็น"
 
-#: specivo/core/notification_templates.py:79
+#: specivo/core/notification_templates.py:85
 #, python-brace-format
 msgid "[{issue_key}] {actor_name} commented"
 msgstr "[{issue_key}] {actor_name} แสดงความคิดเห็น"
 
-#: specivo/core/notification_templates.py:82
+#: specivo/core/notification_templates.py:88
 #, python-brace-format
 msgid "{actor_name} mentioned you"
 msgstr "{actor_name} กล่าวถึงคุณ"
 
-#: specivo/core/notification_templates.py:83
+#: specivo/core/notification_templates.py:89
 #, python-brace-format
 msgid "[{issue_key}] {actor_name} mentioned you"
 msgstr "[{issue_key}] {actor_name} กล่าวถึงคุณ"
 
-#: specivo/core/notification_templates.py:86
+#: specivo/core/notification_templates.py:92
 msgid "View issue"
 msgstr "ดูงาน"
 
-#: specivo/core/notification_templates.py:87
+#: specivo/core/notification_templates.py:93
 msgid "View comment"
 msgstr "ดูความคิดเห็น"
 
-#: specivo/core/notification_templates.py:88
+#: specivo/core/notification_templates.py:94
 msgid "Reply to this e-mail to add a comment."
 msgstr "ตอบกลับอีเมลนี้เพื่อเพิ่มความคิดเห็น"
 
-#: specivo/core/notification_templates.py:91
+#: specivo/core/notification_templates.py:97
 msgid "Your reply by email"
 msgstr "การตอบกลับทางอีเมลของคุณ"
 
-#: specivo/core/notification_templates.py:92
+#: specivo/core/notification_templates.py:98
 msgid "Your reply address has expired."
 msgstr "ที่อยู่สำหรับตอบกลับของคุณหมดอายุแล้ว"
 
-#: specivo/core/notification_templates.py:93
+#: specivo/core/notification_templates.py:99
 #, python-brace-format
 msgid "Your reply was refused because it came from {sender}."
 msgstr "การตอบกลับของคุณถูกปฏิเสธเพราะส่งมาจาก {sender}"
 
-#: specivo/core/notification_templates.py:94
+#: specivo/core/notification_templates.py:100
 msgid "Your reply was refused because it did not identify a single sender."
 msgstr "การตอบกลับของคุณถูกปฏิเสธเพราะระบุผู้ส่งได้ไม่ชัดเจนเพียงรายเดียว"
 
-#: specivo/core/notification_templates.py:95
+#: specivo/core/notification_templates.py:101
 msgid "Your reply did not pass email authentication."
 msgstr "การตอบกลับของคุณไม่ผ่านการยืนยันตัวตนของอีเมล"
 
-#: specivo/core/notification_templates.py:96
+#: specivo/core/notification_templates.py:102
 msgid "Reply by email is turned off."
 msgstr "การตอบกลับทางอีเมลปิดอยู่"
 
-#: specivo/core/notification_templates.py:97
+#: specivo/core/notification_templates.py:103
 msgid "The issue is no longer available to you."
 msgstr "คุณเข้าถึงงานนี้ไม่ได้อีกต่อไป"
 
-#: specivo/core/notification_templates.py:98
+#: specivo/core/notification_templates.py:104
 msgid "You no longer have permission to comment on this issue."
 msgstr "คุณไม่มีสิทธิ์แสดงความคิดเห็นในงานนี้อีกต่อไป"
 
-#: specivo/core/notification_templates.py:99
+#: specivo/core/notification_templates.py:105
 msgid "You have reached the limit for replies by email."
 msgstr "คุณตอบกลับทางอีเมลครบจำนวนที่กำหนดแล้ว"
 
-#: specivo/core/notification_templates.py:100
+#: specivo/core/notification_templates.py:106
 msgid "Your reply did not contain a comment or an accepted attachment."
 msgstr "การตอบกลับของคุณไม่มีความคิดเห็นหรือไฟล์แนบที่ยอมรับได้"
 
-#: specivo/core/notification_templates.py:101
+#: specivo/core/notification_templates.py:107
 msgid "Your reply could not be added because its content was invalid."
 msgstr "เพิ่มการตอบกลับของคุณไม่ได้เพราะเนื้อหาไม่ถูกต้อง"
 
-#: specivo/core/notification_templates.py:102
+#: specivo/core/notification_templates.py:108
 msgid "Your reply was too large to process."
 msgstr "การตอบกลับของคุณมีขนาดใหญ่เกินกว่าจะประมวลผลได้"
 
-#: specivo/core/notification_templates.py:103
+#: specivo/core/notification_templates.py:109
 msgid "Your reply could not be processed, so please comment on the web."
 msgstr "ประมวลผลการตอบกลับของคุณไม่ได้ โปรดแสดงความคิดเห็นบนเว็บแทน"
 
-#: specivo/core/notification_templates.py:104
+#: specivo/core/notification_templates.py:110
 msgid "Your comment was added with the following attachments skipped."
 msgstr "เพิ่มความคิดเห็นของคุณแล้ว โดยข้ามไฟล์แนบต่อไปนี้"
 
-#: specivo/core/notification_templates.py:107
+#: specivo/core/notification_templates.py:113
 msgid "Attached files:"
 msgstr "ไฟล์แนบ:"
 
-#: specivo/core/notification_templates.py:110
+#: specivo/core/notification_templates.py:116
 #, python-brace-format
 msgid "{count} earlier event is not shown here."
 msgid_plural "{count} earlier events are not shown here."
 msgstr[0] "ไม่ได้แสดงเหตุการณ์ก่อนหน้าอีก {count} รายการที่นี่"
 
-#: specivo/core/notification_templates.py:114
+#: specivo/core/notification_templates.py:120
 msgid "Password reset request"
 msgstr "คำขอรีเซ็ตรหัสผ่าน"
 
-#: specivo/core/notification_templates.py:121
+#: specivo/core/notification_templates.py:127
 #, python-brace-format
 msgid "{actor} mentioned you"
 msgstr "{actor} กล่าวถึงคุณ"
 
-#: specivo/core/notification_templates.py:122
+#: specivo/core/notification_templates.py:128
 #, python-brace-format
 msgid "{actor} assigned this to you"
 msgstr "{actor} มอบหมายงานนี้ให้คุณ"
 
-#: specivo/core/notification_templates.py:123
+#: specivo/core/notification_templates.py:129
+#, python-brace-format
+msgid "{actor} created this issue"
+msgstr "{actor} สร้างงานนี้"
+
+#: specivo/core/notification_templates.py:130
 #, python-brace-format
 msgid "{actor} commented"
 msgstr "{actor} แสดงความคิดเห็น"
 
-#: specivo/core/notification_templates.py:124
+#: specivo/core/notification_templates.py:131
 #, python-brace-format
 msgid "{actor} replied to your comment"
 msgstr "{actor} ตอบกลับความคิดเห็นของคุณ"
 
-#: specivo/core/notification_templates.py:125
+#: specivo/core/notification_templates.py:132
 #, python-brace-format
 msgid "{actor} changed the status to {status}"
 msgstr "{actor} เปลี่ยนสถานะเป็น {status}"
 
-#: specivo/core/notification_templates.py:127
+#: specivo/core/notification_templates.py:134
 #, python-brace-format
 msgid "{actor} changed the status"
 msgstr "{actor} เปลี่ยนสถานะ"
 
-#: specivo/core/notification_templates.py:128
+#: specivo/core/notification_templates.py:135
 #, python-brace-format
 msgid "{actor} updated the issue"
 msgstr "{actor} อัปเดตงาน"
 
-#: specivo/core/notification_templates.py:131
+#: specivo/core/notification_templates.py:138
 #, python-brace-format
 msgid "{actor} rescheduled this and {count} other issue"
 msgid_plural "{actor} rescheduled this and {count} other issues"
 msgstr[0] "{actor} เลื่อนกำหนดการของงานนี้และงานอื่นอีก {count} งาน"
 
-#: specivo/core/notification_templates.py:133
+#: specivo/core/notification_templates.py:140
 msgid "System notice"
 msgstr "ประกาศจากระบบ"
 
-#: specivo/core/notification_templates.py:135
+#: specivo/core/notification_templates.py:142
 #, python-brace-format
 msgid "{actor} added you to a meeting"
 msgstr "{actor} เพิ่มคุณเข้าในการประชุม"
 
-#: specivo/core/notification_templates.py:136
+#: specivo/core/notification_templates.py:143
 #, python-brace-format
 msgid "{actor} updated a meeting"
 msgstr "{actor} อัปเดตการประชุม"
 
-#: specivo/core/notification_templates.py:138
+#: specivo/core/notification_templates.py:145
 #, python-brace-format
 msgid "{actor} took over a recurring series you authored"
 msgstr "{actor} รับช่วงชุดงานที่เกิดซ้ำที่คุณสร้างไว้"
 
-#: specivo/core/notification_templates.py:141
+#: specivo/core/notification_templates.py:148
 #, python-brace-format
 msgid "Mail source {name} failed {count} poll in a row"
 msgid_plural "Mail source {name} failed {count} polls in a row"
 msgstr[0] "แหล่งอีเมล {name} ดึงข้อมูลล้มเหลว {count} ครั้งติดต่อกัน"
 
-#: specivo/core/notification_templates.py:144
+#: specivo/core/notification_templates.py:151
 #, python-brace-format
 msgid "A mail source failed {count} poll in a row"
 msgid_plural "A mail source failed {count} polls in a row"
 msgstr[0] "แหล่งอีเมลหนึ่งดึงข้อมูลล้มเหลว {count} ครั้งติดต่อกัน"
 
-#: specivo/core/notification_templates.py:146
+#: specivo/core/notification_templates.py:153
 msgid "An incoming message could not be processed"
 msgstr "ประมวลผลข้อความขาเข้าไม่ได้"
 
-#: specivo/core/notification_templates.py:148
+#: specivo/core/notification_templates.py:155
 #, python-brace-format
 msgid "{count} incoming message could not be processed"
 msgid_plural "{count} incoming messages could not be processed"
 msgstr[0] "ประมวลผลข้อความขาเข้า {count} รายการไม่ได้"
 
-#: specivo/core/notification_templates.py:150
+#: specivo/core/notification_templates.py:157
 msgid ""
 "Many replies with invalid reply addresses arrived: someone may be "
 "guessing them"
@@ -586,7 +606,7 @@ msgstr ""
 "มีการตอบกลับที่ใช้ที่อยู่ตอบกลับไม่ถูกต้องเข้ามาจำนวนมาก "
 "อาจมีคนพยายามเดาที่อยู่"
 
-#: specivo/core/notification_templates.py:151
+#: specivo/core/notification_templates.py:158
 #: specivo/templates/themes/default/pages/admin/_inbound_mail_head.html:14
 #: specivo/templates/themes/default/pages/admin/_inbound_mail_head.html:20
 #: specivo/templates/themes/default/pages/admin/_inbound_mail_head.html:25
@@ -601,61 +621,67 @@ msgstr ""
 msgid "Incoming mail"
 msgstr "อีเมลขาเข้า"
 
-#: specivo/core/notification_templates.py:157
+#: specivo/core/notification_templates.py:164
 #, python-brace-format
 msgid "{count} mention by {actors}"
 msgid_plural "{count} mentions by {actors}"
 msgstr[0] "การกล่าวถึง {count} ครั้งโดย {actors}"
 
-#: specivo/core/notification_templates.py:159
+#: specivo/core/notification_templates.py:166
 #, python-brace-format
 msgid "Assigned to you {count} time by {actors}"
 msgid_plural "Assigned to you {count} times by {actors}"
 msgstr[0] "{actors} มอบหมายให้คุณ {count} ครั้ง"
 
-#: specivo/core/notification_templates.py:161
+#: specivo/core/notification_templates.py:168
+#, python-brace-format
+msgid "{count} new issue by {actors}"
+msgid_plural "{count} new issues by {actors}"
+msgstr[0] "{actors} สร้างงานใหม่ {count} งาน"
+
+#: specivo/core/notification_templates.py:169
 #, python-brace-format
 msgid "{count} comment by {actors}"
 msgid_plural "{count} comments by {actors}"
 msgstr[0] "ความคิดเห็น {count} รายการโดย {actors}"
 
-#: specivo/core/notification_templates.py:163
+#: specivo/core/notification_templates.py:171
 #, python-brace-format
 msgid "{count} reply to your comment by {actors}"
 msgid_plural "{count} replies to your comment by {actors}"
 msgstr[0] "การตอบกลับความคิดเห็นของคุณ {count} รายการโดย {actors}"
 
-#: specivo/core/notification_templates.py:165
+#: specivo/core/notification_templates.py:173
 #, python-brace-format
 msgid "{count} status change by {actors}"
 msgid_plural "{count} status changes by {actors}"
 msgstr[0] "การเปลี่ยนสถานะ {count} ครั้งโดย {actors}"
 
-#: specivo/core/notification_templates.py:166
+#: specivo/core/notification_templates.py:174
 #, python-brace-format
 msgid "{count} change by {actors}"
 msgid_plural "{count} changes by {actors}"
 msgstr[0] "การเปลี่ยนแปลง {count} รายการโดย {actors}"
 
-#: specivo/core/notification_templates.py:167
+#: specivo/core/notification_templates.py:175
 #, python-brace-format
 msgid "{count} system notice"
 msgid_plural "{count} system notices"
 msgstr[0] "ประกาศจากระบบ {count} รายการ"
 
-#: specivo/core/notification_templates.py:168
+#: specivo/core/notification_templates.py:176
 #, python-brace-format
 msgid "{count} meeting update by {actors}"
 msgid_plural "{count} meeting updates by {actors}"
 msgstr[0] "การอัปเดตการประชุม {count} รายการโดย {actors}"
 
-#: specivo/core/notification_templates.py:170
+#: specivo/core/notification_templates.py:178
 #, python-brace-format
 msgid "Your recurring series was taken over {count} time by {actors}"
 msgid_plural "Your recurring series was taken over {count} times by {actors}"
 msgstr[0] "ชุดงานที่เกิดซ้ำของคุณถูกรับช่วง {count} ครั้งโดย {actors}"
 
-#: specivo/core/notification_templates.py:179
+#: specivo/core/notification_templates.py:187
 #: specivo/services/meeting_participants.py:378
 #: specivo/services/meeting_participants.py:419
 #: specivo/services/meeting_participants.py:433
@@ -666,33 +692,37 @@ msgstr[0] "ชุดงานที่เกิดซ้ำของคุณถ
 msgid "Someone"
 msgstr "ใครบางคน"
 
-#: specivo/core/notification_templates.py:182
+#: specivo/core/notification_templates.py:190
 #, python-brace-format
 msgid "{count} other"
 msgid_plural "{count} others"
 msgstr[0] "อีก {count} คน"
 
-#: specivo/core/notification_templates.py:184
+#: specivo/core/notification_templates.py:192
 msgid "AI agent"
 msgstr "เอเจนต์ AI"
 
-#: specivo/core/notification_templates.py:185 specivo/web/boards.py:367
+#: specivo/core/notification_templates.py:193 specivo/web/boards.py:367
 msgid "Automation"
 msgstr "ระบบอัตโนมัติ"
 
-#: specivo/core/notification_templates.py:191
+#: specivo/core/notification_templates.py:199
 msgid "An item you can no longer access"
 msgstr "รายการที่คุณไม่มีสิทธิ์เข้าถึงแล้ว"
 
-#: specivo/core/notification_templates.py:198
+#: specivo/core/notification_templates.py:206
 msgid "Mention"
 msgstr "การกล่าวถึง"
 
-#: specivo/core/notification_templates.py:199
+#: specivo/core/notification_templates.py:207
 msgid "Assignment"
 msgstr "การมอบหมาย"
 
-#: specivo/core/notification_templates.py:200
+#: specivo/core/notification_templates.py:208
+msgid "New issue"
+msgstr "งานใหม่"
+
+#: specivo/core/notification_templates.py:209
 #: specivo/templates/themes/default/components/attachments.html:106
 #: specivo/templates/themes/default/components/attachments.html:167
 #: specivo/templates/themes/default/components/header.html:77
@@ -704,15 +734,15 @@ msgstr "การมอบหมาย"
 msgid "Comment"
 msgstr "ความคิดเห็น"
 
-#: specivo/core/notification_templates.py:201
+#: specivo/core/notification_templates.py:210
 msgid "Status change"
 msgstr "การเปลี่ยนสถานะ"
 
-#: specivo/core/notification_templates.py:202
+#: specivo/core/notification_templates.py:211
 msgid "Issue change"
 msgstr "การเปลี่ยนแปลงงาน"
 
-#: specivo/core/notification_templates.py:203
+#: specivo/core/notification_templates.py:212
 #: specivo/templates/themes/default/pages/_link_graph.html:50
 #: specivo/templates/themes/default/pages/_link_graph.html:167
 #: specivo/templates/themes/default/pages/admin/speech.html:193
@@ -721,43 +751,47 @@ msgstr "การเปลี่ยนแปลงงาน"
 msgid "Meeting"
 msgstr "การประชุม"
 
-#: specivo/core/notification_templates.py:204
+#: specivo/core/notification_templates.py:213
 #: specivo/templates/themes/default/pages/admin/audit_log.html:126
 #: specivo/templates/themes/default/pages/admin/audit_log.html:149
 #: specivo/web/pages/admin_audit_view.py:188
 msgid "System"
 msgstr "ระบบ"
 
-#: specivo/core/notification_templates.py:208
+#: specivo/core/notification_templates.py:217
 msgid "You were mentioned"
 msgstr "คุณถูกกล่าวถึง"
 
-#: specivo/core/notification_templates.py:209
+#: specivo/core/notification_templates.py:218
 msgid "You are the assignee"
 msgstr "คุณเป็นผู้รับผิดชอบ"
 
-#: specivo/core/notification_templates.py:210
+#: specivo/core/notification_templates.py:219
+msgid "You are told about this repository's new issues"
+msgstr "คุณได้รับแจ้งเมื่อมี issue ใหม่ในรีโพสิทอรีนี้"
+
+#: specivo/core/notification_templates.py:220
 msgid "Reply to your comment"
 msgstr "การตอบกลับความคิดเห็นของคุณ"
 
-#: specivo/core/notification_templates.py:211
+#: specivo/core/notification_templates.py:221
 msgid "You created it"
 msgstr "คุณเป็นผู้สร้าง"
 
-#: specivo/core/notification_templates.py:212
+#: specivo/core/notification_templates.py:222
 msgid "You are watching"
 msgstr "คุณกำลังติดตาม"
 
-#: specivo/core/notification_templates.py:213
+#: specivo/core/notification_templates.py:223
 msgid "You take part"
 msgstr "คุณเข้าร่วม"
 
-#: specivo/core/notification_templates.py:214
+#: specivo/core/notification_templates.py:224
 msgid "You are an administrator"
 msgstr "คุณเป็นผู้ดูแลระบบ"
 
-#: specivo/core/notification_templates.py:222
-#: specivo/core/notification_templates.py:248
+#: specivo/core/notification_templates.py:232
+#: specivo/core/notification_templates.py:258
 #: specivo/templates/themes/default/pages/_my_issues.html:32
 #: specivo/templates/themes/default/pages/_my_issues.html:50
 #: specivo/templates/themes/default/pages/admin/ai_billing_accounts.html:50
@@ -800,7 +834,7 @@ msgstr "คุณเป็นผู้ดูแลระบบ"
 #: specivo/templates/themes/default/pages/projects/settings.html:536
 #: specivo/templates/themes/default/pages/projects/settings.html:632
 #: specivo/templates/themes/default/pages/projects/settings.html:1250
-#: specivo/templates/themes/default/pages/projects/settings.html:1547
+#: specivo/templates/themes/default/pages/projects/settings.html:1553
 #: specivo/templates/themes/default/pages/projects/sprint_analytics.html:109
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:173
 #: specivo/templates/themes/default/pages/projects/version_detail.html:98
@@ -808,11 +842,11 @@ msgstr "คุณเป็นผู้ดูแลระบบ"
 #: specivo/templates/themes/default/pages/timeline/_table.html:32
 #: specivo/templates/themes/default/pages/timeline/_table.html:50
 #: specivo/templates/themes/default/pages/timeline/_toolbar.html:67
-#: specivo/web/pages/notifications.py:53
+#: specivo/web/pages/notifications.py:54
 msgid "Status"
 msgstr "สถานะ"
 
-#: specivo/core/notification_templates.py:223
+#: specivo/core/notification_templates.py:233
 #: specivo/templates/themes/default/pages/_link_graph.html:47
 #: specivo/templates/themes/default/pages/calendar/_toolbar.html:66
 #: specivo/templates/themes/default/pages/calendar/_toolbar.html:68
@@ -831,7 +865,7 @@ msgstr "สถานะ"
 msgid "Assignee"
 msgstr "ผู้รับผิดชอบ"
 
-#: specivo/core/notification_templates.py:224
+#: specivo/core/notification_templates.py:234
 #: specivo/templates/themes/default/pages/_my_issues.html:29
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:29
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:110
@@ -840,7 +874,7 @@ msgstr "ผู้รับผิดชอบ"
 msgid "Priority"
 msgstr "ความสำคัญ"
 
-#: specivo/core/notification_templates.py:225
+#: specivo/core/notification_templates.py:235
 #: specivo/templates/themes/default/pages/admin/trackers.html:23
 #: specivo/templates/themes/default/pages/admin/workflows.html:20
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:34
@@ -849,18 +883,19 @@ msgstr "ความสำคัญ"
 #: specivo/templates/themes/default/pages/issues/list.html:147
 #: specivo/templates/themes/default/pages/meetings/_outcomes_dialog.html:17
 #: specivo/templates/themes/default/pages/meetings/_selection.html:109
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:25
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:168
 #: specivo/templates/themes/default/pages/projects/version_detail.html:97
 msgid "Tracker"
 msgstr "แทร็กเกอร์"
 
-#: specivo/core/notification_templates.py:226
+#: specivo/core/notification_templates.py:236
 #: specivo/templates/themes/default/pages/admin/audit_log.html:33
 msgid "Category"
 msgstr "หมวดหมู่"
 
-#: specivo/core/notification_templates.py:227
-#: specivo/core/notification_templates.py:249
+#: specivo/core/notification_templates.py:237
+#: specivo/core/notification_templates.py:259
 #: specivo/templates/themes/default/pages/_link_graph.html:45
 #: specivo/templates/themes/default/pages/admin/versions.html:80
 #: specivo/templates/themes/default/pages/calendar/_item.html:16
@@ -878,8 +913,8 @@ msgstr "หมวดหมู่"
 msgid "Version"
 msgstr "เวอร์ชัน"
 
-#: specivo/core/notification_templates.py:228
-#: specivo/core/notification_templates.py:250
+#: specivo/core/notification_templates.py:238
+#: specivo/core/notification_templates.py:260
 #: specivo/templates/themes/default/pages/_link_graph.html:46
 #: specivo/templates/themes/default/pages/ai_usage/project.html:80
 #: specivo/templates/themes/default/pages/ai_usage/report.html:18
@@ -896,8 +931,8 @@ msgstr "เวอร์ชัน"
 msgid "Sprint"
 msgstr "สปรินต์"
 
-#: specivo/core/notification_templates.py:229
-#: specivo/services/permission_catalogue.py:252
+#: specivo/core/notification_templates.py:239
+#: specivo/services/permission_catalogue.py:260
 #: specivo/templates/themes/default/pages/_my_issues.html:34
 #: specivo/templates/themes/default/pages/_my_issues.html:52
 #: specivo/templates/themes/default/pages/admin/audit_log.html:56
@@ -932,11 +967,11 @@ msgstr "สปรินต์"
 msgid "Project"
 msgstr "โปรเจกต์"
 
-#: specivo/core/notification_templates.py:230
+#: specivo/core/notification_templates.py:240
 msgid "Parent issue"
 msgstr "งานหลัก"
 
-#: specivo/core/notification_templates.py:231
+#: specivo/core/notification_templates.py:241
 #: specivo/templates/themes/default/pages/_my_issues.html:31
 #: specivo/templates/themes/default/pages/admin/email.html:88
 #: specivo/templates/themes/default/pages/admin/inbound_mail_message.html:47
@@ -953,7 +988,7 @@ msgstr "งานหลัก"
 msgid "Subject"
 msgstr "หัวข้อ"
 
-#: specivo/core/notification_templates.py:232
+#: specivo/core/notification_templates.py:242
 #: specivo/templates/themes/default/pages/admin/groups.html:50
 #: specivo/templates/themes/default/pages/admin/groups.html:92
 #: specivo/templates/themes/default/pages/admin/groups.html:117
@@ -968,13 +1003,13 @@ msgstr "หัวข้อ"
 msgid "Description"
 msgstr "คำอธิบาย"
 
-#: specivo/core/notification_templates.py:233
+#: specivo/core/notification_templates.py:243
 #: specivo/templates/themes/default/pages/issues/form.html:117
 #: specivo/templates/themes/default/pages/projects/detail.html:78
 msgid "Private"
 msgstr "ส่วนตัว"
 
-#: specivo/core/notification_templates.py:234
+#: specivo/core/notification_templates.py:244
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:73
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:85
 #: specivo/templates/themes/default/pages/issues/list.html:125
@@ -982,7 +1017,7 @@ msgstr "ส่วนตัว"
 msgid "Start date"
 msgstr "วันที่เริ่ม"
 
-#: specivo/core/notification_templates.py:235
+#: specivo/core/notification_templates.py:245
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:74
 #: specivo/templates/themes/default/pages/_reschedule_preview_plan.html:86
 #: specivo/templates/themes/default/pages/admin/versions.html:83
@@ -994,15 +1029,15 @@ msgstr "วันที่เริ่ม"
 msgid "Due date"
 msgstr "กำหนดเสร็จ"
 
-#: specivo/core/notification_templates.py:236
+#: specivo/core/notification_templates.py:246
 msgid "% Done"
 msgstr "% เสร็จสิ้น"
 
-#: specivo/core/notification_templates.py:237
+#: specivo/core/notification_templates.py:247
 msgid "Estimated time"
 msgstr "เวลาที่ประมาณการ"
 
-#: specivo/core/notification_templates.py:242
+#: specivo/core/notification_templates.py:252
 #: specivo/templates/themes/default/pages/decisions/form.html:62
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:75
 #: specivo/templates/themes/default/pages/meetings/_selection.html:159
@@ -1012,7 +1047,7 @@ msgstr "เวลาที่ประมาณการ"
 msgid "Title"
 msgstr "ชื่อเรื่อง"
 
-#: specivo/core/notification_templates.py:243
+#: specivo/core/notification_templates.py:253
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:131
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:87
 #: specivo/templates/themes/default/pages/timeline/_table.html:30
@@ -1020,27 +1055,27 @@ msgstr "ชื่อเรื่อง"
 msgid "Start"
 msgstr "เริ่ม"
 
-#: specivo/core/notification_templates.py:244
+#: specivo/core/notification_templates.py:254
 msgid "End"
 msgstr "สิ้นสุด"
 
-#: specivo/core/notification_templates.py:245
+#: specivo/core/notification_templates.py:255
 #: specivo/templates/themes/default/pages/meetings/form.html:100
 #: specivo/templates/themes/default/pages/meetings/series_form.html:77
 msgid "Time zone"
 msgstr "เขตเวลา"
 
-#: specivo/core/notification_templates.py:246
+#: specivo/core/notification_templates.py:256
 msgid "Location"
 msgstr "สถานที่"
 
-#: specivo/core/notification_templates.py:247
+#: specivo/core/notification_templates.py:257
 #: specivo/templates/themes/default/pages/admin/role_detail.html:124
 #: specivo/templates/themes/default/pages/projects/detail.html:77
 msgid "Visibility"
 msgstr "การมองเห็น"
 
-#: specivo/core/notification_templates.py:251
+#: specivo/core/notification_templates.py:261
 #: specivo/templates/themes/default/pages/calendar/_toolbar.html:36
 #: specivo/templates/themes/default/pages/meetings/_summary_panel.html:17
 #: specivo/templates/themes/default/pages/meetings/detail.html:114
@@ -1049,40 +1084,40 @@ msgstr "การมองเห็น"
 msgid "Agenda"
 msgstr "วาระการประชุม"
 
-#: specivo/core/notification_templates.py:252
+#: specivo/core/notification_templates.py:262
 #: specivo/templates/themes/default/pages/admin/inbound_mail_message.html:90
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:73
 #: specivo/templates/themes/default/pages/meetings/_agenda.html:60
 msgid "Notes"
 msgstr "หมายเหตุ"
 
-#: specivo/core/notification_templates.py:253
+#: specivo/core/notification_templates.py:263
 #: specivo/templates/themes/default/pages/meetings/_participants_field.html:17
 #: specivo/templates/themes/default/pages/meetings/detail.html:180
 #: specivo/templates/themes/default/pages/meetings/series_detail.html:154
 msgid "Participants"
 msgstr "ผู้เข้าร่วม"
 
-#: specivo/core/notification_templates.py:254
+#: specivo/core/notification_templates.py:264
 #: specivo/templates/themes/default/pages/meetings/_proposals.html:70
 #: specivo/templates/themes/default/pages/meetings/_summary_panel.html:10
 #: specivo/web/meeting_proposal_view.py:222
 msgid "Summary"
 msgstr "สรุป"
 
-#: specivo/core/notification_templates.py:255
+#: specivo/core/notification_templates.py:265
 msgid "Proposals"
 msgstr "ข้อเสนอ"
 
-#: specivo/core/notification_templates.py:256
+#: specivo/core/notification_templates.py:266
 msgid "Transcript ready from the speech service"
 msgstr "บันทึกถอดความพร้อมแล้วจากบริการเสียงพูด"
 
-#: specivo/core/notification_templates.py:257
+#: specivo/core/notification_templates.py:267
 msgid "Playback copy from the speech service"
 msgstr "สำเนาสำหรับเล่นจากบริการเสียงพูด"
 
-#: specivo/core/notification_templates.py:258
+#: specivo/core/notification_templates.py:268
 msgid "Speech service job failed"
 msgstr "งานของบริการเสียงพูดล้มเหลว"
 
@@ -2889,6 +2924,72 @@ msgstr "เฉพาะแหล่ง HTTP เท่านั้นที่ม
 msgid "This user cannot be assigned issues in this project."
 msgstr "ผู้ใช้นี้ไม่สามารถรับมอบหมายงานในโปรเจกต์นี้ได้"
 
+#: specivo/services/issue_mirror/settings.py:101
+msgid "Turn mirroring off with enabled: false instead."
+msgstr "ให้ปิดการมิเรอร์ด้วย enabled: false แทน"
+
+#: specivo/services/issue_mirror/settings.py:110
+msgid "Issues of this provider cannot be mirrored yet."
+msgstr "ยังมิเรอร์ issue ของผู้ให้บริการนี้ไม่ได้"
+
+#: specivo/services/issue_mirror/settings.py:132
+msgid "Turn on issue tracking in this project first."
+msgstr "เปิดการติดตามงานในโครงการนี้ก่อน"
+
+#: specivo/services/issue_mirror/settings.py:135
+msgid "This tracker does not exist."
+msgstr "ไม่มีแทร็กเกอร์นี้"
+
+#: specivo/services/issue_mirror/settings.py:138
+msgid "Give this tracker a default status first: mirrored issues start in it."
+msgstr "กำหนดสถานะเริ่มต้นให้แทร็กเกอร์นี้ก่อน งานที่มิเรอร์มาจะเริ่มที่สถานะนั้น"
+
+#: specivo/services/issue_mirror/settings.py:165
+msgid ""
+"Choosing a privacy other than the tracker's default needs the permission "
+"to set issue privacy."
+msgstr ""
+"การเลือกความเป็นส่วนตัวต่างจากค่าเริ่มต้นของแทร็กเกอร์ "
+"ต้องมีสิทธิ์ตั้งความเป็นส่วนตัวของงาน"
+
+#: specivo/services/issue_mirror/settings.py:195
+msgid ""
+"This tracker requires metadata in this project, which mirrored issues "
+"cannot fill. Choose another."
+msgstr ""
+"แทร็กเกอร์นี้ต้องมีเมทาดาทาในโครงการนี้ ซึ่งงานที่มิเรอร์มากรอกไม่ได้ "
+"เลือกอันอื่น"
+
+#: specivo/services/issue_mirror/settings_checks.py:46
+msgid ""
+"This is a service account, not a person: it cannot be told about mirrored"
+" issues."
+msgstr "นี่คือบัญชีบริการ ไม่ใช่บุคคล จึงแจ้งเรื่องงานที่มิเรอร์มาไม่ได้"
+
+#: specivo/services/issue_mirror/settings_checks.py:47
+msgid "This person cannot see the issues of this project."
+msgstr "บุคคลนี้ดูงานของโครงการนี้ไม่ได้"
+
+#: specivo/services/issue_mirror/settings_checks.py:49
+msgid ""
+"Mirrored issues will be private, and this person cannot see other "
+"people's private issues."
+msgstr "งานที่มิเรอร์มาจะเป็นงานส่วนตัว และบุคคลนี้ดูงานส่วนตัวของผู้อื่นไม่ได้"
+
+#: specivo/services/issue_mirror/settings_checks.py:51
+msgid "There is no active person with this id that you can see."
+msgstr "ไม่มีบุคคลที่ใช้งานอยู่ที่มี id นี้ซึ่งคุณมองเห็นได้"
+
+#: specivo/services/issue_mirror/text.py:68
+#, python-brace-format
+msgid "{provider} issue #{number}"
+msgstr "issue ของ {provider} #{number}"
+
+#: specivo/services/issue_mirror/text.py:80
+#, python-brace-format
+msgid "*The text was cut here; the whole issue is on {provider}: {url}*"
+msgstr "*ข้อความถูกตัดตรงนี้ issue ฉบับเต็มอยู่บน {provider}: {url}*"
+
 #: specivo/services/issue_priorities.py:27
 msgid "Unknown or inactive priority"
 msgstr "ไม่รู้จักความสำคัญนี้ หรือความสำคัญนี้ถูกปิดใช้งาน"
@@ -2916,62 +3017,62 @@ msgstr "คุณไม่มีสิทธิ์เปลี่ยนควา
 msgid "Issue tracking is not enabled for this project"
 msgstr "ไม่ได้เปิดใช้การติดตามงานในโปรเจกต์นี้"
 
-#: specivo/services/issue_service.py:156
+#: specivo/services/issue_service.py:158
 #: specivo/services/scheduling_service.py:772
 msgid "The start date would be after the due date."
 msgstr "วันที่เริ่มจะอยู่หลังวันกำหนดเสร็จ"
 
-#: specivo/services/issue_service.py:285
+#: specivo/services/issue_service.py:287
 msgid "No issue priorities found; run seed data first"
 msgstr "ไม่พบระดับความสำคัญของงาน กรุณารัน seed data ก่อน"
 
-#: specivo/services/issue_service.py:305
+#: specivo/services/issue_service.py:307
 #, python-format
 msgid "Version %(id)s not found"
 msgstr "ไม่พบเวอร์ชัน %(id)s"
 
-#: specivo/services/issue_service.py:311
+#: specivo/services/issue_service.py:313
 msgid "Version does not belong to this project"
 msgstr "เวอร์ชันนี้ไม่ได้อยู่ในโปรเจกต์นี้"
 
-#: specivo/services/issue_service.py:317
+#: specivo/services/issue_service.py:319
 #, python-format
 msgid "Cannot assign issues to a %(status)s version"
 msgstr "ไม่สามารถมอบหมายงานให้เวอร์ชันที่ %(status)s ได้"
 
-#: specivo/services/issue_service.py:333
+#: specivo/services/issue_service.py:335
 #, python-format
 msgid "Category %(id)s not found in this project"
 msgstr "ไม่พบหมวดหมู่ %(id)s ในโปรเจกต์นี้"
 
-#: specivo/services/issue_service.py:370
+#: specivo/services/issue_service.py:372
 #, python-format
 msgid "Sprint %(id)s not found"
 msgstr "ไม่พบสปรินต์ %(id)s"
 
-#: specivo/services/issue_service.py:376
+#: specivo/services/issue_service.py:378
 msgid "Sprint does not belong to this project"
 msgstr "สปรินต์นี้ไม่ได้อยู่ในโปรเจกต์นี้"
 
-#: specivo/services/issue_service.py:382
+#: specivo/services/issue_service.py:384
 msgid "Cannot assign issues to a completed sprint"
 msgstr "ไม่สามารถมอบหมายงานให้สปรินต์ที่เสร็จสิ้นแล้วได้"
 
-#: specivo/services/issue_service.py:1371
+#: specivo/services/issue_service.py:1396
 #: specivo/services/sprint_service.py:315
 msgid "Issue was modified by another request. Reload and retry."
 msgstr "งานถูกแก้ไขโดยคำขออื่น กรุณาโหลดใหม่แล้วลองอีกครั้ง"
 
-#: specivo/services/issue_service.py:1391
+#: specivo/services/issue_service.py:1416
 #: specivo/services/recurring_pattern_service.py:425
 msgid "Project not found"
 msgstr "ไม่พบโปรเจกต์"
 
-#: specivo/services/issue_service.py:1503
+#: specivo/services/issue_service.py:1528
 msgid "Issue is already in this project."
 msgstr "งานนี้อยู่ในโปรเจกต์นี้อยู่แล้ว"
 
-#: specivo/services/issue_service.py:1513
+#: specivo/services/issue_service.py:1538
 msgid ""
 "Cannot move an issue that is part of a hierarchy. Detach it from its "
 "parent and move or detach its children first."
@@ -2979,12 +3080,12 @@ msgstr ""
 "ไม่สามารถย้ายงานที่อยู่ในลำดับชั้นได้ กรุณาแยกงานนี้ออกจากงานหลัก "
 "และย้ายหรือแยกงานย่อยของงานนี้ออกก่อน"
 
-#: specivo/services/issue_service.py:1586
+#: specivo/services/issue_service.py:1611
 #, python-brace-format
 msgid "Moved from {old} to {new}."
 msgstr "ย้ายจาก {old} ไปยัง {new}"
 
-#: specivo/services/issue_service.py:1629
+#: specivo/services/issue_service.py:1654
 #, python-format
 msgid ""
 "%(key)s has %(count)d subtask(s). Delete them or move them to another "
@@ -3210,10 +3311,12 @@ msgid "External image, blocked by your administrator"
 msgstr "รูปภาพภายนอก ถูกบล็อกโดยผู้ดูแลระบบ"
 
 #: specivo/services/markdown_external_images.py:97
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:14
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:26
 msgid "(opens in a new tab)"
 msgstr "(เปิดในแท็บใหม่)"
 
-#: specivo/services/markdown_service.py:463
+#: specivo/services/markdown_service.py:379
 msgid "This text is too complex to format, so it is shown as plain text."
 msgstr "ข้อความนี้ซับซ้อนเกินกว่าจะจัดรูปแบบได้ จึงแสดงเป็นข้อความธรรมดา"
 
@@ -3768,18 +3871,30 @@ msgstr ""
 "(และผู้ดูแลระบบ) มองเห็นได้"
 
 #: specivo/services/permission_catalogue.py:97
+msgid "View private issues of others"
+msgstr "ดูงานส่วนตัวของผู้อื่น"
+
+#: specivo/services/permission_catalogue.py:99
+msgid ""
+"See private issues you do not own. Applies when the role shows all "
+"issues; a role that shows only your own issues still sees only those."
+msgstr ""
+"ดูงานส่วนตัวที่ไม่ใช่ของคุณ ใช้เมื่อบทบาทแสดงงานทั้งหมด "
+"บทบาทที่แสดงเฉพาะงานของคุณยังคงเห็นเฉพาะงานเหล่านั้น"
+
+#: specivo/services/permission_catalogue.py:105
 msgid "Manage issue relations"
 msgstr "จัดการความสัมพันธ์ของงาน"
 
-#: specivo/services/permission_catalogue.py:98
+#: specivo/services/permission_catalogue.py:106
 msgid "Add and remove links between issues, such as blocks or relates to."
 msgstr "เพิ่มและลบลิงก์ระหว่างงาน เช่น บล็อก หรือ เกี่ยวข้องกับ"
 
-#: specivo/services/permission_catalogue.py:102
+#: specivo/services/permission_catalogue.py:110
 msgid "Manage decisions"
 msgstr "จัดการการตัดสินใจ"
 
-#: specivo/services/permission_catalogue.py:104
+#: specivo/services/permission_catalogue.py:112
 msgid ""
 "Record, edit, supersede and delete the project's decisions and link them "
 "to issues and pages (needs issue tracking). Anyone who can view the "
@@ -3789,11 +3904,11 @@ msgstr ""
 "(ต้องเปิดใช้การติดตามงาน) "
 "ทุกคนที่ดูงานหรือวิกิของโปรเจกต์ได้จะอ่านการตัดสินใจได้ รวมทั้งข้อความ"
 
-#: specivo/services/permission_catalogue.py:111
+#: specivo/services/permission_catalogue.py:119
 msgid "Manage subtasks"
 msgstr "จัดการงานย่อย"
 
-#: specivo/services/permission_catalogue.py:112
+#: specivo/services/permission_catalogue.py:120
 msgid ""
 "Reserved for subtask management; changing an issue's parent is covered by"
 " Edit issues."
@@ -3801,63 +3916,63 @@ msgstr ""
 "สงวนไว้สำหรับการจัดการงานย่อย "
 "การเปลี่ยนงานหลักของงานอยู่ภายใต้สิทธิ์แก้ไขงาน"
 
-#: specivo/services/permission_catalogue.py:119
+#: specivo/services/permission_catalogue.py:127
 #: specivo/templates/themes/default/pages/_backlinks.html:14
 #: specivo/templates/themes/default/pages/ai_usage/form.html:181
 #: specivo/templates/themes/default/pages/auth/_notification_preferences.html:11
 #: specivo/templates/themes/default/pages/search.html:62
 #: specivo/templates/themes/default/pages/time/form.html:46
 #: specivo/templates/themes/default/pages/time/list.html:80
-#: specivo/web/pages/notifications.py:52
+#: specivo/web/pages/notifications.py:53
 msgid "Comments"
 msgstr "ความคิดเห็น"
 
-#: specivo/services/permission_catalogue.py:122
+#: specivo/services/permission_catalogue.py:130
 msgid "Add comments"
 msgstr "เพิ่มความคิดเห็น"
 
-#: specivo/services/permission_catalogue.py:122
+#: specivo/services/permission_catalogue.py:130
 msgid "Write comments on issues."
 msgstr "เขียนความคิดเห็นในงาน"
 
-#: specivo/services/permission_catalogue.py:125
+#: specivo/services/permission_catalogue.py:133
 msgid "Edit own comments"
 msgstr "แก้ไขความคิดเห็นของตนเอง"
 
-#: specivo/services/permission_catalogue.py:126
+#: specivo/services/permission_catalogue.py:134
 msgid "Add and remove attachments on your own comments."
 msgstr "เพิ่มและลบไฟล์แนบในความคิดเห็นของคุณเอง"
 
-#: specivo/services/permission_catalogue.py:130
+#: specivo/services/permission_catalogue.py:138
 msgid "Edit any comment"
 msgstr "แก้ไขความคิดเห็นใดก็ได้"
 
-#: specivo/services/permission_catalogue.py:131
+#: specivo/services/permission_catalogue.py:139
 msgid "Add and remove attachments on anyone's comments."
 msgstr "เพิ่มและลบไฟล์แนบในความคิดเห็นของทุกคน"
 
-#: specivo/services/permission_catalogue.py:135
+#: specivo/services/permission_catalogue.py:143
 msgid "Delete own comments"
 msgstr "ลบความคิดเห็นของตนเอง"
 
-#: specivo/services/permission_catalogue.py:136
-#: specivo/services/permission_catalogue.py:142
+#: specivo/services/permission_catalogue.py:144
+#: specivo/services/permission_catalogue.py:150
 msgid "Reserved: comments cannot be deleted yet."
 msgstr "สงวนไว้: ยังลบความคิดเห็นไม่ได้"
 
-#: specivo/services/permission_catalogue.py:141
+#: specivo/services/permission_catalogue.py:149
 msgid "Delete any comment"
 msgstr "ลบความคิดเห็นใดก็ได้"
 
-#: specivo/services/permission_catalogue.py:147
+#: specivo/services/permission_catalogue.py:155
 msgid "View private comments"
 msgstr "ดูความคิดเห็นส่วนตัว"
 
-#: specivo/services/permission_catalogue.py:148
+#: specivo/services/permission_catalogue.py:156
 msgid "Read comments marked as private."
 msgstr "อ่านความคิดเห็นที่ทำเครื่องหมายเป็นส่วนตัว"
 
-#: specivo/services/permission_catalogue.py:154
+#: specivo/services/permission_catalogue.py:162
 #: specivo/templates/themes/default/components/sidebar.html:67
 #: specivo/templates/themes/default/pages/admin/anonymous_access_confirm.html:31
 #: specivo/templates/themes/default/pages/admin/projects.html:168
@@ -3878,35 +3993,35 @@ msgstr "อ่านความคิดเห็นที่ทำเครื
 msgid "Wiki"
 msgstr "วิกิ"
 
-#: specivo/services/permission_catalogue.py:157
+#: specivo/services/permission_catalogue.py:165
 msgid "View wiki"
 msgstr "ดูวิกิ"
 
-#: specivo/services/permission_catalogue.py:157
+#: specivo/services/permission_catalogue.py:165
 msgid "Read the project's wiki pages."
 msgstr "อ่านหน้าวิกิของโปรเจกต์"
 
-#: specivo/services/permission_catalogue.py:160
+#: specivo/services/permission_catalogue.py:168
 msgid "Create and edit wiki pages"
 msgstr "สร้างและแก้ไขหน้าวิกิ"
 
-#: specivo/services/permission_catalogue.py:161
+#: specivo/services/permission_catalogue.py:169
 msgid "Create, edit, move and tag wiki pages and their attachments."
 msgstr "สร้าง แก้ไข ย้าย และติดแท็กหน้าวิกิและไฟล์แนบ"
 
-#: specivo/services/permission_catalogue.py:163
+#: specivo/services/permission_catalogue.py:171
 msgid "Delete wiki pages"
 msgstr "ลบหน้าวิกิ"
 
-#: specivo/services/permission_catalogue.py:163
+#: specivo/services/permission_catalogue.py:171
 msgid "Delete wiki pages."
 msgstr "ลบหน้าวิกิ"
 
-#: specivo/services/permission_catalogue.py:166
+#: specivo/services/permission_catalogue.py:174
 msgid "Manage the glossary"
 msgstr "จัดการอภิธานศัพท์"
 
-#: specivo/services/permission_catalogue.py:168
+#: specivo/services/permission_catalogue.py:176
 msgid ""
 "Create, edit, archive, promote and merge the project's glossary concepts "
 "and their aliases. Anyone who can view the project's issues or wiki reads"
@@ -3916,7 +4031,7 @@ msgstr ""
 "และรวมแนวคิดในอภิธานศัพท์ของโปรเจกต์และชื่อแทน "
 "ทุกคนที่ดูงานหรือวิกิของโปรเจกต์ได้จะอ่านอภิธานศัพท์ได้"
 
-#: specivo/services/permission_catalogue.py:176
+#: specivo/services/permission_catalogue.py:184
 #: specivo/templates/themes/default/components/sidebar.html:92
 #: specivo/templates/themes/default/pages/_link_graph.html:25
 #: specivo/templates/themes/default/pages/calendar/_item.html:30
@@ -3938,11 +4053,11 @@ msgstr ""
 msgid "Meetings"
 msgstr "การประชุม"
 
-#: specivo/services/permission_catalogue.py:181
+#: specivo/services/permission_catalogue.py:189
 msgid "View meetings"
 msgstr "ดูการประชุม"
 
-#: specivo/services/permission_catalogue.py:183
+#: specivo/services/permission_catalogue.py:191
 msgid ""
 "Open the project's meetings. A meeting visible to its participants only "
 "stays hidden from everyone but its participants, its author and "
@@ -3952,55 +4067,55 @@ msgstr ""
 "การประชุมที่ผู้เข้าร่วมเท่านั้นมองเห็นจะถูกซ่อนจากทุกคน ยกเว้นผู้เข้าร่วม"
 " ผู้สร้าง และผู้ดูแลระบบ"
 
-#: specivo/services/permission_catalogue.py:189
+#: specivo/services/permission_catalogue.py:197
 msgid "Create and edit meetings"
 msgstr "สร้างและแก้ไขการประชุม"
 
-#: specivo/services/permission_catalogue.py:190
+#: specivo/services/permission_catalogue.py:198
 msgid ""
 "Create and edit meetings, their participants and what they are attached "
 "to."
 msgstr "สร้างและแก้ไขการประชุม ผู้เข้าร่วม และรายการที่การประชุมแนบอยู่"
 
-#: specivo/services/permission_catalogue.py:192
+#: specivo/services/permission_catalogue.py:200
 msgid "Delete meetings"
 msgstr "ลบการประชุม"
 
-#: specivo/services/permission_catalogue.py:192
+#: specivo/services/permission_catalogue.py:200
 msgid "Delete meetings permanently."
 msgstr "ลบการประชุมอย่างถาวร"
 
-#: specivo/services/permission_catalogue.py:197
+#: specivo/services/permission_catalogue.py:205
 msgid "Planning"
 msgstr "การวางแผน"
 
-#: specivo/services/permission_catalogue.py:200
+#: specivo/services/permission_catalogue.py:208
 msgid "Manage versions"
 msgstr "จัดการเวอร์ชัน"
 
-#: specivo/services/permission_catalogue.py:200
+#: specivo/services/permission_catalogue.py:208
 msgid "Create, edit, close and delete versions."
 msgstr "สร้าง แก้ไข ปิด และลบเวอร์ชัน"
 
-#: specivo/services/permission_catalogue.py:203
+#: specivo/services/permission_catalogue.py:211
 msgid "Manage sprints"
 msgstr "จัดการสปรินต์"
 
-#: specivo/services/permission_catalogue.py:204
+#: specivo/services/permission_catalogue.py:212
 msgid "Create, start, complete, edit and delete sprints."
 msgstr "สร้าง เริ่ม ปิด แก้ไข และลบสปรินต์"
 
-#: specivo/services/permission_catalogue.py:208
+#: specivo/services/permission_catalogue.py:216
 msgid "Manage recurring tasks"
 msgstr "จัดการงานที่เกิดซ้ำ"
 
-#: specivo/services/permission_catalogue.py:209
+#: specivo/services/permission_catalogue.py:217
 msgid ""
 "Create, edit, skip and delete recurring tasks, which open issues on a "
 "schedule."
 msgstr "สร้าง แก้ไข ข้าม และลบงานที่เกิดซ้ำ ซึ่งเปิดงานตามกำหนดเวลา"
 
-#: specivo/services/permission_catalogue.py:215
+#: specivo/services/permission_catalogue.py:223
 #: specivo/templates/themes/default/pages/_link_graph.html:140
 #: specivo/templates/themes/default/pages/admin/audit_log.html:103
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:59
@@ -4008,38 +4123,38 @@ msgstr "สร้าง แก้ไข ข้าม และลบงานท
 #: specivo/templates/themes/default/pages/projects/detail.html:51
 #: specivo/templates/themes/default/pages/projects/list.html:199
 #: specivo/templates/themes/default/pages/projects/settings.html:1248
-#: specivo/templates/themes/default/pages/projects/settings.html:1545
+#: specivo/templates/themes/default/pages/projects/settings.html:1551
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:121
 msgid "Time"
 msgstr "เวลา"
 
-#: specivo/services/permission_catalogue.py:218
+#: specivo/services/permission_catalogue.py:226
 msgid "View time entries"
 msgstr "ดูรายการเวลา"
 
-#: specivo/services/permission_catalogue.py:218
+#: specivo/services/permission_catalogue.py:226
 msgid "See time logged in the project."
 msgstr "ดูเวลาที่บันทึกในโปรเจกต์"
 
-#: specivo/services/permission_catalogue.py:219
+#: specivo/services/permission_catalogue.py:227
 msgid "Log time on the project and its issues."
 msgstr "บันทึกเวลาในโปรเจกต์และงานของโปรเจกต์"
 
-#: specivo/services/permission_catalogue.py:219
+#: specivo/services/permission_catalogue.py:227
 #: specivo/templates/themes/default/components/header.html:80
 #: specivo/templates/themes/default/pages/issues/detail.html:486
 msgid "Log time"
 msgstr "บันทึกเวลา"
 
-#: specivo/services/permission_catalogue.py:222
+#: specivo/services/permission_catalogue.py:230
 msgid "Edit any time entry"
 msgstr "แก้ไขรายการเวลาใดก็ได้"
 
-#: specivo/services/permission_catalogue.py:223
+#: specivo/services/permission_catalogue.py:231
 msgid "Edit and delete time entries other people logged."
 msgstr "แก้ไขและลบรายการเวลาที่ผู้อื่นบันทึก"
 
-#: specivo/services/permission_catalogue.py:229
+#: specivo/services/permission_catalogue.py:237
 #: specivo/templates/themes/default/components/sidebar.html:105
 #: specivo/templates/themes/default/pages/ai_usage/form.html:15
 #: specivo/templates/themes/default/pages/ai_usage/issue.html:8
@@ -4056,19 +4171,19 @@ msgstr "แก้ไขและลบรายการเวลาที่ผ
 msgid "AI usage"
 msgstr "การใช้งาน AI"
 
-#: specivo/services/permission_catalogue.py:234
+#: specivo/services/permission_catalogue.py:242
 msgid "View AI usage"
 msgstr "ดูการใช้งาน AI"
 
-#: specivo/services/permission_catalogue.py:235
+#: specivo/services/permission_catalogue.py:243
 msgid "See AI usage logged in the project; people always see their own entries."
 msgstr "ดูการใช้งาน AI ที่บันทึกในโปรเจกต์ ทุกคนเห็นรายการของตนเองเสมอ"
 
-#: specivo/services/permission_catalogue.py:237
+#: specivo/services/permission_catalogue.py:245
 msgid "Log AI usage in your own name."
 msgstr "บันทึกการใช้งาน AI ในนามของคุณเอง"
 
-#: specivo/services/permission_catalogue.py:237
+#: specivo/services/permission_catalogue.py:245
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:51
 #: specivo/templates/themes/default/pages/ai_usage/form.html:6
 #: specivo/templates/themes/default/pages/ai_usage/form.html:20
@@ -4079,27 +4194,27 @@ msgstr "บันทึกการใช้งาน AI ในนามขอ�
 msgid "Log AI usage"
 msgstr "บันทึกการใช้งาน AI"
 
-#: specivo/services/permission_catalogue.py:240
+#: specivo/services/permission_catalogue.py:248
 msgid "Log AI usage for others"
 msgstr "บันทึกการใช้งาน AI แทนผู้อื่น"
 
-#: specivo/services/permission_catalogue.py:241
+#: specivo/services/permission_catalogue.py:249
 msgid "Log AI usage in another project member's name."
 msgstr "บันทึกการใช้งาน AI ในนามของสมาชิกโปรเจกต์คนอื่น"
 
-#: specivo/services/permission_catalogue.py:245
+#: specivo/services/permission_catalogue.py:253
 msgid "Edit any AI usage entry"
 msgstr "แก้ไขรายการการใช้งาน AI ใดก็ได้"
 
-#: specivo/services/permission_catalogue.py:246
+#: specivo/services/permission_catalogue.py:254
 msgid "Edit and exclude AI usage entries other people logged."
 msgstr "แก้ไขและยกเว้นรายการการใช้งาน AI ที่ผู้อื่นบันทึก"
 
-#: specivo/services/permission_catalogue.py:257
+#: specivo/services/permission_catalogue.py:265
 msgid "Manage project settings"
 msgstr "จัดการการตั้งค่าโปรเจกต์"
 
-#: specivo/services/permission_catalogue.py:258
+#: specivo/services/permission_catalogue.py:266
 msgid ""
 "Change the project's settings, modules, tags, metadata schemas, webhooks "
 "and repositories."
@@ -4107,11 +4222,11 @@ msgstr ""
 "เปลี่ยนการตั้งค่า โมดูล แท็ก สคีมาเมทาดาทา เว็บฮุก "
 "และรีโพสิทอรีของโปรเจกต์"
 
-#: specivo/services/permission_catalogue.py:262
+#: specivo/services/permission_catalogue.py:270
 msgid "Manage members"
 msgstr "จัดการสมาชิก"
 
-#: specivo/services/permission_catalogue.py:263
+#: specivo/services/permission_catalogue.py:271
 msgid "Add and remove project members and change their roles."
 msgstr "เพิ่มและลบสมาชิกโปรเจกต์ และเปลี่ยนบทบาทของสมาชิก"
 
@@ -4628,7 +4743,7 @@ msgstr "เข้าสู่ระบบ"
 #: specivo/templates/themes/default/pages/auth/api_keys.html:64
 #: specivo/templates/themes/default/pages/my/_hermes_receivers_panel.html:60
 #: specivo/templates/themes/default/pages/projects/settings.html:1174
-#: specivo/templates/themes/default/pages/projects/settings.html:1467
+#: specivo/templates/themes/default/pages/projects/settings.html:1468
 msgid "Dismiss"
 msgstr "ปิด"
 
@@ -4824,6 +4939,7 @@ msgstr "วิธีตั้งค่า APP_URL"
 #: specivo/templates/themes/default/pages/meetings/_selection.html:12
 #: specivo/templates/themes/default/pages/meetings/_speech_panel.html:93
 #: specivo/templates/themes/default/pages/meetings/_speech_pending.html:16
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:115
 #: specivo/templates/themes/default/pages/projects/detail.html:170
 #: specivo/templates/themes/default/pages/projects/list.html:37
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:106
@@ -4831,8 +4947,8 @@ msgstr "วิธีตั้งค่า APP_URL"
 #: specivo/templates/themes/default/pages/projects/settings.html:671
 #: specivo/templates/themes/default/pages/projects/settings.html:1288
 #: specivo/templates/themes/default/pages/projects/settings.html:1350
-#: specivo/templates/themes/default/pages/projects/settings.html:1578
-#: specivo/templates/themes/default/pages/projects/settings.html:1740
+#: specivo/templates/themes/default/pages/projects/settings.html:1584
+#: specivo/templates/themes/default/pages/projects/settings.html:1746
 #: specivo/templates/themes/default/pages/timeline/_date_form.html:49
 #: specivo/templates/themes/default/pages/timeline/_date_form.html:62
 #: specivo/templates/themes/default/pages/wiki/show.html:64
@@ -4883,6 +4999,7 @@ msgstr "บันทึกความคิดเห็นไม่สำเร
 #: specivo/templates/themes/default/pages/projects/_concept_extraction.html:14
 #: specivo/templates/themes/default/pages/projects/_recurring_i18n.html:15
 #: specivo/templates/themes/default/pages/projects/_reply_by_email.html:9
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:12
 #: specivo/templates/themes/default/pages/projects/_speech_settings.html:10
 #: specivo/templates/themes/default/pages/projects/detail.html:166
 #: specivo/templates/themes/default/pages/projects/list.html:33
@@ -4894,7 +5011,7 @@ msgstr "บันทึกความคิดเห็นไม่สำเร
 #: specivo/templates/themes/default/pages/projects/settings.html:992
 #: specivo/templates/themes/default/pages/projects/settings.html:1140
 #: specivo/templates/themes/default/pages/projects/settings.html:1374
-#: specivo/templates/themes/default/pages/projects/settings.html:1760
+#: specivo/templates/themes/default/pages/projects/settings.html:1766
 #: specivo/templates/themes/default/pages/wiki/show.html:158
 msgid "Unable to connect."
 msgstr "ไม่สามารถเชื่อมต่อได้"
@@ -4982,8 +5099,8 @@ msgstr "รองรับ Markdown ใช้ @username เพื่อกล่
 #: specivo/templates/themes/default/pages/projects/settings.html:1119
 #: specivo/templates/themes/default/pages/projects/settings.html:1334
 #: specivo/templates/themes/default/pages/projects/settings.html:1358
-#: specivo/templates/themes/default/pages/projects/settings.html:1724
-#: specivo/templates/themes/default/pages/projects/settings.html:1748
+#: specivo/templates/themes/default/pages/projects/settings.html:1730
+#: specivo/templates/themes/default/pages/projects/settings.html:1754
 #: specivo/templates/themes/default/pages/projects/sprint_backlog.html:47
 #: specivo/templates/themes/default/pages/projects/sprint_board.html:72
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:100
@@ -5034,12 +5151,13 @@ msgstr "ยกเลิก"
 #: specivo/templates/themes/default/pages/meetings/_review_editor.html:35
 #: specivo/templates/themes/default/pages/projects/_concept_extraction.html:80
 #: specivo/templates/themes/default/pages/projects/_reply_by_email.html:31
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:113
 #: specivo/templates/themes/default/pages/projects/_speech_settings.html:80
 #: specivo/templates/themes/default/pages/projects/settings.html:156
 #: specivo/templates/themes/default/pages/projects/settings.html:182
 #: specivo/templates/themes/default/pages/projects/settings.html:372
 #: specivo/templates/themes/default/pages/projects/settings.html:980
-#: specivo/templates/themes/default/pages/projects/settings.html:1789
+#: specivo/templates/themes/default/pages/projects/settings.html:1795
 #: specivo/templates/themes/default/pages/wiki/edit.html:133
 msgid "Save"
 msgstr "บันทึก"
@@ -5226,12 +5344,12 @@ msgid_plural "%(num)s unread notifications"
 msgstr[0] "การแจ้งเตือนที่ยังไม่ได้อ่าน %(num)s รายการ"
 
 #: specivo/templates/themes/default/components/header.html:117
-#: specivo/web/pages/notifications.py:97
+#: specivo/web/pages/notifications.py:98
 msgid "Could not load the notifications."
 msgstr "โหลดการแจ้งเตือนไม่สำเร็จ"
 
 #: specivo/templates/themes/default/components/header.html:118
-#: specivo/web/pages/notifications.py:95
+#: specivo/web/pages/notifications.py:96
 msgid "Could not update the notification."
 msgstr "อัปเดตการแจ้งเตือนไม่สำเร็จ"
 
@@ -5396,21 +5514,21 @@ msgstr "สร้าง"
 msgid "No tags yet — type to create one"
 msgstr "ยังไม่มีแท็ก — พิมพ์เพื่อสร้างใหม่"
 
-#: specivo/templates/themes/default/components/macros.html:168
+#: specivo/templates/themes/default/components/macros.html:182
 #, python-format
 msgid "Page %(page)s is past the end of the list."
 msgstr "หน้า %(page)s อยู่เลยท้ายรายการไปแล้ว"
 
-#: specivo/templates/themes/default/components/macros.html:169
+#: specivo/templates/themes/default/components/macros.html:183
 #, python-format
 msgid "Go to the last page (%(last)s)"
 msgstr "ไปที่หน้าสุดท้าย (%(last)s)"
 
-#: specivo/templates/themes/default/components/macros.html:173
+#: specivo/templates/themes/default/components/macros.html:187
 msgid "Pagination"
 msgstr "การแบ่งหน้า"
 
-#: specivo/templates/themes/default/components/macros.html:175
+#: specivo/templates/themes/default/components/macros.html:189
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:33
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:161
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:154
@@ -5419,26 +5537,26 @@ msgstr "การแบ่งหน้า"
 msgid "%(first)s–%(last)s of %(total)s"
 msgstr "%(first)s–%(last)s จาก %(total)s"
 
-#: specivo/templates/themes/default/components/macros.html:176
+#: specivo/templates/themes/default/components/macros.html:190
 #, python-format
 msgid "Page %(page)s of %(pages)s"
 msgstr "หน้า %(page)s จาก %(pages)s"
 
-#: specivo/templates/themes/default/components/macros.html:181
+#: specivo/templates/themes/default/components/macros.html:195
 #: specivo/templates/themes/default/pages/_my_issues.html:70
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:201
 #: specivo/templates/themes/default/pages/issues/_board_lane.html:90
 msgid "Previous page"
 msgstr "หน้าก่อนหน้า"
 
-#: specivo/templates/themes/default/components/macros.html:193
+#: specivo/templates/themes/default/components/macros.html:207
 #: specivo/templates/themes/default/pages/_my_issues.html:90
 #: specivo/templates/themes/default/pages/ai_usage/_issue_tab.html:207
 #: specivo/templates/themes/default/pages/issues/_board_lane.html:99
 msgid "Next page"
 msgstr "หน้าถัดไป"
 
-#: specivo/templates/themes/default/components/macros.html:199
+#: specivo/templates/themes/default/components/macros.html:213
 #: specivo/templates/themes/default/pages/_my_issues.html:15
 #: specivo/templates/themes/default/pages/admin/audit_log.html:146
 #: specivo/templates/themes/default/pages/admin/currencies.html:42
@@ -5453,32 +5571,32 @@ msgstr "หน้าถัดไป"
 msgid "Show"
 msgstr "แสดง"
 
-#: specivo/templates/themes/default/components/macros.html:200
+#: specivo/templates/themes/default/components/macros.html:214
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:46
 msgid "Rows per page"
 msgstr "แถวต่อหน้า"
 
-#: specivo/templates/themes/default/components/macros.html:243
+#: specivo/templates/themes/default/components/macros.html:257
 msgid "Due date (soonest first)"
 msgstr "วันครบกำหนด (ใกล้สุดก่อน)"
 
-#: specivo/templates/themes/default/components/macros.html:244
+#: specivo/templates/themes/default/components/macros.html:258
 msgid "Due date (latest first)"
 msgstr "วันครบกำหนด (ไกลสุดก่อน)"
 
-#: specivo/templates/themes/default/components/macros.html:245
+#: specivo/templates/themes/default/components/macros.html:259
 msgid "Version number (lowest first)"
 msgstr "หมายเลขเวอร์ชัน (น้อยไปมาก)"
 
-#: specivo/templates/themes/default/components/macros.html:246
+#: specivo/templates/themes/default/components/macros.html:260
 msgid "Version number (highest first)"
 msgstr "หมายเลขเวอร์ชัน (มากไปน้อย)"
 
-#: specivo/templates/themes/default/components/macros.html:247
+#: specivo/templates/themes/default/components/macros.html:261
 msgid "Status (open first)"
 msgstr "สถานะ (เปิดอยู่ก่อน)"
 
-#: specivo/templates/themes/default/components/macros.html:248
+#: specivo/templates/themes/default/components/macros.html:262
 msgid "Status (closed first)"
 msgstr "สถานะ (ปิดแล้วก่อน)"
 
@@ -6017,12 +6135,13 @@ msgstr "กำลังสร้างดัชนีใหม่..."
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:82
 #: specivo/templates/themes/default/pages/auth/_change_password_form.html:28
 #: specivo/templates/themes/default/pages/issues/detail.html:158
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:113
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_form.html:285
 #: specivo/templates/themes/default/pages/projects/settings.html:373
 #: specivo/templates/themes/default/pages/projects/settings.html:555
 #: specivo/templates/themes/default/pages/projects/settings.html:1095
 #: specivo/templates/themes/default/pages/projects/settings.html:1336
-#: specivo/templates/themes/default/pages/projects/settings.html:1726
+#: specivo/templates/themes/default/pages/projects/settings.html:1732
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:97
 #: specivo/templates/themes/default/pages/wiki/edit.html:134
 msgid "Saving..."
@@ -6375,7 +6494,7 @@ msgid "accepted by an agent"
 msgstr "ยอมรับโดยเอเจนต์"
 
 #: specivo/templates/themes/default/pages/_link_graph.html:108
-#: specivo/templates/themes/default/pages/issues/_sidebar.html:437
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:440
 #, python-format
 msgid "by %(name)s"
 msgstr "โดย %(name)s"
@@ -6904,7 +7023,7 @@ msgstr "รหัส"
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:43
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:163
 #: specivo/templates/themes/default/pages/projects/agent_session_detail.html:173
-#: specivo/templates/themes/default/pages/projects/settings.html:1695
+#: specivo/templates/themes/default/pages/projects/settings.html:1701
 msgid "Type"
 msgstr "ประเภท"
 
@@ -7021,8 +7140,8 @@ msgstr "ไม่มีวันที่"
 #: specivo/templates/themes/default/pages/issues/_activity.html:101
 #: specivo/templates/themes/default/pages/issues/_activity.html:126
 #: specivo/templates/themes/default/pages/issues/_activity.html:147
-#: specivo/templates/themes/default/pages/notifications/_item.html:74
 #: specivo/templates/themes/default/pages/notifications/_item.html:76
+#: specivo/templates/themes/default/pages/notifications/_item.html:78
 msgid "to"
 msgstr "เป็น"
 
@@ -7274,7 +7393,7 @@ msgstr "ลบลิงก์ %(type)s %(ref)s"
 #: specivo/templates/themes/default/pages/meetings/series_form.html:143
 #: specivo/templates/themes/default/pages/projects/settings.html:343
 #: specivo/templates/themes/default/pages/projects/settings.html:741
-#: specivo/templates/themes/default/pages/projects/settings.html:1707
+#: specivo/templates/themes/default/pages/projects/settings.html:1713
 msgid "Remove"
 msgstr "ลบออก"
 
@@ -7298,7 +7417,7 @@ msgstr "คีย์งาน ชื่อหน้า หรือ wiki:KEY/slu
 #: specivo/templates/themes/default/pages/ai_usage/report.html:23
 #: specivo/templates/themes/default/pages/ai_usage/report.html:41
 #: specivo/templates/themes/default/pages/auth/_ai_subscription_form.html:25
-#: specivo/templates/themes/default/pages/projects/settings.html:1599
+#: specivo/templates/themes/default/pages/projects/settings.html:1605
 msgid "Provider"
 msgstr "ผู้ให้บริการ"
 
@@ -8024,7 +8143,7 @@ msgstr "งบประมาณเดือนนี้"
 #: specivo/templates/themes/default/pages/projects/settings.html:828
 #: specivo/templates/themes/default/pages/projects/settings.html:1049
 #: specivo/templates/themes/default/pages/projects/settings.html:1212
-#: specivo/templates/themes/default/pages/projects/settings.html:1509
+#: specivo/templates/themes/default/pages/projects/settings.html:1514
 #: specivo/templates/themes/default/pages/projects/sprint_backlog.html:159
 #: specivo/templates/themes/default/pages/projects/sprint_board.html:43
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:59
@@ -8227,7 +8346,7 @@ msgstr ""
 #: specivo/templates/themes/default/pages/projects/settings.html:831
 #: specivo/templates/themes/default/pages/projects/settings.html:1052
 #: specivo/templates/themes/default/pages/projects/settings.html:1215
-#: specivo/templates/themes/default/pages/projects/settings.html:1512
+#: specivo/templates/themes/default/pages/projects/settings.html:1517
 #: specivo/templates/themes/default/pages/wiki/show.html:55
 #: specivo/templates/themes/default/pages/wiki/show.html:221
 #: specivo/templates/themes/default/pages/wiki/show.html:256
@@ -8430,7 +8549,7 @@ msgstr[0] "ใช้คิดราคา %(count)s รายการการ�
 
 #: specivo/templates/themes/default/pages/admin/ai_model_price_history.html:69
 #: specivo/templates/themes/default/pages/admin/audit_log.html:109
-#: specivo/templates/themes/default/pages/projects/settings.html:1548
+#: specivo/templates/themes/default/pages/projects/settings.html:1554
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:82
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:116
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:164
@@ -9064,7 +9183,7 @@ msgstr "ไม่มีโปรเจกต์ที่มีคีย์นี
 #: specivo/templates/themes/default/pages/admin/audit_log.html:104
 #: specivo/templates/themes/default/pages/agent_sessions/_timeline.html:62
 #: specivo/templates/themes/default/pages/projects/settings.html:1249
-#: specivo/templates/themes/default/pages/projects/settings.html:1546
+#: specivo/templates/themes/default/pages/projects/settings.html:1552
 msgid "Event"
 msgstr "เหตุการณ์"
 
@@ -9243,14 +9362,14 @@ msgstr "รหัสพิเศษ"
 #: specivo/templates/themes/default/pages/projects/_recurring_i18n.html:29
 #: specivo/templates/themes/default/pages/projects/settings.html:748
 #: specivo/templates/themes/default/pages/projects/settings.html:1210
-#: specivo/templates/themes/default/pages/projects/settings.html:1507
+#: specivo/templates/themes/default/pages/projects/settings.html:1512
 msgid "Enable"
 msgstr "เปิดใช้งาน"
 
 #: specivo/templates/themes/default/pages/admin/currencies.html:87
 #: specivo/templates/themes/default/pages/projects/_recurring_i18n.html:30
 #: specivo/templates/themes/default/pages/projects/settings.html:1209
-#: specivo/templates/themes/default/pages/projects/settings.html:1506
+#: specivo/templates/themes/default/pages/projects/settings.html:1511
 msgid "Disable"
 msgstr "ปิดใช้งาน"
 
@@ -10497,7 +10616,7 @@ msgid "This group grants no project access, so nothing is revoked."
 msgstr "กลุ่มนี้ไม่ได้มอบสิทธิ์เข้าถึงโปรเจกต์ใด จึงไม่มีสิทธิ์ใดถูกเพิกถอน"
 
 #: specivo/templates/themes/default/pages/admin/groups.html:175
-#: specivo/templates/themes/default/pages/admin/role_detail.html:198
+#: specivo/templates/themes/default/pages/admin/role_detail.html:200
 #: specivo/templates/themes/default/pages/admin/sso_provider_detail.html:457
 #: specivo/templates/themes/default/pages/issues/_tab_attachments.html:139
 #: specivo/templates/themes/default/pages/projects/recurring_list.html:118
@@ -10687,7 +10806,7 @@ msgstr "ล่าสุด"
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:19
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:157
 #: specivo/templates/themes/default/pages/projects/settings.html:1277
-#: specivo/templates/themes/default/pages/projects/settings.html:1567
+#: specivo/templates/themes/default/pages/projects/settings.html:1573
 msgid "Older"
 msgstr "เก่ากว่า"
 
@@ -10793,7 +10912,7 @@ msgstr ""
 "อีเมลที่ส่งถึงที่อยู่นี้ต้องไปถึงแหล่งอีเมลแหล่งใดแหล่งหนึ่ง"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_settings.html:68
-#: specivo/templates/themes/default/pages/projects/settings.html:1770
+#: specivo/templates/themes/default/pages/projects/settings.html:1776
 msgid "Example:"
 msgstr "ตัวอย่าง:"
 
@@ -10983,7 +11102,7 @@ msgid "no reason given"
 msgstr "ไม่ระบุเหตุผล"
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_source.html:34
-#: specivo/templates/themes/default/pages/projects/settings.html:1504
+#: specivo/templates/themes/default/pages/projects/settings.html:1509
 msgid "New secret"
 msgstr "ซีเคร็ตใหม่"
 
@@ -11001,7 +11120,7 @@ msgstr ""
 
 #: specivo/templates/themes/default/pages/admin/inbound_mail_source.html:36
 #: specivo/templates/themes/default/pages/admin/inbound_mail_sources.html:24
-#: specivo/templates/themes/default/pages/projects/settings.html:1433
+#: specivo/templates/themes/default/pages/projects/settings.html:1434
 msgid "Secret"
 msgstr "ซีเคร็ต"
 
@@ -11762,7 +11881,7 @@ msgid "Reload"
 msgstr "โหลดใหม่"
 
 #: specivo/templates/themes/default/pages/admin/role_detail.html:164
-#: specivo/templates/themes/default/pages/admin/role_detail.html:197
+#: specivo/templates/themes/default/pages/admin/role_detail.html:199
 msgid "Delete role"
 msgstr "ลบบทบาท"
 
@@ -11778,7 +11897,15 @@ msgstr ""
 "ใช้โดยระบบอัตโนมัติของการ merge: รีโพสิทอรีทำงานด้วยบทบาทนี้ จึงลบไม่ได้ "
 "แต่เปลี่ยนชื่อได้"
 
-#: specivo/templates/themes/default/pages/admin/role_detail.html:171
+#: specivo/templates/themes/default/pages/admin/role_detail.html:170
+msgid ""
+"Used by issue mirroring: repositories create issues with this role, so it"
+" can't be deleted. It can be renamed."
+msgstr ""
+"ใช้โดยการมิเรอร์ issue รีโพสิทอรีสร้างงานด้วยบทบาทนี้ จึงลบไม่ได้ "
+"แต่เปลี่ยนชื่อได้"
+
+#: specivo/templates/themes/default/pages/admin/role_detail.html:173
 #, python-format
 msgid ""
 "%(count)s project membership uses this role. Remove the role from these "
@@ -11790,13 +11917,13 @@ msgstr[0] ""
 "มีสมาชิกโปรเจกต์ %(count)s รายการที่ใช้บทบาทนี้ "
 "ให้นำบทบาทออกจากสมาชิกของโปรเจกต์เหล่านี้ก่อน:"
 
-#: specivo/templates/themes/default/pages/admin/role_detail.html:180
+#: specivo/templates/themes/default/pages/admin/role_detail.html:182
 #, python-format
 msgid "Deleting the role also deletes its %(count)s workflow transition."
 msgid_plural "Deleting the role also deletes its %(count)s workflow transitions."
 msgstr[0] "การลบบทบาทจะลบการเปลี่ยนสถานะในเวิร์กโฟลว์ %(count)s รายการของบทบาทนี้ด้วย"
 
-#: specivo/templates/themes/default/pages/admin/role_detail.html:183
+#: specivo/templates/themes/default/pages/admin/role_detail.html:185
 msgid "No project membership uses this role, so it can be deleted."
 msgstr "ไม่มีสมาชิกโปรเจกต์ใดใช้บทบาทนี้ จึงลบได้"
 
@@ -12194,7 +12321,7 @@ msgstr "ไม่เปลี่ยนเส้นทางอัตโนมั
 
 #: specivo/templates/themes/default/pages/admin/settings.html:206
 #: specivo/templates/themes/default/pages/projects/settings.html:1202
-#: specivo/templates/themes/default/pages/projects/settings.html:1497
+#: specivo/templates/themes/default/pages/projects/settings.html:1498
 msgid "disabled"
 msgstr "ปิดใช้งาน"
 
@@ -13680,7 +13807,7 @@ msgstr "ลงชื่อเข้าใช้ล่าสุด"
 
 #: specivo/templates/themes/default/pages/admin/user_detail.html:293
 #: specivo/templates/themes/default/pages/auth/profile.html:254
-#: specivo/templates/themes/default/pages/projects/settings.html:1749
+#: specivo/templates/themes/default/pages/projects/settings.html:1755
 msgid "Disconnect"
 msgstr "ยกเลิกการเชื่อมต่อ"
 
@@ -14232,7 +14359,7 @@ msgstr "เซสชัน"
 #: specivo/templates/themes/default/pages/agent_sessions/_pager.html:18
 #: specivo/templates/themes/default/pages/issues/_agents_tab.html:156
 #: specivo/templates/themes/default/pages/projects/settings.html:1275
-#: specivo/templates/themes/default/pages/projects/settings.html:1565
+#: specivo/templates/themes/default/pages/projects/settings.html:1571
 msgid "Newer"
 msgstr "ใหม่กว่า"
 
@@ -14315,7 +14442,7 @@ msgstr "เธรด"
 #: specivo/web/pages/ai_spend_reports/form.py:456
 #: specivo/web/pages/ai_spend_reports/view.py:217
 #: specivo/web/pages/ai_usage/charts.py:109
-#: specivo/web/pages/ai_usage/charts.py:153 specivo/web/pages/issues.py:193
+#: specivo/web/pages/ai_usage/charts.py:153 specivo/web/pages/issues.py:194
 #: specivo/web/pages/timeline.py:242
 msgid "Unassigned"
 msgstr "ยังไม่ได้มอบหมาย"
@@ -15874,7 +16001,7 @@ msgstr "บัญชีส่วนตัว"
 #: specivo/templates/themes/default/pages/issues/list.html:80
 #: specivo/web/pages/ai_spend_reports/form.py:563
 #: specivo/web/pages/ai_spend_reports/view.py:220
-#: specivo/web/pages/ai_usage/filters.py:141 specivo/web/pages/issues.py:213
+#: specivo/web/pages/ai_usage/filters.py:141 specivo/web/pages/issues.py:214
 msgid "No release"
 msgstr "ไม่มีเวอร์ชัน"
 
@@ -18034,7 +18161,7 @@ msgstr "เร็ว ๆ นี้"
 #: specivo/templates/themes/default/pages/calendar/_toolbar.html:73
 #: specivo/templates/themes/default/pages/issues/list.html:61
 #: specivo/templates/themes/default/pages/timeline/_toolbar.html:64
-#: specivo/web/pages/issues.py:195 specivo/web/pages/timeline.py:245
+#: specivo/web/pages/issues.py:196 specivo/web/pages/timeline.py:245
 msgid "Me"
 msgstr "ฉัน"
 
@@ -19946,7 +20073,7 @@ msgstr "หน้าสุดท้าย"
 
 #: specivo/templates/themes/default/pages/issues/_development.html:12
 #: specivo/templates/themes/default/pages/issues/detail.html:353
-#: specivo/templates/themes/default/pages/projects/settings.html:1703
+#: specivo/templates/themes/default/pages/projects/settings.html:1709
 msgid "Development"
 msgstr "การพัฒนา"
 
@@ -20142,6 +20269,24 @@ msgstr "ลิงก์หน้า"
 msgid "Documentation not needed"
 msgstr "ไม่จำเป็นต้องมีเอกสารประกอบ"
 
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:10
+#, python-format
+msgid "On %(forge)s"
+msgstr "บน %(forge)s"
+
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:20
+msgid "No longer linked to this issue."
+msgstr "ไม่ได้เชื่อมโยงกับงานนี้แล้ว"
+
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:24
+msgid "Reported by"
+msgstr "รายงานโดย"
+
+#: specivo/templates/themes/default/pages/issues/_mirror_link.html:30
+#, python-format
+msgid "Someone outside the project, writing on %(forge)s"
+msgstr "บุคคลภายนอกโครงการ ซึ่งเขียนบน %(forge)s"
+
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:48
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:294
 #: specivo/templates/themes/default/pages/issues/form.html:181
@@ -20262,7 +20407,7 @@ msgid "+ Watch"
 msgstr "+ ติดตาม"
 
 #: specivo/templates/themes/default/pages/issues/_sidebar.html:360
-#: specivo/templates/themes/default/pages/notifications/_item.html:104
+#: specivo/templates/themes/default/pages/notifications/_item.html:106
 msgid "Unwatch"
 msgstr "เลิกติดตาม"
 
@@ -20305,17 +20450,17 @@ msgstr ""
 "เวอร์ชัน สปรินต์ หมวดหมู่ และแท็กจะถูกล้าง "
 "ประวัติและรหัสอ้างอิงเดิมจะยังคงอยู่"
 
-#: specivo/templates/themes/default/pages/issues/_sidebar.html:434
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:437
 #, python-format
 msgid "Imported from: %(label)s"
 msgstr "นำเข้าจาก: %(label)s"
 
-#: specivo/templates/themes/default/pages/issues/_sidebar.html:437
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:440
 #, python-format
 msgid "Created %(ago)s"
 msgstr "สร้างเมื่อ %(ago)s"
 
-#: specivo/templates/themes/default/pages/issues/_sidebar.html:440
+#: specivo/templates/themes/default/pages/issues/_sidebar.html:443
 #, python-format
 msgid "Updated %(ago)s"
 msgstr "อัปเดตเมื่อ %(ago)s"
@@ -21489,7 +21634,7 @@ msgstr "Alex Kim: เริ่มจากวันส่งมอบกัน�
 #: specivo/templates/themes/default/pages/meetings/_import.html:45
 #: specivo/templates/themes/default/pages/meetings/_import.html:67
 #: specivo/templates/themes/default/pages/meetings/_import_preview.html:58
-#: specivo/templates/themes/default/pages/projects/settings.html:1768
+#: specivo/templates/themes/default/pages/projects/settings.html:1774
 msgid "Format"
 msgstr "รูปแบบ"
 
@@ -22605,7 +22750,7 @@ msgid "Nobody chose who this is yet"
 msgstr "ยังไม่มีใครเลือกว่าผู้พูดนี้คือใคร"
 
 #: specivo/templates/themes/default/pages/meetings/_speaker_row.html:42
-#: specivo/templates/themes/default/pages/projects/settings.html:1758
+#: specivo/templates/themes/default/pages/projects/settings.html:1764
 #: specivo/templates/themes/default/pages/projects/sprint_edit.html:98
 msgid "Saved"
 msgstr "บันทึกแล้ว"
@@ -24332,13 +24477,13 @@ msgid "Select all on this page"
 msgstr "เลือกทั้งหมดในหน้านี้"
 
 #: specivo/templates/themes/default/pages/notifications.html:108
-#: specivo/templates/themes/default/pages/notifications/_item.html:102
+#: specivo/templates/themes/default/pages/notifications/_item.html:104
 msgid "Move to inbox"
 msgstr "ย้ายไปที่กล่องข้อความ"
 
 #: specivo/templates/themes/default/pages/notifications.html:110
-#: specivo/templates/themes/default/pages/notifications/_item.html:95
-#: specivo/templates/themes/default/pages/notifications/_item.html:99
+#: specivo/templates/themes/default/pages/notifications/_item.html:97
+#: specivo/templates/themes/default/pages/notifications/_item.html:101
 msgid "Mark read"
 msgstr "ทำเครื่องหมายว่าอ่านแล้ว"
 
@@ -24346,12 +24491,12 @@ msgstr "ทำเครื่องหมายว่าอ่านแล้ว
 #: specivo/templates/themes/default/pages/meetings/_citations.html:10
 #: specivo/templates/themes/default/pages/meetings/_outcomes.html:6
 #: specivo/templates/themes/default/pages/notifications.html:111
-#: specivo/templates/themes/default/pages/notifications/_item.html:101
+#: specivo/templates/themes/default/pages/notifications/_item.html:103
 #: specivo/templates/themes/default/pages/projects/sprint_detail.html:160
 #: specivo/templates/themes/default/pages/projects/sprints_list.html:60
 #: specivo/templates/themes/default/pages/timeline/_table.html:33
 #: specivo/templates/themes/default/pages/timeline/_table.html:51
-#: specivo/web/pages/notifications.py:168 specivo/web/speech_view.py:142
+#: specivo/web/pages/notifications.py:169 specivo/web/speech_view.py:142
 msgid "Done"
 msgstr "เสร็จสิ้น"
 
@@ -24363,27 +24508,27 @@ msgstr "ล้างการเลือก"
 msgid "Back to the newest"
 msgstr "กลับไปที่รายการล่าสุด"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:40
+#: specivo/templates/themes/default/pages/notifications/_item.html:42
 msgid "Select notification"
 msgstr "เลือกการแจ้งเตือน"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:56
+#: specivo/templates/themes/default/pages/notifications/_item.html:58
 msgid "Unread:"
 msgstr "ยังไม่ได้อ่าน:"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:57
+#: specivo/templates/themes/default/pages/notifications/_item.html:59
 msgid "No longer in this view:"
 msgstr "ไม่อยู่ในมุมมองนี้แล้ว:"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:78
+#: specivo/templates/themes/default/pages/notifications/_item.html:80
 msgid "changed"
 msgstr "เปลี่ยนแปลงแล้ว"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:89
+#: specivo/templates/themes/default/pages/notifications/_item.html:91
 msgid "No longer in this view"
 msgstr "ไม่อยู่ในมุมมองนี้แล้ว"
 
-#: specivo/templates/themes/default/pages/notifications/_item.html:100
+#: specivo/templates/themes/default/pages/notifications/_item.html:102
 msgid "Mark unread"
 msgstr "ทำเครื่องหมายว่ายังไม่ได้อ่าน"
 
@@ -24722,6 +24867,233 @@ msgstr "ใช้ค่าเริ่มต้นของระบบ (ขณ�
 #: specivo/templates/themes/default/pages/projects/_reply_by_email.html:19
 msgid "Follow the instance default (now: off)"
 msgstr "ใช้ค่าเริ่มต้นของระบบ (ขณะนี้: ปิด)"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:9
+msgid "Mirror issues from GitHub"
+msgstr "มิเรอร์ issue จาก GitHub"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:10
+msgid ""
+"When someone opens an issue in this repository, Git creates an issue in "
+"this project and tells the people you choose. The text comes from people "
+"outside the project, so it is shown as theirs."
+msgstr ""
+"เมื่อมีคนเปิด issue ในรีโพสิทอรีนี้ Git "
+"จะสร้างงานในโครงการนี้และแจ้งคนที่คุณเลือก ข้อความมาจากบุคคลภายนอกโครงการ"
+" จึงแสดงว่าเป็นของผู้เขียนเหล่านั้น"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:13
+msgid ""
+"This repository is private on GitHub, but this project is public. Issues "
+"mirrored from it are created as private issues, so only members who may "
+"see private issues can open them."
+msgstr ""
+"รีโพสิทอรีนี้เป็นแบบส่วนตัวบน GitHub แต่โครงการนี้เป็นสาธารณะ "
+"งานที่มิเรอร์มาจะถูกสร้างเป็นงานส่วนตัว "
+"เฉพาะสมาชิกที่ดูงานส่วนตัวได้เท่านั้นจึงจะเปิดได้"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:19
+msgid "Create an issue here for each new issue on GitHub"
+msgstr "สร้างงานที่นี่สำหรับ issue ใหม่ทุกรายการบน GitHub"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:28
+msgid "Choose a tracker"
+msgstr "เลือกแทร็กเกอร์"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:37
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:51
+msgid "Assign new issues to"
+msgstr "มอบหมายงานใหม่ให้"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:41
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:62
+msgid "Refused:"
+msgstr "ถูกปฏิเสธ:"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:51
+msgid "Nobody: search for a person"
+msgstr "ไม่มีใคร: ค้นหาบุคคล"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:53
+msgid "Optional. Git must be allowed to assign issues to this person."
+msgstr "ไม่บังคับ Git ต้องได้รับอนุญาตให้มอบหมายงานให้บุคคลนี้"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:58
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:73
+msgid "People to tell"
+msgstr "คนที่จะแจ้ง"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:72
+msgid "Add a person to tell"
+msgstr "เพิ่มคนที่จะแจ้ง"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:73
+msgid "Add a person"
+msgstr "เพิ่มบุคคล"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:75
+msgid "They get a notification and an e-mail, and watch the new issue."
+msgstr "พวกเขาจะได้รับการแจ้งเตือนและอีเมล และติดตามงานใหม่"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:82
+msgid "On GitHub"
+msgstr "บน GitHub"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:84
+msgid ""
+"Open the repository's webhook in Settings, then Webhooks, and tick Issues"
+" under \"Let me select individual events\"."
+msgstr ""
+"เปิดเว็บฮุกของรีโพสิทอรีใน Settings แล้วไปที่ Webhooks จากนั้นติ๊ก Issues"
+" ใต้ \"Let me select individual events\""
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:85
+msgid ""
+"GitHub must be able to reach this instance at the webhook URL. A ping in "
+"the delivery log shows that it can."
+msgstr ""
+"GitHub ต้องเข้าถึงอินสแตนซ์นี้ได้ที่ URL ของเว็บฮุก ping "
+"ในบันทึกการส่งแสดงว่าเข้าถึงได้"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:93
+msgid "Last issue"
+msgstr "งานล่าสุด"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:96
+msgid "None yet"
+msgstr "ยังไม่มี"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:101
+msgid "Last failure"
+msgstr "ความล้มเหลวล่าสุด"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:105
+msgid "Waiting to be processed"
+msgstr "รอดำเนินการ"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:106
+msgid "Dropped in the last 30 days, because too many were waiting"
+msgstr "ถูกทิ้งใน 30 วันที่ผ่านมา เพราะมีรายการรอมากเกินไป"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror.html:114
+#: specivo/templates/themes/default/pages/projects/settings.html:1206
+#: specivo/templates/themes/default/pages/projects/settings.html:1229
+#: specivo/templates/themes/default/pages/projects/settings.html:1508
+#: specivo/templates/themes/default/pages/projects/settings.html:1532
+msgid "Delivery log"
+msgstr "บันทึกการส่ง"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:9
+msgid "Choose the tracker of the new issues."
+msgstr "เลือกแทร็กเกอร์ของงานใหม่"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:10
+msgid "Not saved: fix the marked fields."
+msgstr "ไม่ได้บันทึก: แก้ไขช่องที่ทำเครื่องหมายไว้"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:11
+#: specivo/templates/themes/default/pages/projects/settings.html:1373
+msgid "Failed to save the repository."
+msgstr "บันทึกรีโพสิทอรีไม่สำเร็จ"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:13
+msgid "Saved. New issues on GitHub now create issues here."
+msgstr "บันทึกแล้ว issue ใหม่บน GitHub จะสร้างงานที่นี่"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:14
+msgid "Saved. Issues on GitHub no longer create issues here."
+msgstr "บันทึกแล้ว issue บน GitHub จะไม่สร้างงานที่นี่อีก"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:15
+#, python-brace-format
+msgid "Remove {name}"
+msgstr "นำ {name} ออก"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:16
+#, python-brace-format
+msgid "{count} of {max} people"
+msgstr "{count} จาก {max} คน"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:17
+#, python-brace-format
+msgid ""
+"{name} may not see other people's private issues, and these issues are "
+"private. Remove them, or ask for that permission for them."
+msgstr ""
+"{name} ไม่ได้รับอนุญาตให้ดูงานส่วนตัวของผู้อื่น "
+"และงานเหล่านี้เป็นงานส่วนตัว นำบุคคลนี้ออก หรือขอสิทธิ์นั้นให้เขา"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:18
+#, python-brace-format
+msgid ""
+"{name} cannot see issues in this project. Remove them, or make them a "
+"member."
+msgstr "{name} ไม่สามารถดูงานในโครงการนี้ได้ นำบุคคลนี้ออก หรือเพิ่มเป็นสมาชิก"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:19
+#, python-brace-format
+msgid "{name} is an agent or a service account. Only people can be told."
+msgstr "{name} เป็นเอเจนต์หรือบัญชีบริการ แจ้งได้เฉพาะบุคคลเท่านั้น"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:20
+#, python-brace-format
+msgid "{name} is no longer an active person you can see. Remove them."
+msgstr "{name} ไม่ใช่บุคคลที่ใช้งานอยู่ซึ่งคุณมองเห็นได้อีกต่อไป นำออก"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:21
+msgid ""
+"This person is no longer an active person you can see. Choose someone "
+"else, or nobody."
+msgstr ""
+"บุคคลนี้ไม่ใช่บุคคลที่ใช้งานอยู่ซึ่งคุณมองเห็นได้อีกต่อไป เลือกคนอื่น "
+"หรือไม่เลือกใคร"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:22
+msgid ""
+"This tracker has required fields in this project, which a mirrored issue "
+"cannot fill in. Choose another tracker."
+msgstr ""
+"แทร็กเกอร์นี้มีช่องที่ต้องกรอกในโครงการนี้ ซึ่งงานที่มิเรอร์มากรอกไม่ได้ "
+"เลือกแทร็กเกอร์อื่น"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:23
+#: specivo/web/pages/ai_usage/filters.py:255 specivo/web/pages/issues.py:203
+#: specivo/web/pages/time.py:151
+msgid "Unknown person"
+msgstr "บุคคลที่ไม่รู้จัก"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:24
+msgid "Processing failed, and it is not retried."
+msgstr "ประมวลผลล้มเหลว และจะไม่ลองใหม่"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:25
+msgid "Processing failed on every attempt."
+msgstr "ประมวลผลล้มเหลวทุกครั้งที่ลอง"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_data.html:26
+msgid "The tracker has required fields that a mirrored issue cannot fill in."
+msgstr "แทร็กเกอร์มีช่องที่ต้องกรอกซึ่งงานที่มิเรอร์มากรอกไม่ได้"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_private.html:8
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_private.html:16
+msgid "Create as private issues"
+msgstr "สร้างเป็นงานส่วนตัว"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_private.html:19
+msgid "Always on for this repository: it is private, and this project is public."
+msgstr "เปิดเสมอสำหรับรีโพสิทอรีนี้ เพราะเป็นแบบส่วนตัว และโครงการนี้เป็นสาธารณะ"
+
+#: specivo/templates/themes/default/pages/projects/_repository_issue_mirror_private.html:20
+msgid ""
+"Only the assignee, administrators and people allowed to see other "
+"people's private issues can open them. The people you tell need that "
+"permission too. Changing this from the tracker's own default needs "
+"permission to set issues private."
+msgstr ""
+"เฉพาะผู้รับผิดชอบ ผู้ดูแลระบบ "
+"และผู้ที่ได้รับอนุญาตให้ดูงานส่วนตัวของผู้อื่นเท่านั้นจึงจะเปิดได้ "
+"คนที่คุณแจ้งก็ต้องมีสิทธิ์นี้ด้วย "
+"การเปลี่ยนจากค่าเริ่มต้นของแทร็กเกอร์ต้องมีสิทธิ์ตั้งงานเป็นส่วนตัว"
 
 #: specivo/templates/themes/default/pages/projects/_speech_settings.html:11
 msgid "Tick the box to confirm that originals are deleted."
@@ -25470,7 +25842,7 @@ msgstr "ตัวอย่างแบบเรียลไทม์"
 
 #: specivo/templates/themes/default/pages/projects/recurring_pattern_detail.html:231
 #: specivo/templates/themes/default/pages/projects/settings.html:1232
-#: specivo/templates/themes/default/pages/projects/settings.html:1529
+#: specivo/templates/themes/default/pages/projects/settings.html:1535
 msgid "Refresh"
 msgstr "รีเฟรช"
 
@@ -25755,7 +26127,7 @@ msgid "Webhooks"
 msgstr "เว็บฮุก"
 
 #: specivo/templates/themes/default/pages/projects/settings.html:32
-#: specivo/templates/themes/default/pages/projects/settings.html:1406
+#: specivo/templates/themes/default/pages/projects/settings.html:1407
 msgid "Repositories"
 msgstr "รีโพสิทอรี"
 
@@ -26471,19 +26843,12 @@ msgstr "สร้างเว็บฮุกแรก"
 msgid "includes private content"
 msgstr "รวมเนื้อหาส่วนตัว"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1206
-#: specivo/templates/themes/default/pages/projects/settings.html:1229
-#: specivo/templates/themes/default/pages/projects/settings.html:1503
-#: specivo/templates/themes/default/pages/projects/settings.html:1526
-msgid "Delivery log"
-msgstr "บันทึกการส่ง"
-
 #: specivo/templates/themes/default/pages/projects/settings.html:1207
 msgid "Send test"
 msgstr "ส่งทดสอบ"
 
 #: specivo/templates/themes/default/pages/projects/settings.html:1239
-#: specivo/templates/themes/default/pages/projects/settings.html:1536
+#: specivo/templates/themes/default/pages/projects/settings.html:1542
 msgid "No deliveries yet"
 msgstr "ยังไม่มีการส่ง"
 
@@ -26554,12 +26919,8 @@ msgstr "ลบเว็บฮุก"
 msgid "Delete this webhook and its delivery log? Nothing more is sent to:"
 msgstr "ลบเว็บฮุกนี้และบันทึกการส่งหรือไม่ จะไม่มีการส่งไปยังปลายทางนี้อีก:"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1373
-msgid "Failed to save the repository."
-msgstr "บันทึกรีโพสิทอรีไม่สำเร็จ"
-
 #: specivo/templates/themes/default/pages/projects/settings.html:1376
-#: specivo/templates/themes/default/pages/projects/settings.html:1411
+#: specivo/templates/themes/default/pages/projects/settings.html:1412
 msgid "Connect a repository"
 msgstr "เชื่อมต่อรีโพสิทอรี"
 
@@ -26646,21 +27007,21 @@ msgstr "เลือกประเภท"
 msgid "At most 100 environments can be listed."
 msgstr "ระบุสภาพแวดล้อมได้ไม่เกิน 100 รายการ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1426
+#: specivo/templates/themes/default/pages/projects/settings.html:1427
 msgid "Webhook URL"
 msgstr "URL ของเว็บฮุก"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1439
+#: specivo/templates/themes/default/pages/projects/settings.html:1440
 msgid "Copy the secret now: it is not shown again."
 msgstr "คัดลอกซีเคร็ตตอนนี้ ระบบจะไม่แสดงอีก"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1443
+#: specivo/templates/themes/default/pages/projects/settings.html:1444
 msgid ""
 "In the repository on GitHub, open Settings, then Webhooks, then Add "
 "webhook."
 msgstr "ในรีโพสิทอรีบน GitHub เปิด Settings แล้ว Webhooks แล้ว Add webhook"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1444
+#: specivo/templates/themes/default/pages/projects/settings.html:1445
 msgid ""
 "Paste the webhook URL into Payload URL and set Content type to "
 "application/json."
@@ -26668,12 +27029,12 @@ msgstr ""
 "วาง URL ของเว็บฮุกในช่อง Payload URL และตั้ง Content type เป็น "
 "application/json"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1445
-#: specivo/templates/themes/default/pages/projects/settings.html:1461
+#: specivo/templates/themes/default/pages/projects/settings.html:1446
+#: specivo/templates/themes/default/pages/projects/settings.html:1462
 msgid "Paste the secret into Secret."
 msgstr "วางซีเคร็ตในช่อง Secret"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1446
+#: specivo/templates/themes/default/pages/projects/settings.html:1447
 msgid ""
 "Choose \"Let me select individual events\", tick Pushes and Pull "
 "requests, and save. GitHub sends a ping at once; it appears in the "
@@ -26682,25 +27043,25 @@ msgstr ""
 "เลือก \"Let me select individual events\" ติ๊ก Pushes และ Pull requests "
 "แล้วบันทึก GitHub จะส่ง ping ทันที และจะปรากฏในบันทึกการส่ง"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1451
+#: specivo/templates/themes/default/pages/projects/settings.html:1452
 msgid ""
 "In the project on GitLab, open Settings, then Webhooks, then Add new "
 "webhook."
 msgstr "ในโปรเจกต์บน GitLab เปิด Settings แล้ว Webhooks แล้ว Add new webhook"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1452
+#: specivo/templates/themes/default/pages/projects/settings.html:1453
 msgid "Paste the webhook URL into URL and the secret into Secret token."
 msgstr "วาง URL ของเว็บฮุกในช่อง URL และวางซีเคร็ตในช่อง Secret token"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1453
+#: specivo/templates/themes/default/pages/projects/settings.html:1454
 msgid "Under Trigger, select Push events and Merge request events."
 msgstr "ใต้ Trigger ให้เลือก Push events และ Merge request events"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1454
+#: specivo/templates/themes/default/pages/projects/settings.html:1455
 msgid "Save, then use Test, Push events to send a first delivery."
 msgstr "บันทึก แล้วใช้ Test, Push events เพื่อส่งครั้งแรก"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1459
+#: specivo/templates/themes/default/pages/projects/settings.html:1460
 msgid ""
 "In the repository, open Settings, then Webhooks, then Add webhook, and "
 "pick the Gitea or Forgejo webhook type, matching the server."
@@ -26708,7 +27069,7 @@ msgstr ""
 "ในรีโพสิทอรี เปิด Settings แล้ว Webhooks แล้ว Add webhook "
 "และเลือกชนิดเว็บฮุก Gitea หรือ Forgejo ให้ตรงกับเซิร์ฟเวอร์"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1460
+#: specivo/templates/themes/default/pages/projects/settings.html:1461
 msgid ""
 "Paste the webhook URL into Target URL. Keep the HTTP method POST and set "
 "the POST content type to application/json."
@@ -26716,7 +27077,7 @@ msgstr ""
 "วาง URL ของเว็บฮุกในช่อง Target URL ใช้ HTTP method เป็น POST และตั้ง "
 "POST content type เป็น application/json"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1462
+#: specivo/templates/themes/default/pages/projects/settings.html:1463
 msgid ""
 "Under Trigger on, choose Custom events, tick Push and Pull request, then "
 "add the webhook. Test delivery sends a push."
@@ -26724,11 +27085,11 @@ msgstr ""
 "ใต้ Trigger on ให้เลือก Custom events ติ๊ก Push และ Pull request "
 "แล้วเพิ่ม webhook ปุ่ม Test delivery จะส่ง push ทดสอบ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1480
+#: specivo/templates/themes/default/pages/projects/settings.html:1481
 msgid "No repositories connected"
 msgstr "ยังไม่ได้เชื่อมต่อรีโพสิทอรี"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1481
+#: specivo/templates/themes/default/pages/projects/settings.html:1482
 msgid ""
 "Connect a GitHub, GitLab, Gitea or Forgejo repository: commits that "
 "mention an issue key, such as \"Fixes KEY-12\", or are pushed to a branch"
@@ -26738,35 +27099,43 @@ msgstr ""
 "คอมมิตที่อ้างถึงคีย์ของ issue เช่น \"Fixes KEY-12\" หรือถูก push "
 "ไปยังแบรนช์ที่ตั้งชื่อตามคีย์นั้น จะถูกเชื่อมโยงกับ issue"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1482
+#: specivo/templates/themes/default/pages/projects/settings.html:1483
 msgid "Connect the first repository"
 msgstr "เชื่อมต่อรีโพสิทอรีแรก"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1495
+#: specivo/templates/themes/default/pages/projects/settings.html:1496
 msgid "Last delivery:"
 msgstr "การส่งล่าสุด:"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1496
+#: specivo/templates/themes/default/pages/projects/settings.html:1497
 msgid "includes subprojects"
 msgstr "รวมโปรเจกต์ย่อย"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1498
+#: specivo/templates/themes/default/pages/projects/settings.html:1499
 msgid "commit commands on"
 msgstr "เปิดคำสั่งใน commit"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1499
+#: specivo/templates/themes/default/pages/projects/settings.html:1500
 msgid "merge automation on"
 msgstr "เปิดการทำงานอัตโนมัติเมื่อ merge"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1537
+#: specivo/templates/themes/default/pages/projects/settings.html:1501
+msgid "issue mirror on"
+msgstr "เปิดการมิเรอร์ issue"
+
+#: specivo/templates/themes/default/pages/projects/settings.html:1506
+msgid "Mirror issues"
+msgstr "มิเรอร์ issue"
+
+#: specivo/templates/themes/default/pages/projects/settings.html:1543
 msgid "Deliveries appear here once the forge sends its first webhook to this URL."
 msgstr "รายการส่งจะแสดงที่นี่เมื่อเซิร์ฟเวอร์ Git ส่งเว็บฮุกครั้งแรกมายัง URL นี้"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1587
+#: specivo/templates/themes/default/pages/projects/settings.html:1593
 msgid "Repository URL"
 msgstr "URL ของรีโพสิทอรี"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1590
+#: specivo/templates/themes/default/pages/projects/settings.html:1596
 msgid ""
 "Paste the address of the repository's page, or its clone address. "
 "Provider and Repository are filled in from it."
@@ -26774,15 +27143,15 @@ msgstr ""
 "วางที่อยู่ของหน้ารีโพสิทอรีหรือที่อยู่สำหรับ clone "
 "แล้วระบบจะกรอกผู้ให้บริการและรีโพสิทอรีให้"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1594
+#: specivo/templates/themes/default/pages/projects/settings.html:1600
 msgid "Undo"
 msgstr "เลิกทำ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1611
+#: specivo/templates/themes/default/pages/projects/settings.html:1617
 msgid "Repository"
 msgstr "รีโพสิทอรี"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1614
+#: specivo/templates/themes/default/pages/projects/settings.html:1620
 msgid ""
 "The full name as the forge shows it, owner and repository. Deliveries "
 "that name another repository are ignored."
@@ -26790,27 +27159,27 @@ msgstr ""
 "ชื่อเต็มตามที่เซิร์ฟเวอร์ Git แสดง คือเจ้าของและรีโพสิทอรี "
 "การส่งที่ระบุรีโพสิทอรีอื่นจะถูกข้าม"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1617
+#: specivo/templates/themes/default/pages/projects/settings.html:1623
 msgid "Issues commits may link to"
 msgstr "issue ที่คอมมิตเชื่อมโยงได้"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1619
+#: specivo/templates/themes/default/pages/projects/settings.html:1625
 msgid "This project"
 msgstr "โปรเจกต์นี้"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1620
+#: specivo/templates/themes/default/pages/projects/settings.html:1626
 msgid "This project and its subprojects"
 msgstr "โปรเจกต์นี้และโปรเจกต์ย่อย"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1622
+#: specivo/templates/themes/default/pages/projects/settings.html:1628
 msgid "Keys of other projects in commit messages are ignored."
 msgstr "คีย์ของโปรเจกต์อื่นในข้อความคอมมิตจะถูกข้าม"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1625
+#: specivo/templates/themes/default/pages/projects/settings.html:1631
 msgid "Changes to issues"
 msgstr "การเปลี่ยนแปลงปัญหา"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1626
+#: specivo/templates/themes/default/pages/projects/settings.html:1632
 msgid ""
 "Commit commands trust the commit author email, which anyone with push "
 "access can set to any address. With commands on, anyone who can push to "
@@ -26821,11 +27190,11 @@ msgstr ""
 "ตั้งเป็นที่อยู่ใดก็ได้ เมื่อเปิดคำสั่ง ผู้ที่ push ไปยัง repository "
 "นี้ได้จะกระทำการแทนสมาชิกโครงการคนใดก็ได้ที่ใช้อีเมลที่ยืนยันแล้วของคนนั้น"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1629
+#: specivo/templates/themes/default/pages/projects/settings.html:1635
 msgid "Commit commands"
 msgstr "คำสั่งใน commit"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1631
+#: specivo/templates/themes/default/pages/projects/settings.html:1637
 msgid ""
 "\"Fixes KEY-12\" in a commit on the default branch moves the issue to the"
 " fixing status, as the Specivo user whose verified email wrote the "
@@ -26836,19 +27205,19 @@ msgstr ""
 "ที่อีเมลยืนยันแล้วตรงกับผู้เขียน commit "
 "โดยใช้สิทธิ์ของผู้ใช้นั้นและเวิร์กโฟลว์"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1633
+#: specivo/templates/themes/default/pages/projects/settings.html:1639
 msgid "Fixing status"
 msgstr "สถานะเมื่อแก้ไข"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1635
+#: specivo/templates/themes/default/pages/projects/settings.html:1641
 msgid "Do not change the status"
 msgstr "ไม่เปลี่ยนสถานะ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1643
+#: specivo/templates/themes/default/pages/projects/settings.html:1649
 msgid "Time logging"
 msgstr "บันทึกเวลา"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1645
+#: specivo/templates/themes/default/pages/projects/settings.html:1651
 msgid ""
 "\"KEY-12 @1h30m\" (also @2h, @90m, @1.5h) logs the time on the issue for "
 "the commit's author, on any branch. They need permission to log time."
@@ -26856,11 +27225,11 @@ msgstr ""
 "\"KEY-12 @1h30m\" (หรือ @2h, @90m, @1.5h) บันทึกเวลาในปัญหาให้ผู้เขียน "
 "commit บน branch ใดก็ได้ ผู้เขียนต้องมีสิทธิ์บันทึกเวลา"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1649
+#: specivo/templates/themes/default/pages/projects/settings.html:1655
 msgid "Merge automation"
 msgstr "การทำงานอัตโนมัติเมื่อ merge"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1651
+#: specivo/templates/themes/default/pages/projects/settings.html:1657
 msgid ""
 "When a pull or merge request that says \"Fixes KEY-12\" is merged into "
 "the default branch, the issue moves to the merge status. The change is "
@@ -26870,19 +27239,19 @@ msgstr ""
 "เข้า branch หลัก ปัญหาจะย้ายไปยังสถานะเมื่อ merge การเปลี่ยนแปลงทำโดย Git"
 " ด้วยบทบาทในโครงการที่เลือกที่นี่ และเป็นไปตามเวิร์กโฟลว์"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1654
+#: specivo/templates/themes/default/pages/projects/settings.html:1660
 msgid "Merge status"
 msgstr "สถานะเมื่อ merge"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1656
+#: specivo/templates/themes/default/pages/projects/settings.html:1662
 msgid "Choose a status"
 msgstr "เลือกสถานะ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1664
+#: specivo/templates/themes/default/pages/projects/settings.html:1670
 msgid "Role of Git in this project"
 msgstr "บทบาทของ Git ในโครงการนี้"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1670
+#: specivo/templates/themes/default/pages/projects/settings.html:1676
 msgid ""
 "The Automation role may edit issues but has no workflow transitions until"
 " an administrator grants them. Changing the role needs permission to "
@@ -26892,11 +27261,11 @@ msgstr ""
 "แต่ไม่มีการเปลี่ยนสถานะในเวิร์กโฟลว์จนกว่าผู้ดูแลระบบจะอนุญาต "
 "การเปลี่ยนบทบาทต้องมีสิทธิ์จัดการสมาชิก"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1676
+#: specivo/templates/themes/default/pages/projects/settings.html:1682
 msgid "Ignore pull requests from forks and outsiders"
 msgstr "ละเว้นคำขอ pull request จาก fork และบุคคลภายนอก"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1678
+#: specivo/templates/themes/default/pages/projects/settings.html:1684
 msgid ""
 "Requests from another repository, or on GitHub by someone who is not a "
 "collaborator, are not linked to issues until they are merged."
@@ -26904,11 +27273,11 @@ msgstr ""
 "คำขอจากที่เก็บอื่น หรือบน GitHub จากผู้ที่ไม่ใช่ผู้ร่วมงาน "
 "จะไม่ถูกเชื่อมโยงกับปัญหาจนกว่าจะถูก merge"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1681
+#: specivo/templates/themes/default/pages/projects/settings.html:1687
 msgid "Environment types"
 msgstr "ประเภทสภาพแวดล้อม"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1682
+#: specivo/templates/themes/default/pages/projects/settings.html:1688
 msgid ""
 "Deployments are grouped by environment type, guessed from the "
 "environment's name (\"prod-eu\" is production). List the environments the"
@@ -26920,39 +27289,39 @@ msgstr ""
 "ครอบคลุมทุกสภาพแวดล้อมที่ขึ้นต้นด้วยชื่อนั้น เช่น review/* "
 "ชื่อจะเทียบโดยไม่สนตัวพิมพ์เล็กใหญ่"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1687
+#: specivo/templates/themes/default/pages/projects/settings.html:1693
 msgid "Environment name or prefix*"
 msgstr "ชื่อสภาพแวดล้อมหรือคำนำหน้า*"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1688
+#: specivo/templates/themes/default/pages/projects/settings.html:1694
 msgid "e.g. github-pages or review/*"
 msgstr "เช่น github-pages หรือ review/*"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1699
+#: specivo/templates/themes/default/pages/projects/settings.html:1705
 msgid "Choose a type"
 msgstr "เลือกประเภท"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1700
+#: specivo/templates/themes/default/pages/projects/settings.html:1706
 msgid "Production"
 msgstr "โปรดักชัน"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1701
+#: specivo/templates/themes/default/pages/projects/settings.html:1707
 msgid "Staging"
 msgstr "สเตจจิง"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1702
+#: specivo/templates/themes/default/pages/projects/settings.html:1708
 msgid "Testing"
 msgstr "ทดสอบ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1707
+#: specivo/templates/themes/default/pages/projects/settings.html:1713
 msgid "Remove this environment"
 msgstr "ลบสภาพแวดล้อมนี้"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1716
+#: specivo/templates/themes/default/pages/projects/settings.html:1722
 msgid "Add an environment"
 msgstr "เพิ่มสภาพแวดล้อม"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1720
+#: specivo/templates/themes/default/pages/projects/settings.html:1726
 msgid ""
 "A webhook URL and a secret are generated and shown once after the "
 "repository is connected."
@@ -26960,11 +27329,11 @@ msgstr ""
 "ระบบจะสร้าง URL ของเว็บฮุกและซีเคร็ต "
 "และแสดงเพียงครั้งเดียวหลังเชื่อมต่อรีโพสิทอรี"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1739
+#: specivo/templates/themes/default/pages/projects/settings.html:1745
 msgid "Disconnect repository"
 msgstr "ยกเลิกการเชื่อมต่อรีโพสิทอรี"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1745
+#: specivo/templates/themes/default/pages/projects/settings.html:1751
 msgid ""
 "Disconnect this repository? Its webhook URL stops working and its "
 "delivery log is deleted. Commit notes already on issues stay."
@@ -26973,15 +27342,15 @@ msgstr ""
 "ของเว็บฮุกจะใช้ไม่ได้และบันทึกการส่งจะถูกลบ บันทึกคอมมิตที่อยู่ใน issue "
 "แล้วจะยังคงอยู่"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1759
+#: specivo/templates/themes/default/pages/projects/settings.html:1765
 msgid "Could not save the branch name settings."
 msgstr "บันทึกการตั้งค่าชื่อ branch ไม่สำเร็จ"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1764
+#: specivo/templates/themes/default/pages/projects/settings.html:1770
 msgid "Branch names"
 msgstr "ชื่อ branch"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1766
+#: specivo/templates/themes/default/pages/projects/settings.html:1772
 #, python-brace-format
 msgid ""
 "The \"Copy branch name\" button on an issue builds the name from this "
@@ -26994,15 +27363,15 @@ msgstr ""
 "คือหัวข้อเป็นตัวพิมพ์เล็ก ยาวไม่เกิน 40 ตัวอักษร commit ใน branch "
 "ที่ตั้งชื่อแบบนี้จะเชื่อมโยงกับปัญหา"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1780
+#: specivo/templates/themes/default/pages/projects/settings.html:1786
 msgid "Other trackers"
 msgstr "tracker อื่น"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1803
+#: specivo/templates/themes/default/pages/projects/settings.html:1809
 msgid "Search indexing"
 msgstr "การจัดทำดัชนีการค้นหา"
 
-#: specivo/templates/themes/default/pages/projects/settings.html:1805
+#: specivo/templates/themes/default/pages/projects/settings.html:1811
 msgid ""
 "Full-text search analyzer language for this project. Leave on Inherit to "
 "use the instance default."
@@ -29377,16 +29746,11 @@ msgstr ""
 "รวม “%(source)s” เข้ากับ “%(target)s” แล้ว "
 "ชื่อของแนวคิดเดิมกลายเป็นชื่อแทนที่นี่แล้ว"
 
-#: specivo/web/pages/ai_usage/filters.py:255 specivo/web/pages/issues.py:202
-#: specivo/web/pages/time.py:151
-msgid "Unknown person"
-msgstr "บุคคลที่ไม่รู้จัก"
-
-#: specivo/web/pages/issues.py:209
+#: specivo/web/pages/issues.py:210
 msgid "Unknown tag"
 msgstr "แท็กที่ไม่รู้จัก"
 
-#: specivo/web/pages/issues.py:216
+#: specivo/web/pages/issues.py:217
 msgid "Unknown release"
 msgstr "เวอร์ชันที่ไม่รู้จัก"
 
@@ -29410,48 +29774,52 @@ msgstr "ไม่มีงานหรือหน้าที่มีคีย
 msgid "Assigned"
 msgstr "มอบหมาย"
 
-#: specivo/web/pages/notifications.py:54
+#: specivo/web/pages/notifications.py:52
+msgid "New issues"
+msgstr "งานใหม่"
+
+#: specivo/web/pages/notifications.py:55
 msgid "Changes"
 msgstr "การเปลี่ยนแปลง"
 
-#: specivo/web/pages/notifications.py:89
+#: specivo/web/pages/notifications.py:90
 msgid "Marked read."
 msgstr "ทำเครื่องหมายว่าอ่านแล้ว"
 
-#: specivo/web/pages/notifications.py:90
+#: specivo/web/pages/notifications.py:91
 msgid "Marked unread."
 msgstr "ทำเครื่องหมายว่ายังไม่ได้อ่านแล้ว"
 
-#: specivo/web/pages/notifications.py:91
+#: specivo/web/pages/notifications.py:92
 msgid "Marked done."
 msgstr "ทำเครื่องหมายว่าเสร็จแล้ว"
 
-#: specivo/web/pages/notifications.py:92
+#: specivo/web/pages/notifications.py:93
 msgid "Moved to the inbox."
 msgstr "ย้ายไปที่กล่องข้อความแล้ว"
 
-#: specivo/web/pages/notifications.py:93
+#: specivo/web/pages/notifications.py:94
 msgid "All notifications in this view are marked read."
 msgstr "ทำเครื่องหมายว่าอ่านแล้วสำหรับการแจ้งเตือนทั้งหมดในมุมมองนี้"
 
-#: specivo/web/pages/notifications.py:94
+#: specivo/web/pages/notifications.py:95
 #, python-format
 msgid "You no longer watch %(ref)s."
 msgstr "คุณเลิกติดตาม %(ref)s แล้ว"
 
-#: specivo/web/pages/notifications.py:96
+#: specivo/web/pages/notifications.py:97
 msgid "Could not update the notifications."
 msgstr "อัปเดตการแจ้งเตือนไม่สำเร็จ"
 
-#: specivo/web/pages/notifications.py:98
+#: specivo/web/pages/notifications.py:99
 msgid "Could not stop watching the issue."
 msgstr "เลิกติดตามงานไม่สำเร็จ"
 
-#: specivo/web/pages/notifications.py:166
+#: specivo/web/pages/notifications.py:167
 msgid "Inbox"
 msgstr "กล่องข้อความ"
 
-#: specivo/web/pages/notifications.py:167
+#: specivo/web/pages/notifications.py:168
 msgid "Unread"
 msgstr "ยังไม่ได้อ่าน"
 
