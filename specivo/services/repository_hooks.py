@@ -145,10 +145,12 @@ async def process_delivery(
     is not due to a task queued with its current started count *attempt*
     (``repository_delivery_retry.is_due``). The try is counted (``attempts``)
     and the row leased in a commit of its own before the handler runs, then
-    the row is locked again for the work. The caller commits. When
-    processing raises, the session is rolled back and the failure is recorded
-    (and committed) on its own: a temporary error waits for a retry, a
-    permanent one ends the row as ``failed``.
+    the row is locked again for the work, which runs in a savepoint. The
+    caller commits. When processing raises, the work is rolled back to the
+    savepoint and the failure is recorded (and committed) while the row is
+    still locked: a temporary error waits for a retry, a permanent one ends
+    the row as ``failed``. A lost connection rolls back the whole transaction,
+    and the failure is recorded in a new one.
     """
     from specivo.services import repository_delivery_retry as retry
 
@@ -206,7 +208,7 @@ async def process_delivery(
 async def _attempt(
     session: AsyncSession, delivery: RepositoryDelivery, integration: RepositoryIntegration
 ) -> tuple[ProcessResult | None, RepositoryDelivery | None]:
-    """One try: count it (committed), lock the row again, run the handler.
+    """One try: count it (committed), lock the row again, run the handler in a savepoint.
 
     ``(result, row)`` with the row locked in the processing transaction when
     the handler returned or the tries are used up (no try is started then);
@@ -231,11 +233,14 @@ async def _attempt(
     ).scalar_one_or_none()
     if again is None or again.attempts != started:
         return None, None
+    # The handler runs in a savepoint, so a failure is undone while the row stays locked.
+    handler = await session.begin_nested()
     try:
-        return await _dispatch(session, integration, delivery_event, again.payload or {}), again
+        result = await _dispatch(session, integration, delivery_event, again.payload or {})
+        await handler.commit()
     except retry.DeliveryDeferred as wait:
         # Undo the work, then give the row back until the window opens (or drop it).
-        await session.rollback()
+        await retry.undo_try(session, handler, wait)
         from specivo.services.issue_mirror.processing import wait_or_drop
 
         outcome = await wait_or_drop(session, delivery_pk, integration_id, delivery_event, wait)
@@ -246,10 +251,10 @@ async def _attempt(
             delivery_pk,
             extra={"integration_id": integration_id, "delivery_id": forge_delivery_id},
         )
-        # Undo the partial work, then record the failure in a new transaction.
-        await session.rollback()
+        await retry.undo_try(session, handler, exc)
         outcome = await retry.record_failure(session, delivery_pk, exc, started=started, event=delivery_event)
         return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason), None
+    return result, again
 
 
 async def _dispatch(

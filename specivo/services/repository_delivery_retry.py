@@ -50,7 +50,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import case, func, literal, select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
 from specivo.core.constants import (
     REPOSITORY_RETRY_BACKOFF_SECONDS,
@@ -167,6 +167,30 @@ async def start_attempt(session: AsyncSession, delivery: RepositoryDelivery, *, 
     )
     await session.commit()
     return started
+
+
+async def undo_try(session: AsyncSession, handler: AsyncSessionTransaction, exc: BaseException) -> None:
+    """Undo a try that raised *exc*, keeping the delivery row locked for recording its outcome.
+
+    Rolling back to the handler's savepoint keeps the lock taken before it:
+    the sweeper cannot claim the row (its lease may have run out during a long
+    try) before the failure and its backoff are written. A lost connection
+    has lost the lock too, and SQLAlchemy then skips the savepoint rollback
+    without an error, so the whole transaction is rolled back instead and the
+    outcome is recorded in a new one; the same when the savepoint rollback fails.
+    """
+    if getattr(exc, "connection_invalidated", False):
+        await session.rollback()
+        return
+    try:
+        await handler.rollback()
+        # A disconnect the handler swallowed leaves the connection invalidated all the same.
+        lost = (await session.connection()).invalidated
+    except Exception as err:  # noqa: BLE001 - the whole transaction is rolled back instead
+        logger.warning("Could not roll back to the try's savepoint (%s)", describe_error(err))
+        lost = True
+    if lost:
+        await session.rollback()
 
 
 def _sqlstate(exc: BaseException) -> str | None:
@@ -331,7 +355,7 @@ async def record_failure(
     event: str,
     now: datetime | None = None,
 ) -> Outcome:
-    """Record the failure of try number *started* on a session the caller has rolled back; commits.
+    """Record the failure of try number *started* once the caller has undone the try (:func:`undo_try`); commits.
 
     A failed ``issues`` row loses its payload (someone else's text, never
     needed again). Returns what was recorded.

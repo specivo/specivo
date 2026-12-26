@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
 from redis.exceptions import TimeoutError as RedisTimeoutError
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, InterfaceError, OperationalError
 
 from specivo.core.constants import REPOSITORY_SWEEP_AGE_SECONDS
 from specivo.core.exceptions import AppError, ValidationError
@@ -85,3 +87,38 @@ def test_a_used_up_row_gets_no_more_tries(event, clears):
     assert (outcome.status, outcome.reason, outcome.clear_payload) == ("failed", retry.REASON_EXHAUSTED, clears)
     assert outcome.detail == "Gave up after 5 attempts. Processing failed: OperationalError."
     assert retry.exhausted(RepositoryDelivery(event=event, attempts=5, detail=None)).detail == retry.GAVE_UP_PREFIX
+
+
+def _session(*, invalidated: bool = False) -> AsyncMock:
+    session = AsyncMock()
+    session.connection.return_value = MagicMock(invalidated=invalidated)
+    return session
+
+
+async def test_a_failed_try_is_undone_to_its_savepoint_and_the_row_stays_locked():
+    session, handler = _session(), AsyncMock()
+    await retry.undo_try(session, handler, _db_error("40P01"))
+    handler.rollback.assert_awaited_once()
+    session.rollback.assert_not_awaited()
+
+
+async def test_a_disconnect_the_handler_swallowed_undoes_the_whole_transaction():
+    session, handler = _session(invalidated=True), AsyncMock()
+    await retry.undo_try(session, handler, ValueError("the handler hid the lost connection"))
+    session.rollback.assert_awaited_once()
+
+
+async def test_a_lost_connection_undoes_the_whole_transaction():
+    # SQLAlchemy skips the savepoint rollback on an invalidated connection, without an error.
+    session, handler = AsyncMock(), AsyncMock()
+    lost = OperationalError("UPDATE projects", {}, _PgError("08006"), connection_invalidated=True)
+    await retry.undo_try(session, handler, lost)
+    session.rollback.assert_awaited_once()
+    handler.rollback.assert_not_awaited()
+
+
+async def test_a_savepoint_that_cannot_be_rolled_back_undoes_the_whole_transaction():
+    session, handler = AsyncMock(), AsyncMock()
+    handler.rollback.side_effect = InterfaceError("ROLLBACK TO SAVEPOINT", {}, Exception("connection is closed"))
+    await retry.undo_try(session, handler, _db_error("40P01"))
+    session.rollback.assert_awaited_once()
