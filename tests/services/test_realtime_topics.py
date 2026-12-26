@@ -392,3 +392,115 @@ class TestIssueModuleOff:
 
         assert isinstance(await _authorise(db_session, world["admin"], "project:rta"), Refusal)
         assert isinstance(await _authorise(db_session, world["reader"], "issue:RTA-1"), Refusal)
+
+
+# ---------------------------------------------------------------------------
+# Access changes reach open subscriptions at once
+# ---------------------------------------------------------------------------
+
+
+def _public_event(world):
+    issue = world["public_issue"]
+    return LiveEvent(
+        MessageType.ISSUE_UPDATED,
+        (project_topic(world["project"].id),),
+        {"issue_id": issue.id},
+        Audience(project_id=world["project"].id, is_private=False, user_ids=[issue.author_id]),
+    )
+
+
+async def _after_controls(hub, realtime_recorder, world):
+    """Deliver the committed control messages, then an event and a resync marker."""
+    for control in realtime_recorder.flush():
+        hub.dispatch(control.to_channel_message())
+    hub.dispatch(_public_event(world).to_channel_message())
+    hub.resync_all()
+
+
+async def test_turning_issue_tracking_off_stops_events_at_once(db_session, world, realtime_recorder):
+    realtime_recorder.flush()
+    hub = Hub(authoriser=DatabaseAuthoriser(lambda: nullcontext(db_session)), limits=HubLimits())
+    try:
+        messages = await _open_project_subscription(hub, world["reader"])
+        hub.dispatch(_public_event(world).to_channel_message())
+        hub.resync_all()
+        assert await _messages_before_resync(messages) == [MessageType.SUBSCRIBED, MessageType.ISSUE_UPDATED]
+
+        await ProjectService().toggle_module(db_session, world["project"], "issue_tracking", False)
+        await db_session.commit()
+        await _after_controls(hub, realtime_recorder, world)
+
+        assert await _messages_before_resync(messages) == [MessageType.UNSUBSCRIBED]
+    finally:
+        await hub.close()
+
+
+async def test_sso_demotion_of_the_person_ends_the_agents_admin_grant(
+    db_session, world, realtime_recorder, sso_provider
+):
+    """The agent's admin grant rests on its person being an administrator; it is read again at once."""
+    from specivo.services.sso.claims import Known
+    from specivo.services.sso.mapping import apply_mapping
+
+    person = AdminUserFactory.build(login="rt_sso_admin")
+    db_session.add(person)
+    await db_session.commit()
+    agent = await _agent(db_session, world, person)
+    sso_provider.sync_admin_flag = True
+    sso_provider.admin_groups = ["admins"]
+    await db_session.commit()
+    realtime_recorder.flush()
+
+    hub = Hub(authoriser=DatabaseAuthoriser(lambda: nullcontext(db_session)), limits=HubLimits())
+    try:
+        messages = await _open_project_subscription(hub, agent)
+        hub.resync_all()
+        assert await _messages_before_resync(messages) == [MessageType.SUBSCRIBED]
+
+        changed = await apply_mapping(
+            db_session, provider=sso_provider, user=person, groups=Known(frozenset()), subject="rt-sso-subject"
+        )
+        await db_session.commit()
+        assert changed and not person.is_admin
+        await _after_controls(hub, realtime_recorder, world)
+
+        # Not a member of RTA itself, so the agent has no grant of its own there.
+        assert await _messages_before_resync(messages) == [MessageType.UNSUBSCRIBED]
+    finally:
+        await hub.close()
+
+
+async def test_group_membership_removal_of_the_person_ends_the_agents_grant(db_session, world, realtime_recorder):
+    from specivo.models.user_group import UserGroup
+    from specivo.services.user_group_service import UserGroupService
+
+    person = UserFactory.build(login="rt_group_person")
+    group = UserGroup(name="rt-readers")
+    role = Role(name="rt-group-role", permissions=["view_issues"], builtin=0, issues_visibility="default")
+    db_session.add_all([person, group, role])
+    await db_session.flush()
+    member = Member(group_id=group.id, project_id=world["project"].id)
+    db_session.add(member)
+    await db_session.flush()
+    db_session.add(MemberRole(member_id=member.id, role_id=role.id))
+    await db_session.commit()
+    groups = UserGroupService()
+    await groups.add_user(db_session, group.id, person.id)
+    await db_session.commit()
+    agent = await _agent(db_session, world, person, member_permissions=["view_issues"])
+    realtime_recorder.flush()
+
+    hub = Hub(authoriser=DatabaseAuthoriser(lambda: nullcontext(db_session)), limits=HubLimits())
+    try:
+        messages = await _open_project_subscription(hub, agent)
+        hub.dispatch(_public_event(world).to_channel_message())
+        hub.resync_all()
+        assert await _messages_before_resync(messages) == [MessageType.SUBSCRIBED, MessageType.ISSUE_UPDATED]
+
+        await groups.remove_user(db_session, group.id, person.id)
+        await db_session.commit()
+        await _after_controls(hub, realtime_recorder, world)
+
+        assert await _messages_before_resync(messages) == [MessageType.UNSUBSCRIBED]
+    finally:
+        await hub.close()

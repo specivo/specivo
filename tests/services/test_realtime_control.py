@@ -126,3 +126,26 @@ async def test_cli_promotion_to_admin_sends_access_changed(db_session: AsyncSess
     await _create_admin(db_session, world["user"].login, world["user"].email, "unused-password")
     assert world["user"].is_admin is True
     assert payloads(realtime_recorder, "control.access_changed") == [{"user_id": world["user"].id}]
+
+
+async def test_issue_tracking_toggle_sends_access_changed(db_session: AsyncSession, world, realtime_recorder):
+    service, project = ProjectService(), world["project"]
+    expected = [{"project_id": project.id}]
+
+    await service.toggle_module(db_session, project, "issue_tracking", False)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == expected
+
+    # Already off: nothing changes, nothing is sent.
+    await service.toggle_module(db_session, project, "issue_tracking", False)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == []
+
+    await service.set_modules(db_session, project, {"issue_tracking": True, "wiki": True})
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == expected
+
+    # Another module does not change live grants.
+    await service.toggle_module(db_session, project, "wiki", False)
+    await db_session.commit()
+    assert payloads(realtime_recorder, "control.access_changed") == []
