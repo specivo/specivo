@@ -48,10 +48,11 @@ def test_wiki_flowchart_renders_svg(admin_page: Page, api_client: httpx.Client) 
     expect(admin_page.locator(".sp-mermaid-error")).to_have_count(0)
 
 
-def test_library_is_not_loaded_without_a_diagram(admin_page: Page, api_client: httpx.Client) -> None:
-    admin_page.goto(_wiki_page(api_client, "```python\nprint('no diagram')\n```"))
+def test_raw_html_marker_does_not_load_mermaid(admin_page: Page, api_client: httpx.Client) -> None:
+    admin_page.goto(_wiki_page(api_client, '<pre class="sp-mermaid">graph TD</pre>'))
     admin_page.wait_for_load_state("networkidle")
 
+    expect(admin_page.locator(".wiki-content pre")).to_have_text("graph TD")
     expect(admin_page.locator(SCRIPT_SRC)).to_have_count(0)
     assert admin_page.evaluate("() => typeof window.mermaid") == "undefined"
 
