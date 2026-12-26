@@ -6,7 +6,14 @@
 
 from __future__ import annotations
 
-from specivo.hooks.providers.base import CommitData, ForgeProvider, PullRequestEvent, PushEvent, SignatureError
+from specivo.hooks.providers.base import (
+    CommitData,
+    ForgeIssueEvent,
+    ForgeProvider,
+    PullRequestEvent,
+    PushEvent,
+    SignatureError,
+)
 from specivo.hooks.providers.gitea import ForgejoProvider, GiteaProvider
 from specivo.hooks.providers.github import GitHubProvider
 from specivo.hooks.providers.gitlab import GitLabProvider
@@ -27,6 +34,7 @@ def get_provider(name: str) -> ForgeProvider:
 __all__ = [
     "PROVIDER_NAMES",
     "CommitData",
+    "ForgeIssueEvent",
     "ForgeProvider",
     "PullRequestEvent",
     "PushEvent",
