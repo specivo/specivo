@@ -289,3 +289,21 @@ def test_authorship_in_the_audience_matches_issue_visibility(
     )
     grant = replace(_grant(kind, False), is_agent=is_agent, works_for_id=works_for_id)
     assert audience_allows(grant, ME, audience) is expected
+
+
+@pytest.mark.parametrize(
+    ("person_visibility", "user_ids", "authored_by", "expected"),
+    [
+        # Assigned to the agent: the agent's own, not its person's.
+        ("all", (ME,), (OTHER, None), False),
+        # Created by the agent for its person: both own it.
+        ("all", (PERSON,), (ME, PERSON), True),
+        ("own", (PERSON,), (ME, PERSON), True),
+        # The person sees other people's private issues.
+        ("all_with_private", (ME,), (OTHER, None), True),
+    ],
+)
+def test_a_bound_agent_needs_its_persons_grant_too(person_visibility, user_ids, authored_by, expected):
+    grant = replace(_agent_grant("all", PERSON), person_id=PERSON, person_visibility=person_visibility)
+    audience = Audience(project_id=PROJECT, is_private=True, user_ids=user_ids, authored_by=authored_by)
+    assert audience_allows(grant, ME, audience) is expected

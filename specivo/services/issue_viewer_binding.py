@@ -3,24 +3,25 @@
 ``IssueService.users_who_can_view`` resolves every candidate's roles at once.
 For a service account with ``works_for_id`` it then asks the same question
 for the person, as ``issue_read_rule`` binds every read: the agent keeps an
-issue only when the person, active and real, sees it as well. As in
-``issue_read_rule.for_both``, the agent's own issues (assigned to it, or
-authored by it for this person) count as the person's own there. The persons
-are resolved in one more batch, by roles only (a person is never narrowed
-again), so the number of queries stays constant.
+issue only when the person, active and real, sees it as well, by the
+person's own roles and the person's own issues: the rule of
+``issue_read_rule.sees_issue`` and ``for_both``. An issue assigned to the
+agent is not the person's own, so an agent whose person may not see it hears
+nothing about it, as it may not read it. Each agent is judged on its own
+pair, so a sibling agent of the same person gains nothing from another's
+issues. The persons are resolved in one more batch, by roles only (a person
+is never narrowed again), so the number of queries stays constant.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable
 
 from specivo.models.issue import Issue
 from specivo.models.user import User
-from specivo.services.issue_ownership import owns_issue
 
 Pair = tuple[int, int]
-#: Resolves pairs by roles; the second argument lists the pairs whose issue counts as the user's own.
-Resolver = Callable[[list[tuple[Issue, int]], Collection[Pair]], Awaitable[tuple[dict[int, User], set[Pair]]]]
+Resolver = Callable[[list[tuple[Issue, int]]], Awaitable[tuple[dict[int, User], set[Pair]]]]
 
 
 async def narrow_agents(
@@ -35,9 +36,7 @@ async def narrow_agents(
     agent_pairs = [(issue, uid) for issue, uid in pairs if uid in persons and (issue.id, uid) in visible]
     if not agent_pairs:
         return visible
-    asked = [(issue, persons[uid]) for issue, uid in agent_pairs]
-    owned = {(issue.id, persons[uid]) for issue, uid in agent_pairs if owns_issue(users[uid], issue)}
-    person_users, person_visible = await resolve(asked, owned)
+    person_users, person_visible = await resolve([(issue, persons[uid]) for issue, uid in agent_pairs])
 
     def person_sees(issue_id: int, uid: int) -> bool:
         person = person_users.get(persons[uid])

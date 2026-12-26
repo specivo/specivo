@@ -29,6 +29,11 @@ applied to an event's :class:`~specivo.realtime.events.Audience`:
   ``user_ids``), or its author (``authored_by``), an agent's authorship only
   for the person it works for now (the grant's ``is_agent`` / ``works_for_id``);
 * ``own``: only those people;
+* an agent bound to a person (``acting_principal.read_binding``): the
+  person's grant must pass too, with the person's own visibility and the
+  person's own issues (``person_id`` / ``person_visibility``), as
+  ``issue_read_rule.sees_issue`` binds every read. An issue assigned to the
+  agent is not the person's own;
 * a private note additionally needs ``private_notes`` or authorship of the note.
 
 The rule is evaluated for the state after the change and, when there is one,
@@ -111,6 +116,9 @@ class Grant:
     ``is_agent`` / ``works_for_id`` describe the user for the authorship part
     of the own-issue rule, as of the resolution. They have no defaults, so a
     grant never treats an agent's authorship as a person's by omission.
+    ``visibility`` is the user's own. ``person_id`` / ``person_visibility``
+    are set for an agent whose reads its person binds (not an administrator):
+    the person's visibility, checked with the person's own issues on top.
     """
 
     topic: str
@@ -121,6 +129,8 @@ class Grant:
     resolved_at: datetime
     is_agent: bool
     works_for_id: int | None
+    person_id: int | None = None
+    person_visibility: Visibility | None = None
 
     def is_stale(self, now: datetime, max_age_seconds: float) -> bool:
         return (now - self.resolved_at).total_seconds() > max_age_seconds
@@ -137,6 +147,14 @@ class Refusal:
     reason: str
 
 
+def _at(visibility: Visibility, is_private: bool, own: bool) -> bool:
+    if visibility == "all_with_private":
+        return True
+    if visibility == "all":
+        return not is_private or own
+    return own
+
+
 def _visible(
     grant: Grant,
     user_id: int,
@@ -149,11 +167,13 @@ def _visible(
         and authored_by[0] == user_id
         and authorship_counts(is_agent=grant.is_agent, works_for_id=grant.works_for_id, on_behalf_of_id=authored_by[1])
     )
-    if grant.visibility == "all_with_private":
+    if not _at(grant.visibility, is_private, own):
+        return False
+    if grant.person_visibility is None:
         return True
-    if grant.visibility == "all":
-        return not is_private or own
-    return own
+    # The person's own issues: a person's authorship always counts.
+    person_own = grant.person_id in user_ids or (authored_by is not None and authored_by[0] == grant.person_id)
+    return _at(grant.person_visibility, is_private, person_own)
 
 
 def audience_allows(grant: Grant, user_id: int, audience: Audience | None) -> bool:
@@ -202,13 +222,15 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
     if not await issue_read_rule.module_on(session, project.id):
         return None
     is_admin = await acting_principal.account_holds_admin(session, user)
+    person_id: int | None = None
+    person_visibility: Visibility | None = None
     if is_admin:
         visibility: Visibility = "all"
     else:
-        best = await _bound_visibility(session, user, project)
-        if best is None:
+        bound = await _bound_visibility(session, user, project)
+        if bound is None:
             return None
-        visibility = best
+        visibility, person_id, person_visibility = bound
     private_notes = await JournalService().can_view_private_notes(session, user, project.id)
 
     return Grant(
@@ -220,36 +242,49 @@ async def _grant_for(session: AsyncSession, user: User, project: Project, topic:
         resolved_at=utcnow(),
         is_agent=user.is_service_account,
         works_for_id=user.works_for_id,
+        person_id=person_id,
+        person_visibility=person_visibility,
     )
 
 
-async def _bound_visibility(session: AsyncSession, user: User, project: Project) -> Visibility | None:
-    """*user*'s issue visibility on *project*, the stricter of its and its person's for an agent.
+def _as_visibility(level: str) -> Visibility:
+    from specivo.services import issue_visibility_level
 
-    ``all_with_private`` for the level ``ALL_WITH_PRIVATE``, ``own`` for
-    ``own``, ``all`` otherwise. None when *user* (or the person an agent works
-    for, or a person who is not active) has no ``view_issues`` there.
-    """
-    from specivo.services import acting_principal, issue_visibility_level
-    from specivo.services.issue_service import IssueService
-
-    issues = IssueService()
-    readers = [user]
-    binding = await acting_principal.read_binding(session, user)
-    if binding is not None:
-        if binding.person is None:
-            return None
-        readers.append(binding.person)
-    level: str | None = issue_visibility_level.ALL_WITH_PRIVATE
-    for reader in readers:
-        if reader is not user and reader.is_admin:
-            continue
-        level = issue_visibility_level.stricter(level, await issues._get_best_visibility(session, reader, project))
-        if level is None:
-            return None
     if level == issue_visibility_level.ALL_WITH_PRIVATE:
         return "all_with_private"
     return "own" if level == "own" else "all"
+
+
+async def _bound_visibility(
+    session: AsyncSession, user: User, project: Project
+) -> tuple[Visibility, int | None, Visibility | None] | None:
+    """*user*'s issue visibility on *project*, and for a bound agent its person's id and visibility.
+
+    ``all_with_private`` for the level ``ALL_WITH_PRIVATE``, ``own`` for
+    ``own``, ``all`` otherwise. The person part is None when *user* is not
+    bound or its person is an administrator. None when *user* (or the person
+    an agent works for, or a person who is not active) has no ``view_issues``
+    there.
+    """
+    from specivo.services import acting_principal
+    from specivo.services.issue_service import IssueService
+
+    issues = IssueService()
+    level = await issues._get_best_visibility(session, user, project)
+    if level is None:
+        return None
+    binding = await acting_principal.read_binding(session, user)
+    if binding is None:
+        return _as_visibility(level), None, None
+    person = binding.person
+    if person is None:
+        return None
+    if person.is_admin:
+        return _as_visibility(level), None, None
+    person_level = await issues._get_best_visibility(session, person, project)
+    if person_level is None:
+        return None
+    return _as_visibility(level), person.id, _as_visibility(person_level)
 
 
 async def _issue_grant(session: AsyncSession, user: User, issue: Issue) -> Grant | None:

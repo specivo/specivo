@@ -225,9 +225,11 @@ async def test_a_public_comment_still_reaches_the_held_back_agent_by_its_own_rol
     assert await _notified(db_session, issue) == world.ids(*WATCHERS)
 
 
-async def test_a_held_back_agent_still_hears_about_a_hidden_issue_it_is_assigned_to(
+async def test_a_held_back_agent_hears_nothing_of_a_private_issue_its_person_may_not_see(
     db_session: AsyncSession, world: World
 ) -> None:
+    # Assigned to the agent, so its own role shows it; but dana may not read it, and an
+    # agent reads only what its person may (an issue assigned to the agent is not dana's own).
     issue = await _issue(db_session, world, private=True, assignee="held")
 
     details = (("attr", "status_id", "1", "2"),)
@@ -236,7 +238,7 @@ async def test_a_held_back_agent_still_hears_about_a_hidden_issue_it_is_assigned
     )
     await db_session.commit()
 
-    assert await _notified(db_session, issue) == world.ids("held", "kept", "boss")
+    assert await _notified(db_session, issue) == world.ids("kept", "boss")
 
 
 async def test_the_rule_does_not_depend_on_who_triggers_the_change(db_session: AsyncSession, world: World) -> None:

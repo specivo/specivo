@@ -236,7 +236,9 @@ class TestAgentWorkingForAPerson:
 
         grant = await _authorise(db_session, agent, "project:rta")
 
-        assert isinstance(grant, Grant) and grant.visibility == "own"
+        # The agent's own visibility, with its person's checked on top of it.
+        assert isinstance(grant, Grant) and grant.visibility == "all"
+        assert (grant.person_id, grant.person_visibility) == (world["own_reader"].id, "own")
 
         agent.works_for_id = world["outsider"].id
         await db_session.commit()
