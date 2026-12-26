@@ -160,6 +160,9 @@ class RedisPublisher:
                     for event in events:
                         pipe.publish(self.channel, encode(event))
                     await pipe.execute()
+        except asyncio.CancelledError:  # drain() ran out of time
+            _count_lost(events, "cancelled while sending")
+            raise
         except Exception as exc:  # noqa: BLE001 - Redis down costs live updates, never the write
             controls = [e for e in events if e.type in CONTROL_TYPES]
             if controls and tries < len(CONTROL_RETRY_DELAYS):

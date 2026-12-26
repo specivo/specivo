@@ -554,23 +554,16 @@ class TestGrantRefresh:
     async def test_waiting_for_a_refresh_slot_is_bounded_too(self, authoriser, clock):
         hub = make_hub(authoriser, clock, grant_read_timeout_seconds=0.05, grant_refresh_concurrency=1)
         try:
-            alice, bob = FakeConnection(), FakeConnection()
-            await hub.subscribe(hub.register(alice, user_id=ALICE, session_id="a"), "project:ACME")
-            await hub.subscribe(hub.register(bob, user_id=BOB, session_id="b"), "project:ACME")
-            reading = asyncio.Event()
-
-            async def stalled(user_id, grant):
-                reading.set()
-                await asyncio.Event().wait()
-
-            authoriser.reauthorise = stalled
+            conn = FakeConnection()
+            await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="a"), "project:ACME")
             clock.now += timedelta(minutes=6)
-            hub.dispatch(issue_event(users=(ALICE, BOB)))
-            await asyncio.wait_for(reading.wait(), timeout=5)  # one writer holds the only slot
-            await asyncio.sleep(0.2)
+            async with hub._refresh_slots:  # every slot taken: no read can start
+                hub.dispatch(issue_event())
+                await asyncio.sleep(0.2)
             await settle(hub)
-            assert alice.events() == bob.events() == []
-            assert hub.counters["grant_refresh_failed"] == 2  # the read and the wait for the slot
+            assert authoriser.reauthorised == 0
+            assert conn.events() == []
+            assert hub.counters["grant_refresh_failed"] == 1
         finally:
             await hub.close()
 
