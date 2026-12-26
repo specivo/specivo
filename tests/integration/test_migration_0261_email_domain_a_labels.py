@@ -21,7 +21,10 @@ _MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "026
 #: login -> (stored before, expected after)
 _ROWS = {
     "mig0261u": ("Mig0261.U@Bücher.example", "Mig0261.U@xn--bcher-kva.example"),
-    "mig0261case": ("mig0261-case@Example.COM.", "mig0261-case@example.com"),
+    "mig0261case": ("mig0261-case@Example.COM", "mig0261-case@example.com"),
+    # Spellings IDNA would map onto another address are left as they are.
+    "mig0261dot": ("mig0261-dot@example.com.", "mig0261-dot@example.com."),
+    "mig0261wide": ("mig0261-wide@\uff45xample.com", "mig0261-wide@\uff45xample.com"),
     "mig0261plain": ("mig0261-plain@example.com", "mig0261-plain@example.com"),
     # Two accounts, one mailbox: the A-label one stays, the U-label one is left unchanged.
     "mig0261pairA": ("mig0261-pair@xn--bcher-kva.example", "mig0261-pair@xn--bcher-kva.example"),
@@ -68,7 +71,8 @@ async def test_upgrade_rewrites_domains_and_reports_collisions(
     collisions = [m for m in messages if "same mailbox" in m]
     pair_u, pair_a = users["mig0261pairU"].id, users["mig0261pairA"].id
     assert collisions and all(f"user {pair_u} and user {pair_a}" in message for message in collisions)
-    assert any(f"user {users['mig0261bad'].id} has a domain" in m for m in messages)
+    for login in ("mig0261bad", "mig0261dot", "mig0261wide"):
+        assert any(f"user {users[login].id} has a domain" in m for m in messages)
     # Ids only: no address reaches the log.
     assert not [m for m in messages if "mig0261" in m.lower() or "@" in m]
 

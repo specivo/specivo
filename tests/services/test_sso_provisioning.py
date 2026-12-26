@@ -856,24 +856,44 @@ async def test_a_look_alike_email_change_is_a_new_address(db_session: AsyncSessi
 
 
 @pytest.mark.parametrize(
-    "same_domain",
-    ["prv-kate-same@\uff45xample.com", "prv-kate-same@example.com."],
-    ids=["full-width-domain-letter", "trailing-dot"],
+    "spelling",
+    ["prv-kate-same@\uff45xample.com", "prv-kate-same@example.com.", "prv-kate-same@exa\u200bmple.com"],
+    ids=["full-width-domain-letter", "trailing-dot", "zero-width-space"],
 )
-async def test_another_spelling_of_the_domain_is_the_same_address(
-    db_session: AsyncSession, sso_provider: SsoProvider, same_domain: str
+async def test_a_domain_spelling_idna_would_map_is_ignored(
+    db_session: AsyncSession, sso_provider: SsoProvider, spelling: str
 ) -> None:
-    """IDNA maps the domain to the stored A-labels: the same mailbox, so nothing changes."""
+    """Not written as IDNA labels: treated as no email, so the stored address and its flag stay."""
     sso_provider.trust_email_verified = True
     user = await _user(db_session, login="prvsamedomain", email="prv-kate-same@example.com")
     await link_identity(db_session, user, sso_provider, subject=SUB)
 
-    await _resolve(db_session, sso_provider, email=same_domain)
+    await _resolve(db_session, sso_provider, email=spelling)
 
     await db_session.refresh(user)
     assert user.email == "prv-kate-same@example.com"
     assert user.mail_reply_epoch == 0
     assert user.email_verified_at == VERIFIED_AT
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["prv-zwsp@exa\u200bmple.com", "prv-zwsp@ex\u00adample.com", "prv-zwsp@\uff45xample.com"],
+    ids=["zero-width-space", "soft-hyphen", "full-width-domain-letter"],
+)
+async def test_auto_link_never_follows_a_domain_spelling_idna_would_map(
+    db_session: AsyncSession, sso_provider: SsoProvider, spelling: str
+) -> None:
+    """An IdP that checks addresses as strings may let anyone own such a spelling of Alice's address."""
+    _auto_link(sso_provider)
+    user = await _user(db_session, login="prvzwsp", email="prv-zwsp@example.com")
+
+    with pytest.raises(SsoAccountNotProvisionedError):
+        await _resolve(db_session, sso_provider, email=spelling)
+    linked = await db_session.scalar(
+        select(func.count()).select_from(UserIdentity).where(UserIdentity.user_id == user.id)
+    )
+    assert linked == 0
 
 
 async def test_jit_look_alike_of_a_taken_email_is_a_conflict_not_an_error(
@@ -949,7 +969,7 @@ async def test_profile_email_with_a_u_label_is_stored_in_a_labels(
     user = await _user(db_session, login="prvidnprofile", email="prv-idn-old@example.com")
     await link_identity(db_session, user, sso_provider, subject=SUB)
 
-    await _resolve(db_session, sso_provider, email="prv-idn-new@B\u00dcCHER.example")
+    await _resolve(db_session, sso_provider, email="prv-idn-new@B\u00fccher.example")
 
     await db_session.refresh(user)
     assert user.email == "prv-idn-new@xn--bcher-kva.example"
@@ -964,3 +984,17 @@ async def test_jit_with_a_domain_that_cannot_be_encoded_is_refused_as_missing(
     with pytest.raises(SsoEmailMissingError):
         await _resolve(db_session, sso_provider, email="prv-idn@\u2603.example", preferred_username="prvidnbad")
     assert await _user_count(db_session) == before
+
+
+async def test_auto_link_refuses_a_mailbox_held_in_both_spellings(
+    db_session: AsyncSession, sso_provider: SsoProvider
+) -> None:
+    """A pair the upgrade left unchanged (it would have collided): neither account is picked."""
+    _auto_link(sso_provider)
+    await _user(db_session, login="prvidnpaira", email="prv-idn-pair@xn--bcher-kva.example")
+    await _user(db_session, login="prvidnpairu", email="prv-idn-pair@b\u00fccher.example")
+
+    for claimed in ("prv-idn-pair@xn--bcher-kva.example", "prv-idn-pair@b\u00fccher.example"):
+        with pytest.raises(SsoAccountNotProvisionedError):
+            await _resolve(db_session, sso_provider, email=claimed)
+    assert await _identity_count(db_session) == 0

@@ -253,6 +253,27 @@ async def test_new_address_is_stored_with_its_domain_in_a_labels(
     assert user.email == "Emc-Idn-New@xn--bcher-kva.example"
 
 
+async def test_a_change_asked_for_before_the_upgrade_is_stored_in_a_labels(
+    auth_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """A pending row may still hold the Unicode domain: confirming it stores the A-labels."""
+    user: User = auth_client.state.user  # type: ignore[attr-defined]
+    _resp, [mail] = await _request(auth_client, "emc-idn-pending@xn--bcher-kva.example")
+    row = await db_session.scalar(
+        select(EmailChangeToken).where(EmailChangeToken.user_id == user.id, EmailChangeToken.invalidated_at.is_(None))
+    )
+    assert row is not None
+    row.new_email = "emc-idn-pending@b\u00fccher.example"
+    await db_session.flush()
+
+    with patch(DELAY):
+        confirmed = await auth_client.post(CONFIRM, json={"token": _token_in(mail)})
+
+    assert confirmed.status_code == 200, confirmed.text
+    await db_session.refresh(user)
+    assert user.email == "emc-idn-pending@xn--bcher-kva.example"
+
+
 async def test_address_with_a_domain_that_cannot_be_encoded_is_refused(auth_client: AsyncClient) -> None:
     resp, mails = await _request(auth_client, "emc-idn@\u2603.example")
     assert resp.status_code == 422, resp.text

@@ -73,7 +73,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
-from specivo.core.email_address import email_matches, email_taken_by, same_stored_address, stored_email
+from specivo.core.email_address import (
+    email_matches_spelling,
+    email_taken_by,
+    same_stored_address,
+    same_stored_spelling,
+    stored_email,
+)
 from specivo.core.utils import utcnow
 from specivo.models.scim import ScimResource
 from specivo.models.sso import SsoProvider, UserIdentity
@@ -249,9 +255,13 @@ async def users_with_address(db: AsyncSession, email: str) -> list[User]:
     ``lower()`` under the database's collation would fold U+212A KELVIN SIGN
     to ``k`` (and glibc U+0130 to ``i``), so an IdP-verified look-alike would
     reach someone else's account; see :mod:`specivo.core.email_address`.
+    ``email`` is in its stored form; an account the upgrade left with the
+    Unicode spelling of its domain (it collided with another) is found too, so
+    two accounts holding one mailbox give two matches, never a silent pick.
     """
-    candidates = (await db.execute(select(User).where(email_matches(User.email, email)))).scalars().all()
-    return [user for user in candidates if same_stored_address(user.email, email)]
+    stmt = select(User).where(email_matches_spelling(User.email, email))
+    candidates = (await db.execute(stmt)).scalars().all()
+    return [user for user in candidates if same_stored_spelling(user.email, email)]
 
 
 async def _email_taken(db: AsyncSession, email: str, *, except_user_id: int | None = None) -> bool:
@@ -495,7 +505,7 @@ async def _scim_link_target(
     username = _text_claim(claims, provider, "username_claim", 255)
     conditions = []
     if email is not None:
-        conditions.append(email_matches(User.email, email))
+        conditions.append(email_matches_spelling(User.email, email))
     if username is not None:
         conditions.append(func.lower(ScimResource.user_name) == username.lower())
     if not conditions:
@@ -503,7 +513,7 @@ async def _scim_link_target(
     matches = await scim_users(or_(*conditions))
     if not matches:
         return None
-    confirmed = [m for m in matches if email is not None and same_stored_address(m.email, email)]
+    confirmed = [m for m in matches if email is not None and same_stored_spelling(m.email, email)]
     if len(matches) != 1 or len(confirmed) != 1:
         # The username claim names a provisioned account the trusted, verified
         # email does not confirm (no email, another one, an untrusted one): a

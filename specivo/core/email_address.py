@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from sqlalchemy import ColumnElement, String, func, literal
+from sqlalchemy import ColumnElement, String, func, literal, or_
 
 try:  # IDNA 2008 with UTS #46 (installed with httpx); without it a Unicode domain is none.
     import idna as _idna
@@ -102,21 +102,65 @@ def _split_address(value: str) -> tuple[str, str] | None:
 
 
 def stored_email(value: str) -> str | None:
-    """*value* as an account stores it: the local part exactly as given, the domain in lower-case A-labels.
+    """*value* as an account stores it: the local part as given, the domain in lower-case A-labels.
 
     One mailbox then has one stored form, whether it came with a Unicode domain
     (``user@bücher.example``) or its IDNA form (``user@xn--bcher-kva.example``),
     so the unique index on ``lower(email)`` and :func:`email_matches` see the
-    two as one address. None when *value* is no address or its domain cannot be
-    IDNA-encoded (or its A-labels make it longer than :data:`STORED_MAX`): the
-    caller refuses it as an invalid address. Never lower-cases or
-    NFC-normalizes the local part (NFC maps U+212A to ``K``).
+    two as one address. None when *value* is no address, or its domain is not
+    written exactly as IDNA labels (see :func:`_written_as_labels`), or its
+    A-labels make it longer than :data:`STORED_MAX`: the caller refuses it as
+    an invalid address. This function never folds the local part; a caller that
+    validates with ``EmailStr`` first gets that validator's NFC form of it.
     """
-    parts = _split_address(value)
-    if parts is None:
+    text = value.strip()
+    if text.startswith("<") and text.endswith(">"):
+        text = text[1:-1]
+    raw_domain = _domain_part(text)
+    parts = _split_address(text)
+    if parts is None or raw_domain is None or not _written_as_labels(raw_domain, parts[1]):
         return None
     stored = f"{parts[0]}@{parts[1]}"
     return stored if len(stored) <= STORED_MAX else None
+
+
+def _written_as_labels(raw: str, encoded: str) -> bool:
+    """Whether *raw* is *encoded* (its A-labels) as written: ASCII case aside, nothing UTS #46 mapped.
+
+    UTS #46 maps full-width letters, U+212A, soft hyphens and zero-width
+    characters onto ASCII and drops a trailing dot. An identity provider that
+    checks addresses as strings would let a person own such a spelling of
+    someone else's address; it must not then select that account here.
+    """
+    if raw != raw.strip() or raw.endswith("."):
+        return False
+    if raw.isascii():
+        return True
+    if _idna is None:
+        return False
+    try:
+        decoded = _idna.decode(encoded)
+    except _idna.IDNAError, UnicodeError, ValueError:
+        return False
+    return decoded == ascii_lower(raw)
+
+
+def address_spellings(stored: str) -> tuple[str, ...]:
+    """*stored* and, when its domain has A-labels, the same address with U-labels.
+
+    The upgrade that moved stored domains to A-labels leaves an account
+    unchanged when its rewrite would collide with another one, so a mailbox may
+    still be held in both spellings. Selection looks for both and refuses when
+    it finds more than one account.
+    """
+    local, _at, domain = stored.rpartition("@")
+    if "xn--" not in domain or _idna is None:
+        return (stored,)
+    try:
+        unicode_domain = _idna.decode(domain)
+    except _idna.IDNAError, UnicodeError, ValueError:
+        return (stored,)
+    return (stored, f"{local}@{unicode_domain}") if unicode_domain != domain else (stored,)
 
 
 def email_lookup_key(value: str) -> str:
@@ -177,6 +221,16 @@ def email_matches(column: Any, address: str) -> ColumnElement[bool]:
     return func.lower(column.collate("C")) == ascii_lower(address)
 
 
+def email_matches_spelling(column: Any, stored: str) -> ColumnElement[bool]:
+    """SQL: :func:`email_matches` for any of :func:`address_spellings` of *stored*."""
+    return or_(*(email_matches(column, spelling) for spelling in address_spellings(stored)))
+
+
+def same_stored_spelling(value: str, stored: str) -> bool:
+    """:func:`same_stored_address` against any of :func:`address_spellings` of *stored*."""
+    return any(same_stored_address(value, spelling) for spelling in address_spellings(stored))
+
+
 def email_taken_by(column: Any, address: str) -> ColumnElement[bool]:
     """SQL: *column* holds *address* or a look-alike of it, by the expression of the unique address index.
 
@@ -193,13 +247,16 @@ __all__ = [
     "DOMAIN_MAX",
     "LABEL_MAX",
     "STORED_MAX",
+    "address_spellings",
     "ascii_lower",
     "ascii_lower_or_none",
     "email_lookup_key",
     "email_matches",
+    "email_matches_spelling",
     "email_taken_by",
     "normalize_domain",
     "same_address",
     "same_stored_address",
+    "same_stored_spelling",
     "stored_email",
 ]

@@ -7,6 +7,7 @@ from sqlalchemy.dialects import postgresql
 
 from specivo.core.email_address import (
     STORED_MAX,
+    address_spellings,
     ascii_lower,
     email_lookup_key,
     email_matches,
@@ -75,11 +76,11 @@ def test_email_taken_by_uses_the_index_expression_on_both_sides() -> None:
         ("Kate@B\u00fccher.Example", "Kate@xn--bcher-kva.example"),
         ("Kate@XN--BCHER-KVA.example", "Kate@xn--bcher-kva.example"),
         ("kate@xn--bcher-kva.example", "kate@xn--bcher-kva.example"),
-        ("Kate@Example.COM.", "Kate@example.com"),
+        ("Kate@Example.COM", "Kate@example.com"),
         (f"{KELVIN}ate@example.com", f"{KELVIN}ate@example.com"),
         ('"a@b"@b\u00fccher.example', '"a@b"@xn--bcher-kva.example'),
     ],
-    ids=["u-label", "a-label-upper", "a-label", "ascii-case-trailing-dot", "kelvin-local-kept", "quoted-local"],
+    ids=["u-label", "a-label-upper", "a-label", "ascii-case", "kelvin-local-kept", "quoted-local"],
 )
 def test_stored_email_writes_the_domain_in_a_labels_and_keeps_the_local_part(value: str, stored: str) -> None:
     assert stored_email(value) == stored
@@ -87,10 +88,35 @@ def test_stored_email_writes_the_domain_in_a_labels_and_keeps_the_local_part(val
 
 @pytest.mark.parametrize(
     "value",
-    ["kate@\u2603.example", "kate@a\u200db.example", "no-address", "@example.com", "kate@"],
-    ids=["symbol-domain", "zero-width-joiner", "no-at", "no-local", "no-domain"],
+    [
+        "kate@\u2603.example",
+        "kate@a\u200db.example",
+        "kate@exa\u200bmple.com",
+        "kate@ex\u00adample.com",
+        "kate@\uff45xample.com",
+        f"kate@exa{KELVIN}ple.com",
+        "kate@B\u00dcCHER.example",
+        "kate@example.com.",
+        "no-address",
+        "@example.com",
+        "kate@",
+    ],
+    ids=[
+        "symbol-domain",
+        "zero-width-joiner",
+        "zero-width-space",
+        "soft-hyphen",
+        "full-width-letter",
+        "kelvin-in-domain",
+        "non-ascii-upper-case",
+        "trailing-dot",
+        "no-at",
+        "no-local",
+        "no-domain",
+    ],
 )
-def test_stored_email_is_none_when_the_domain_cannot_be_encoded(value: str) -> None:
+def test_stored_email_is_none_unless_the_domain_is_written_as_idna_labels(value: str) -> None:
+    """UTS #46 would map these onto another address; an IdP comparing strings could hand one out."""
     assert stored_email(value) is None
 
 
@@ -104,3 +130,9 @@ def test_stored_email_is_none_when_the_a_labels_do_not_fit_the_column() -> None:
 def test_email_lookup_key_finds_either_idna_form() -> None:
     assert email_lookup_key(" Kate@B\u00fccher.example ") == email_lookup_key("KATE@xn--bcher-kva.example")
     assert email_lookup_key("Not An Address") == "not an address"
+
+
+def test_address_spellings_add_the_u_label_form_only_for_a_labels() -> None:
+    assert address_spellings("kate@xn--bcher-kva.example") == ("kate@xn--bcher-kva.example", "kate@b\u00fccher.example")
+    assert address_spellings("kate@example.com") == ("kate@example.com",)
+    assert address_spellings("kate@xn--zz.example") == ("kate@xn--zz.example",)
