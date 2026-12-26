@@ -309,6 +309,8 @@ class InboundReplyTombstone(Base):
             "handler", "sender_user_id", "dedupe_key", name="uq_inbound_reply_tombstones_handler_sender_key"
         ),
         Index("ix_inbound_reply_tombstones_processed_at", "processed_at"),
+        # The cascade from users needs an index that leads with the column; the unique key does not.
+        Index("ix_inbound_reply_tombstones_sender_user_id", "sender_user_id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
