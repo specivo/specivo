@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -104,6 +106,26 @@ class WatcherService:
                 stmt = stmt.where(visible)
         result = await session.execute(stmt)
         return list(result.scalars().all())
+
+    async def watch_many(self, session: AsyncSession, issue: Issue, user_ids: Sequence[int]) -> list[int]:
+        """Subscribe those of *user_ids* who may see *issue*, in one insert; returns who now watches.
+
+        For a system writer (issue mirroring) choosing watchers for a new issue:
+        nobody acts for an agent here, so there is no agent guard. Existing
+        watchers stay as they are.
+        """
+        if not user_ids:
+            return []
+        from specivo.services.issue_service import IssueService
+
+        viewers = [user.id for user in await IssueService().users_who_can_view(session, issue, list(user_ids))]
+        if viewers:
+            await session.execute(
+                pg_insert(Watcher)
+                .values([{"issue_id": issue.id, "wiki_page_id": None, "user_id": uid} for uid in viewers])
+                .on_conflict_do_nothing(index_elements=["issue_id", "user_id"])
+            )
+        return viewers
 
     async def auto_watch(self, session: AsyncSession, issue: Issue, user: User) -> None:
         """Auto-subscribe a user to an issue (called on create and assignment).

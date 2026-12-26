@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -805,6 +805,8 @@ class IssueService:
         recurring_pattern_id: int | None = None,
         original_occurrence_at: datetime | None = None,
         checks: CreateChecks = ALL_CHECKS,
+        watch_author: bool = True,
+        notify_user_ids: Sequence[int] = (),
     ) -> Issue:
         """Create an issue with an atomic per-project sequence number.
 
@@ -827,6 +829,11 @@ class IssueService:
         *checks* (:class:`CreateChecks`) turns single checks off for callers
         that keep history or a template saved earlier; every other caller
         keeps the default, all on.
+
+        *watch_author* False keeps a system author (``$git`` mirroring an
+        issue) from watching what it created. *notify_user_ids* are told about
+        the new issue directly (``new_issue``, reason ``mirrored``) by the
+        notification writer, which checks again that each may see it.
         """
         _check_create_input(data, checks)
         await issue_read_rule.require_module_to_create(session, project.id, checked=checks.module)
@@ -921,8 +928,9 @@ class IssueService:
             # Recalculate parent's derived attributes
             await self._nested_set.recalculate_parent_attributes(session, parent)
 
-        # Auto-watch: issue author always watches their own issue
-        await self._watcher_service.auto_watch(session, issue, author)
+        # Auto-watch: the author watches their own issue (a system author does not)
+        if watch_author:
+            await self._watcher_service.auto_watch(session, issue, author)
 
         # Auto-watch: assigned user watches the issue (if assigned at creation)
         if data.assigned_to_id is not None and data.assigned_to_id != author.id:
@@ -951,7 +959,7 @@ class IssueService:
             data.parent_id,
         )
 
-        await domain_events.issue_created(session, issue, author)
+        await domain_events.issue_created(session, issue, author, notify_user_ids=notify_user_ids)
         return issue
 
     async def _validate_create_refs(

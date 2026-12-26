@@ -1,0 +1,327 @@
+"""The worker side of issue mirroring: one Specivo issue per forge issue, per project.
+
+``repository_hooks.process_delivery`` hands an accepted ``issues`` delivery
+here (:func:`process_issue_delivery`), inside its transaction, with the
+delivery row already locked. In order:
+
+1. mirroring is still on and the action is still ``opened``; else the row is
+   ``ignored`` (reason ``mirroring_off``) and its payload dropped;
+2. ``lock_timeout`` 10 s for the rest of the transaction, so a lock held
+   elsewhere becomes a temporary error (55P03) and a retry, not a hung worker;
+3. ``$git`` holds ``add_issues`` in the project; else a permanent error;
+4. **the claim**: ``INSERT INTO mirrored_issues ... ON CONFLICT DO NOTHING
+   RETURNING id`` on ``(project_id, provider, host, external_id)``. At READ
+   COMMITTED a second delivery of the same issue waits on the unique index
+   until the first commits, then finds the row and stops ("already
+   mirrored"); if the first rolled back, the second goes on. A link whose
+   issue was deleted stays (``issue_deleted``), so a redelivery never brings
+   the issue back, and a reconnected repository finds its old links;
+5. the hourly budget of the integration (Valkey, ``rl:issue_mirror:<id>``,
+   ``ISSUE_MIRROR_ISSUES_PER_HOUR``); when it is spent the claim is rolled
+   back with the rest and the row waits for the window
+   (``repository_delivery_retry.DeliveryDeferred``), or is dropped past the
+   backlog limit (:func:`wait_or_drop`);
+6. the issue, created as ``$git`` through ``IssueService.create``: the
+   safe subject and description (:mod:`.text`), the tracker's default status,
+   the default assignee if ``$git`` may assign them
+   (``interim.UNASSIGNABLE_ASSIGNEE_LEAVES_UNASSIGNED``), the privacy of
+   :func:`~.settings.effective_private`, the notify list told directly, and
+   ``$git`` not watching it;
+7. the link row gets the issue; ``issue_source_refs`` gets
+   ``(github, owner/repo#8)``; the notify list watches the issue.
+
+The lock order is the delivery row, then the link row's index entry, then the
+project row (the issue sequence), the same for every delivery, so two workers
+never wait on each other in a circle.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.core.config import get_settings
+from specivo.core.constants import ISSUE_MIRROR_BACKLOG_MAX
+from specivo.core.exceptions import PermissionDeniedError
+from specivo.core.utils import utcnow
+from specivo.hooks.providers import ForgeIssueEvent, get_provider
+from specivo.models.issue_mirror import LINK_ISSUE_DELETED, MirroredIssue
+from specivo.models.issue_source_ref import IssueSourceRef
+from specivo.models.project import Project
+from specivo.models.repository import DELIVERY_IGNORED, DELIVERY_PROCESSED, RepositoryIntegration
+from specivo.models.user import User
+from specivo.schemas.repository import IssueMirrorSettings
+from specivo.services import repository_delivery_retry as retry
+from specivo.services.issue_mirror import interim
+from specivo.services.issue_mirror import text as mirror_text
+from specivo.services.issue_mirror.intake import MIRRORED_ACTIONS, REASON_MIRRORING_OFF, REASON_NOT_AN_ISSUE
+from specivo.services.issue_mirror.settings import effective_private, mirror_settings, mirroring_enabled
+
+if TYPE_CHECKING:
+    from specivo.services.repository_hooks import ProcessResult
+
+logger = logging.getLogger(__name__)
+
+#: Valkey key prefix of the hourly budget: ``rl:issue_mirror:<integration id>``.
+BUDGET_PREFIX = "issue_mirror"
+_HOUR = 3600
+#: The event name GitHub sends issue deliveries under.
+ISSUES_EVENT = "issues"
+
+REASON_ALREADY_MIRRORED = "already_mirrored"
+REASON_ISSUE_DELETED = "issue_deleted"
+REASON_MIRRORED = "mirrored"
+
+
+async def process_issue_delivery(
+    session: AsyncSession, integration: RepositoryIntegration, payload: dict[str, Any]
+) -> ProcessResult:
+    """Mirror one ``issues`` delivery (module docstring); returns the ``ProcessResult`` for the delivery log."""
+    from specivo.services.repository_hooks import ProcessResult
+
+    block = mirror_settings(integration)
+    event = get_provider(integration.provider).parse_issue(payload)
+    if block is None or not mirroring_enabled(integration):
+        return ProcessResult(
+            DELIVERY_IGNORED,
+            "Issue mirroring was turned off before this delivery was processed.",
+            reason=REASON_MIRRORING_OFF,
+            clear_payload=True,
+        )
+    if event is None or event.action not in MIRRORED_ACTIONS:
+        return ProcessResult(
+            DELIVERY_IGNORED,
+            "The payload does not describe an opened issue.",
+            reason=REASON_NOT_AN_ISSUE,
+            clear_payload=True,
+        )
+    host = mirror_text.mirror_host(integration.provider, integration.repo_url)
+    if host is None:
+        raise ValueError("The repository address has no host")
+    await session.execute(text("SELECT set_config('lock_timeout', '10s', true)"))
+    git, project = await _git_and_project(session, integration)
+    facts = mirror_text.facts(event, host, integration.repo_full_name)
+
+    link_id = await _claim(session, integration, event, facts)
+    if link_id is None:
+        return await _already_mirrored(session, integration, event, host)
+    await _spend_budget(integration.id)
+
+    issue, unassigned = await _create_issue(session, integration, project, block, git, event, facts)
+    await session.execute(
+        update(MirroredIssue)
+        .where(MirroredIssue.id == link_id)
+        .values(issue_id=issue.id)
+        .execution_options(synchronize_session=False)
+    )
+    ref = f"{integration.repo_full_name}#{event.number}"
+    await session.execute(
+        pg_insert(IssueSourceRef)
+        .values(
+            issue_id=issue.id,
+            source_system=integration.provider,
+            ref=ref[:255],
+            label=f"{mirror_text.provider_label(integration.provider)} {ref}"[:300],
+            is_primary=True,
+        )
+        .on_conflict_do_nothing()
+    )
+    if block.notify_user_ids:
+        from specivo.services.watcher_service import WatcherService
+
+        await WatcherService().watch_many(session, issue, block.notify_user_ids)
+    return ProcessResult(
+        DELIVERY_PROCESSED,
+        _detail(issue.display_key, ref, unassigned=unassigned, url_differed=facts.url_differed),
+        reason=REASON_MIRRORED,
+        clear_payload=True,
+        mirrored_images=(integration.id, issue.description) if issue.description else None,
+    )
+
+
+def _detail(key: str, ref: str, *, unassigned: bool, url_differed: bool) -> str:
+    parts = [f"Created {key} from {ref}."]
+    if unassigned:
+        parts.append("The default assignee can no longer be assigned issues here, so it was left unassigned.")
+    if url_differed:
+        parts.append("The payload's issue link did not match the repository; Specivo built its own.")
+    return " ".join(parts)
+
+
+async def _git_and_project(session: AsyncSession, integration: RepositoryIntegration) -> tuple[User, Project]:
+    """``$git`` and the project; a permanent error when ``$git`` may not add issues there."""
+    from specivo.services.permission_service import Permission, check_permission
+    from specivo.services.repository_hooks import get_git_user
+
+    git = await get_git_user(session)
+    project = await session.get(Project, integration.project_id)
+    if project is None:  # pragma: no cover - the integration is deleted with its project
+        raise ValueError("The project of the integration is gone")
+    if not await check_permission(git, project.id, Permission.ADD_ISSUES, session):
+        raise PermissionDeniedError("$git may not add issues in this project; save the mirror settings again")
+    return git, project
+
+
+async def _claim(
+    session: AsyncSession,
+    integration: RepositoryIntegration,
+    event: ForgeIssueEvent,
+    facts: mirror_text.MirrorFacts,
+) -> int | None:
+    """Insert the link row; its id, or None when the issue was mirrored into this project before."""
+    stmt = (
+        pg_insert(MirroredIssue)
+        .values(
+            project_id=integration.project_id,
+            integration_id=integration.id,
+            provider=integration.provider,
+            host=facts.host,
+            external_repo_id=event.repo_id,
+            external_id=event.external_id,
+            external_number=event.number,
+            repo_full_name=integration.repo_full_name,
+            external_url=facts.url,
+            reporter_login=facts.reporter_login,
+            reporter_association=facts.reporter_association,
+            external_state=(event.state or "")[:20] or None,
+            provider_updated_at=event.updated_at,
+        )
+        .on_conflict_do_nothing(index_elements=["project_id", "provider", "host", "external_id"])
+        .returning(MirroredIssue.id)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def _already_mirrored(
+    session: AsyncSession, integration: RepositoryIntegration, event: ForgeIssueEvent, host: str
+) -> ProcessResult:
+    from specivo.services.repository_hooks import ProcessResult
+
+    row = (
+        await session.execute(
+            select(MirroredIssue.issue_id, MirroredIssue.link_state).where(
+                MirroredIssue.project_id == integration.project_id,
+                MirroredIssue.provider == integration.provider,
+                MirroredIssue.host == host,
+                MirroredIssue.external_id == event.external_id,
+            )
+        )
+    ).one_or_none()
+    ref = f"{integration.repo_full_name}#{event.number}"
+    if row is None or row.issue_id is None or row.link_state == LINK_ISSUE_DELETED:
+        return ProcessResult(
+            DELIVERY_PROCESSED,
+            f"{ref} was mirrored before and its issue was deleted; it is not created again.",
+            reason=REASON_ISSUE_DELETED,
+            clear_payload=True,
+        )
+    from specivo.models.issue import Issue
+
+    key = await session.scalar(
+        select(func.concat(Issue.project_key, "-", Issue.sequence_number)).where(Issue.id == row.issue_id)
+    )
+    return ProcessResult(
+        DELIVERY_PROCESSED, f"{ref} is already mirrored as {key}.", reason=REASON_ALREADY_MIRRORED, clear_payload=True
+    )
+
+
+async def _spend_budget(integration_id: int) -> None:
+    """Spend one of the integration's issues this hour; else ``DeliveryDeferred`` until the window opens."""
+    settings = get_settings()
+    if not settings.rate_limit_enabled:
+        return
+    from specivo.core.rate_limit import RateLimiter
+
+    limiter = RateLimiter(BUDGET_PREFIX, settings.issue_mirror_issues_per_hour, _HOUR)
+    allowed, _remaining, retry_after = await limiter.check(str(integration_id))
+    if not allowed:
+        wait = max(int(retry_after), 1)
+        logger.info("Repository %d mirrored its hourly limit of issues; the next waits %ds", integration_id, wait)
+        raise retry.DeliveryDeferred(
+            utcnow() + timedelta(seconds=wait),
+            f"The hourly limit of {settings.issue_mirror_issues_per_hour} mirrored issues is reached; "
+            f"this one waits about {wait // 60 + 1} min.",
+        )
+
+
+async def _create_issue(
+    session: AsyncSession,
+    integration: RepositoryIntegration,
+    project: Project,
+    block: IssueMirrorSettings,
+    git: User,
+    event: ForgeIssueEvent,
+    facts: mirror_text.MirrorFacts,
+) -> tuple[Any, bool]:
+    """Create the issue as ``$git``; also whether the default assignee had to be left out."""
+    from specivo.schemas.issue import IssueCreate
+    from specivo.services.issue_assignees import assignable_or_none
+    from specivo.services.issue_service import CreateChecks, IssueService
+
+    if block.tracker_id is None:  # pragma: no cover - the settings model requires it while enabled
+        raise ValueError("No tracker is set for mirrored issues")
+    assignee_id = block.assignee_id
+    unassigned = False
+    if assignee_id is not None:
+        assignee_id = await assignable_or_none(session, project, assignee_id, git)
+        unassigned = assignee_id is None
+        if unassigned and not interim.UNASSIGNABLE_ASSIGNEE_LEAVES_UNASSIGNED:
+            raise ValueError("The default assignee cannot be assigned issues in this project")
+    data = IssueCreate(
+        project_key=project.key,
+        tracker_id=block.tracker_id,
+        subject=mirror_text.subject(event, integration.provider),
+        description=mirror_text.description(event, facts.url, integration.provider),
+        assigned_to_id=assignee_id,
+        is_private=effective_private(block, integration, project, repository_private=event.repo_private),
+    )
+    issue = await IssueService().create(
+        session,
+        project,
+        data,
+        git,
+        # Privacy was authorised when the settings were saved; the assignee was checked just above;
+        # the issue starts in the tracker's default status, which $git's role needs no transition for.
+        checks=CreateChecks(privacy_permission=False, assignee=False, workflow=False),
+        watch_author=False,
+        notify_user_ids=_named_recipients(block, assignee_id),
+    )
+    return issue, unassigned
+
+
+def _named_recipients(block: IssueMirrorSettings, assignee_id: int | None) -> list[int]:
+    """Who hears about the new issue by name, past the agent-activity filter: the notify list, and the assignee.
+
+    The assignee's row keeps its stronger reason (``assigned``); being named
+    only lifts the filter (``interim.ASSIGNEE_SKIPS_AGENT_FILTER``).
+    """
+    named = list(block.notify_user_ids)
+    if assignee_id is not None and interim.ASSIGNEE_SKIPS_AGENT_FILTER:
+        named.append(assignee_id)
+    return list(dict.fromkeys(named))
+
+
+async def backlog_full(session: AsyncSession, integration_id: int, event: str) -> bool:
+    """Whether the integration already has ``ISSUE_MIRROR_BACKLOG_MAX`` other *event* deliveries waiting."""
+    waiting = await retry.waiting_count(session, integration_id, event, cap=ISSUE_MIRROR_BACKLOG_MAX + 1)
+    # The row being deferred is still accepted and counted.
+    return waiting - 1 >= ISSUE_MIRROR_BACKLOG_MAX
+
+
+async def wait_or_drop(
+    session: AsyncSession, delivery_pk: int, integration_id: int, event: str, wait: retry.DeliveryDeferred
+) -> retry.Outcome:
+    """A deferred row waits for ``wait.until``; past the backlog limit it is dropped without its payload."""
+    if await backlog_full(session, integration_id, event):
+        return await retry.drop(
+            session,
+            delivery_pk,
+            "Too many issues wait for the hourly limit; this one was dropped. Redeliver it on the forge later.",
+            retry.REASON_BACKLOG_FULL,
+        )
+    return await retry.defer(session, delivery_pk, wait)
