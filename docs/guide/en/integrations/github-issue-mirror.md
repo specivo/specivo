@@ -1,5 +1,5 @@
 ---
-description: Create a Specivo issue for every new issue in a GitHub repository — the webhook, the Mirror issues panel, who is told, private issues, limits, and what the outsider's text can and cannot do.
+description: "Create a Specivo issue for every new issue in a GitHub repository: the webhook, the Mirror issues panel, who is told, private issues, limits, and what the outsider's text can and cannot do."
 ---
 
 # Mirror issues from GitHub
@@ -32,21 +32,23 @@ In this version:
 Labels, assignees and milestones on GitHub are not copied. The Specivo issue gets the tracker,
 assignee and privacy you set in the panel below.
 
-The author of a mirrored issue is the `$git` service account, not a person: a GitHub login says
-nothing about who someone is in Specivo. The issue page shows the GitHub reporter as text instead.
+The author of a mirrored issue is the **Git** service account (`$git`), not a person: a GitHub
+login says nothing about who someone is in Specivo. The issue page shows the GitHub reporter as
+text instead.
 
 ![The On GitHub row in an issue's sidebar](../../assets/img/github-issue-mirror-sidebar.webp)
 
 ## Set it up
 
-You need the **Manage project** permission. If the repository is not connected yet,
+You need the **Manage project settings** permission. If the repository is not connected yet,
 [connect it](repositories.md#connect-a-repository) first.
 
 ### In Specivo
 
 1. Open the project's **Settings → Repositories**.
 2. On the GitHub repository's row, click **Mirror issues**.
-3. Tick **Create an issue here for each new issue on GitHub**.
+3. Tick **Create an issue here for each new issue on GitHub**. The first time, this also puts you
+   on the list of **People to tell**.
 4. Choose a **Tracker**, and fill in the other fields (see [The panel](#the-panel)).
 5. Click **Save**.
 
@@ -62,35 +64,40 @@ The repository's webhook must send **Issues** events as well:
    individual events** and tick **Issues** (or choose **Send me everything**).
 3. Save the webhook.
 
-GitHub must be able to reach your Specivo instance at the webhook URL. A login in front of Specivo
-does not get in the way, but a firewall that keeps GitHub out does. The `ping` GitHub sends when a
-webhook is created shows in the delivery log as *Processed: Ping received* when it got through. See
-[Set up the webhook on the forge](repositories.md#set-up-the-webhook-on-the-forge).
+GitHub must be able to reach your Specivo instance at the webhook URL. Specivo's own sign-in does
+not get in the way, but a firewall, or a proxy login in front of the hook URL, does. The `ping`
+GitHub sends when a webhook is created shows in the delivery log as *Processed: Ping received* when
+it got through. See [Set up the webhook on the forge](repositories.md#set-up-the-webhook-on-the-forge).
 
 Until mirroring is turned on, issue events are answered and listed in the delivery log as
-*Ignored: Issue mirroring is off for this repository; nothing was stored.*
+*Ignored: Issue mirroring is off for this repository; nothing was stored.* To bring in an issue
+that was opened while mirroring was off, turn mirroring on, then redeliver that issue's `opened`
+delivery from GitHub.
 
 ## The panel
 
 | Field | What it does |
 |---|---|
 | **Create an issue here for each new issue on GitHub** | Turns mirroring on or off for this repository. Turning it off keeps the other settings. |
-| **Tracker** | Required. The tracker of the new issues. A tracker that has required fields in this project is refused, because a mirrored issue cannot fill them in. |
-| **Assign new issues to** | Optional. The person who gets each new issue. `$git` must be allowed to assign issues to them. |
-| **People to tell** | Up to **20 people**. Each gets a notification and an e-mail, and watches the new issue. The hint under the field counts them, for example *2 of 20 people*. |
+| **Tracker** | Required. The tracker of the new issues. It needs a default status, and a tracker that has required fields in this project is refused, because a mirrored issue cannot fill them in. |
+| **Assign new issues to** | Optional. The person who gets each new issue. Git must be allowed to assign issues to them. |
+| **People to tell** | Up to **20 people**. Each gets a notification (and an e-mail, by their notification settings), and watches the new issue. The hint under the field counts them, for example *2 of 20 people*. |
 | **Create as private issues** | Off by default. See [Private issues](#private-issues). |
 
-The panel also repeats the two steps on GitHub, and shows how mirroring is doing:
+While the box is ticked, the panel also repeats the two steps on GitHub. Below them it shows how
+mirroring is doing:
 
 | Line | Meaning |
 |---|---|
 | **Last issue** | The latest mirrored issue **you may see**, and when it was created. Someone who may not see private issues sees the latest one they can open, not a newer private one. *None yet* when there is none. |
-| **Last failure** | When the last delivery failed and why, in words. |
-| **Waiting to be processed** | Issues waiting for the hourly limit. See [Limits](#limits). |
-| **Dropped in the last 30 days, because too many were waiting** | Issues that were not mirrored because the queue was full. |
+| **Last failure** | Shown after a failure: when the last delivery failed, and whether it will be tried again. The delivery log has the cause. |
+| **Waiting to be processed** | Shown when issue deliveries wait: for the hourly limit (see [Limits](#limits)), for another attempt, or in the queue. |
+| **Dropped in the last 30 days, because too many were waiting** | Shown when issues were not mirrored because the queue was full. |
 
 **Delivery log** opens the repository's [delivery log](#in-the-delivery-log); **Close** closes the
 panel without saving.
+
+The project's issue tracking must be on; otherwise the save asks you to turn it on first.
 
 ### People you cannot choose
 
@@ -101,15 +108,17 @@ person who is refused gets a mark on their chip and a message under the field:
 |---|---|---|
 | *… is an agent or a service account. Only people can be told.* | Agents and service accounts get no e-mail. | Remove them. |
 | *… cannot see issues in this project.* | They are not a member, or their role does not show issues. | Remove them, or make them a member. |
-| *… may not see other people's private issues, and these issues are private.* | The issues will be private, and they lack the permission. | Remove them, or give them a role with **View private issues of others**. |
+| *… may not see other people's private issues, and these issues are private.* | The issues will be private, and they cannot open them. | Remove them, or give them a role with **View private issues of others**. |
 | *… is no longer an active person you can see.* | The account is locked or deleted, or you may not see it. | Remove them. |
+| *This person is no longer an active person you can see. Choose someone else, or nobody.* | The same, for **Assign new issues to**. | Choose someone else. |
 | *This tracker has required fields in this project…* | The tracker cannot be used. | Choose another tracker. |
 
 ### The Unknown person chip
 
-A person someone else put on the list, whom you may not see or who is no longer active, shows as
-**Unknown person**. Specivo does not tell you who it is. Remove the chip before you save: a list that
-still holds it is refused.
+A person you may not see, or a deleted account, shows as **Unknown person**: Specivo does not tell
+you who someone else put on the list. Remove the chip before you save, because a list that still
+holds it is refused. A locked person you can see keeps their name, and the save refuses them with
+the message above.
 
 ![An Unknown person chip in People to tell](../../assets/img/github-issue-mirror-unknown-person.webp)
 
@@ -121,11 +130,10 @@ mirrored issue can be opened only by:
 - the person in **Assign new issues to**;
 - administrators;
 - members whose role has the project permission **View private issues of others** (the built-in
-  Manager role has it). See [Roles and permissions](../install/roles.md#permissions).
+  Manager role has it) and shows all issues. See [Roles and permissions](../install/roles.md#permissions).
 
-Everyone in **People to tell** must be able to open the issues, so with private issues each of
-them needs that permission too, or the save is refused. Changing the box away from the tracker's
-own default needs the permission to set issues private.
+Everyone in **People to tell** must be one of these, or the save is refused. Changing the box away
+from the tracker's own default needs the **Make issues private** permission.
 
 ### A private repository feeding a public project
 
@@ -135,7 +143,9 @@ note *Always on for this repository: it is private, and this project is public.*
 above the form.
 
 Specivo learns that the repository is private from GitHub's first delivery, so the warning appears
-only after GitHub has sent something.
+only after GitHub has sent something. The first mirrored issue is private all the same. Save the
+panel again after that first delivery, so that **People to tell** is checked against private
+issues: someone who cannot open them would not be told.
 
 ![The panel for a private repository connected to a public project](../../assets/img/github-issue-mirror-private-repo.webp)
 
@@ -145,15 +155,17 @@ Anyone on the internet can open an issue in a public repository, so Specivo trea
 description as someone else's text:
 
 - **It is marked.** The sidebar shows **Reported by** with a **GitHub** badge, which screen readers
-  read as *Someone outside the project, writing on GitHub*. The MCP tools that AI agents use mark
-  the issue with `[written by an outside user]`.
+  read as *Someone outside the project, writing on GitHub*. The MCP tools that AI agents use say so
+  too: an issue's details name where it was mirrored from and that an outside user wrote it, issue
+  lists add `[written by an outside user]`, and JSON answers carry `written_by_outside_user`.
 - **Mentions tell no one.** An `@login` in the title or description does not notify anybody, and
-  issue keys and words such as "fixes" do nothing.
+  issue keys and words such as "fixes" trigger no commands.
 - **Links are built by Specivo.** The links to the GitHub issue and the reporter's profile are made
   from the repository's address, not taken from the payload.
 - **Images follow the [external images](../install/external-images.md) setting**, like any other
-  image from another site. In the copy mode, Specivo copies the images when it creates the issue, so
-  they are ready before anyone opens it and stay even if they are deleted on GitHub.
+  image from another site. With [**Copied into Specivo**](../install/external-images.md#copy-images-into-specivo),
+  Specivo asks for copies of up to 20 images when it creates the issue, so they are usually ready
+  before anyone opens it and stay even if they are deleted on GitHub.
 - **Markdown is cleaned** the same way as everywhere else in Specivo: scripts and unsafe links are
   removed.
 
@@ -166,15 +178,15 @@ description as someone else's text:
 ## Limits
 
 - **Hourly limit.** One repository mirrors at most **60 issues an hour** by default. Further issues
-  wait for the next hour and are shown as **Waiting to be processed**; they are created in order
+  wait for the next hour and are counted in **Waiting to be processed**; they are created in order
   as the limit allows. The administrator can change the number with `ISSUE_MIRROR_ISSUES_PER_HOUR`
   (see [Configuration](../install/configuration.md#repository-integrations-and-webhooks)). The limit
   is kept in Valkey, so it applies only while `RATE_LIMIT_ENABLED` is on.
 - **Backlog cap.** At most **1,000 issues** of one repository wait at a time. Past that, a new issue
   is dropped without its text and counted in **Dropped in the last 30 days**. Redeliver it from
   GitHub later to mirror it.
-- **One issue per GitHub issue.** A GitHub issue delivered again (for example redelivered by hand)
-  is not mirrored twice.
+- **One issue per GitHub issue.** A second delivery of the same GitHub issue is not mirrored twice.
+  Redelivering a delivery that was already processed changes nothing.
 
 ## In the delivery log
 
@@ -187,13 +199,16 @@ Issue events appear in the repository's
 | … The default assignee can no longer be assigned issues here, so it was left unassigned. | Processed | The issue was created without an assignee. Choose another person in **Assign new issues to**, or give the person back the right to be assigned. |
 | … The payload's issue link did not match the repository; Specivo built its own. | Processed | Normal; the link in the sidebar points to the real repository. |
 | *owner/repo#8* is already mirrored as *ACME-12*. | Processed | The same GitHub issue arrived again. |
-| Issue mirroring is off for this repository; nothing was stored. | Ignored | Turn mirroring on in the panel if you want these issues. |
+| *owner/repo#8* was mirrored before and its issue was deleted; it is not created again. | Processed | Someone deleted the Specivo issue; it stays deleted. |
+| Issue mirroring is off for this repository; nothing was stored. | Ignored | Mirroring is off, or the integration is disabled. Turn it on, then redeliver the issues you want from GitHub. |
 | Issue action *edited* is not mirrored; nothing was stored. | Ignored | Normal: only newly opened issues are mirrored. |
-| Issue mirroring was turned off before this delivery was processed. | Ignored | It was turned off while the issue waited. |
+| The payload does not describe an issue; nothing was stored. | Ignored | A malformed issue event. |
+| Issue mirroring was turned off before this delivery was processed. | Ignored | It was turned off while the issue waited. Turn it on and redeliver the issue. |
 | The hourly limit of *60* mirrored issues is reached; this one waits about *N* min. | Accepted | It is created when its turn comes. |
 | Too many issues wait for the hourly limit; this one was dropped. Redeliver it on the forge later. | Ignored | The [backlog cap](#limits) was reached. |
 | Processing failed: … Attempt *N* of 5 in *S* s. | Accepted | A passing error; it is tried again on its own. |
-| Processing failed: … It is not retried. | Failed | For example, the tracker gained required fields (the panel's **Last failure** then says so), or `$git` may no longer add issues in the project. Fix the panel and save it, then redeliver the issue from GitHub. |
+| Processing failed: AppError (tracker_requires_metadata). It is not retried. | Failed | The tracker gained required fields. Choose another tracker in the panel, save, then redeliver the issue from GitHub. |
+| Processing failed: … It is not retried. | Failed | Another lasting error, for example Git may no longer add issues in the project. Save the panel again, then redeliver the issue from GitHub. |
 | Processing failed: … Gave up after *N* attempts. | Failed | Every attempt failed. Redeliver the issue from GitHub once the cause is fixed. |
 
 ## What's next
