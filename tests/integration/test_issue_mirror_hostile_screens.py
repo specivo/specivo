@@ -12,16 +12,19 @@ import json
 import re
 
 import pytest
+from sqlalchemy import select
 
+from specivo.models.member import Member, MemberRole
 from specivo.models.role import Role
+from specivo.services.anonymous_access_service import set_anonymous_access_enabled, set_anonymous_permissions
 from specivo.services.permission_service import clear_role_cache
+from tests.factories.user import UserFactory
 from tests.fixtures.forge_hooks import issues_payload
 from tests.integration import issue_mirror_support as support
 from tests.integration.issue_mirror_support import (
     block,
     connect,
     deliver,
-    grant,
     login_headers,
     mirrored_issues,
     repositories_path,
@@ -59,7 +62,10 @@ async def _give_private_reader(db, world, user) -> None:
     role = Role(name="Ghm Private reader", permissions=["view_issues", "view_private_issues"], issues_visibility="all")
     db.add(role)
     await db.flush()
-    await grant(db, user, world.project, role)
+    member = (
+        await db.execute(select(Member).where(Member.user_id == user.id, Member.project_id == world.project.id))
+    ).scalar_one()
+    db.add(MemberRole(member_id=member.id, role_id=role.id))
     await db.commit()
     clear_role_cache(db)
 
@@ -97,20 +103,31 @@ class TestSidebarLink:
         assert "<svg onload" not in row and "javascript:" not in row and "‮" not in row
 
     async def test_anonymous_readers_of_a_public_project_see_only_built_links(self, client, db_session, mirror, queued):
-        mirror.project.is_public = True
-        await db_session.commit()
         integration = await connect(client, db_session, mirror)
         payload = issues_payload(html_url="https://evil.example.net/x")
         await deliver(client, db_session, mirror, integration, payload, queued)
-        page = await client.get("/issue/GHMIR-1/")
-        assert page.status_code == 200, page.status_code
-        assert "evil.example.net" not in page.text
-        assert re.findall(r'href="([^"]*)"', _sidebar(page.text))[0] == BUILT_URL
+        admin = UserFactory.build(login="ghm_admin", is_admin=True)
+        db_session.add(admin)
+        mirror.project.is_public = True
+        await db_session.flush()
+        await set_anonymous_permissions(db_session, mirror.project, ["view_issues"], admin)
+        await set_anonymous_access_enabled(db_session, True, admin, confirmed_projects=[mirror.project.key])
+        await db_session.commit()
+        clear_role_cache(db_session)
+        try:
+            page = await client.get("/issue/GHMIR-1/")
+            assert page.status_code == 200, page.status_code
+            assert "evil.example.net" not in page.text
+            assert re.findall(r'href="([^"]*)"', _sidebar(page.text))[0] == BUILT_URL
+        finally:
+            await set_anonymous_access_enabled(db_session, False, admin)
+            await db_session.commit()
 
     async def test_a_private_issue_shows_no_row_to_a_reader_who_may_not_see_it(
         self, client, db_session, mirror, queued
     ):
-        integration = await connect(client, db_session, mirror, mirror_block=block(mirror, private=True))
+        private_block = block(mirror, notify_user_ids=[], private=True)
+        integration = await connect(client, db_session, mirror, mirror_block=private_block)
         await deliver(client, db_session, mirror, integration, issues_payload(title="hiddenmarker"), queued)
         page = await _page(client, mirror.bob, "/issue/GHMIR-1/")
         assert page.status_code in (403, 404)
