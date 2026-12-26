@@ -227,6 +227,54 @@ temporary error is now tried again: up to 5 attempts that actually started, wait
 upgrade. A `failed` delivery is final; a forge redelivery starts it over. Deliveries that still wait
 for a try are never purged by the delivery log's clean-up.
 
+### GitHub issue mirroring (migration `0232`)
+
+A GitHub repository connected on a project's **Repositories** tab can now create a Specivo issue for
+each new GitHub issue (see [Mirror issues from GitHub](../integrations/github-issue-mirror.md)).
+Nothing is mirrored until someone turns it on for a repository. Migration `0232` adds the link table
+and the system role **Issue mirror**, which the Git service account holds while a repository
+mirrors issues; if a role of that name exists already, the new one is called **Issue mirror
+(system)**. The GitHub webhook must also send **Issues** events. One repository mirrors at most
+`ISSUE_MIRROR_ISSUES_PER_HOUR` issues an hour (default 60). Restart `celery-worker` and
+`celery-beat` with the upgrade.
+
+### Incoming mail and replies by e-mail (migrations `0206`, `0226` to `0228`, `0230`)
+
+People can answer issue notifications by e-mail once an administrator sets up incoming mail (see
+[Incoming mail](incoming-mail/index.md)). It is off until it is turned on under **Admin → Incoming
+mail**, and nothing is stored or processed before that. The migrations add the message log, the
+reply address keys, the refusal notices and the source of a comment; they run with the usual
+upgrade. Raw mail is kept under `MAIL_IN_STORAGE_DIR` (default `data/mail_in`, on the data volume),
+and the other limits are the `MAIL_IN_*` settings (see [Incoming mail](configuration.md#incoming-mail)).
+The bundled nginx has a new location, `/api/v1/mail/inbound/`; if you run your own copy of
+`nginx/default.conf` or another proxy in front, see [HTTP source](incoming-mail/http-source.md).
+Restart `celery-beat` with the upgrade: it schedules the mailbox polling and the clean-up.
+
+### Classes and ids in Markdown
+
+Rendered Markdown now keeps only the CSS classes Specivo's own renderer sets; a class written in raw
+HTML is dropped. Code highlighting, Mermaid diagrams and the wiki tables of contents work as before.
+Heading and anchor ids get the prefix `user-content-`, and links inside the same text are updated to
+match. Bookmarks and links from elsewhere to a heading, such as `#install`, need the prefix:
+`#user-content-install`.
+
+### One stored form for email domains (migration `0233`)
+
+Account email addresses are now stored with the domain in lower-case IDNA form (`user@bücher.example`
+is stored as `user@xn--bcher-kva.example`); the part before `@` is kept as written. Both forms of an
+address now count as one, at sign-in, for SSO and SCIM matching, and in the "address already taken"
+checks. Migration `0233` rewrites the stored addresses in batches and never merges accounts. If two
+accounts hold the same mailbox in its two forms, both are left unchanged and the migration log names
+them by user id (`users.email: user X and user Y hold the same mailbox ...`): resolve each pair by hand.
+Until then, SSO and SCIM pick neither account. An address whose domain is not valid IDNA is left as
+it is and logged.
+
+A domain written in Unicode that IDNA would change, such as one with full-width letters, invisible
+characters or a trailing dot, is now refused when it comes in through SSO, SCIM, the admin user form
+or an email change. SSO and SCIM also ignore only the case of ASCII letters when they match an
+address, so a Unicode look-alike, such as the Kelvin sign in place of `k`, is a different address
+(see [Single sign-on](single-sign-on/index.md)).
+
 ## Upgrading to 0.21.0
 
 ### The bundled nginx reads the proxy settings
@@ -2094,14 +2142,3 @@ and a tracker's private default. It never turns the instance-wide anonymous acce
   See [Link to an attachment by filename](../issues/attachments.md#link-to-an-attachment-by-filename).
 - Imported accounts can keep their old passwords. This is off until you list an algorithm in
   `LEGACY_PASSWORD_ALGORITHMS`; see [Configuration](configuration.md#imported-passwords).
-
-### One stored form for email domains (migration `0233`)
-
-Account email addresses are now stored with the domain in lower-case IDNA form (`user@bücher.example`
-is stored as `user@xn--bcher-kva.example`); the part before `@` is kept as written. Both forms of an
-address now count as one, at sign-in, for SSO and SCIM matching, and in the "address already taken"
-checks. Migration `0233` rewrites the stored addresses in batches and never merges accounts. If two
-accounts hold the same mailbox in its two forms, both are left unchanged and the migration log names
-them by user id (`users.email: user X and user Y hold the same mailbox ...`): resolve each pair by hand.
-Until then, SSO and SCIM pick neither account. An address whose domain is not valid IDNA is left as
-it is and logged.
