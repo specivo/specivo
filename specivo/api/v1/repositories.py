@@ -77,16 +77,18 @@ async def _check_role_choice(role_id: int | None, project: Project, user: User, 
     await agent_write_guard.project_setup_write(db, user, Permission.MANAGE_MEMBERS, project.id)
 
 
-async def _out(db: AsyncSession, integration: RepositoryIntegration, project: Project) -> RepositoryIntegrationOut:
-    statuses = await mirror_status_for(db, [integration.id])
+async def _out(
+    db: AsyncSession, integration: RepositoryIntegration, project: Project, viewer: User
+) -> RepositoryIntegrationOut:
+    statuses = await mirror_status_for(db, [integration.id], viewer)
     return integration_out(integration, await git_role_id(db, project.id), mirror_status=statuses.get(integration.id))
 
 
 async def _secret_out(
-    db: AsyncSession, integration: RepositoryIntegration, project: Project, secret: str
+    db: AsyncSession, integration: RepositoryIntegration, project: Project, secret: str, viewer: User
 ) -> RepositoryIntegrationSecretOut:
     """The integration with its secret in clear, shown this once (create, rotate, a provider change)."""
-    return RepositoryIntegrationSecretOut(**(await _out(db, integration, project)).model_dump(), secret=secret)
+    return RepositoryIntegrationSecretOut(**(await _out(db, integration, project, viewer)).model_dump(), secret=secret)
 
 
 @router.get("/", response_model=list[RepositoryIntegrationOut])
@@ -99,7 +101,7 @@ async def list_repositories(
     project = await _managed_project(project_key, current_user, db)
     role_id = await git_role_id(db, project.id)
     integrations = await _service.list_for_project(db, project.id)
-    statuses = await mirror_status_for(db, [i.id for i in integrations])
+    statuses = await mirror_status_for(db, [i.id for i in integrations], current_user)
     return [integration_out(i, role_id, mirror_status=statuses.get(i.id)) for i in integrations]
 
 
@@ -121,7 +123,7 @@ async def create_repository(
     project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)
     integration, secret = await _service.create(db, project.id, data, current_user, request)
-    return await _secret_out(db, integration, project, secret)
+    return await _secret_out(db, integration, project, secret, current_user)
 
 
 @router.get("/{integration_id}/", response_model=RepositoryIntegrationOut)
@@ -134,7 +136,7 @@ async def get_repository(
     """One connected repository."""
     project = await _managed_project(project_key, current_user, db)
     integration = await _service.get(db, integration_id, project.id)
-    return await _out(db, integration, project)
+    return await _out(db, integration, project, current_user)
 
 
 @router.patch("/{integration_id}/", response_model=RepositoryIntegrationUpdateOut)
@@ -165,7 +167,7 @@ async def update_repository(
     integration, secret = await _service.update(
         db, integration_id, project.id, data.model_dump(exclude_unset=True), actor=current_user, request=request
     )
-    out = await _out(db, integration, project)
+    out = await _out(db, integration, project, current_user)
     return RepositoryIntegrationUpdateOut(**out.model_dump(), secret=secret)
 
 
@@ -192,7 +194,7 @@ async def rotate_repository_secret(
     """Generate a new secret, returned once. The old secret stops working at once."""
     project = await _managed_project(project_key, current_user, db, write=True)
     integration, secret = await _service.rotate_secret(db, integration_id, project.id, actor=current_user)
-    return await _secret_out(db, integration, project, secret)
+    return await _secret_out(db, integration, project, secret, current_user)
 
 
 @router.get("/{integration_id}/deliveries/", response_model=PaginatedResponse[RepositoryDeliveryOut])

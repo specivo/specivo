@@ -512,7 +512,7 @@ async def _settings_integrations(db: AsyncSession, project: Project, user: User)
     ]
     project_git_role_id = await git_role_id(db, project.id)
     integrations = await RepositoryIntegrationService().list_for_project(db, project.id)
-    statuses = await mirror_status_for(db, [i.id for i in integrations])
+    statuses = await mirror_status_for(db, [i.id for i in integrations], user)
     repositories_data = [
         integration_out(i, project_git_role_id, mirror_status=statuses.get(i.id)).model_dump(mode="json")
         for i in integrations

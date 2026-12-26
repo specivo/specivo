@@ -247,7 +247,7 @@ class TestStatusAndReading:
         await deliver(client, db_session, mirror, integration, issues_payload(), queued)
         resp = await post_issue(client, mirror, integration, issues_payload(number=9, issue_id=9))
         assert resp.status_code == 202
-        status = (await mirror_status_for(db_session, [integration.id]))[integration.id]
+        status = (await mirror_status_for(db_session, [integration.id], mirror.manager))[integration.id]
         assert status.last_issue is not None and status.last_issue.key == "GHMIR-1"
         assert (status.waiting, status.dropped, status.last_failure) == (1, 0, None)
 

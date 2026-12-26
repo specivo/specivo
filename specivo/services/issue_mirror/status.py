@@ -1,7 +1,7 @@
 """The status line of issue mirroring per repository, for the Repositories tab and the API.
 
 :func:`mirror_status_for` computes it for every repository of a page in one
-statement: the latest mirrored issue, the latest failed ``issues`` delivery
+statement: the latest mirrored issue its reader may see, the latest failed ``issues`` delivery
 (its reason code, never payload text), how many ``issues`` deliveries wait,
 and how many were dropped for a full backlog in the last 30 days.
 """
@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import timedelta
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
@@ -25,6 +25,7 @@ from specivo.models.repository import (
     RepositoryDelivery,
     RepositoryIntegration,
 )
+from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorFailureOut, IssueMirrorLastIssueOut, IssueMirrorStatusOut
 from specivo.services.repository_delivery_retry import REASON_BACKLOG_FULL
 
@@ -35,11 +36,22 @@ _DROPPED_DAYS = 30
 _UNKNOWN_REASON = "unknown"
 
 
-async def mirror_status_for(session: AsyncSession, integration_ids: Iterable[int]) -> dict[int, IssueMirrorStatus]:
-    """``{integration id: status}`` for *integration_ids*, in one statement."""
+async def mirror_status_for(
+    session: AsyncSession, integration_ids: Iterable[int], viewer: User
+) -> dict[int, IssueMirrorStatus]:
+    """``{integration id: status}`` for *integration_ids* as *viewer* may read it, in one statement.
+
+    The latest mirrored issue is the latest one *viewer* may see: a private
+    issue is never named to a manager without ``view_private_issues``.
+    """
     ids = list(dict.fromkeys(integration_ids))
     if not ids:
         return {}
+    from specivo.services.issue_service import IssueService
+
+    visible = await IssueService().visible_issues_clause(session, viewer)
+    if visible is None:  # documented as never None; fail closed anyway
+        visible = false()
     integration = RepositoryIntegration.__table__.alias("i")
     delivery = RepositoryDelivery.__table__.alias("d")
     since = utcnow() - timedelta(days=_DROPPED_DAYS)
@@ -55,7 +67,7 @@ async def mirror_status_for(session: AsyncSession, integration_ids: Iterable[int
         )
         .select_from(MirroredIssue)
         .join(Issue, Issue.id == MirroredIssue.issue_id)
-        .where(MirroredIssue.integration_id == integration.c.id)
+        .where(MirroredIssue.integration_id == integration.c.id, visible)
         .order_by(MirroredIssue.created_at.desc(), MirroredIssue.id.desc())
         .limit(1)
         .scalar_subquery()
