@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import logging
 import time
@@ -95,6 +96,9 @@ SessionOpener = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 AUDIT_REASON_TICKET = "realtime_ticket_invalid"
 #: How long the route waits for the client to finish a close it started.
 _CLOSE_WAIT_SECONDS = 5.0
+#: Waits before the re-check after a broker reconnect runs again while the database is down.
+RECONNECT_RECHECK_RETRY_SECONDS: tuple[float, ...] = (5.0, 15.0, 45.0)
+RECONNECT_RECHECK_LATER_SECONDS = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +148,7 @@ class RealtimeRuntime:
         self._recheck: asyncio.Task[None] | None = None
         self._reconnect_check: asyncio.Task[None] | None = None
         self._recheck_again = False
+        self._wake = asyncio.Event()  # a reconnect during the retry wait of the reconnect re-check
 
     async def start(self) -> None:
         await self.hub.start()
@@ -175,11 +180,17 @@ class RealtimeRuntime:
         instead of at its next tick, so a session revoked or a user disabled
         meanwhile is closed. Synchronous, as the broker's callbacks must be: the
         re-check runs as a task, one at a time; a reconnect during it has it
-        run once more (a flapping broker does not stack re-checks).
+        run once more (a flapping broker does not stack re-checks). A re-check
+        that cannot reach the database runs again after
+        :data:`RECONNECT_RECHECK_RETRY_SECONDS`, then every
+        :data:`RECONNECT_RECHECK_LATER_SECONDS` until one reaches it, since the
+        Redis revocation markers written during the outage were lost too; a
+        reconnect during that wait runs it at once.
         """
         self.hub.resync_all()
         if self._reconnect_check is not None and not self._reconnect_check.done():
             self._recheck_again = True
+            self._wake.set()
             return
         self._reconnect_check = asyncio.get_running_loop().create_task(
             self._recheck_after_reconnect(), name="realtime-reconnect-recheck"
@@ -188,12 +199,24 @@ class RealtimeRuntime:
     async def _recheck_after_reconnect(self) -> None:
         while True:
             self._recheck_again = False
-            try:
-                await self.recheck_sessions()
-            except Exception:
-                logger.exception("Realtime session re-check after a broker reconnect failed")
+            self._wake.clear()
+            delays = itertools.chain(RECONNECT_RECHECK_RETRY_SECONDS, itertools.repeat(RECONNECT_RECHECK_LATER_SECONDS))
+            # While the database is down: Redis markers written during the outage were lost with it.
+            while await self._reconnect_recheck_skipped():
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._wake.wait(), next(delays))
+                if self._recheck_again:
+                    break
             if not self._recheck_again:
                 return
+
+    async def _reconnect_recheck_skipped(self) -> bool:
+        """One re-check after a reconnect; True when it could not reach the database."""
+        try:
+            return (await self._check_sessions())[1]
+        except Exception:
+            logger.exception("Realtime session re-check after a broker reconnect failed")
+            return False
 
     # -- unauthenticated sockets per client address ----------------------
 
@@ -219,7 +242,11 @@ class RealtimeRuntime:
                 logger.exception("Realtime session re-check failed")
 
     async def recheck_sessions(self) -> int:
-        """Close (4401) connections whose session ended or whose user is not active; returns how many.
+        """Close (4401) connections whose session ended or whose user is not active; returns how many."""
+        return (await self._check_sessions())[0]
+
+    async def _check_sessions(self) -> tuple[int, bool]:
+        """:meth:`recheck_sessions`; the second value is True when the database could not be reached.
 
         The database is authoritative (a revocation deletes the session's
         refresh rows); the Redis revoked-session marker only shortens the
@@ -230,7 +257,7 @@ class RealtimeRuntime:
         """
         snapshot = self.hub.connection_sessions()
         if not snapshot:
-            return 0
+            return 0, False
         session_ids = sorted({sid for _cid, _uid, sid in snapshot if sid})
         revoked = await _revoked_sessions(session_ids) or set()
         try:
@@ -242,11 +269,12 @@ class RealtimeRuntime:
             # closes nothing (see the docstring). A bug propagates to the loop.
             # Sessions Redis reported revoked are still closed: that answer needs no database.
             logger.warning("Realtime session re-check skipped: database unavailable (%s)", describe_error(exc))
-            return self._close_where(snapshot, lambda _uid, sid: sid is not None and sid in revoked)
-        return self._close_where(
+            return self._close_where(snapshot, lambda _uid, sid: sid is not None and sid in revoked), True
+        closed = self._close_where(
             snapshot,
             lambda uid, sid: not (uid in active_users and sid is not None and sid in live_sessions),
         )
+        return closed, False
 
     def _close_where(
         self, snapshot: list[tuple[str, int, str | None]], ended: Callable[[int, str | None], bool]

@@ -87,6 +87,7 @@ REASON_LIMIT = "limit"
 # WebSocket close codes the server uses (the client's reaction is in the wiki).
 CLOSE_GOING_AWAY = 1001  # server shutting down
 CLOSE_AT_CAPACITY = 1013  # too many connections in this process
+CLOSE_TRY_AGAIN_LATER = 1013  # same code: a subscribe's grant could not be read in time
 CLOSE_PROTOCOL_ERROR = 4400
 CLOSE_UNAUTHENTICATED = 4401  # no or bad auth, session ended or revoked, user disabled
 CLOSE_SLOW_CONSUMER = 4408  # send queue full, or two pings without a pong

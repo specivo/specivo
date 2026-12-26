@@ -9,6 +9,7 @@ Lifecycle of a connection, as the WebSocket route uses it::
     connection_id = hub.register(ws, user_id=..., session_id=...)   # HubAtCapacity -> close 1013
     hub.send(connection_id, Envelope(MessageType.READY, {...}))
     await hub.subscribe(connection_id, "project:ACME")              # replies "subscribed" itself
+    # ... or closes 1013 and raises UnknownConnection: the grant read timed out (see read_breaker)
     hub.unsubscribe(connection_id, "project:ACME")                  # replies "unsubscribed" itself
     hub.pong(connection_id)
     await hub.unregister(connection_id)                              # when the socket ends
@@ -81,6 +82,7 @@ from specivo.realtime.envelope import (
     CLOSE_GOING_AWAY,
     CLOSE_REPLACED,
     CLOSE_SLOW_CONSUMER,
+    CLOSE_TRY_AGAIN_LATER,
     CLOSE_UNAUTHENTICATED,
     CONTROL_TYPES,
     REASON_FORBIDDEN,
@@ -91,7 +93,9 @@ from specivo.realtime.envelope import (
     MessageType,
 )
 from specivo.realtime.events import TOPIC_USER, LiveEvent, lacks_audience, split_topic
+from specivo.realtime.hub_limits import HubLimits
 from specivo.realtime.publisher import stats as publisher_stats
+from specivo.realtime.read_breaker import ReadBreaker, ReadsStalled
 from specivo.realtime.topics import (
     Authoriser,
     DatabaseAuthoriser,
@@ -127,33 +131,6 @@ class HubAtCapacity(Exception):  # noqa: N818 - reads as a condition, like StopI
 
 class UnknownConnection(KeyError):  # noqa: N818
     """A connection id the hub does not hold (closed meanwhile)."""
-
-
-@dataclass(frozen=True, slots=True)
-class HubLimits:
-    max_connections: int = 1000
-    max_connections_per_user: int = 10
-    max_subscriptions: int = 50
-    send_queue_size: int = 100
-    heartbeat_seconds: float = 25.0
-    grant_ttl_seconds: float = 300.0
-    grant_refresh_concurrency: int = 8
-    grant_read_timeout_seconds: float = 5.0
-
-    @classmethod
-    def from_settings(cls) -> HubLimits:
-        from specivo.core.config import get_settings
-
-        s = get_settings()
-        return cls(
-            max_connections=s.realtime_max_connections,
-            max_connections_per_user=s.realtime_max_connections_per_user,
-            max_subscriptions=s.realtime_max_subscriptions,
-            send_queue_size=s.realtime_send_queue_size,
-            heartbeat_seconds=s.realtime_heartbeat_seconds,
-            grant_ttl_seconds=s.realtime_grant_ttl_seconds,
-            grant_refresh_concurrency=s.realtime_grant_refresh_concurrency,
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,6 +208,10 @@ class Hub:
         # One hub per process, so this bounds the process's concurrent grant
         # re-resolutions (each takes a database connection).
         self._refresh_slots = asyncio.Semaphore(self.limits.grant_refresh_concurrency)
+        # Subscribe reads: slots of their own (each holds a database connection), timeouts, the breaker.
+        self._read_breaker = ReadBreaker(
+            read_timeout=self.limits.grant_read_timeout_seconds, slots=self.limits.grant_refresh_concurrency
+        )
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -542,7 +523,18 @@ class Hub:
         """Resolve a grant for *client_topic* and subscribe; the reply is queued to the client."""
         conn = self._get(connection_id)
         topic_name = client_topic if isinstance(client_topic, str) else ""
-        result, refresh_topic = await self._subscribe(conn, client_topic, topic_name)
+        try:
+            result, refresh_topic = await self._subscribe(conn, client_topic, topic_name)
+        except TimeoutError as exc:
+            # Fails closed: no grant, no subscription; the client reconnects with backoff.
+            if isinstance(exc, ReadsStalled):
+                self.counters["subscribe_stalled"] += 1
+                logger.debug("Realtime subscribe closed connection=%s: reads are stalled", conn.id)
+            else:
+                self.counters["subscribe_timed_out"] += 1
+                logger.warning("Realtime subscribe closed connection=%s: grant read timed out", conn.id)
+            self._drop(conn, CLOSE_TRY_AGAIN_LATER, "try again later")
+            raise UnknownConnection(connection_id) from None
         payload: dict[str, Any] = {"topic": result.topic}
         if not result.ok:
             payload["reason"] = result.reason
@@ -596,11 +588,16 @@ class Hub:
         A grant read across an access change may predate it, and the change
         found no subscription to expire. Read up to :data:`SUBSCRIBE_READS`
         times; the second value is True when every read was crossed by one.
-        A refusal is final: refusing fails closed.
+        A refusal is final: refusing fails closed. Reads go through the
+        :class:`~specivo.realtime.read_breaker.ReadBreaker` (slots, timeouts);
+        a read that timed out, or one it refused, raises ``TimeoutError``,
+        which closes the connection.
         """
-        for _ in range(SUBSCRIBE_READS):
+        for attempt in range(SUBSCRIBE_READS):
             epoch = self._access_epoch
-            resolved = await self.authoriser.authorise(conn.user_id, ref)
+            resolved = await self._read_breaker.read(
+                conn.user_id, lambda: self.authoriser.authorise(conn.user_id, ref), first=attempt == 0
+            )
             if conn.closed or isinstance(resolved, Refusal) or self._access_epoch == epoch:
                 return resolved, False
         return resolved, True

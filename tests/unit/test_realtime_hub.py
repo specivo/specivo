@@ -567,6 +567,93 @@ class TestGrantRefresh:
         finally:
             await hub.close()
 
+    async def test_a_stalled_subscribe_read_closes_1013_and_one_users_stall_stays_theirs(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, grant_read_timeout_seconds=0.05)
+        try:
+            reads: list[int] = []
+
+            async def stalled(user_id, ref):
+                reads.append(user_id)
+                await asyncio.Event().wait()  # a database that never answers
+
+            plain = authoriser.authorise
+            authoriser.authorise = stalled
+            first = FakeConnection()
+            with pytest.raises(UnknownConnection):
+                await hub.subscribe(hub.register(first, user_id=ALICE, session_id="a"), "project:ACME")
+            await settle(hub)
+            assert first.closed_with == 1013
+            assert first.types() == []  # no subscribed reply: the client reconnects with backoff
+
+            # The same user again: closed at once, without a read.
+            again = FakeConnection()
+            with pytest.raises(UnknownConnection):
+                await hub.subscribe(hub.register(again, user_id=ALICE, session_id="b"), "project:ACME")
+            await settle(hub)
+            assert again.closed_with == 1013
+            assert reads == [ALICE]
+            assert hub.counters["subscribe_stalled"] == 1
+
+            # Another user still reads: one user's slow read does not close the others.
+            authoriser.authorise = plain
+            bob = FakeConnection()
+            assert (await hub.subscribe(hub.register(bob, user_id=BOB, session_id="c"), "project:ACME")).ok
+            assert hub.counters["subscribe_timed_out"] == 1
+        finally:
+            await hub.close()
+
+    async def test_stalls_of_two_users_fail_every_subscribe_fast(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, grant_read_timeout_seconds=0.05)
+        try:
+            reads: list[int] = []
+
+            async def stalled(user_id, ref):
+                reads.append(user_id)
+                await asyncio.Event().wait()
+
+            authoriser.authorise = stalled
+            for user_id in (ALICE, BOB):
+                with pytest.raises(UnknownConnection):
+                    await hub.subscribe(hub.register(FakeConnection(), user_id=user_id, session_id="s"), "project:ACME")
+            carol = FakeConnection()
+            with pytest.raises(UnknownConnection):
+                await hub.subscribe(hub.register(carol, user_id=3, session_id="s"), "project:ACME")
+            await settle(hub)
+            assert carol.closed_with == 1013
+            assert reads == [ALICE, BOB]  # Carol's subscribe did not read
+        finally:
+            await hub.close()
+
+    async def test_subscribe_reads_are_capped_by_their_own_slots(self, authoriser, clock):
+        hub = make_hub(authoriser, clock, grant_read_timeout_seconds=5.0, grant_refresh_concurrency=2)
+        try:
+            in_flight = peak = 0
+            release = asyncio.Event()
+            plain = authoriser.authorise
+
+            async def slow(user_id, ref):
+                nonlocal in_flight, peak
+                in_flight += 1
+                peak = max(peak, in_flight)
+                await release.wait()
+                in_flight -= 1
+                return await plain(user_id, ref)
+
+            authoriser.authorise = slow
+            subscribes = [
+                asyncio.create_task(
+                    hub.subscribe(hub.register(FakeConnection(), user_id=10 + i, session_id="s"), "project:ACME")
+                )
+                for i in range(5)
+            ]
+            await asyncio.sleep(0.05)
+            assert peak == 2
+            release.set()
+            results = await asyncio.gather(*subscribes)
+            assert all(r.ok for r in results)
+        finally:
+            await hub.close()
+
     async def test_grant_ages_are_jittered(self, hub):
         ttls = set()
         for i in range(10):
