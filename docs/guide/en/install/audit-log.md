@@ -550,12 +550,22 @@ same rule: each worker keeps its own window (a minute for whole downloads, an ho
 ones) and counts the downloads it left out into its next row of the same key as `suppressed`. A
 count is lost if its worker stops first; that is logged as a warning.
 
+### Clients
+
+| Event | Who | Details |
+|---|---|---|
+| `client_created` | the person or agent who added a [client](../integrations/chat-sources.md#clients) | `project_ids` |
+| `client_updated` | whoever changed one, brought it back from the archive or linked it to projects | `changed` (the names of the fields); for links also `linked`, `unlinked` and `dedicated` (project ids) |
+| `client_archived` | whoever archived one | `changed` |
+
+The rows name the client by its id only, never by name, and never hold its notes.
+
 ### Conversations
 
 | Event | Who | Details |
 |---|---|---|
 | `conversation_connected` | the person or agent who created the chat, or the bot that connected it | `kind`, `number`, `access`, `status`, `members` (how many); for a bot also `source_id`, `connect_code_id` and `connected_by` (the person who made the code) |
-| `conversation_updated` | whoever changed its title, access or status | the same without `members`, and `changed` (the names of the fields) |
+| `conversation_updated` | whoever changed its title, access, status or client | the same without `members`, and `changed` (the names of the fields) |
 | `conversation_members_changed` | whoever changed the member list; for a linked account the bot that sent the message or the code, the administrator who set the link, or whoever removed it | `added`, `removed` and `role_changed` (user ids), `origin` (`person`, or `verified_identity` for a [linked chat account](../integrations/chat-sources.md#link-your-own-chat-account)) |
 | `conversation_speaker_mapped` | the person or agent who said who a sender is | `number`, `speaker_id`, `target` (`user`, `external` or `none`), `target_id`, `mapped_by` |
 | `chat_account_linked` | the bot that passed on the code, or the administrator who set the link | `source_id`, `identity_id`, `user_id` (whose account it is), `by` (`code` or `administrator`) |
