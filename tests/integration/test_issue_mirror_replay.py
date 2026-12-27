@@ -145,6 +145,36 @@ class TestWhatTheKeyIsGoodFor:
         assert set(row.payload) == {"action", "issue", "repository"}
         assert set(row.payload["repository"]) == {"id", "full_name", "private"}
 
+    async def test_a_private_repository_cannot_be_called_public(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        key = await _make_key(client, mirror, integration)
+        assert (await _post(client, integration, key, issues_payload(private=False))).status_code == 202
+        row = await db_session.scalar(select(RepositoryDelivery))
+        assert "private" not in row.payload["repository"]
+
+    async def test_its_delivery_ids_never_meet_the_forges(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        key = await _make_key(client, mirror, integration)
+        guid = str(uuid.uuid4())
+        assert (await _post(client, integration, key, issues_payload(), delivery=guid)).status_code == 202
+        push = push_payload("github", [commit("a", "Work")])
+        secret = mirror.secrets[integration.id]
+        resp = await _post(client, integration, secret, push, event="push", delivery=guid)
+        assert resp.status_code == 202, resp.text
+
+    async def test_waits_while_many_new_issues_wait(self, client, db_session, mirror, queued, monkeypatch):
+        monkeypatch.setattr("specivo.services.issue_mirror.replay.ISSUE_REPLAY_WAITING_MAX", 2)
+        integration = await connect(client, db_session, mirror)
+        key = await _make_key(client, mirror, integration)
+        for number in (1, 2):
+            payload = issues_payload(number=number, issue_id=number)
+            assert (await _post(client, integration, key, payload)).status_code == 202
+        third = issues_payload(number=3, issue_id=3)
+        resp = await _post(client, integration, key, third)
+        assert (resp.status_code, resp.headers["Retry-After"]) == (429, "60")
+        # GitHub's own webhook is not held up by that.
+        assert (await _post(client, integration, mirror.secrets[integration.id], third)).status_code == 202
+
     async def test_another_name_renames_nothing(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)
         await deliver(client, db_session, mirror, integration, issues_payload(number=1, issue_id=1), queued)
@@ -287,5 +317,14 @@ class TestTheScript:
         )
         assert resp.status_code == 200, resp.text
         assert await run() == 1
-        assert "mirroring is off" in capsys.readouterr().err
+        assert "ignored the issue" in capsys.readouterr().err
         assert await _deliveries(db_session) == 1
+        resp = await client.patch(
+            f"{repositories_path(run.world.project)}{run.integration.id}/",
+            json={"settings": {"issue_mirror": block(run.world, notify_user_ids=[])}},
+            headers=run.world.headers,
+        )
+        assert resp.status_code == 200, resp.text
+        # The same label is enough.
+        assert await run() == 0
+        assert len(await run.subjects()) == 3

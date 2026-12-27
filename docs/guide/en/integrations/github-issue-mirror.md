@@ -314,8 +314,9 @@ arrived. Specivo itself still never contacts GitHub.
     ```
 
 The replay key can create mirrored issues in this repository's project and nothing else: no pushes,
-pull requests, edits or comments. Do not give the script the webhook secret, which can. **Remove the
-replay key** in the panel when you no longer need it.
+pull requests, edits or comments. Do not give the script the webhook secret, which can. Keep the key
+secret all the same: whoever has it can invent issues, and so use up the hourly limit or take the
+place of a real one. **Remove the replay key** in the panel when you no longer need it.
 
 ![The replay key in the Mirror issues panel, just made](../../assets/img/github-issue-mirror-replay-key.webp)
 
@@ -323,7 +324,8 @@ Running the script again is safe. An issue Specivo already has is not created tw
 stopped halfway is completed by the next one. Each run stops after **50 new issues**, because
 Specivo creates 60 an hour for one repository (see [Limits](#limits)); run it again an hour later
 for the next ones. For a large import, the administrator can raise `ISSUE_MIRROR_ISSUES_PER_HOUR`
-for a while, and you pass a higher `--max-new`.
+for a while, and you pass a higher `--max-new`. New issues that GitHub reports meanwhile count toward
+the same limit, so they may wait for the next hour.
 
 ### Import without telling anybody
 
@@ -331,7 +333,8 @@ for a while, and you pass a higher `--max-new`.
    issues to**, and no rule that sets an assignee. On GitHub, leave **Issues** unticked in the webhook.
 2. If the project has [outgoing webhooks](webhooks.md) that should stay quiet, disable them. Pages
    that are open in a browser still update live.
-3. Run the script until it says *Nothing new*, then wait until **Waiting to be processed** is gone
+3. Run the script until it says *Nothing new*. If it sends the same issues every time, they failed: the
+   [delivery log](#in-the-delivery-log) says why. Then wait until **Waiting to be processed** is gone
    from the panel.
 4. Fill in **People to tell** and **Assign new issues to**, save, and enable the outgoing webhooks.
    On GitHub, tick **Issues** and **Issue comments**.
@@ -357,16 +360,19 @@ Keep the `export` lines in that file, and make it readable by you only (`chmod 6
 - Comments written before the import are not copied.
 - It only creates. Edits, closing and comments that Specivo missed on an issue it already mirrors are
   not caught up.
+- An issue that is closed on GitHub while the script runs can arrive as open.
 - Your rules and filters apply, and outgoing webhooks and live updates fire, as for any new issue.
 
 ### When the script stops
 
 | It says | What to do |
 |---|---|
-| Specivo ignored the issue | Mirroring is off, or the webhook URL is another repository's. Fix that, then run the script with a new label, for example `--label 2`: Specivo does not look at the same delivery twice. Use the new label from then on. |
+| Specivo ignored the issue | The [delivery log](#in-the-delivery-log) says why. If mirroring is off, turn it on and run the script again. If the log names another repository, correct the webhook URL or the repository's name in Specivo, then use a new label, for example `--label 2`. |
+| Specivo takes no more for now (429) | Sixty new issues of this repository wait already. Run the script again in an hour. |
 | Specivo refused the signature (401) | The key is wrong, was replaced or was removed. Make a new one. |
 | Specivo does not know this webhook URL (404) | Check the URL, and that the integration is not disabled. |
 | The repository is now called *owner/new* | Save the new name in the repository's settings in Specivo, then use it with the script. |
+| *Nothing new*, but issues are missing | [Filters](#rules-and-filters) may have left them out. After changing the filters, run the script with a new label: Specivo does not look at the same delivery twice. |
 | GitHub's request limit is reached | Wait until the time it names, or set `GITHUB_TOKEN`. |
 
 ## The panel
@@ -497,8 +503,9 @@ treats the title, the description and copied comments as someone else's text:
   deleted ones, but only 100 of each may wait for an issue Specivo has not heard of. Past that, a new issue or comment
   is dropped without its text and counted in **Dropped in the last 30 days**. Redeliver it from
   GitHub later to mirror it.
-- **Replayed issues** have a limit of their own, as large as the one for other deliveries, so the
-  [script](#issues-that-are-already-open) does not hold up GitHub's webhooks.
+- **Replayed issues** from the [script](#issues-that-are-already-open) count toward the hourly limit
+  like any other. While **60 new issues** of the repository wait, Specivo takes no more replayed ones,
+  so they never fill the backlog. Their requests have a limit of their own per minute.
 - **One issue per GitHub issue.** A second delivery of the same GitHub issue is not mirrored twice.
   Redelivering a delivery that was already processed changes nothing.
 - **Deletions of issues and comments Specivo does not have** are counted apart too, up to the same

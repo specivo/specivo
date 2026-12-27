@@ -6,6 +6,8 @@
  * effect at once, apart from the panel's Save. The key reaches the page only in the answer that
  * made it, and is shown until it is dismissed or the panel closes.
  */
+import { writeClipboard } from '../lib/clipboard.js';
+
 export function issueMirrorReplayPart() {
     return {
         // {replay_key, hook_url} just after a key was made.
@@ -24,7 +26,7 @@ export function issueMirrorReplayPart() {
             if (!res) return;
             this.replayShown = await res.json();
             this.r.has_replay_key = true;
-            await this._replaySay(this.msg.replayMade, false);
+            this.replayMessage = '';
             this._focusLater('sp-mirror-replay-shown');
         },
 
@@ -71,9 +73,14 @@ export function issueMirrorReplayPart() {
             this.replayMessage = text;
         },
 
-        copyReplay(field) {
+        async copyReplay(field) {
             if (!this.replayShown) return;
-            navigator.clipboard.writeText(this.replayShown[field]);
+            this.replayMessage = '';
+            if (!await writeClipboard(this.replayShown[field])) {
+                // No clipboard here (plain HTTP): never say "Copied" of a key that is shown once.
+                await this._replaySay(this.msg.replayNotCopied, true);
+                return;
+            }
             this.replayCopied = field;
             var self = this;
             setTimeout(function () { if (self.replayCopied === field) self.replayCopied = ''; }, 2000);

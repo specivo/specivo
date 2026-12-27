@@ -69,7 +69,7 @@ from specivo.models.repository import (
     RepositoryIntegration,
 )
 from specivo.services.issue_mirror.intake import BUDGET_DELIVERIES, BUDGET_REPLAY, classify_mirror_event, mirror_budget
-from specivo.services.issue_mirror.replay import replay_key, replayed_payload
+from specivo.services.issue_mirror.replay import check_room, replay_key, replayed_delivery_id, replayed_payload
 from specivo.services.repository_delivery_intake import (
     RepositoryFacts,
     decode_payload,
@@ -241,21 +241,6 @@ async def _spend_sender_budget(request: Request, response: Response) -> None:
     )
 
 
-async def _spend_delivery_budget(
-    request: Request,
-    response: Response,
-    integration: RepositoryIntegration,
-    kind: str | None,
-    payload: dict[str, Any],
-    *,
-    replayed: bool,
-) -> None:
-    """The budget of a stored issue event: replayed ones and changes have their own."""
-    await _spend_integration_budget(
-        request, response, integration, BUDGET_REPLAY if replayed else mirror_budget(kind, payload)
-    )
-
-
 @hooks_router.post("/{provider_name}/{public_id}/")
 async def receive_repository_webhook(
     provider_name: str,
@@ -280,19 +265,23 @@ async def receive_repository_webhook(
         await _spend_sender_budget(request, response)
         raise
     event = provider.event_type(request.headers) or "unknown"
+    delivery_id = provider.delivery_id(request.headers, body)
+    if replayed is not None:
+        await _spend_integration_budget(request, response, integration, BUDGET_REPLAY)
+        await check_room(db, integration)
+        delivery_id = replayed_delivery_id(delivery_id)
     kind = provider.event_kind(event)
     issue_event = kind in MIRROR_KINDS
     if _is_used(provider, event) and not issue_event:
         # Verified events Specivo does not use are cheap (no payload, no task)
         # and do not spend the integration's budget.
         await _spend_integration_budget(request, response, integration)
-    delivery_id = provider.delivery_id(request.headers, body)
     payload: Any = decode_payload(body) if replayed is None else replayed
     verdict = _classify(provider, integration, event, payload)
     status, detail = verdict.status, verdict.detail
-    if issue_event and status == DELIVERY_ACCEPTED:
+    if issue_event and status == DELIVERY_ACCEPTED and replayed is None:
         # Issue events spend a budget only when they are stored, and changes one of their own.
-        await _spend_delivery_budget(request, response, integration, kind, payload, replayed=replayed is not None)
+        await _spend_integration_budget(request, response, integration, mirror_budget(kind, payload))
     integration_id = integration.id
     facts = _repository_facts(event, provider, integration, verdict, payload) if replayed is None else None
 

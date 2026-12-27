@@ -7,21 +7,21 @@
   <template x-if="replayShown">
     <div class="sp-key-reveal" id="sp-mirror-replay-shown" tabindex="-1" role="group" aria-labelledby="sp-mirror-replay-title" data-testid="issue-mirror-replay-shown">
       <div class="sp-repo-field">
-        <div class="sp-repo-field-label">{% trans %}Webhook URL{% endtrans %} (SPECIVO_HOOK_URL)</div>
+        <div class="sp-repo-field-label" id="sp-mirror-replay-url-label">{% trans %}Webhook URL{% endtrans %} (SPECIVO_HOOK_URL)</div>
         <div class="sp-key-reveal-value sp-webhook-secret">
           <code x-text="replayShown.hook_url" data-testid="issue-mirror-replay-url"></code>
-          <button type="button" class="sp-btn sp-btn-sm" @click="copyReplay('hook_url')" x-text="replayCopyLabel('hook_url')"></button>
+          <button type="button" class="sp-btn sp-btn-sm" @click="copyReplay('hook_url')" aria-describedby="sp-mirror-replay-url-label" x-text="replayCopyLabel('hook_url')"></button>
         </div>
       </div>
       <div class="sp-repo-field">
-        <div class="sp-repo-field-label">{% trans %}Replay key{% endtrans %} (SPECIVO_REPLAY_KEY)</div>
+        <div class="sp-repo-field-label" id="sp-mirror-replay-key-label">{% trans %}Replay key{% endtrans %} (SPECIVO_REPLAY_KEY)</div>
         <div class="sp-key-reveal-value sp-webhook-secret">
           <code x-text="replayShown.replay_key" data-testid="issue-mirror-replay-key"></code>
-          <button type="button" class="sp-btn sp-btn-sm" @click="copyReplay('replay_key')" x-text="replayCopyLabel('replay_key')"></button>
+          <button type="button" class="sp-btn sp-btn-sm" @click="copyReplay('replay_key')" aria-describedby="sp-mirror-replay-key-label" x-text="replayCopyLabel('replay_key')"></button>
         </div>
       </div>
       <div class="sp-key-reveal-warn">{% trans %}Copy the key now: it is not shown again.{% endtrans %}</div>
-      <button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="dismissReplayKey()" data-testid="issue-mirror-replay-dismiss">{% trans %}Dismiss{% endtrans %}</button>
+      <div class="sp-mirror-actions"><button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="dismissReplayKey()" data-testid="issue-mirror-replay-dismiss">{% trans %}Dismiss{% endtrans %}</button></div>
     </div>
   </template>
   <div class="sp-mirror-try-row" x-show="!replayShown">

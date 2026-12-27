@@ -198,7 +198,7 @@ class TestAnswersOfSpecivo:
     def test_gives_up_when_the_limit_never_opens(self, world):
         world.specivo.routes[HOOK] = (429, {"Retry-After": "99999"}, b"{}")
         assert world.run() == 1
-        assert len(world.sent()) == 5 and set(world.slept) == {300}
+        assert len(world.sent()) == 5 and world.slept == [300] * 4
 
     def test_tries_again_with_the_same_id(self, world):
         world.specivo.answers = [(502, {}, b""), (0, {}, b""), ACCEPTED]
@@ -210,6 +210,10 @@ class TestAnswersOfSpecivo:
         world.specivo.routes[HOOK] = (503, {}, b"")
         assert world.run() == 1
         assert len(world.sent()) == 4 and "answered 503" in world.output
+
+    def test_says_what_is_wrong_with_the_connection(self, world):
+        assert world.run(SPECIVO_HOOK_URL=f"http://127.0.0.1:1{HOOK}") == 1
+        assert "refused" in world.output
 
     def test_a_timeout_is_tried_again(self, world, monkeypatch):
         real, calls = world.script.http, []
@@ -249,7 +253,7 @@ class TestReadingGitHub:
     def test_never_leaves_the_api(self, world):
         world.list_issues(rest_issue(1), link=f'<{world.specivo.url}/steal>; rel="next"')
         assert world.run() == 1
-        assert [path for _, path, _, _ in world.specivo.requests] == [HOOK]
+        assert world.specivo.requests == []
 
     def test_created_since(self, world):
         world.list_issues(rest_issue(1), rest_issue(2, created_at="2026-12-24T00:00:00Z"))
@@ -276,13 +280,19 @@ class TestReadingGitHub:
             (404, {}, "read access"),
             (403, {}, "read access"),
             (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798365600"}, "opens again at"),
-            (429, {"Retry-After": "60"}, "request limit is reached"),
+            (429, {}, "request limit is reached"),
         ],
     )
     def test_says_why_it_cannot_read(self, world, status, headers, advice):
         world.github.routes[f"/repos/{REPO}"] = (status, headers, b"{}")
         assert world.run() == 1
         assert advice in world.output and world.specivo.requests == []
+
+    def test_a_limit_named_only_in_the_text(self, world):
+        text = b'{"message": "You have exceeded a secondary rate limit."}'
+        world.github.routes[f"/repos/{REPO}"] = (403, {}, text)
+        assert world.run() == 1
+        assert "request limit is reached" in world.output
 
     def test_without_a_token(self, world):
         world.github.routes[f"/repos/{REPO}"] = (404, {}, b"{}")

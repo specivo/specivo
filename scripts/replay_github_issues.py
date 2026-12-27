@@ -28,6 +28,7 @@ Limits:
   - Comments written before the import are not copied.
   - It only creates. Edits, closing and comments that Specivo missed on an
     issue it already mirrors are not caught up.
+  - An issue that is closed on GitHub while the script runs can arrive as open.
   - Specivo creates 60 issues an hour per repository by default, so a run
     stops after --max-new. Run it again an hour later for the next ones.
   - Outgoing webhooks and live updates of the project fire as for any issue.
@@ -125,10 +126,11 @@ def with_retries(
                 return answer
             problem = f"answered {answer.status}"
         except _NETWORK_ERRORS as error:
-            problem = f"did not answer ({type(error).__name__})"
+            # What went wrong below: a name that is not found, a certificate that is not trusted.
+            problem = f"did not answer ({plain(getattr(error, 'reason', None) or type(error).__name__)})"
         if wait is not None:
             sleep(wait)
-    raise Stop(f"{who} {problem}, also after {len(waits)} more tries. Run the script again later to go on.")
+    raise Stop(f"{who} {problem}, also after {len(waits)} more tries. Once it answers, run the script again to go on.")
 
 
 def plain(text: Any, limit: int = 100) -> str:
@@ -206,7 +208,8 @@ class GitHub:
         if answer.status == 200:
             return answer.json()
         headers = answer.headers
-        if answer.status in (403, 429) and (headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After")):
+        limited = headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After")
+        if answer.status == 429 or (answer.status == 403 and (limited or b"rate limit" in answer.body.lower())):
             raise Stop(self._rate_limited(headers))
         if answer.status == 401:
             raise Stop("GitHub refused GITHUB_TOKEN (401). Check that it is valid and has not expired.")
@@ -263,12 +266,16 @@ class Specivo:
         return self._outcome(self._post(headers, body))
 
     def _post(self, headers: dict[str, str], body: bytes) -> Answer:
-        for _ in range(MAX_RATE_WAITS):
+        for tries_left in reversed(range(MAX_RATE_WAITS)):
             answer = with_retries(lambda: http(self._url, headers, body), "Specivo", self._sleep)
             if answer.status != 429:
                 return answer
-            self._sleep(_retry_after(answer.headers))
-        raise Stop("Specivo keeps answering that there are too many requests (429). Use a lower --per-minute.")
+            if tries_left:
+                self._sleep(_retry_after(answer.headers))
+        raise Stop(
+            "Specivo takes no more for now (429): too many new issues wait there already, or too many requests came. "
+            "Run the script again in an hour."
+        )
 
     def _outcome(self, answer: Answer) -> str:
         if answer.status == 413:
@@ -284,9 +291,9 @@ class Specivo:
     def _advice(self, answer: Answer, status: Any) -> str:
         if answer.status == 200 and status == "ignored":
             return (
-                "Specivo ignored the issue: mirroring is off for this repository, or the webhook URL is another "
-                "repository's. The repository's delivery log in Specivo says which. Specivo now knows this delivery, so "
-                "after fixing the cause run the script with a new --label, for example --label 2."
+                "Specivo ignored the issue. The repository's delivery log in Specivo says why. If mirroring is off, "
+                "turn it on and run the script again. If the log names another repository, correct the webhook URL or the "
+                "repository's name in Specivo, then run the script with a new --label, for example --label 2."
             )
         if answer.status == 401:
             return (
@@ -336,7 +343,8 @@ def replay(
     """Send the issues one by one, counting them in *counts*; returns the last line to print."""
     repository = github.about()
     sent = False
-    for issue in github.open_issues(options.created_since):
+    # All of them first: one closed during the run would shift the pages, and one would be missed.
+    for issue in list(github.open_issues(options.created_since)):
         if counts.accepted >= options.max_new:
             return f"{counts}. Stopped after {options.max_new} new ones; run the script again in an hour for the rest."
         if sent:
@@ -414,7 +422,7 @@ def parser() -> argparse.ArgumentParser:
         "--label",
         type=_matching(_LABEL, "use up to 32 letters, digits, dots, dashes or underscores"),
         default="1",
-        help="part of the delivery ids (default 1); a new one sends issues again that Specivo ignored",
+        help="part of the delivery ids (default 1); a new one sends issues again that Specivo left out",
     )
     result.add_argument("--dry-run", action="store_true", help="list the issues and send nothing")
     return result

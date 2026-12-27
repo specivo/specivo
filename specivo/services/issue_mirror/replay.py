@@ -13,11 +13,19 @@ the integration moves to another forge, and with the integration.
 
 A delivery signed with it is cut down to the issue (:func:`replayed_payload`).
 What it says about the repository is not remembered: not its id, name or
-privacy. Nor can it claim that an issue was transferred.
+privacy. Nor can it claim that an issue was transferred, or that a private
+repository is public. Its delivery id never meets one of the forge's
+(:func:`replayed_delivery_id`), and it is refused for now while many new
+issues wait (:func:`check_room`), so it cannot push real ones out.
+
+What remains is the sender's word, as with the webhook secret: whoever holds
+the key can invent issues, also under the id of a real one, which is then not
+mirrored, and can use up the hourly budget. It has to be kept like a secret.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import secrets
 from typing import TYPE_CHECKING, Any
@@ -25,12 +33,15 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core import secret_box
-from specivo.core.exceptions import ValidationError
+from specivo.core.constants import ISSUE_REPLAY_WAITING_MAX
+from specivo.core.exceptions import AppError, ValidationError
 from specivo.hooks.development import KIND_ISSUE
 from specivo.models.repository import RepositoryIntegration
 from specivo.models.user import User
+from specivo.services.issue_mirror.budget import IS_NEW
 from specivo.services.issue_mirror.intake import ACTION_OPENED
 from specivo.services.issue_mirror.settings import log_mirror_event, supports_mirroring
+from specivo.services.repository_delivery_retry import waiting_count
 
 if TYPE_CHECKING:
     from starlette.requests import Request
@@ -40,8 +51,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 REPLAY_KEY_PURPOSE = "repo-integration-replay-key"
-#: What a replayed delivery may say about the repository: which one it is, and whether it is private.
-_REPOSITORY_KEYS = ("id", "full_name", "private")
+#: What a replayed delivery may say about the repository: which one it is.
+_REPOSITORY_KEYS = ("id", "full_name")
+_DELIVERY_PREFIX = "replay-"
+_ISSUES_EVENT = "issues"
+_ROOM_RETRY_SECONDS = 60
 
 
 async def make_replay_key(
@@ -93,9 +107,28 @@ def replayed_payload(provider: ForgeProvider, event: str, payload: Any) -> dict[
     if payload.get("action") != ACTION_OPENED or "comment" in payload:
         return None
     repository = payload.get("repository")
-    known = repository if isinstance(repository, dict) else {}
-    return {
-        "action": ACTION_OPENED,
-        "issue": payload.get("issue"),
-        "repository": {key: known[key] for key in _REPOSITORY_KEYS if key in known},
-    }
+    said = repository if isinstance(repository, dict) else {}
+    named = {key: said[key] for key in _REPOSITORY_KEYS if key in said}
+    if said.get("private") is True:
+        # Only this way round: else what the forge's own deliveries said decides.
+        named["private"] = True
+    return {"action": ACTION_OPENED, "issue": payload.get("issue"), "repository": named}
+
+
+def replayed_delivery_id(delivery_id: str) -> str:
+    """The id to store: the header is not signed, so it must not name a delivery of the forge."""
+    if delivery_id.startswith(_DELIVERY_PREFIX):
+        return delivery_id
+    return _DELIVERY_PREFIX + hashlib.sha256(delivery_id.encode()).hexdigest()
+
+
+async def check_room(session: AsyncSession, integration: RepositoryIntegration) -> None:
+    """429 while :data:`ISSUE_REPLAY_WAITING_MAX` new issues of *integration* wait to be processed."""
+    waiting = await waiting_count(session, integration.id, _ISSUES_EVENT, cap=ISSUE_REPLAY_WAITING_MAX, line=IS_NEW)
+    if waiting >= ISSUE_REPLAY_WAITING_MAX:
+        raise AppError(
+            code="too_many_waiting",
+            message="Many new issues of this repository wait already; replay more of them later.",
+            status_code=429,
+            headers={"Retry-After": str(_ROOM_RETRY_SECONDS)},
+        )

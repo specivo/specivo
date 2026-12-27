@@ -88,7 +88,6 @@
     <div x-show="showFields()">
       {% include "pages/projects/_repository_issue_mirror_rules.html" %}
       {% include "pages/projects/_repository_issue_mirror_try.html" %}
-      {% include "pages/projects/_repository_issue_mirror_replay.html" %}
 
       <div class="sp-repo-setup">
         <div class="sp-repo-field-label">{% trans %}On GitHub{% endtrans %}</div>
@@ -97,6 +96,11 @@
           <li>{% trans %}GitHub must be able to reach this instance at the webhook URL. A ping in the delivery log shows that it can.{% endtrans %}</li>
         </ol>
       </div>
+    </div>
+
+    {# A key that exists can be removed while mirroring is off, too. #}
+    <div x-show="showFields() || hasReplayKey()">
+      {% include "pages/projects/_repository_issue_mirror_replay.html" %}
     </div>
 
     <template x-if="status()">

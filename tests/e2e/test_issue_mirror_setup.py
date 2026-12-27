@@ -481,7 +481,7 @@ def test_the_replay_key_is_shown_once_and_removed(admin_page: Page, api_client: 
     section = admin_page.get_by_test_id("issue-mirror-replay")
     make = section.get_by_test_id("issue-mirror-replay-make")
     remove = section.get_by_test_id("issue-mirror-replay-remove")
-    expect(make).to_have_text("Make a replay key")
+    expect(make).to_have_accessible_name("Make a replay key")
     expect(remove).to_be_hidden()
 
     make.click()
@@ -502,6 +502,10 @@ def test_the_replay_key_is_shown_once_and_removed(admin_page: Page, api_client: 
     expect(section.get_by_test_id("issue-mirror-replay-key")).to_have_count(0)
     assert shown not in admin_page.content()
 
+    # Still there, to be removed, while mirroring is off.
+    admin_page.get_by_test_id("issue-mirror-enabled").uncheck()
+    expect(section).to_be_visible()
+    admin_page.get_by_test_id("issue-mirror-enabled").check()
     remove.click()
     expect(section.get_by_test_id("issue-mirror-replay-message")).to_contain_text("removed")
     expect(remove).to_be_hidden()
