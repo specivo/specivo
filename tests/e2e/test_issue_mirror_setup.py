@@ -323,6 +323,7 @@ def test_a_person_and_a_tag_are_searched(
     ):
         panel.get_by_test_id("issue-mirror-rule-add").click()
         row = rules.nth(index)
+        expect(row.get_by_test_id("issue-mirror-rule-kind")).to_be_focused()
         row.get_by_test_id("issue-mirror-rule-kind").select_option(kind)
         row.get_by_test_id("issue-mirror-rule-value").fill(value)
         row.get_by_test_id(field).fill(search)
