@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,6 +25,8 @@ from bench.mirror.data import ADMIN_LOGIN, NEW_IDS, PRELOADED_IDS, Repository
 
 TABLES = ("mirrored_issues", "mirrored_comments", "repository_deliveries")
 _NAMED = re.compile(r"\b(" + "|".join(TABLES) + r")\b")
+#: A statement that wants this share of a table may read all of it: no index makes that cheaper.
+BULK = 0.2
 _FORGE_IDS = NEW_IDS * 3
 
 
@@ -34,7 +37,9 @@ class Plan:
     step: str
     sql: str
     ms: float
+    #: Tables read from end to end for a few of their rows, and those read so for a large part of them.
     seq_scans: list[str] = field(default_factory=list)
+    bulk_scans: list[str] = field(default_factory=list)
     rows_read: int = 0
     scans: list[str] = field(default_factory=list)
     error: str | None = None
@@ -52,7 +57,8 @@ def read_plan(plan: Plan, node: dict[str, Any]) -> None:
         rows = round((node.get("Actual Rows", 0) + filtered) * loops)
         plan.rows_read += rows
         if kind.endswith("Seq Scan") and loops:
-            plan.seq_scans.append(table)
+            wanted = node.get("Actual Rows", 0) * loops
+            (plan.bulk_scans if wanted >= rows * BULK else plan.seq_scans).append(table)
         plan.scans.append(f"{kind} {node.get('Index Name') or table}: {rows}")
     elif kind == "Bitmap Index Scan":
         plan.scans.append(f"{kind} {node['Index Name']}")
@@ -62,21 +68,36 @@ def read_plan(plan: Plan, node: dict[str, Any]) -> None:
 
 async def explain(engine: AsyncEngine, step: str, statement: Statement) -> Plan:
     plan = Plan(step, " ".join(statement.sql.split()), round(statement.ms, 1))
+    # A plain INSERT reads nothing, and run again it would only hit its own unique key.
+    plain_insert = statement.sql.lstrip().startswith("INSERT") and "SELECT" not in statement.sql
+    options = "FORMAT JSON" if plain_insert else "ANALYZE, BUFFERS, FORMAT JSON"
     async with engine.connect() as conn:
         transaction = await conn.begin()
         try:
-            rows = await conn.exec_driver_sql(
-                f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {statement.sql}", statement.parameters
-            )
+            rows = await conn.exec_driver_sql(f"EXPLAIN ({options}) {statement.sql}", statement.parameters)
             found = rows.scalar_one()
             root = (json.loads(found) if isinstance(found, str) else found)[0]
             read_plan(plan, root["Plan"])
-            plan.ms = max(plan.ms, round(root["Execution Time"], 1))
+            plan.ms = max(plan.ms, round(root.get("Execution Time", 0), 1))
         except Exception as exc:  # noqa: BLE001 - a plan that cannot be taken is reported, not fatal
             plan.error = f"{type(exc).__name__}: {str(exc).splitlines()[0][:300]}"
         finally:
             await transaction.rollback()
     return plan
+
+
+@contextmanager
+def hourly_limit(issues: int) -> Iterator[None]:
+    """Let a repository mirror *issues* an hour in this process."""
+    from specivo.core.config import get_settings
+
+    settings = get_settings()
+    before = settings.issue_mirror_issues_per_hour
+    settings.issue_mirror_issues_per_hour = issues
+    try:
+        yield
+    finally:
+        settings.issue_mirror_issues_per_hour = before
 
 
 class Steps:
@@ -133,23 +154,16 @@ class Steps:
             "comment edited": comment("edited"),
             "comment deleted": comment("deleted"),
             "comment on an unknown issue": send(unknown, "issue_comment"),
-            "edit of a preloaded issue": send(self._old(4_000, "edited", title="Another title")),
+            "edit of a preloaded issue": send(self._old(400, "edited", title="Another title")),
             "edit of an unknown issue": send(self._issue(3, "edited", created_at="2020-01-01T00:00:00Z")),
-            "issue deleted": send(self._old(4_001, "deleted")),
+            "issue deleted": send(self._old(401, "deleted")),
             "unknown issue deleted": send(self._issue(5, "deleted")),
         }
 
     async def over_the_limit(self) -> None:
-        from specivo.core.config import get_settings
-
-        settings = get_settings()
-        before = settings.issue_mirror_issues_per_hour
-        settings.issue_mirror_issues_per_hour = 1
-        try:
+        with hourly_limit(1):
             await self._process(self._issue(6))
             await self._process(self._issue(7))
-        finally:
-            settings.issue_mirror_issues_per_hour = before
 
     async def sweep(self) -> None:
         from specivo.services.repository_delivery_retry import claim_due
@@ -190,7 +204,7 @@ class Steps:
             from specivo.services.issue_mirror.trial import try_rules
 
             project = await session.get_one(Project, integration.project_id)
-            await try_rules(session, integration, project, IssueMirrorTryIn(number=4_002), admin)
+            await try_rules(session, integration, project, IssueMirrorTryIn(number=402), admin)
 
         await self._with_admin(work)
 
@@ -203,21 +217,19 @@ class Steps:
             await mirror_link_for_issue(session, await session.get_one(Issue, ids[0]))
             await mirror_links_for_issues(session, ids)
 
-    async def mirroring_off(self) -> None:
+    async def mirroring_off(self, repository: Repository) -> None:
         """What saving with mirroring off runs, and a new address of the repository; both rolled back."""
+        from specivo.models.repository import MIRROR_EVENTS, RepositoryIntegration
+        from specivo.services.issue_mirror.deletions import forget_given_up
+        from specivo.services.issue_mirror.settings import restart
+        from specivo.services.repository_delivery_retry import drop_waiting
 
-        async def work(session: AsyncSession, _admin: Any, integration: Any) -> None:
-            from specivo.models.repository import MIRROR_EVENTS
-            from specivo.services.issue_mirror.deletions import forget_given_up
-            from specivo.services.issue_mirror.settings import restart
-            from specivo.services.repository_delivery_retry import drop_waiting
-
+        async with self.sessions() as session:
+            integration = await session.get_one(RepositoryIntegration, repository.integration_id)
             await drop_waiting(session, integration.id, "Off.", "mirroring_off", events=MIRROR_EVENTS)
             await forget_given_up(session, integration.id)
             await restart(session, integration)
             await session.rollback()
-
-        await self._with_admin(work)
 
     async def rename(self) -> None:
         """The small repository is renamed on the forge; rolled back."""
@@ -241,7 +253,8 @@ class Steps:
             "settings page and delivery log": self.settings_page,
             "try with an issue": self.try_rules,
             "issue page and list": self.issue_pages,
-            "mirroring off, new address": self.mirroring_off,
+            "mirroring off, new address (small repository)": lambda: self.mirroring_off(self.other),
+            "mirroring off, new address (large repository)": lambda: self.mirroring_off(self.big),
             "repository renamed": self.rename,
         }
 
@@ -250,21 +263,24 @@ async def run(engine: AsyncEngine, repositories: list[Repository], number: int) 
     """Every step's statements on the mirror's tables, explained; how many queries each step took."""
     steps = Steps(engine, repositories, number)
     capture = StatementCapture(engine)
-    seen: dict[str, tuple[str, Statement]] = {}
+    seen: dict[tuple[str, str], tuple[str, Statement]] = {}
     queries: dict[str, int] = {}
     outcomes: dict[str, str] = {}
     try:
         for name, step in steps.all().items():
             steps.outcome = ""
             capture.start()
-            await step()
+            with hourly_limit(1_000_000):  # the backlog run has spent the hour's budget
+                await step()
             found = [s for s in capture.stop() if s.is_query]
             queries[name] = len(found)
             outcomes[name] = steps.outcome
             for statement in found:
-                known = seen.get(statement.sql)
+                # The same statement may have another plan for a repository of another size.
+                key = (statement.sql, name if "repository)" in name else "")
+                known = seen.get(key)
                 if _NAMED.search(statement.sql) and (known is None or known[1].ms < statement.ms):
-                    seen[statement.sql] = (name, statement)
+                    seen[key] = (name, statement)
         plans = [await explain(engine, name, statement) for name, statement in seen.values()]
     finally:
         capture.close()

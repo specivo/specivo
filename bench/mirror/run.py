@@ -84,6 +84,8 @@ def summary(result: dict[str, Any]) -> str:
     for plan in sorted(statements["plans"], key=lambda p: -p["rows_read"])[:25]:
         lines.append(f"{plan['ms']:>8} ms {plan['rows_read']:>8} rows  {plan['step']}: {'; '.join(plan['scans'])}")
         lines.append(f"            {plan['sql'][:200]}")
+        if plan["bulk_scans"]:
+            lines.append(f"            reads all of {', '.join(plan['bulk_scans'])}: it wants a large part of it")
     missed = misses(result)
     lines += [f"MISSED {miss}" for miss in missed] or ["passed"]
     return "\n".join(lines)

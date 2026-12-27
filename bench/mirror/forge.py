@@ -77,7 +77,7 @@ def comment_payload(repository: Repository, forge_id: int, number: int, comment_
         "user": {"login": "robin-example", "id": 58_010_002, "type": "User"},
         "body": f"It happens in Firefox as well ({action}).",
         "created_at": _now(),
-        "updated_at": _now(),
+        "updated_at": _now() if action == "created" else "2099-01-01T00:00:00Z",
         "author_association": "NONE",
     }
     return payload
