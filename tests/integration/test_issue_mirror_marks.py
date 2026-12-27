@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from specivo.core.config import get_settings
 from specivo.core.redis import get_redis
 from specivo.core.utils import utcnow
+from specivo.hooks.providers import get_provider
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredComment, MirroredIssue
 from specivo.models.journal import Journal
@@ -23,7 +24,8 @@ from specivo.models.repository import RepositoryDelivery
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import budget, deletions
 from specivo.services.issue_mirror import comments as comments_service
-from specivo.services.issue_mirror.work import busy
+from specivo.services.issue_mirror.work import MirrorWork, busy, find_mark
+from specivo.services.repository_hooks import process_delivery
 from tests.fixtures.forge_hooks import REPO, comment_payload
 from tests.integration import issue_mirror_support as support
 from tests.integration.issue_mirror_support import block, deliver, delivery_row, mirrored_issues, post_issue
@@ -365,10 +367,12 @@ async def test_a_deletion_leaves_a_waiting_transfer_its_ids(client, db_session, 
     assert issue.subject and await _stored_text(db_session) == []
 
 
-async def _comment_77(client, db, mirror, queued, integration, action, *, issue_id=1, written, text="", names=None):
+async def _comment_77(
+    client, db, mirror, queued, integration, action, *, issue_id=1, written, changed=6, text="", names=None
+):
     payload = comment_payload(
         action=action, comment_id=77, issue_id=issue_id, number=1, text=text, created_at=at(0),
-        written_at=at(written), changed_at=at(6), **(names or {}),
+        written_at=at(written), changed_at=at(changed), **(names or {}),
     )  # fmt: skip
     return await deliver(client, db, mirror, integration, payload, queued)
 
@@ -481,4 +485,111 @@ async def test_an_issue_deleted_in_its_new_repository_is_not_created_by_the_old_
     await deliver(client, db_session, mirror, connections[A], late, queued)
     await deliver(client, db_session, mirror, connections[B], arrived(title="Secret words"), queued)
     await support.settle(db_session)
+    assert await mirrored_issues(db_session, mirror.project) == []
+
+
+@pytest.mark.usefixtures("marks")
+async def test_the_old_repository_takes_back_only_what_it_supplied(client, db_session, mirror, queued):
+    """Not a copy the new repository changed since, nor one it made itself."""
+    connections = await _two(client, db_session, mirror)
+    await deliver(client, db_session, mirror, connections[A], change("opened", 0, issue_id=1, number=1), queued)
+    await _comment_77(client, db_session, mirror, queued, connections[A], "created", written=1, text="First words")
+    await deliver(client, db_session, mirror, connections[A], transferred(2), queued)
+    said = {"issue_id": 501, "written": 1, "changed": 7, "text": "Newer words", "names": NAMES[B]}
+    await _comment_77(client, db_session, mirror, queued, connections[B], "edited", **said)
+    await _comment_77(client, db_session, mirror, queued, connections[A], "deleted", written=1)
+    texts = await comments(db_session, await the_issue(db_session, mirror))
+    assert any("Newer words" in text for text in texts)
+
+
+async def test_a_deleted_issue_stays_gone_for_a_transfer_also_while_its_deletion_waits(
+    client, db_session, mirror, queued, marks
+):
+    """Deleted in Specivo, moved on within the forge, deleted there: nothing brings it back."""
+    connections = await _two(client, db_session, mirror)
+    await deliver(client, db_session, mirror, connections[A], change("opened", 0, issue_id=1, number=1), queued)
+    await db_session.delete(await the_issue(db_session, mirror))
+    await db_session.commit()
+    await deliver(client, db_session, mirror, connections[B], arrived(), queued)
+    await deliver(client, db_session, mirror, connections[B], says("deleted", 4, B), queued)
+    await deliver(client, db_session, mirror, connections[B], arrived(), queued)
+    await support.settle(db_session)
+    assert await mirrored_issues(db_session, mirror.project) == []
+
+
+async def test_the_reason_of_a_mark_counts_more_than_a_waiting_deletion(client, db_session, mirror, queued):
+    first = (await _two(client, db_session, mirror))[A]
+    db_session.add(
+        MirroredIssue(
+            project_id=mirror.project.id, provider="github", host="forge.example.com", external_id="40",
+            external_number=40, repo_full_name=REPO, link_state="issue_deleted",
+            applied={"marks": {str(first.id): "issue_deleted"}},
+        )
+    )  # fmt: skip
+    await db_session.commit()
+    assert (await post_issue(client, mirror, first, _said("issue", "deleted", ""))).status_code == 202
+    await db_session.commit()
+    event = get_provider("github").parse_issue(change("opened", 0, issue_id=40, number=40))
+    assert event is not None
+    work = MirrorWork(db_session, first, event, "forge.example.com", utcnow())
+    assert await find_mark(work, first, "40") == "issue_deleted"
+
+
+@pytest.mark.parametrize("told", ["waits", "given up"])
+async def test_text_that_arrives_after_a_deletion_does_not_wait(client, db_session, mirror, queued, monkeypatch, told):
+    """A comment and an arriving issue that would wait for something else end at once."""
+    connections = await _two(client, db_session, mirror)
+    assert (
+        await post_issue(client, mirror, connections[A], change("opened", 0, issue_id=1, number=1))
+    ).status_code == 202
+    await db_session.commit()
+    wait = retry.DeliveryDeferred(utcnow() + timedelta(hours=1), "The hourly limit is reached.")
+    if told == "given up":
+        monkeypatch.setattr(budget, "ISSUE_MIRROR_BACKLOG_MAX", 0)
+    await _comment_77(client, db_session, mirror, queued, connections[A], "deleted", written=1)
+    with monkeypatch.context() as patched:
+        patched.setattr(budget, "spend", AsyncMock(side_effect=wait))
+        await deliver(client, db_session, mirror, connections[B], says("deleted", 4, B), queued)
+    monkeypatch.setattr(budget, "ISSUE_MIRROR_BACKLOG_MAX", 100)
+    await _comment_77(client, db_session, mirror, queued, connections[A], "created", written=1, text="Secret words")
+    late = await delivery_row(db_session, queued[-1])
+    await deliver(client, db_session, mirror, connections[B], arrived(title="Secret words"), queued)
+    arriving = await delivery_row(db_session, queued[-1])
+    for row in (late, arriving):
+        assert (row.status, row.reason, row.payload) == ("ignored", "deleted_first", None)
+
+
+@pytest.mark.parametrize("opened", ["waiting", "later"])
+async def test_a_deletion_counts_while_the_connection_is_disabled(client, db_session, mirror, queued, opened):
+    first = (await _two(client, db_session, mirror))[A]
+    new, gone = _said("issue", "opened", ""), _said("issue", "deleted", "")
+    for payload in (new, gone) if opened == "waiting" else (gone,):
+        assert (await post_issue(client, mirror, first, payload)).status_code == 202
+    first.is_active = False
+    await db_session.commit()
+    await process_delivery(db_session, queued[-1])
+    first.is_active = True
+    await db_session.commit()
+    if opened == "waiting":
+        await support.settle(db_session)
+    else:
+        await deliver(client, db_session, mirror, first, new, queued)
+    assert await mirrored_issues(db_session, mirror.project) == []
+    assert await _stored_text(db_session) == []
+
+
+async def test_a_new_url_on_the_same_host_keeps_what_was_deleted(client, db_session, mirror, queued):
+    first = (await _two(client, db_session, mirror))[A]
+    assert (await post_issue(client, mirror, first, _said("issue", "deleted", ""))).status_code == 202
+    await db_session.commit()
+    resp = await client.patch(
+        f"{support.repositories_path(mirror.project)}{first.id}/",
+        json={"repo_url": f"http://forge.example.com/{REPO}"},
+        headers=mirror.headers,
+    )
+    assert resp.status_code == 200, resp.text
+    row = await delivery_row(db_session, queued[-1])
+    assert (row.status, row.payload) == ("ignored", {"action": "deleted", "issue": {"id": 40}})
+    await db_session.refresh(first)
+    await deliver(client, db_session, mirror, first, _said("issue", "opened", ""), queued)
     assert await mirrored_issues(db_session, mirror.project) == []

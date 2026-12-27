@@ -95,6 +95,7 @@ GAVE_UP_PREFIX = f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. "
 REASON_HOURLY_LIMIT = "hourly_limit"
 REASON_BACKLOG_FULL = "backlog_full"
 REASON_MIRRORING_OFF = "mirroring_off"
+REASON_DISABLED = "integration_disabled"
 #: A new comment while the repository's comments are not copied.
 REASON_COMMENTS_OFF = "comments_off"
 #: A comment whose issue was not mirrored (in time); it can be copied once the issue is.
@@ -112,7 +113,7 @@ REDELIVERABLE_REASONS = (
     REASON_REPOSITORY_UNCLEAR,
 )
 #: The outcomes after which a row of the mirror was not done, only given up (:func:`what_is_left`).
-GIVEN_UP_REASONS = frozenset({*REDELIVERABLE_REASONS, REASON_EXHAUSTED})
+GIVEN_UP_REASONS = frozenset({*REDELIVERABLE_REASONS, REASON_EXHAUSTED, REASON_DISABLED})
 #: HTTP statuses of our own refusals that pass: too many requests, a pool or service busy.
 _TEMPORARY_STATUSES = frozenset({429, 503})
 
@@ -472,7 +473,7 @@ async def drop_waiting(
     events: Collection[str] | None = None,
     only: ColumnElement[bool] | None = None,
 ) -> int:
-    """Mark the accepted (waiting) rows of the integration ``ignored`` without their payload; the count.
+    """Mark the accepted (waiting) rows of the integration ``ignored``, keeping :func:`what_is_left`; the count.
 
     Only rows of *events*, and only those *only* holds for, when given. Runs in the caller's transaction (no commit).
     """
@@ -488,7 +489,7 @@ async def drop_waiting(
             status=DELIVERY_IGNORED,
             detail=_cut(detail),
             reason=reason,
-            payload=None,
+            payload=_what_is_left(),
             processed_at=utcnow(),
             next_attempt_at=None,
         ).execution_options(synchronize_session=False)

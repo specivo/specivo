@@ -56,7 +56,8 @@ ROWS = [
     Row("another repository, no ids known", NONE, ("forget ids",), "second", {"repo": NEW_REPO, "repo_id": None}),
     Row("another repository, link let go", NONE, ("disconnect first",), "second", NEW),
     # A transfer hands the comments over with the issue.
-    Row("the old repository after a transfer", NONE, ("transfer",)),
+    # Its own copies, from before: a deletion can be processed after the transfer.
+    Row("the old repository after a transfer", DELETION, ("transfer",)),
     Row("the old repository naming the new issue", NONE, ("transfer",), says={**OLD, "issue_id": 501}),
     Row("the new repository after a transfer", ALL, ("transfer",), "second", {**NEW, "issue_id": 501}),
     Row("the new repository naming the old issue", NONE, ("transfer",), "second", NEW),

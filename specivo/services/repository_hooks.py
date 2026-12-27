@@ -154,6 +154,7 @@ async def process_delivery(
     and the failure is recorded in a new one.
     """
     from specivo.services import repository_delivery_retry as retry
+    from specivo.services.issue_mirror.deletions import purge_waiting
 
     stmt = (
         select(RepositoryDelivery)
@@ -168,9 +169,15 @@ async def process_delivery(
         return None
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
+    # Committed at the latest with the start of the try, so it holds whatever becomes of a deletion.
+    if delivery.provider == integration.provider:
+        await purge_waiting(session, delivery)
     if not integration.is_active:
         result = ProcessResult(
-            DELIVERY_IGNORED, "The integration is disabled.", clear_payload=delivery.event in MIRROR_EVENTS
+            DELIVERY_IGNORED,
+            "The integration is disabled.",
+            reason=retry.REASON_DISABLED,
+            clear_payload=delivery.event in MIRROR_EVENTS,
         )
     elif delivery.provider != integration.provider:
         # Queued before the provider changed: the payload is the old forge's
@@ -221,15 +228,12 @@ async def _attempt(
     recorded (a failure, a wait) or the row moved on (result None).
     """
     from specivo.services import repository_delivery_retry as retry
-    from specivo.services.issue_mirror.deletions import purge_waiting
     from specivo.services.issue_mirror.rename import follow_rename
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
     delivery_event = delivery.event
     if (gave_up := retry.exhausted(delivery)) is not None:
         return gave_up, delivery
-    # Committed with the start of the try, so it holds whatever becomes of the deletion.
-    await purge_waiting(session, delivery)
     started = await retry.start_attempt(session, delivery)
     # The lock order stays the delivery row first: the handler's locks all come after it.
     again = (

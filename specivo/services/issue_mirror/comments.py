@@ -7,7 +7,8 @@ issue's link is looked up first, and a comment is only ever looked up inside
 the link, never by its own id alone. So nothing is written unless
 
 - the integration may change the link (:func:`~.work.may_change`), under the
-  issue's present forge id: after a transfer the old repository has no say;
+  issue's present forge id: after a transfer the old repository has no say,
+  but to take back a copy it supplied (:func:`_may_take_back`);
 - the Specivo issue exists and is still in the integration's project
   (:meth:`~.work.MirrorWork.owns`).
 
@@ -67,7 +68,7 @@ from specivo.services.issue_mirror.intake import (
     REASON_NOT_AN_ISSUE_COMMENT,
 )
 from specivo.services.issue_mirror.settings import comments_enabled
-from specivo.services.issue_mirror.work import MirrorWork, find_link, git_and_project, lock_issue
+from specivo.services.issue_mirror.work import FoundLink, MirrorWork, find_link, git_and_project, lock_issue
 from specivo.services.journal_service import JournalService
 from specivo.services.repository_delivery_result import ProcessResult
 
@@ -109,10 +110,10 @@ async def process_comment_delivery(
     found = await find_link(work, event.issue.external_id)
     if found is None:
         return await _without_link(work)
-    if (no_say := updates.no_say(work, found)) is not None:
-        return no_say
     link = found.link
-    if link.issue_id is not None:
+    if (no_say := updates.no_say(work, found)) is not None and not await _may_take_back(work, event, found):
+        return no_say
+    if link.issue_id is not None and no_say is None:
         await updates.adopt(work, link)
     issue = await lock_issue(session, link)
     if issue is None:
@@ -120,6 +121,24 @@ async def process_comment_delivery(
     result = await _apply(_Comment(work, event, link, issue)) if work.owns(issue) else updates.moved_away(work)
     await session.flush()
     return result
+
+
+async def _may_take_back(work: MirrorWork, event: ForgeIssueCommentEvent, found: FoundLink) -> bool:
+    """Whether the old repository of a transferred issue deletes a copy it supplied before any transfer.
+
+    The new repository never tells of it, and a deletion can be processed
+    after the transfer. Only takes text away; a copy an event was applied to
+    since is the new repository's.
+    """
+    if found.foreign or found.direct or event.action != ACTION_DELETED:
+        return False
+    copy = select(MirroredComment.id).where(
+        MirroredComment.mirrored_issue_id == found.link.id,
+        MirroredComment.external_id == event.external_id,
+        MirroredComment.journal_id.is_not(None),
+        MirroredComment.known_since_move.is_(None),
+    )
+    return await work.session.scalar(copy) is not None
 
 
 def _ignored(detail: str, reason: str) -> ProcessResult:

@@ -17,7 +17,7 @@ The link row is locked first, then the issue. What an event may do:
 - **Closing and reopening add a comment.** The Specivo status never changes.
 - **People are told of a limited number of these an hour** (:mod:`.quiet`).
 - **Deletion marks the link** and adds a comment; the Specivo issue stays.
-  Of an issue never mirrored only the forge id is kept (:func:`~.work.remember_deleted`).
+  Of an issue never mirrored only the forge id is kept (:func:`~.work.mark`).
 
 Edits go through ``IssueService`` as ``$git``, with the same text treatment
 as a new issue (:mod:`.text`), and mention nobody.

@@ -195,10 +195,10 @@ async def find_mark(work: MirrorWork, integration: RepositoryIntegration, extern
     mark. That is asked first: a deletion turns from told into a mark in one
     commit, so the other order could see neither.
     """
-    if await work.session.scalar(select(deletions.is_told(integration.id, external_id))):
-        return LINK_DELETED_ON_FORGE
+    told = await work.session.scalar(select(deletions.is_told(integration.id, external_id)))
     row = await _lock_row(work, external_id)
-    return None if row is None else mark_of(integration, row)
+    marked = None if row is None else mark_of(integration, row)
+    return marked or (LINK_DELETED_ON_FORGE if told else None)
 
 
 async def leave_behind(work: MirrorWork, *, moved_to: int) -> None:

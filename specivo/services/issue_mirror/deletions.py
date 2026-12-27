@@ -6,6 +6,7 @@ its delivery (done, waiting for an hourly limit, failed, dropped),
 - the waiting deliveries about the same issue or comment end without their text
   first, committed with the start of the try (:func:`purge_waiting`). A transfer
   only loses its text: a link still has to follow it;
+- one that arrives later and would wait ends too (:func:`ends_instead_of_waiting`);
 - while the deletion waits, and after it was given up, its row still names
   the issue or comment (``repository_delivery_retry.what_is_left``), and
   nothing is created for one it names (:func:`is_told`). The commit that takes
@@ -25,10 +26,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import ARRAY, ColumnElement, Exists, Text, cast, exists, literal, literal_column, select, update
+from sqlalchemy import (
+    ARRAY,
+    ColumnElement,
+    Exists,
+    Text,
+    cast,
+    exists,
+    literal,
+    literal_column,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.lock_timeout import local_lock_timeout
 from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     ISSUE_COMMENT_EVENT,
@@ -39,6 +53,8 @@ from specivo.models.repository import (
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror.intake import ACTION_DELETED, ACTION_TRANSFERRED
 
+#: How long a deletion waits for the rows other workers hold; the sweeper tries it again.
+_LOCK_TIMEOUT = "10s"
 _ISSUE_ID = RepositoryDelivery.payload["issue"]["id"].astext
 _COMMENT_ID = RepositoryDelivery.payload["comment"]["id"].astext
 #: These two are spelled as in the partial index ``ix_repository_deliveries_deletions``, or it is not used.
@@ -61,7 +77,9 @@ async def purge_waiting(session: AsyncSession, delivery: RepositoryDelivery) -> 
 
     Nothing for a delivery that is not a deletion. Waits for a row that a
     worker holds: it is done then, or waits on and ends here. That worker never
-    waits for the row of a deletion, so the two cannot wait for each other.
+    waits for the row of a deletion, so the two cannot wait for each other. A
+    change of the repository's address can, as it ends all rows; the database
+    then ends one of the two. The sweeper brings a deletion back.
     """
     payload = delivery.payload or {}
     if delivery.event not in MIRROR_EVENTS or payload.get("action") != ACTION_DELETED:
@@ -82,7 +100,8 @@ async def purge_waiting(session: AsyncSession, delivery: RepositoryDelivery) -> 
         .order_by(RepositoryDelivery.id)
         .with_for_update()
     )
-    rows = (await session.execute(waiting)).all()
+    async with local_lock_timeout(session, _LOCK_TIMEOUT):
+        rows = (await session.execute(waiting)).all()
     transfers = [row_id for row_id, action in rows if action == ACTION_TRANSFERRED]
     ids = [row_id for row_id, action in rows if action != ACTION_TRANSFERRED]
     if transfers:
@@ -120,6 +139,35 @@ def is_told(integration_id: int, issue_id: str, comment_id: str | None = None) -
         RepositoryDelivery.event == event,
     )
     return found if comment_id is None else found.where(_COMMENT_ID == comment_id)
+
+
+async def ends_instead_of_waiting(session: AsyncSession, delivery_pk: int) -> bool:
+    """Whether the row, about to wait, is about something :func:`is_told` holds for. No commit.
+
+    Not a deletion itself, and not a transfer: that one waits on without its text.
+    """
+    row = (
+        await session.execute(
+            select(RepositoryDelivery.payload, RepositoryDelivery.integration_id).where(
+                RepositoryDelivery.id == delivery_pk
+            )
+        )
+    ).one_or_none()
+    payload = row.payload if row is not None else None
+    if row is None or payload is None or payload.get("action") == ACTION_DELETED:
+        return False
+    issue_id, comment_id = _id_of(payload, "issue"), _id_of(payload, "comment")
+    if issue_id is None:
+        return False
+    told = [is_told(row.integration_id, issue_id)]
+    if comment_id is not None:
+        told.append(is_told(row.integration_id, issue_id, comment_id))
+    if not await session.scalar(select(or_(*told))):
+        return False
+    if payload.get("action") == ACTION_TRANSFERRED:
+        await _strip_text(session, [delivery_pk])
+        return False
+    return True
 
 
 async def forget_given_up(session: AsyncSession, integration_id: int) -> None:
