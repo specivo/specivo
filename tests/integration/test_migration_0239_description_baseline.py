@@ -9,7 +9,7 @@ from alembic.operations import Operations
 from sqlalchemy import Connection, text
 
 pytestmark = [pytest.mark.integration, pytest.mark.serial]
-_MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0256_description_baseline.py"
+_MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0239_description_baseline.py"
 
 
 def _exercise_migration(connection: Connection) -> None:
