@@ -259,6 +259,7 @@ celery_app.config_from_object(
             "sweep-repository-deliveries": {
                 "task": "specivo.tasks.repositories.sweep_repository_deliveries",
                 "schedule": _REPOSITORY_SWEEP_INTERVAL_SECONDS,
+                "options": {"expires": _REPOSITORY_SWEEP_INTERVAL_SECONDS - 5},
             },
             # Suggested links from the embeddings: recomputed per project once a day, on top of the
             # incremental updates queued whenever an issue or page is embedded again.

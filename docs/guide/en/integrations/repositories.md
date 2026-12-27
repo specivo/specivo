@@ -644,7 +644,7 @@ id. Entries are kept for 30 days.
 
 | Status | Meaning |
 |---|---|
-| **Accepted** | Received and queued; processing is still to come. A delivery that is still here after five minutes is queued again automatically (the check runs every five minutes), for example after the task queue was down. |
+| **Accepted** | Received and queued; processing is still to come. A delivery that is still here after five minutes is queued again automatically (the check runs every minute), for example after the task queue was down. |
 | **Processed** | Handled. The details say what was linked and what each command did. |
 | **Ignored** | Received but nothing to do; the details say why. |
 | **Failed** | Could not be handled. A delivery that failed while being processed is accepted again when the forge redelivers it; one whose body was not a JSON object stays failed. |

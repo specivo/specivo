@@ -30,13 +30,10 @@ def _read(node: dict[str, Any]) -> plans.Plan:
 
 
 class TestReadPlan:
-    def test_a_sequential_scan_for_a_few_rows_is_found_below_other_nodes(self) -> None:
-        plan = _read({"Node Type": "Limit", "Plans": [_seq_scan(3, 997)]})
-        assert (plan.seq_scans, plan.bulk_scans, plan.rows_read) == (["mirrored_issues"], [], 1000)
-
-    def test_a_scan_that_wants_much_of_the_table_is_a_bulk_scan(self) -> None:
-        plan = _read(_seq_scan(500, 500))
-        assert (plan.seq_scans, plan.bulk_scans) == ([], ["mirrored_issues"])
+    @pytest.mark.parametrize("above", ["Limit", "Hash Join", "Aggregate"])
+    def test_a_sequential_scan_is_found_below_other_nodes(self, above: str) -> None:
+        plan = _read({"Node Type": above, "Plans": [{"Node Type": "Sort", "Plans": [_seq_scan(600, 400)]}]})
+        assert (plan.seq_scans, plan.rows_read) == (["mirrored_issues"], 1000)
 
     def test_other_tables_do_not_count(self) -> None:
         plan = _read(_seq_scan(1, 9, table="trackers"))
@@ -46,13 +43,23 @@ class TestReadPlan:
         assert _read({**_seq_scan(0, 0), "Actual Loops": 0}).seq_scans == []
 
 
-def _result(*, seq_scans: tuple[str, ...] = (), error: str | None = None, delay: float = 1.0) -> dict[str, Any]:
+def _result(
+    *,
+    seq_scans: tuple[str, ...] = (),
+    error: str | None = None,
+    delay: float = 1.0,
+    load_problem: str | None = None,
+    plan_problem: str | None = None,
+) -> dict[str, Any]:
     plan = plans.Plan("sweep", "SELECT 1", 1.0, seq_scans=list(seq_scans), error=error)
     backlog = {
         "other_repository_to_issue_s": {"without_backlog": [0.1], "behind_each_sweep": [delay]},
         "whole_backlog_queued": {"other_repository_to_issue_s": 0.5},
     }
-    return {"statements": {"plans": [plan.as_dict()]}, "load": {"backlog": backlog}}
+    return {
+        "statements": {"plans": [plan.as_dict()], "problems": [plan_problem] if plan_problem else []},
+        "load": {"backlog": backlog, "problems": [load_problem] if load_problem else []},
+    }
 
 
 class TestMisses:
@@ -65,11 +72,22 @@ class TestMisses:
             (_result(seq_scans=("repository_deliveries",)), "sequential scan of repository_deliveries (sweep)"),
             (_result(error="ProgrammingError: no"), "no plan (sweep)"),
             (_result(delay=31.0), "31.0 s behind the backlog"),
+            (_result(load_problem="claimed: 0, not 200"), "claimed: 0, not 200"),
+            (_result(plan_problem="new issue was not processed"), "new issue was not processed"),
         ],
     )
     def test_each_kind_of_miss_is_named(self, result: dict[str, Any], words: str) -> None:
         (miss,) = run.misses(result)
         assert words in miss
+
+
+@pytest.mark.parametrize(("delay", "code"), [(1.0, 0), (31.0, 1)])
+def test_a_miss_is_the_exit_code(monkeypatch, tmp_path, delay: float, code: int) -> None:
+    from bench.__main__ import main
+
+    monkeypatch.setattr(run, "run", lambda **_: _result(delay=delay))
+    monkeypatch.setattr(run, "summary", lambda _result: "")
+    assert main(["mirror", "--out", str(tmp_path / "out.json")]) == code
 
 
 def test_every_parameter_of_the_loading_statements_gets_a_type() -> None:

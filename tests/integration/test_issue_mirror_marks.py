@@ -465,7 +465,7 @@ async def test_the_search_for_a_deletion_reads_its_index(client, db_session, mir
         assert "'id'" in scan["Index Cond"]
 
 
-async def test_taking_back_marks_reads_only_rows_without_an_issue(client, db_session, mirror):
+async def test_taking_back_marks_uses_the_index_of_rows_without_an_issue(client, db_session, mirror):
     first = (await _two(client, db_session, mirror))[A]
     with recorded(db_session, "UPDATE mirrored_issues SET applied") as statements:
         await restart(db_session, first)

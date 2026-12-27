@@ -744,7 +744,8 @@ class TestQueries:
                 resp = await post_issue(client, mirror, integration, payload, event=event)
             assert resp.status_code == 202, resp.text
             counts.append(len(statements))
-        assert counts[0] == counts[1], counts
+        # The integration, the delivery row, the integration's facts.
+        assert counts == [3, 3]
 
     @pytest.mark.usefixtures("pinned_lookup_cache")
     async def test_mirroring_costs_little_over_a_plain_create(self, client, db_session, mirror, queued):

@@ -106,15 +106,58 @@ _LOG = """
                                  ELSE (g::float / :rows) * interval '29 days' END AS at
           FROM generate_series(1, :rows) g) d"""
 
-#: A full backlog: new issues of the repository that wait for the hourly window, due at *due*.
+#: A full backlog: new issues of the repository that wait for the hourly window, and are due.
+#: A minute ago, because the database and this process may not have the same clock.
 BACKLOG_ROWS = """
     INSERT INTO repository_deliveries (integration_id, delivery_id, provider, event, status, detail, reason, payload,
                                        received_at, attempts, next_attempt_at)
     SELECT :integration, :label || g, 'github', 'issues', 'accepted', 'The hourly limit is reached.', 'hourly_limit',
            jsonb_set(jsonb_set(:payload, '{issue,id}', to_jsonb(:first_id + g)),
                      '{issue,number}', to_jsonb(:first_number + g)),
-           now(), 0, now()
+           now(), 0, now() - interval '1 minute'
     FROM generate_series(1, :rows) g"""
+
+
+async def is_filled(engine: AsyncEngine, *, links: int, deliveries: int, untouched: bool) -> bool:
+    """Whether the database holds this module's data, of that size; False when it is empty.
+
+    Anything else is refused: another dataset (the run writes new webhook secrets), other sizes, and,
+    with *untouched*, data a load run has already changed.
+    """
+    async with engine.connect() as conn:
+        if await conn.scalar(text("SELECT to_regclass('public.repository_integrations')")) is None:
+            return False
+        found = (
+            await conn.execute(
+                text(
+                    "SELECT (SELECT count(*) FROM repository_integrations) AS repositories,"
+                    " (SELECT count(*) FROM repository_integrations WHERE repo_full_name NOT LIKE 'acme/widgets-%')"
+                    " AS foreign_ones,"
+                    " (SELECT count(*) FROM users WHERE login = :admin) AS admins,"
+                    " (SELECT count(*) FROM issue_source_refs WHERE ref ~ '^acme/widgets-[0-9]+#[0-9]{1,7}$') AS links,"
+                    " (SELECT count(*) FROM repository_deliveries WHERE delivery_id LIKE 'log-%') AS deliveries,"
+                    " (SELECT count(*) FROM repository_deliveries WHERE delivery_id LIKE 'load-%') AS sent"
+                ),
+                {"admin": ADMIN_LOGIN},
+            )
+        ).one()
+    if not found.repositories:
+        return False
+    if found.foreign_ones or not found.admins:
+        raise SystemExit("the bench database holds other data: run `make bench-down` first")
+    if (found.links, found.deliveries) != (_total(links), _total(deliveries)):
+        raise SystemExit(
+            f"the bench database holds {found.links} links and {found.deliveries} deliveries, not"
+            f" {_total(links)} and {_total(deliveries)}: run `make bench-down` first"
+        )
+    if untouched and found.sent:
+        raise SystemExit("a load run has changed this data: run `make bench-down` first, or use --plans-only")
+    return True
+
+
+def _total(rows: int) -> int:
+    """How many of *rows* are loaded: half to the first repository, the rest in equal parts."""
+    return rows // 2 + rows // 2 // OTHERS * OTHERS
 
 
 async def generate(engine: AsyncEngine, *, links: int, deliveries: int) -> None:

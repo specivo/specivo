@@ -159,28 +159,35 @@ it restarts the stack's container; use `--cold discard`).
 ## The load check of issue mirroring
 
 `make bench-mirror` checks the webhook path on a dataset of its own, so it needs an empty bench
-database (`make bench-down && make bench-up`; run again on its own data, it reuses it):
+database (`make bench-down && make bench-up`). A load run changes its data and spends the hourly
+budgets, so the next one needs an empty database again; `--plans-only` runs on what is there.
+
 
 - 21 projects with a connected repository each, 100,000 mirrored issues, 50,000 copied comments
   and 100,000 rows of the delivery log. The first repository has half of everything.
 - **A backlog:** 1,000 new issues of the first repository are due at once and 60 an hour may be
   mirrored. After each sweep an issue of another repository arrives; the run reports how long it
-  took, the time of each sweep, and the page of the repositories with and without the backlog.
+  took, the time to claim the rows, and the page of the repositories with and without the backlog.
+  Sixty of the thousand become issues, the others wait on, which is cheaper: for a backlog of many
+  repositories, look at the issues per second of the bursts.
   Then the whole backlog is queued in one go, which the sweeper never does.
 - **Bursts:** 100 deliveries for one project, and 100 spread over 20 projects, 20 under way at a
   time: the time to the answer and the time to the issue.
-- **Plans:** every code path that reads or writes the mirror's tables runs once, and each
-  statement on them is explained with `ANALYZE` and rolled back.
+- **Plans:** the deliveries of each kind, the sweeper, the retention, the settings page, search for a
+  forge number, the issue pages, a rename and a new address run once each, and every statement of
+  theirs on the mirror's tables is explained with `ANALYZE` and rolled back. What the database does
+  itself when an issue, project or connection is deleted is not covered. The rows each statement read
+  are in the result file; only a sequential scan counts as a miss.
 
 The app runs with two processes, the Celery worker too (`BENCH_CELERY_WORKERS`). There is no
-beat: the run plays the sweeper itself. It exits with 1 when a statement reads a whole table for
-less than a fifth of its rows, or when an issue of another repository takes longer than 30
-seconds behind the backlog.
+beat: the run plays the sweeper itself. It exits with 1 on a sequential scan of the mirror's
+tables, when an issue of another repository takes longer than 30 seconds behind the backlog, or
+when a step did not do what it is there to measure.
 
 ```bash
-sh -c 'make bench-up && make bench-mirror; make bench-down'
+sh -c 'make bench-up && make bench-mirror; code=$?; make bench-down; exit $code'
 make bench-mirror ARGS='--plans-only --out bench/results/mirror.json'
-make bench-mirror ARGS='--links 2000 --deliveries 2000'    # a quick trial
+make bench-mirror ARGS='--links 2000 --deliveries 2000'    # a quick trial: tables this small are read whole, so it reports misses
 ```
 
 ## What the runner measures

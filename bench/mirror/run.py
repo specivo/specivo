@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import signal
+import sys
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,10 +26,9 @@ async def _run(links: int, deliveries: int, *, load: bool) -> dict[str, Any]:
 
     engine = create_async_engine(env.DATABASE_URL, pool_size=5)
     try:
-        async with engine.connect() as conn:
-            migrated = await conn.scalar(text("SELECT to_regclass('public.mirrored_issues')")) is not None
-            filled = migrated and await conn.scalar(text("SELECT EXISTS (SELECT 1 FROM mirrored_issues)"))
-        if not filled:
+        if load:
+            await load_run.check_idle()
+        if not await data.is_filled(engine, links=links, deliveries=deliveries, untouched=load):
             await data.generate(engine, links=links, deliveries=deliveries)
         repositories = await data.load_repositories(engine)
         result: dict[str, Any] = {"at": datetime.now(UTC).isoformat(timespec="seconds")}
@@ -48,12 +49,14 @@ async def _run(links: int, deliveries: int, *, load: bool) -> dict[str, Any]:
 
 def run(*, links: int, deliveries: int, load: bool) -> dict[str, Any]:
     env.apply()
+    # `kill` ends the run like Ctrl-C does: the app and the worker are stopped.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     return asyncio.run(_run(links, deliveries, load=load))
 
 
 def misses(result: dict[str, Any]) -> list[str]:
-    """What the run missed: sequential scans, plans that could not be taken, an issue held back too long."""
-    found = []
+    """What the run missed: sequential scans, an issue held back too long, and whatever makes the numbers wrong."""
+    found = [*result["statements"]["problems"], *result.get("load", {}).get("problems", [])]
     for plan in result["statements"]["plans"]:
         if plan["error"]:
             found.append(f"no plan ({plan['step']}): {plan['error']}")
@@ -84,8 +87,6 @@ def summary(result: dict[str, Any]) -> str:
     for plan in sorted(statements["plans"], key=lambda p: -p["rows_read"])[:25]:
         lines.append(f"{plan['ms']:>8} ms {plan['rows_read']:>8} rows  {plan['step']}: {'; '.join(plan['scans'])}")
         lines.append(f"            {plan['sql'][:200]}")
-        if plan["bulk_scans"]:
-            lines.append(f"            reads all of {', '.join(plan['bulk_scans'])}: it wants a large part of it")
     missed = misses(result)
     lines += [f"MISSED {miss}" for miss in missed] or ["passed"]
     return "\n".join(lines)

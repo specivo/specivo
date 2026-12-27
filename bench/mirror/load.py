@@ -11,11 +11,12 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,7 +41,9 @@ _SENDERS = 20
 _NO_LIMIT = "1000000"
 #: Longer than any wait of a run, shorter than the wait of a delivery over the hourly limit.
 _STILL_CLAIMED = "10 minutes"
-_WAIT_SECONDS = 900.0
+_WAIT_SECONDS = 300.0
+PER_HOUR = 60
+_BATCHES = BACKLOG // 200
 
 
 @dataclass(slots=True)
@@ -71,11 +74,16 @@ def _worker(issues_per_hour: str) -> Iterator[None]:
     child = env.child_environment(ISSUE_MIRROR_ISSUES_PER_HOUR=issues_per_hour)
     _WORKER_LOG.parent.mkdir(parents=True, exist_ok=True)
     with _WORKER_LOG.open("ab") as log:
-        process = subprocess.Popen(command, env=child, cwd=env.work_dir(), stdout=log, stderr=subprocess.STDOUT)  # noqa: S603
+        process = subprocess.Popen(  # noqa: S603
+            command, env=child, cwd=env.work_dir(), stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+        )
     try:
         yield
     finally:
         _stop(process)
+        # The pool's processes too, when the worker did not end in time.
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
 
 
 def _stop(process: subprocess.Popen[bytes]) -> None:
@@ -84,6 +92,7 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
         process.wait(timeout=60)
     except subprocess.TimeoutExpired:
         process.kill()
+        process.wait()
 
 
 @asynccontextmanager
@@ -109,6 +118,8 @@ class Load:
         self.run = datetime.now(UTC).strftime("%H%M%S")
         self.count = 0
         self.valkey = redis.from_url(env.REDIS_URL)
+        #: What makes the numbers wrong: the run did not do what it measures.
+        self.problems: list[str] = []
 
     # -- sending ------------------------------------------------------------
 
@@ -208,33 +219,44 @@ class Load:
         alone = [(await self._burst([self.other]))["to_issue_s"]["max"] for _ in range(5)]
         await self._add_backlog()
         sweeps, delays, drains = [], [], []
-        for _ in range(BACKLOG // 200):
-            ms, claimed = await self._sweep()
+        for _ in range(_BATCHES):
             started = time.monotonic()
+            ms, claimed = await self._sweep()
+            self._expect("deliveries claimed by a sweep", claimed, 200)
             delays.append((await self._burst([self.other]))["to_issue_s"]["max"])
             await self._drained()
             drains.append(round(time.monotonic() - started, 1))
-            sweeps.append({"ms": round(ms, 1), "claimed": claimed})
-        waiting = await self._waiting()
+            sweeps.append(round(ms, 1))
+        waiting = await self._count("status = 'accepted'")
+        self._expect("deliveries left waiting", waiting, BACKLOG - PER_HOUR)
         nothing_due = [round((await self._sweep())[0], 1) for _ in range(5)]
         page = await self._page()
         # Worse than the sweeper can do: the whole backlog queued in one go.
         await self._make_due()
-        for _ in range(BACKLOG // 200):
-            await self._sweep()
         started = time.monotonic()
+        queued = sum([(await self._sweep())[1] for _ in range(_BATCHES)])
+        self._expect("deliveries queued in one go", queued, waiting)
         behind_all = (await self._burst([self.other]))["to_issue_s"]["max"]
         await self._drained()
+        self._expect(
+            "deliveries that failed", await self._count("status = 'failed' AND delivery_id NOT LIKE 'log-%'"), 0
+        )
         return {
             "waiting": waiting,
-            "sweep_with_200_due": sweeps,
-            "sweep_with_nothing_due_ms": nothing_due,
+            "claim_of_200_ms": sweeps,
+            "claim_with_nothing_due_ms": nothing_due,
             "batch_of_200_done_s": drains,
             "other_repository_to_issue_s": {"without_backlog": alone, "behind_each_sweep": delays},
-            "whole_backlog_queued": {"other_repository_to_issue_s": behind_all,
-                                     "done_s": round(time.monotonic() - started, 1)},
+            "whole_backlog_queued": {
+                "other_repository_to_issue_s": behind_all,
+                "done_s": round(time.monotonic() - started, 1),
+            },
             "repositories_page_ms": {"without_backlog": page_before, "with_backlog": page},
-        }  # fmt: skip
+        }
+
+    def _expect(self, what: str, found: int, expected: int) -> None:
+        if found != expected:
+            self.problems.append(f"{what}: {found}, not {expected}")
 
     async def _add_backlog(self) -> None:
         payload = forge.issue_payload(self.big, 0, 0)
@@ -252,7 +274,10 @@ class Load:
     async def _make_due(self) -> None:
         async with self.engine.begin() as conn:
             await conn.execute(
-                text("UPDATE repository_deliveries SET next_attempt_at = now() WHERE status = 'accepted'")
+                text(
+                    "UPDATE repository_deliveries SET next_attempt_at = now() - interval '1 minute'"
+                    " WHERE status = 'accepted'"
+                )
             )
 
     async def _sweep(self) -> tuple[float, int]:
@@ -268,25 +293,25 @@ class Load:
         return ms, queue_processing(due)
 
     async def _drained(self) -> None:
+        """Wait until no delivery is claimed or tried any more: each is done, or waits for the hourly window.
+
+        A delivery that failed for now keeps its count of tries, so it is not taken for a waiting one.
+        """
+
         async def none_claimed() -> bool:
-            async with self.engine.connect() as conn:
-                claimed = await conn.scalar(
-                    text(
-                        "SELECT EXISTS (SELECT 1 FROM repository_deliveries WHERE status = 'accepted'"
-                        " AND next_attempt_at > now() AND next_attempt_at < now() + CAST(:span AS text)::interval)"
-                    ),
-                    {"span": _STILL_CLAIMED},
-                )
-            return not claimed
+            return not await self._count(
+                f"status = 'accepted' AND (attempts > 0"
+                f" OR next_attempt_at BETWEEN now() AND now() + interval '{_STILL_CLAIMED}')"
+            )
 
         await self._until(none_claimed, "the claimed deliveries to be done")
         await self.idle()
 
-    async def _waiting(self) -> int:
+    async def _count(self, where: str) -> int:
+        """Rows of the delivery log; *where* is one of this module's own conditions."""
         async with self.engine.connect() as conn:
-            return int(
-                await conn.scalar(text("SELECT count(*) FROM repository_deliveries WHERE status = 'accepted'")) or 0
-            )
+            found = await conn.scalar(text(f"SELECT count(*) FROM repository_deliveries WHERE {where}"))  # noqa: S608
+        return int(found or 0)
 
     async def _page(self) -> dict[str, float]:
         """The list of a project's repositories with their mirror status, as the settings page reads it."""
@@ -306,9 +331,25 @@ async def run(engine: AsyncEngine, repositories: list[Repository]) -> dict[str, 
     async with _app() as client:
         load = Load(engine, client, repositories)
         # The backlog first: the bursts spend the hourly budget it is about.
-        with _worker("60"):
+        with _worker(str(PER_HOUR)):
             backlog = await load.backlog()
         with _worker(_NO_LIMIT):
             result = {**await load.bursts(), "backlog": backlog}
         await load.valkey.aclose()
-    return {"celery_workers": WORKERS, **result}
+    return {"celery_workers": WORKERS, "problems": load.problems, **result}
+
+
+async def check_idle() -> None:
+    """Refuse to start next to another worker, on a queue with tasks, or with a spent hourly budget."""
+    from specivo.tasks import celery_app
+
+    valkey = redis.from_url(env.REDIS_URL)
+    try:
+        if await valkey.llen("celery"):
+            raise SystemExit("the task queue of the bench's Valkey is not empty: run `make bench-down` first")
+        async for _key in valkey.scan_iter("rl:issue_mirror*"):
+            raise SystemExit("an earlier run has spent the hourly budgets: run `make bench-down` first")
+    finally:
+        await valkey.aclose()
+    if await asyncio.to_thread(celery_app.control.ping, timeout=1.0):
+        raise SystemExit("another Celery worker listens on the bench's Valkey: stop it first")

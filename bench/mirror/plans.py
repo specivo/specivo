@@ -21,12 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from bench.capture import Statement, StatementCapture
 from bench.mirror import forge
-from bench.mirror.data import ADMIN_LOGIN, NEW_IDS, PRELOADED_IDS, Repository
+from bench.mirror.data import ADMIN_LOGIN, BACKLOG, BACKLOG_ROWS, NEW_IDS, PRELOADED_IDS, Repository, typed
 
 TABLES = ("mirrored_issues", "mirrored_comments", "repository_deliveries")
 _NAMED = re.compile(r"\b(" + "|".join(TABLES) + r")\b")
-#: A statement that wants this share of a table may read all of it: no index makes that cheaper.
-BULK = 0.2
 _FORGE_IDS = NEW_IDS * 3
 
 
@@ -37,9 +35,7 @@ class Plan:
     step: str
     sql: str
     ms: float
-    #: Tables read from end to end for a few of their rows, and those read so for a large part of them.
     seq_scans: list[str] = field(default_factory=list)
-    bulk_scans: list[str] = field(default_factory=list)
     rows_read: int = 0
     scans: list[str] = field(default_factory=list)
     error: str | None = None
@@ -57,8 +53,7 @@ def read_plan(plan: Plan, node: dict[str, Any]) -> None:
         rows = round((node.get("Actual Rows", 0) + filtered) * loops)
         plan.rows_read += rows
         if kind.endswith("Seq Scan") and loops:
-            wanted = node.get("Actual Rows", 0) * loops
-            (plan.bulk_scans if wanted >= rows * BULK else plan.seq_scans).append(table)
+            plan.seq_scans.append(table)
         plan.scans.append(f"{kind} {node.get('Index Name') or table}: {rows}")
     elif kind == "Bitmap Index Scan":
         plan.scans.append(f"{kind} {node['Index Name']}")
@@ -136,6 +131,14 @@ class Steps:
         """A payload about the preloaded issue *number* of the big repository."""
         return forge.issue_payload(self.big, PRELOADED_IDS + number, number, action=action, **issue)
 
+    #: How each delivery must end; "accepted" waits.
+    EXPECTED = {
+        "comment on an unknown issue": "accepted",
+        "edit of an unknown issue": "ignored",
+        "unknown issue deleted": "ignored",
+        "over the hourly limit": "accepted",
+    }  # fmt: skip
+
     def deliveries(self) -> dict[str, Callable[[], Awaitable[None]]]:
         def send(payload: dict[str, Any], event: str = "issues") -> Callable[[], Awaitable[None]]:
             return lambda: self._process(payload, event)
@@ -156,6 +159,15 @@ class Steps:
             "comment on an unknown issue": send(unknown, "issue_comment"),
             "edit of a preloaded issue": send(self._old(400, "edited", title="Another title")),
             "edit of an unknown issue": send(self._issue(3, "edited", created_at="2020-01-01T00:00:00Z")),
+            "issue transferred": send(
+                {
+                    **self._old(403, "transferred"),
+                    "changes": {
+                        "new_issue": {"id": self.base + 60, "number": 60},
+                        "new_repository": {"id": 99, "full_name": "acme/not-connected", "private": False},
+                    },
+                }
+            ),
             "issue deleted": send(self._old(401, "deleted")),
             "unknown issue deleted": send(self._issue(5, "deleted")),
         }
@@ -164,6 +176,41 @@ class Steps:
         with hourly_limit(1):
             await self._process(self._issue(6))
             await self._process(self._issue(7))
+
+    async def redelivery(self) -> None:
+        """The forge sends a delivery again whose processing failed."""
+        from specivo.models.repository import RepositoryIntegration
+        from specivo.services.repository_delivery_intake import record_delivery
+
+        async with self.sessions() as session:
+            integration = await session.get_one(RepositoryIntegration, self.big.integration_id)
+            await record_delivery(
+                session, integration, delivery_id="log-101", event="issues", status="accepted", payload=self._issue(8)
+            )
+
+    async def make_backlog_due(self) -> None:
+        """A backlog as the sweeper finds it, added when no load run left one."""
+        async with self.engine.begin() as conn:
+            waiting = await conn.scalar(text("SELECT count(*) FROM repository_deliveries WHERE status = 'accepted'"))
+            if not waiting:
+                await conn.execute(
+                    typed(BACKLOG_ROWS),
+                    {
+                        "integration": self.big.integration_id,
+                        "label": "plan-wait-",
+                        "payload": json.dumps(self._issue(0)),
+                        "first_id": self.base + 1_000,
+                        "first_number": 40_000_000,
+                        "rows": BACKLOG - 60,
+                    },
+                )
+            await conn.execute(
+                text(
+                    "UPDATE repository_deliveries SET next_attempt_at = now() - interval '1 minute'"
+                    " WHERE status = 'accepted'"
+                )
+            )
+            await conn.exec_driver_sql("ANALYZE repository_deliveries")
 
     async def sweep(self) -> None:
         from specivo.services.repository_delivery_retry import claim_due
@@ -176,6 +223,14 @@ class Steps:
 
         async with self.sessions() as session:
             await purge_old_deliveries(session)
+
+    async def search(self) -> None:
+        async def work(session: AsyncSession, admin: Any, _integration: Any) -> None:
+            from specivo.services.search_service import SearchService
+
+            await SearchService().search(session, "#400", admin)
+
+        await self._with_admin(work)
 
     async def _with_admin(self, work: Callable[[AsyncSession, Any, Any], Awaitable[None]]) -> None:
         from specivo.models.repository import RepositoryIntegration
@@ -193,7 +248,11 @@ class Steps:
             from specivo.services.repository_service import RepositoryIntegrationService
 
             await mirror_status_for(session, [integration.id], admin)
-            await RepositoryIntegrationService().list_deliveries(session, integration, offset=0, limit=25)
+            for repository in (self.big, self.other):
+                one = await RepositoryIntegrationService().get(
+                    session, repository.integration_id, repository.project_id
+                )
+                await RepositoryIntegrationService().list_deliveries(session, one, offset=0, limit=25)
 
         await self._with_admin(work)
 
@@ -248,15 +307,22 @@ class Steps:
         return {
             **self.deliveries(),
             "over the hourly limit": self.over_the_limit,
+            "delivery sent again": self.redelivery,
             "sweep": self.sweep,
             "retention": self.purge,
             "settings page and delivery log": self.settings_page,
+            "search for a forge number": self.search,
             "try with an issue": self.try_rules,
             "issue page and list": self.issue_pages,
             "mirroring off, new address (small repository)": lambda: self.mirroring_off(self.other),
             "mirroring off, new address (large repository)": lambda: self.mirroring_off(self.big),
             "repository renamed": self.rename,
         }
+
+
+def _is_batch(statement: Statement) -> bool:
+    """A statement on the mirror's tables sent with many rows of parameters, which cannot be explained."""
+    return statement.executemany and _NAMED.search(statement.sql) is not None
 
 
 async def run(engine: AsyncEngine, repositories: list[Repository], number: int) -> dict[str, Any]:
@@ -266,15 +332,22 @@ async def run(engine: AsyncEngine, repositories: list[Repository], number: int) 
     seen: dict[tuple[str, str], tuple[str, Statement]] = {}
     queries: dict[str, int] = {}
     outcomes: dict[str, str] = {}
+    problems: list[str] = []
     try:
+        await steps.make_backlog_due()
         for name, step in steps.all().items():
             steps.outcome = ""
             capture.start()
             with hourly_limit(1_000_000):  # the backlog run has spent the hour's budget
                 await step()
-            found = [s for s in capture.stop() if s.is_query]
+            statements = capture.stop()
+            problems += [f"{name} runs one with many rows: {s.sql[:100]}" for s in statements if _is_batch(s)]
+            found = [s for s in statements if s.is_query]
             queries[name] = len(found)
             outcomes[name] = steps.outcome
+            expected = steps.EXPECTED.get(name, "processed")
+            if steps.outcome and not steps.outcome.startswith(expected):
+                problems.append(f"{name} was not {expected}: {steps.outcome}")
             for statement in found:
                 # The same statement may have another plan for a repository of another size.
                 key = (statement.sql, name if "repository)" in name else "")
@@ -284,4 +357,4 @@ async def run(engine: AsyncEngine, repositories: list[Repository], number: int) 
         plans = [await explain(engine, name, statement) for name, statement in seen.values()]
     finally:
         capture.close()
-    return {"queries": queries, "outcomes": outcomes, "plans": [plan.as_dict() for plan in plans]}
+    return {"queries": queries, "outcomes": outcomes, "problems": problems, "plans": [plan.as_dict() for plan in plans]}
