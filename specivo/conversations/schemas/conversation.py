@@ -126,6 +126,23 @@ class ThreadOut(BaseModel):
     title: str | None
 
 
+class AttachmentOut(BaseModel):
+    """What was attached to a message. Specivo has no copy of the file."""
+
+    kind: str = Field(description="voice, audio, video, photo, document, sticker or other")
+    filename: str | None
+    content_type: str | None
+    size: int | None = Field(description="Bytes")
+    duration_ms: int | None
+    text: str | None = Field(description="Taken from the file, such as a voice transcript")
+
+
+class ReactionOut(BaseModel):
+    emoji: str
+    count: int
+    speaker_ids: list[int] = Field(description="The first 20 of them")
+
+
 class MessageOut(BaseModel):
     """One message of a chat."""
 
@@ -137,9 +154,13 @@ class MessageOut(BaseModel):
     thread: ThreadOut | None
     text: str
     text_origin: str
-    truncated: bool = Field(description="Whether the text was longer than 10,000 characters and cut")
+    truncated: bool = Field(description="Whether a text was longer than 10,000 characters and cut")
     is_reply: bool = Field(description="Whether it answers another message")
     reply_to_number: int | None = Field(description="That message; null while it has not been recorded")
+    attachments: list[AttachmentOut]
+    reactions: list[ReactionOut]
+    edited: bool = Field(description="Whether it was edited in the chat")
+    deleted: bool = Field(description="Whether it was deleted; its text then reads [deleted]")
     state: str
     lock_version: int
     created_at: datetime

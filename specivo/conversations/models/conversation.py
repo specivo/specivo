@@ -19,11 +19,15 @@ crosses between ``conv`` and ``public``, in either direction.
 ``project_counters``
     The next number per project and kind, for kinds without a core row.
 ``threads``
-    A topic, a reply thread or a mail thread (used by chats, later).
+    A topic, a reply thread or a mail thread, by its id at the source.
+    ``title_at`` is the time of the message the title came from, so a late
+    old message does not rename it.
 ``message_keys``
     The idempotency ledger of external message ids
     (:mod:`~specivo.conversations.services.ingest`); hash partitioned by
-    ``conversation_id`` into 16 parts.
+    ``conversation_id`` into 16 parts. ``state`` ``deleted``: the source, or a
+    person here, deleted the message, and nothing sent later brings it back;
+    without a ``number`` the delete came before the message.
 
 A chat that a bot service feeds names its source and its id there
 (``source_id``, ``external_chat_id``); ``source_facts`` is what the source
@@ -201,6 +205,8 @@ class Thread(Base, TimestampMixin):
     )
     external_thread_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    title_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     root_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 

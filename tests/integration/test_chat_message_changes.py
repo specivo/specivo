@@ -1,0 +1,647 @@
+"""What happens to a chat message after it was sent: edits, deletions, threads, attachments, reactions, members.
+
+A deletion is checked in the tables, not only in what the API answers: the
+words must be in no column of ``conv`` and ``public``.
+
+``serial``: storing messages prepares partitions, whose DDL locks shared
+tables until the test ends.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.conversations.models.conversation import MessageKey, Thread
+from specivo.conversations.models.message import PassageAttachment, PassageReaction
+from specivo.conversations.models.passage import (
+    PassageRedaction,
+    PassageRevision,
+    PassageRevisionOriginal,
+    Speaker,
+)
+from specivo.conversations.services import ingest_hooks
+from specivo.models.security_audit import SecurityAuditLog
+from specivo.testing.no_ai import AiGuard
+from tests.integration.browser_session import browser_headers
+from tests.integration.chat_world import chat
+from tests.integration.ingest_world import (
+    START,
+    build_ingest_world,
+    connect,
+    conversation_of,
+    create_source,
+    message,
+    prepare,
+    results,
+    sent,
+    stored,
+)
+from tests.integration.meeting_world import World, call, forget_audit_throttle
+from tests.integration.test_conversations_core import _tables_holding
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
+
+#: In a message, its earlier form, its transcript or a file name: never anywhere after a deletion.
+SECRET = "7731"
+VOICE = {"kind": "voice", "content_type": "audio/ogg", "size": 9000, "duration_ms": 4200, "external_file_id": "f-1"}
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession, no_ai_instance: AiGuard) -> World:
+    await forget_audit_throttle()
+    return await build_ingest_world(db_session, "CMC")
+
+
+async def _source(client: AsyncClient, world: World, db: AsyncSession, **settings: Any) -> dict:
+    made = await create_source(client, world, **({"settings": settings} if settings else {}))
+    await connect(client, world, made)
+    await prepare(db)
+    return made
+
+
+@pytest.fixture
+async def source(client: AsyncClient, world: World, db_session: AsyncSession) -> dict:
+    """A connected chat whose source deletes for good (the default)."""
+    return await _source(client, world, db_session)
+
+
+@pytest.fixture
+async def hiding(client: AsyncClient, world: World, db_session: AsyncSession) -> dict:
+    """A connected chat whose source hides what is deleted."""
+    return await _source(client, world, db_session, on_source_delete="hide")
+
+
+def gone(external_id: str) -> dict:
+    return {"type": "delete", "external_id": external_id}
+
+
+def reaction(external_id: str, action: str = "add", *, minute: int = 1, who: str = "501", emoji: str = "+1") -> dict:
+    return {
+        "type": "reaction",
+        "external_id": external_id,
+        "occurred_at": (START + timedelta(minutes=minute)).isoformat(),
+        "sender": {"external_user_id": who},
+        "emoji": emoji,
+        "action": action,
+    }
+
+
+def member(action: str, minute: int, who: str = "501") -> dict:
+    at = (START + timedelta(minutes=minute)).isoformat()
+    return {"type": "member", "occurred_at": at, "sender": {"external_user_id": who}, "action": action}
+
+
+async def _url(db: AsyncSession, world: World, source: dict, tail: str) -> str:
+    row = await conversation_of(db, source)
+    assert row is not None
+    return chat(world, row.number, tail)
+
+
+async def _shown(client: AsyncClient, db: AsyncSession, world: World, source: dict, query: str = "") -> list[dict]:
+    resp = await call(client, world, "author", "GET", await _url(db, world, source, f"passages/{query}"))
+    assert resp.status_code == 200, resp.text
+    return resp.json()["items"]
+
+
+async def _rows(db: AsyncSession, source: dict, model: type) -> list[Any]:
+    row = await conversation_of(db, source)
+    assert row is not None
+    found = await db.scalars(
+        select(model).where(model.conversation_id == row.id).execution_options(populate_existing=True)
+    )
+    return list(found)
+
+
+async def _history(db: AsyncSession, source: dict) -> list[PassageRevision]:
+    return sorted(await _rows(db, source, PassageRevision), key=lambda r: r.seq)
+
+
+async def _events(db: AsyncSession, event: str) -> list[SecurityAuditLog]:
+    found = await db.scalars(
+        select(SecurityAuditLog).where(SecurityAuditLog.event_type == event).order_by(SecurityAuditLog.id)
+    )
+    return list(found)
+
+
+async def _redact(client: AsyncClient, db: AsyncSession, world: World, source: dict, body: dict) -> None:
+    url = await _url(db, world, source, "passages/1/redact/")
+    resp = await client.post(url, json=body, headers=await browser_headers(client, world.user("author").login))
+    assert resp.status_code == 200, resp.text
+    client.cookies.clear()
+
+
+# ---------------------------------------------------------------------------
+# Edits
+# ---------------------------------------------------------------------------
+
+
+async def test_an_edit_shows_the_new_text_and_keeps_one_history_row(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1", "The gate opens at nine."))
+    edit = message("1", "The gate opens at ten.", version=5)
+    assert results(await sent(client, world, source, edit)) == ["updated"]
+    assert results(await sent(client, world, source, edit)) == ["duplicate"]
+
+    (shown,) = await _shown(client, db_session, world, source)
+    assert (shown["text"], shown["edited"], shown["deleted"]) == ("The gate opens at ten.", True, False)
+    (row,) = await _history(db_session, source)
+    assert (row.action, row.old_text, row.new_text) == (
+        "edit_text",
+        "The gate opens at nine.",
+        "The gate opens at ten.",
+    )
+    assert row.details == {"origin": "source", "source_version": 5, "numbers": [1]}
+    assert (row.user_id, row.api_key_id is not None, row.autonomous) == (world.user("bot").id, True, True)
+    listed = await call(client, world, "author", "GET", await _url(db_session, world, source, "revisions/"))
+    assert "at nine" in listed.text
+
+
+async def test_an_edit_that_changes_no_words_leaves_no_history(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1"))
+    assert results(await sent(client, world, source, message("1", version=1))) == ["updated"]
+    assert await _history(db_session, source) == []
+
+
+@pytest.mark.parametrize("span", [True, False])
+async def test_no_edit_reaches_a_message_with_hidden_text(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, span: bool
+) -> None:
+    text = f"The gate code is {SECRET} tonight."
+    await sent(client, world, source, message("1", text))
+    (row,) = await stored(db_session, source)
+    start = text.index(SECRET)
+    body = {"start": start, "end": start + 4, "lock_version": row.lock_version} if span else {}
+    await _redact(client, db_session, world, source, body)
+    (before,) = await stored(db_session, source)
+    placeholder, version = before.text, before.source_version
+    assert placeholder == ("The gate code is [redacted] tonight." if span else "[redacted]")
+    history = len(await _history(db_session, source))
+
+    for number in (2, 3):
+        (row,) = await sent(client, world, source, message("1", f"{text} Really.", version=number))
+        assert (row["result"], row["reason"]) == ("dropped", "redacted")
+    (after,) = await stored(db_session, source)
+    assert (after.text, after.source_version) == (placeholder, version)
+    assert len(await _history(db_session, source)) == history
+    [event] = await _events(db_session, "conversation_edit_suppressed")  # once a minute for the same messages
+    assert event.details["numbers"] == [1]
+    assert (event.user_id, event.details["source_id"]) == (world.user("bot").id, source["id"])
+    assert SECRET not in str(event.details) and "gate" not in str(event.details)
+
+
+# ---------------------------------------------------------------------------
+# Deletions at the source
+# ---------------------------------------------------------------------------
+
+
+async def _busy_message(client: AsyncClient, world: World, source: dict) -> None:
+    """Message 1 with the secret in its first form, its text, its transcript and a file name; an answer; a reaction."""
+    files = [{**VOICE, "filename": f"code-{SECRET}.ogg", "text": f"say {SECRET}"}]
+    await sent(client, world, source, message("1", f"First {SECRET}", attachments=files))
+    # Platforms without named threads name one after its first message.
+    topic = {"external_id": "77", "title": f"Then {SECRET}"}
+    again = message("1", f"Then {SECRET}", version=1, attachments=files, thread=topic)
+    reply = message("2", minute=2, reply_to_external_id="1", thread=topic)  # the title comes again
+    await sent(client, world, source, again, reply, reaction("1"))
+
+
+async def test_a_purge_leaves_no_copy_of_the_words_in_any_table(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await _busy_message(client, world, source)
+    assert await _tables_holding(db_session, SECRET) == {
+        "conv.passages",
+        "conv.passage_revisions",
+        "conv.passage_attachments",
+        "conv.threads",
+    }
+    (first, second) = await sent(client, world, source, gone("1"), gone("1"))
+    assert (first["result"], first["number"], second["result"]) == ("updated", 1, "duplicate")
+    assert await _tables_holding(db_session, SECRET) == set()
+
+    shown, reply = await _shown(client, db_session, world, source)
+    assert (shown["number"], shown["text"], shown["deleted"], shown["state"]) == (1, "[deleted]", True, "deleted")
+    assert (shown["attachments"], shown["reactions"], shown["speaker"]) == ([], [], "Dana Wong")
+    assert (reply["text"], reply["reply_to_number"]) == ("Message 2", 1)
+    edit, delete = await _history(db_session, source)
+    assert (edit.old_text, edit.new_text) == ("[deleted]", "[deleted]")
+    assert (delete.action, delete.old_text, delete.details["origin"]) == ("delete", None, "source")
+    listed = await call(client, world, "author", "GET", await _url(db_session, world, source, "revisions/"))
+    assert listed.status_code == 200 and SECRET not in listed.text
+
+    (late,) = await sent(client, world, source, message("1", f"Back {SECRET}", version=9))
+    assert (late["result"], late["reason"]) == ("dropped", "deleted")
+    assert await _tables_holding(db_session, SECRET) == set()
+    [event] = await _events(db_session, "conversation_passage_deleted")
+    assert event.details["numbers"] == [1]
+    assert (event.details["mode"], event.details["origin"], event.details["source_id"]) == (
+        "purge",
+        "source",
+        source["id"],
+    )
+
+
+async def test_a_purge_also_removes_what_a_redaction_kept(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await _busy_message(client, world, source)
+    await _redact(client, db_session, world, source, {})
+    assert await _tables_holding(db_session, SECRET) == {"conv.passage_redactions", "conv.passage_revision_originals"}
+
+    assert results(await sent(client, world, source, gone("1"))) == ["updated"]
+
+    assert await _tables_holding(db_session, SECRET) == set()
+    [red] = await _rows(db_session, source, PassageRedaction)
+    assert (red.start, red.end, red.text, red.attachments) == (None, None, None, None)
+    assert red.purged_at is not None and red.purged_by_id == world.user("bot").id
+    assert await _rows(db_session, source, PassageRevisionOriginal) == []
+    admin = await browser_headers(client, world.user("admin").login)
+    for tail in ("passages/", "revisions/", "redactions/"):
+        resp = await client.get(await _url(db_session, world, source, tail), headers=admin)
+        assert resp.status_code == 200 and SECRET not in resp.text, tail
+
+
+async def test_a_delete_before_its_message_keeps_the_message_out(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    (first, again) = await sent(client, world, source, gone("1"), gone("1"))
+    assert (first["result"], first["number"], again["result"]) == ("stored", None, "duplicate")
+    (late,) = await sent(client, world, source, message("1", f"Code {SECRET}"))
+    assert (late["result"], late["reason"], late["number"]) == ("dropped", "deleted", None)
+    assert await stored(db_session, source) == []
+    [key] = await _rows(db_session, source, MessageKey)
+    assert (key.state, key.passage_id, key.number) == ("deleted", None, None)
+    assert await _events(db_session, "conversation_passage_deleted") == []  # nothing was here to delete
+
+
+async def test_a_message_stored_and_deleted_in_one_batch(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    rows = await sent(client, world, source, message("1", f"Code {SECRET}"), gone("1"))
+    assert results(rows) == ["stored", "updated"]
+    assert [p.text for p in await stored(db_session, source)] == ["[deleted]"]
+    assert await _tables_holding(db_session, SECRET) == set()
+
+
+async def test_a_hidden_message_is_read_only_by_a_signed_in_administrator(
+    client: AsyncClient, world: World, hiding: dict, db_session: AsyncSession
+) -> None:
+    await _busy_message(client, world, hiding)
+    row = await conversation_of(db_session, hiding)
+    assert row is not None
+    people = [{"user_id": world.user("author").id, "role": "owner"}]
+    people += [{"user_id": world.user(who).id} for who in ("participant", "manager")]
+    body = {"members": people, "lock_version": row.lock_version}
+    put = await call(client, world, "author", "PUT", chat(world, row.number, "members/"), json=body)
+    assert put.status_code == 200, put.text
+
+    assert results(await sent(client, world, hiding, gone("1"), gone("1"))) == ["updated", "duplicate"]
+    (late,) = await sent(client, world, hiding, message("1", f"Back {SECRET}", version=9))
+    assert (late["result"], late["reason"]) == ("dropped", "deleted")
+
+    tails = ("passages/", "revisions/", "redactions/", f"passages/?q={SECRET}")
+    for who in ("author", "participant", "manager", "admin"):  # keys, an administrator's included
+        for tail in tails:
+            resp = await call(client, world, who, "GET", chat(world, row.number, tail))
+            assert resp.status_code == 200 and SECRET not in resp.text, (who, tail)
+    for who in ("member", "outsider"):
+        for tail in tails:
+            resp = await call(client, world, who, "GET", chat(world, row.number, tail))
+            assert resp.status_code == 404 and SECRET not in resp.text, (who, tail)
+    seen = {}
+    for who in ("author", "participant", "manager", "admin"):
+        headers = await browser_headers(client, world.user(who).login)
+        bodies = [(await client.get(chat(world, row.number, tail), headers=headers)).text for tail in tails[:3]]
+        seen[who] = [SECRET in text for text in bodies]
+        client.cookies.clear()
+    # The project's manager is a project administrator, who may read hidden text as an instance administrator may.
+    assert seen["author"] == seen["participant"] == [False, False, False]
+    assert seen["manager"] == seen["admin"] == [False, True, True]
+
+    shown = (await _shown(client, db_session, world, hiding))[0]
+    assert (shown["text"], shown["deleted"]) == ("[redacted]", False)
+    assert [(a["filename"], a["text"], a["duration_ms"]) for a in shown["attachments"]] == [
+        ("[redacted]", "[redacted]", 4200)
+    ]
+    [red] = await _rows(db_session, hiding, PassageRedaction)
+    assert red.text == f"Then {SECRET}"
+    assert red.attachments == [{"position": 1, "filename": f"code-{SECRET}.ogg", "text": f"say {SECRET}"}]
+    [event] = await _events(db_session, "conversation_passage_deleted")
+    assert event.details["mode"] == "hide" and SECRET not in str(event.details)
+
+
+async def test_a_message_without_words_is_hidden_too(
+    client: AsyncClient, world: World, hiding: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, hiding, message("1", "", attachments=[VOICE]), message("2", "Some words", minute=2))
+    url = await _url(db_session, world, hiding, "passages/2/redact/")
+    done = await client.post(url, json={}, headers=await browser_headers(client, world.user("author").login))
+    assert done.status_code == 200, done.text
+    client.cookies.clear()
+
+    # The second one was hidden by a person before: the reason is recorded all the same.
+    assert results(await sent(client, world, hiding, gone("1"), gone("2"))) == ["updated", "updated"]
+    assert [m["text"] for m in await _shown(client, db_session, world, hiding)] == ["[redacted]", "[redacted]"]
+    listed = await call(client, world, "author", "GET", await _url(db_session, world, hiding, "redactions/"))
+    reasons = sorted((r["passage_number"], r["reason"] or "") for r in listed.json()["items"])
+    assert reasons == [(1, "source_deleted"), (2, ""), (2, "source_deleted")]
+
+
+async def test_a_transcript_that_comes_after_the_redaction_is_not_shown(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1", "", attachments=[VOICE]))
+    await _redact(client, db_session, world, source, {})
+    files = [{**VOICE, "text": SECRET}]
+    (row,) = await sent(client, world, source, message("1", f"Code {SECRET}", version=1, attachments=files))
+    assert (row["result"], row["reason"]) == ("dropped", "redacted")
+    assert await _tables_holding(db_session, SECRET) == set()
+
+
+# ---------------------------------------------------------------------------
+# Deletions by a person
+# ---------------------------------------------------------------------------
+
+
+async def test_a_member_with_the_permission_deletes_a_message_for_good(
+    client: AsyncClient, world: World, hiding: dict, db_session: AsyncSession
+) -> None:
+    """Also where the source only hides: a person's delete is always for good."""
+    await _busy_message(client, world, hiding)
+    row = await conversation_of(db_session, hiding)
+    assert row is not None
+    people = [{"user_id": world.user("author").id, "role": "owner"}, {"user_id": world.user("member").id}]
+    body = {"members": people, "lock_version": row.lock_version}
+    put = await call(client, world, "author", "PUT", chat(world, row.number, "members/"), json=body)
+    assert put.status_code == 200, put.text
+    url = chat(world, row.number, "passages/1/")
+
+    assert (await call(client, world, "member", "DELETE", url)).status_code == 403
+    assert (await call(client, world, "participant", "DELETE", url)).status_code == 404
+    assert (await call(client, world, "bot", "DELETE", url)).status_code == 404
+    assert (await stored(db_session, hiding))[0].text == f"Then {SECRET}"
+    assert (await call(client, world, "author", "DELETE", chat(world, row.number, "passages/99/"))).status_code == 404
+
+    assert (await call(client, world, "author", "DELETE", url)).status_code == 204
+    assert (await call(client, world, "author", "DELETE", url)).status_code == 204
+    assert await _tables_holding(db_session, SECRET) == set()
+    (late,) = await sent(client, world, hiding, message("1", f"Back {SECRET}", version=9))
+    assert (late["result"], late["reason"]) == ("dropped", "deleted")
+    [event] = await _events(db_session, "conversation_passage_deleted")  # the second time changed nothing
+    assert (event.user_id, event.details["numbers"]) == (world.user("author").id, [1])
+    assert (event.details["mode"], event.details["origin"]) == ("purge", "person")
+
+
+# ---------------------------------------------------------------------------
+# Threads
+# ---------------------------------------------------------------------------
+
+
+async def test_a_thread_groups_its_messages_and_the_main_stream_leaves_them_out(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(
+        client,
+        world,
+        source,
+        message("1", minute=1),
+        message("2", minute=2, thread={"external_id": "77", "title": "Night watch"}),
+        message("3", minute=3, thread={"external_id": "77"}),
+        message("4", minute=4, thread={"external_id": "78"}),
+    )
+    threads = {t.external_thread_id: t for t in await _rows(db_session, source, Thread)}
+    assert set(threads) == {"77", "78"}
+    in_thread = await _shown(client, db_session, world, source, f"?thread={threads['77'].id}")
+    assert [(m["text"], m["thread"]["title"]) for m in in_thread] == [
+        ("Message 2", "Night watch"),
+        ("Message 3", "Night watch"),
+    ]
+    assert [m["text"] for m in await _shown(client, db_session, world, source, "?main=true")] == ["Message 1"]
+    assert len(await _shown(client, db_session, world, source)) == 4
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+async def test_the_latest_message_names_the_thread(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, newest_first: bool
+) -> None:
+    events = [
+        message("1", minute=1, thread={"external_id": "77", "title": "Night watch"}),
+        message("2", minute=2, thread={"external_id": "77", "title": "Day watch"}),
+    ]
+    for event in reversed(events) if newest_first else events:
+        await sent(client, world, source, event)
+    db_session.expire_all()
+    [thread] = await _rows(db_session, source, Thread)
+    assert (thread.title, thread.title_at) == ("Day watch", START + timedelta(minutes=2))
+
+
+async def test_an_edit_of_the_message_that_named_a_thread_renames_it(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    for version, title in enumerate(("Nihgt watch", "Night watch")):
+        topic = {"external_id": "77", "title": title}
+        await sent(client, world, source, message("1", version=version, thread=topic))
+    (shown,) = await _shown(client, db_session, world, source)
+    assert shown["thread"]["title"] == "Night watch"
+
+
+async def test_a_title_brought_and_deleted_in_one_batch_is_gone(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1", minute=1, thread={"external_id": "77", "title": "Berths"}))
+    topic = {"external_id": "77", "title": f"Code {SECRET}"}
+    await sent(client, world, source, message("2", minute=2, thread=topic), gone("2"))
+    assert await _tables_holding(db_session, SECRET) == set()
+
+
+async def test_another_sender_is_in_the_history(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1"))
+    other = {"external_user_id": "502", "display_name": "Kai Moon"}
+    await sent(client, world, source, message("1", version=1, sender=other))
+    [row] = await _history(db_session, source)
+    names = {s.id: s.label for s in await _rows(db_session, source, Speaker)}
+    assert (row.action, names[row.old_speaker_id], names[row.new_speaker_id]) == (
+        "change_speaker",
+        "Dana Wong",
+        "Kai Moon",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Attachments
+# ---------------------------------------------------------------------------
+
+
+async def test_a_voice_message_is_read_with_its_transcript_and_attachment(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    words = "The tide turns at four."
+    with_text = message("1", words, text_origin="transcription", attachments=[{**VOICE, "text": words}])
+    without = message("2", "", minute=2, attachments=[VOICE])
+    neither = message("3", "", minute=3)
+    assert results(await sent(client, world, source, with_text, without, neither)) == ["stored", "stored", "invalid"]
+
+    first, second = await _shown(client, db_session, world, source)
+    assert (first["text"], first["text_origin"], second["text"]) == (words, "transcription", "")
+    assert first["attachments"] == [
+        {
+            "kind": "voice",
+            "filename": None,
+            "content_type": "audio/ogg",
+            "size": 9000,
+            "duration_ms": 4200,
+            "text": words,
+        }
+    ]
+    assert [(a["kind"], a["text"]) for a in second["attachments"]] == [("voice", None)]
+    rows = await _rows(db_session, source, PassageAttachment)
+    assert {r.external_file_id for r in rows} == {"f-1"}
+
+
+async def test_a_search_finds_the_words_and_the_name_of_an_attachment(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    plan = {"kind": "document", "filename": "berth_plan.pdf", "text": "Cranes stay on the north quay."}
+    await sent(client, world, source, message("1", "See this", attachments=[plan]), message("2", minute=2))
+    for words, found in (("north quay", 1), ("berth_plan", 1), ("berthXplan", 0), ("see this", 1), ("Message", 1)):
+        shown = await _shown(client, db_session, world, source, f"?q={words}")
+        assert len(shown) == found, words
+
+
+async def test_an_edit_replaces_the_attachments_as_a_whole(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    photo = {"kind": "photo", "external_file_id": "p-1"}
+    await sent(client, world, source, message("1", attachments=[photo, VOICE]))
+    await sent(client, world, source, message("1", version=1, attachments=[VOICE]))
+    (shown,) = await _shown(client, db_session, world, source)
+    assert [a["kind"] for a in shown["attachments"]] == ["voice"]
+    [row] = await _history(db_session, source)
+    assert (row.old_text, row.new_text, row.details["attachments"]) == (None, None, True)
+
+
+async def test_a_hidden_span_takes_the_words_of_the_attachments_with_it(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    """The transcript repeats the message: hiding a part of one and leaving the other would hide nothing."""
+    text = f"The gate code is {SECRET} tonight."
+    await sent(client, world, source, message("1", text, attachments=[{**VOICE, "text": text}]))
+    (row,) = await stored(db_session, source)
+    start = text.index(SECRET)
+    await _redact(
+        client, db_session, world, source, {"start": start, "end": start + 4, "lock_version": row.lock_version}
+    )
+    (shown,) = await _shown(client, db_session, world, source)
+    assert (shown["text"], shown["attachments"][0]["text"]) == ("The gate code is [redacted] tonight.", "[redacted]")
+    assert await _tables_holding(db_session, SECRET) == {"conv.passage_redactions"}
+
+
+# ---------------------------------------------------------------------------
+# Reactions and members
+# ---------------------------------------------------------------------------
+
+
+async def test_reactions_are_counted_once_per_account_whatever_the_order(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    # In one batch a reaction may come before its message.
+    batch = [reaction("1"), reaction("1", who="502"), reaction("1", who="502", emoji="heart"), message("1")]
+    assert results(await sent(client, world, source, *batch)) == ["updated", "updated", "updated", "stored"]
+    assert results(await sent(client, world, source, *batch)) == ["duplicate"] * 4
+    (shown,) = await _shown(client, db_session, world, source)
+    assert {r["emoji"]: r["count"] for r in shown["reactions"]} == {"+1": 2, "heart": 1}
+    assert len({i for r in shown["reactions"] for i in r["speaker_ids"]}) == 2
+
+    # Taken back at minute 5; what happened at minute 3 arrives later and changes nothing.
+    rows = await sent(client, world, source, reaction("1", "remove", minute=5), reaction("1", "add", minute=3))
+    assert results(rows) == ["updated", "stale"]
+    (shown,) = await _shown(client, db_session, world, source)
+    assert {r["emoji"]: r["count"] for r in shown["reactions"]} == {"+1": 1, "heart": 1}
+    assert len(await _rows(db_session, source, PassageReaction)) == 3
+
+    (unknown,) = await sent(client, world, source, reaction("9"))
+    assert (unknown["result"], unknown["reason"]) == ("dropped", "unknown_message")
+
+
+@pytest.mark.parametrize("add_first", [True, False])
+async def test_of_two_events_in_the_same_second_the_removal_counts(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, add_first: bool
+) -> None:
+    await sent(client, world, source, message("1"))
+    events = [reaction("1", "add"), reaction("1", "remove")]
+    for event in events if add_first else reversed(events):
+        await sent(client, world, source, event)
+    assert results(await sent(client, world, source, events[0])) == ["stale"]  # sent again after a timeout
+    (shown,) = await _shown(client, db_session, world, source)
+    assert shown["reactions"] == []
+
+
+@pytest.mark.parametrize("backwards", [True, False])
+async def test_who_joined_and_left_is_kept_on_the_speaker(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, backwards: bool
+) -> None:
+    events = [member("joined", 1), member("left", 5), member("joined", 9)]
+    for event in reversed(events) if backwards else events:
+        await sent(client, world, source, event)
+    assert results(await sent(client, world, source, *events)) == ["duplicate"] * 3
+    db_session.expire_all()
+    [speaker] = await _rows(db_session, source, Speaker)
+    assert (speaker.joined_at, speaker.left_at) == (START + timedelta(minutes=9), START + timedelta(minutes=5))
+    assert await stored(db_session, source) == []
+
+
+# ---------------------------------------------------------------------------
+# Hooks
+# ---------------------------------------------------------------------------
+
+
+async def test_the_change_hook_hears_edits_deletions_and_redactions(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    heard: list[tuple[list[int], list[int]]] = []
+
+    async def hook(_session, _conversation, changed, removed) -> None:
+        heard.append(([m.number for m in changed], [m.number for m in removed]))
+
+    monkeypatch.setattr(ingest_hooks, "_after_change", [hook])
+    await sent(client, world, source, *(message(str(n), minute=n) for n in (1, 2, 3)))
+    assert heard == []
+    await sent(client, world, source, message("1", "New", version=1), message("2", "New", version=1), gone("2"))
+    await sent(client, world, source, gone("2"), message("1", "Old", version=0), reaction("1"))
+    await _redact(client, db_session, world, source, {})
+    await call(client, world, "author", "DELETE", await _url(db_session, world, source, "passages/3/"))
+    assert heard == [([1], [2]), ([1], []), ([], [3])]
+
+
+async def test_an_event_that_fails_after_a_new_thread_leaves_no_thread_behind(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.conversations.services import chat_text
+
+    real = chat_text.clean_and_cut
+    monkeypatch.setattr(chat_text, "clean_and_cut", lambda text: ("a\x00b", False) if text == "poison" else real(text))
+    topic = {"external_id": "77", "title": "Night watch"}
+    rows = await sent(
+        client,
+        world,
+        source,
+        message("1", "poison", minute=1, thread=topic),
+        message("2", minute=2, thread=topic),
+    )
+    assert results(rows) == ["invalid", "stored"]
+    row = await conversation_of(db_session, source)
+    assert row is not None
+    count = await db_session.scalar(select(func.count()).select_from(Thread).where(Thread.conversation_id == row.id))
+    assert count == 1
+    assert (await _shown(client, db_session, world, source))[0]["thread"]["title"] == "Night watch"

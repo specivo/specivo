@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient, Response
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import ConversationMember
@@ -399,3 +399,89 @@ async def test_a_redacted_span_is_read_only_by_a_signed_in_administrator(
     )
     assert (event.resource_type, event.resource_id) == ("conversation", row.id)
     assert event.details["passage_number"] == 1 and "7731" not in str(event.details)
+
+
+@pytest.mark.serial
+async def test_an_agent_deletes_a_message_only_where_it_and_its_person_may(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """For a member with the permission 204; for somebody outside the chat 404 and one refusal; on its own 204."""
+    made = await create_chat(client, world, members=["agent_for_author", "agent"])
+    row = await chat_row(db_session, world, made["number"])
+    for _ in range(3):
+        await add_message(db_session, row)
+    await forget_audit_throttle()
+
+    async def delete(who: str, passage: int) -> int:
+        url = chat(world, made["number"], f"passages/{passage}/")
+        resp = await call(client, world, who, "DELETE", url)
+        assert WORDS not in resp.text
+        return resp.status_code
+
+    assert await delete("agent", 1) == 404  # works for "member", who is not in the chat
+    [refused] = await _refusals(db_session)
+    assert (refused.user_id, refused.permission) == (world.user("agent").id, "manage_conversations")
+    assert refused.details["on_behalf_of"] == world.user("member").id
+
+    assert await delete("agent_for_author", 1) == 204
+    assert await delete("author", 2) == 204  # the person's own key
+    world.user("agent").works_for_id = None
+    await db_session.commit()
+    assert await delete("agent", 3) == 204
+
+    shown = await call(client, world, "author", "GET", chat(world, made["number"], "passages/"))
+    assert [m["text"] for m in shown.json()["items"]] == ["[deleted]"] * 3
+    rows = await db_session.scalars(
+        select(SecurityAuditLog)
+        .where(SecurityAuditLog.event_type == "conversation_passage_deleted")
+        .order_by(SecurityAuditLog.id)
+    )
+    acted = [(r.details["numbers"], r.details.get("on_behalf_of"), r.details.get("autonomous")) for r in rows]
+    assert acted == [([1], world.user("author").id, None), ([2], None, None), ([3], None, True)]
+
+
+@pytest.mark.serial
+async def test_a_message_with_hidden_text_is_deleted_only_by_who_may_purge_it(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """The delete destroys what the redaction keeps for administrators, so it asks for the same as a purge."""
+    inside = ["participant", "manager", "agent_for_author"]
+    made = await create_chat(client, world, members=inside)
+    row = await chat_row(db_session, world, made["number"])
+    passage = await add_message(db_session, row)
+    await add_message(db_session, row)
+    start = WORDS.index("7731")
+    span = {"start": start, "end": start + 4, "lock_version": passage.lock_version}
+    author = await browser_headers(client, world.user("author").login)
+    done = await client.post(chat(world, made["number"], "passages/1/redact/"), headers=author, json=span)
+    assert done.status_code == 200, done.text
+    client.cookies.clear()
+    url = chat(world, made["number"], "passages/1/")
+
+    async def kept() -> list[str | None]:
+        return list(await db_session.scalars(text("SELECT text FROM conv.passage_redactions")))
+
+    for who in ("agent_for_author", "author", "manager"):  # keys; "manager" is a project administrator
+        resp = await call(client, world, who, "DELETE", url)
+        assert (resp.status_code, resp.json()["errors"][0]["code"]) == (403, "api_key_not_allowed"), who
+        assert "7731" not in resp.text
+    # Without the right to delete at all, the answer is the one for any message.
+    plain = await call(client, world, "participant", "DELETE", chat(world, made["number"], "passages/2/"))
+    hidden = await call(client, world, "participant", "DELETE", url)
+    assert (hidden.status_code, hidden.json()) == (plain.status_code, plain.json())
+    assert hidden.status_code == 403
+    author = await browser_headers(client, world.user("author").login)
+    resp = await client.delete(url, headers=author)  # may delete messages, may not read hidden text
+    assert (resp.status_code, resp.json()["errors"][0]["code"]) == (403, "permission_denied")
+    assert "7731" not in resp.text and await kept() == ["7731"]
+    # A message without hidden text follows the plain rule.
+    client.cookies.clear()
+    assert (
+        await call(client, world, "author", "DELETE", chat(world, made["number"], "passages/2/"))
+    ).status_code == 204
+
+    manager = await browser_headers(client, world.user("manager").login)
+    assert (await client.delete(url, headers=manager)).status_code == 204
+    assert await kept() == [None]
+    shown = await client.get(chat(world, made["number"], "passages/"), headers=manager)
+    assert [m["text"] for m in shown.json()["items"]] == ["[deleted]", "[deleted]"]

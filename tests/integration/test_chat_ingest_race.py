@@ -15,11 +15,13 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.conversations import access as conversation_access
 from specivo.conversations import api as conversations
 from specivo.conversations import ports
+from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.source import ConnectCode, Source
 from specivo.conversations.schemas.ingest import ChatUpsert
 from specivo.conversations.services import connect_codes, ingest_access
@@ -126,6 +128,78 @@ async def test_two_versions_at_once_end_with_the_higher(db_engine: AsyncEngine, 
     async with db_engine.connect() as conn:
         kept = await conn.scalar(text("SELECT text FROM conv.passages WHERE project_id = :p"), {"p": _PROJECT})
     assert kept == "Form 3."
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_a_deletion_wins_over_a_message_sent_at_the_same_time(
+    db_engine: AsyncEngine, source_id: int, known: bool
+) -> None:
+    if known:
+        await _send(db_engine, source_id, [message("1", "First.")])
+    await asyncio.gather(
+        _send(db_engine, source_id, [message("1", "Edited.", version=1)]),
+        _send(db_engine, source_id, [{"type": "delete", "external_id": "1"}]),
+        _send(db_engine, source_id, [message("1", "Edited again.", version=2)]),
+    )
+    async with db_engine.connect() as conn:
+        texts = await conn.scalars(text("SELECT text FROM conv.passages WHERE project_id = :p"), {"p": _PROJECT})
+        assert set(texts) <= {"[deleted]"}  # no row when the deletion came first
+        words = await conn.scalar(
+            text(
+                "SELECT count(*) FROM conv.passage_revisions r JOIN conv.conversations c ON c.id = r.conversation_id"
+                " WHERE c.project_id = :p AND (r.old_text <> '[deleted]' OR r.new_text <> '[deleted]')"
+            ),
+            {"p": _PROJECT},
+        )
+        state = await conn.scalar(
+            text(
+                "SELECT k.state FROM conv.message_keys k JOIN conv.conversations c ON c.id = k.conversation_id"
+                " WHERE c.project_id = :p"
+            ),
+            {"p": _PROJECT},
+        )
+    assert (words, state) == (0, "deleted")
+
+
+async def test_a_redaction_that_commits_first_guards_the_message_from_a_waiting_delete(
+    db_engine: AsyncEngine, source_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delete was allowed when it was sent; what it finds under the lock decides."""
+    monkeypatch.setattr(conversation_access, "_require_opens", AsyncMock())  # who opens it is tested over REST
+    ports.access().in_browser.return_value = False  # type: ignore[attr-defined]
+    await _send(db_engine, source_id, [message("1", "The gate code is 7731.")])
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("""UPDATE conv.sources SET settings = '{"on_source_delete": "hide"}' WHERE id = :s"""),
+            {"s": source_id},
+        )
+
+    async def delete() -> None:
+        async with AsyncSession(db_engine, expire_on_commit=False) as session:
+            chat = await session.scalar(select(Conversation).where(Conversation.project_id == _PROJECT))
+            assert chat is not None
+            await conversations.delete_message(session, chat, 1, _BOT)  # type: ignore[arg-type]
+            await session.commit()
+
+    async with AsyncSession(db_engine, expire_on_commit=False) as first:
+        event = {"type": "delete", "external_id": "1"}
+        await conversations.ingest_events(first, source_id, CHAT_ID, [event], "live", _BOT)  # type: ignore[arg-type]
+        waiting = asyncio.create_task(delete())
+        await asyncio.sleep(0.5)
+        assert not waiting.done()
+        await first.commit()
+        with pytest.raises(AppError) as refused:
+            await asyncio.wait_for(waiting, timeout=30)
+    assert (refused.value.status_code, refused.value.code) == (403, "api_key_not_allowed")
+    async with db_engine.connect() as conn:
+        kept = await conn.scalar(
+            text(
+                "SELECT r.text FROM conv.passage_redactions r JOIN conv.conversations c ON c.id = r.conversation_id"
+                " WHERE c.project_id = :p"
+            ),
+            {"p": _PROJECT},
+        )
+    assert kept == "The gate code is 7731."
 
 
 async def test_a_call_waits_only_shortly_for_another_of_the_same_chat(
