@@ -10,6 +10,12 @@ Tables
     In a chat a speaker is one account of the platform (``external_user_id``,
     unique in the conversation), and two of them may share a label;
     ``joined_at`` and ``left_at`` are when it last joined and left the chat.
+    ``retired_at`` ends a row when the account's verified link changed: its
+    messages stay as they are mapped, and later ones of the account, which may
+    be somebody else's by then, get a new row. At most one row of an account
+    in a conversation is not retired. ``period_started_at`` is when the link
+    had last changed before (NULL: from the account's first message on), so a
+    late message finds the row of whoever had the account then.
 ``passages``
     One passage. ``number`` is stable within its conversation and never
     reused (``conversations.passage_sequence`` hands them out under the
@@ -169,7 +175,7 @@ class Speaker(Base, TimestampMixin):
             "conversation_id",
             "external_user_id",
             unique=True,
-            postgresql_where=text("external_user_id IS NOT NULL"),
+            postgresql_where=text("external_user_id IS NOT NULL AND retired_at IS NULL"),
         ),
         Index("ix_speakers_conversation_normalized", "conversation_id", "label_normalized"),
         Index("ix_speakers_user_id", "user_id", postgresql_where=text("user_id IS NOT NULL")),
@@ -211,6 +217,8 @@ class Speaker(Base, TimestampMixin):
     mapped_on_behalf_of_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    period_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Passage(Base, TimestampMixin, LockVersionMixin):
