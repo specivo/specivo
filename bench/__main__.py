@@ -4,6 +4,7 @@
 - ``generate --scale 1/100``: migrate, seed and load the bench database;
 - ``run``: time the service calls per reader, warm and cold, with plans, and write a result file;
 - ``concurrency``: simulated users over HTTP against the real app (added to a result file with ``--into``);
+- ``mirror``: the load check of issue mirroring, on a dataset of its own;
 - ``compare A.json B.json``: exit 1 when B regressed against A.
 
 The stack and its database come from :mod:`bench.env`; see ``bench/README.md``.
@@ -98,6 +99,18 @@ def _concurrency(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mirror(args: argparse.Namespace) -> int:
+    from bench.mirror import run as mirror_run
+    from bench.stats import write_result
+
+    out = Path(args.out).resolve() if args.out else _default_output("mirror")
+    result = mirror_run.run(links=args.links, deliveries=args.deliveries, load=not args.plans_only)
+    write_result(out, result)
+    print(mirror_run.summary(result))
+    print(f"result: {out}")
+    return 1 if mirror_run.misses(result) else 0
+
+
 def _compare(args: argparse.Namespace) -> int:
     result = compare_mod.compare_files(
         Path(args.before), Path(args.after), threshold=args.threshold, min_delta_ms=args.min_delta_ms, force=args.force
@@ -139,6 +152,13 @@ def build_parser() -> argparse.ArgumentParser:
     conc.add_argument("--think-max", type=float, default=2.0)
     conc.add_argument("--into", help="add the numbers to this result file (default a new file)")
     conc.set_defaults(func=_concurrency)
+
+    mirror = sub.add_parser("mirror", help="load check of issue mirroring (webhook bursts, a backlog, plans)")
+    mirror.add_argument("--links", type=int, default=100_000, help="mirrored issues to load (default 100000)")
+    mirror.add_argument("--deliveries", type=int, default=100_000, help="rows of the delivery log (default 100000)")
+    mirror.add_argument("--plans-only", action="store_true", help="skip the runs over HTTP")
+    mirror.add_argument("--out", help="result file (default bench/results/mirror-<time>.json)")
+    mirror.set_defaults(func=_mirror)
 
     cmp_ = sub.add_parser("compare", help="exit 1 when the second result regressed against the first")
     cmp_.add_argument("before")
