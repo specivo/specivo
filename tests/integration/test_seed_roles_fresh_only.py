@@ -145,4 +145,5 @@ async def test_fresh_seed_lists_the_system_roles_after_the_defaults(db_session: 
         "Agent",
         "Automation",
         "Issue mirror",
+        "Conversation bot",
     ]
