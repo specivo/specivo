@@ -30,11 +30,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.utils import utcnow
+from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.lookups import Tracker
 from specivo.models.project import Project
 from specivo.models.repository import ISSUES_EVENT, RepositoryIntegration
@@ -124,10 +126,20 @@ def mark_turned_on(
         integration.issue_mirror_since = utcnow()
 
 
-def restart(integration: RepositoryIntegration) -> None:
-    """Another repository is connected now: what was opened there before is not new."""
+async def restart(session: AsyncSession, integration: RepositoryIntegration) -> None:
+    """Another repository is connected now: what was opened there before is not new, and the old links are let go.
+
+    The old repository can be connected again and follow them (``work.may_change``).
+    """
     if integration.issue_mirror_since is not None:
         integration.issue_mirror_since = utcnow()
+        await session.flush()
+    await session.execute(
+        update(MirroredIssue)
+        .where(MirroredIssue.integration_id == integration.id)
+        .values(integration_id=None)
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def check_on_save(

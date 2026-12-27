@@ -64,7 +64,7 @@ Specivo project is no longer changed: mirroring was turned on for its old projec
 When both repositories are connected, a transfer moves the link only once the **old** repository's
 webhook has reported it. The new issue waits for that report up to an hour, then gets a Specivo
 issue of its own. It gets one at once when the old repository is no longer connected or does not
-mirror issues.
+mirror issues. After the transfer the old repository can no longer change the issue.
 
 !!! note "Private repositories and public projects"
     When the repository has become private and the issue in Specivo is public, new text from GitHub

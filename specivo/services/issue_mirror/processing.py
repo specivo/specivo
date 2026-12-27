@@ -156,8 +156,7 @@ async def _handle_known(work: MirrorWork) -> ProcessResult | None:
     """The outcome of an event that needs no new issue; None when one has to be created."""
     event = work.event
     if event.action == ACTION_OPENED:
-        await transfers.wait_for_old_repository(work)
-        return None
+        return await transfers.wait_for_old_repository(work)
     found = await find_link(work, event.external_id)
     if found is not None:
         return await updates.apply_change(work, found)
@@ -285,7 +284,7 @@ async def _claim(
             integration_id=integration.id,
             provider=integration.provider,
             host=facts.host,
-            external_repo_id=event.repo_id,
+            external_repo_id=integration.external_repo_id,
             external_id=event.external_id,
             external_number=event.number,
             repo_full_name=integration.repo_full_name,
@@ -310,6 +309,11 @@ async def _claim(
 async def _already_mirrored(work: MirrorWork, found: FoundLink) -> ProcessResult:
     """The answer to an ``opened`` event of an issue mirrored before: it never changes the issue."""
     if found.foreign:
+        logger.warning(
+            "Integration %d opened issue %s, which another repository of its project has",
+            work.integration.id,
+            work.event.external_id,
+        )
         return updates.not_ours(work)
     if found.link.issue_id is None:
         return updates.without_issue(work, found.link)

@@ -106,7 +106,7 @@ class TestTransfer:
         if target == "disconnected":
             new = await connect(client, db_session, mirror, mirror_block=quiet, repo=NEW_REPO)
         await deliver(client, db_session, mirror, old, change("edited", 1, issue_id=1, number=1), queued)
-        await deliver(client, db_session, mirror, old, transferred(new=542), queued)
+        await deliver(client, db_session, mirror, old, transferred(new=542, state="closed"), queued)
         if new is not None:
             path = f"{support.repositories_path(mirror.project)}{new.id}/"
             assert (await client.delete(path, headers=mirror.headers)).status_code == 204

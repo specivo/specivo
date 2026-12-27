@@ -67,6 +67,93 @@ class TestUnknownRepositoryId:
         assert (await link_of(db_session, issue)).integration_id == own.id
 
 
+async def _disconnect(client, db, mirror, integration) -> None:
+    path = f"{support.repositories_path(mirror.project)}{integration.id}/"
+    assert (await client.delete(path, headers=mirror.headers)).status_code == 204
+    db.expunge(integration)
+
+
+class TestClaimedRepository:
+    async def test_naming_the_id_of_another_connected_repository_gives_no_access(
+        self, client, db_session, mirror, queued
+    ):
+        first, second = await _two_repositories(client, db_session, mirror, queued)
+        # The second one's own id is not known yet, so it could be told any.
+        forged = change("edited", 50, issue_id=1, number=1, title="Forged", repo=NEW_REPO)
+        result = await deliver(client, db_session, mirror, second, forged, queued)
+        assert result is not None and (result.status, result.reason) == ("ignored", "other_repository")
+        issue = await the_issue(db_session, mirror)
+        assert (issue.subject, (await link_of(db_session, issue)).integration_id) == (FIRST_TITLE, first.id)
+        await db_session.refresh(second)
+        assert second.external_repo_id is None
+        # Its real id is still taken afterwards.
+        own = change("opened", 0, issue_id=501, number=1, repo=NEW_REPO, repo_id=NEW_REPO_ID)
+        await deliver(client, db_session, mirror, second, own, queued)
+        await db_session.refresh(second)
+        assert second.external_repo_id == str(NEW_REPO_ID)
+
+    async def test_a_link_nobody_follows_is_not_free_for_another_repository(self, client, db_session, mirror, queued):
+        first, second = await _two_repositories(client, db_session, mirror, queued)
+        await db_session.execute(update(MirroredIssue).values(external_repo_id=None))
+        await _disconnect(client, db_session, mirror, first)
+        forged = change("edited", 50, issue_id=1, number=1, title="Forged", repo=NEW_REPO, repo_id=NEW_REPO_ID)
+        result = await deliver(client, db_session, mirror, second, forged, queued)
+        assert result is not None and result.reason == "other_repository"
+        issue = await the_issue(db_session, mirror)
+        assert (issue.subject, (await link_of(db_session, issue)).integration_id) == (FIRST_TITLE, None)
+
+    async def test_a_connection_moved_to_another_repository_lets_its_links_go(self, client, db_session, mirror, queued):
+        first = await connect(client, db_session, mirror)
+        await deliver(client, db_session, mirror, first, change("opened", 0, issue_id=1, number=1), queued)
+        resp = await client.patch(
+            f"{support.repositories_path(mirror.project)}{first.id}/",
+            json={"repo_full_name": NEW_REPO, "repo_url": f"https://forge.example.com/{NEW_REPO}"},
+            headers=mirror.headers,
+        )
+        assert resp.status_code == 200, resp.text
+        await db_session.refresh(first)
+        again = await connect(client, db_session, mirror)
+        edited = change("edited", 1, issue_id=1, number=1, title="Second title")
+        await deliver(client, db_session, mirror, again, edited, queued)
+        issue = await the_issue(db_session, mirror)
+        assert (issue.subject, (await link_of(db_session, issue)).integration_id) == ("Second title", again.id)
+
+    @pytest.mark.parametrize("connected", [True, False])
+    async def test_the_old_repository_changes_nothing_after_the_transfer(
+        self, client, db_session, mirror, queued, connected
+    ):
+        quiet = block(mirror, notify_user_ids=[])
+        first = await connect_early(client, db_session, mirror, mirror_block=quiet)
+        if connected:
+            await connect_early(client, db_session, mirror, mirror_block=quiet, repo=NEW_REPO)
+        await deliver(client, db_session, mirror, first, change("opened", 0, issue_id=1, number=1), queued)
+        # An edit that is still on its way is in the transfer's payload too.
+        await deliver(client, db_session, mirror, first, transferred(title="Before the transfer"), queued)
+        for minute, action in ((1, "edited"), (50, "edited"), (51, "closed"), (52, "deleted")):
+            late = change(action, minute, issue_id=1, number=1, title="Late", state="closed")
+            result = await deliver(client, db_session, mirror, first, late, queued)
+            assert result is not None and result.reason == "unchanged"
+        issue = await the_issue(db_session, mirror)
+        row = await link_of(db_session, issue)
+        assert (issue.subject, row.external_state) == ("Before the transfer", "open")
+        assert row.link_state == ("linked" if connected else "transferred")
+
+
+class TestDeletedIssue:
+    @pytest.mark.parametrize("old", ["connected", "disconnected"])
+    async def test_a_transfer_does_not_bring_a_deleted_issue_back(self, client, db_session, mirror, queued, old):
+        first, second = await _two_repositories(client, db_session, mirror, queued)
+        if old == "disconnected":
+            await _disconnect(client, db_session, mirror, first)
+        await db_session.delete(await the_issue(db_session, mirror))
+        await db_session.commit()
+        await deliver(client, db_session, mirror, second, arrived(), queued)
+        edited = change("edited", 9, issue_id=501, number=1, repo=NEW_REPO, repo_id=NEW_REPO_ID)
+        await deliver(client, db_session, mirror, second, edited, queued)
+        await support.settle(db_session)
+        assert await mirrored_issues(db_session, mirror.project) == []
+
+
 class TestClaimedTransfer:
     async def test_a_claim_alone_never_moves_the_link(self, client, db_session, mirror, queued):
         first, second = await _two_repositories(client, db_session, mirror, queued)

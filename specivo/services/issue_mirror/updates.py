@@ -95,14 +95,16 @@ async def apply_change(work: MirrorWork, found: FoundLink) -> ProcessResult:
 
     if found.foreign:
         return not_ours(work)
+    if not found.direct:
+        return done(f"{work.ref} was transferred before; its old repository changes nothing.", REASON_UNCHANGED)
     if work.event.action == intake.ACTION_TRANSFERRED:
         return await transfers.follow_event(work, found)
     if found.link.issue_id is None:
         return without_issue(work, found.link)
     await adopt(work, found.link)
     if work.event.action == intake.ACTION_DELETED:
-        return await _deleted(work, found)
-    return await _changed(work, found.link)
+        return await _deleted(work, found.link)
+    return await take_newest(work, found.link)
 
 
 async def adopt(work: MirrorWork, link: MirroredIssue) -> None:
@@ -111,8 +113,7 @@ async def adopt(work: MirrorWork, link: MirroredIssue) -> None:
     Nobody does after the repository was disconnected and connected again, or
     when the repository the issue was transferred to is connected now. The
     name can be behind when the link was created while a rename was running.
-    An event that names an id the issue had before a transfer says nothing
-    about where the link is now, and changes nothing. The new name of a
+    An event that names an id the issue had before a transfer changes nothing. The new name of a
     private repository stays off an issue that is open to everybody.
     """
     integration = work.integration
@@ -129,7 +130,7 @@ async def adopt(work: MirrorWork, link: MirroredIssue) -> None:
     if issue is not None and not work.owns(issue):
         return
     link.integration_id = integration.id
-    link.external_repo_id = work.event.repo_id or link.external_repo_id
+    link.external_repo_id = integration.external_repo_id or link.external_repo_id
     if arrived:
         link.link_state = LINK_LINKED
     if not _same_name(link, integration):
@@ -150,10 +151,9 @@ def _same_name(link: MirroredIssue, integration: RepositoryIntegration) -> bool:
     return link.repo_full_name.lower() == integration.repo_full_name.lower()
 
 
-async def _deleted(work: MirrorWork, found: FoundLink) -> ProcessResult:
-    link = found.link
+async def _deleted(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
     # A transferred issue is gone from its old repository; that is not a deletion.
-    if not found.direct or link.link_state in (LINK_DELETED_ON_FORGE, LINK_TRANSFERRED):
+    if link.link_state in (LINK_DELETED_ON_FORGE, LINK_TRANSFERRED):
         await work.session.flush()
         return done(f"{work.ref} is already marked as gone.", REASON_UNCHANGED)
     issue = await lock_issue(work.session, link)
@@ -166,8 +166,8 @@ async def _deleted(work: MirrorWork, found: FoundLink) -> ProcessResult:
     return done(f"{work.ref} was deleted on the forge; the issue stays.", REASON_UPDATED)
 
 
-async def _changed(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
-    """An edit, a close or a reopening: take over what is newer than the link knows."""
+async def take_newest(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
+    """Take over the text and state of the event's issue when they are newer than the link knows."""
     event = work.event
     known = link.provider_updated_at
     if event.updated_at is None or (known is not None and event.updated_at < known):

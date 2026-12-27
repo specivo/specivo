@@ -209,8 +209,6 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
     integration.external_repo_id = integration.external_repo_named_at = None
     integration.external_repo_private = None
     same_repository = integration.provider == old_provider and integration.repo_full_name.lower() == old_name.lower()
-    if not same_repository:
-        mirror_settings.restart(integration)
     return _ADDRESS_URL if same_repository else _ADDRESS_REPOSITORY
 
 
@@ -386,6 +384,8 @@ class RepositoryIntegrationService:
         await self._flush_unique(session)
         if address_change is not None:
             await _drop_waiting_deliveries(session, integration.id, address_change)
+        if address_change == _ADDRESS_REPOSITORY:
+            await mirror_settings.restart(session, integration)
         if data.get("settings") is not None or data.get("automation_role_id") is not None:
             git = await self._sync_git_membership(
                 session, project_id, data.get("automation_role_id"), actor=actor, request=request

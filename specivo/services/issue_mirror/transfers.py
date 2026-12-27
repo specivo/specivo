@@ -33,7 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from specivo.core.utils import utcnow
 from specivo.hooks.providers import ForgeIssueRef
 from specivo.models.issue import Issue
-from specivo.models.issue_mirror import LINK_LINKED, LINK_TRANSFERRED, MirroredIssue
+from specivo.models.issue_mirror import LINK_ISSUE_DELETED, LINK_LINKED, LINK_TRANSFERRED, MirroredIssue
 from specivo.models.project import Project
 from specivo.models.repository import RepositoryIntegration
 from specivo.services.issue_mirror import applied as mirror_applied
@@ -41,7 +41,15 @@ from specivo.services.issue_mirror import interim, notes
 from specivo.services.issue_mirror.intake import ACTION_TRANSFERRED
 from specivo.services.issue_mirror.settings import mirroring_enabled
 from specivo.services.issue_mirror.text import issue_url, mirror_host
-from specivo.services.issue_mirror.updates import REASON_UNCHANGED, REASON_UPDATED, comment, done, moved_away
+from specivo.services.issue_mirror.updates import (
+    REASON_UNCHANGED,
+    REASON_UPDATED,
+    comment,
+    done,
+    moved_away,
+    take_newest,
+    without_issue,
+)
 from specivo.services.issue_mirror.work import (
     FoundLink,
     MirrorWork,
@@ -65,36 +73,45 @@ _CONFIRM_AT_MOST = timedelta(days=1)
 
 async def follow_event(work: MirrorWork, found: FoundLink) -> ProcessResult:
     """The ``transferred`` event of the old repository, for the locked link of the old issue."""
-    if not found.direct or _is_gone(found.link):
+    if _is_gone(found.link):
         return done(f"The transfer of {work.ref} is already known.", REASON_UNCHANGED)
     issue = await lock_issue(work.session, found.link)
     if issue is not None and not work.owns(issue):
         return moved_away(work)
+    # The last word of the old repository: a change before the transfer that arrives later no longer counts.
+    result = await take_newest(work, found.link) if issue is not None else done("", REASON_UPDATED)
     target = work.event.moved_to
     integration = await _connected(work, target) if target is not None else None
-    if await _follow(work, found.link, issue, target, integration):
-        return done(f"{work.ref} was transferred; its link moved along.", REASON_UPDATED)
-    return done(f"{work.ref} was transferred to a repository that is not followed here.", REASON_UPDATED)
+    moved = await _follow(work, found.link, issue, target, integration)
+    outcome = "its link moved along" if moved else "the new repository is not followed here"
+    result.detail, result.reason = f"{work.ref} was transferred; {outcome}.", REASON_UPDATED
+    return result
 
 
-async def wait_for_old_repository(work: MirrorWork) -> None:
+async def wait_for_old_repository(work: MirrorWork) -> ProcessResult | None:
     """Give an ``opened`` event by transfer back until the old repository's own event moved the link here.
 
-    Returns when there is nothing to wait for: the new issue has a link, or
-    one of its own has to be created (module docstring).
+    None when there is nothing to wait for: the new issue has a link, or one
+    of its own has to be created (module docstring). An issue that was deleted
+    in Specivo does not come back: then the event is done. That needs no
+    confirmation, since a false claim only costs the claimant its own issue.
     """
     origin = work.event.moved_from
     if origin is None or await find_link(work, work.event.external_id) is not None:
-        return
-    owner = await _old_repository(work, origin)
+        return None
+    found = await find_link(work, origin.external_id)
+    if found is not None and found.link.link_state == LINK_ISSUE_DELETED and _is_about(found.link, origin):
+        await leave_behind(work, issue_deleted=True)
+        return without_issue(work, found.link)
+    owner = await (_connected(work, origin) if found is None else _owner(work, found, origin))
     if owner is None or owner.id == work.integration.id or not mirroring_enabled(owner):
-        return
+        return None
     age = utcnow() - work.received_at
     if age > _CONFIRM_WITHIN and (
         age > _CONFIRM_AT_MOST
         or await waiting_delivery(work.session, owner.id, ACTION_TRANSFERRED, origin.external_id) is None
     ):
-        return
+        return None
     raise DeliveryDeferred(
         utcnow() + _CONFIRM_RETRY,
         f"{work.ref} waits for the transfer event of its old repository.",
@@ -102,21 +119,27 @@ async def wait_for_old_repository(work: MirrorWork) -> None:
     )
 
 
-async def _old_repository(work: MirrorWork, origin: ForgeIssueRef) -> RepositoryIntegration | None:
-    """The integration that can confirm that *origin* was transferred; None when it did so, or when nobody can."""
-    found = await find_link(work, origin.external_id)
-    if found is None:
-        return await _connected(work, origin)
+def _is_about(link: MirroredIssue, origin: ForgeIssueRef) -> bool:
+    return None in (origin.repo_id, link.external_repo_id) or origin.repo_id == link.external_repo_id
+
+
+async def _owner(work: MirrorWork, found: FoundLink, origin: ForgeIssueRef) -> RepositoryIntegration | None:
+    """The integration that can confirm the transfer of the found *origin*; None when it did, or nobody can."""
     link = found.link
-    known = link.external_repo_id
-    if not found.direct or _is_gone(link) or link.integration_id is None:
-        return None
-    if origin.repo_id is not None and known is not None and origin.repo_id != known:
+    if not found.direct or _is_gone(link) or link.integration_id is None or not _is_about(link, origin):
         return None
     issue = await lock_issue(work.session, link)
     if issue is not None and not work.owns(issue):
         return None
-    return await work.session.get(RepositoryIntegration, link.integration_id)
+    # Not simply the one that follows the link: it may have given the issue to a repository that is not connected.
+    here = ForgeIssueRef(
+        external_id=link.external_id,
+        number=link.external_number,
+        repo_full_name=link.repo_full_name,
+        repo_id=link.external_repo_id,
+        repo_private=None,
+    )
+    return await _connected(work, here)
 
 
 async def settle_unknown(work: MirrorWork, *, creates: bool) -> bool:
@@ -133,7 +156,7 @@ async def settle_unknown(work: MirrorWork, *, creates: bool) -> bool:
         follower = None if creates else await _connected(work, target)
         if follower is None or follower.id == work.integration.id or not mirroring_enabled(follower):
             return False
-    await leave_behind(work, moved_to=None)
+    await leave_behind(work)
     return True
 
 
@@ -233,7 +256,7 @@ async def _move(
     link.external_id = target.external_id
     link.external_number = target.number
     link.repo_full_name = name or link.repo_full_name
-    link.external_repo_id = target.repo_id
+    link.external_repo_id = (integration.external_repo_id if integration is not None else None) or target.repo_id
     if integration is not None:
         link.integration_id = integration.id
     if link.issue_id is not None:

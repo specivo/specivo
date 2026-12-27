@@ -15,7 +15,7 @@ import logging
 import math
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -218,6 +218,30 @@ class RepositoryFacts:
         return values
 
 
+async def _id_is_taken(session: AsyncSession, integration: RepositoryIntegration, external_id: str | None) -> bool:
+    """Whether another connection of the project is known to be the repository *external_id*.
+
+    The id is only the sender's word, so the first connection that said it keeps it.
+    """
+    from specivo.services.issue_mirror.text import mirror_host
+
+    if external_id is None or integration.external_repo_id is not None:
+        return False
+    urls = await session.scalars(
+        select(RepositoryIntegration.repo_url).where(
+            RepositoryIntegration.project_id == integration.project_id,
+            RepositoryIntegration.provider == integration.provider,
+            RepositoryIntegration.external_repo_id == external_id,
+            RepositoryIntegration.id != integration.id,
+        )
+    )
+    host = mirror_host(integration.provider, integration.repo_url)
+    taken = any(mirror_host(integration.provider, url) == host for url in urls)
+    if taken:
+        logger.warning("Integration %d names the repository id of another connection of its project", integration.id)
+    return taken
+
+
 async def record_delivery(
     session: AsyncSession,
     integration: RepositoryIntegration,
@@ -298,6 +322,8 @@ async def record_delivery(
     if row_id is not None:
         values: dict[str, Any] = {"last_delivery_at": now}
         if repository is not None:
+            if await _id_is_taken(session, integration, repository.external_id):
+                repository = replace(repository, external_id=None)
             values |= repository.values()
         await session.execute(
             update(RepositoryIntegration)

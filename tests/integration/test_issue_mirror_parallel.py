@@ -148,7 +148,7 @@ async def test_two_whole_parallel_runs_make_one_issue(db_engine: AsyncEngine) ->
 
 
 async def test_an_edit_next_to_a_transfer_finds_the_moved_link(db_engine: AsyncEngine) -> None:
-    """The edit names the old forge id: whether it runs before or after the transfer, it is applied."""
+    """The edit names the old forge id: whether it runs before or after the transfer, its text is there."""
     from specivo.models.issue import Issue
 
     times = {"created_at": "2026-12-20T10:00:00Z"}
@@ -162,7 +162,9 @@ async def test_an_edit_next_to_a_transfer_finds_the_moved_link(db_engine: AsyncE
         states = await _process_together(
             db_engine,
             integration_id,
-            issues_payload(action="transferred", changes=changes, updated_at="2026-12-20T10:02:00Z", **times),
+            issues_payload(
+                action="transferred", title="Edited", changes=changes, updated_at="2026-12-20T10:02:00Z", **times
+            ),
             issues_payload(action="edited", title="Edited", updated_at="2026-12-20T10:01:00Z", **times),
         )
         assert states == {"processed"}
