@@ -92,6 +92,10 @@ that ticks or unticks the whole group.
 | Meetings | **View meetings** | Open the project's [meetings](../projects/meetings.md). A meeting restricted to its participants stays hidden from everyone but its participants, its author and administrators |
 | | **Create and edit meetings** | Create and edit meetings, their participants and what they are attached to; import and review transcripts, map speakers, upload recordings, link passages |
 | | **Delete meetings** | Delete meetings permanently |
+| Conversations | **View conversations** | Open the project's chats. A chat for its members only stays hidden from everyone but its members, its author and administrators |
+| | **Manage conversations** | Create chats, change their title, access, status and members, hide text in messages |
+| | **Send messages to conversations** | For the account of a chat bot. **Not used yet** |
+| | **Delete conversations** | Delete chats with their messages permanently |
 | Planning | **Manage versions** | Create, edit, close and delete versions |
 | | **Manage sprints** | Create, start, complete, edit and delete sprints |
 | | **Manage recurring tasks** | Create, edit, skip and delete [recurring tasks](../projects/recurring-tasks.md) |
@@ -109,8 +113,8 @@ Permissions marked **Not used yet** are kept for roles that carry them (for exam
 import) but nothing in Specivo checks them today.
 
 The Issues, Comments and Planning groups only matter in projects with the **Issue tracking** module
-on, the Wiki group with the **Wiki** module, the Meetings group with **Meetings**, and the Time group
-with **Time tracking**. A role can
+on, the Wiki group with the **Wiki** module, the Meetings group with **Meetings**, the
+Conversations group with **Conversations**, and the Time group with **Time tracking**. A role can
 hold these permissions anyway; they take effect in projects where the module is on.
 
 #### Permissions that need others
@@ -128,6 +132,8 @@ one, the permissions that need it are unticked. Saving through the API applies t
 | *Delete wiki pages* | **Create and edit wiki pages** |
 | *Create and edit meetings* | **View meetings** |
 | *Delete meetings* | **Create and edit meetings** |
+| *Manage conversations* | **View conversations** |
+| *Delete conversations* | **Manage conversations** |
 | *Log time*, *Edit any time entry* | **View time entries** |
 | *Edit any AI usage entry* | **View AI usage** |
 | *Log AI usage for others* | **Log AI usage** |
@@ -175,13 +181,18 @@ its permissions and transitions, and merge automation keeps using it under its n
 be deleted. A new installation lists it after the default roles; it is not offered when adding
 members, so its place in the list changes no role picker.
 
+## The Conversation bot role
+
+**Conversation bot** is meant for the account of a chat bot: it may send messages to conversations
+and read none. It is not offered when adding members and cannot be deleted.
+
 ## Deleting a role
 
 The **Delete role** button is at the bottom of the role page. It is greyed out, with the reason,
 when the role:
 
 - is built-in (Non member);
-- is the Automation role;
+- is the Automation or the Conversation bot role;
 - is held by any project membership. The page lists those projects with links to their settings;
   give the members another role (or remove them) first.
 

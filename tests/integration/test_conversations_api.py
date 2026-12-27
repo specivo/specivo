@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
-from specivo.models.security_audit_log import SecurityAuditLog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -17,6 +16,7 @@ from specivo.conversations.models.passage import Passage
 from specivo.conversations.schemas.transcript_review import PassageEditIn
 from specivo.core.exceptions import AppError
 from specivo.models.passage_link import PassageLink
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.realtime.envelope import MessageType
 from specivo.services import acting_principal
 from specivo.services.passage_link_rules import link_conversation

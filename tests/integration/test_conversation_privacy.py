@@ -14,13 +14,13 @@ from __future__ import annotations
 
 import pytest
 from httpx import AsyncClient, Response
-from specivo.models.security_audit_log import SecurityAuditLog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import ConversationMember
 from specivo.models.project import EnabledModule
 from specivo.models.role import USERS_VISIBILITY_MEMBERS, Role
+from specivo.models.security_audit import SecurityAuditLog
 from specivo.testing.no_ai import AiGuard
 from tests.integration.browser_session import browser_headers
 from tests.integration.chat_world import (
