@@ -175,6 +175,9 @@ async def test_a_project_of_30000_items_is_ranked_through_the_index_with_the_exa
     await _seed(db, model.id, project.id)
     await _seed_small_projects(db, model.id)
     await rebuild_hnsw_index(db, model, vectors.ENTITIES)
+    # Earlier tests roll their rows back, so autovacuum may have recorded this table as many pages with
+    # hardly a row. The planner then scans all of it for every item, and the ranking times out.
+    await db.execute(text("ANALYZE search_sources"))
     assert ISSUES > SIMILAR_LINKS_INDEX_ABOVE >= PAGES
 
     seen: list = []

@@ -182,6 +182,12 @@ class AuditEvent(StrEnum):
     CONVERSATION_MEMBERS_CHANGED = "conversation_members_changed"
     # A chat message was redacted: as ``meeting_transcript_redacted``; never the text, an offset or a length.
     CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
+    # Chat messages were deleted, by a person here (``origin`` ``person``) or in the chat (``source``, with
+    # ``source_id``): ``numbers``, and ``mode``: ``purge`` (the text is gone) or ``hide``; never the text.
+    CONVERSATION_PASSAGE_DELETED = "conversation_passage_deleted"
+    # A source edited messages with hidden text, and the edits were not taken: ``source_id`` and
+    # ``numbers``. At most one row a minute for the same messages.
+    CONVERSATION_EDIT_SUPPRESSED = "conversation_edit_suppressed"
     # An administrator set up a source of chats, changed or paused it: ``kind``, ``status``,
     # ``service_account_id`` and the names of the ``changed`` fields; never its name.
     CONVERSATION_SOURCE_CREATED = "conversation_source_created"
@@ -927,6 +933,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_DELETED,
             AuditEvent.CONVERSATION_MEMBERS_CHANGED,
             AuditEvent.CONVERSATION_PASSAGE_REDACTED,
+            AuditEvent.CONVERSATION_PASSAGE_DELETED,
+            AuditEvent.CONVERSATION_EDIT_SUPPRESSED,
             AuditEvent.CONVERSATION_SOURCE_CREATED,
             AuditEvent.CONVERSATION_SOURCE_UPDATED,
             AuditEvent.CONVERSATION_SOURCE_PAUSED,

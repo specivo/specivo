@@ -14,6 +14,7 @@ import pipeline) sends none.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -114,7 +115,7 @@ class CoreJournal:
         chat = conversation.id if conversation is not None else "-"
         await audit_throttle.write(
             session,
-            f"{event}:{source_id}:{chat}:{actor.id}:{details.get('code', '-')}",
+            f"{event}:{source_id}:{chat}:{actor.id}:{_what(details)}",
             AuditEvent(event),
             policy=_INGEST_POLICY,
             user_id=actor.id,
@@ -142,3 +143,10 @@ class CoreJournal:
             "changed": list(fields),
         }
         publish(session, LiveEvent(MessageType.CONVERSATION_UPDATED, topics=topics, payload=payload))
+
+
+def _what(details: dict[str, Any]) -> str:
+    """What tells two events of a source apart for the throttle: the code, or the messages named."""
+    if "numbers" in details:
+        return hashlib.sha256(repr(details["numbers"]).encode()).hexdigest()[:16]
+    return str(details.get("code", "-"))

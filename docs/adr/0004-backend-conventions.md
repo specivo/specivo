@@ -125,7 +125,8 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   `is_visible`, `visible_ids`): module, key limit, view permission, members or author, and an agent's
   person. The services that list passages, history, redactions and speakers trust that check and make
   none. Anyone else gets 404, and lists and totals leave the conversation out. Writes add `guard`,
-  `recheck_under_lock` and `person_opens`.
+  `recheck_under_lock` and `person_opens`. A chat's owners and its `access` are changed only by an owner or
+  an administrator (`require_owner`, under the lock; an agent and its person each have to be one).
 - **Policies.** What differs between kinds is a policy object (`policy.py`): `meeting` lives in core, `chat`
   in the package (`chat_policy.py`), since a chat owns itself.
 - **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and
@@ -141,6 +142,12 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   module, `ingest_conversations`, the person it works for), before the body is read and again with the
   source and the conversation locked. What it stores repeatedly on a conversation (times, totals, facts,
   cursors) goes by plain SQL `UPDATE`, so `lock_version` and `updated_at` stay with what people edit.
+- **A deleted chat message keeps no words.** `services/message_deletion.py` is the one way to delete one:
+  the passage stays as a tombstone, and every copy goes in the same transaction (history, originals and
+  text of redactions, attachments, reactions). A new table or index that stores words of a message is
+  emptied there or through `register_after_change`, and `test_chat_message_changes.py`, which searches every
+  text column of `conv` and `public` for the deleted words, has to store something in it first. An edit
+  from a source never reaches a message with a redaction.
 - **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
   tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
   two queries (core ids first, then `conv` by those ids) to a new entry.

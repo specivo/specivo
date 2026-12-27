@@ -60,7 +60,9 @@ After a purge (:data:`Purged`)
     the words. A purged redaction also refuses every later import.
 
 Search (:data:`Reindex`)
-    Called after every change with the ids of the passages changed or added
+    What a source sends, edits or deletes in a chat is told by
+    :mod:`~specivo.conversations.services.ingest_hooks` instead, once per batch.
+    Called after every change of a transcript with the ids of the passages changed or added
     and of those removed, so the search index can follow. Passage search
     indexes ``passages.text`` only, never the history or the redaction
     tables. After a redaction the passage's id comes as changed: the hook

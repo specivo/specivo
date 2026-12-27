@@ -141,7 +141,7 @@ async def test_rows_waiting_in_the_default_go_through_a_holding_table_unchanged(
     assert created["chat"] == [f"conv.{table}_chat_2026_05" for table in TABLES]
     assert _implied(messages) == set(DEFAULTS)
     assert await _home(session, "passages", "id", passage) == "conv.passages_chat_2026_05"
-    assert set((await _homes(session, history)).values()) == {f"conv.{table}_chat_2026_05" for table in TABLES[1:]}
+    assert set((await _homes(session, history)).values()) == {f"conv.{table}_chat_2026_05" for table in TABLES[1:4]}
     # The identity column kept its value (the rows went back with OVERRIDING SYSTEM VALUE), the links held.
     assert (
         await session.scalar(text("SELECT seq FROM conv.passage_revisions WHERE id = :id"), {"id": history["revision"]})

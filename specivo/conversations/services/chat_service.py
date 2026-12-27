@@ -7,8 +7,11 @@ write here then takes the steps of :mod:`specivo.conversations.access`: the
 change, and at the end that an agent's person may still open the chat.
 
 Members
-    The author is the first owner. The list is replaced as a whole; one owner
-    has to remain (422). A new member must be somebody the actor (and an
+    The author is the first owner. The list is replaced as a whole; the last
+    owner cannot go (422). Only an owner or an administrator may remove or
+    demote an owner, name a new one, or change the chat's access (403); anyone
+    with the manage permission adds and removes plain members, also in a chat
+    whose owners were deleted. A new member must be somebody the actor (and an
     agent's person) may name; a member they see as "Someone" cannot be named
     and stays. An agent may not leave out its own person (403, audited). A
     member who was added another way (``verified_identity``) keeps that
@@ -103,6 +106,14 @@ class _MemberChanges:
     added: dict[int, str]
     removed: set[int]
     role_changed: dict[int, str]
+
+    def owners_change(self, current: Mapping[int, str]) -> bool:
+        """Whether somebody becomes an owner or stops being one."""
+        return (
+            ROLE_OWNER in self.added.values()
+            or bool(self.role_changed)
+            or any(current[uid] == ROLE_OWNER for uid in self.removed)
+        )
 
     def __bool__(self) -> bool:
         return bool(self.added or self.removed or self.role_changed)
@@ -240,6 +251,8 @@ class ConversationService:
         if "status" in changed and chat.status == STATUS_PENDING:
             # Not archived either: from there it could be made active without ever being confirmed.
             raise ValidationError(_("A pending conversation cannot change its status"), field="status")
+        if "access" in changed:
+            await access.require_owner(session, actor, access.MANAGE, chat)
         before = await access.reader_ids(session, chat)
         for name in changed:
             setattr(chat, name, wanted[name])
@@ -267,7 +280,9 @@ class ConversationService:
         person = access.acts_for_person(actor)
         if person in changes.removed:
             await access.refuse_for_person(session, actor, access.MANAGE, chat.project_id)
-        if ROLE_OWNER not in wanted.values():
+        if changes.owners_change(current):
+            await access.require_owner(session, actor, access.MANAGE, chat)
+        if ROLE_OWNER in current.values() and ROLE_OWNER not in wanted.values():
             raise ValidationError(_("A conversation needs at least one owner"), field="members")
         if not changes:
             return chat

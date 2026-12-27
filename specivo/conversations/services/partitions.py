@@ -6,8 +6,7 @@ month partitions of all of them are a sibling group
 (:class:`~specivo.core.partitioning.SiblingGroup`): created together,
 split out of the kind's default partition together, dropped together.
 :data:`SIBLINGS` lists them, referenced tables first; a table added later
-that holds text of a passage (attachments, reactions, search chunks,
-vectors) joins the list with its range column, and :data:`REFERENCES` gets
+that holds text of a passage (search chunks, vectors) joins the list with its range column, and :data:`REFERENCES` gets
 its foreign keys inside the group.
 
 - :func:`kinds_in_use`: the kinds that have a conversation, and ``chat`` as
@@ -66,12 +65,16 @@ SIBLINGS: tuple[tuple[str, str], ...] = (
     ("passage_revisions", "id"),
     ("passage_redactions", "id"),
     ("passage_revision_originals", "revision_id"),
+    ("passage_attachments", "passage_id"),
+    ("passage_reactions", "passage_id"),
 )
 #: The foreign keys between siblings (indexes into :data:`SIBLINGS`).
 REFERENCES: tuple[Reference, ...] = (
     Reference(child=2, child_columns=("kind", "revision_id"), parent=1, parent_columns=("kind", "id")),
     Reference(child=3, child_columns=("kind", "revision_id"), parent=1, parent_columns=("kind", "id")),
     Reference(child=3, child_columns=("kind", "redaction_id"), parent=2, parent_columns=("kind", "id")),
+    Reference(child=4, child_columns=("kind", "passage_id"), parent=0, parent_columns=("kind", "id")),
+    Reference(child=5, child_columns=("kind", "passage_id"), parent=0, parent_columns=("kind", "id")),
 )
 #: Partitioned tables with a fixed set of partitions (hash), which nothing creates or drops.
 FIXED_PARTITIONED_TABLES: tuple[str, ...] = (f"{SCHEMA}.message_keys",)
@@ -88,7 +91,7 @@ _MONTH_OF_KEY = (
     f"(date_trunc('month', to_timestamp(({_UUID7_MS}) / 1000.0) AT TIME ZONE 'UTC'))::date END"
 )
 #: What the foreign keys of the passage tables point at outside the group, in the order writers lock them.
-_LOCKS_FIRST = (f"{SCHEMA}.conversations", f"{SCHEMA}.speakers")
+_LOCKS_FIRST = (f"{SCHEMA}.conversations", f"{SCHEMA}.speakers", f"{SCHEMA}.threads")
 #: A short wait: readers queue behind a lock request, so a step gives up fast and the next run tries again.
 LOCK_TIMEOUT = "1s"
 _MONTH_SUFFIX = re.compile(r"_(\d{4})_(\d{2})$")

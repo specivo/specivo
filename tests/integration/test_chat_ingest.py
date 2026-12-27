@@ -169,7 +169,7 @@ async def test_a_bad_event_leaves_nothing_and_the_others_are_stored(
         message("3", "  \u200b "),
         message("4", occurred_at=far),
         message("4", occurred_at="2010-01-01T00:00:00+00:00"),
-        {"type": "reaction", "external_id": "5"},
+        {"type": "sticker", "external_id": "5"},
         "nonsense",
         message("6", minute=6),
     )
@@ -187,11 +187,11 @@ async def test_a_bad_event_leaves_nothing_and_the_others_are_stored(
 async def test_an_event_the_database_refuses_is_undone_alone(
     client: AsyncClient, world: World, source: dict, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from specivo.conversations.services import ingest
+    from specivo.conversations.services import chat_text
 
-    real = ingest._clean
+    real = chat_text.clean_and_cut
     # A NUL that got past the clean-up: the server itself refuses the row (SQLSTATE 22021).
-    monkeypatch.setattr(ingest, "_clean", lambda text: ("a\x00b", False) if text == "poison" else real(text))
+    monkeypatch.setattr(chat_text, "clean_and_cut", lambda text: ("a\x00b", False) if text == "poison" else real(text))
     new_sender = {"external_user_id": "777", "display_name": "Kai Moon"}
     rows = await sent(
         client,
@@ -314,16 +314,20 @@ async def test_a_message_older_than_the_chat_keeps_is_dropped(
 async def test_the_hook_hears_what_was_stored_and_updated_and_not_a_repeat(
     client: AsyncClient, world: World, source: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    heard: list[tuple[list[int], list[int], str]] = []
+    heard: list[tuple] = []
 
-    async def hook(_session, _conversation, new, changed, mode) -> None:
-        heard.append(([m.number for m in new], [m.number for m in changed], mode))
+    async def new_ones(_session, _conversation, new, mode) -> None:
+        heard.append(("new", [m.number for m in new], mode))
 
-    monkeypatch.setattr(ingest_hooks, "_after_ingest", [hook])
+    async def changes(_session, _conversation, changed, removed) -> None:
+        heard.append(("change", [m.number for m in changed], [m.number for m in removed]))
+
+    monkeypatch.setattr(ingest_hooks, "_after_ingest", [new_ones])
+    monkeypatch.setattr(ingest_hooks, "_after_change", [changes])
     await sent(client, world, source, message("1"))
     await sent(client, world, source, message("1"))
     await sent(client, world, source, message("1", "New.", version=1), message("2"), mode="backfill")
-    assert heard == [([1], [], "live"), ([2], [1], "backfill")]
+    assert heard == [("new", [1], "live"), ("new", [2], "backfill"), ("change", [1], [])]
 
 
 # ---------------------------------------------------------------------------

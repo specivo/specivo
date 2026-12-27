@@ -8,7 +8,8 @@ Tables
     matching. A speaker is mapped later to a user or an external participant
     (at most one; plain ids, no foreign key into core); ``mapped_by`` says how.
     In a chat a speaker is one account of the platform (``external_user_id``,
-    unique in the conversation), and two of them may share a label.
+    unique in the conversation), and two of them may share a label;
+    ``joined_at`` and ``left_at`` are when it last joined and left the chat.
 ``passages``
     One passage. ``number`` is stable within its conversation and never
     reused (``conversations.passage_sequence`` hands them out under the
@@ -23,6 +24,8 @@ Tables
     (``reply_to_external_id`` as sent, ``reply_to_number`` once that message
     is known), whether its text was cut (``truncated``) and the batch that
     stored it (``ingest_batch_id``, an id of the monthly ``ingest_batches``).
+    ``state`` ``deleted``: a tombstone, whose text reads :data:`DELETED_PLACEHOLDER`.
+    Attachments and reactions: :mod:`specivo.conversations.models.message`.
 ``passage_revisions``
     Every change to a transcript, one row each, with who made it. ``seq``
     is the order of the history; ids are built from the passage's time and
@@ -100,10 +103,13 @@ REVISION_ACTIONS: tuple[str, ...] = (
 
 TEXT_ORIGINS: tuple[str, ...] = ("typed", "transcription", "caption", "system")
 STATE_LIVE = "live"
-PASSAGE_STATES: tuple[str, ...] = (STATE_LIVE, "deleted")
+STATE_DELETED = "deleted"
+PASSAGE_STATES: tuple[str, ...] = (STATE_LIVE, STATE_DELETED)
 
 #: What a reader sees in place of redacted text, in a passage and in its history. Stored, never translated.
 REDACTED_PLACEHOLDER = "[redacted]"
+#: What a deleted message, and the texts of its history, read. Stored, never translated.
+DELETED_PLACEHOLDER = "[deleted]"
 #: Keys of ``passage_revisions.details`` that hold transcript text (split: the second part; merge: the second text).
 REVISION_TEXT_DETAIL_KEYS: tuple[str, ...] = ("second_text", "merged_text")
 
@@ -121,8 +127,8 @@ REDACTION_SPAN_CHECK_SQL = (
     '(purged_at IS NULL AND start IS NOT NULL AND "end" IS NOT NULL AND text IS NOT NULL '
     'AND start >= 0 AND "end" > start)'
 )
-#: A purge names who purged and when, both or neither.
-REDACTION_PURGED_CHECK_SQL = "(purged_at IS NULL) = (purged_by_id IS NULL)"
+#: Only a purge names who purged (until that account is deleted), and it leaves no attachment text.
+REDACTION_PURGED_CHECK_SQL = "CASE WHEN purged_at IS NULL THEN purged_by_id IS NULL ELSE attachments IS NULL END"
 
 #: Partitioning of the passage tables: by kind, then by month of the UUID v7 id.
 LIST_BY_KIND = "LIST (kind)"
@@ -203,6 +209,8 @@ class Speaker(Base, TimestampMixin):
     mapped_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     mapped_via_api_key_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     mapped_on_behalf_of_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Passage(Base, TimestampMixin, LockVersionMixin):
@@ -335,8 +343,10 @@ class PassageRedaction(Base):
     ``revision_id`` is the ``redact`` row of the history, whose time the id
     shares. ``start`` / ``end`` are code point offsets of the hidden span in
     the passage's text as it was, and ``text`` that span; all three are None
-    for a redaction of a passage's history only, and after a purge
-    (``purged_at``, ``purged_by_id``: a user id, no foreign key into core).
+    for a redaction of a passage's history only, of a message without text,
+    and after a purge (``purged_at``, ``purged_by_id``: a user id, no foreign
+    key into core). ``attachments``: the names and texts it hid of a message's
+    attachments, a list of ``position``, ``filename`` and ``text``.
     """
 
     __tablename__ = "passage_redactions"
@@ -365,6 +375,7 @@ class PassageRedaction(Base):
     start: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end: Mapped[int | None] = mapped_column(Integer, nullable=True)
     text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attachments: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     purged_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

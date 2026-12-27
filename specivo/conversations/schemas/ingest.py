@@ -8,6 +8,7 @@ something this version does not store learns it instead of losing it.
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -27,6 +28,8 @@ EXTERNAL_ID_MAX = 200
 CURSOR_MAX = 500
 #: Events in one call.
 MAX_EVENTS = 500
+#: Attachments of one message.
+MAX_ATTACHMENTS = 20
 #: Bytes of one call's body.
 MAX_BODY_BYTES = 1024 * 1024
 _BIGINT_MAX = 9_223_372_036_854_775_807
@@ -41,6 +44,18 @@ def _visible(value: str) -> str:
     return value
 
 
+def _symbol(value: str) -> str:
+    """An emoji, or a platform's name of one. Joiners and tags are part of some emoji; bidi marks are not."""
+    for ch in value:
+        kind = unicodedata.category(ch)
+        invisible = kind == "Cf" and ch != "\u200d" and not "\U000e0020" <= ch <= "\U000e007f"
+        if ch.isspace() or invisible or kind in ("Cc", "Cs"):
+            raise ValueError("Spaces, control characters and invisible marks are not allowed")
+    if all(unicodedata.category(ch) in ("Cf", "Mn", "Me") for ch in value):
+        raise ValueError("The emoji is empty")
+    return value
+
+
 def _written_time(value: Any) -> Any:
     # Digits alone would be read as seconds since 1970, without an offset.
     if not isinstance(value, str | datetime) or (isinstance(value, str) and "-" not in value.strip()[1:]):
@@ -50,6 +65,7 @@ def _written_time(value: Any) -> Any:
 
 ExternalId = Annotated[StrictStr, Field(min_length=1, max_length=EXTERNAL_ID_MAX), AfterValidator(_visible)]
 CursorValue = Annotated[StrictStr, Field(max_length=CURSOR_MAX), AfterValidator(_visible)]
+BigNumber = Annotated[StrictInt, Field(ge=0, le=_BIGINT_MAX)]
 SentAt = Annotated[AwareDatetime, BeforeValidator(_written_time)]
 
 
@@ -92,24 +108,75 @@ class Sender(_In):
     is_bot: StrictBool = False
 
 
+class ThreadIn(_In):
+    """The topic or thread a message belongs to."""
+
+    external_id: ExternalId
+    title: StrictStr | None = Field(default=None, max_length=1000)
+
+
+class AttachmentIn(_In):
+    """What was attached, described; the file itself is not taken."""
+
+    kind: Literal["voice", "audio", "video", "photo", "document", "sticker", "other"]
+    filename: StrictStr | None = Field(default=None, max_length=1000)
+    content_type: Annotated[StrictStr, Field(max_length=255), AfterValidator(_visible)] | None = None
+    size: BigNumber | None = Field(default=None, description="Bytes")
+    duration_ms: BigNumber | None = None
+    external_file_id: Annotated[StrictStr, Field(max_length=500), AfterValidator(_visible)] | None = None
+    text: StrictStr | None = Field(default=None, description="Taken from the file, such as a voice transcript")
+
+
 class MessageEvent(_In):
-    """The state of one message: an edit is the same event with a higher ``version``."""
+    """The state of one message: an edit is the same event, complete, with a higher ``version``."""
 
     type: Literal["message"]
     external_id: ExternalId = Field(description="The message's id at the source, unique in the chat")
     version: StrictInt = Field(default=0, ge=0, le=_BIGINT_MAX, description="0 for the first form, then growing")
     occurred_at: SentAt = Field(description="When it was sent, with an offset")
     sender: Sender | None = Field(default=None, description="Left out only for what nobody sent (a system message)")
-    text: StrictStr
+    text: StrictStr = Field(description="Empty only for a message with attachments")
     text_origin: Literal["typed", "transcription", "caption", "system"] = "typed"
     reply_to_external_id: ExternalId | None = None
+    thread: ThreadIn | None = None
+    attachments: list[AttachmentIn] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
+
+
+class DeleteEvent(_In):
+    """The message was deleted in the chat, or its sender asked the bot to forget it."""
+
+    type: Literal["delete"]
+    external_id: ExternalId = Field(description="The deleted message's id")
+
+
+class ReactionEvent(_In):
+    """Somebody put an emoji on a message or took it back."""
+
+    type: Literal["reaction"]
+    external_id: ExternalId = Field(description="The message's id")
+    occurred_at: SentAt = Field(description="When; of two events about one reaction the later one counts")
+    sender: Sender
+    emoji: Annotated[StrictStr, Field(min_length=1, max_length=64), AfterValidator(_symbol)]
+    action: Literal["add", "remove"]
+
+
+class MemberEvent(_In):
+    """Somebody joined the chat or left it."""
+
+    type: Literal["member"]
+    occurred_at: SentAt
+    sender: Sender = Field(description="Who joined or left")
+    action: Literal["joined", "left"]
+
+
+Event = Annotated[MessageEvent | DeleteEvent | ReactionEvent | MemberEvent, Field(discriminator="type")]
 
 
 class EventsIn(BaseModel):
     """The body of ``POST .../events/`` as documented; each event is checked on its own."""
 
     mode: IngestMode = Field(default="live", description="backfill: older history, which opens no requests")
-    events: list[MessageEvent] = Field(max_length=MAX_EVENTS)
+    events: list[Event] = Field(max_length=MAX_EVENTS)
 
 
 class FieldProblem(BaseModel):
@@ -125,7 +192,7 @@ class EventOut(BaseModel):
     result: EventResult
     number: int | None = Field(default=None, description="The message's number in the conversation")
     reason: str | None = Field(default=None, description="Why it was dropped")
-    truncated: bool = Field(default=False, description="Whether the text was longer than 10,000 characters and cut")
+    truncated: bool = Field(default=False, description="Whether a text was longer than 10,000 characters and cut")
     errors: list[FieldProblem] = Field(default_factory=list)
 
 

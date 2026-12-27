@@ -8,6 +8,7 @@ from specivo.conversations.models.conversation import (
     Thread,
 )
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
+from specivo.conversations.models.message import PassageAttachment, PassageReaction
 from specivo.conversations.models.passage import (
     Passage,
     PassageRedaction,
@@ -26,6 +27,8 @@ __all__ = [
     "IngestBatch",
     "MessageKey",
     "Passage",
+    "PassageAttachment",
+    "PassageReaction",
     "PassageRedaction",
     "PassageRevision",
     "PassageRevisionOriginal",

@@ -10,7 +10,8 @@ acting for a person opens only what that person may open too
 (``specivo.conversations.access``).
 
 Writes need ``manage_conversations`` (deleting: ``delete_conversations``) and
-answer 403 without it. Redacting needs a signed-in session besides (403
+answer 403 without it. Changing who the owners are, or a chat's ``access``,
+is for its owners and administrators (403). Redacting needs a signed-in session besides (403
 ``api_key_not_allowed`` for any API key); what was hidden is shown only to a
 signed-in global or project administrator who may open the chat.
 
@@ -19,7 +20,9 @@ A meeting's conversation is not listed here: it is read through its meeting.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
@@ -83,8 +86,11 @@ def _message_filters(
     since: str | None = Query(None, max_length=40, description="Sent on or after: a day or an instant"),
     until: str | None = Query(None, max_length=40, description="Sent up to: a day (inclusive) or an instant"),
     thread: int | None = Query(None, gt=0, le=_MAX_BIGINT, description="Only this thread (its id)"),
+    main: bool = Query(False, description="Only messages outside every thread"),
     speaker: str | None = Query(None, max_length=200, description="Only this name in the chat, as written"),
-    q: str | None = Query(None, max_length=200, description="Words in the text"),
+    q: str | None = Query(
+        None, max_length=200, description="Words in the text, or in the text or name of an attachment"
+    ),
     order: str = Query("time", pattern="^(time|number)$", description="By time sent, or by number (order of arrival)"),
     current_user: User = Depends(get_current_user),
 ) -> conversations.MessageFilters:
@@ -95,6 +101,7 @@ def _message_filters(
         since=start,
         until=end,
         thread_id=thread,
+        main_only=main,
         speaker=speaker,
         q=q,
         by_number=order == "number",
@@ -205,7 +212,9 @@ async def replace_members(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> ConversationOut:
-    """Replace the whole member list; 422 without an owner in it. Members shown as "Someone" stay."""
+    """Replace the whole member list; 422 when the last owner would go, 403 when somebody who is
+    neither an owner nor an administrator changes the owners. Members shown as "Someone" stay.
+    """
     project, chat = await find_chat(
         db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
     )
@@ -224,7 +233,9 @@ async def list_messages(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[MessageOut]:
-    """The chat's messages by time (or by number); redacted text reads ``[redacted]``."""
+    """The chat's messages by time (or by number); redacted text reads ``[redacted]``, a deleted
+    message ``[deleted]``.
+    """
     _project, chat = await find_chat(db, project_key, number, current_user, request=request)
     items, total = await conversations.list_messages(db, chat, current_user, filters, offset, limit)
     return PaginatedResponse[MessageOut](total_count=total, offset=offset, limit=limit, items=items)
@@ -267,6 +278,27 @@ async def redact_message(
         db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
     )
     return await conversations.redact_message(db, chat, passage_number, data or PassageRedactIn(), current_user)
+
+
+@router.delete(f"{_CHAT}/passages/{{passage_number}}/", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_message(
+    project_key: str,
+    number: int,
+    passage_number: Annotated[int, Path(gt=0, le=_MAX_INT)],
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> Response:
+    """Delete a message for good, with its history and attachments, also from administrators.
+
+    A message with hidden text only by an administrator signed in in a browser, as for purging a redaction.
+    Its number stays and reads ``[deleted]``; the source cannot bring it back. Deleting it again changes nothing.
+    """
+    _project, chat = await find_chat(
+        db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
+    )
+    await conversations.delete_message(db, chat, passage_number, current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(f"{_CHAT}/redactions/", response_model=PaginatedResponse[PassageRedactionOut])
