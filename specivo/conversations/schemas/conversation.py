@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from specivo.conversations.schemas.notice import ChatNoticeOut
 from specivo.conversations.schemas.people import ClientRefOut, ParticipantUserOut
 
 TITLE_MAX = 255
@@ -112,6 +113,7 @@ class ConversationListItem(BaseModel):
     access: ConversationAccess
     status: ConversationStatus
     client: ClientRefOut | None = Field(description="The client the chat is held with")
+    notice: ChatNoticeOut
     author: ParticipantUserOut | None
     member_count: int
     last_message_at: datetime | None

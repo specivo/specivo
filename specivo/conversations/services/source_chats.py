@@ -48,7 +48,8 @@ from specivo.conversations.schemas.ingest import (
     CursorPut,
     SourceChatOut,
 )
-from specivo.conversations.services import connect_codes, conversation_service, ingest_access
+from specivo.conversations.schemas.notice import NoticeOut
+from specivo.conversations.services import chat_notice, connect_codes, conversation_service, ingest_access, notice_texts
 from specivo.conversations.services.source_service import settings_of
 from specivo.conversations.transcripts.text import normalize
 from specivo.core.exceptions import AppError
@@ -101,6 +102,12 @@ async def list_chats(
         select(Conversation).where(*mine).order_by(Conversation.id).offset(offset).limit(limit)
     )
     return await _chats_out(session, list(rows)), total
+
+
+async def notice_for_source(session: AsyncSession, source_id: int, language: str | None, actor: User) -> NoticeOut:
+    """The recording notice the source's bot posts in a chat that speaks *language*."""
+    await ingest_access.open_source(session, source_id, actor, active=False)
+    return await notice_texts.current(session, language)
 
 
 async def read_cursor(session: AsyncSession, source_id: int, external_chat_id: str, actor: User) -> Cursor:
@@ -278,6 +285,7 @@ async def _may_send(session: AsyncSession, actor: User, project_id: int) -> bool
 
 async def _chats_out(session: AsyncSession, chats: Sequence[Conversation]) -> list[SourceChatOut]:
     projects = await ports.facts().facts(session, {c.project_id for c in chats})
+    notices = await chat_notice.shown(session, chats)
     return [
         SourceChatOut(
             external_chat_id=c.external_chat_id or "",
@@ -288,6 +296,7 @@ async def _chats_out(session: AsyncSession, chats: Sequence[Conversation]) -> li
             can_read_all=c.source_facts.get("can_read_all"),
             member_count=c.source_facts.get("member_count"),
             history_starts_at=c.history_starts_at,
+            notice=notices[c.id],
         )
         for c in chats
         if c.project_id in projects

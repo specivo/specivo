@@ -25,6 +25,8 @@ from pydantic import (
     model_validator,
 )
 
+from specivo.conversations.schemas.notice import ChatNoticeOut, NoticeLanguage
+
 EXTERNAL_ID_MAX = 200
 CURSOR_MAX = 500
 #: Events in one call.
@@ -179,7 +181,18 @@ class MemberEvent(_In):
     action: Literal["joined", "left"]
 
 
-Event = Annotated[MessageEvent | DeleteEvent | ReactionEvent | MemberEvent, Field(discriminator="type")]
+class NoticeEvent(_In):
+    """The bot posted the recording notice, or pinned or unpinned it: the same event again with the new ``pinned``."""
+
+    type: Literal["notice"]
+    external_id: ExternalId = Field(description="The id of the message that holds the notice")
+    occurred_at: SentAt = Field(description="When it was posted")
+    language: NoticeLanguage = Field(description="As the notice was given out")
+    version: StrictInt = Field(ge=1, le=2_147_483_647, description="As the notice was given out")
+    pinned: StrictBool = Field(description="Whether the message is pinned in the chat now")
+
+
+Event = Annotated[MessageEvent | DeleteEvent | ReactionEvent | MemberEvent | NoticeEvent, Field(discriminator="type")]
 
 
 class EventsIn(BaseModel):
@@ -201,7 +214,7 @@ class EventOut(BaseModel):
     external_id: str | None
     result: EventResult
     number: int | None = Field(default=None, description="The message's number in the conversation")
-    reason: str | None = Field(default=None, description="Why it was dropped, or which pause kept it out")
+    reason: str | None = Field(default=None, description="Why it was dropped, or what kept it out for now")
     truncated: bool = Field(default=False, description="Whether a text was longer than 10,000 characters and cut")
     errors: list[FieldProblem] = Field(default_factory=list)
 
@@ -222,6 +235,7 @@ class SourceChatOut(BaseModel):
     can_read_all: bool | None
     member_count: int | None
     history_starts_at: datetime | None
+    notice: ChatNoticeOut = Field(description="out_of_date: post and pin the current notice again")
 
 
 class ChatSettingsOut(BaseModel):

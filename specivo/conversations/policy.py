@@ -78,6 +78,7 @@ EVENT_CONNECT_CODE_CREATED = "conversation_connect_code_created"
 EVENT_INGESTED = "conversation_ingested"
 EVENT_INGEST_REFUSED = "conversation_ingest_refused"
 EVENT_EDIT_SUPPRESSED = "conversation_edit_suppressed"
+EVENT_NOTICE_POSTED = "conversation_notice_posted"
 #: The audit events of whose an account of a source is.
 EVENT_ACCOUNT_LINKED = "chat_account_linked"
 EVENT_ACCOUNT_UNLINKED = "chat_account_unlinked"

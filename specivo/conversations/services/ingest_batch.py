@@ -25,6 +25,7 @@ from specivo.conversations.schemas.ingest import (
     EventOut,
     MemberEvent,
     MessageEvent,
+    NoticeEvent,
     ReactionEvent,
     Sender,
     ThreadIn,
@@ -36,7 +37,7 @@ from specivo.core.constants import TRANSCRIPT_MAX_SPEAKER_CHARS
 if TYPE_CHECKING:
     from specivo.models.user import User
 
-type AnyEvent = MessageEvent | DeleteEvent | ReactionEvent | MemberEvent
+type AnyEvent = MessageEvent | DeleteEvent | ReactionEvent | MemberEvent | NoticeEvent
 
 STORED: Final = "stored"
 UPDATED: Final = "updated"
@@ -44,7 +45,8 @@ DUPLICATE: Final = "duplicate"
 STALE: Final = "stale"
 INVALID: Final = "invalid"
 DROPPED: Final = "dropped"
-#: Not taken because of a pause, and sent again later: it has no count of its own, only ``events`` includes it.
+#: Not taken because of a pause or a missing notice, and sent again later: it has no count of its own, only
+#: ``events`` includes it.
 PAUSED: Final = "paused"
 RESULTS: Final = (STORED, UPDATED, DUPLICATE, STALE, INVALID, DROPPED)
 
@@ -139,8 +141,10 @@ class Batch:
     retired: dict[str, Retired]
     #: Since when each of those accounts is whose it is now; absent before a second change of its link.
     periods: dict[str, datetime]
-    #: Why only deletions are taken (``ingest_access.paused_code``), None when everything is.
+    #: Why only deletions are taken (a pause, or no notice anywhere yet), None when everything is.
     paused: str | None
+    #: Whether the source's chats have to be told before they are recorded (``chat_notice``).
+    notice_required: bool
     #: The threads the batch names, by their id at the source.
     threads: dict[str, int]
     #: The accounts that did something in the batch.
@@ -156,6 +160,10 @@ class Batch:
     suppressed: set[int] = field(default_factory=set)
     #: External ids whose answers, or whose own answered message, may now be known.
     reply_ids: set[str] = field(default_factory=set)
+    #: Whether the chat has another notice now, or the same one pinned or unpinned.
+    notice_changed: bool = False
+    #: The notices the chat did not have yet, as the audit names them.
+    notices: list[dict[str, Any]] = field(default_factory=list)
     #: The numbers of the known messages with hidden text.
     redacted: set[int] = field(default_factory=set)
 
@@ -193,7 +201,7 @@ async def known_keys(session: AsyncSession, conversation_id: int, events: Sequen
             MessageKey.external_id, MessageKey.passage_id, MessageKey.number, MessageKey.version, MessageKey.state
         ).where(
             MessageKey.conversation_id == conversation_id,
-            MessageKey.external_id.in_({e.external_id for e in events if not isinstance(e, MemberEvent)}),
+            MessageKey.external_id.in_({e.external_id for e in events if not isinstance(e, MemberEvent | NoticeEvent)}),
         )
     )
     return {r.external_id: Key(r.passage_id, r.number, r.version, r.state) for r in rows}
@@ -236,7 +244,11 @@ async def known_speakers(
     session: AsyncSession, chat: Conversation, events: Sequence[AnyEvent]
 ) -> tuple[dict[str, Account], dict[str, Retired], dict[str, datetime]]:
     """Of the accounts that wrote *events*: ``speakers``, ``retired`` and ``periods`` of :class:`Batch`."""
-    accounts = {e.sender.external_user_id for e in events if not isinstance(e, DeleteEvent) and e.sender is not None}
+    accounts = {
+        e.sender.external_user_id
+        for e in events
+        if not isinstance(e, DeleteEvent | NoticeEvent) and e.sender is not None
+    }
     known: dict[str, Account] = {}
     retired: dict[str, Retired] = {}
     if not accounts:

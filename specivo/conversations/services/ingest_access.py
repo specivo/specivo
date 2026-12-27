@@ -14,6 +14,10 @@ A bot reads nothing in Specivo, so the reader's rule
 5. to store messages, the conversation is active (409
    ``conversation_paused``).
 
+Then the chat has to have been told that it is recorded (422
+``notice_required``, :mod:`~specivo.conversations.services.chat_notice`),
+which only the write checks, since the batch itself may bring the notice.
+
 While the source or the chat is paused, a batch may still delete messages,
 because that only removes text (:func:`paused_code`,
 :mod:`~specivo.conversations.services.ingest`). The other checks count then
@@ -57,6 +61,7 @@ CODE_CONNECT_CODE_INVALID = "connect_code_invalid"
 CODE_LINK_CODE_INVALID = "link_code_invalid"
 CODE_ACCOUNT_LINKED = "account_already_linked"
 CODE_MODULE_OFF = "module_off"
+CODE_NOTICE_REQUIRED = "notice_required"
 
 #: How long a call waits for another call of the same chat.
 LOCK_WAIT = "500ms"
@@ -169,6 +174,16 @@ async def paused_code(session: AsyncSession, source: Source, chat: Conversation,
     if source.status != SOURCE_ACTIVE:
         return CODE_SOURCE_PAUSED
     return CODE_CONVERSATION_PAUSED if chat.status == STATUS_PAUSED else None
+
+
+async def notice_required(session: AsyncSession, source: Source, chat: Conversation, actor: User) -> AppError:
+    """The audited 422 of a chat whose people were not told yet."""
+    await refused(session, source.id, actor, CODE_NOTICE_REQUIRED, chat)
+    return AppError(
+        code=CODE_NOTICE_REQUIRED,
+        message=_("Post the recording notice in this chat and report it before sending messages."),
+        status_code=422,
+    )
 
 
 async def paused(session: AsyncSession, source: Source, chat: Conversation | None, actor: User, code: str) -> AppError:

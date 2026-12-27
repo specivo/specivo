@@ -65,9 +65,11 @@ from specivo.conversations.schemas.conversation import (
     MemberOut,
     MembersReplace,
 )
+from specivo.conversations.schemas.notice import ChatNoticeOut
 from specivo.conversations.schemas.people import ClientRefOut
 from specivo.conversations.services import (
     chat_members,
+    chat_notice,
     conversation_service,
     identity_memory,
     redaction_rights,
@@ -193,9 +195,12 @@ class ConversationService:
         authors = {c.author_id for c in conversations if c.author_id is not None}
         people = await ports.people().people_out(session, reader, authors)
         clients = await _clients(session, conversations)
+        notices = await chat_notice.shown(session, conversations)
         return [
             ConversationListItem(
-                **_fields(c, project_key, clients), author=_of(people, c.author_id), member_count=counts.get(c.id, 0)
+                **_fields(c, project_key, clients, notices),
+                author=_of(people, c.author_id),
+                member_count=counts.get(c.id, 0),
             )
             for c in conversations
         ]
@@ -213,8 +218,10 @@ class ConversationService:
         )
         named = {row.user_id for row in rows} | ({conversation.author_id} - {None})
         people = await ports.people().people_out(session, reader, cast("set[int]", named))
+        clients = await _clients(session, [conversation])
+        notices = await chat_notice.shown(session, [conversation])
         return ConversationOut(
-            **_fields(conversation, project_key, await _clients(session, [conversation])),
+            **_fields(conversation, project_key, clients, notices),
             author=_of(people, conversation.author_id),
             member_count=len(rows),
             members=[
@@ -433,7 +440,12 @@ async def _clients(session: AsyncSession, conversations: Sequence[Conversation])
     return {cid: refs[client_id] for cid, client_id in named.items() if client_id in refs}
 
 
-def _fields(conversation: Conversation, project_key: str, clients: Mapping[int, ClientRefOut]) -> dict[str, Any]:
+def _fields(
+    conversation: Conversation,
+    project_key: str,
+    clients: Mapping[int, ClientRefOut],
+    notices: Mapping[int, ChatNoticeOut],
+) -> dict[str, Any]:
     return {
         "ref": access.format_ref(conversation.kind, project_key, conversation.number),
         "kind": conversation.kind,
@@ -442,6 +454,7 @@ def _fields(conversation: Conversation, project_key: str, clients: Mapping[int, 
         "access": conversation.access,
         "status": conversation.status,
         "client": clients.get(conversation.id),
+        "notice": notices[conversation.id],
         "last_message_at": conversation.last_message_at,
         "lock_version": conversation.lock_version,
         "created_at": conversation.created_at,

@@ -13,15 +13,17 @@ anybody else, administrators included, the source is 404 there:
   with a connect code the first time (404 ``chat_not_connected`` without one,
   422 ``connect_code_invalid``);
 - ``POST .../chats/{external_chat_id}/events/``: a batch of messages, answered
-  200 with one result per event. Sending the same again is safe;
+  200 with one result per event. Sending the same again is safe. Until a
+  chat has its recording notice it is 422 ``notice_required``;
 - ``GET`` and ``PUT .../cursor/``: the bot's reading position (409
   ``cursor_conflict``);
 - ``GET .../chats/``: the chats it feeds;
+- ``GET .../notice/``: the recording notice to post and pin in a chat;
 - ``POST .../links/check/``: whose link code an account sent, and ``POST
   .../links/``: link the account to them (422 ``link_code_invalid``, 409
   ``account_already_linked`` from both; they share one limit).
 
-All but the last two need ``ingest_conversations`` in the chat's project (403), and a
+All but the last three need ``ingest_conversations`` in the chat's project (403), and a
 service account that works for a person needs that person to hold it too (403
 ``on_behalf_of_not_permitted``). Calls are limited per source (429). The body
 of a batch is read after these checks, with no database connection held, and
@@ -59,6 +61,7 @@ from specivo.conversations.schemas.ingest import (
     EventsOut,
     SourceChatOut,
 )
+from specivo.conversations.schemas.notice import NoticeOut
 from specivo.conversations.schemas.source import SourceCreate, SourceOut, SourceUpdate
 from specivo.core.config import get_settings
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
@@ -222,6 +225,17 @@ async def list_chats(
     return PaginatedResponse[SourceChatOut](total_count=total, offset=offset, limit=limit, items=items)
 
 
+@router.get("/{source_id}/notice/", response_model=NoticeOut)
+async def get_notice(
+    source_id: SourceId,
+    db: DbSession,
+    sender: Sender,
+    lang: Annotated[str | None, Query(max_length=35, description="The chat's language, such as th or pt-BR")] = None,
+) -> NoticeOut:
+    """The notice to post and pin, in that language or else the instance's; 409 ``notice_incomplete``."""
+    return await conversations.notice_for_source(db, source_id, lang, sender)
+
+
 @router.put(f"{_CHAT}/", response_model=ConnectedChatOut, responses={201: {"model": ConnectedChatOut}})
 async def upsert_chat(
     source_id: SourceId, external_chat_id: ChatId, data: ChatUpsert, response: Response, db: DbSession, sender: Sender
@@ -280,7 +294,7 @@ def _read_batch(raw: bytes) -> tuple[list[Any], str]:
         404: {"description": "The source is not the caller's, or chat_not_connected"},
         409: {"description": "conversation_paused or source_paused, for a batch with no deletion"},
         413: {"description": "batch_too_large: over 1 MiB"},
-        422: {"description": "too_many_events: over 500"},
+        422: {"description": "too_many_events: over 500; notice_required: the chat has no recording notice yet"},
         408: {"description": "request_timeout: the body took over a minute"},
         429: {"description": "rate_limit_exceeded or conversation_busy, with Retry-After"},
     },
@@ -296,7 +310,8 @@ async def ingest_events(
     already answers ``duplicate``. One bad event is ``invalid`` with its
     fields, the others are stored. While the source or the chat is paused,
     ``delete`` events are applied and the others of their batch are
-    ``paused``; a batch with no ``delete`` is 409.
+    ``paused``; a batch with no ``delete`` is 409. The same goes for a chat
+    without a recording notice (422), until a ``notice`` event reports one.
     """
     source = await conversations.open_source_for_sender(db, source_id, sender, active=False)
     await conversations.open_chat_for_events(db, source, external_chat_id, sender)

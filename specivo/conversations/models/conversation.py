@@ -33,6 +33,10 @@ says about it (title, type, ``can_read_all``, member count), ``cursors`` the
 bot's own reading positions, ``ingest_totals`` how many events ended how
 since it was connected, and ``history_starts_at`` the time of the first
 message there can be: when the chat was connected, or its oldest message.
+
+``notice_*`` is the recording notice its bot posted last, ``first_notice_at``
+when it posted the first one; all NULL while nobody there was told
+(:mod:`~specivo.conversations.services.chat_notice`).
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -51,6 +56,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    false,
     func,
     text,
 )
@@ -108,6 +114,11 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
         CheckConstraint(in_list("status", STATUSES), name="ck_conversations_status"),
         CheckConstraint("number > 0", name="ck_conversations_number"),
         CheckConstraint("passage_sequence >= 0", name="ck_conversations_passage_sequence"),
+        CheckConstraint(
+            "num_nulls(notice_language, notice_version, notice_posted_at, notice_external_id, first_notice_at)"
+            " IN (0, 5)",
+            name="ck_conversations_notice",
+        ),
         # Soft references (no foreign key): a core delete clears them by these (soft_references).
         Index("ix_conversations_author_id", "author_id", postgresql_where=text("author_id IS NOT NULL")),
         Index("ix_conversations_client_id", "client_id", postgresql_where=text("client_id IS NOT NULL")),
@@ -143,6 +154,12 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
     ingest_totals: Mapped[dict[str, int]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    notice_language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    notice_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notice_posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notice_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    notice_external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    first_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     def __repr__(self) -> str:
         return f"<Conversation id={self.id} kind={self.kind} project_id={self.project_id} number={self.number}>"

@@ -94,6 +94,18 @@ class CoreJournal:
             details={"connect_code_id": code_id, **details, **_origin(actor)},
         )
 
+    async def audit_notice_text(
+        self, session: AsyncSession, text_id: int | None, actor: User, details: dict[str, Any]
+    ) -> None:
+        await _audit.log_event(
+            session,
+            AuditEvent.CONVERSATION_NOTICE_CHANGED,
+            user_id=actor.id,
+            resource_type="conversation_notice",
+            resource_id=text_id,
+            details={**details, **_origin(actor)},
+        )
+
     async def audit_ingest(
         self,
         session: AsyncSession,

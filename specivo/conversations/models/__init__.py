@@ -10,6 +10,7 @@ from specivo.conversations.models.conversation import (
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
 from specivo.conversations.models.message import PassageAttachment, PassageReaction
+from specivo.conversations.models.notice import NoticeText
 from specivo.conversations.models.passage import (
     Passage,
     PassageRedaction,
@@ -31,6 +32,7 @@ __all__ = [
     "LinkCode",
     "MemberRemoval",
     "MessageKey",
+    "NoticeText",
     "Passage",
     "PassageAttachment",
     "PassageReaction",
