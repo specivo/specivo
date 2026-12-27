@@ -242,7 +242,8 @@ Send one of `user_id`, `user_login`, `external_participant_id` or `external_name
 that the sender is nobody Specivo knows, and nothing maps them by itself until the account's link changes.
 
 - Mapping to a user makes the sender staff, if the user is a member of the project. It lets nobody
-  into the chat.
+  into the chat. What staff and clients write decides about [requests](client-requests.md). A new
+  mapping counts from the next message on and changes no request there is.
 - Mapping to an external participant is remembered: the same account is mapped by itself in the
   other chats of the project when it next writes there, but not in other projects. In a chat that is
   open to the whole project this needs another such chat to name the person already, so nobody known
