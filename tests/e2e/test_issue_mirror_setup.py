@@ -22,6 +22,7 @@ from playwright.sync_api import Page, expect
 
 from specivo.testing.e2e_base import create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
+from tests.e2e.pages.calendar_page import join_as_developer
 from tests.fixtures.forge_hooks import REPO, comment_payload, issues_payload
 
 pytestmark = [pytest.mark.e2e]
@@ -33,19 +34,21 @@ def _in_fresh_loop(coro):
         return pool.submit(asyncio.run, coro).result()
 
 
-def _latest_delivery(integration_id: int) -> int:
+def _query(sql: str, *args: object) -> list[asyncpg.Record]:
     url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
 
-    async def _run() -> int:
+    async def _run() -> list[asyncpg.Record]:
         conn = await asyncpg.connect(url)
         try:
-            return await conn.fetchval(
-                "SELECT max(id) FROM repository_deliveries WHERE integration_id = $1", integration_id
-            )
+            return await conn.fetch(sql, *args)
         finally:
             await conn.close()
 
     return _in_fresh_loop(_run())
+
+
+def _latest_delivery(integration_id: int) -> int:
+    return _query("SELECT max(id) FROM repository_deliveries WHERE integration_id = $1", integration_id)[0][0]
 
 
 def _process(row_id: int) -> str:
@@ -185,7 +188,7 @@ def _path(connected: dict) -> str:
 
 def _mirror_into(api_client: httpx.Client, connected: dict, tracker: str, **more: object) -> dict[str, int]:
     """Turn mirroring on over the API; the ids of the trackers by name."""
-    trackers = {row["name"]: row["id"] for row in api_client.get("/api/v1/trackers/").json()}
+    trackers = {row["name"]: row["id"] for row in _query("SELECT id, name FROM trackers")}
     block = {"enabled": True, "tracker_id": trackers[tracker], **more}
     resp = api_client.patch(_path(connected), json={"settings": {"issue_mirror": block}})
     assert resp.status_code == 200, resp.text
@@ -300,18 +303,22 @@ def test_rules_saved_elsewhere_are_not_overwritten(admin_page: Page, api_client:
     expect(conflict).to_have_count(0)
 
 
-def test_a_person_and_a_tag_are_searched(admin_page: Page, api_client: httpx.Client, connected: dict) -> None:
+def test_a_person_and_a_tag_are_searched(
+    admin_page: Page, api_client: httpx.Client, connected: dict, e2e_seed_data: dict
+) -> None:
     key = connected["project"]["key"]
     _mirror_into(api_client, connected, "Bug")
     assert api_client.post(f"/api/v1/projects/{key}/tags/", json={"name": "frontend"}).status_code == 201
-    me = api_client.get("/api/v1/users/me/").json()
+    # The search lists the project's members.
+    me = _query("SELECT id FROM users WHERE login = $1", e2e_seed_data["admin_login"])[0][0]
+    join_as_developer(api_client, key, me)
     _open_panel(admin_page, key)
     panel = admin_page.get_by_test_id("issue-mirror-panel")
     rules = panel.get_by_test_id("issue-mirror-rule")
     for index, (kind, value, field, search) in enumerate(
         (
             ("label:tag", "ui", "issue-mirror-rule-tag", "front"),
-            ("assignee:assignee", "casey-example", "issue-mirror-rule-person", me["login"]),
+            ("assignee:assignee", "casey-example", "issue-mirror-rule-person", e2e_seed_data["admin_login"]),
         )
     ):
         panel.get_by_test_id("issue-mirror-rule-add").click()
@@ -319,7 +326,7 @@ def test_a_person_and_a_tag_are_searched(admin_page: Page, api_client: httpx.Cli
         row.get_by_test_id("issue-mirror-rule-kind").select_option(kind)
         row.get_by_test_id("issue-mirror-rule-value").fill(value)
         row.get_by_test_id(field).fill(search)
-        expect(row.get_by_role("option").first).to_be_visible()
+        expect(row.locator('li[role="option"]').first).to_be_visible()
         admin_page.keyboard.press("Enter")
         expect(row.get_by_test_id("issue-mirror-rule-picked")).to_be_visible()
     ids = admin_page.evaluate("[...document.querySelectorAll('[id]')].map((el) => el.id)")
@@ -350,7 +357,7 @@ def test_a_reported_name_is_confirmed_and_another_one_warned_about(
     expect(warning).to_contain_text("This connects another repository.")
     name.fill("acme/new-name")
     expect(warning).to_be_hidden()
-    admin_page.locator(".sp-modal-close").first.click()
+    admin_page.locator(".sp-modal-close:visible").click()
 
     admin_page.get_by_test_id("repository-rename-confirm").click()
     expect(admin_page.get_by_test_id("repository-notice")).to_contain_text("acme/new-name")

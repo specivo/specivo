@@ -66,6 +66,7 @@ async def mirror_link_for_issue(session: AsyncSession, issue: Issue) -> MirrorLi
     found = (
         await session.execute(
             select(MirroredIssue, RepositoryIntegration.external_repo_private, Project.is_public)
+            .select_from(MirroredIssue)
             .join(Project, Project.id == issue.project_id)
             .outerjoin(RepositoryIntegration, RepositoryIntegration.id == MirroredIssue.integration_id)
             .where(MirroredIssue.issue_id == issue.id)

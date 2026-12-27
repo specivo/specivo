@@ -32,16 +32,22 @@ export function trialView(answer, look, msg) {
         title: fill(msg.tryTitle, { ref: answer.ref, key: answer.issue_key }),
         issue: answer.issue_key,
         filtered: answer.filtered ? msg['filtered_' + answer.filtered] || msg.filtered : '',
-        unknown: (answer.unknown || []).map(function (part) { return msg['part_' + part] || part; }).join(', '),
+        // What is not known matters only where it leaves a value or the filters open.
+        unknown: unsure.length || answer.filtered === 'labels_unknown' ? partNames(answer.unknown || [], msg) : '',
         values: values,
         rules: ruleLines(answer.rules || [], look, msg)
     };
 }
 
+function partNames(parts, msg) {
+    return parts.map(function (part) { return msg['part_' + part] || part; }).join(', ');
+}
+
 function becauseOf(item, unsure, look, msg) {
     if (unsure) return '';
     if (item.rule !== null && item.rule !== undefined) return fill(msg.tryByRule, { n: look.rule(item.rule) });
-    return item.field === 'version' ? msg.tryByMilestone : msg.tryDefault;
+    if (item.field === 'version') return item.name ? msg.tryByMilestone : msg.tryNoMilestone;
+    return msg.tryDefault;
 }
 
 /* The rules that match or could; the others are only counted. */
