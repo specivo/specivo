@@ -717,15 +717,15 @@ async def _pause(db: AsyncSession, source: dict, what: str, status: str = "pause
     await db.commit()
 
 
-@pytest.mark.parametrize("what", ["source", "conversation"])
+@pytest.mark.parametrize("what", ["source", "conversation", "archived"])
 @pytest.mark.parametrize("mode", ["purge", "hide"])
 async def test_while_paused_only_deletions_are_applied(
     client: AsyncClient, world: World, db_session: AsyncSession, what: str, mode: str
 ) -> None:
     made = await _source(client, world, db_session, on_source_delete=mode)
     await sent(client, world, made, message("1", f"Then {SECRET}"), message("2", "Stays", minute=1))
-    await _pause(db_session, made, what)
-    code = f"{what}_paused"
+    await _pause(db_session, made, what, "archived" if what == "archived" else "paused")
+    code = "conversation_archived" if what == "archived" else f"{what}_paused"
     others = [
         message("2", "Changed", minute=1, version=1),
         message("3", "New", minute=2),
@@ -759,11 +759,11 @@ async def test_a_pause_does_not_widen_what_a_bot_may_do(
     client: AsyncClient, world: World, source: dict, db_session: AsyncSession
 ) -> None:
     await sent(client, world, source, message("1"))
-    for status in ("archived", "pending"):
+    await _pause(db_session, source, "conversation", "pending")
+    assert (await send(client, world, source, gone("1"))).status_code == 409
+    for status in ("archived", "paused"):
         await _pause(db_session, source, "conversation", status)
-        assert (await send(client, world, source, gone("1"))).status_code == 409, status
-    await _pause(db_session, source, "conversation")
-    assert (await send(client, world, source)).status_code == 409  # an empty batch
+        assert (await send(client, world, source)).status_code == 409, status  # an empty batch
     role = await db_session.scalar(select(Role).where(Role.name == "CMC Bot"))
     assert role is not None
     role.permissions = ["view_issues"]

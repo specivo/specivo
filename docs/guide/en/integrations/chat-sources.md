@@ -348,7 +348,7 @@ The answer is 200 with one result per event, in the same order:
 | `duplicate` | This is stored already. Nothing changed |
 | `stale` | Something newer is stored already. Nothing changed |
 | `dropped` | Not stored. `reason` is `too_old_for_retention`, `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, `before_notice` (written before the chat was [told that it is recorded](#the-recording-notice)), or `unknown_message` (a reaction to a message Specivo does not have) |
-| `paused` | Not stored, because the chat or its source is paused or the chat has no recording notice yet; `reason` says which. Keep the event, do not move the cursor past it, and send it again later |
+| `paused` | Not stored, because the chat or its source is paused, the chat is archived, or it has no recording notice yet; `reason` says which. Keep the event, do not move the cursor past it, and send it again later. For an archived chat [you need not wait](#while-a-chat-or-its-source-is-paused) |
 | `invalid` | The event is wrong; `errors` names the fields. The other events are stored. Unknown fields count as wrong |
 
 **After a timeout or a 5xx answer, send the same batch again.** What was stored answers `duplicate`.
@@ -362,7 +362,12 @@ Deletions are still applied, because they only remove text. So keep sending them
   is over.
 - A batch with no `delete` event is answered `409 conversation_paused` or `409 source_paused`.
 
-An archived chat takes no deletions either. The account still needs its permission.
+**An archived chat** works the same way, with the code `conversation_archived`: a message that is deleted on
+the platform is deleted in Specivo too. But an archived chat does not open again by itself, so the bot need
+not keep the other events. It can move its cursor on and send only the deletions. If somebody makes the chat
+active again, the messages the bot did not keep are missing, unless it can read them from the platform again.
+
+The account still needs its permission.
 
 !!! warning
     A pause does not stop a stolen key: whoever has it can still delete messages. Revoke the key, or lock
@@ -379,7 +384,8 @@ An archived chat takes no deletions either. The account still needs its permissi
 | 408 | `request_timeout` | The body took over a minute to arrive. Send it again |
 | 409 | `notice_incomplete` | The recording notice cannot be given out until an administrator has [filled in who records](../install/recording-chats.md#fill-in-who-you-are) |
 | 409 | `account_already_linked` | The account is linked to another user. They, or an administrator, remove that link first |
-| 409 | `conversation_paused`, `source_paused` | The batch has no deletion, or the chat is archived, which refuses every batch. Keep the events and try again later |
+| 409 | `conversation_paused`, `source_paused` | The batch has no deletion. Keep the events and try again later |
+| 409 | `conversation_archived` | The batch has no deletion. The chat takes [only deletions](#while-a-chat-or-its-source-is-paused) until somebody makes it active again |
 | 413 | `batch_too_large` | Send smaller batches |
 | 422 | `too_many_events`, `connect_code_invalid`, `link_code_invalid` | Split the batch; ask for a new code |
 | 422 | `notice_required` | Post [the recording notice](#the-recording-notice) and report it, then send the batch again |

@@ -441,7 +441,8 @@ async def test_a_conversation_that_is_not_active_takes_no_messages(
     await db_session.execute(update(Conversation).where(Conversation.id == row.id).values(status=status))
     await db_session.commit()
     resp = await send(client, world, source, message("1"))
-    assert (resp.status_code, resp.json()["errors"][0]["code"]) == (409, "conversation_paused")
+    code = "conversation_archived" if status == "archived" else "conversation_paused"
+    assert (resp.status_code, resp.json()["errors"][0]["code"]) == (409, code)
     assert await stored(db_session, source) == []
 
 
