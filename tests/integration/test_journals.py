@@ -408,6 +408,20 @@ async def test_first_description_edit_has_diff_baseline(
     issue_key = issue_data["key"]
     lock_version = issue_data["lock_version"]
 
+    cookies = {"access_token": admin_token}
+    page = await client.get(f"/issue/{issue_key}/", cookies=cookies)
+    assert page.status_code == 200
+    assert "View changes" not in page.text
+    assert "History (1)" in page.text
+
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    history = await client.get(f"/api/v1/issues/{issue_key}/?include=journals", headers=headers)
+    assert history.status_code == 200
+    assert history.json()["journals"] == []
+    state = await client.get(f"/api/v1/issues/{issue_key}/live-state/?since=0", headers=headers)
+    assert state.status_code == 200
+    assert state.json()["newest_journal_id"] is None
+
     resp = await client.patch(
         f"/api/v1/issues/{issue_key}/",
         json={"description": updated, "lock_version": lock_version},
@@ -432,6 +446,17 @@ async def test_first_description_edit_has_diff_baseline(
     # Edit: original → updated (this is what the diff view uses)
     assert details[1].old_value == original
     assert details[1].new_value == updated
+
+    page = await client.get(f"/issue/{issue_key}/", cookies=cookies)
+    assert page.status_code == 200
+    assert page.text.count("View changes") == 1
+    assert "History (2)" in page.text
+
+    diff = await client.get(f"/issue/{issue_key}/versions/{details[1].journal_id}/", cookies=cookies)
+    assert diff.status_code == 200
+    assert original in diff.text
+    assert updated in diff.text
+    assert f"/versions/{details[0].journal_id}/" in diff.text
 
 
 # ---------------------------------------------------------------------------
