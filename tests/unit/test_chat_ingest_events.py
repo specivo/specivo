@@ -84,6 +84,24 @@ def test_text_loses_controls_and_bidi_marks_and_long_text_is_cut() -> None:
     assert clean_and_cut("ประตูเปิดเก้าโมง") == ("ประตูเปิดเก้าโมง", False)
 
 
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [
+        ("Gate  one\r\nGate two\rGate three\u2028Gate four", "Gate one\nGate two\nGate three\nGate four"),
+        ("\n\n  Plan:\n \t\n\u200b\n\n- north quay \n- south quay\n\n", "Plan:\n\n- north quay\n- south quay"),
+        ("One\n\nTwo", "One\n\nTwo"),
+        (" \r\n \u200b\n", ""),
+    ],
+)
+def test_line_breaks_are_kept_and_empty_lines_become_one(sent: str, kept: str) -> None:
+    assert clean_and_cut(sent) == (kept, False)
+    assert clean_and_cut(kept) == (kept, False)  # sent again, it is the same text
+
+
+def test_a_long_text_with_line_breaks_is_cut_without_a_loose_end() -> None:
+    assert clean_and_cut("a" * 9_999 + "\n\nmore") == ("a" * 9_999, True)
+
+
 def test_a_name_is_one_line_and_empty_ones_are_none() -> None:
     assert one_line("Night\n watch\u202e", 200) == "Night watch"
     assert one_line("a" * 300, 255) == "a" * 255

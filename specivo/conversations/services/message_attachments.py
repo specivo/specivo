@@ -22,6 +22,7 @@ from specivo.conversations.models.message import FILENAME_MAX, PassageAttachment
 from specivo.conversations.models.passage import REDACTED_PLACEHOLDER, Passage
 from specivo.conversations.schemas.ingest import AttachmentIn
 from specivo.conversations.services import chat_text
+from specivo.conversations.services.passage_reads import words_like
 
 #: How many characters of text the attachments of one message keep together.
 MAX_TEXT = 30_000
@@ -122,15 +123,15 @@ async def hide(session: AsyncSession, passage: Passage) -> list[dict[str, Any]]:
     return hidden
 
 
-def contains(pattern: str) -> ColumnElement[bool]:
-    """Whether a passage has an attachment whose text or name is ``ILIKE`` *pattern* (escaped with a backslash)."""
+def contains(words: str) -> ColumnElement[bool]:
+    """Whether a passage has an attachment whose text or name holds *words* (``passage_reads.words_like``)."""
     return exists(
         select(PassageAttachment.position).where(
             PassageAttachment.kind == Passage.kind,
             PassageAttachment.passage_id == Passage.id,
             or_(
-                PassageAttachment.text.ilike(pattern, escape="\\"),
-                PassageAttachment.filename.ilike(pattern, escape="\\"),
+                words_like(PassageAttachment.text, words),
+                words_like(PassageAttachment.filename, words),
             ),
         )
     )
