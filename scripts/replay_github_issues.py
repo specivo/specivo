@@ -292,8 +292,8 @@ class Specivo:
         if answer.status == 200 and status == "ignored":
             return (
                 "Specivo ignored the issue. The repository's delivery log in Specivo says why. If mirroring is off, "
-                "turn it on and run the script again. If the log names another repository, correct the webhook URL or the "
-                "repository's name in Specivo, then run the script with a new --label, for example --label 2."
+                "turn it on and run the script again. If the log names another repository, correct the webhook URL or "
+                "the repository's name in Specivo, then run the script with a new --label, for example --label 2."
             )
         if answer.status == 401:
             return (
