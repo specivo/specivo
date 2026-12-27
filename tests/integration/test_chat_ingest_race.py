@@ -67,6 +67,7 @@ async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> 
     people = MagicMock(
         lock_users=AsyncMock(side_effect=lambda _s, ids, **_k: set(ids)),
         find_user=AsyncMock(return_value=_USER),
+        display_name=AsyncMock(return_value="Dana Wong"),
         listable_user_ids=AsyncMock(side_effect=lambda _s, _viewers, ids: set(ids)),
     )
     journal = MagicMock(audit_ingest=AsyncMock(), audit=AsyncMock(), audit_source=AsyncMock(), changed=AsyncMock())

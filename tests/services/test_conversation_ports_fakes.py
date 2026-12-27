@@ -65,6 +65,9 @@ class FakePeople:
     async def find_user(self, session: AsyncSession, viewers: Sequence[User], **_: Any) -> int | None:
         return None
 
+    async def display_name(self, session: AsyncSession, user_id: int) -> str:
+        return "Dana From The Fake"
+
     async def user_candidates(
         self, session: AsyncSession, project_id: int, viewers: Sequence[User], names: set[str], on_roster: Any
     ) -> list[ports.Candidate]:

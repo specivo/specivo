@@ -44,6 +44,8 @@ DUPLICATE: Final = "duplicate"
 STALE: Final = "stale"
 INVALID: Final = "invalid"
 DROPPED: Final = "dropped"
+#: Not taken because of a pause, and sent again later: it has no count of its own, only ``events`` includes it.
+PAUSED: Final = "paused"
 RESULTS: Final = (STORED, UPDATED, DUPLICATE, STALE, INVALID, DROPPED)
 
 REASON_TOO_OLD = "too_old_for_retention"
@@ -137,6 +139,8 @@ class Batch:
     retired: dict[str, Retired]
     #: Since when each of those accounts is whose it is now; absent before a second change of its link.
     periods: dict[str, datetime]
+    #: Why only deletions are taken (``ingest_access.paused_code``), None when everything is.
+    paused: str | None
     #: The threads the batch names, by their id at the source.
     threads: dict[str, int]
     #: The accounts that did something in the batch.

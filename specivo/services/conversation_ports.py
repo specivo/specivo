@@ -268,6 +268,9 @@ class CorePeople:
         found = await session.scalar(select(User.id).where(*await _listable(session, viewers, condition)))
         return int(found) if found is not None else None
 
+    async def display_name(self, session: AsyncSession, user_id: int) -> str:
+        return (await session.scalars(select(User.display_name).where(User.id == user_id))).one()
+
     async def project_members(self, session: AsyncSession, project_id: int, user_ids: Iterable[int]) -> set[int]:
         wanted = sorted(set(user_ids))
         if not wanted:

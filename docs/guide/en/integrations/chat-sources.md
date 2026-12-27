@@ -33,7 +33,8 @@ curl -X POST https://specivo.example.com/api/v1/conversation-sources/ \
 
 `GET /api/v1/conversation-sources/` lists the sources. `PATCH /api/v1/conversation-sources/{id}/`
 with the current `lock_version` changes one. `"status": "paused"` stops it: everything the bot tries
-to store is answered `409 source_paused` until you set it to `active` again.
+to store is answered `409 source_paused` until you set it to `active` again. Only deletions still
+count, see [While a chat or its source is paused](#while-a-chat-or-its-source-is-paused).
 
 If the service account works for a person, that person needs **Send messages to conversations** in
 the project too. Otherwise calls are refused with `403 on_behalf_of_not_permitted`.
@@ -160,7 +161,11 @@ included, the source does not exist there (404). `{chat}` is the chat's id at th
 | `GET /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | The bot's reading position |
 | `PUT /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | Move it |
 | `GET /api/v1/conversation-sources/{id}/chats/` | The connected chats |
-| `POST /api/v1/conversation-sources/{id}/links/` | Somebody sent a [link code](#link-your-own-chat-account): `external_user_id` and `link_code`, and if you like `display_name` and `username`. At most 30 calls a minute for each source |
+| `POST /api/v1/conversation-sources/{id}/links/` | Somebody sent a [link code](#link-your-own-chat-account): `external_user_id` and `link_code`, and if you like `display_name` and `username`. At most 30 calls a minute for each source. The answer has `user_display_name`, the name of the Specivo user the account belongs to now |
+
+After a link, the bot should repeat `user_display_name` in the private chat where the code was sent, and
+nowhere else, so that somebody who was given another person's code notices it. Send the name as plain
+text, without the platform's formatting: people choose their own display names.
 
 The conversation's title follows the platform's title until somebody renames the conversation in
 Specivo.
@@ -193,7 +198,7 @@ Specivo.
 | `version` | `0` for the first form. An edit is the same event, complete, with a higher number, for example the time of the edit |
 | `occurred_at` | When the message was sent, with an offset; at most ten years ago and one hour from now. The first time received stays, also after an edit |
 | `sender` | Who sent it. `external_user_id` is required. Without a name, readers see "Unknown sender". Leave `sender` out only for a system message |
-| `text` | Required; empty only for a message with attachments. Line breaks become spaces and invisible characters are removed. Text over 10,000 characters is cut, and the result says `truncated` |
+| `text` | Required; empty only for a message with attachments. Line breaks are kept, several empty lines become one, and invisible characters are removed. Text over 10,000 characters is cut, and the result says `truncated` |
 | `text_origin` | `typed` (default), `transcription`, `caption` or `system` |
 | `reply_to_external_id` | The message this one answers. It may arrive later |
 | `thread` | The topic the message belongs to: `external_id`. A `title` is ignored and not stored, because platforms often make it of a message's words, which would then stay after that message is deleted |
@@ -247,9 +252,25 @@ The answer is 200 with one result per event, in the same order:
 | `duplicate` | This is stored already. Nothing changed |
 | `stale` | Something newer is stored already. Nothing changed |
 | `dropped` | Not stored. `reason` is `too_old_for_retention`, `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, or `unknown_message` (a reaction to a message Specivo does not have) |
+| `paused` | Not stored, because the chat or its source is paused; `reason` says which. Keep the event, do not move the cursor past it, and send it again later |
 | `invalid` | The event is wrong; `errors` names the fields. The other events are stored. Unknown fields count as wrong |
 
 **After a timeout or a 5xx answer, send the same batch again.** What was stored answers `duplicate`.
+
+### While a chat or its source is paused
+
+Deletions are still applied, because they only remove text. So keep sending them:
+
+- A batch with at least one `delete` event is answered 200. The deletions are applied, and every other
+  event is `paused`. Keep those, do not move the cursor past them, and send them again when the pause
+  is over.
+- A batch with no `delete` event is answered `409 conversation_paused` or `409 source_paused`.
+
+An archived chat takes no deletions either. The account still needs its permission.
+
+!!! warning
+    A pause does not stop a stolen key: whoever has it can still delete messages. Revoke the key, or lock
+    the service account.
 
 ### Errors for a whole call
 
@@ -261,7 +282,7 @@ The answer is 200 with one result per event, in the same order:
 | 404 | `not_found` | Wrong source or account, or the module is off |
 | 408 | `request_timeout` | The body took over a minute to arrive. Send it again |
 | 409 | `account_already_linked` | The account is linked to another user. They, or an administrator, remove that link first |
-| 409 | `conversation_paused`, `source_paused` | Keep the messages and try again later |
+| 409 | `conversation_paused`, `source_paused` | The batch has no deletion, or the chat is archived, which refuses every batch. Keep the events and try again later |
 | 413 | `batch_too_large` | Send smaller batches |
 | 422 | `too_many_events`, `connect_code_invalid`, `link_code_invalid` | Split the batch; ask for a new code |
 | 429 | `rate_limit_exceeded`, `conversation_busy` | Wait for the seconds in `Retry-After`. `conversation_busy`: another call for the same chat is still running, so send one batch per chat at a time |
@@ -303,6 +324,11 @@ Specivo can, signed in in a browser, because the hidden text goes too:
 curl -X DELETE https://specivo.example.com/api/v1/projects/ACME/conversations/chat/7/passages/18/ \
   -H "Authorization: Bearer $MY_KEY"
 ```
+
+**Deleting a whole chat** needs **Delete conversations**. If text in the chat is hidden and was not
+purged, the same people as above can delete it, and also only signed in in a browser. In a source set
+to `hide`, that is the case from the first message deleted in the chat. Deleting the
+project deletes its chats without this check.
 
 A deleted message does not come back, whatever the source sends later. Backups made before the
 deletion still hold the text until they expire.

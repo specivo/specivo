@@ -72,7 +72,9 @@ class SourceUpdate(BaseModel):
     name: SourceName | None = None
     service_account_id: UserId | None = None
     settings: SourceSettingsUpdate | None = None
-    status: SourceStatus | None = Field(default=None, description="paused: every call for the source is refused")
+    status: SourceStatus | None = Field(
+        default=None, description="paused: the source stores nothing new; deletions still count"
+    )
 
     @model_validator(mode="after")
     def _stay_set(self) -> Self:

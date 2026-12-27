@@ -31,7 +31,7 @@ from specivo.conversations.schemas.conversation import (
 from specivo.conversations.schemas.transcript_review import PassageRedactIn
 from specivo.conversations.services import ingest_hooks, message_attachments, message_reactions
 from specivo.conversations.services.ingest_hooks import IngestedMessage
-from specivo.conversations.services.passage_reads import escape_like, reading_order
+from specivo.conversations.services.passage_reads import reading_order, words_like
 from specivo.conversations.services.speaker_names import speaker_names
 from specivo.conversations.services.transcript_review import TranscriptReviewService
 from specivo.core.exceptions import ValidationError
@@ -122,9 +122,8 @@ def _narrowed(stmt: _Rows, filters: MessageFilters) -> _Rows:
         stmt = stmt.where(Passage.thread_id.is_(None))
     if filters.speaker is not None:
         stmt = stmt.where(Speaker.label == filters.speaker)
-    if filters.q:
-        pattern = f"%{escape_like(filters.q)}%"
-        stmt = stmt.where(or_(Passage.text.ilike(pattern, escape="\\"), message_attachments.contains(pattern)))
+    if filters.q and filters.q.strip():
+        stmt = stmt.where(or_(words_like(Passage.text, filters.q), message_attachments.contains(filters.q)))
     return stmt
 
 
