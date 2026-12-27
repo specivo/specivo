@@ -4,7 +4,7 @@ Privacy: the ``People`` port names a user only for a reader who may list
 them; two non-admin readers who may list different users each get the other
 one as "Someone", and the hidden name is in neither answer.
 
-On behalf of: ``ProjectAccess.granted_project_ids`` for a person's own key,
+On behalf of: ``ProjectAccess.grants`` for a person's own key,
 for a service account acting for a person who may open the project and for
 one who may not, for an autonomous run, and within a project-limited key.
 """
@@ -95,6 +95,13 @@ async def test_listable_users_and_existence(db_session: AsyncSession, setup: _Se
     assert await people.existing_ids(db_session, "api_key", [2_000_000_000]) == set()
 
 
+async def _granted(session: AsyncSession, actor: User, kind: str) -> set[int]:
+    """The projects every grant opens: the actor's, narrowed by the person's an agent acts for."""
+    grants = await ports.access().grants(session, actor, kind)
+    assert grants and grants[0].user_id == actor.id
+    return set(frozenset.intersection(*(grant.project_ids for grant in grants)))
+
+
 async def test_granted_projects_on_behalf_of(db_session: AsyncSession, setup: _Setup) -> None:
     access = ports.access()
     agent, north, south = setup.users["agent"], setup.north.id, setup.south.id
@@ -102,7 +109,7 @@ async def test_granted_projects_on_behalf_of(db_session: AsyncSession, setup: _S
     # A person's own key: their own projects.
     reader = setup.users["reader_north"]
     with acting_principal.bound(ActingPrincipal(actor_id=reader.id, api_key_id=1, on_behalf_of_id=reader.id)):
-        assert await access.granted_project_ids(db_session, reader, KIND_MEETING) == {north}
+        assert await _granted(db_session, reader, KIND_MEETING) == {north}
         principal = access.principal(reader)
     assert principal is not None and principal.api_key_id == 1 and principal.on_behalf_of_id == reader.id
 
@@ -110,20 +117,20 @@ async def test_granted_projects_on_behalf_of(db_session: AsyncSession, setup: _S
     with acting_principal.bound(
         ActingPrincipal(actor_id=agent.id, api_key_id=2, on_behalf_of_id=setup.users["colleague_north"].id)
     ):
-        assert await access.granted_project_ids(db_session, agent, KIND_MEETING) == {north}
+        assert await _granted(db_session, agent, KIND_MEETING) == {north}
     # ... and for a person who may not: nothing, though the agent may.
     with acting_principal.bound(
         ActingPrincipal(actor_id=agent.id, api_key_id=2, on_behalf_of_id=setup.users["outsider"].id)
     ):
-        assert await access.granted_project_ids(db_session, agent, KIND_MEETING) == set()
+        assert await _granted(db_session, agent, KIND_MEETING) == set()
     # Autonomous: the agent's own reach.
     with acting_principal.autonomous():
-        assert await access.granted_project_ids(db_session, agent, KIND_MEETING) == {north}
+        assert await _granted(db_session, agent, KIND_MEETING) == {north}
         assert access.in_browser(agent) is False
 
     # A project-limited key narrows any answer.
     with bound_scope(ProjectScope(project_ids=frozenset({south}))):
-        assert await access.granted_project_ids(db_session, reader, KIND_MEETING) == set()
+        assert await _granted(db_session, reader, KIND_MEETING) == set()
     assert await access.module_enabled(db_session, north, KIND_MEETING) is True
 
 

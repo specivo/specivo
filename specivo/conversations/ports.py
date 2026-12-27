@@ -1,4 +1,4 @@
-"""What conversations need from core, as four ports: the only way this package asks core anything.
+"""What conversations need from core, as five ports: the only way this package asks core anything.
 
 The package never imports a core model (other than the shared base) or a
 core service; it asks through these protocols, which core implements in
@@ -12,8 +12,10 @@ become remote; nothing else crosses.
     key, agent session, the person acted for, autonomous), whether a person
     is signed in, the viewers a write must satisfy (the actor and the person
     an agent acts for), the projects a user may open conversations of a kind
-    in (module on, within an API key's project limit, narrowed to the acted-
-    for person), the module state, and one permission in one project.
+    in (module on, within an API key's project limit), one grant for the
+    actor and one for the acted-for person, the module state, one permission in
+    one project, the "on behalf of" guard of a write, and who may open a
+    project's conversations at all (the audience of live events).
 :class:`People`
     Users and external participants as a reader may see them: display names
     ("Someone" for a user the reader may not list), active state, which ids
@@ -25,6 +27,9 @@ become remote; nothing else crosses.
 :class:`ProjectFacts`
     Key, time zone, search language and working hours of projects; a project
     missing from the answer is gone.
+:class:`Journal`
+    The audit log and the live events: what happened to a conversation that
+    owns itself (a chat), in ids and codes, never text.
 
 The actor type is core's ``User``, imported for type checking only: an actor
 is an object handed in by the caller, never loaded or queried here.
@@ -35,7 +40,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,6 +92,23 @@ class ProjectFact:
     working_hours: dict[str, Any] | None
 
 
+@dataclass(frozen=True, slots=True)
+class Grant:
+    """The projects in which one viewer may open conversations of a kind; ``admin`` opens every one of them there."""
+
+    user_id: int
+    project_ids: frozenset[int]
+    admin: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Audience:
+    """Stored accounts that reach a project's conversations: administrators, and holders of the view permission."""
+
+    admins: frozenset[int] = frozenset()
+    holders: frozenset[int] = frozenset()
+
+
 class ProjectAccess(Protocol):
     """See the module docstring."""
 
@@ -110,13 +132,40 @@ class ProjectAccess(Protocol):
         """*actor*, and the person an agent acts for: both must be able to see what a write names."""
         ...
 
-    async def granted_project_ids(self, session: AsyncSession, actor: User, kind: str) -> set[int]:
-        """The projects in which *actor* may open conversations of *kind*; see the module docstring.
+    async def grants(self, session: AsyncSession, actor: User, kind: str) -> list[Grant]:
+        """Where *actor*, and then the person an agent acts for, may open conversations of *kind*.
 
-        Per project only: a reader still applies the conversation's own access
-        (``members`` conversations open to their members; an administrator
-        opens every conversation of a granted project, as every meeting).
+        One grant each, *actor*'s own first; a conversation is open when every
+        grant opens it. Never empty: a person who is missing or not active is
+        a grant of no project. Per project only: the reader still applies the
+        conversation's own access and members (``conversations.access``).
         """
+        ...
+
+    async def audience(self, session: AsyncSession, project_id: int, kind: str) -> Audience:
+        """The active accounts that may open conversations of *kind* in the project; empty with the module off.
+
+        Regardless of any API key limit or acting principal: recipients of live events, never a read check.
+        """
+        ...
+
+    async def require_write(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
+        """The "on behalf of" guard: an agent and its person must both hold *permission* (403, audited).
+
+        A no-op for anyone but an agent acting for a person.
+        """
+        ...
+
+    async def audit_person_refusal(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
+        """Record that an agent's write was stopped by the person it acts for; throttled, never what it was about."""
+        ...
+
+    def person_refusal(self) -> Exception:
+        """The 403 an agent gets for a write its person may not make."""
+        ...
+
+    def forget_cached(self, session: AsyncSession) -> None:
+        """Drop the roles and module answers kept with *session*, so a check under a lock reads them afresh."""
         ...
 
     async def module_enabled(self, session: AsyncSession, project_id: int, kind: str) -> bool:
@@ -169,6 +218,14 @@ class People(Protocol):
 
         One statement whether the user does not exist or may not be named.
         """
+        ...
+
+    async def usable_ids(self, session: AsyncSession, actor: User, user_ids: set[int]) -> set[int]:
+        """Of *user_ids*: active real accounts (service accounts too) *actor*, and an agent's person, may name."""
+        ...
+
+    async def nameable_ids(self, session: AsyncSession, actor: User, user_ids: set[int]) -> set[int]:
+        """Of *user_ids*: those :meth:`people_out` names to *actor*, active or not."""
         ...
 
     async def user_candidates(
@@ -235,11 +292,41 @@ class Targets(Protocol):
         ...
 
 
+class ConversationRef(Protocol):
+    """What the journal names a conversation by (``models.Conversation`` has all of it)."""
+
+    id: Any
+    project_id: Any
+    kind: Any
+    number: Any
+
+
 class ProjectFacts(Protocol):
     """See the module docstring."""
 
     async def facts(self, session: AsyncSession, project_ids: Iterable[int]) -> dict[int, ProjectFact]:
         """The facts of the projects of *project_ids* that exist."""
+        ...
+
+
+class Journal(Protocol):
+    """See the module docstring."""
+
+    async def audit(
+        self, session: AsyncSession, conversation: ConversationRef, actor: User, event: str, details: dict[str, Any]
+    ) -> None:
+        """Write audit *event* (``policy.EVENT_CONVERSATION_*``); *details* hold ids, counts and codes, never text."""
+        ...
+
+    async def changed(
+        self,
+        session: AsyncSession,
+        conversation: ConversationRef,
+        actor: User,
+        readers: Iterable[int],
+        fields: Sequence[str],
+    ) -> None:
+        """Send ``conversation.updated`` (ids and the names in *fields*) to *readers* once the change commits."""
         ...
 
 
@@ -249,6 +336,7 @@ class _Registry:
     people: People | None = None
     targets: Targets | None = None
     facts: ProjectFacts | None = None
+    journal: Journal | None = None
 
 
 _registry = _Registry()
@@ -268,6 +356,7 @@ def register(
     people: People | None = None,
     targets: Targets | None = None,
     facts: ProjectFacts | None = None,
+    journal: Journal | None = None,
 ) -> None:
     """Install the implementations given (the others stay)."""
     if access is not None:
@@ -278,6 +367,8 @@ def register(
         _registry.targets = targets
     if facts is not None:
         _registry.facts = facts
+    if journal is not None:
+        _registry.journal = journal
 
 
 @contextmanager
@@ -287,16 +378,18 @@ def override(
     people: People | None = None,
     targets: Targets | None = None,
     facts: ProjectFacts | None = None,
+    journal: Journal | None = None,
 ) -> Iterator[None]:
     """Use the given implementations inside the block (tests), then restore the previous ones."""
     ensure_core()
-    saved = _Registry(_registry.access, _registry.people, _registry.targets, _registry.facts)
-    register(access=access, people=people, targets=targets, facts=facts)
+    saved = replace(_registry)
+    register(access=access, people=people, targets=targets, facts=facts, journal=journal)
     try:
         yield
     finally:
         _registry.access, _registry.people = saved.access, saved.people
         _registry.targets, _registry.facts = saved.targets, saved.facts
+        _registry.journal = saved.journal
 
 
 def ensure_core() -> None:
@@ -334,3 +427,8 @@ def targets() -> Targets:
 def facts() -> ProjectFacts:
     ensure_core()
     return _required(_registry.facts, "facts")
+
+
+def journal() -> Journal:
+    ensure_core()
+    return _required(_registry.journal, "journal")

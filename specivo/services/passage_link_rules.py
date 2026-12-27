@@ -422,12 +422,15 @@ async def link_conversation(
     *actor*: who made the change that queued the run, judged afresh under the
     locks (``passage_link_actor.resolve``); *grants*: the keys they wrote, by
     passage (``passage_link_hooks.RuleRun.grants``), the only keys of other
-    projects the run may link. None when the conversation or its
-    owner is gone. The owner's lock comes first, as for every writer, so the
-    run queues with link writes, edits and deletes.
+    projects the run may link. None when the conversation or its owner is
+    gone, and for a chat, whose messages the rule does not link. The owner's
+    lock comes first, as for every writer, so the run queues with link
+    writes, edits and deletes.
     """
     try:
         conversation = await conversations.get(session, conversation_id)
+        if conversation.kind != conversations.KIND_MEETING:
+            return None  # links quote passages by their position in a transcript, which a chat message has not
         await conversations.policy_for(conversation.kind).lock_owner(session, conversation)
         conversation = await conversations.lock(session, conversation)
     except NotFoundError:

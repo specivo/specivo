@@ -177,6 +177,8 @@ class MeetingPolicy:
     kind = conversations.KIND_MEETING
     passage_cap: int | None = TRANSCRIPT_MAX_MEETING_PASSAGES
     import_text_origin = "transcription"
+    reviewable = True
+    reads_by_time = False
 
     async def owner(self, session: AsyncSession, conversation: conversations.Conversation) -> Meeting:
         meeting = await session.scalar(select(Meeting).where(Meeting.conversation_id == conversation.id))

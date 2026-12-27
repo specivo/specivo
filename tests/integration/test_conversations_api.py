@@ -1,0 +1,408 @@
+"""Chats over REST: create, list and its filters, change, members, messages by time and number, audit, events."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from httpx import AsyncClient
+from specivo.models.security_audit_log import SecurityAuditLog
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from specivo.conversations import api as conversations
+from specivo.conversations.models.conversation import Conversation, ConversationMember, ProjectCounter, Thread
+from specivo.conversations.models.passage import Passage
+from specivo.conversations.schemas.transcript_review import PassageEditIn
+from specivo.core.exceptions import AppError
+from specivo.models.passage_link import PassageLink
+from specivo.realtime.envelope import MessageType
+from specivo.services import acting_principal
+from specivo.services.passage_link_rules import link_conversation
+from specivo.services.project_service import ProjectService
+from tests.integration.chat_world import (
+    SENT,
+    TITLE,
+    add_message,
+    build_chat_world,
+    chat,
+    chat_row,
+    chats,
+    create_chat,
+)
+from tests.integration.meeting_world import World, call
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+
+@pytest.fixture
+async def world(db_session: AsyncSession) -> World:
+    return await build_chat_world(db_session, "CVR")
+
+
+def _member(world: World, name: str, role: str = "member") -> dict:
+    return {"user_id": world.user(name).id, "role": role}
+
+
+async def _put(client: AsyncClient, world: World, who: str, number: int, members: list[dict], **more: object):
+    body = {"members": members, **more}
+    return await call(client, world, who, "PUT", chat(world, number, "members/"), json=body)
+
+
+# ---------------------------------------------------------------------------
+# Create, change, delete
+# ---------------------------------------------------------------------------
+
+
+async def test_create_makes_the_author_owner_and_members_the_default(client: AsyncClient, world: World) -> None:
+    made = await create_chat(client, world, title="  Harbour \n rollout ", members=["participant"])
+    assert (made["ref"], made["kind"], made["number"]) == (f"chat:{world.project.key}/1", "chat", 1)
+    assert (made["title"], made["access"], made["status"]) == ("Harbour rollout", "members", "active")
+    assert made["author"]["id"] == world.user("author").id
+    assert [(m["user"]["id"], m["role"], m["origin"]) for m in made["members"]] == [
+        (world.user("participant").id, "member", "person"),
+        (world.user("author").id, "owner", "person"),
+    ]
+    assert (await create_chat(client, world))["number"] == 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"title": " \n "},
+        {"title": "x" * 256},
+        {"title": "x", "access": "public"},
+        {"title": "x", "members": [{"user_id": 2_000_000_000}]},
+        {"title": "x", "members": [{"user_id": 99_000_000_000}]},
+        {"title": "x", "client_id": 3},
+        {"title": "x", "status": "pending"},
+    ],
+)
+async def test_create_refuses_a_bad_body(client: AsyncClient, world: World, body: dict) -> None:
+    assert (await call(client, world, "author", "POST", chats(world), json=body)).status_code == 422
+    assert (await call(client, world, "author", "GET", chats(world))).json()["total_count"] == 0
+
+
+async def test_update_needs_the_current_version(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
+    made = await create_chat(client, world)
+    path, version = chat(world, made["number"]), made["lock_version"]
+    assert (await call(client, world, "author", "PATCH", path, json={"title": "New"})).status_code == 422
+    first = await call(client, world, "author", "PATCH", path, json={"title": "New", "lock_version": version})
+    assert first.status_code == 200 and first.json()["title"] == "New" and first.json()["lock_version"] > version
+    stale = await call(client, world, "author", "PATCH", path, json={"title": "Old", "lock_version": version})
+    assert (stale.status_code, stale.json()["error"]["code"]) == (409, "conflict_lock_version")
+    now = first.json()["lock_version"]
+    same = await call(client, world, "author", "PATCH", path, json={"title": "New", "lock_version": now})
+    assert same.json()["lock_version"] == now  # nothing changed, nothing written
+    assert (
+        await call(client, world, "author", "PATCH", path, json={"title": None, "lock_version": now})
+    ).status_code == 422
+    archived = await call(client, world, "author", "PATCH", path, json={"status": "archived", "lock_version": now})
+    assert archived.json()["status"] == "archived"
+    row = await chat_row(db_session, world, made["number"])
+    assert (row.title, row.status) == ("New", "archived")
+
+
+async def test_a_pending_chat_can_only_be_archived(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
+    made = await create_chat(client, world)
+    row = await chat_row(db_session, world, made["number"])
+    row.status = "pending"
+    await db_session.commit()
+    for status, code in (("active", 422), ("paused", 422), ("archived", 200)):
+        body = {"status": status, "lock_version": row.lock_version}
+        assert (await call(client, world, "author", "PATCH", chat(world, 1), json=body)).status_code == code
+
+
+async def test_delete_removes_everything_of_the_chat(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    made = await create_chat(client, world, "deleter")
+    row = await chat_row(db_session, world, made["number"])
+    await add_message(db_session, row)
+    conversation_id = row.id
+    assert (await call(client, world, "deleter", "DELETE", chat(world, 1))).status_code == 204
+    for model, column in (
+        (Conversation, Conversation.id),
+        (ConversationMember, ConversationMember.conversation_id),
+        (Passage, Passage.conversation_id),
+    ):
+        found = await db_session.scalar(select(func.count()).select_from(model).where(column == conversation_id))
+        assert found == 0, model
+    assert (await create_chat(client, world))["number"] == 2  # a number is never used again
+
+
+async def test_a_projects_delete_takes_its_chats(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
+    await create_chat(client, world)
+    project_id = world.project.id
+    await ProjectService().delete(db_session, world.project)
+    await db_session.flush()
+    for model in (Conversation, ProjectCounter):
+        assert (
+            await db_session.scalar(select(func.count()).select_from(model).where(model.project_id == project_id)) == 0
+        )
+
+
+async def test_audit_rows_and_events_hold_no_words(
+    client: AsyncClient, db_session: AsyncSession, world: World, realtime_recorder
+) -> None:
+    made = await create_chat(client, world, "deleter", members=["participant"])
+    row_id = (await chat_row(db_session, world, 1)).id
+    patched = await call(
+        client,
+        world,
+        "deleter",
+        "PATCH",
+        chat(world, 1),
+        json={"title": "Renamed", "lock_version": made["lock_version"]},
+    )
+    assert patched.status_code == 200
+    put = await _put(client, world, "deleter", 1, [_member(world, "deleter", "owner"), _member(world, "member")])
+    assert put.status_code == 200, put.text
+    assert (await call(client, world, "deleter", "DELETE", chat(world, 1))).status_code == 204
+
+    rows = list(
+        await db_session.scalars(
+            select(SecurityAuditLog)
+            .where(SecurityAuditLog.resource_type == "conversation", SecurityAuditLog.resource_id == row_id)
+            .order_by(SecurityAuditLog.id)
+        )
+    )
+    assert [r.event_type for r in rows] == [
+        "conversation_connected",
+        "conversation_updated",
+        "conversation_members_changed",
+        "conversation_deleted",
+    ]
+    assert rows[1].details["changed"] == ["title"]
+    assert rows[2].details["added"] == [world.user("member").id]
+    assert rows[2].details["removed"] == [world.user("participant").id]
+    assert rows[2].details["origin"] == "person"
+    for row in rows:
+        assert (row.project_id, row.user_id) == (world.project.id, world.user("deleter").id)
+        assert row.details["number"] == 1 and row.details["api_key_id"]
+        assert TITLE not in str(row.details) and "Renamed" not in str(row.details)
+
+    events = [e for e in realtime_recorder.flush() if e.type == MessageType.CONVERSATION_UPDATED]
+    assert [e.payload["changed"] for e in events] == [["created"], ["title"], ["members"], ["deleted"]]
+    lost, kept = f"user:{world.user('participant').id}", f"user:{world.user('member').id}"
+    assert lost in events[2].topics and kept in events[2].topics  # before and after the change
+    assert lost not in events[3].topics
+    for event in events:
+        assert f"user:{world.user('manager').id}" not in event.topics
+        assert TITLE not in str(event.payload) and "Renamed" not in str(event.payload)
+
+
+# ---------------------------------------------------------------------------
+# Members
+# ---------------------------------------------------------------------------
+
+
+async def test_the_last_owner_stays(client: AsyncClient, world: World) -> None:
+    made = await create_chat(client, world, members=["participant"])
+    for members in ([], [_member(world, "participant")], [_member(world, "author")]):
+        resp = await _put(client, world, "author", 1, members)
+        assert resp.status_code == 422, members
+    assert (await call(client, world, "author", "GET", chat(world, 1))).json()["members"] == made["members"]
+    handed = await _put(client, world, "author", 1, [_member(world, "participant", "owner")])
+    assert [(m["user"]["id"], m["role"]) for m in handed.json()["members"]] == [(world.user("participant").id, "owner")]
+    # The author opens the chat also when no longer a member.
+    assert (await call(client, world, "author", "GET", chat(world, 1))).status_code == 200
+
+
+async def test_members_are_known_people_named_once(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
+    made = await create_chat(client, world)
+    owner = _member(world, "author", "owner")
+    for extra in ([{"user_id": 2_000_000_000}], [owner], [_member(world, "member", "admin")]):
+        assert (await _put(client, world, "author", 1, [owner, *extra])).status_code == 422
+    locked = world.user("member")
+    locked.status = "locked"
+    await db_session.commit()
+    assert (await _put(client, world, "author", 1, [owner, _member(world, "member")])).status_code == 422
+    stale = await _put(client, world, "author", 1, [owner], lock_version=made["lock_version"] + 5)
+    assert stale.status_code == 409
+
+
+async def test_a_member_change_moves_the_version_and_keeps_an_origin(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    made = await create_chat(client, world)
+    row = await chat_row(db_session, world, 1)
+    db_session.add(
+        ConversationMember(
+            conversation_id=row.id, user_id=world.user("member").id, role="member", origin="verified_identity"
+        )
+    )
+    await db_session.commit()
+    people = [_member(world, "author", "owner"), _member(world, "member", "owner"), _member(world, "participant")]
+    changed = (await _put(client, world, "author", 1, people, lock_version=made["lock_version"])).json()
+    assert changed["lock_version"] > made["lock_version"]
+    assert {m["user"]["id"]: (m["role"], m["origin"]) for m in changed["members"]} == {
+        world.user("author").id: ("owner", "person"),
+        world.user("member").id: ("owner", "verified_identity"),
+        world.user("participant").id: ("member", "person"),
+    }
+    same = (await _put(client, world, "author", 1, people)).json()
+    assert same["lock_version"] == changed["lock_version"]
+
+
+async def test_a_member_the_caller_cannot_name_stays(
+    client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Naming a hidden member gets the answer of an unknown user, so it does not tell who is in the chat."""
+    from specivo.services import nameable_users
+
+    await create_chat(client, world, members=["participant", "member"])
+    hidden = world.user("member").id
+    real = nameable_users.listable_by_viewers
+
+    async def _without(session, reader, user_ids):
+        return {uid: user for uid, user in (await real(session, reader, user_ids)).items() if uid != hidden}
+
+    monkeypatch.setattr(nameable_users, "listable_by_viewers", _without)
+    owner = _member(world, "author", "owner")
+    named = await _put(client, world, "author", 1, [owner, _member(world, "member")])
+    unknown = await _put(client, world, "author", 1, [owner, {"user_id": 2_000_000_000}])
+    assert (named.status_code, named.json()["error"]["message"]) == (422, unknown.json()["error"]["message"])
+    assert (await _put(client, world, "author", 1, [owner])).status_code == 200
+    left = await db_session.scalars(select(ConversationMember.user_id))
+    assert set(left) >= {hidden, world.user("author").id}
+    assert world.user("participant").id not in set(await db_session.scalars(select(ConversationMember.user_id)))
+
+
+async def test_concurrent_creates_get_different_numbers(db_engine) -> None:
+    """Two transactions take the project's counter at once: the second waits and gets the next number."""
+    make = async_sessionmaker(db_engine, expire_on_commit=False)
+    project_id = 876_501
+
+    async def _create(session: AsyncSession) -> int:
+        row = await conversations.create(session, kind="chat", project_id=project_id, access="members")
+        return row.number
+
+    try:
+        async with make() as first, make() as second:
+            one = await _create(first)
+            waiting = asyncio.create_task(_create(second))
+            await asyncio.sleep(0.2)
+            assert not waiting.done()
+            await first.commit()
+            assert [one, await waiting] == [1, 2]
+            await second.commit()
+    finally:
+        async with make() as session:
+            await conversations.purge_project(session, project_id)
+            await session.commit()
+
+
+# ---------------------------------------------------------------------------
+# Lists
+# ---------------------------------------------------------------------------
+
+
+async def test_the_list_filters_and_orders_by_activity(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    for title in ("Alpha", "100% beta", "Gamma"):
+        await create_chat(client, world, title=title)
+    rows = [await chat_row(db_session, world, n) for n in (1, 2, 3)]
+    # 20:00 UTC on the 3rd is the 4th in Bangkok, where the reader is.
+    rows[0].last_message_at = datetime(2026, 12, 3, 20, 0, tzinfo=UTC)
+    rows[1].last_message_at = datetime(2026, 12, 2, 5, 0, tzinfo=UTC)
+    rows[2].last_message_at = datetime(2026, 12, 5, 5, 0, tzinfo=UTC)
+    rows[1].client_id, rows[2].status = 41, "paused"
+    db_session.add(Conversation(kind="email", project_id=world.project.id, number=1, title="Mail", access="project"))
+    world.user("author").timezone = "Asia/Bangkok"
+    await db_session.commit()
+
+    async def _titles(**params: object) -> list[str]:
+        resp = await call(client, world, "author", "GET", chats(world), params=params)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["total_count"] == len(resp.json()["items"])
+        return [item["title"] for item in resp.json()["items"]]
+
+    assert await _titles(kind="chat") == ["Gamma", "Alpha", "100% beta"]
+    assert await _titles(kind="email") == ["Mail"]
+    assert set(await _titles()) == {"Gamma", "Alpha", "100% beta", "Mail"}
+    assert await _titles(**{"from": "2026-12-04", "to": "2026-12-04"}) == ["Alpha"]
+    assert await _titles(kind="chat", to="2026-12-03") == ["100% beta"]
+    assert await _titles(client=41) == ["100% beta"]
+    assert await _titles(status="paused") == ["Gamma"]
+    assert await _titles(q="0%") == ["100% beta"]
+    assert await _titles(q="_") == []
+    paged = await call(client, world, "author", "GET", f"{chats(world)}?kind=chat&limit=1&offset=1")
+    assert (paged.json()["total_count"], [i["title"] for i in paged.json()["items"]]) == (3, ["Alpha"])
+    for bad in ("kind=meeting", "status=open", "from=soon", "client=0", "limit=0"):
+        assert (await call(client, world, "author", "GET", f"{chats(world)}?{bad}")).status_code == 422, bad
+
+
+async def test_messages_by_time_and_by_number(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
+    await create_chat(client, world)
+    row = await chat_row(db_session, world, 1)
+    topic = Thread(conversation_id=row.id, title="Deliveries")
+    db_session.add(topic)
+    await db_session.flush()
+    await add_message(db_session, row, "First", at=SENT)
+    await add_message(db_session, row, "Third", at=SENT + timedelta(hours=2), thread=topic, speaker="Lee")
+    await add_message(db_session, row, "Second, late", at=SENT + timedelta(hours=1))
+    await add_message(db_session, row, "Next day", at=SENT + timedelta(days=1), speaker=None)
+
+    async def _numbers(**params: object) -> list[int]:
+        resp = await call(client, world, "author", "GET", chat(world, 1, "passages/"), params=params)
+        assert resp.status_code == 200, resp.text
+        return [item["number"] for item in resp.json()["items"]]
+
+    assert await _numbers() == [1, 3, 2, 4]
+    assert await _numbers(order="number") == [1, 2, 3, 4]
+    assert await _numbers(from_number=3) == [3, 2, 4]
+    assert await _numbers(from_number=3, order="number") == [3, 4]
+    assert await _numbers(limit=2, offset=1) == [3, 2]
+    assert await _numbers(since="2026-12-03T04:00:00+00:00") == [3, 2, 4]
+    assert await _numbers(until="2026-12-03T04:00:00+00:00") == [1, 3]
+    assert await _numbers(since="2026-12-04") == [4]
+    assert await _numbers(until="2026-12-03") == [1, 3, 2]
+    assert await _numbers(thread=topic.id) == [2]
+    assert await _numbers(speaker="Lee") == [2]
+    assert await _numbers(q="late") == [3]
+    item = (await call(client, world, "author", "GET", chat(world, 1, "passages/?thread=" + str(topic.id)))).json()
+    [shown] = item["items"]
+    assert shown["thread"] == {"id": topic.id, "title": "Deliveries"}
+    assert (shown["speaker"], shown["speaker_name"], shown["text_origin"]) == ("Lee", "Lee", "typed")
+    for bad in ("from_number=99", "order=position", "since=soon"):
+        assert (await call(client, world, "author", "GET", chat(world, 1, f"passages/?{bad}"))).status_code == 422, bad
+
+
+# ---------------------------------------------------------------------------
+# What a chat does not take
+# ---------------------------------------------------------------------------
+
+
+async def test_a_chat_is_not_reviewed_like_a_transcript(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await create_chat(client, world)
+    row = await chat_row(db_session, world, 1)
+    passage = await add_message(db_session, row, "As sent")
+    review, author = conversations.TranscriptReviewService(), world.user("author")
+    with acting_principal.signed_in(author.id), pytest.raises(AppError) as refused:
+        await review.edit(db_session, row, 1, PassageEditIn(text="Changed", lock_version=passage.lock_version), author)
+    assert refused.value.code == "not_reviewable"
+    with acting_principal.signed_in(author.id), pytest.raises(AppError) as refused:
+        await review.verify(db_session, row, author)
+    assert refused.value.code == "not_reviewable"
+    await db_session.refresh(passage)
+    assert passage.text == "As sent"
+
+
+async def test_the_issue_key_rule_makes_no_link_from_a_chat(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    from tests.integration.meeting_world import add_issue
+
+    issue = await add_issue(db_session, world, "Crane")
+    await create_chat(client, world)
+    row = await chat_row(db_session, world, 1)
+    await add_message(db_session, row, f"See {world.project.key}-{issue.sequence_number}")
+    assert await link_conversation(db_session, row.id) is None
+    found = select(func.count()).select_from(PassageLink).where(PassageLink.conversation_id == row.id)
+    assert await db_session.scalar(found) == 0

@@ -1,6 +1,6 @@
 """Core's side of the conversations boundary: the ports, implemented and registered, and the hooks core fills in.
 
-:mod:`specivo.conversations` asks core everything through four ports
+:mod:`specivo.conversations` asks core everything through five ports
 (:mod:`specivo.conversations.ports`); this module answers them from core's
 services and models and registers them with :func:`install`, which runs on
 import. The web app imports it at start-up; any other entry point (a worker,
@@ -12,16 +12,19 @@ policy (:mod:`specivo.services.meeting_conversation`) and the passage link
 hooks (:mod:`specivo.services.passage_link_hooks`).
 
 - :class:`CoreProjectAccess`: the acting principal, the viewers of a write
-  (the actor and the person an agent acts for), the projects a user may open
-  conversations of a kind in (``view_meetings`` with the module on for
-  meetings, within the API key's project limit, and, for an agent acting
-  for a person, the projects both may open), module state, one permission.
+  (the actor and the person an agent acts for), the projects each of them may
+  open conversations of a kind in (``view_meetings`` or
+  ``view_conversations`` with the module on, within the API key's project
+  limit), who may open a project's at all, module state, one permission, the
+  "on behalf of" guard of a write.
 - :class:`CorePeople`: display names as a reader may list them (who did
   something in a project only to readers inside it), the
   candidates of speaker matching, and the external participant directory.
 - :class:`CoreTargets`: issue and wiki page visibility and edit rights.
 - :class:`CoreProjectFacts`: key and search language of projects (no per-project
   time zone or working hours exist yet: ``None``, the instance default).
+- :class:`~specivo.services.conversation_journal.CoreJournal`: audit rows and
+  live events of chats.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
 from specivo.services import acting_principal, meeting_participants, nameable_users
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope, is_global_admin
+from specivo.services.conversation_journal import CoreJournal
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import (
     ExternalParticipantService,
@@ -54,12 +58,22 @@ from specivo.services.external_participant_service import (
     visible_clause,
 )
 from specivo.services.meeting_link_service import target_project, visible_items
-from specivo.services.meeting_visibility import meeting_project_ids
-from specivo.services.permission_service import Permission, check_module_permission, check_permission, is_module_enabled
+from specivo.services.permission_service import (
+    Permission,
+    check_module_permission,
+    check_permission,
+    clear_role_cache,
+    is_module_enabled,
+)
+from specivo.services.project_readers import audience, granting_project_ids
 from specivo.services.user_listing import visible_users_clause
 
-#: The module of each kind of conversation.
-_MODULES: dict[str, str] = {conversations.KIND_MEETING: MODULE_MEETINGS}
+#: The module of each kind of conversation, and the permission to open one.
+_VIEW: dict[str, tuple[str, Permission]] = {
+    conversations.KIND_MEETING: (MODULE_MEETINGS, Permission.VIEW_MEETINGS),
+    conversations.KIND_CHAT: (conversations.MODULE, Permission.VIEW_CONVERSATIONS),
+    conversations.KIND_EMAIL: (conversations.MODULE, Permission.VIEW_CONVERSATIONS),
+}
 
 _externals = ExternalParticipantService()
 #: The core rows conversations name by id (``conversations.api.REF_*``), by their key column.
@@ -71,11 +85,11 @@ _REFERENCED: dict[str, Any] = {
 }
 
 
-def _module_of(kind: str) -> str:
-    module = _MODULES.get(kind)
-    if module is None:
+def _view_of(kind: str) -> tuple[str, Permission]:
+    view = _VIEW.get(kind)
+    if view is None:
         raise KeyError(f"no module for conversations of kind {kind!r}")
-    return module
+    return view
 
 
 class CoreProjectAccess:
@@ -101,30 +115,56 @@ class CoreProjectAccess:
     async def viewers(self, session: AsyncSession, actor: User) -> list[User]:
         return await nameable_users.viewers(session, actor)
 
-    async def granted_project_ids(self, session: AsyncSession, actor: User, kind: str) -> set[int]:
-        module = _module_of(kind)
-        granted = await self._granted(session, actor, module)
+    async def grants(self, session: AsyncSession, actor: User, kind: str) -> list[conversations.Grant]:
+        module, permission = _view_of(kind)
+        grants = [await self._grant(session, actor, module, permission)]
         principal = acting_principal.principal_for(actor.id)
-        if granted and principal is not None and principal.acts_for_someone_else:
+        if principal is not None and principal.acts_for_someone_else:
+            # Read afresh: a check repeated under a lock must see a changed status.
             person = await session.get(User, principal.on_behalf_of_id, populate_existing=True)
             if person is None or person.status != "active" or person.is_system_principal:
-                return set()
-            granted &= await self._granted(session, person, module)
-        return granted
+                grants.append(conversations.Grant(int(principal.on_behalf_of_id or 0), frozenset()))
+            else:
+                grants.append(await self._grant(session, person, module, permission))
+        return grants
 
-    async def _granted(self, session: AsyncSession, user: User, module: str) -> set[int]:
-        """The projects with *module* on where *user* may open its conversations, within the key's limit."""
-        if module != MODULE_MEETINGS:  # pragma: no cover - meetings are the only kind with a module yet
-            raise KeyError(module)
-        if acts_as_admin(user):
+    async def _grant(
+        self, session: AsyncSession, user: User, module: str, permission: Permission
+    ) -> conversations.Grant:
+        """The projects with *module* on where *user* holds *permission*, within the key's limit."""
+        admin = acts_as_admin(user)
+        if admin:
             granted = set(await session.scalars(select(EnabledModule.project_id).where(EnabledModule.name == module)))
         else:
-            granted = await meeting_project_ids(session, user)
+            granted = await granting_project_ids(session, user, permission)
         scope = current_project_scope()
-        return granted if scope is None else granted & set(scope.project_ids)
+        if scope is not None:
+            granted &= set(scope.project_ids)
+        return conversations.Grant(user.id, frozenset(granted), admin)
+
+    async def audience(self, session: AsyncSession, project_id: int, kind: str) -> conversations.Audience:
+        admins, holders = await audience(session, project_id, *_view_of(kind))
+        return conversations.Audience(frozenset(admins), frozenset(holders))
+
+    async def require_write(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
+        await acting_principal.require(session, actor, permission, project_id, [])
+
+    async def audit_person_refusal(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
+        principal = acting_principal.principal_for(actor.id)
+        if principal is None or not principal.acts_for_someone_else:
+            return
+        await acting_principal.audit_refusal(
+            session, actor, principal, permission, project_id, acting_principal.CODE_NOT_PERMITTED
+        )
+
+    def person_refusal(self) -> Exception:
+        return acting_principal.refusal_error(acting_principal.CODE_NOT_PERMITTED)
+
+    def forget_cached(self, session: AsyncSession) -> None:
+        clear_role_cache(session)
 
     async def module_enabled(self, session: AsyncSession, project_id: int, kind: str) -> bool:
-        return await is_module_enabled(session, project_id, _module_of(kind))
+        return await is_module_enabled(session, project_id, _view_of(kind)[0])
 
     async def has_permission(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> bool:
         return await check_permission(actor, project_id, permission, session)
@@ -252,6 +292,12 @@ class CorePeople:
         rows = await session.scalars(select(ExternalParticipant).where(ExternalParticipant.id.in_(wanted)))
         return {row.id: ExternalParticipantOut.model_validate(row) for row in rows}
 
+    async def usable_ids(self, session: AsyncSession, actor: User, user_ids: set[int]) -> set[int]:
+        return await nameable_users.usable_by_viewers(session, actor, user_ids)
+
+    async def nameable_ids(self, session: AsyncSession, actor: User, user_ids: set[int]) -> set[int]:
+        return set(await nameable_users.listable_by_viewers(session, actor, user_ids))
+
 
 class CoreTargets:
     """See the module docstring."""
@@ -299,7 +345,11 @@ class CoreProjectFacts:
 def install() -> None:
     """Register core's ports, the meeting policy, link and outcome hooks, series memory, speech jobs (idempotent)."""
     conversations.register_ports(
-        access=CoreProjectAccess(), people=CorePeople(), targets=CoreTargets(), facts=CoreProjectFacts()
+        access=CoreProjectAccess(),
+        people=CorePeople(),
+        targets=CoreTargets(),
+        facts=CoreProjectFacts(),
+        journal=CoreJournal(),
     )
     # Each registers itself on import.
     from specivo.services import (  # noqa: F401

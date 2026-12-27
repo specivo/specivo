@@ -18,9 +18,11 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, Select, exists, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from specivo.conversations.cross_schema_allowlist import comment
 from specivo.conversations.models.passage import STATE_LIVE, Passage, Speaker
+from specivo.conversations.policy import policy_for
 from specivo.core.sql_ids import id_in
 
 
@@ -50,6 +52,17 @@ _COLUMNS = (
     Passage.speaker_id,
     Passage.text,
 )
+
+
+def reading_order(kind: str) -> tuple[InstrumentedAttribute[Any], ...]:
+    """The columns that put the passages of a conversation of *kind* in reading order: its policy says by what."""
+    first = Passage.occurred_at if policy_for(kind).reads_by_time else Passage.position
+    return first, Passage.number
+
+
+def escape_like(value: str) -> str:
+    """*value* as plain text inside a ``LIKE`` pattern with ``escape="\\"``."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _ref(row: Any) -> PassageRef:

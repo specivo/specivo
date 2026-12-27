@@ -63,6 +63,8 @@ class MessageType(StrEnum):
     MEETING_CREATED = "meeting.created"
     MEETING_UPDATED = "meeting.updated"
     MEETING_DELETED = "meeting.deleted"
+    # On the user topics of a chat's readers only (ids and field names, never the title or a message).
+    CONVERSATION_UPDATED = "conversation.updated"
     NOTIFICATION_CHANGED = "notification.changed"
     # Redis channel only, never forwarded to a client as they are
     CONTROL_SESSION_REVOKED = "control.session_revoked"

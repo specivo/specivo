@@ -145,6 +145,7 @@ from specivo.conversations.services import (
     transcript_redaction,
 )
 from specivo.conversations.services.conversation_service import take_numbers
+from specivo.conversations.services.passage_reads import escape_like, reading_order
 from specivo.conversations.services.speaker_service import SpeakerService, speaker_names
 from specivo.conversations.transcripts import ParsedPassage, ParseIssue, ParseResult
 from specivo.core.constants import (
@@ -414,10 +415,6 @@ def _passage_out(passage: Passage, label: str | None, name: str | None) -> Passa
         created_at=passage.created_at,
         updated_at=passage.updated_at,
     )
-
-
-def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class TranscriptService:
@@ -716,7 +713,7 @@ class TranscriptService:
         stmt = await self._filtered(session, conversation, filters)
         total = int(await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
         rows = (
-            await session.execute(stmt.order_by(Passage.position, Passage.number).offset(offset).limit(limit))
+            await session.execute(stmt.order_by(*reading_order(conversation.kind)).offset(offset).limit(limit))
         ).all()
         names = await speaker_names(
             session,
@@ -741,7 +738,7 @@ class TranscriptService:
         if filters.speaker is not None:
             stmt = stmt.where(Speaker.label == filters.speaker)
         if filters.q:
-            stmt = stmt.where(Passage.text.ilike(f"%{_escape_like(filters.q)}%", escape="\\"))
+            stmt = stmt.where(Passage.text.ilike(f"%{escape_like(filters.q)}%", escape="\\"))
         if filters.from_number is not None:
             start = await session.scalar(
                 select(Passage.position).where(*_of(conversation), Passage.number == filters.from_number)

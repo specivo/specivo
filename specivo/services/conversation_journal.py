@@ -1,0 +1,88 @@
+"""The audit rows and live events of chats: core's :class:`~specivo.conversations.ports.Journal`.
+
+An audit row names the conversation by id, kind and number, and says what
+happened in ids, counts and codes, never a title, a message or a person's
+name. A change through an API key carries the key, the agent session and
+``on_behalf_of`` or ``autonomous``.
+
+A live event (``conversation.updated``) goes to the user topics of the
+readers only, since who may open a chat is narrower than the project; it
+carries ids and field names. A session that suppresses domain events (the
+import pipeline) sends none.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.conversations import api as conversations
+from specivo.models.user import User
+from specivo.realtime.envelope import MessageType
+from specivo.realtime.events import LiveEvent, user_topic
+from specivo.realtime.publisher import publish
+from specivo.services import acting_principal
+from specivo.services.domain_events import is_suppressed
+from specivo.services.meeting_service import principal_details
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+RESOURCE_TYPE = "conversation"
+
+_audit = SecurityAuditService()
+
+
+def _origin(actor: User) -> dict[str, Any]:
+    """The key and agent session of a change made through an API key, and on whose behalf; empty for a person."""
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or principal.api_key_id is None:
+        return {}
+    return {
+        "api_key_id": principal.api_key_id,
+        "agent_session_id": principal.agent_session_id,
+        **principal_details(actor),
+    }
+
+
+class CoreJournal:
+    """See the module docstring."""
+
+    async def audit(
+        self,
+        session: AsyncSession,
+        conversation: conversations.ConversationRef,
+        actor: User,
+        event: str,
+        details: dict[str, Any],
+    ) -> None:
+        await _audit.log_event(
+            session,
+            AuditEvent(event),
+            user_id=actor.id,
+            resource_type=RESOURCE_TYPE,
+            resource_id=conversation.id,
+            project_id=conversation.project_id,
+            details={"kind": conversation.kind, "number": conversation.number, **details, **_origin(actor)},
+        )
+
+    async def changed(
+        self,
+        session: AsyncSession,
+        conversation: conversations.ConversationRef,
+        actor: User,
+        readers: Iterable[int],
+        fields: Sequence[str],
+    ) -> None:
+        topics = tuple(user_topic(uid) for uid in sorted(set(readers)))
+        if not topics or is_suppressed(session):
+            return
+        payload = {
+            "conversation_id": conversation.id,
+            "project_id": conversation.project_id,
+            "kind": conversation.kind,
+            "number": conversation.number,
+            "actor_id": actor.id,
+            "changed": list(fields),
+        }
+        publish(session, LiveEvent(MessageType.CONVERSATION_UPDATED, topics=topics, payload=payload))

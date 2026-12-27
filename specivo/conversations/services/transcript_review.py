@@ -107,6 +107,7 @@ from specivo.conversations.policy import (
     EVENT_TRANSCRIPT_VERIFIED,
     ConversationPolicy,
     TranscriptOwner,
+    not_reviewable,
     policy_for,
 )
 from specivo.conversations.schemas.people import TranscriptStatus
@@ -163,8 +164,10 @@ def _conflict() -> ConflictError:
     return ConflictError(_("The passage was changed by someone else; reload it and try again"))
 
 
-def _passage_not_found() -> NotFoundError:
-    return NotFoundError(_("The meeting has no passage with this number"))
+def _passage_not_found(policy: ConversationPolicy) -> NotFoundError:
+    if policy.reviewable:
+        return NotFoundError(_("The meeting has no passage with this number"))
+    return NotFoundError(_("The conversation has no message with this number"))
 
 
 def _bad_split(field: str) -> AppError:
@@ -189,6 +192,15 @@ class _Write:
     owner: TranscriptOwner
 
 
+@dataclass(frozen=True, slots=True)
+class Hidden:
+    """What a redaction did: its write, its id (None: nothing left to hide), whether the passage is still there."""
+
+    write: _Write
+    redaction_id: uuid.UUID | None
+    in_passage: bool
+
+
 class TranscriptReviewService:
     """See the module docstring."""
 
@@ -196,9 +208,13 @@ class TranscriptReviewService:
     # Shared steps
     # ------------------------------------------------------------------
 
-    async def _begin(self, session: AsyncSession, conversation: Conversation, actor: User) -> _Write:
-        """The policy's checks and the owner's and the conversation's row locks."""
+    async def _begin(
+        self, session: AsyncSession, conversation: Conversation, actor: User, *, review: bool = True
+    ) -> _Write:
+        """The policy's checks and row locks; 422 for a *review* step of a kind that has none (a chat)."""
         policy = policy_for(conversation.kind)
+        if review and not policy.reviewable:
+            raise not_reviewable()
         owner = await policy.begin_write(session, conversation, actor)
         return _Write(conversation, policy, owner)
 
@@ -216,7 +232,7 @@ class TranscriptReviewService:
             .execution_options(populate_existing=True)
         )
         if passage is None:
-            raise _passage_not_found()
+            raise _passage_not_found(policy_for(conversation.kind))
         if lock_version is not None and lock_version != passage.lock_version:
             raise _conflict()
         return passage
@@ -587,23 +603,30 @@ class TranscriptReviewService:
         self, session: AsyncSession, conversation: Conversation, number: int, data: PassageRedactIn, actor: User
     ) -> TranscriptChangeOut:
         """Hide a span of passage *number*, or all of it, and its history; see the module docstring."""
+        hidden = await self.hide(session, conversation, number, data, actor)
+        return await self._out(session, hidden.write, actor, [number] if hidden.in_passage else [])
+
+    async def hide(
+        self, session: AsyncSession, conversation: Conversation, number: int, data: PassageRedactIn, actor: User
+    ) -> Hidden:
+        """The redaction itself, for any kind of conversation; the caller reads the passage back."""
         if not ports.access().in_browser(actor):
             raise _api_key_not_allowed(
                 _("Only a person signed in in a browser can redact a transcript; API keys and login tokens cannot.")
             )
-        write = await self._begin(session, conversation, actor)
+        write = await self._begin(session, conversation, actor, review=False)
         passage = await self._redaction_target(session, conversation, number, data)
         span = self._span(passage, data) if passage is not None else None
         redaction = await transcript_redaction.apply(session, conversation, write.owner, actor, number, passage, span)
         if redaction is None:  # nothing left to hide: nothing written
-            return await self._out(session, write, actor, [number] if passage is not None else [])
+            return Hidden(write, None, passage is not None)
         await self._flush(session)
         if passage is not None:
             hidden = (int(redaction.start or 0), int(redaction.end or 0))
             await passage_hooks.on_redact(session, passage.id, *hidden, len(REDACTED_PLACEHOLDER))
             await passage_hooks.reindex(session, conversation.id, [passage.id], [], actor)
         await write.policy.announce(session, write.owner, actor, ["transcript"])
-        return await self._out(session, write, actor, [number] if passage is not None else [])
+        return Hidden(write, redaction.id, passage is not None)
 
     async def purge_redaction(
         self,
