@@ -16,7 +16,8 @@ The link row is locked first, then the issue. What an event may do:
   back like a field changed in Specivo.
 - **Closing and reopening add a comment.** The Specivo status never changes.
 - **People are told of a limited number of these an hour** (:mod:`.quiet`).
-- **Deletion marks the link** and adds a comment; the Specivo issue stays.
+- **Deletion marks the link** and adds a comment; the Specivo issue stays, and
+  no later event changes it (:func:`_too_late`).
   Of an issue never mirrored only the forge id is kept (:func:`~.work.mark`).
 
 Edits go through ``IssueService`` as ``$git``, with the same text treatment
@@ -39,7 +40,7 @@ from specivo.models.project import Project
 from specivo.models.repository import DELIVERY_IGNORED, DELIVERY_PROCESSED, RepositoryIntegration
 from specivo.models.user import User
 from specivo.services.issue_mirror import applied as mirror_applied
-from specivo.services.issue_mirror import intake, interim, notes, quiet
+from specivo.services.issue_mirror import deletions, intake, interim, notes, quiet
 from specivo.services.issue_mirror.text import issue_url
 from specivo.services.issue_mirror.work import (
     FoundLink,
@@ -186,13 +187,29 @@ async def _deleted(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
     return done(f"{work.ref} was deleted on the forge; the issue stays.", REASON_UPDATED)
 
 
-async def take_newest(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
-    """Take over the text and state of the event's issue when they are newer than the link knows."""
-    event = work.event
-    known = link.provider_updated_at
+async def _too_late(work: MirrorWork, link: MirroredIssue) -> ProcessResult | None:
+    """The answer to an event older than what the link knows, or that arrives after the issue's deletion.
+
+    What arrives after a deletion was meant to be gone. That is asked with the
+    link locked, so a deletion is either told or marked.
+    """
+    event, known = work.event, link.provider_updated_at
     if event.updated_at is None or (known is not None and event.updated_at < known):
         await work.session.flush()
         return done(f"The change of {work.ref} is older than what is already known.", REASON_OLDER_EVENT)
+    if link.link_state == LINK_DELETED_ON_FORGE or await work.session.scalar(
+        select(deletions.is_told(work.integration.id, event.external_id))
+    ):
+        await work.session.flush()
+        return done(f"{work.ref} was deleted on the forge; later changes are not taken over.", REASON_UNCHANGED)
+    return None
+
+
+async def take_newest(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
+    """Take over the text and state of the event's issue, unless it comes too late (:func:`_too_late`)."""
+    if (late := await _too_late(work, link)) is not None:
+        return late
+    event, known = work.event, link.provider_updated_at
     same_second = known is not None and event.updated_at == known
     issue = await lock_issue(work.session, link)
     if issue is None:  # pragma: no cover - the locked link names it

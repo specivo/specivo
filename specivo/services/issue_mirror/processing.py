@@ -145,11 +145,23 @@ def _turned_off() -> ProcessResult:
 
 def refusal(integration: RepositoryIntegration, payload: dict[str, Any]) -> ProcessResult | None:
     """Why the integration, as it is now, does not mirror *payload*; None when it does."""
+    return wrong_repository(integration, payload) or switched_off(integration)
+
+
+def switched_off(integration: RepositoryIntegration) -> ProcessResult | None:
+    """The answer of an integration that mirrors nothing any more; None while it does."""
+    if not integration.is_active:
+        return ProcessResult(DELIVERY_IGNORED, retry.DETAIL_DISABLED, reason=retry.REASON_DISABLED, clear_payload=True)
+    return None if mirroring_enabled(integration) else _turned_off()
+
+
+def wrong_repository(integration: RepositoryIntegration, payload: dict[str, Any]) -> ProcessResult | None:
+    """The answer to a payload that names another repository than the integration; None when it does not."""
     mismatch = other_repository(get_provider(integration.provider), integration, payload)
     if mismatch is not None:
         # The address changed while the delivery waited: someone else's issue text is never kept.
         return ProcessResult(DELIVERY_IGNORED, mismatch, reason=REASON_OTHER_REPOSITORY, clear_payload=True)
-    return None if mirroring_enabled(integration) else _turned_off()
+    return None
 
 
 async def start_work(

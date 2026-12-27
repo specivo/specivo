@@ -6,6 +6,9 @@ its delivery (done, waiting for an hourly limit, failed, dropped),
 - the waiting deliveries about the same issue or comment end without their text
   first, committed with the start of the try (:func:`purge_waiting`). A transfer
   only loses its text: a link still has to follow it;
+- the copy of a comment loses its text, also when the integration was disabled
+  or mirroring turned off before the deletion was processed. Then nothing else
+  is written (``comments``);
 - one that arrives later and would wait ends too (:func:`ends_instead_of_waiting`);
 - while the deletion waits, and after it was given up, its row still names
   the issue or comment (``repository_delivery_retry.what_is_left``), and
@@ -70,6 +73,11 @@ def _id_of(payload: dict[str, Any], key: str) -> str | None:
     item = payload.get(key)
     found = item.get("id") if isinstance(item, dict) else None
     return None if found is None else str(found)
+
+
+def only_removes(delivery: RepositoryDelivery) -> bool:
+    """Whether the delivery tells of a deleted comment: its copy goes also when nothing is mirrored any more."""
+    return delivery.event == ISSUE_COMMENT_EVENT and (delivery.payload or {}).get("action") == ACTION_DELETED
 
 
 async def purge_waiting(session: AsyncSession, delivery: RepositoryDelivery) -> None:

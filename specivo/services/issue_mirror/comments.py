@@ -29,7 +29,9 @@ What an event does then:
   is the forge's text again). An older event does nothing; of an event of the
   same second only an edit of the latest text known counts.
 - **A deletion** replaces the text with a short note, whatever it is by then,
-  and the comment is let go: no later event finds it. A deletion that comes
+  and the comment is let go: no later event finds it. One accepted before the
+  integration was disabled or mirroring turned off still does that, and nothing
+  else (:func:`_only_remove`). A deletion that comes
   before its comment leaves a row behind, so the comment is not added after it.
   Such a row counts only for the repository that said it.
 - **An event that comes before its issue** waits: while a delivery that creates
@@ -47,7 +49,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
@@ -106,15 +108,12 @@ async def process_comment_delivery(
     session: AsyncSession, integration: RepositoryIntegration, payload: dict[str, Any], *, received_at: datetime
 ) -> ProcessResult:
     """Mirror one ``issue_comment`` delivery (module docstring)."""
-    refused = processing.refusal(integration, payload)
-    if refused is not None:
-        return refused
-    event = get_provider(integration.provider).parse_issue_comment(payload)
-    if event is None or event.action not in MIRRORED_COMMENT_ACTIONS:
-        return _ignored("The payload does not describe a comment that is mirrored.", REASON_NOT_AN_ISSUE_COMMENT)
-    if event.action == ACTION_CREATED and not comments_enabled(integration):
-        return _not_copied()
+    event = _read(integration, payload)
+    if isinstance(event, ProcessResult):
+        return event
     work = await processing.start_work(session, integration, event.issue, received_at)
+    if (off := processing.switched_off(integration)) is not None:
+        return await _only_remove(work, event) or off
     found = await find_link(work, event.issue.external_id)
     if found is None:
         return await _without_link(work)
@@ -132,6 +131,35 @@ async def process_comment_delivery(
     result = await _apply(_Comment(work, event, link, issue, target.row))
     await session.flush()
     return result
+
+
+def _read(integration: RepositoryIntegration, payload: dict[str, Any]) -> ForgeIssueCommentEvent | ProcessResult:
+    """The event of the payload, or the answer when nothing is done about it, as the integration is now."""
+    if (refused := processing.wrong_repository(integration, payload)) is not None:
+        return refused
+    event = get_provider(integration.provider).parse_issue_comment(payload)
+    if event is None or event.action not in MIRRORED_COMMENT_ACTIONS:
+        return _ignored("The payload does not describe a comment that is mirrored.", REASON_NOT_AN_ISSUE_COMMENT)
+    if event.action != ACTION_DELETED and (off := processing.switched_off(integration)) is not None:
+        return off
+    if event.action == ACTION_CREATED and not comments_enabled(integration):
+        return _not_copied()
+    return event
+
+
+async def _only_remove(work: MirrorWork, event: ForgeIssueCommentEvent) -> ProcessResult | None:
+    """A deletion that was accepted before mirroring was turned off: the copy loses its text; None without one.
+
+    Nothing else is written: no mark, and the link is not followed again.
+    """
+    found = await find_link(work, event.issue.external_id)
+    target = await _resolve(work, event, found) if found is not None else None
+    if found is None or not isinstance(target, _Target) or target.row is None or target.row.journal_id is None:
+        return None
+    issue = await lock_issue(work.session, found.link)
+    if issue is None or not work.owns(issue):
+        return None
+    return await _delete(_Comment(work, event, found.link, issue, target.row), target.row)
 
 
 async def _resolve(work: MirrorWork, event: ForgeIssueCommentEvent, found: FoundLink) -> _Target | ProcessResult:
@@ -254,7 +282,7 @@ async def _add(comment: _Comment) -> ProcessResult:
     if await updates.held_back(work, comment.issue):
         return _kept_private(work)
     if await _is_told_deleted(comment):
-        return updates.done(f"This comment on {work.ref} was deleted before.", updates.REASON_UNCHANGED)
+        return updates.done(f"This comment on {work.ref}, or the issue, was deleted before.", updates.REASON_UNCHANGED)
     text = comment.text(event.body)
     entry = await budget.spend(budget.COMMENTS, work.integration.id)
     try:
@@ -280,9 +308,13 @@ async def _add(comment: _Comment) -> ProcessResult:
 
 
 async def _is_told_deleted(comment: _Comment) -> bool:
-    """Whether a deletion of the comment waits or was given up."""
+    """Whether a deletion of the comment, or of its issue, waits or was given up."""
     work = comment.work
-    told = deletions.is_told(work.integration.id, work.event.external_id, comment.event.external_id)
+    integration_id, issue_id = work.integration.id, work.event.external_id
+    told = or_(
+        deletions.is_told(integration_id, issue_id),
+        deletions.is_told(integration_id, issue_id, comment.event.external_id),
+    )
     return bool(await work.session.scalar(select(told)))
 
 
@@ -328,7 +360,7 @@ async def _edit(comment: _Comment, known: MirroredComment) -> ProcessResult:
     if await updates.held_back(work, comment.issue):
         return _kept_private(work)
     if await _is_told_deleted(comment):
-        return updates.done(f"This comment on {work.ref} was deleted before.", updates.REASON_UNCHANGED)
+        return updates.done(f"This comment on {work.ref}, or the issue, was deleted before.", updates.REASON_UNCHANGED)
     git, _project = await git_and_project(work.session, work.integration)
     await JournalService().edit_comment(work.session, journal, git, text)
     known.taken = incoming
@@ -359,13 +391,12 @@ async def _delete(comment: _Comment, known: MirroredComment | None) -> ProcessRe
             )
         )
         await budget.spend(budget.COMMENT_MARKS, work.integration.id)
-        if _from_before_transfer(event, comment.link):
-            return updates.done(
-                f"A comment from before {work.ref} was transferred was deleted; no copy of it was found. "
-                "If the issue has one, remove its text by hand.",
-                updates.REASON_UNCHANGED,
+        detail = f"A comment on {work.ref} was deleted; no copy of it was found."
+        if mirror_applied.MOVED_AT in (comment.link.applied or {}):
+            detail += (
+                " Comments may have other ids since the transfer: if the issue has a copy, remove its text by hand."
             )
-        return updates.done(f"A comment on {work.ref} was deleted before it was copied.", updates.REASON_UNCHANGED)
+        return updates.done(detail, updates.REASON_UNCHANGED)
     journal = await _copy(comment, known)
     # Whatever $git may do in the project by now: taking the text away needs no right to add any.
     git = await get_git_user(work.session)

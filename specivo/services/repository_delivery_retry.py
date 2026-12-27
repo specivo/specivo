@@ -96,6 +96,7 @@ REASON_HOURLY_LIMIT = "hourly_limit"
 REASON_BACKLOG_FULL = "backlog_full"
 REASON_MIRRORING_OFF = "mirroring_off"
 REASON_DISABLED = "integration_disabled"
+DETAIL_DISABLED = "The integration is disabled."
 #: A new comment while the repository's comments are not copied.
 REASON_COMMENTS_OFF = "comments_off"
 #: A comment whose issue was not mirrored (in time); it can be copied once the issue is.

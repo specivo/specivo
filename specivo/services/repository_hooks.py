@@ -154,7 +154,7 @@ async def process_delivery(
     and the failure is recorded in a new one.
     """
     from specivo.services import repository_delivery_retry as retry
-    from specivo.services.issue_mirror.deletions import purge_waiting
+    from specivo.services.issue_mirror.deletions import only_removes, purge_waiting
 
     stmt = (
         select(RepositoryDelivery)
@@ -172,10 +172,10 @@ async def process_delivery(
     # Committed at the latest with the start of the try, so it holds whatever becomes of a deletion.
     if delivery.provider == integration.provider:
         await purge_waiting(session, delivery)
-    if not integration.is_active:
+    if not integration.is_active and not only_removes(delivery):
         result = ProcessResult(
             DELIVERY_IGNORED,
-            "The integration is disabled.",
+            retry.DETAIL_DISABLED,
             reason=retry.REASON_DISABLED,
             clear_payload=delivery.event in MIRROR_EVENTS,
         )
@@ -249,7 +249,7 @@ async def _attempt(
     # The handler runs in a savepoint, so a failure is undone while the row stays locked.
     handler = await session.begin_nested()
     try:
-        renamed = await follow_rename(session, integration, again.payload or {})
+        renamed = await follow_rename(session, integration, again.payload or {}) if integration.is_active else None
         result = await _dispatch(session, integration, again)
         if renamed:
             result.detail = f"{renamed} {result.detail}"

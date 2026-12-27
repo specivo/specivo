@@ -46,7 +46,7 @@ text instead.
 | Title or description edited | The subject or description changes too, unless someone changed it in Specivo. |
 | Closed or reopened | A comment by **Git** says so, for a closed issue with GitHub's reason. The status in Specivo does not change. |
 | Transferred to another repository | A comment by **Git**. If that repository is connected to the same project, the **On GitHub** row now links to the issue there and Specivo follows it; otherwise the row says that later changes are not followed. |
-| Deleted | A comment by **Git**, and a note in the **On GitHub** row. The Specivo issue stays. |
+| Deleted | A comment by **Git**, and a note in the **On GitHub** row. The Specivo issue stays, and changes that arrive after the deletion are not taken over. |
 | Repository renamed or moved to another owner | With the next delivery the links of its mirrored issues get the new name and address. The old `owner/repo#8` still finds the issue. The repository integration keeps its name until you save the new one. |
 
 **Your edits win.** Once someone changes the subject or the description in Specivo, GitHub's
@@ -120,7 +120,8 @@ above the comment box of a mirrored issue says so. To answer the reporter, write
 - After GitHub transferred the issue to another repository, an older comment may have another id
   there. Specivo then recognizes it by its author and the time it was written. When two comments
   could be meant it leaves both as they are, and the delivery log says so for a deletion.
-- Deletions reach Specivo only while mirroring is on and the webhook sends **Issue comments**.
+- Deletions reach Specivo only while mirroring is on and the webhook sends **Issue comments**. One that
+  arrived before you turned mirroring off, or disabled the integration, still removes the text.
 
 **Who is told.** The assignee and the watchers get a notification for a new comment, as for any
 comment by an automation. Edits and deletions of a comment tell nobody.
@@ -333,7 +334,8 @@ Issue events appear in the repository's
 | *owner/repo#8* was deleted on the forge before it was mirrored; no issue is created for it. | Ignored | Normal. |
 | *owner/repo#8* was deleted on the forge before it was mirrored. | Processed or Ignored | Normal: a delivery about an issue that is already deleted on GitHub. |
 | A comment on *owner/repo#8*, which is not mirrored. | Ignored | Normal for issues that were open before mirroring was turned on. Redeliver the comment once the issue is mirrored. |
-| A comment from before *owner/repo#8* was transferred was deleted; no copy of it was found. | Processed | Look at the issue; if the comment is there, remove its text by hand. |
+| A comment on *owner/repo#8* was deleted; no copy of it was found. | Processed | Normal: it was not copied. If the message goes on about a transfer, look at the issue, and if the comment is there, remove its text by hand. |
+| *owner/repo#8* was deleted on the forge; later changes are not taken over. | Processed | Normal: a change arrived after the deletion. |
 | Comments of this repository are not copied; nothing was stored. | Ignored | **Copy new comments from GitHub** is off. Turn it on, then redeliver the comments you want. |
 | The payload does not describe a comment on an issue; nothing was stored. | Ignored | Normal: a comment on a pull request. |
 | Issue action *labeled* is not mirrored; nothing was stored. | Ignored | Normal: labels, assignees and milestones are not followed. |

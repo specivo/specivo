@@ -226,7 +226,7 @@ class TestEdits:
 
 
 class TestOrder:
-    async def test_every_order_ends_in_the_same_state(self, client, db_session, mirror, queued):
+    async def test_every_order_ends_in_the_same_state_up_to_the_deletion(self, client, db_session, mirror, queued):
         integration = await connect_early(client, db_session, mirror, mirror_block=block(mirror, notify_user_ids=[]))
         events = [
             ("opened", 0, {}),
@@ -234,23 +234,26 @@ class TestOrder:
             ("closed", 2, {"title": "Second title", "state": "closed"}),
             ("deleted", 3, {"title": "Second title", "state": "closed"}),
         ]
+        expected = {}
         for n, order in enumerate(itertools.permutations(events), start=1):
+            seen = {action for action, _minute, _values in itertools.takewhile(lambda e: e[0] != "deleted", order)}
+            if seen:
+                # Nothing that arrives after the deletion changes the issue.
+                title = "Second title" if seen & {"edited", "closed"} else FIRST_TITLE
+                expected[n] = (title, "closed" if "closed" in seen else "open", "deleted_on_forge")
             for action, minute, values in order:
                 payload = change(action, minute, number=n, issue_id=1000 + n, **values)
                 await deliver(client, db_session, mirror, integration, payload, queued)
         rows = await db_session.execute(
             select(
-                Issue.subject,
-                Issue.description,
-                Issue.status_id,
-                MirroredIssue.external_state,
-                MirroredIssue.link_state,
+                MirroredIssue.external_number, Issue.subject, MirroredIssue.external_state, MirroredIssue.link_state
             ).join(MirroredIssue, MirroredIssue.issue_id == Issue.id)
         )
-        states = list(rows.all())
         # Where the deletion came first, there is no issue.
-        assert len(states) == 18
-        assert set(states) == {("Second title", FIRST_BODY, mirror.status.id, "closed", "deleted_on_forge")}
+        assert len(expected) == 18
+        assert {number: tuple(rest) for number, *rest in rows} == expected
+        same = await db_session.execute(select(Issue.description, Issue.status_id).distinct())
+        assert [tuple(row) for row in same] == [(FIRST_BODY, mirror.status.id)]
         assert await db_session.scalar(select(func.count()).select_from(MirroredIssue)) == 24
 
     async def test_an_edit_of_the_same_second_counts_when_it_starts_from_the_known_text(
@@ -427,11 +430,11 @@ class TestQueries:
 
     # The delivery row: lock, the committed start, the lock again, the result.
     _BOOKKEEPING = 4
-    # lock_timeout, the link, the issue, the link's new time.
-    _WITHOUT_EFFECT = 4
+    # lock_timeout, the link, a deletion that waits, the issue, the link's new time.
+    _WITHOUT_EFFECT = 5
 
     @pytest.mark.usefixtures("pinned_lookup_cache")
-    async def test_a_change_without_effect_runs_four_statements(self, client, db_session, mirror, queued):
+    async def test_a_change_without_effect_runs_few_statements(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)
         await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
         for minute, limit in ((1, self._WITHOUT_EFFECT), (0, 3)):

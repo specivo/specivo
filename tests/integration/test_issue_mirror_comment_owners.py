@@ -10,15 +10,17 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from specivo.models.issue_mirror import MirroredComment
 from specivo.models.journal import Journal
+from specivo.models.notification import Notification
+from specivo.services.repository_hooks import process_delivery
 from tests.fixtures.forge_hooks import REPO, comment_payload
 from tests.integration import issue_mirror_support as support
 from tests.integration.issue_mirror_support import block, deliver
 from tests.integration.test_issue_mirror_moves import NEW_REPO, NEW_REPO_ID, REPO_ID
-from tests.integration.test_issue_mirror_updates import at, change, connect_early
+from tests.integration.test_issue_mirror_updates import at, change, connect_early, the_issue
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -215,3 +217,117 @@ async def test_a_new_url_on_the_same_host_does_not_lose_a_waiting_deletion(clien
     assert resp.status_code == 200, resp.text
     await support.settle(db_session)
     assert not any("Secret words" in text for text in (await world.state()).values())
+
+
+async def _accept(world: World, name: str, payload: dict[str, Any], event: str) -> int:
+    resp = await support.post_issue(world.client, world.mirror, world.connections[name], payload, event=event)
+    assert resp.status_code == 202, resp.text
+    await world.db.commit()
+    return int(world.queued[-1])
+
+
+async def _switch(world: World, name: str, how: str) -> None:
+    connection = world.connections[name]
+    if how == "disabled":
+        connection.is_active = False
+    else:
+        stored = dict(connection.settings)
+        connection.settings = {**stored, "issue_mirror": {**stored["issue_mirror"], "enabled": False}}
+    await world.db.commit()
+
+
+@pytest.mark.parametrize("how", ["disabled", "mirroring off"])
+@pytest.mark.parametrize("copied", [True, False])
+async def test_an_accepted_deletion_only_removes_once_switched_off(world, how, copied):
+    if copied:
+        await world.comment(A, "created", 71, 1, text="Secret words")
+    issue = await the_issue(world.db, world.mirror)
+    issue.assigned_to_id = world.mirror.manager.id
+    await world.db.commit()
+    gone = comment_payload(action="deleted", comment_id=71, issue_id=1, number=1, created_at=at(0), written_at=at(1))
+    row_id = await _accept(world, A, gone, "issue_comment")
+    await _switch(world, A, how)
+    before, rows, told = await world.state(), await world.rows(), await _count(world, Notification)
+    entries = await _count(world, Journal)
+    await process_delivery(world.db, row_id)
+    await world.db.commit()
+    after = await world.state()
+    assert not any("Secret words" in text for text in after.values())
+    assert (after.keys(), await world.rows()) == (before.keys(), rows)
+    assert (await _count(world, Notification), await _count(world, Journal)) == (told, entries)
+    row = await support.delivery_row(world.db, row_id)
+    if copied:
+        assert (row.status, row.payload) == ("processed", None)
+    else:
+        # It is remembered by its ids, as any deletion that was given up.
+        assert row.status == "ignored" and row.payload["comment"] == {"id": 71}
+
+
+@pytest.mark.parametrize("how", ["disabled", "mirroring off"])
+async def test_nothing_else_is_done_once_switched_off(world, how):
+    await world.comment(A, "created", 71, 1, text="First words")
+    before = await world.state()
+    accepted = []
+    for action, number in (("created", 72), ("edited", 71)):
+        payload = comment_payload(
+            action=action, comment_id=number, issue_id=1, number=1, created_at=at(0), written_at=at(1), text="More",
+            changed_at=at(2),
+        )  # fmt: skip
+        accepted.append(await _accept(world, A, payload, "issue_comment"))
+    accepted.append(await _accept(world, A, change("deleted", 3, issue_id=1, number=1), "issues"))
+    await _switch(world, A, how)
+    for row_id in accepted:
+        await process_delivery(world.db, row_id)
+        await world.db.commit()
+    assert await world.state() == before
+    # Another repository's deletion reaches nothing either.
+    foreign = comment_payload(
+        action="deleted", comment_id=71, issue_id=1, number=1, created_at=at(0), written_at=at(1), **NAMES[C]
+    )
+    row_id = await _accept(world, C, foreign, "issue_comment")
+    await _switch(world, C, how)
+    await process_delivery(world.db, row_id)
+    await world.db.commit()
+    assert await world.state() == before
+
+
+@pytest.mark.parametrize("told", ["done", "waits", "given up"])
+async def test_nothing_that_arrives_after_the_deletion_of_the_issue_is_written(world, told):
+    issue_before = (await the_issue(world.db, world.mirror)).subject
+    gone = change("deleted", 3, issue_id=1, number=1)
+    if told == "done":
+        await world.send(A, gone)
+    else:
+        row_id = await _accept(world, A, gone, "issues")
+        if told == "given up":
+            await _switch(world, A, "disabled")
+            await process_delivery(world.db, row_id)
+            world.connections[A].is_active = True
+            await world.db.commit()
+    secret = {"title": "Secret words", "body": "Secret words"}
+    for action, values in (("edited", {}), ("closed", {"state": "closed"}), ("reopened", {})):
+        await world.send(
+            A, change(action, 4, issue_id=1, number=1, title="Secret words", body="Secret words", **values)
+        )
+    await world.comment(A, "created", 71, 5, text="Secret words")
+    issue = await the_issue(world.db, world.mirror)
+    assert issue.subject == issue_before and "Secret" not in (issue.description or "")
+    assert not any("Secret" in text for text in (await world.state()).values())
+
+
+async def test_a_transfer_after_the_deletion_moves_the_link_without_its_text(world):
+    """GitHub may tell of the old issue's deletion before it tells of the transfer."""
+    await world.send(A, change("deleted", 2, issue_id=1, number=1))
+    changes = {
+        "new_issue": {"id": 501, "number": 1},
+        "new_repository": {"id": NEW_REPO_ID, "full_name": NEW_REPO, "private": False},
+    }
+    await world.send(A, change("transferred", 3, issue_id=1, number=1, changes=changes, title="Secret words"))
+    assert (await the_issue(world.db, world.mirror)).subject != "Secret words"
+    late = change("edited", 4, issue_id=501, number=1, title="From there", **NAMES[B])
+    await world.send(B, late)
+    assert (await the_issue(world.db, world.mirror)).subject == "From there"
+
+
+async def _count(world: World, model: type) -> int:
+    return int(await world.db.scalar(select(func.count()).select_from(model)) or 0)
