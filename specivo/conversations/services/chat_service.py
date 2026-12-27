@@ -41,7 +41,6 @@ from specivo.conversations.models.conversation import (
     ORIGIN_PERSON,
     ROLE_MEMBER,
     ROLE_OWNER,
-    STATUS_ARCHIVED,
     STATUS_PENDING,
     Conversation,
     ConversationMember,
@@ -92,8 +91,8 @@ def _refuse_unknown() -> NoReturn:
     raise ValidationError(_("Unknown user in the members"), field="members")
 
 
-def _check_version(conversation: Conversation, lock_version: int | None) -> None:
-    if lock_version is not None and lock_version != conversation.lock_version:
+def _check_version(conversation: Conversation, lock_version: int) -> None:
+    if lock_version != conversation.lock_version:
         raise ConflictError(_("The conversation was changed by someone else; reload it and try again"))
 
 
@@ -215,6 +214,8 @@ class ConversationService:
         roles = {m.user_id: m.role for m in data.members} | {actor.id: ROLE_OWNER}
         await self._usable(session, actor, set(roles) - {actor.id})
         await self._lock_users(session, roles)
+        if not await ports.access().lock_project(session, project_id):
+            raise access.conversation_not_found()
         chat = await conversation_service.create(
             session, kind=KIND_CHAT, project_id=project_id, author_id=actor.id, access=data.access, title=data.title
         )
@@ -236,8 +237,9 @@ class ConversationService:
         changed = [name for name, value in wanted.items() if getattr(chat, name) != value]
         if not changed:
             return chat
-        if "status" in changed and chat.status == STATUS_PENDING and wanted["status"] != STATUS_ARCHIVED:
-            raise ValidationError(_("A pending conversation can only be archived"), field="status")
+        if "status" in changed and chat.status == STATUS_PENDING:
+            # Not archived either: from there it could be made active without ever being confirmed.
+            raise ValidationError(_("A pending conversation cannot change its status"), field="status")
         before = await access.reader_ids(session, chat)
         for name in changed:
             setattr(chat, name, wanted[name])
@@ -253,7 +255,8 @@ class ConversationService:
         """Make the members exactly *data*, besides those *actor* may not name; see the module docstring."""
         await access.guard(session, actor, access.MANAGE, conversation.project_id, conversation=conversation)
         # Users first, then the conversation: the order a user's delete takes.
-        alive = await ports.people().lock_users(session, {m.user_id for m in data.members})
+        named = {m.user_id for m in data.members} | set(await conversation_service.members(session, conversation.id))
+        alive = await ports.people().lock_users(session, named)
         chat = await access.recheck_under_lock(session, actor, access.MANAGE, conversation)
         _check_version(chat, data.lock_version)
         current = await conversation_service.members(session, chat.id)

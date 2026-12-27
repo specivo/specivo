@@ -54,6 +54,7 @@ _CHAT = f"{_BASE}/chat/{{number}}"
 _NO_STORE = "private, no-store"
 #: The largest value of an integer column: a larger one is 422, not a database error.
 _MAX_INT = 2_147_483_647
+_MAX_BIGINT = 9_223_372_036_854_775_807
 
 
 def _list_filters(
@@ -80,7 +81,7 @@ def _message_filters(
     from_number: int | None = Query(None, gt=0, le=_MAX_INT, description="Start at this message"),
     since: str | None = Query(None, max_length=40, description="Sent on or after: a day or an instant"),
     until: str | None = Query(None, max_length=40, description="Sent up to: a day (inclusive) or an instant"),
-    thread: int | None = Query(None, gt=0, description="Only this thread (its id)"),
+    thread: int | None = Query(None, gt=0, le=_MAX_BIGINT, description="Only this thread (its id)"),
     speaker: str | None = Query(None, max_length=200, description="Only this name in the chat, as written"),
     q: str | None = Query(None, max_length=200, description="Words in the text"),
     order: str = Query("time", pattern="^(time|number)$", description="By time sent, or by number (order of arrival)"),

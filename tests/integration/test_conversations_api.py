@@ -7,20 +7,25 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
+from specivo.conversations import ports
 from specivo.conversations.models.conversation import Conversation, ConversationMember, ProjectCounter, Thread
 from specivo.conversations.models.passage import Passage
+from specivo.conversations.schemas.conversation import ConversationCreate, ConversationUpdate, MembersReplace
 from specivo.conversations.schemas.transcript_review import PassageEditIn
-from specivo.core.exceptions import AppError
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.models.passage_link import PassageLink
+from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.realtime.envelope import MessageType
 from specivo.services import acting_principal
+from specivo.services.meeting_conversation import delete_project_transcripts
 from specivo.services.passage_link_rules import link_conversation
 from specivo.services.project_service import ProjectService
+from specivo.testing.factories.project import ProjectFactory
 from tests.integration.chat_world import (
     SENT,
     TITLE,
@@ -46,6 +51,9 @@ def _member(world: World, name: str, role: str = "member") -> dict:
 
 
 async def _put(client: AsyncClient, world: World, who: str, number: int, members: list[dict], **more: object):
+    """*who* sends the list at the current version unless *more* names one."""
+    if "lock_version" not in more:
+        more["lock_version"] = (await call(client, world, "admin", "GET", chat(world, number))).json()["lock_version"]
     body = {"members": members, **more}
     return await call(client, world, who, "PUT", chat(world, number, "members/"), json=body)
 
@@ -105,14 +113,16 @@ async def test_update_needs_the_current_version(client: AsyncClient, db_session:
     assert (row.title, row.status) == ("New", "archived")
 
 
-async def test_a_pending_chat_can_only_be_archived(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
+async def test_a_pending_chat_keeps_its_status(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
     made = await create_chat(client, world)
     row = await chat_row(db_session, world, made["number"])
     row.status = "pending"
     await db_session.commit()
-    for status, code in (("active", 422), ("paused", 422), ("archived", 200)):
+    # Not archived either: a second change could then make it active without a confirmation.
+    for status in ("active", "paused", "archived"):
         body = {"status": status, "lock_version": row.lock_version}
-        assert (await call(client, world, "author", "PATCH", chat(world, 1), json=body)).status_code == code
+        assert (await call(client, world, "author", "PATCH", chat(world, 1), json=body)).status_code == 422
+    assert (await chat_row(db_session, world, 1)).status == "pending"
 
 
 @pytest.mark.serial
@@ -143,6 +153,65 @@ async def test_a_projects_delete_takes_its_chats(client: AsyncClient, db_session
         assert (
             await db_session.scalar(select(func.count()).select_from(model).where(model.project_id == project_id)) == 0
         )
+
+
+async def test_a_chat_is_not_made_in_a_project_that_is_gone(db_session: AsyncSession, world: World) -> None:
+    service, gone = conversations.ConversationService(), 987_650_001
+    with pytest.raises(NotFoundError):
+        await service.create(db_session, gone, ConversationCreate(title="Late"), world.user("author"))
+    assert await db_session.scalar(select(func.count()).where(Conversation.project_id == gone)) == 0
+
+
+@pytest.mark.serial
+async def test_a_project_delete_and_a_new_chat_wait_for_each_other(db_engine) -> None:
+    """No foreign key ties a chat to its project: the row lock both take leaves no chat of a deleted project."""
+    make = async_sessionmaker(db_engine, expire_on_commit=False)
+    project = ProjectFactory.build(key="CVRACE", identifier="cvrace", name="Race")
+    async with make() as session:
+        session.add(project)
+        await session.commit()
+    try:
+        async with make() as writer, make() as deleter, make() as late:
+            assert await ports.access().lock_project(writer, project.id)
+            await conversations.create(writer, kind="chat", project_id=project.id, access="members")
+            deleting = asyncio.create_task(delete_project_transcripts(deleter, project.id))
+            await asyncio.sleep(0.2)
+            assert not deleting.done()
+            await writer.commit()
+            await deleting
+            assert await conversations.ids_of_project(deleter, project.id) == []
+            waiting = asyncio.create_task(ports.access().lock_project(late, project.id))
+            await asyncio.sleep(0.2)
+            assert not waiting.done()
+            await deleter.execute(delete(Project).where(Project.id == project.id))
+            await deleter.commit()
+            assert await waiting is False
+    finally:
+        async with make() as session:
+            await conversations.purge_project(session, project.id)
+            await session.execute(delete(Project).where(Project.id == project.id))
+            await session.commit()
+
+
+async def test_a_write_checks_membership_and_permission_again_under_the_lock(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """The service gets a chat a route found earlier; what changed since refuses the write."""
+    made = await create_chat(client, world, members=["participant"])
+    row, service = await chat_row(db_session, world, 1), conversations.ConversationService()
+    title = ConversationUpdate(title="Mine", lock_version=made["lock_version"])
+    people = MembersReplace(members=[_member(world, "participant", "owner")], lock_version=made["lock_version"])
+    # "scoped" may manage chats but is not in this one; "participant" is in it and may only read.
+    for who, refusal in (("scoped", NotFoundError), ("participant", PermissionDeniedError)):
+        actor = world.user(who)
+        with pytest.raises(refusal):
+            await service.update(db_session, row, title, actor)
+        with pytest.raises(refusal):
+            await service.replace_members(db_session, row, people, actor)
+        with pytest.raises(refusal):
+            await service.delete(db_session, row, actor)
+    after = (await call(client, world, "author", "GET", chat(world, 1))).json()
+    assert (after["title"], after["members"]) == (made["title"], made["members"])
 
 
 async def test_audit_rows_and_events_hold_no_words(
@@ -210,6 +279,12 @@ async def test_the_last_owner_stays(client: AsyncClient, world: World) -> None:
     assert [(m["user"]["id"], m["role"]) for m in handed.json()["members"]] == [(world.user("participant").id, "owner")]
     # The author opens the chat also when no longer a member.
     assert (await call(client, world, "author", "GET", chat(world, 1))).status_code == 200
+
+
+async def test_a_member_list_needs_its_version(client: AsyncClient, world: World) -> None:
+    await create_chat(client, world)
+    body = {"members": [_member(world, "author", "owner")]}
+    assert (await call(client, world, "author", "PUT", chat(world, 1, "members/"), json=body)).status_code == 422
 
 
 async def test_members_are_known_people_named_once(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
@@ -370,7 +445,7 @@ async def test_messages_by_time_and_by_number(client: AsyncClient, db_session: A
     [shown] = item["items"]
     assert shown["thread"] == {"id": topic.id, "title": "Deliveries"}
     assert (shown["speaker"], shown["speaker_name"], shown["text_origin"]) == ("Lee", "Lee", "typed")
-    for bad in ("from_number=99", "order=position", "since=soon"):
+    for bad in ("thread=99999999999999999999", "from_number=99", "order=position", "since=soon"):
         assert (await call(client, world, "author", "GET", chat(world, 1, f"passages/?{bad}"))).status_code == 422, bad
 
 

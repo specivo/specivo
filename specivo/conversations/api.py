@@ -48,6 +48,7 @@ from specivo.conversations.access import MANAGE as PERMISSION_MANAGE
 from specivo.conversations.access import (
     MODULE,
     ConversationKey,
+    audit_hidden_write,
     conversation_not_found,
     format_ref,
     parse_ref,
@@ -256,6 +257,7 @@ __all__ = [
     "Grant",
     "Journal",
     "MessageFilters",
+    "audit_hidden_write",
     "conversation_not_found",
     "conversation_reader_ids",
     "find_for_reader",

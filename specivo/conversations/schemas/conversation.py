@@ -63,8 +63,8 @@ class ConversationCreate(BaseModel):
 class ConversationUpdate(BaseModel):
     """``PATCH .../chat/{n}/``: only the fields sent change; ``lock_version`` is required (409 when stale).
 
-    ``status`` archived puts the chat away; active brings it back. A pending
-    chat can only be archived.
+    ``status`` archived puts the chat away; active brings it back. The
+    status of a pending chat cannot be changed here.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -91,7 +91,7 @@ class MembersReplace(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     members: Members
-    lock_version: int | None = Field(default=None, description="When given, 409 if the conversation changed since")
+    lock_version: int = Field(description="The version the list was read at; 409 if the conversation changed since")
 
 
 class MemberOut(BaseModel):

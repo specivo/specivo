@@ -59,7 +59,7 @@ from specivo.conversations.models.conversation import (
     ConversationMember,
 )
 from specivo.conversations.services.conversation_service import lock
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
 
@@ -139,15 +139,16 @@ def _grant_clause(grant: ports.Grant) -> ColumnElement[bool]:
 async def _clause(
     session: AsyncSession, user: User, kinds: Sequence[str], *, own_rights: bool = False
 ) -> ColumnElement[bool]:
-    """The rule for *kinds*; *own_rights* leaves out rule 5 (never a read check)."""
+    """The rule for *kinds*; *own_rights* leaves out rule 5, also from an agent's roles (never a read check)."""
     parts: list[ColumnElement[bool]] = []
     for asked, covered in _KINDS_OF_GRANT.items():
         wanted = [kind for kind in covered if kind in kinds]
         if not wanted:
             continue
-        grants = await ports.access().grants(session, user, asked)
         if own_rights:
-            grants = grants[:1]
+            grants = [await ports.access().own_grant(session, user, asked)]
+        else:
+            grants = await ports.access().grants(session, user, asked)
         # No grant at all would be an empty AND, which is true: refuse instead.
         opens = and_(*(_grant_clause(grant) for grant in grants)) if grants else false()
         parts.append(and_(Conversation.kind.in_(wanted), opens))
@@ -256,17 +257,21 @@ async def guard(
 async def recheck_under_lock(
     session: AsyncSession, actor: User, permission: str, conversation: Conversation
 ) -> Conversation:
-    """Lock the conversation and check again, from fresh rows, that *actor* and an agent's person may open it.
+    """Lock the conversation and check again, from fresh rows, that *actor* and an agent's person may write to it.
 
     Every write calls this before it reads or changes anything: a member
     removed, an access change or a delete that committed since the route
-    found the conversation refuses the write with the route's 404. A write
+    found the conversation refuses the write with the route's 404, and a
+    role that lost *permission* meanwhile with a 403. A write
     that stores user ids locks the users first (``People.lock_users``): a
     user's delete takes its row, then its rows here.
     """
     locked = await lock(session, conversation)
     ports.access().forget_cached(session)
     await _require_opens(session, actor, permission, locked)
+    if not await ports.access().has_permission(session, actor, locked.project_id, permission):
+        raise PermissionDeniedError(_("You no longer have permission to change this conversation"))
+    await ports.access().require_write(session, actor, locked.project_id, permission)
     return locked
 
 

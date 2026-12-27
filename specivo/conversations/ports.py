@@ -142,6 +142,10 @@ class ProjectAccess(Protocol):
         """
         ...
 
+    async def own_grant(self, session: AsyncSession, actor: User, kind: str) -> Grant:
+        """*actor*'s grant by its own roles alone, as if it acted for nobody. For audit; never a read check."""
+        ...
+
     async def audience(self, session: AsyncSession, project_id: int, kind: str) -> Audience:
         """The active accounts that may open conversations of *kind* in the project; empty with the module off.
 
@@ -170,6 +174,15 @@ class ProjectAccess(Protocol):
 
     async def module_enabled(self, session: AsyncSession, project_id: int, kind: str) -> bool:
         """Whether the module of conversations of *kind* is on in the project."""
+        ...
+
+    async def lock_project(self, session: AsyncSession, project_id: int) -> bool:
+        """Lock the project's row ``FOR KEY SHARE`` until the transaction ends; False when it is gone.
+
+        What a foreign key would do: a new conversation takes it before it is
+        stored, so a concurrent delete of the project waits and then removes
+        the conversation too (or the writer sees the project gone).
+        """
         ...
 
     async def has_permission(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> bool:

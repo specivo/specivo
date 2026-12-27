@@ -9,7 +9,7 @@ One place for the order of the checks, so every route answers alike:
    acting for a person, both may: ``conversations.access``);
 4. the write permission, when there is one (403).
 
-A 404 at step 3 of a write that only an agent's person caused is audited
+A 404 at step 2 or 3 of a write that only an agent's person caused is audited
 (``on_behalf_of_refused``), without naming the chat.
 """
 
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from specivo.models.user import User
 
 _projects = ProjectService()
+_GRANTED = ModuleAccess.GRANTED
 
 
 async def find_project(
@@ -44,7 +45,7 @@ async def find_project(
     """The project whose conversations *user* reads (404), holding *permission* there (403)."""
     project = await _projects.get_readable_by_key(session, project_key.upper(), user)
     answer = await module_access(session, user, project.id, Permission.VIEW_CONVERSATIONS, request=request)
-    if answer is not ModuleAccess.GRANTED:
+    if answer is not _GRANTED:
         raise conversations.conversation_not_found()
     await _require(session, user, project, permission, request)
     return project
@@ -60,8 +61,12 @@ async def find_chat(
     request: Request | None = None,
 ) -> tuple[Project, conversations.Conversation]:
     """The project and chat *number* *user* may open, then hold *permission* on; see the module docstring."""
-    project = await find_project(session, project_key, user, request=request)
+    project = await _projects.get_readable_by_key(session, project_key.upper(), user)
     audit_as = None if permission is Permission.VIEW_CONVERSATIONS else permission
+    if await module_access(session, user, project.id, Permission.VIEW_CONVERSATIONS, request=request) is not _GRANTED:
+        if audit_as is not None:
+            await conversations.audit_hidden_write(session, user, audit_as, project.id, conversations.KIND_CHAT, number)
+        raise conversations.conversation_not_found()
     chat = await conversations.find_for_reader(
         session, user, project.id, conversations.KIND_CHAT, number, audit_as=audit_as
     )

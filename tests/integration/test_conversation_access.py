@@ -15,15 +15,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import access
 from specivo.conversations.models.conversation import Conversation, ConversationMember
 from specivo.conversations.services.orphan_sweep import sweep
+from specivo.core.exceptions import ValidationError
 from specivo.models.meeting import Meeting, MeetingParticipant
 from specivo.models.project import EnabledModule
+from specivo.models.role import ROLE_SYSTEM_KEY_CONVERSATION_BOT, Role
 from specivo.services import acting_principal
 from specivo.services.acting_principal import ActingPrincipal
 from specivo.services.api_key_scope import ProjectScope, bound_scope
 from specivo.services.meeting_conversation import sync_access
 from specivo.services.meeting_visibility import reader_ids, visible_meetings_clause
 from specivo.services.permission_service import clear_role_cache
+from specivo.services.repository_git_membership import merge_role
 from specivo.testing.factories.meeting import add_meeting
+from specivo.web.pages.projects import _settings_integrations
 from tests.integration.chat_world import build_chat_world
 from tests.integration.meeting_world import World
 
@@ -200,3 +204,13 @@ async def test_the_orphan_sweep_leaves_a_chat_alone(db_session: AsyncSession, wo
     row = await _chat(db_session, world, 1, "author", "members", "participant")
     assert [f for f in await sweep(db_session) if f.conversation_id == row.id] == []
     assert await _readers(db_session, world, row) == {"author", "participant", "admin"}
+
+
+async def test_the_bot_role_is_not_offered_for_merge_automation(db_session: AsyncSession, world: World) -> None:
+    bot = await db_session.scalar(select(Role).where(Role.system_key == ROLE_SYSTEM_KEY_CONVERSATION_BOT))
+    assert bot is not None
+    with pytest.raises(ValidationError):
+        await merge_role(db_session, world.project.id, bot.id)
+    shown = await _settings_integrations(db_session, world.project, world.user("admin"))
+    offered = {role["id"] for role in shown["automation_roles"]}
+    assert offered and bot.id not in offered

@@ -47,7 +47,7 @@ async def world(db_session: AsyncSession, no_ai_instance: AiGuard) -> World:
 
 
 async def _writes(client: AsyncClient, world: World, who: str, number: int, version: int) -> dict[str, Response]:
-    me = {"members": [{"user_id": world.user(who).id, "role": "owner"}]}
+    me = {"members": [{"user_id": world.user(who).id, "role": "owner"}], "lock_version": version}
     out = {
         "patch": await call(
             client, world, who, "PATCH", chat(world, number), json={"title": "Mine", "lock_version": version}
@@ -184,7 +184,9 @@ async def _agent_case(
         keep.append({"user_id": world.user("agent_for_author").id})
     if who == "agent":
         keep.append({"user_id": world.user("agent").id})
-    members = await call(client, world, who, "PUT", chat(world, number, "members/"), json={"members": keep})
+    members = await call(
+        client, world, who, "PUT", chat(world, number, "members/"), json={"members": keep, "lock_version": version}
+    )
     for resp in (listed, read, patched, members):
         if resp.status_code == 404:
             assert TITLE not in resp.text and WORDS not in resp.text
@@ -213,6 +215,25 @@ async def test_an_agent_for_a_non_member_gets_nothing_though_it_is_a_member(
     )
     assert row.details["on_behalf_of"] == world.user("member").id
     assert row.resource_id is None and "number" not in row.details
+
+
+async def test_a_person_without_the_view_permission_is_the_audited_reason(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """The person is in the project and in the chat, but their role reads no conversations."""
+    made = await create_chat(client, world, members=["agent", "issues_only"])
+    world.user("agent").works_for_id = world.user("issues_only").id
+    await db_session.commit()
+    await forget_audit_throttle()
+    read = await call(client, world, "agent", "GET", chat(world, made["number"]))
+    assert (read.status_code, await _refusals(db_session)) == (404, [])
+    writes = await _writes(client, world, "agent", made["number"], made["lock_version"])
+    assert {r.status_code for r in writes.values()} == {404}
+    rows = await _refusals(db_session)
+    # "delete" is not the agent's own right, so it is not the person who stopped that one.
+    assert [(r.permission, r.details["on_behalf_of"]) for r in rows] == [
+        ("manage_conversations", world.user("issues_only").id)
+    ]
 
 
 async def test_an_agent_that_is_no_member_leaves_no_refusal(
@@ -267,9 +288,8 @@ async def test_an_agent_cannot_remove_its_person_or_shut_them_out(
     row = await chat_row(db_session, world, made["number"])
     await forget_audit_throttle()
     left = [{"user_id": world.user("deleter").id, "role": "owner"}, {"user_id": world.user("agent_for_author").id}]
-    resp = await call(
-        client, world, "agent_for_author", "PUT", chat(world, made["number"], "members/"), json={"members": left}
-    )
+    body = {"members": left, "lock_version": made["lock_version"]}
+    resp = await call(client, world, "agent_for_author", "PUT", chat(world, made["number"], "members/"), json=body)
     assert (resp.status_code, resp.json()["errors"][0]["code"]) == (403, "on_behalf_of_not_permitted")
     assert len(await _refusals(db_session)) == 1
     members = set(
@@ -278,7 +298,7 @@ async def test_an_agent_cannot_remove_its_person_or_shut_them_out(
     assert world.user("author").id in members
     # The person may leave by themselves.
     assert (
-        await call(client, world, "author", "PUT", chat(world, made["number"], "members/"), json={"members": left})
+        await call(client, world, "author", "PUT", chat(world, made["number"], "members/"), json=body)
     ).status_code == 200
     assert (await call(client, world, "author", "GET", chat(world, made["number"]))).status_code == 404
 

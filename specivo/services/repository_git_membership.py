@@ -21,14 +21,20 @@ from __future__ import annotations
 import logging
 
 from fastapi import Request
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.constants import GIT_LOGIN
 from specivo.core.exceptions import NotFoundError, ValidationError
 from specivo.models.member import Member, MemberRole
 from specivo.models.repository import RepositoryIntegration
-from specivo.models.role import ROLE_SYSTEM_KEY_AUTOMATION, ROLE_SYSTEM_KEY_ISSUE_MIRROR, Role, RoleBuiltin
+from specivo.models.role import (
+    ROLE_SYSTEM_KEY_AUTOMATION,
+    ROLE_SYSTEM_KEY_CONVERSATION_BOT,
+    ROLE_SYSTEM_KEY_ISSUE_MIRROR,
+    Role,
+    RoleBuiltin,
+)
 from specivo.models.user import User
 from specivo.schemas.repository import RepositorySettings
 
@@ -94,6 +100,23 @@ def _switches(integrations: list[RepositoryIntegration]) -> tuple[bool, bool]:
     return merge, mirror
 
 
+async def merge_roles(session: AsyncSession) -> list[Role]:
+    """The roles ``$git`` may be given for merge automation, in order.
+
+    Every ordinary role, the unassignable Automation role included (it is
+    the default), but not Issue mirror or Conversation bot.
+    """
+    rows = await session.scalars(
+        select(Role)
+        .where(
+            Role.builtin == RoleBuiltin.CUSTOM,
+            func.coalesce(Role.system_key, "").not_in((ROLE_SYSTEM_KEY_ISSUE_MIRROR, ROLE_SYSTEM_KEY_CONVERSATION_BOT)),
+        )
+        .order_by(Role.position, Role.id)
+    )
+    return list(rows)
+
+
 async def merge_role(session: AsyncSession, project_id: int, role_id: int | None) -> Role:
     """The merge role ``$git`` should hold: *role_id*, else the one it holds, else Automation."""
     if role_id is None:
@@ -108,6 +131,10 @@ async def merge_role(session: AsyncSession, project_id: int, role_id: int | None
         raise NotFoundError(f"Role {role_id} not found")
     if role.builtin != RoleBuiltin.CUSTOM:
         raise ValidationError("Builtin roles cannot be given to a membership", field="automation_role_id")
+    if role.system_key == ROLE_SYSTEM_KEY_CONVERSATION_BOT:
+        raise ValidationError(
+            "The Conversation bot role cannot be the merge automation role", field="automation_role_id"
+        )
     if role.system_key == ROLE_SYSTEM_KEY_ISSUE_MIRROR:
         raise ValidationError("The Issue mirror role cannot be the merge automation role", field="automation_role_id")
     return role

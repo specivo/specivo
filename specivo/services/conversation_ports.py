@@ -30,6 +30,7 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy import exists, func, or_, select
@@ -128,6 +129,13 @@ class CoreProjectAccess:
                 grants.append(await self._grant(session, person, module, permission))
         return grants
 
+    async def own_grant(self, session: AsyncSession, actor: User, kind: str) -> conversations.Grant:
+        principal = acting_principal.principal_for(actor.id)
+        if principal is not None and principal.acts_for_someone_else:
+            principal = replace(principal, on_behalf_of_id=None, autonomous=True)
+        with acting_principal.bound(principal):
+            return await self._grant(session, actor, *_view_of(kind))
+
     async def _grant(
         self, session: AsyncSession, user: User, module: str, permission: Permission
     ) -> conversations.Grant:
@@ -165,6 +173,12 @@ class CoreProjectAccess:
 
     async def module_enabled(self, session: AsyncSession, project_id: int, kind: str) -> bool:
         return await is_module_enabled(session, project_id, _view_of(kind)[0])
+
+    async def lock_project(self, session: AsyncSession, project_id: int) -> bool:
+        found = await session.scalar(
+            select(Project.id).where(Project.id == project_id).with_for_update(read=True, key_share=True)
+        )
+        return found is not None
 
     async def has_permission(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> bool:
         return await check_permission(actor, project_id, permission, session)

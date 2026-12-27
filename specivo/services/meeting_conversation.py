@@ -54,6 +54,7 @@ from specivo.core.sql_ids import id_in
 from specivo.models.meeting import VISIBILITY_PARTICIPANTS, VISIBILITY_PROJECT, Meeting, MeetingParticipant
 from specivo.models.meeting_series import MeetingSeries
 from specivo.models.passage_link import PassageLink
+from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.services import (
     audit_throttle,
@@ -168,6 +169,9 @@ async def delete_project_transcripts(session: AsyncSession, project_id: int) -> 
         )
         # Issues of other projects may hold copies of these meetings' words; with the transcripts gone, so are they.
         await quote_copies.delete_for_conversations(session, ids)
+    # A chat has no core row a foreign key guards: its writer locks the project (``ProjectAccess.lock_project``).
+    # Locked here too, last, a chat created meanwhile is either committed and purged below, or refused.
+    await session.execute(select(Project.id).where(Project.id == project_id).with_for_update())
     await conversations.purge_project(session, project_id)
 
 
