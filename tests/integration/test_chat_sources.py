@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import ConversationMember
 from specivo.conversations.models.source import ConnectCode, Source
-from specivo.conversations.services.connect_codes import hash_code
+from specivo.conversations.services.one_time_codes import hash_code
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog

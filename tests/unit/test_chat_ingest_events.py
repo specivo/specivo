@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from specivo.api.v1.conversation_sources import _read_batch
 from specivo.conversations.models.passage import Passage
 from specivo.conversations.schemas.ingest import AttachmentIn, Cursor, MessageEvent
-from specivo.conversations.services import connect_codes, message_attachments
+from specivo.conversations.services import message_attachments, one_time_codes
 from specivo.conversations.services.chat_text import clean_and_cut, one_line
 from specivo.conversations.services.ingest import _parse
 from specivo.core.exceptions import AppError
@@ -193,8 +193,8 @@ def test_a_batch_may_hold_500_events_and_is_live_by_default() -> None:
 
 
 def test_codes_are_random_and_read_however_they_are_typed() -> None:
-    code = connect_codes._new_code()
-    assert code != connect_codes._new_code()
+    code = one_time_codes.new_code()
+    assert code != one_time_codes.new_code()
     assert len(code.replace("-", "")) == 25
-    assert connect_codes.hash_code(f" {code.lower().replace('-', ' ')} ") == connect_codes.hash_code(code)
-    assert code not in connect_codes.hash_code(code)
+    assert one_time_codes.hash_code(f" {code.lower().replace('-', ' ')} ") == one_time_codes.hash_code(code)
+    assert code not in one_time_codes.hash_code(code)

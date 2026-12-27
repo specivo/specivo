@@ -1,7 +1,7 @@
 """The speaker memory of meeting series: a label mapped by hand in one meeting is mapped at the next import.
 
 Two hooks of the conversations speaker service
-(``conversations.api.register_series_memory`` and
+(``conversations.api.register_memory`` and
 ``register_mapping_listener``), registered on import from core's adapters
 (``conversation_ports.install``):
 
@@ -132,8 +132,8 @@ async def remember(
     if series is None:
         return None
 
-    async def keep(label_normalized: str, label: str, key: conversations.PersonKey | None) -> None:
-        await _keep(session, series, _Label(label_normalized, label), key, actor)
+    async def keep(speaker: Any, key: conversations.PersonKey | None) -> None:
+        await _keep(session, series, _Label(speaker.label_normalized, speaker.label), key, actor)
 
     return keep
 
@@ -266,7 +266,7 @@ async def forget(session: AsyncSession, series: MeetingSeries, memory_id: int, a
 
 def install() -> None:
     """Register both hooks with the conversations speaker service (idempotent); called on import."""
-    conversations.register_series_memory(recall)
+    conversations.register_memory(recall)
     conversations.register_mapping_listener(remember)
 
 

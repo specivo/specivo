@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
+from specivo.conversations.schemas.chat_people import ChatPersonIn, ChatPersonOut
 from specivo.conversations.schemas.conversation import (
     ConversationCreate,
     ConversationKind,
@@ -220,6 +221,45 @@ async def replace_members(
     )
     chat = await _chats.replace_members(db, chat, data, current_user)
     return await _chats.to_out(db, project.key, chat, current_user)
+
+
+@router.get(f"{_CHAT}/people/", response_model=PaginatedResponse[ChatPersonOut])
+async def list_people(
+    project_key: str,
+    number: int,
+    request: Request,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> PaginatedResponse[ChatPersonOut]:
+    """Who wrote in the chat, in the order of their first messages, and who each of them is.
+
+    With ``manage_conversations`` also the accounts' ids at the source, and people of the same name as suggestions.
+    """
+    _project, chat = await find_chat(db, project_key, number, current_user, request=request)
+    items, total = await conversations.chat_people.list_people(db, chat, current_user, offset, limit)
+    return PaginatedResponse[ChatPersonOut](total_count=total, offset=offset, limit=limit, items=items)
+
+
+@router.patch(f"{_CHAT}/people/{{speaker_id}}/", response_model=ChatPersonOut)
+async def map_person(
+    project_key: str,
+    number: int,
+    speaker_id: Annotated[int, Path(gt=0, le=_MAX_BIGINT)],
+    data: ChatPersonIn,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> ChatPersonOut:
+    """Say who a speaker is: a user, an external participant or nobody. It lets nobody into the chat.
+
+    An external participant is remembered: the same account is mapped to them in the project's next chats.
+    """
+    _project, chat = await find_chat(
+        db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
+    )
+    return await conversations.chat_people.map_person(db, chat, speaker_id, data, current_user)
 
 
 @router.get(f"{_CHAT}/passages/", response_model=PaginatedResponse[MessageOut])

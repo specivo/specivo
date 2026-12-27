@@ -49,6 +49,8 @@ CODE_SOURCE_PAUSED = "source_paused"
 CODE_CONVERSATION_PAUSED = "conversation_paused"
 CODE_NOT_PERMITTED = "ingest_not_permitted"
 CODE_CONNECT_CODE_INVALID = "connect_code_invalid"
+CODE_LINK_CODE_INVALID = "link_code_invalid"
+CODE_ACCOUNT_LINKED = "account_already_linked"
 CODE_MODULE_OFF = "module_off"
 
 #: How long a call waits for another call of the same chat.
@@ -111,6 +113,13 @@ async def require_ingest(
         await refused(session, source.id, actor, CODE_NOT_PERMITTED, conversation)
         raise PermissionDeniedError(_("You do not have permission to send messages to this conversation"))
     await core.require_write(session, actor, project_id, INGEST)
+
+
+async def may_ingest(session: AsyncSession, actor: User, project_id: int) -> bool:
+    """What :func:`require_ingest` checks, without a refusal: for a call that reaches several projects."""
+    return await ports.access().module_enabled(session, project_id, KIND_CHAT) and await access.may_write(
+        session, actor, project_id, INGEST
+    )
 
 
 async def _lock_soon(session: AsyncSession, chat: Conversation) -> Conversation:

@@ -2,7 +2,9 @@
 
 **Administrators** set sources up: ``GET`` and ``POST
 /conversation-sources/``, ``GET`` and ``PATCH /conversation-sources/{id}/``
-(``status: paused`` stops it).
+(``status: paused`` stops it). ``GET .../links/`` lists the accounts of a
+source that belong to a user; ``PUT`` and ``DELETE
+.../links/{external_user_id}/`` set and remove one.
 
 **The bot service** uses the API key of the source's service account; to
 anybody else, administrators included, the source is 404 there:
@@ -14,9 +16,11 @@ anybody else, administrators included, the source is 404 there:
   200 with one result per event. Sending the same again is safe;
 - ``GET`` and ``PUT .../cursor/``: the bot's reading position (409
   ``cursor_conflict``);
-- ``GET .../chats/``: the chats it feeds.
+- ``GET .../chats/``: the chats it feeds;
+- ``POST .../links/``: an account sent a link code (422
+  ``link_code_invalid``, 409 ``account_already_linked``).
 
-These need ``ingest_conversations`` in the chat's project (403), and a
+All but the last need ``ingest_conversations`` in the chat's project (403), and a
 service account that works for a person needs that person to hold it too (403
 ``on_behalf_of_not_permitted``). Calls are limited per source (429). The body
 of a batch is read after these checks, with no database connection held, and
@@ -32,9 +36,15 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 
-from specivo.api.v1.admin import require_admin_api
+from specivo.api.v1.admin import require_admin_api, require_admin_session_api
 from specivo.api.v1.ingest_common import bad_batch, read_body
 from specivo.conversations import api as conversations
+from specivo.conversations.schemas.chat_people import (
+    AccountLinkedOut,
+    AccountLinkIn,
+    AccountLinkSet,
+    SourceAccountOut,
+)
 from specivo.conversations.schemas.ingest import (
     EXTERNAL_ID_MAX,
     MAX_BODY_BYTES,
@@ -68,6 +78,8 @@ _MODES = ("live", "backfill")
 _CHAT = "/{source_id}/chats/{external_chat_id}"
 
 Admin = Annotated[User, Depends(require_admin_api)]
+#: For what lets somebody in: signed in with a browser, no API key or login token.
+AdminInBrowser = Annotated[User, Depends(require_admin_session_api)]
 SourceId = Annotated[int, Path(gt=0, le=9_223_372_036_854_775_807)]
 ChatId = Annotated[
     str,
@@ -75,6 +87,9 @@ ChatId = Annotated[
         min_length=1, max_length=EXTERNAL_ID_MAX, pattern=r"^[^\x00-\x1f\x7f]+$", description="As the source names it"
     ),
 ]
+AccountId = ChatId
+#: Link codes a source may try in a minute.
+LINKS_PER_MINUTE = 30
 
 
 async def _sender(
@@ -131,9 +146,51 @@ async def update_source(source_id: SourceId, data: SourceUpdate, db: DbSession, 
     return (await _sources.to_out(db, [await _sources.update(db, source_id, data, admin)], admin))[0]
 
 
+@router.get("/{source_id}/links/", response_model=PaginatedResponse[SourceAccountOut])
+async def list_links(
+    source_id: SourceId,
+    db: DbSession,
+    admin: Admin,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
+) -> PaginatedResponse[SourceAccountOut]:
+    """The accounts of the source that belong to a user, oldest link first."""
+    items, total = await conversations.chat_accounts.list_linked(db, source_id, admin, offset, limit)
+    return PaginatedResponse[SourceAccountOut](total_count=total, offset=offset, limit=limit, items=items)
+
+
+@router.put("/{source_id}/links/{external_user_id}/", response_model=SourceAccountOut)
+async def set_link(
+    source_id: SourceId, external_user_id: AccountId, data: AccountLinkSet, db: DbSession, admin: AdminInBrowser
+) -> SourceAccountOut:
+    """Say whose an account is, in place of whoever it was; the user becomes a member of the chats it writes in."""
+    return await conversations.chat_accounts.set_link(db, source_id, external_user_id, data.user_id, admin)
+
+
+@router.delete("/{source_id}/links/{external_user_id}/", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_link(source_id: SourceId, external_user_id: AccountId, db: DbSession, admin: Admin) -> Response:
+    """Remove a link and the memberships it gave."""
+    await conversations.chat_accounts.remove_link(db, source_id, external_user_id, admin)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 # ---------------------------------------------------------------------------
 # The bot service
 # ---------------------------------------------------------------------------
+
+
+@router.post("/{source_id}/links/", response_model=AccountLinkedOut)
+async def link_account(
+    source_id: SourceId, data: AccountLinkIn, request: Request, response: Response, db: DbSession, sender: Sender
+) -> AccountLinkedOut:
+    """Link the account that sent the bot a link code to the person who made the code.
+
+    Send the id of the account the message came from, never one named in a text.
+    """
+    await enforce_rate_limit(
+        request, response, "chat_account_link", LINKS_PER_MINUTE, 60, identifier=f"source:{source_id}"
+    )
+    return await conversations.chat_accounts.link_with_code(db, source_id, data, sender)
 
 
 @router.get("/{source_id}/chats/", response_model=PaginatedResponse[SourceChatOut])

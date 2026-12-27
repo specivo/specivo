@@ -53,7 +53,7 @@ class FakePeople:
         self.asked.append("actors_out")
         return await self.people_out(session, reader, user_ids)
 
-    async def lock_users(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
+    async def lock_users(self, session: AsyncSession, user_ids: Iterable[int], *, wait: bool = True) -> set[int]:
         return set(user_ids) & {NOBODY_IN_CORE}
 
     async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
@@ -82,6 +82,15 @@ class FakePeople:
 
     async def find_or_create_external(self, session: AsyncSession, *args: Any) -> int:
         raise AssertionError("not used")
+
+    async def hold_externals(self, session: AsyncSession, project_id: int, ids: Iterable[int]) -> set[int]:
+        return set()
+
+    async def prune_externals(self, session: AsyncSession, project_id: int, ids: Sequence[int]) -> None:
+        return None
+
+    async def project_members(self, session: AsyncSession, project_id: int, user_ids: Iterable[int]) -> set[int]:
+        return set()
 
     async def externals_out(self, session: AsyncSession, ids: Iterable[int]) -> dict[int, ExternalParticipantOut]:
         return {}

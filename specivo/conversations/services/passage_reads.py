@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from specivo.conversations.cross_schema_allowlist import comment
+from specivo.conversations.models.conversation import KIND_MEETING, Conversation
 from specivo.conversations.models.passage import STATE_LIVE, Passage, Speaker
 from specivo.conversations.policy import policy_for
 from specivo.core.sql_ids import id_in
@@ -249,6 +250,23 @@ async def conversations_spoken_in(session: AsyncSession, kind: str, user_ids: It
         if user_id is not None:
             out.setdefault(int(user_id), set()).add(int(conversation_id))
     return out
+
+
+def chat_speakers_naming(
+    external_participant_id: Any, conversations: ColumnElement[bool] | None = None
+) -> ColumnElement[bool]:
+    """True where a speaker of a chat or mail conversation is mapped to that person.
+
+    With *conversations*, only of those it matches (``access.visible_conversations_clause``).
+    The allowed join ``external_participant_use``.
+    """
+    stmt = (
+        select(Speaker.id)
+        .prefix_with(comment("external_participant_use"))
+        .join(Conversation, Conversation.id == Speaker.conversation_id)
+        .where(Speaker.external_participant_id == external_participant_id, Conversation.kind != KIND_MEETING)
+    )
+    return exists(stmt if conversations is None else stmt.where(conversations))
 
 
 def speakers_naming(external_participant_id: Any, conversation_ids: Select[Any]) -> ColumnElement[bool]:

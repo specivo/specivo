@@ -122,7 +122,7 @@ async def _update(batch: Batch, out: EventOut, event: MessageEvent, key: Key) ->
     files_changed, file_cut = await message_attachments.replace(session, passage, event.attachments)
     passage.truncated = text_cut or file_cut
     passage.text_origin, passage.source_version = event.text_origin, event.version
-    old_speaker_id, passage.speaker_id = passage.speaker_id, await _speaker(batch, event)
+    old_speaker_id, passage.speaker_id = passage.speaker_id, await _speaker(batch, event, passage)
     passage.thread_id = await thread_of(batch, event.thread)
     if passage.reply_to_external_id != event.reply_to_external_id:
         passage.reply_to_external_id, passage.reply_to_number = event.reply_to_external_id, None
@@ -141,8 +141,14 @@ async def _update(batch: Batch, out: EventOut, event: MessageEvent, key: Key) ->
     return out
 
 
-async def _speaker(batch: Batch, event: MessageEvent) -> int | None:
-    return await speaker_of(batch, event.sender) if event.sender is not None else None  # None: a system message
+async def _speaker(batch: Batch, event: MessageEvent, edited: Passage | None = None) -> int | None:
+    if event.sender is None:  # a system message
+        return None
+    if edited is not None:
+        retired = batch.retired.get(event.sender.external_user_id, ())
+        if any(edited.speaker_id == former.speaker_id for former in retired):
+            return edited.speaker_id  # written before the account's link changed, and still by that person
+    return await speaker_of(batch, event.sender, event.occurred_at, wrote=True)
 
 
 async def _record_edit(batch: Batch, passage: Passage, old_text: str, *, files_changed: bool) -> None:

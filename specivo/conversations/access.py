@@ -247,6 +247,17 @@ async def _require_opens(session: AsyncSession, actor: User, permission: str, co
         raise conversation_not_found()
 
 
+async def may_write(session: AsyncSession, actor: User, project_id: int, permission: str) -> bool:
+    """Whether *actor*, and the person an agent acts for, hold *permission* in the project; refuses nothing.
+
+    The rule of :func:`guard` and of the route's permission check, for what an answer shows.
+    """
+    core = ports.access()
+    return await core.has_permission(session, actor, project_id, permission) and await core.person_allows(
+        session, actor, project_id, permission
+    )
+
+
 async def guard(
     session: AsyncSession, actor: User, permission: str, project_id: int, *, conversation: Conversation | None = None
 ) -> None:
