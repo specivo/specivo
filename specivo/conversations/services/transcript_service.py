@@ -146,7 +146,8 @@ from specivo.conversations.services import (
 )
 from specivo.conversations.services.conversation_service import take_numbers
 from specivo.conversations.services.passage_reads import escape_like, reading_order
-from specivo.conversations.services.speaker_service import SpeakerService, speaker_names
+from specivo.conversations.services.speaker_names import speaker_names
+from specivo.conversations.services.speaker_service import SpeakerService
 from specivo.conversations.transcripts import ParsedPassage, ParseIssue, ParseResult
 from specivo.core.constants import (
     TRANSCRIPT_ERRORS_SHOWN,
@@ -708,7 +709,7 @@ class TranscriptService:
         """A page of the passages in reading order, and how many match. The caller checked visibility.
 
         ``speaker`` is the label as written; ``speaker_name`` the name *reader*
-        sees for it through the mapping (``speaker_service.speaker_names``).
+        sees for it through the mapping (``speaker_names.speaker_names``).
         """
         stmt = await self._filtered(session, conversation, filters)
         total = int(await session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)

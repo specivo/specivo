@@ -8,6 +8,7 @@ from specivo.conversations.models.conversation import (
     Thread,
 )
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
+from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
 from specivo.conversations.models.message import PassageAttachment, PassageReaction
 from specivo.conversations.models.passage import (
     Passage,
@@ -19,12 +20,16 @@ from specivo.conversations.models.passage import (
 from specivo.conversations.models.source import ConnectCode, IngestBatch, Source
 
 __all__ = [
+    "ChatIdentity",
     "ConnectCode",
     "Conversation",
     "ConversationMember",
     "Excerpt",
     "ExcerptPart",
+    "IdentityMemory",
     "IngestBatch",
+    "LinkCode",
+    "MemberRemoval",
     "MessageKey",
     "Passage",
     "PassageAttachment",

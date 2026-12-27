@@ -32,7 +32,7 @@ from specivo.conversations.schemas.transcript_review import PassageRedactIn
 from specivo.conversations.services import ingest_hooks, message_attachments, message_reactions
 from specivo.conversations.services.ingest_hooks import IngestedMessage
 from specivo.conversations.services.passage_reads import escape_like, reading_order
-from specivo.conversations.services.speaker_service import speaker_names
+from specivo.conversations.services.speaker_names import speaker_names
 from specivo.conversations.services.transcript_review import TranscriptReviewService
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _

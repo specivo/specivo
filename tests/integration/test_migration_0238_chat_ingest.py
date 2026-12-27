@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 _VERSION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0238_chat_ingest.py"
+_PEOPLE = _VERSION.with_name("0243_chat_people.py")
 _PROJECT = 9_238_100
 
 
@@ -32,7 +33,7 @@ def _tables(connection: Connection) -> set[str]:
 
 
 def _exercise(connection: Connection) -> None:
-    migration = run_path(str(_VERSION))
+    migration, people = run_path(str(_VERSION)), run_path(str(_PEOPLE))
     chat = connection.scalar(
         text(
             "INSERT INTO conv.conversations (project_id, kind, number, title, lock_version)"
@@ -50,6 +51,7 @@ def _exercise(connection: Connection) -> None:
         for label, account in (("Dana", None), ("Dana", "501"), ("Dana", "502"), (long_name, "1"), (long_name, "2"))
     ]
     with Operations.context(MigrationContext.configure(connection)):
+        people["downgrade"]()  # its tables refer to the sources
         migration["downgrade"]()
         assert _tables(connection) == set()
         assert _labels(connection, chat) == [
@@ -60,6 +62,7 @@ def _exercise(connection: Connection) -> None:
             f"{long_name[: 200 - len(f' #{ids[4]}')]} #{ids[4]}",
         ]
         migration["upgrade"]()
+        people["upgrade"]()
     assert _tables(connection) == {"sources", "connect_codes", "ingest_batches", "ingest_batches_default"}
     assert len(_labels(connection, chat)) == 5
     row = connection.execute(

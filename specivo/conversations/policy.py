@@ -69,6 +69,7 @@ EVENT_CONVERSATION_DELETED = "conversation_deleted"
 EVENT_CONVERSATION_MEMBERS_CHANGED = "conversation_members_changed"
 EVENT_CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
 EVENT_CONVERSATION_PASSAGE_DELETED = "conversation_passage_deleted"
+EVENT_CONVERSATION_SPEAKER_MAPPED = "conversation_speaker_mapped"
 #: The audit events of a source and of what it sends.
 EVENT_SOURCE_CREATED = "conversation_source_created"
 EVENT_SOURCE_UPDATED = "conversation_source_updated"
@@ -77,6 +78,9 @@ EVENT_CONNECT_CODE_CREATED = "conversation_connect_code_created"
 EVENT_INGESTED = "conversation_ingested"
 EVENT_INGEST_REFUSED = "conversation_ingest_refused"
 EVENT_EDIT_SUPPRESSED = "conversation_edit_suppressed"
+#: The audit events of whose an account of a source is.
+EVENT_ACCOUNT_LINKED = "chat_account_linked"
+EVENT_ACCOUNT_UNLINKED = "chat_account_unlinked"
 
 CODE_NOT_REVIEWABLE = "not_reviewable"
 

@@ -161,6 +161,13 @@ class ProjectAccess(Protocol):
         """
         ...
 
+    async def person_allows(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> bool:
+        """Whether :meth:`require_write` would let the person an agent acts for pass; raises and audits nothing.
+
+        True for anyone but an agent acting for a person.
+        """
+        ...
+
     async def audit_person_refusal(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
         """Record that an agent's write was stopped by the person it acts for; throttled, never what it was about."""
         ...
@@ -214,8 +221,10 @@ class People(Protocol):
         (a member or an administrator, and an agent's person too), else a role without an id."""
         ...
 
-    async def lock_users(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
+    async def lock_users(self, session: AsyncSession, user_ids: Iterable[int], *, wait: bool = True) -> set[int]:
         """Those of *user_ids* that exist, their rows locked ``FOR KEY SHARE`` until the transaction ends.
+
+        Without *wait* a row somebody else holds is left out: for a writer that holds other rows already.
 
         A writer that stores a user id in ``conv`` takes it first: a concurrent
         delete of the user then waits for the writer, and its own clean-up
@@ -253,6 +262,10 @@ class People(Protocol):
         """Of *user_ids*: those :meth:`people_out` names to *actor*, active or not."""
         ...
 
+    async def project_members(self, session: AsyncSession, project_id: int, user_ids: Iterable[int]) -> set[int]:
+        """Of *user_ids*: active, real people who are members of the project, also through a group."""
+        ...
+
     async def user_candidates(
         self,
         session: AsyncSession,
@@ -281,11 +294,23 @@ class People(Protocol):
         *,
         ids: set[int] | None = None,
         names: set[str] | None = None,
+        hold: bool = True,
     ) -> list[Candidate]:
         """The project's external participants every one of *viewers* sees, by id or by lower-cased name.
 
-        Key-share-locked (``FOR KEY SHARE``) against a prune, after :meth:`lock_external_changes`.
+        With *hold*, key-share-locked (``FOR KEY SHARE``) against a prune, after :meth:`lock_external_changes`.
         """
+        ...
+
+    async def hold_externals(self, session: AsyncSession, project_id: int, ids: Iterable[int]) -> set[int]:
+        """Of *ids*, the project's external participants that exist, held as by :meth:`external_candidates`.
+
+        Whoever may see them: for a memory of the project, never for an answer to somebody.
+        """
+        ...
+
+    async def prune_externals(self, session: AsyncSession, project_id: int, ids: Sequence[int]) -> None:
+        """Delete those of *ids* that nothing in the project names any more."""
         ...
 
     async def externals_by_ids(

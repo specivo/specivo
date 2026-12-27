@@ -7,7 +7,7 @@ from collections import defaultdict
 from collections.abc import Collection
 from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.message import PassageReaction
@@ -44,6 +44,27 @@ async def react(
     row.active, row.changed_at = active, at
     await session.flush()
     return changed
+
+
+async def reacted(
+    session: AsyncSession, passage: Passage, speaker_ids: Collection[int], emoji: str, at: datetime
+) -> int | None:
+    """Which of *speaker_ids*, the retired speakers of one account, an event *at* that time is about.
+
+    The one that has the reaction on the message now, or whose last event is not older than this one.
+    """
+    return await session.scalar(
+        select(PassageReaction.speaker_id)
+        .where(
+            PassageReaction.kind == passage.kind,
+            PassageReaction.passage_id == passage.id,
+            PassageReaction.speaker_id.in_(speaker_ids),
+            PassageReaction.emoji == emoji,
+            or_(PassageReaction.active, PassageReaction.changed_at >= at),
+        )
+        .order_by(PassageReaction.active.desc(), PassageReaction.changed_at.desc())
+        .limit(1)
+    )
 
 
 async def remove(session: AsyncSession, passage: Passage) -> None:

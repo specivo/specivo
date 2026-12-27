@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.passage import PassageRevision, Speaker
 from specivo.conversations.schemas.speaker import SpeakerMappingIn
-from specivo.conversations.services import speaker_service
+from specivo.conversations.services import speaker_memory
 from specivo.conversations.services.speaker_service import PersonKey, SpeakerService
 from specivo.conversations.services.transcript_service import TranscriptService, TranscriptUpload
 from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
@@ -318,12 +318,12 @@ async def test_the_series_memory_comes_first(db_session: AsyncSession, world: Wo
     async def memory(_db: AsyncSession, _meeting: Meeting, speakers: Sequence[Speaker]) -> dict[int, PersonKey]:
         return {s.id: ("user", remembered) for s in speakers if s.label == "Alex Kim"}
 
-    speaker_service.register_series_memory(memory)
+    speaker_memory.register_memory(memory)
     try:
         meeting = await _meeting(db_session, world, "participant")
         await _import(db_session, world, meeting, ["Alex Kim"])
     finally:
-        speaker_service.unregister_series_memory(memory)
+        speaker_memory.unregister_memory(memory)
     speaker = (await _speakers_of(db_session, meeting))["Alex Kim"]
     assert _key(speaker) == ("user", remembered) and speaker.mapped_by == "series"
 
@@ -504,12 +504,12 @@ async def test_the_series_memory_is_checked_like_the_other_steps(db_session: Asy
     async def memory(_db: AsyncSession, _meeting: Meeting, speakers: Sequence[Speaker]) -> dict[int, PersonKey]:
         return {s.id: remembered[s.label] for s in speakers}
 
-    speaker_service.register_series_memory(memory)
+    speaker_memory.register_memory(memory)
     try:
         meeting = await _meeting(db_session, world)
         await _import(db_session, world, meeting, list(remembered))
     finally:
-        speaker_service.unregister_series_memory(memory)
+        speaker_memory.unregister_memory(memory)
     speakers = await _speakers_of(db_session, meeting)
     assert [_key(speakers[label]) for label in ("One", "Two", "Three")] == [None, None, None]
     assert _key(speakers["Four"]) == ("user", world.user("member").id) and speakers["Four"].mapped_by == "series"

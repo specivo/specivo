@@ -61,6 +61,92 @@ A code sent to the bot in a chat that is already connected is used up without co
 code also stops working when the person who made it loses **Manage conversations** in the project or
 their account is locked.
 
+## Who is who in a chat
+
+Specivo knows a sender by the account's id at the platform (`external_user_id`). The name and login
+are shown, but they never decide who somebody is: anybody can take a colleague's name. Each sender
+counts as one of:
+
+| Role | Who |
+|---|---|
+| `staff` | Mapped to a user who is a member of the project |
+| `client` | Everybody else, also a sender nobody mapped |
+| `bot` | An account the platform calls a bot |
+
+### Link your own chat account
+
+With a link you prove that a chat account is yours:
+
+1. Signed in to Specivo, make a code. An API key cannot do this, so use a login
+   token, which `POST /api/v1/auth/login/` returns, or a browser session:
+
+    ```bash
+    curl -X POST https://specivo.example.com/api/v1/users/me/chat-accounts/ \
+      -H "Authorization: Bearer $LOGIN_TOKEN"
+    ```
+
+    The code is shown once, works for one account, and expires after 30 minutes. A new code replaces
+    the one before.
+
+2. Send the code to the bot from your chat account, in a private message. Others read what you write
+   in a group, and the first account that sends the code gets the link.
+
+!!! warning
+    Never send the bot a code that somebody else gave you. It would link your chat account to *their*
+    Specivo user, and they could then read the chats you write in.
+
+From then on you are named in every chat of that source, and you become a member of the chats you
+write in, also of chats connected later. You are a plain member, never an owner, and you still need
+**View conversations** in the project to open a chat. The first link of an account also covers what it
+wrote before, except in chats where it was mapped to another person. If somebody removed you from a
+chat, the link does not bring you back.
+
+`GET /api/v1/users/me/chat-accounts/` lists your accounts, and
+`DELETE /api/v1/users/me/chat-accounts/{id}/` removes a link. Removing it also removes the memberships
+it gave you, but not one that a person gave you.
+
+The messages you wrote stay under your name. Whoever writes with the account after that is a new sender
+whom nobody mapped, because an account can change hands. So remove the link when you give an account
+away. A later link, yours or somebody else's, counts from the next message on: it does not cover what
+was written before it, also when the bot sends such a message late:
+what counts is the time the message was sent, so keep the clocks of the bot and the server right.
+
+A code takes effect at once in the projects the bot may send to at that moment, and elsewhere with your
+next message.
+
+An administrator can do the same for others, in every chat of the source. Setting a link needs a
+browser session, reading and removing links also work with an API key:
+
+| Call | Purpose |
+|---|---|
+| `GET /api/v1/conversation-sources/{id}/links/` | The linked accounts of a source |
+| `PUT /api/v1/conversation-sources/{id}/links/{external_user_id}/` with `{"user_id": 12}` | Link an account to a user, in place of the one before |
+| `DELETE /api/v1/conversation-sources/{id}/links/{external_user_id}/` | Remove the link |
+
+### Map people by hand
+
+A member of the chat with **Manage conversations** can say who a sender is.
+`GET /api/v1/projects/ACME/conversations/chat/7/people/` lists the people of the chat with their role.
+For a sender nobody mapped, it suggests people of the same name. That is a hint to check, not a proof.
+
+```bash
+curl -X PATCH https://specivo.example.com/api/v1/projects/ACME/conversations/chat/7/people/31/ \
+  -H "Authorization: Bearer $MY_KEY" -H "Content-Type: application/json" \
+  -d '{"external_name": "Dana Wong"}'
+```
+
+Send one of `user_id`, `user_login`, `external_participant_id` or `external_name`. An empty body says
+that the sender is nobody Specivo knows, and nothing maps them by itself until the account's link changes.
+
+- Mapping to a user makes the sender staff, if the user is a member of the project. It lets nobody
+  into the chat.
+- Mapping to an external participant is remembered: the same account is mapped by itself in the
+  other chats of the project when it next writes there, but not in other projects. In a chat that is
+  open to the whole project this needs another such chat to name the person already, so nobody known
+  only from closed chats is shown to everybody.
+- An external participant named only in a chat for its members is hidden from everybody who may not
+  open that chat.
+
 ## What the bot service sends
 
 Every call uses the API key of the source's service account. For any other account, administrators
@@ -74,6 +160,7 @@ included, the source does not exist there (404). `{chat}` is the chat's id at th
 | `GET /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | The bot's reading position |
 | `PUT /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | Move it |
 | `GET /api/v1/conversation-sources/{id}/chats/` | The connected chats |
+| `POST /api/v1/conversation-sources/{id}/links/` | Somebody sent a [link code](#link-your-own-chat-account): `external_user_id` and `link_code`, and if you like `display_name` and `username`. At most 30 calls a minute for each source |
 
 The conversation's title follows the platform's title until somebody renames the conversation in
 Specivo.
@@ -118,6 +205,9 @@ and, all optional, `filename`, `content_type`, `size` in bytes, `duration_ms`, `
 message keep 30,000 characters of it together. A search in the conversation looks
 at this text and the file name too. For a voice message, send the transcript as the message's `text`
 with `"text_origin": "transcription"`; without a transcript, send an empty `text` and the attachment.
+
+**Do not build a name from a message's words.** A chat's title, a sender's name and an attachment's file
+name stay when a message is deleted, so Specivo cannot remove the words a bot copied into them.
 
 ### Other events
 
@@ -170,9 +260,10 @@ The answer is 200 with one result per event, in the same order:
 | 404 | `chat_not_connected` | Ask for a connect code |
 | 404 | `not_found` | Wrong source or account, or the module is off |
 | 408 | `request_timeout` | The body took over a minute to arrive. Send it again |
+| 409 | `account_already_linked` | The account is linked to another user. They, or an administrator, remove that link first |
 | 409 | `conversation_paused`, `source_paused` | Keep the messages and try again later |
 | 413 | `batch_too_large` | Send smaller batches |
-| 422 | `too_many_events`, `connect_code_invalid` | Split the batch; ask for a new code |
+| 422 | `too_many_events`, `connect_code_invalid`, `link_code_invalid` | Split the batch; ask for a new code |
 | 429 | `rate_limit_exceeded`, `conversation_busy` | Wait for the seconds in `Retry-After`. `conversation_busy`: another call for the same chat is still running, so send one batch per chat at a time |
 
 The limit is 600 calls a minute for each source, see `CONVERSATION_INGEST_RATE_LIMIT_PER_MINUTE` in
@@ -222,5 +313,5 @@ attachments.
 ## What is recorded
 
 Each batch keeps the API key, the agent session and the person the account works for, or that it
-works for nobody. Setting up a source, connecting a chat, sending messages, deletions, edits that were not applied and refused calls are in
-the [security audit log](../install/audit-log.md#conversations), without any message text.
+works for nobody. Setting up a source, connecting a chat, mapping people, linking accounts, sending
+messages, deletions, edits that were not applied and refused calls are in the [security audit log](../install/audit-log.md#conversations), without any message text.

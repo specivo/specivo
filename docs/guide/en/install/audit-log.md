@@ -556,7 +556,10 @@ count is lost if its worker stops first; that is logged as a warning.
 |---|---|---|
 | `conversation_connected` | the person or agent who created the chat, or the bot that connected it | `kind`, `number`, `access`, `status`, `members` (how many); for a bot also `source_id`, `connect_code_id` and `connected_by` (the person who made the code) |
 | `conversation_updated` | whoever changed its title, access or status | the same without `members`, and `changed` (the names of the fields) |
-| `conversation_members_changed` | whoever changed the member list | `added`, `removed` and `role_changed` (user ids), `origin` (how the added ones came in: `person`) |
+| `conversation_members_changed` | whoever changed the member list; for a linked account the bot that sent the message or the code, the administrator who set the link, or whoever removed it | `added`, `removed` and `role_changed` (user ids), `origin` (`person`, or `verified_identity` for a [linked chat account](../integrations/chat-sources.md#link-your-own-chat-account)) |
+| `conversation_speaker_mapped` | the person or agent who said who a sender is | `number`, `speaker_id`, `target` (`user`, `external` or `none`), `target_id`, `mapped_by` |
+| `chat_account_linked` | the bot that passed on the code, or the administrator who set the link | `source_id`, `identity_id`, `user_id` (whose account it is), `by` (`code` or `administrator`) |
+| `chat_account_unlinked` | the user who removed the link, or an administrator | the same; `by` is `user` or `administrator` |
 | `conversation_deleted` | whoever deleted the chat | `kind`, `number`, `access`, `status` |
 | `conversation_passage_redacted` | the person who hid a message or a part of one, or the service account whose chat deleted a message that is hidden here | `number`, `passage_number`, `redaction_id`, `revision_id`, `whole`, `history_only`, `hidden_revisions` (a count), and `reason` (`source_deleted`) when the chat deleted it |
 | `conversation_passage_deleted` | the person or agent who deleted a message, or the service account whose chat deleted some | `number`, `numbers` (the messages), `mode` (`purge`: the text is gone; `hide`: administrators can still read it), `origin` (`person` or `source`); for a source also `source_id` |
@@ -566,7 +569,7 @@ count is lost if its worker stops first; that is logged as a warning.
 | `conversation_connect_code_created` | the person or agent who made a connect code | `connect_code_id`, `access` |
 | `conversation_ingested` | the service account that sent messages | `source_id`, `kind`, `number`, `mode`, how many events of the call were `stored`, `updated`, `duplicate`, `stale`, `invalid` and `dropped`, and `totals` (the same counts since the chat was connected) |
 | `conversation_edit_suppressed` | the service account whose edits were not applied, because somebody hid text in the messages | `source_id`, `kind`, `number`, `numbers` (the messages) |
-| `conversation_ingest_refused` | the account whose call was refused | `source_id`, `code` (`wrong_account`, `source_paused`, `module_off`, `ingest_not_permitted`, `conversation_paused` or `connect_code_invalid`), and the chat's `kind` and `number` when known |
+| `conversation_ingest_refused` | the account whose call was refused | `source_id`, `code` (`wrong_account`, `source_paused`, `module_off`, `ingest_not_permitted`, `conversation_paused`, `connect_code_invalid`, `link_code_invalid` or `account_already_linked`), and the chat's `kind` and `number` when known |
 
 `conversation_ingested` and `conversation_ingest_refused` are written at most once a minute per
 source, chat, account and code, `conversation_edit_suppressed` at most once a minute for the same

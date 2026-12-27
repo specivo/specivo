@@ -64,6 +64,7 @@ from specivo.conversations.schemas.ingest import (
     ReactionEvent,
 )
 from specivo.conversations.services import (
+    chat_identities,
     chat_text,
     ingest_access,
     ingest_batch,
@@ -112,6 +113,7 @@ async def ingest(
     parsed = [_parse(event) for event in events]
     good = [event for event in parsed if not isinstance(event, list)]
     now = datetime.now(UTC)
+    speakers, retired, periods = await ingest_batch.known_speakers(session, chat, good)
     batch = Batch(
         session=session,
         conversation=chat,
@@ -122,7 +124,9 @@ async def ingest(
         latest=now + CLOCK_AHEAD,
         oldest=now - OLDEST,
         keys=await ingest_batch.known_keys(session, chat.id, good),
-        speakers=await ingest_batch.known_speakers(session, chat.id, good),
+        speakers=speakers,
+        retired=retired,
+        periods=periods,
         threads=await ingest_batch.known_threads(session, chat.id, good),
     )
     known_numbers = {key.number for key in batch.keys.values() if key.number is not None}
@@ -130,6 +134,7 @@ async def ingest(
     reactions_last = sorted(enumerate(parsed), key=lambda item: isinstance(item[1], ReactionEvent))
     results = sorted([await _take(batch, index, event) for index, event in reactions_last], key=lambda r: r.index)
     await _finish(batch, row, results)
+    await chat_identities.settle(batch)
     await _audit(batch, mode, _counts(results))
     await ingest_hooks.after_ingest(session, chat, batch.stored, mode)
     gone = {m.passage_id for m in batch.removed}

@@ -12,7 +12,10 @@ truth, not a mirror.
   is no import of a file over it, split, merge, text edit or verify, and no
   passage cap (``reviewable`` False). Redaction works as in a meeting;
 - **audit and events**: a redaction is ``conversation_passage_redacted``, and
-  readers get ``conversation.updated`` with the changed field ``passages``.
+  readers get ``conversation.updated`` with the changed field ``passages``;
+- **people**: mapping a speaker by hand is ``conversation_speaker_mapped`` and
+  lets nobody in; an external participant only a ``members`` chat named goes
+  from the directory when it stops naming them.
 """
 
 from __future__ import annotations
@@ -35,12 +38,15 @@ from specivo.conversations.models.conversation import (
 )
 from specivo.conversations.policy import (
     EVENT_CONVERSATION_PASSAGE_REDACTED,
+    EVENT_CONVERSATION_SPEAKER_MAPPED,
+    EVENT_SPEAKER_MAPPED,
     EVENT_TRANSCRIPT_REDACTED,
     ExpectedAccess,
     TranscriptOwner,
     not_reviewable,
     register_policy,
 )
+from specivo.conversations.services import identity_memory
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -50,7 +56,10 @@ if TYPE_CHECKING:
 
 #: The passage services speak of a transcript; a chat's readers are told its passages changed.
 _FIELDS = {"transcript": "passages"}
-_EVENTS = {EVENT_TRANSCRIPT_REDACTED: EVENT_CONVERSATION_PASSAGE_REDACTED}
+_EVENTS = {
+    EVENT_TRANSCRIPT_REDACTED: EVENT_CONVERSATION_PASSAGE_REDACTED,
+    EVENT_SPEAKER_MAPPED: EVENT_CONVERSATION_SPEAKER_MAPPED,
+}
 
 
 @dataclass(slots=True)
@@ -169,7 +178,8 @@ class ChatPolicy:
         return False
 
     async def prune_external_people(self, session: AsyncSession, owner: TranscriptOwner, ids: Sequence[int]) -> None:
-        """Nothing: a chat does not name external people of its own."""
+        """Forget those no chat of the project names any more (``identity_memory.let_go``)."""
+        await identity_memory.let_go(session, _chat(owner), ids)
 
     async def expected_access(self, session: AsyncSession, conversation: Conversation) -> ExpectedAccess:
         """What the chat says itself: there is no other record it could have drifted from."""

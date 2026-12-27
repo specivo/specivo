@@ -180,6 +180,14 @@ class AuditEvent(StrEnum):
     # The members of a chat changed: the user ids ``added``, ``removed`` and ``role_changed``, and the
     # ``origin`` of the added ones; never a name.
     CONVERSATION_MEMBERS_CHANGED = "conversation_members_changed"
+    # A speaker of a chat was mapped by hand: ``number``, ``speaker_id``, ``target`` (``user``, ``external``
+    # or ``none``), ``target_id`` and ``mapped_by``; never a name or the account's id at the source.
+    CONVERSATION_SPEAKER_MAPPED = "conversation_speaker_mapped"
+    # An account of a source was verified to be a user's, or stopped being so: the source, ``identity_id``,
+    # ``user_id`` and ``by`` (``code``, ``user`` or ``administrator``); never a name, a code or the
+    # account's id at the source.
+    CHAT_ACCOUNT_LINKED = "chat_account_linked"
+    CHAT_ACCOUNT_UNLINKED = "chat_account_unlinked"
     # A chat message was redacted: as ``meeting_transcript_redacted``; never the text, an offset or a length.
     CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
     # Chat messages were deleted, by a person here (``origin`` ``person``) or in the chat (``source``, with
@@ -932,6 +940,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_UPDATED,
             AuditEvent.CONVERSATION_DELETED,
             AuditEvent.CONVERSATION_MEMBERS_CHANGED,
+            AuditEvent.CONVERSATION_SPEAKER_MAPPED,
+            AuditEvent.CHAT_ACCOUNT_LINKED,
+            AuditEvent.CHAT_ACCOUNT_UNLINKED,
             AuditEvent.CONVERSATION_PASSAGE_REDACTED,
             AuditEvent.CONVERSATION_PASSAGE_DELETED,
             AuditEvent.CONVERSATION_EDIT_SUPPRESSED,

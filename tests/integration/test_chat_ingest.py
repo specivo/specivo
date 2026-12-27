@@ -362,7 +362,7 @@ async def test_an_account_is_one_speaker_and_two_may_share_a_name(
         )
     ).all()
     assert [tuple(s) for s in speakers] == [
-        ("501", "Dana Wong", False, None),
+        ("501", "Dana W.", False, None),  # the name sent last
         ("502", "Dana Wong", False, None),
         ("503", "helper", True, None),
         ("66800000000", "Unknown sender", False, None),

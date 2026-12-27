@@ -54,11 +54,11 @@ ALLOWED: dict[str, CrossSchemaJoin] = {
         ),
     ),
     "external_participant_use": CrossSchemaJoin(
-        conv_tables=frozenset({"speakers"}),
+        conv_tables=frozenset({"speakers", "conversations", "conversation_members"}),
         core_tables=frozenset({"external_participants", "meetings"}),
         reason=(
-            "Whether an external participant is named by a transcript of a meeting the reader may (not) "
-            "open: part of the directory's visibility clause, which pages and counts in SQL."
+            "Whether an external participant is named by a transcript of a meeting, or by a chat, the reader "
+            "may (not) open: part of the directory's visibility clause, which pages and counts in SQL."
         ),
         later=(
             "Core keeps the ids of the external participants each conversation names (an outbox event when a "
