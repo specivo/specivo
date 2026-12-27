@@ -15,8 +15,9 @@ The row outlives the issue and the integration on purpose:
   moves on to it, and a row without an issue stays behind under the old id
   (``link_state = 'transferred'``, ``applied.moved_to`` the id of the moved
   row), so a late event of the old repository finds the moved row;
-- an issue deleted on the forge before it was mirrored leaves a row without
-  an issue (``deleted_on_forge``), so a late event does not create it;
+- an issue that was gone before it was mirrored leaves a marker, a row
+  without an issue and with ``applied.marks``, so a late event does not create
+  it. A mark counts only for the integration that set it;
 - disconnecting the repository sets ``integration_id`` to null, so
   reconnecting it finds the old links.
 

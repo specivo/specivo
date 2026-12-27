@@ -30,6 +30,8 @@ What an event does then:
 - **A deletion** replaces the text with a short note, whatever it is by then,
   and the comment is let go: no later event finds it. A deletion that comes
   before its comment leaves a row behind, so the comment is not added after it.
+  What the old repository of a transferred issue said about an id does not count
+  for a comment written after the transfer.
 - **An event that comes before its issue** waits: while a delivery that creates
   the issue waits, and else a few minutes. It never creates the issue.
 
@@ -165,7 +167,8 @@ async def _known(comment: _Comment) -> MirroredComment | None:
 
     When two rows of the second could be meant, also one without text, neither
     is taken. A row whose id was seen since the transfer is not taken either:
-    another id is another comment.
+    another id is another comment. A row the old repository made for the id of a
+    comment written after the transfer is about something else, and is let go.
     """
     event = comment.event
     rows = select(MirroredComment).where(MirroredComment.mirrored_issue_id == comment.link.id)
@@ -173,6 +176,10 @@ async def _known(comment: _Comment) -> MirroredComment | None:
     session = comment.work.session
     known: MirroredComment | None = await session.scalar(rows.where(MirroredComment.external_id == event.external_id))
     moved_at = _moved_at(comment)
+    if known is not None and known.known_since_move != moved_at and not _from_before_transfer(comment):
+        await session.delete(known)
+        await session.flush()
+        return None
     if known is None and _from_before_transfer(comment) and event.created_at is not None and event.author_id:
         meant = (
             await session.scalars(
@@ -314,6 +321,7 @@ async def _delete(comment: _Comment, known: MirroredComment | None) -> ProcessRe
                 known_since_move=_moved_at(comment),
             )
         )
+        await budget.spend(budget.COMMENT_MARKS, work.integration.id)
         if _from_before_transfer(comment):
             return updates.done(
                 f"A comment from before {work.ref} was transferred was deleted; no copy of it was found. "

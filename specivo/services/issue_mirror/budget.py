@@ -1,9 +1,9 @@
 """The hourly budgets of the issue mirror, and what happens to a delivery that has to wait.
 
 A repository may mirror so many new issues and so many new comments an hour,
-each counted apart in Valkey (``rl:<prefix>:<integration id>``). A delivery
-over the budget waits for its turn in the coming windows
-(:func:`wait_or_drop`).
+and leave as many marks for ones deleted before, each counted apart in Valkey
+(``rl:<prefix>:<integration id>``). A delivery over the budget waits for its
+turn in the coming windows (:func:`wait_or_drop`).
 """
 
 from __future__ import annotations
@@ -54,6 +54,9 @@ class Budget:
 
 
 ISSUES = Budget("issue_mirror", "issue_mirror_issues_per_hour", "issues")
+#: Marks for issues and comments that were gone before they were mirrored (``work.mark``, ``comments``).
+ISSUE_MARKS = Budget("issue_mirror_marks", "issue_mirror_issues_per_hour", "deletions of unknown issues")
+COMMENT_MARKS = Budget("issue_mirror_comment_marks", "issue_mirror_comments_per_hour", "deletions of unknown comments")
 COMMENTS = Budget("issue_mirror_comments", "issue_mirror_comments_per_hour", "comments")
 
 

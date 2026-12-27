@@ -43,21 +43,25 @@ from specivo.services.issue_mirror.intake import ACTION_TRANSFERRED
 from specivo.services.issue_mirror.settings import mirroring_enabled
 from specivo.services.issue_mirror.text import issue_url, mirror_host
 from specivo.services.issue_mirror.updates import (
+    REASON_ISSUE_DELETED,
     REASON_UNCHANGED,
     REASON_UPDATED,
     comment,
     done,
     moved_away,
     take_newest,
-    without_issue,
 )
 from specivo.services.issue_mirror.work import (
     FoundLink,
     MirrorWork,
     busy,
     find_link,
+    find_mark,
+    free_id,
+    is_marker,
     leave_behind,
     lock_issue,
+    mark,
     may_change,
     set_source_ref,
     waiting_delivery,
@@ -117,13 +121,16 @@ async def wait_for_old_repository(work: MirrorWork) -> ProcessResult | None:
     origin = work.event.moved_from
     if origin is None or await find_link(work, work.event.external_id) is not None:
         return None
-    found = await find_link(work, origin.external_id)
+    found = await _link_of(work, origin)
     if found is not None and found.link.link_state == LINK_ISSUE_DELETED and _is_about(found.link, origin):
-        await leave_behind(work, issue_deleted=True)
-        return without_issue(work, found.link)
+        return await _stays_deleted(work)
     owner = await _owner(work, found, origin) if found is not None else (await _connected(work, origin)).integration
     if owner is None or owner.id == work.integration.id or not mirroring_enabled(owner):
         return None
+    ended = await find_mark(work, owner, origin.external_id) if found is None else None
+    if ended is not None:
+        # The old repository has said all it will say about it.
+        return await _stays_deleted(work) if ended == LINK_ISSUE_DELETED else None
     age = utcnow() - work.received_at
     if age > _CONFIRM_WITHIN and (
         age > _CONFIRM_AT_MOST
@@ -134,6 +141,20 @@ async def wait_for_old_repository(work: MirrorWork) -> ProcessResult | None:
         utcnow() + _CONFIRM_RETRY,
         f"{work.ref} waits for the transfer event of its old repository.",
         reason=REASON_WAITS_FOR_TRANSFER,
+    )
+
+
+async def _link_of(work: MirrorWork, origin: ForgeIssueRef) -> FoundLink | None:
+    """The link of the old issue; not a marker this integration set, which says nothing about another repository."""
+    found = await find_link(work, origin.external_id)
+    return None if found is None or is_marker(found.link) else found
+
+
+async def _stays_deleted(work: MirrorWork) -> ProcessResult:
+    """The issue was deleted in Specivo under its old id: it does not come back under the new one."""
+    await mark(work, LINK_ISSUE_DELETED)
+    return done(
+        f"{work.ref} was mirrored before and its issue was deleted; it is not created again.", REASON_ISSUE_DELETED
     )
 
 
@@ -166,18 +187,21 @@ async def _owner(work: MirrorWork, found: FoundLink, origin: ForgeIssueRef) -> R
 async def settle_unknown(work: MirrorWork, *, creates: bool) -> bool:
     """For a ``transferred`` event of an unknown issue: True when nothing has to be created for it.
 
-    That is when the new issue is mirrored already, or, for an event that
-    does not create issues, will be by the new repository's own events. A row
-    under the old id says so to the events that still come.
+    That is when the new issue is mirrored already (or gone already, as its
+    own repository said), or, for an event that does not create issues, will
+    be by the new repository's own events. A mark under the old id says so to
+    the events that still come.
     """
     target = work.event.moved_to
     if target is None:
         return False
     if await find_link(work, target.external_id) is None:
-        follower = None if creates else (await _connected(work, target)).integration
+        follower = (await _connected(work, target)).integration
         if follower is None or follower.id == work.integration.id or not mirroring_enabled(follower):
             return False
-    await leave_behind(work)
+        if creates and await find_mark(work, follower, target.external_id) is None:
+            return False
+    await mark(work, LINK_TRANSFERRED)
     return True
 
 
@@ -263,15 +287,7 @@ async def _move(
     work: MirrorWork, link: MirroredIssue, target: ForgeIssueRef, integration: RepositoryIntegration | None
 ) -> bool:
     """Give *link* the new id and address and leave a row under the old id; False when the new id has a row."""
-    taken = await work.session.scalar(
-        select(MirroredIssue.id).where(
-            MirroredIssue.project_id == link.project_id,
-            MirroredIssue.provider == link.provider,
-            MirroredIssue.host == link.host,
-            MirroredIssue.external_id == target.external_id,
-        )
-    )
-    if taken is not None:
+    if not await free_id(work, target.external_id, integration):
         return False
     name = integration.current_repo_name if integration is not None else target.repo_full_name
     # Comments older than this were written in the old repository (``comments``).

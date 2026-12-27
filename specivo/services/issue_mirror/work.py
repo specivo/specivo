@@ -15,7 +15,8 @@ decides which link an integration may change, :func:`may_change`. A repository
 id only narrows it (known on both sides and different: refused); equal ids
 give no rights. An issue changes hands only when the integration that has it
 says so (:mod:`.transfers`), and the integration only writes to issues of its
-own project (:meth:`MirrorWork.owns`).
+own project (:meth:`MirrorWork.owns`). An event about an issue without a link
+may only leave a mark for its own integration (:func:`mark`).
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Exists, exists, func, select, update
+from sqlalchemy import ColumnElement, Exists, and_, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,7 +34,7 @@ from specivo.hooks.providers import ForgeIssueEvent, provider_label
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import (
     LINK_DELETED_ON_FORGE,
-    LINK_ISSUE_DELETED,
+    LINK_LINKED,
     LINK_TRANSFERRED,
     MirroredIssue,
 )
@@ -49,8 +50,11 @@ from specivo.models.repository import (
 from specivo.models.user import User
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import applied as mirror_applied
+from specivo.services.issue_mirror import budget
 from specivo.services.issue_mirror import text as mirror_text
 from specivo.services.issue_mirror.intake import ACTION_DELETED
+
+_LINK_KEY = ["project_id", "provider", "host", "external_id"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +129,7 @@ def busy(message: str) -> AppError:
 def may_change(integration: RepositoryIntegration, link: MirroredIssue) -> bool:
     """Whether deliveries of *integration* may change *link* (module docstring).
 
+    - A marker (:func:`mark`) concerns the integrations that set it, and is no link.
     - Never, when both repository ids are known and differ.
     - The integration that follows the link may.
     - Another one may only take over a link that is free and is about the
@@ -132,6 +137,8 @@ def may_change(integration: RepositoryIntegration, link: MirroredIssue) -> bool:
       follows (its repository was disconnected), and one its integration gave
       away to a repository that was not connected then.
     """
+    if is_marker(link):
+        return mark_of(integration, link) is not None
     if None not in (integration.external_repo_id, link.external_repo_id) and (
         integration.external_repo_id != link.external_repo_id
     ):
@@ -148,10 +155,10 @@ async def find_link(work: MirrorWork, external_id: str) -> FoundLink | None:
 
     Asked twice before it says None: a transfer that commits while this waits
     for the lock gives the row another id, and only a new statement sees the
-    row it left behind.
+    row it left behind. A marker other integrations set is nothing to this one.
     """
     row = await _lock_row(work, external_id) or await _lock_row(work, external_id)
-    if row is None:
+    if row is None or (is_marker(row) and mark_of(work.integration, row) is None):
         return None
     foreign = not may_change(work.integration, row)
     moved_to = (row.applied or {}).get(mirror_applied.MOVED_TO)
@@ -177,28 +184,95 @@ async def _lock_row(work: MirrorWork, external_id: str) -> MirroredIssue | None:
     return row
 
 
-async def leave_behind(work: MirrorWork, *, moved_to: int | None = None, issue_deleted: bool = False) -> None:
-    """Keep the forge id of the event at hand in a row without an issue.
+def mark_of(integration: RepositoryIntegration, link: MirroredIssue) -> str | None:
+    """How *integration* said the forge issue of the marker *link* ended (a link state); None when it said nothing."""
+    marks = (link.applied or {}).get(mirror_applied.MARKS) or {}
+    state: str | None = marks.get(str(integration.id))
+    return state
 
-    After a transfer *moved_to* is the row that moved on; None when the new
-    issue has a link of its own, and the old id only says that its issue is
-    gone. With *issue_deleted* the id stands for an issue deleted in Specivo.
+
+async def find_mark(work: MirrorWork, integration: RepositoryIntegration, external_id: str) -> str | None:
+    """:func:`mark_of` another *integration* of the project for the forge id, on the locked row."""
+    row = await _lock_row(work, external_id)
+    return None if row is None else mark_of(integration, row)
+
+
+async def leave_behind(work: MirrorWork, *, moved_to: int) -> None:
+    """Keep the forge id of a transferred issue, whose link was moved, pointing at the row *moved_to*."""
+    await work.session.execute(
+        _row_without_issue(work, LINK_TRANSFERRED, {mirror_applied.MOVED_TO: moved_to}).on_conflict_do_nothing(
+            index_elements=_LINK_KEY
+        )
+    )
+
+
+async def mark(work: MirrorWork, state: str) -> None:
+    """Remember for the integration at hand that no issue is to be created for the forge id of its event.
+
+    *state* says why. Nothing in the event proves that the id is about the
+    integration's repository, so a mark speaks for that integration only: it
+    joins the marks of others, and a :func:`claim` by another one replaces the row.
+    A row that has or had an issue is left as it is. A new mark spends the
+    hourly budget, else a made-up id costs its sender nothing.
     """
-    if issue_deleted:
-        await _keep_id(work, LINK_ISSUE_DELETED, {})
-    elif moved_to is None:
-        await _keep_id(work, LINK_TRANSFERRED, {mirror_applied.GONE: True})
-    else:
-        await _keep_id(work, LINK_TRANSFERRED, {mirror_applied.MOVED_TO: moved_to})
+    marks = {str(work.integration.id): state}
+    stmt = _row_without_issue(work, state, {mirror_applied.MARKS: marks}, integration_id=None)
+    old = MirroredIssue.applied[mirror_applied.MARKS]
+    made = await work.session.scalar(
+        stmt.on_conflict_do_update(
+            index_elements=_LINK_KEY,
+            set_={
+                "applied": func.jsonb_build_object(
+                    mirror_applied.MARKS, old.op("||")(stmt.excluded.applied[mirror_applied.MARKS])
+                )
+            },
+            where=and_(_is_marker(), old.op("?")(str(work.integration.id)).is_(False)),
+        ).returning(MirroredIssue.id)
+    )
+    if made is not None:
+        await budget.spend(budget.ISSUE_MARKS, work.integration.id)
+
+
+async def claim(work: MirrorWork, values: dict[str, Any]) -> int | None:
+    """Insert the link row of a new issue, or take over a marker the integration did not set; its id.
+
+    None when the forge id has a row that counts for the integration. Waits
+    for a transaction that writes the same row.
+    """
+    stmt = pg_insert(MirroredIssue).values(values)
+    kept = {column: stmt.excluded[column] for column in values}
+    link_id: int | None = await work.session.scalar(
+        stmt.on_conflict_do_update(
+            index_elements=_LINK_KEY,
+            set_={**kept, "link_state": LINK_LINKED, "created_at": func.now()},
+            where=and_(
+                _is_marker(),
+                MirroredIssue.applied[mirror_applied.MARKS].op("?")(str(work.integration.id)).is_(False),
+            ),
+        ).returning(MirroredIssue.id)
+    )
+    return link_id
+
+
+async def free_id(work: MirrorWork, external_id: str, integration: RepositoryIntegration | None) -> bool:
+    """Whether a transferred link may take the forge id; a marker *integration* did not set makes way."""
+    row = await _lock_row(work, external_id)
+    if row is None:
+        return True
+    if not is_marker(row) or (integration is not None and mark_of(integration, row) is not None):
+        return False
+    await work.session.delete(row)
+    await work.session.flush()
+    return True
 
 
 async def remember_deleted(work: MirrorWork) -> None:
-    """Keep the forge id of an issue deleted on the forge before it was mirrored, so no late event creates it.
+    """:func:`mark` an issue deleted on the forge before it was mirrored, so no late event creates it.
 
     What waits for that issue is ended without its text. A row a worker holds
-    is left to it: it finds the link.
+    is left to it: it finds the mark.
     """
-    await _keep_id(work, LINK_DELETED_ON_FORGE, {})
+    await mark(work, LINK_DELETED_ON_FORGE)
     waiting = (
         select(RepositoryDelivery.id)
         .where(
@@ -220,22 +294,30 @@ async def remember_deleted(work: MirrorWork) -> None:
     )
 
 
-async def _keep_id(work: MirrorWork, link_state: str, applied: dict[str, Any]) -> None:
-    """A link row without an issue for the forge id of the event at hand, unless the id has a row."""
-    stmt = pg_insert(MirroredIssue).values(
-        project_id=work.integration.project_id,
-        integration_id=work.integration.id,
-        provider=work.integration.provider,
-        host=work.host,
-        external_repo_id=work.integration.external_repo_id,
-        external_id=work.event.external_id,
-        external_number=work.event.number,
-        repo_full_name=work.integration.current_repo_name,
-        link_state=link_state,
-        applied=applied,
-    )
-    await work.session.execute(
-        stmt.on_conflict_do_nothing(index_elements=["project_id", "provider", "host", "external_id"])
+def is_marker(link: MirroredIssue) -> bool:
+    """Whether *link* is not a link, only the marks of integrations (:func:`mark`)."""
+    return mirror_applied.MARKS in (link.applied or {})
+
+
+def _is_marker() -> ColumnElement[bool]:
+    return MirroredIssue.issue_id.is_(None) & MirroredIssue.applied.op("?")(mirror_applied.MARKS)
+
+
+def _row_without_issue(work: MirrorWork, link_state: str, applied: dict[str, Any], **values: Any) -> Any:
+    return pg_insert(MirroredIssue).values(
+        {
+            "project_id": work.integration.project_id,
+            "integration_id": work.integration.id,
+            "provider": work.integration.provider,
+            "host": work.host,
+            "external_repo_id": work.integration.external_repo_id,
+            "external_id": work.event.external_id,
+            "external_number": work.event.number,
+            "repo_full_name": work.integration.current_repo_name,
+            "link_state": link_state,
+            "applied": applied,
+            **values,
+        }
     )
 
 

@@ -341,7 +341,7 @@ class TestUnknownIssue:
             None,
             None,
         )
-        assert link.applied == {}
+        assert link.applied == {"marks": {str(integration.id): "deleted_on_forge"}}
         payloads = await db_session.scalars(select(RepositoryDelivery.payload))
         assert [payload for payload in payloads if payload is not None] == []
 

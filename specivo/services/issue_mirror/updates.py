@@ -45,7 +45,9 @@ from specivo.services.issue_mirror.work import (
     FoundLink,
     MirrorWork,
     git_and_project,
+    is_marker,
     lock_issue,
+    mark_of,
     open_to_everybody,
     set_source_ref,
 )
@@ -70,9 +72,10 @@ def done(detail: str, reason: str) -> ProcessResult:
 
 def without_issue(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
     """The answer when the link has no issue: transferred away, or deleted on the forge first, or deleted here."""
-    if (link.applied or {}).get(mirror_applied.GONE):
+    mark = mark_of(work.integration, link)
+    if mark == LINK_TRANSFERRED or (link.applied or {}).get(mirror_applied.GONE):
         return done(f"{work.ref} was transferred to another repository.", REASON_UNCHANGED)
-    if link.link_state == LINK_DELETED_ON_FORGE:
+    if mark == LINK_DELETED_ON_FORGE:
         return done(f"{work.ref} was deleted on the forge before it was mirrored.", REASON_UNCHANGED)
     return done(
         f"{work.ref} was mirrored before and its issue was deleted; it is not created again.", REASON_ISSUE_DELETED
@@ -108,7 +111,7 @@ async def apply_change(work: MirrorWork, found: FoundLink) -> ProcessResult:
 
     if (refused := no_say(work, found)) is not None:
         return refused
-    if found.link.issue_id is None and found.link.link_state == LINK_DELETED_ON_FORGE:
+    if is_marker(found.link):
         return without_issue(work, found.link)
     if work.event.action == intake.ACTION_TRANSFERRED:
         return await transfers.follow_event(work, found)

@@ -19,6 +19,8 @@ a team edit.
 A row can hold more keys. ``moved_to`` marks a row left behind under the
 old forge id of a transferred issue; it is the id of the row that moved on.
 ``gone`` marks a link whose issue went to a repository Specivo does not name.
+``marks`` makes the row a marker, not a link: per integration id, how that
+integration said the forge issue ended before it was mirrored.
 ``moved_at`` is when the forge issue of a link that moved along was transferred.
 """
 
@@ -39,6 +41,7 @@ LATEST = "latest"
 MOVED_TO = "moved_to"
 GONE = "gone"
 MOVED_AT = "moved_at"
+MARKS = "marks"
 
 
 def fingerprint(value: str | None) -> str:

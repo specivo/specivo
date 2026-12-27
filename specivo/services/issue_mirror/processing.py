@@ -12,12 +12,12 @@ delivery row already locked. In order:
    (:mod:`.updates`, :mod:`.transfers`) and the rest is skipped. A change to
    an unknown issue goes on and creates it, but only when it was opened after
    mirroring was turned on (``issue_mirror_since``). The deletion of an
-   unknown issue creates nothing; its forge id is kept, so no late event
-   creates the issue either. An ``opened`` event
+   unknown issue creates nothing; its forge id is marked, so no late event of
+   the same integration creates the issue either. An ``opened`` event
    creates the issue whatever its age, and never changes an existing one;
 3. ``$git`` holds ``add_issues`` in the project; else a permanent error;
-4. **the claim**: ``INSERT INTO mirrored_issues ... ON CONFLICT DO NOTHING
-   RETURNING id`` on ``(project_id, provider, host, external_id)``. At READ
+4. **the claim**: ``INSERT INTO mirrored_issues ... ON CONFLICT ...
+   RETURNING id`` (:func:`.work.claim`) on ``(project_id, provider, host, external_id)``. At READ
    COMMITTED a second delivery of the same issue waits on the unique index
    until the first commits, then finds the row and stops ("already
    mirrored"); if the first rolled back, the second goes on. A link whose
@@ -55,7 +55,6 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import AppError, ValidationError
@@ -89,6 +88,7 @@ from specivo.services.issue_mirror.work import (
     MirrorWork,
     add_source_ref,
     busy,
+    claim,
     find_link,
     git_and_project,
     lock_issue,
@@ -226,7 +226,7 @@ async def _create(work: MirrorWork, block: IssueMirrorSettings) -> ProcessResult
     session, integration, event = work.session, work.integration, work.event
     git, project = await git_and_project(session, integration)
     facts = mirror_text.facts(event, work.host, integration.current_repo_name)
-    link_id = await _claim(session, integration, event, facts)
+    link_id = await _claim(work, facts)
     if link_id is None:
         found = await find_link(work, event.external_id)
         if found is None:
@@ -304,16 +304,12 @@ def _detail(key: str, ref: str, *, unassigned: bool, url_differed: bool) -> str:
     return " ".join(parts)
 
 
-async def _claim(
-    session: AsyncSession,
-    integration: RepositoryIntegration,
-    event: ForgeIssueEvent,
-    facts: mirror_text.MirrorFacts,
-) -> int | None:
-    """Insert the link row; its id, or None when the issue was mirrored into this project before."""
-    stmt = (
-        pg_insert(MirroredIssue)
-        .values(
+async def _claim(work: MirrorWork, facts: mirror_text.MirrorFacts) -> int | None:
+    """Claim the link row (:func:`~.work.claim`); its id, or None when the issue was mirrored here before."""
+    integration, event = work.integration, work.event
+    return await claim(
+        work,
+        dict(
             project_id=integration.project_id,
             integration_id=integration.id,
             provider=integration.provider,
@@ -333,11 +329,8 @@ async def _claim(
                     mirror_applied.DESCRIPTION: mirror_text.description(event, facts.url, integration.provider),
                 }
             ),
-        )
-        .on_conflict_do_nothing(index_elements=["project_id", "provider", "host", "external_id"])
-        .returning(MirroredIssue.id)
+        ),
     )
-    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def _already_mirrored(work: MirrorWork, found: FoundLink) -> ProcessResult:

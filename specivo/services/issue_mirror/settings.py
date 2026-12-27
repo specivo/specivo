@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
@@ -43,6 +43,7 @@ from specivo.models.repository import MIRROR_EVENTS, RepositoryIntegration
 from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings, RepositorySettings
 from specivo.services import repository_delivery_retry as retry
+from specivo.services.issue_mirror import applied as mirror_applied
 from specivo.services.issue_mirror import interim
 
 #: Providers whose ``parse_issue`` is implemented: the only ones that can mirror issues.
@@ -136,6 +137,7 @@ async def restart(session: AsyncSession, integration: RepositoryIntegration) -> 
     """Another repository is connected now: what was opened there before is not new, and the old links are let go.
 
     The old repository can be connected again and follow them (``work.may_change``).
+    Marks it left (``work.mark``) are about the old repository and go.
     """
     if integration.issue_mirror_since is not None:
         integration.issue_mirror_since = utcnow()
@@ -144,6 +146,17 @@ async def restart(session: AsyncSession, integration: RepositoryIntegration) -> 
         update(MirroredIssue)
         .where(MirroredIssue.integration_id == integration.id)
         .values(integration_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    marks = MirroredIssue.applied[mirror_applied.MARKS]
+    await session.execute(
+        update(MirroredIssue)
+        .where(
+            MirroredIssue.project_id == integration.project_id,
+            MirroredIssue.issue_id.is_(None),
+            marks.op("?")(str(integration.id)),
+        )
+        .values(applied=func.jsonb_build_object(mirror_applied.MARKS, marks.op("-")(str(integration.id))))
         .execution_options(synchronize_session=False)
     )
 

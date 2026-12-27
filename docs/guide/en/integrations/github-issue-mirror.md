@@ -56,8 +56,9 @@ again when it holds GitHub's text. The issue in the REST API lists such fields i
 
 A change to an issue Specivo does not know yet creates it, if the issue was opened after mirroring
 was turned on. Changes to older issues are ignored. The deletion of an issue Specivo does not have
-is ignored too: no issue is created, not even when an older delivery arrives after it. Deliveries may arrive late or twice; an older
-one never undoes a newer one.
+is ignored too: no issue is created, not even when an older delivery of the same repository arrives
+after it. Such a deletion never stops another connected repository's issue. Deliveries may arrive
+late or twice; an older one never undoes a newer one.
 
 An issue deleted in Specivo stays deleted, whatever happens on GitHub. An issue moved to another
 Specivo project is no longer changed: mirroring was turned on for its old project only.
@@ -289,6 +290,8 @@ treats the title, the description and copied comments as someone else's text:
   GitHub later to mirror it.
 - **One issue per GitHub issue.** A second delivery of the same GitHub issue is not mirrored twice.
   Redelivering a delivery that was already processed changes nothing.
+- **Deletions of issues and comments Specivo does not have** are counted apart too, up to the same
+  two numbers an hour. Further ones wait.
 - **Changes to issues** have a limit of their own per repository, as large as the one for other
   deliveries (`GIT_HOOK_RATE_LIMIT_PER_MINUTE`), so someone who edits an issue over and over does
   not hold up pushes and new issues. New and edited comments have another, and deleted comments
