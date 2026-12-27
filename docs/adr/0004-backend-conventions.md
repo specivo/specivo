@@ -125,7 +125,8 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   `is_visible`, `visible_ids`): module, key limit, view permission, members or author, and an agent's
   person. The services that list passages, history, redactions and speakers trust that check and make
   none. Anyone else gets 404, and lists and totals leave the conversation out. Writes add `guard`,
-  `recheck_under_lock` and `person_opens`.
+  `recheck_under_lock` and `person_opens`. A chat's owners and its `access` are changed only by an owner or
+  an administrator (`require_owner`, under the lock; an agent and its person each have to be one).
 - **Policies.** What differs between kinds is a policy object (`policy.py`): `meeting` lives in core, `chat`
   in the package (`chat_policy.py`), since a chat owns itself.
 - **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and
