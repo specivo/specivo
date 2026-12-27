@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
@@ -279,6 +279,115 @@ async def test_the_last_owner_stays(client: AsyncClient, world: World) -> None:
     assert [(m["user"]["id"], m["role"]) for m in handed.json()["members"]] == [(world.user("participant").id, "owner")]
     # The author opens the chat also when no longer a member.
     assert (await call(client, world, "author", "GET", chat(world, 1))).status_code == 200
+
+
+async def _attempts(client: AsyncClient, world: World, who: str, number: int = 1) -> dict[str, int]:
+    """What *who* may do in a chat owned by ``author`` with the members ``deleter`` and ``participant``.
+
+    Refused changes only: one that succeeds changes the chat.
+    """
+    author, deleter = _member(world, "author", "owner"), _member(world, "deleter")
+    participant = _member(world, "participant")
+    promoted = _member(world, "participant", "owner")
+    lists = {
+        "remove an owner": [deleter, promoted],
+        "demote an owner": [_member(world, "author"), deleter, promoted],
+        "make an owner": [author, deleter, promoted],
+        "add an owner": [author, deleter, participant, _member(world, "member", "owner")],
+        "leave no owner": [deleter, participant],
+    }
+    out = {name: (await _put(client, world, who, number, members)).status_code for name, members in lists.items()}
+    version = (await call(client, world, who, "GET", chat(world, number))).json()["lock_version"]
+    body = {"access": "project", "lock_version": version}
+    out["open to the project"] = (await call(client, world, who, "PATCH", chat(world, number), json=body)).status_code
+    return out
+
+
+async def test_a_member_who_is_no_owner_keeps_the_rest_of_the_rights(client: AsyncClient, world: World) -> None:
+    """``deleter`` holds the manage permission and is a plain member."""
+    made = await create_chat(client, world, members=["deleter", "participant"])
+    assert set((await _attempts(client, world, "deleter")).values()) == {403}
+    after = (await call(client, world, "author", "GET", chat(world, 1))).json()
+    assert (after["members"], after["access"]) == (made["members"], "members")
+
+    author, deleter = _member(world, "author", "owner"), _member(world, "deleter")
+    for members in ([author, deleter], [author, deleter, _member(world, "member")]):
+        assert (await _put(client, world, "deleter", 1, members)).status_code == 200
+    version = (await call(client, world, "deleter", "GET", chat(world, 1))).json()["lock_version"]
+    # The access may be sent along unchanged.
+    body = {"title": "Renamed", "status": "archived", "access": "members", "lock_version": version}
+    changed = await call(client, world, "deleter", "PATCH", chat(world, 1), json=body)
+    assert (changed.status_code, changed.json()["title"]) == (200, "Renamed")
+
+
+@pytest.mark.parametrize("who", ["author", "admin"])
+async def test_owners_and_administrators_change_owners_and_access(client: AsyncClient, world: World, who: str) -> None:
+    await create_chat(client, world, members=["deleter"])
+    both = [_member(world, "author", "owner"), _member(world, "deleter", "owner")]
+    assert (await _put(client, world, who, 1, both)).status_code == 200
+    handed = await _put(client, world, who, 1, [_member(world, "deleter", "owner")])
+    assert handed.status_code == 200
+    # The author still opens the chat, but is no owner any more.
+    version = handed.json()["lock_version"]
+    body = {"access": "project", "lock_version": version}
+    resp = await call(client, world, who, "PATCH", chat(world, 1), json=body)
+    assert resp.status_code == (403 if who == "author" else 200)
+
+
+async def test_a_chat_without_owners_is_left_to_administrators(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await create_chat(client, world, members=["deleter", "participant"])
+    row = await chat_row(db_session, world, 1)
+    await db_session.execute(
+        delete(ConversationMember).where(
+            ConversationMember.conversation_id == row.id, ConversationMember.role == "owner"
+        )
+    )
+    row.author_id = None  # what deleting the author's account leaves
+    await db_session.commit()
+    deleter, participant = _member(world, "deleter"), _member(world, "participant")
+    own = await _put(client, world, "deleter", 1, [_member(world, "deleter", "owner"), participant])
+    assert own.status_code == 403
+    assert (await _put(client, world, "deleter", 1, [deleter])).status_code == 200  # plain members still move
+    fixed = await _put(client, world, "admin", 1, [_member(world, "deleter", "owner")])
+    assert fixed.status_code == 200
+    assert [(m["user"]["id"], m["role"]) for m in fixed.json()["members"]] == [(world.user("deleter").id, "owner")]
+
+
+async def test_a_deactivated_owner_can_be_replaced_by_an_administrator(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    await create_chat(client, world, members=["deleter"])
+    world.user("author").status = "locked"
+    await db_session.commit()
+    wanted = [_member(world, "deleter", "owner")]
+    assert (await _put(client, world, "deleter", 1, wanted)).status_code == 403
+    assert (await _put(client, world, "admin", 1, wanted)).status_code == 200
+
+
+async def test_the_owner_right_is_read_again_under_the_lock(
+    client: AsyncClient, db_session: AsyncSession, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from specivo.conversations import access
+
+    await create_chat(client, world, members=["deleter"])
+    row = await chat_row(db_session, world, 1)
+    real = access.lock
+
+    async def demoted_meanwhile(session, conversation):
+        locked = await real(session, conversation)
+        await session.execute(
+            update(ConversationMember)
+            .where(ConversationMember.conversation_id == row.id, ConversationMember.user_id == world.user("author").id)
+            .values(role="member")
+        )
+        return locked
+
+    version = (await call(client, world, "author", "GET", chat(world, 1))).json()["lock_version"]
+    monkeypatch.setattr(access, "lock", demoted_meanwhile)
+    body = {"access": "project", "lock_version": version}
+    assert (await call(client, world, "author", "PATCH", chat(world, 1), json=body)).status_code == 403
 
 
 async def test_a_member_list_needs_its_version(client: AsyncClient, world: World) -> None:

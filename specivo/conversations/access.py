@@ -32,6 +32,10 @@ agent must not leave its person outside, 403). A write that only an agent's
 person stopped is 404 and audited without naming the conversation
 (:func:`audit_hidden_write`).
 
+Who the owners are and who may open the chat (``access``) is for its owners
+and administrators (:func:`require_owner`, 403), whatever else the manage
+permission allows. An author who is no longer an owner has no such right.
+
 Refs are ``chat:ACME/7`` and ``mail:ACME/3`` (:func:`parse_ref`,
 :func:`format_ref`); a meeting's conversation has none, it is reached through
 the meeting.
@@ -55,6 +59,7 @@ from specivo.conversations.models.conversation import (
     KIND_EMAIL,
     KIND_MEETING,
     KINDS,
+    ROLE_OWNER,
     Conversation,
     ConversationMember,
 )
@@ -273,6 +278,29 @@ async def recheck_under_lock(
         raise PermissionDeniedError(_("You no longer have permission to change this conversation"))
     await ports.access().require_write(session, actor, locked.project_id, permission)
     return locked
+
+
+async def require_owner(session: AsyncSession, actor: User, permission: str, conversation: Conversation) -> None:
+    """Under the lock: *actor*, and an agent's person, are each an owner of *conversation* or an administrator (403).
+
+    An administrator always passes, so a chat whose owners are gone stays
+    manageable. When only the agent's person fails, the refusal is audited.
+    """
+    owners = set(
+        await session.scalars(
+            select(ConversationMember.user_id).where(
+                ConversationMember.conversation_id == conversation.id, ConversationMember.role == ROLE_OWNER
+            )
+        )
+    )
+    grants = await ports.access().grants(session, actor, conversation.kind)
+    mine, *others = [grant.admin or grant.user_id in owners for grant in grants]
+    if not mine:
+        raise PermissionDeniedError(
+            _("Only an owner of the conversation or an administrator may change its owners or its access")
+        )
+    if not all(others):
+        await refuse_for_person(session, actor, permission, conversation.project_id)
 
 
 async def person_opens(session: AsyncSession, actor: User, permission: str, conversation: Conversation) -> None:

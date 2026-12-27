@@ -10,7 +10,8 @@ acting for a person opens only what that person may open too
 (``specivo.conversations.access``).
 
 Writes need ``manage_conversations`` (deleting: ``delete_conversations``) and
-answer 403 without it. Redacting needs a signed-in session besides (403
+answer 403 without it. Changing who the owners are, or a chat's ``access``,
+is for its owners and administrators (403). Redacting needs a signed-in session besides (403
 ``api_key_not_allowed`` for any API key); what was hidden is shown only to a
 signed-in global or project administrator who may open the chat.
 
@@ -205,7 +206,9 @@ async def replace_members(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> ConversationOut:
-    """Replace the whole member list; 422 without an owner in it. Members shown as "Someone" stay."""
+    """Replace the whole member list; 422 when the last owner would go, 403 when somebody who is
+    neither an owner nor an administrator changes the owners. Members shown as "Someone" stay.
+    """
     project, chat = await find_chat(
         db, project_key, number, current_user, Permission.MANAGE_CONVERSATIONS, request=request
     )

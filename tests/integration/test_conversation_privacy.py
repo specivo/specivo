@@ -320,6 +320,35 @@ async def test_an_agent_cannot_remove_its_person_or_shut_them_out(
     assert (await call(client, world, "author", "GET", chat(world, both["number"]))).status_code == 200
 
 
+async def test_an_agent_changes_owners_only_when_it_and_its_person_are_owners(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    def people(**roles: str) -> list[dict]:
+        return [{"user_id": world.user(name).id, "role": role} for name, role in roles.items()]
+
+    async def try_as_agent(number: int) -> tuple[int, str | None]:
+        version = (await call(client, world, "author", "GET", chat(world, number))).json()["lock_version"]
+        body = {"access": "project", "lock_version": version}
+        resp = await call(client, world, "agent_for_author", "PATCH", chat(world, number), json=body)
+        return resp.status_code, resp.json()["errors"][0]["code"] if resp.status_code != 200 else None
+
+    cases = [
+        ({"deleter": "owner", "author": "member", "agent_for_author": "owner"}, (403, "on_behalf_of_not_permitted")),
+        ({"deleter": "owner", "author": "owner", "agent_for_author": "member"}, (403, "permission_denied")),
+        ({"deleter": "owner", "author": "owner", "agent_for_author": "owner"}, (200, None)),
+    ]
+    for roles, expected in cases:
+        made = await create_chat(client, world, "deleter")
+        body = {"members": people(**roles), "lock_version": made["lock_version"]}
+        listed = await call(client, world, "deleter", "PUT", chat(world, made["number"], "members/"), json=body)
+        assert listed.status_code == 200, listed.text
+        await forget_audit_throttle()
+        before = len(await _refusals(db_session))
+        assert await try_as_agent(made["number"]) == expected
+        audited = len(await _refusals(db_session)) - before
+        assert audited == (1 if expected[1] == "on_behalf_of_not_permitted" else 0)
+
+
 # ---------------------------------------------------------------------------
 # Redaction
 # ---------------------------------------------------------------------------
