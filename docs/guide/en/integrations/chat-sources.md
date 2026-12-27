@@ -4,10 +4,6 @@ A chat source is a bot service that sends the messages of a group chat to Speciv
 a conversation of a project. Specivo does not talk to the chat platform and never holds the bot's
 token there. The service does that, and sends what it receives through the REST API on this page.
 
-!!! note
-    This version stores new messages and edits of their text. Deleted messages, attachments, threads
-    and reactions are not accepted yet.
-
 ## Set up a source
 
 An administrator does this once per bot service:
@@ -33,7 +29,7 @@ curl -X POST https://specivo.example.com/api/v1/conversation-sources/ \
 | `service_account_id` | The only account that may send for this source |
 | `settings.default_access` | Who may open a chat whose connect code does not say: `members` (default) or `project` |
 | `settings.require_notice` | Whether a chat has to be told that it is recorded. Default `true`. The bot is told this setting; Specivo does not check it yet |
-| `settings.on_source_delete` | What happens to a message deleted in the chat: `purge` (default) or `hide`. Has no effect yet |
+| `settings.on_source_delete` | What happens to a message deleted in the chat: `purge` (default) or `hide`, see [Edits and deletions](#edits-and-deletions) |
 
 `GET /api/v1/conversation-sources/` lists the sources. `PATCH /api/v1/conversation-sources/{id}/`
 with the current `lock_version` changes one. `"status": "paused"` stops it: everything the bot tries
@@ -59,7 +55,7 @@ project.
 
 2. The person sends the code to the bot in the chat.
 3. The bot reports the chat with the code, and Specivo creates the conversation. The person who made
-   the code is its author and first member.
+   the code is its author and first owner.
 
 A code sent to the bot in a chat that is already connected is used up without connecting anything. A
 code also stops working when the person who made it loses **Manage conversations** in the project or
@@ -74,7 +70,7 @@ included, the source does not exist there (404). `{chat}` is the chat's id at th
 | Call | Purpose |
 |---|---|
 | `PUT /api/v1/conversation-sources/{id}/chats/{chat}/` | What the platform says about the chat: `title`, `type`, `can_read_all`, `member_count`, and `connect_code` the first time. 201 when this connected the chat, otherwise 200. Without a code, an unknown chat is `404 chat_not_connected` |
-| `POST /api/v1/conversation-sources/{id}/chats/{chat}/events/` | A batch of messages |
+| `POST /api/v1/conversation-sources/{id}/chats/{chat}/events/` | A batch of events: messages and what happens to them |
 | `GET /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | The bot's reading position |
 | `PUT /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | Move it |
 | `GET /api/v1/conversation-sources/{id}/chats/` | The connected chats |
@@ -105,14 +101,43 @@ Specivo.
 | Field | Meaning |
 |---|---|
 | `mode` | `live` (default), or `backfill` for older history |
-| `type` | `message` |
+| `type` | `message`. The other types are [below](#other-events) |
 | `external_id` | The message's id, unique in the chat. A string of up to 200 characters |
 | `version` | `0` for the first form. An edit is the same event, complete, with a higher number, for example the time of the edit |
 | `occurred_at` | When the message was sent, with an offset; at most ten years ago and one hour from now. The first time received stays, also after an edit |
 | `sender` | Who sent it. `external_user_id` is required. Without a name, readers see "Unknown sender". Leave `sender` out only for a system message |
-| `text` | Required. Line breaks become spaces and invisible characters are removed. Text over 10,000 characters is cut, and the result says `truncated` |
+| `text` | Required; empty only for a message with attachments. Line breaks become spaces and invisible characters are removed. Text over 10,000 characters is cut, and the result says `truncated` |
 | `text_origin` | `typed` (default), `transcription`, `caption` or `system` |
 | `reply_to_external_id` | The message this one answers. It may arrive later |
+| `thread` | The topic the message belongs to: `external_id`, and `title` if you know it. The latest message with a title names the thread. If your platform has no thread names and you take one from a message's text, send it only with that message: it is removed when the message is deleted, and sending it again brings it back |
+| `attachments` | Up to 20 descriptions of attached files. Specivo does not take the files |
+
+An attachment has a `kind` (`voice`, `audio`, `video`, `photo`, `document`, `sticker` or `other`)
+and, all optional, `filename`, `content_type`, `size` in bytes, `duration_ms`, `external_file_id` and
+`text`: what was taken from the file, such as a voice transcript. The attachments of one
+message keep 30,000 characters of it together. A search in the conversation looks
+at this text and the file name too. For a voice message, send the transcript as the message's `text`
+with `"text_origin": "transcription"`; without a transcript, send an empty `text` and the attachment.
+
+### Other events
+
+```json
+{"type": "delete", "external_id": "1042"}
+{"type": "reaction", "external_id": "1042", "occurred_at": "2026-12-03T10:45:00+07:00",
+ "sender": {"external_user_id": "502"}, "emoji": "👍", "action": "add"}
+{"type": "member", "occurred_at": "2026-12-03T09:00:00+07:00",
+ "sender": {"external_user_id": "502", "display_name": "Kai Moon"}, "action": "joined"}
+```
+
+| `type` | Meaning |
+|---|---|
+| `delete` | The message was deleted in the chat. It may come before its message, which is then not stored |
+| `reaction` | Somebody added an emoji to a message (`add`) or took it back (`remove`). Of two events about one reaction the later one counts; at the same time, `remove` |
+| `member` | Somebody `joined` or `left`. Kept with the person's name in the conversation; no message is added |
+
+A reaction may come before its message in the same batch, but not in an earlier one.
+
+### Batches and results
 
 A batch holds up to 500 events and 1 MiB. Messages may arrive in any order; people read them in the
 order they were sent.
@@ -127,11 +152,11 @@ The answer is 200 with one result per event, in the same order:
 
 | `result` | Meaning |
 |---|---|
-| `stored` | A new message |
-| `updated` | A higher version replaced the message |
-| `duplicate` | This version is stored already. Nothing changed |
-| `stale` | A newer version is stored already. Nothing changed |
-| `dropped` | Not stored. `reason` is `too_old_for_retention`, `redacted` (somebody hid text in this message, so it takes no new text), `expired` or `deleted` |
+| `stored` | A new message, or a deletion that came before its message |
+| `updated` | A higher version replaced the message, or the deletion, reaction or member event was applied |
+| `duplicate` | This is stored already. Nothing changed |
+| `stale` | Something newer is stored already. Nothing changed |
+| `dropped` | Not stored. `reason` is `too_old_for_retention`, `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, or `unknown_message` (a reaction to a message Specivo does not have) |
 | `invalid` | The event is wrong; `errors` names the fields. The other events are stored. Unknown fields count as wrong |
 
 **After a timeout or a 5xx answer, send the same batch again.** What was stored answers `duplicate`.
@@ -165,8 +190,38 @@ The bot can keep its reading position in Specivo. A cursor has two optional stri
 If the cursor is not `expected` any more, the answer is `409 cursor_conflict` and nothing changes, so
 two copies of a bot cannot overwrite each other's position. Move the cursor after the batch is stored.
 
+## Edits and deletions
+
+**An edited message** shows its new text. The history of the conversation keeps the old one, with the
+source's version. If somebody hid text in the message, also only a part of it, edits are not applied
+any more, because they could bring the hidden words back.
+
+**A message deleted in the chat** follows the source's setting `on_source_delete`:
+
+- `purge`: the text is deleted for good and the message reads `[deleted]`. Its earlier texts in the
+  history, its attachments and its reactions go too, and so does text that was hidden in it. The
+  message keeps its number, time and sender, and answers to it stay. A thread title that came with
+  it is removed; the next message with a title names the thread again.
+- `hide`: the message reads `[redacted]`. A signed-in administrator of the project or of Specivo can
+  still read the text in the history of what was hidden.
+
+**A person with Manage conversations** can delete a message in Specivo, always for good, whatever the
+source's setting. If somebody hid text in the message, only an administrator of the project or of
+Specivo can, signed in in a browser, because the hidden text goes too:
+
+```bash
+curl -X DELETE https://specivo.example.com/api/v1/projects/ACME/conversations/chat/7/passages/18/ \
+  -H "Authorization: Bearer $MY_KEY"
+```
+
+A deleted message does not come back, whatever the source sends later. Backups made before the
+deletion still hold the text until they expire.
+
+Hiding text in a message, a part of it or all of it, also hides the names and texts of all its
+attachments and removes a thread title that came with it.
+
 ## What is recorded
 
 Each batch keeps the API key, the agent session and the person the account works for, or that it
-works for nobody. Setting up a source, connecting a chat, sending messages and refused calls are in
+works for nobody. Setting up a source, connecting a chat, sending messages, deletions, edits that were not applied and refused calls are in
 the [security audit log](../install/audit-log.md#conversations), without any message text.

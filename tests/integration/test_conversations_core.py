@@ -45,6 +45,8 @@ CONV_TABLES = (
     "threads",
     "passages",
     "message_keys",
+    "passage_attachments",
+    "passage_reactions",
     "passage_revisions",
     "passage_redactions",
     "passage_revision_originals",

@@ -123,8 +123,15 @@ from specivo.conversations.schemas.transcript_review import (
     TranscriptChangeOut,
     TranscriptVerificationOut,
 )
-from specivo.conversations.services import passage_hooks, passage_revisions, redaction_undo, transcript_redaction
+from specivo.conversations.services import (
+    passage_hooks,
+    passage_revisions,
+    redaction_rights,
+    redaction_undo,
+    transcript_redaction,
+)
 from specivo.conversations.services.conversation_service import take_numbers
+from specivo.conversations.services.redaction_rights import api_key_not_allowed
 from specivo.conversations.services.transcript_service import PassageFilters, TranscriptService, too_long
 from specivo.conversations.services.transcript_text import (
     BadSpanError,
@@ -151,7 +158,6 @@ CODE_NO_NEXT = "no_next_passage"
 CODE_HAS_LINKS = "passage_has_links"
 CODE_TOO_LONG_PASSAGE = "passage_too_long"
 CODE_NO_TRANSCRIPT = "no_transcript"
-CODE_API_KEY_NOT_ALLOWED = "api_key_not_allowed"
 CODE_BAD_SPAN = "bad_redaction_span"
 CODE_PASSAGE_MERGED = "passage_merged"
 CODE_CONFIRMATION_REQUIRED = "confirmation_required"
@@ -177,10 +183,6 @@ def _bad_split(field: str) -> AppError:
         status_code=422,
         details={"field": field},
     )
-
-
-def _api_key_not_allowed(message: str) -> AppError:
-    return AppError(code=CODE_API_KEY_NOT_ALLOWED, message=message, status_code=403)
 
 
 @dataclass(frozen=True, slots=True)
@@ -564,7 +566,7 @@ class TranscriptReviewService:
         """Mark the transcript verified by *actor*, a person signed in; see the module docstring."""
         principal = ports.access().principal(actor)
         if principal is not None and principal.api_key_id is not None:
-            raise _api_key_not_allowed(_("Only a person signed in can mark a transcript verified; API keys cannot."))
+            raise api_key_not_allowed(_("Only a person signed in can mark a transcript verified; API keys cannot."))
         write = await self._begin(session, conversation, actor)
         owner = write.owner
         if (
@@ -611,13 +613,14 @@ class TranscriptReviewService:
     ) -> Hidden:
         """The redaction itself, for any kind of conversation; the caller reads the passage back."""
         if not ports.access().in_browser(actor):
-            raise _api_key_not_allowed(
+            raise api_key_not_allowed(
                 _("Only a person signed in in a browser can redact a transcript; API keys and login tokens cannot.")
             )
         write = await self._begin(session, conversation, actor, review=False)
         passage = await self._redaction_target(session, conversation, number, data)
         span = self._span(passage, data) if passage is not None else None
-        redaction = await transcript_redaction.apply(session, conversation, write.owner, actor, number, passage, span)
+        what = transcript_redaction.Hide(number, passage, span)
+        redaction = await transcript_redaction.apply(session, conversation, write.owner, actor, what)
         if redaction is None:  # nothing left to hide: nothing written
             return Hidden(write, None, passage is not None)
         await self._flush(session)
@@ -637,13 +640,8 @@ class TranscriptReviewService:
         actor: User,
     ) -> PassageRedactionOut:
         """Delete what redaction *redaction_id* hid, for good; see the module docstring."""
-        if not ports.access().in_browser(actor):
-            raise _api_key_not_allowed(
-                _("Only a person signed in in a browser can purge redacted text; API keys and login tokens cannot.")
-            )
         write = await self._begin(session, conversation, actor)
-        if not await transcript_redaction.can_see_redacted(session, actor, conversation.project_id):
-            raise PermissionDeniedError(_("Only a global or project administrator can purge redacted text."))
+        await redaction_rights.require_purge(session, actor, conversation.project_id)
         redaction = await transcript_redaction.find(session, conversation, redaction_id)
         if not data.confirm:
             raise AppError(
@@ -670,7 +668,7 @@ class TranscriptReviewService:
     ) -> PassageRedactionUndoOut:
         """Undo redaction *redaction_id*: every reader sees what it hid again; see the module docstring."""
         if not ports.access().in_browser(actor):
-            raise _api_key_not_allowed(
+            raise api_key_not_allowed(
                 _("Only a person signed in in a browser can undo a redaction; API keys and login tokens cannot.")
             )
         if not redaction_undo.can_undo(actor):

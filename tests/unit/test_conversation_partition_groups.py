@@ -26,20 +26,27 @@ from specivo.tasks.partition_management import (
 
 pytestmark = pytest.mark.unit
 
-SIBLINGS = ("passages", "passage_revisions", "passage_redactions", "passage_revision_originals")
+SIBLINGS = (
+    "passages",
+    "passage_revisions",
+    "passage_redactions",
+    "passage_revision_originals",
+    "passage_attachments",
+    "passage_reactions",
+)
 
 
 def _chat() -> partitioning.SiblingGroup:
     return next(g for g in conversations.partition_groups() if g.key == "conv.chat")
 
 
-def test_every_kind_has_a_group_of_the_four_passage_tables_named_by_kind_and_month() -> None:
+def test_every_kind_has_a_group_of_the_passage_tables_named_by_kind_and_month() -> None:
     assert [g.key for g in conversations.partition_groups()] == ["conv.meeting", "conv.chat", "conv.email"]
     chat = _chat()
     assert [t.parent for t in chat.tables] == [f"conv.{name}_chat" for name in SIBLINGS]
     assert [t.default for t in chat.tables] == [f"conv.{name}_chat_default" for name in SIBLINGS]
     assert [t.name(date(2027, 1, 1)) for t in chat.tables] == [f"conv.{name}_chat_2027_01" for name in SIBLINGS]
-    assert [t.key for t in chat.tables] == ["id", "id", "id", "revision_id"]
+    assert [t.key for t in chat.tables] == ["id", "id", "id", "revision_id", "passage_id", "passage_id"]
     assert {(t.level.root, t.level.value) for t in chat.tables if t.level} == {
         (f"conv.{name}", "chat") for name in SIBLINGS
     }
@@ -58,6 +65,18 @@ def test_month_bounds_meet_from_december_to_january_and_hold_the_month() -> None
 def test_references_point_at_tables_listed_before_them() -> None:
     for ref in _chat().references:
         assert ref.parent < ref.child
+
+
+def test_only_references_that_can_leave_their_month_are_counted_before_a_drop() -> None:
+    """What shares its parent's key (attachments, reactions, originals) shares its month too."""
+    chat = _chat()
+    counted = {
+        (chat.tables[r.child].parent, chat.tables[r.parent].parent) for r in partition_retention._across_months(chat)
+    }
+    assert counted == {
+        ("conv.passage_redactions_chat", "conv.passage_revisions_chat"),
+        ("conv.passage_revision_originals_chat", "conv.passage_redactions_chat"),
+    }
 
 
 def test_an_unknown_kind_is_refused() -> None:
@@ -206,18 +225,20 @@ def test_a_months_rows_are_unknown_until_every_sibling_was_analysed() -> None:
     assert (usage.rows, usage.tables) == (None, 4)
 
 
-def test_a_drop_locks_the_trees_of_the_keyed_tables_and_only_the_kinds_passages() -> None:
+def test_a_drop_locks_the_trees_of_the_tables_joined_by_keys() -> None:
     assert partition_retention._drop_locks(_chat()) == [
-        "conv.passages_chat",
+        "conv.passages",
         "conv.passage_revisions",
         "conv.passage_redactions",
         "conv.passage_revision_originals",
+        "conv.passage_attachments",
+        "conv.passage_reactions",
     ]
 
 
 def test_the_conversation_groups_wait_briefly_and_lock_their_containers_first() -> None:
     chat = _chat()
-    assert chat.locks_first == ("conv.conversations", "conv.speakers")
+    assert chat.locks_first == ("conv.conversations", "conv.speakers", "conv.threads")
     assert chat.lock_timeout == "1s"
     assert "AT TIME ZONE 'UTC'" in (chat.month_of_key or "")
 

@@ -215,10 +215,11 @@ def _read_batch(raw: bytes) -> tuple[list[Any], str]:
 async def ingest_events(
     source_id: SourceId, external_chat_id: ChatId, request: Request, db: DbSession, sender: Sender
 ) -> EventsOut:
-    """Store a batch of messages: ``{"mode": "live", "events": [...]}``, one result per event in the same order.
+    """Store a batch of events: ``{"mode": "live", "events": [...]}``, one result per event in the same order.
 
-    An event is a message's whole state; an edit is the same event with a
-    higher ``version``. Send a batch again after any failure: what is stored
+    A ``message`` is a message's whole state; an edit is the same event with a
+    higher ``version``. ``delete``, ``reaction`` and ``member`` say what else
+    happened in the chat. Send a batch again after any failure: what is stored
     already answers ``duplicate``. One bad event is ``invalid`` with its
     fields, the others are stored.
     """

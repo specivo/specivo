@@ -148,8 +148,15 @@ class PassageRedactionUndoOut(BaseModel):
     meeting_lock_version: int
 
 
+class HiddenAttachment(BaseModel):
+    position: int
+    filename: str | None
+    text: str | None
+
+
 class PassageRedactionOut(BaseModel):
-    """One redaction. ``start``, ``end`` and ``text`` (what was hidden) only for a reader allowed to see it.
+    """One redaction. ``start``, ``end``, ``text`` and ``attachments`` (what was hidden) only for a reader allowed
+    to see it.
 
     After a purge (``purged_at``, ``purged_by``) nobody sees them: they are gone.
     """
@@ -165,6 +172,10 @@ class PassageRedactionOut(BaseModel):
     start: int | None = None
     end: int | None = None
     text: str | None = None
+    attachments: list[HiddenAttachment] | None = Field(
+        default=None, description="The names and texts hidden of a chat message's attachments"
+    )
+    reason: str | None = Field(default=None, description="source_deleted: the message was deleted in the chat")
     purged_at: datetime | None = Field(default=None, description="When the hidden text was deleted for good")
     purged_by: ParticipantUserOut | None = None
 

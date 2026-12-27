@@ -43,7 +43,14 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 TODAY = date(2031, 5, 10)
 AHEAD = [(2031, 5), (2031, 6), (2031, 7), (2031, 8)]
 OLD = datetime(2026, 5, 14, 9, 30, tzinfo=UTC)  # five years before TODAY
-TABLES = ("passages", "passage_revisions", "passage_redactions", "passage_revision_originals")
+TABLES = (
+    "passages",
+    "passage_revisions",
+    "passage_redactions",
+    "passage_revision_originals",
+    "passage_attachments",
+    "passage_reactions",
+)
 
 
 @pytest_asyncio.fixture
@@ -119,6 +126,31 @@ async def _history(
         {"kind": kind, "rev": ids["revision"], "c": conversation_id, "red": ids["redaction"]},
     )
     return ids
+
+
+async def _extras(session: AsyncSession, chat: int, passage: uuid.UUID) -> None:
+    """An attachment of *passage* and a reaction to it."""
+    speaker = await session.scalar(
+        text(
+            "INSERT INTO conv.speakers (conversation_id, label, label_normalized) VALUES (:c, 'Dana', 'dana')"
+            " RETURNING id"
+        ),
+        {"c": chat},
+    )
+    await session.execute(
+        text(
+            "INSERT INTO conv.passage_attachments (kind, passage_id, position, conversation_id, attachment_kind, text)"
+            " VALUES ('chat', :p, 1, :c, 'voice', 'The gate')"
+        ),
+        {"p": passage, "c": chat},
+    )
+    await session.execute(
+        text(
+            "INSERT INTO conv.passage_reactions (kind, passage_id, speaker_id, emoji, conversation_id, changed_at)"
+            " VALUES ('chat', :p, :s, 'ok', :c, :at)"
+        ),
+        {"p": passage, "s": speaker, "c": chat, "at": OLD},
+    )
 
 
 async def _home(session: AsyncSession, table: str, column: str, value: uuid.UUID) -> str | None:
@@ -367,6 +399,23 @@ async def test_rows_in_the_default_partition_move_into_their_month_and_still_rea
     )
 
 
+async def test_attachments_and_reactions_move_with_their_message(session: AsyncSession) -> None:
+    chat = await _conversation(session)
+    await ensure_conversation_partitions(session, today=TODAY)
+    passage = await _passage(session, chat, OLD)
+    await _extras(session, chat, passage)
+    assert await _home(session, "passage_attachments", "passage_id", passage) == "conv.passage_attachments_chat_default"
+
+    await ensure_conversation_partitions(session, today=TODAY)
+
+    for table in ("passage_attachments", "passage_reactions"):
+        assert await _home(session, table, "passage_id", passage) == f"conv.{table}_chat_2026_05"
+    # Nothing was lost to the cascade on the way, and it still works: the message takes them with it.
+    await session.execute(text("DELETE FROM conv.passages WHERE id = :p"), {"p": passage})
+    for table in ("passage_attachments", "passage_reactions"):
+        assert await _home(session, table, "passage_id", passage) is None
+
+
 async def test_a_row_outside_the_month_pointing_into_it_keeps_the_month_in_the_default(session: AsyncSession) -> None:
     chat = await _conversation(session)
     await ensure_conversation_partitions(session, today=TODAY)
@@ -414,6 +463,7 @@ async def test_drop_month_drops_every_sibling_of_that_month_and_kind_only(sessio
     meeting = await _conversation(session, "meeting")
     await ensure_conversation_partitions(session, today=TODAY)
     old = await _passage(session, chat, OLD)
+    await _extras(session, chat, old)
     old_history = await _history(session, chat, OLD)
     next_month = datetime(2026, 6, 2, tzinfo=UTC)
     kept = await _passage(session, chat, next_month)
@@ -438,11 +488,14 @@ async def test_drop_month_deletes_rows_of_a_month_that_never_got_its_partition(s
     chat = await _conversation(session)
     await partitioning.ensure(session, _chat_group(), [])  # list partitions only
     old = await _passage(session, chat, OLD)
+    await _extras(session, chat, old)
     kept = await _passage(session, chat, datetime(2026, 6, 2, tzinfo=UTC))
 
     assert await conversations.drop_partition_month(session, "chat", date(2026, 5, 1), today=TODAY) == []
 
     assert await _home(session, "passages", "id", old) is None
+    for table in ("passage_attachments", "passage_reactions"):
+        assert await _home(session, table, "passage_id", old) is None
     assert await _home(session, "passages", "id", kept) == "conv.passages_chat_default"
 
 

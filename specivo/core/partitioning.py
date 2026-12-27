@@ -26,8 +26,9 @@ Safe on a live database:
   more than its parent: the default partition, the tables its foreign keys
   point at and the tables that point at it (``SHARE ROW EXCLUSIVE``). A
   step takes the group's ``locks_first`` tables (the containers the
-  application writes before the partitioned tables) and then the
-  partitioned tables in a fixed order up front, so it waits once. That
+  application writes before the partitioned tables), the roots its foreign
+  keys point at, and then the partitioned tables in a fixed order up front,
+  so it waits once. That
   only orders writers too if they take a *table* lock that conflicts with
   ``SHARE ROW EXCLUSIVE`` on the ``locks_first`` table before they touch a
   partitioned one: a ``SELECT ... FOR UPDATE`` alone is ``ROW SHARE``,
@@ -250,6 +251,19 @@ async def _lock(session: AsyncSession, names: Iterable[str], mode: str) -> None:
             await session.execute(text(f"LOCK TABLE {_checked(name)} IN {mode} MODE"))
 
 
+async def _lock_ahead(session: AsyncSession, group: SiblingGroup) -> None:
+    """What every attach locks sooner or later, taken before any partitioned table: see "Locks first" above.
+
+    The attach of a table with a foreign key into the group locks the root of
+    the table it points at. Taken only then, a write that holds the root and
+    waits for the locked month would be a deadlock.
+    """
+    await _lock(session, group.locks_first, "SHARE ROW EXCLUSIVE")
+    for root in dict.fromkeys(group.tables[i].root for i in sorted({ref.parent for ref in group.references})):
+        if await exists(session, root):
+            await session.execute(text(f"LOCK TABLE ONLY {_checked(root)} IN SHARE ROW EXCLUSIVE MODE"))
+
+
 async def _next_unit(session: AsyncSession, group: SiblingGroup, *, commit: bool) -> bool:
     """With *commit*, end this transaction and take the group's lock in the next; False when another run has it."""
     if not commit:
@@ -301,7 +315,7 @@ async def _ensure_levels(session: AsyncSession, group: SiblingGroup, created: li
         root, parent, key = _checked(table.level.root), _checked(table.parent), _checked(table.key)
         try:
             async with _step(session, group):
-                await _lock(session, group.locks_first, "SHARE ROW EXCLUSIVE")
+                await _lock_ahead(session, group)
                 await session.execute(
                     text(
                         f"CREATE TABLE {parent} (LIKE {root} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)"
@@ -516,7 +530,7 @@ async def _attach_locked(session: AsyncSession, group: SiblingGroup, plan: _Plan
     through the parents (referenced tables first). Readers see the rows in
     the default until the step commits.
     """
-    await _lock(session, group.locks_first, "SHARE ROW EXCLUSIVE")
+    await _lock_ahead(session, group)
     await _lock(session, dict.fromkeys(table.parent for table in plan.tables), "EXCLUSIVE")
     await _lock(session, [table.default for table in plan.tables], "EXCLUSIVE")
     held: list[_Held] = []
@@ -542,7 +556,7 @@ async def _attach_checked(session: AsyncSession, group: SiblingGroup, plan: _Pla
     and the exclusion has kept them out since), so nothing moves.
     """
     await _validate(session, plan)
-    await _lock(session, group.locks_first, "SHARE ROW EXCLUSIVE")
+    await _lock_ahead(session, group)
     await _create_and_attach(session, plan)
     return {}
 

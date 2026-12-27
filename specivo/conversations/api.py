@@ -19,7 +19,8 @@ here (:func:`register_ports`).
   :mod:`~specivo.conversations.services.connect_codes`), a source's chats and
   cursors (:mod:`~specivo.conversations.services.source_chats`), batches of
   messages (:mod:`~specivo.conversations.services.ingest`) and the hooks after
-  one (:func:`register_after_ingest`, :func:`register_retention_floor`).
+  one (:func:`register_after_ingest`, :func:`register_after_change`,
+  :func:`register_retention_floor`).
 - **Transcripts**: import, review, redaction, speakers, history.
 - **What core reads of passages** (:mod:`~specivo.conversations.services.passage_reads`):
   by number or id, the text of a range, the latest time, the people mapped,
@@ -150,12 +151,15 @@ from specivo.conversations.services.ingest import ingest as ingest_events
 from specivo.conversations.services.ingest import open_for_events as open_chat_for_events
 from specivo.conversations.services.ingest_access import open_source as open_source_for_sender
 from specivo.conversations.services.ingest_hooks import (
+    AfterChange,
     AfterIngest,
     IngestedMessage,
     RetentionFloor,
+    register_after_change,
     register_after_ingest,
     register_retention_floor,
 )
+from specivo.conversations.services.message_deletion import delete_message
 from specivo.conversations.services.message_list import MessageFilters, list_messages
 from specivo.conversations.services.message_list import redact as redact_message
 from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
@@ -271,6 +275,7 @@ __all__ = [
     "MODULE",
     "PERMISSION_DELETE",
     "PERMISSION_MANAGE",
+    "AfterChange",
     "AfterIngest",
     "Audience",
     "IngestedMessage",
@@ -283,6 +288,7 @@ __all__ = [
     "open_chat_for_events",
     "open_source_for_sender",
     "read_cursor",
+    "register_after_change",
     "register_after_ingest",
     "register_retention_floor",
     "store_cursor",
@@ -300,6 +306,7 @@ __all__ = [
     "find_for_reader",
     "format_ref",
     "is_conversation_visible",
+    "delete_message",
     "list_messages",
     "parse_ref",
     "redact_message",
