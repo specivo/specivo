@@ -53,7 +53,6 @@ REASON_UNKNOWN = "unknown_message"
 
 #: The label of an account that sent no name: its id can be a phone number.
 UNNAMED = "Unknown sender"
-THREAD_TITLE_MAX = 255
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,16 +73,6 @@ class Account:
     named: bool
 
 
-@dataclass(frozen=True, slots=True)
-class ThreadState:
-    """A thread, its title and the message the title came from."""
-
-    id: int
-    title: str | None = None
-    title_at: datetime | None = None
-    title_number: int | None = None
-
-
 @dataclass(slots=True)
 class Batch:
     """See the module docstring."""
@@ -101,7 +90,8 @@ class Batch:
     #: The known messages among the batch's, by external id.
     keys: dict[str, Key]
     speakers: dict[str, Account]
-    threads: dict[str, ThreadState]
+    #: The threads the batch names, by their id at the source.
+    threads: dict[str, int]
     stored: list[IngestedMessage] = field(default_factory=list)
     updated: list[IngestedMessage] = field(default_factory=list)
     #: Those of ``updated`` whose words changed, and those hidden because the source deleted them.
@@ -115,19 +105,13 @@ class Batch:
     reply_ids: set[str] = field(default_factory=set)
     #: The numbers of the known messages with hidden text.
     redacted: set[int] = field(default_factory=set)
-    #: The threads whose title is newer than the stored one.
-    renamed: set[str] = field(default_factory=set)
 
-    def known(self) -> tuple[dict[str, Account], dict[str, ThreadState]]:
+    def known(self) -> tuple[dict[str, Account], dict[str, int]]:
         """A copy of what an event may add before it fails."""
         return dict(self.speakers), dict(self.threads)
 
-    def restore(self, known: tuple[dict[str, Account], dict[str, ThreadState]]) -> None:
+    def restore(self, known: tuple[dict[str, Account], dict[str, int]]) -> None:
         self.speakers, self.threads = known
-
-    def forget_title(self, number: int) -> None:
-        """Message *number* is deleted: no thread takes the title it brought from this batch either."""
-        self.threads = {k: ThreadState(t.id) if t.title_number == number else t for k, t in self.threads.items()}
 
 
 def dropped(out: EventOut, reason: str) -> EventOut:
@@ -238,58 +222,26 @@ async def speaker_of(batch: Batch, sender: Sender) -> int:
     return speaker.id
 
 
-async def known_threads(
-    session: AsyncSession, conversation_id: int, events: Sequence[AnyEvent]
-) -> dict[str, ThreadState]:
+async def known_threads(session: AsyncSession, conversation_id: int, events: Sequence[AnyEvent]) -> dict[str, int]:
     """The threads *events* name, where there are any yet."""
     wanted = {e.thread.external_id for e in events if isinstance(e, MessageEvent) and e.thread is not None}
     if not wanted:
         return {}
     rows = await session.execute(
-        select(Thread.external_thread_id, Thread.id, Thread.title, Thread.title_at, Thread.title_number).where(
+        select(Thread.external_thread_id, Thread.id).where(
             Thread.conversation_id == conversation_id, Thread.external_thread_id.in_(wanted)
         )
     )
-    return {str(external_id): ThreadState(tid, title, at, number) for external_id, tid, title, at, number in rows.all()}
+    return {str(external_id): thread_id for external_id, thread_id in rows.all()}
 
 
-async def thread_of(batch: Batch, sent: ThreadIn | None, at: datetime, number: int) -> int | None:
-    """The thread of message *number*, sent *at*, a new one if need be.
-
-    The latest message with a title names it (of two sent at the same time,
-    the higher number), and an edit of that message can rename it. A title
-    sent again belongs to the message that brought it first, so it goes with
-    that one.
-    """
+async def thread_of(batch: Batch, sent: ThreadIn | None) -> int | None:
+    """The thread a message names, a new one if need be."""
     if sent is None:
         return None
-    title = chat_text.one_line(sent.title, THREAD_TITLE_MAX)
-    known = batch.threads.get(sent.external_id)
-    if known is None:
-        row = Thread(
-            conversation_id=batch.conversation.id,
-            external_thread_id=sent.external_id,
-            title=title,
-            title_at=at if title is not None else None,
-            title_number=number if title is not None else None,
-        )
+    if sent.external_id not in batch.threads:
+        row = Thread(conversation_id=batch.conversation.id, external_thread_id=sent.external_id)
         batch.session.add(row)
         await batch.session.flush()
-        batch.threads[sent.external_id] = ThreadState(row.id, title, row.title_at, row.title_number)
-        return row.id
-    if title is not None and (known.title_at is None or (at, number) >= (known.title_at, known.title_number or 0)):
-        batch.threads[sent.external_id] = ThreadState(
-            known.id, title, at, known.title_number if title == known.title else number
-        )
-        batch.renamed.add(sent.external_id)
-    return known.id
-
-
-async def store_titles(batch: Batch) -> None:
-    for external_id in sorted(batch.renamed & batch.threads.keys()):
-        thread = batch.threads[external_id]
-        await batch.session.execute(
-            update(Thread)
-            .where(Thread.id == thread.id)
-            .values(title=thread.title, title_at=thread.title_at, title_number=thread.title_number)
-        )
+        batch.threads[sent.external_id] = row.id
+    return batch.threads[sent.external_id]

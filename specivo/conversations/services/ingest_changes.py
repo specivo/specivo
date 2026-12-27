@@ -20,7 +20,7 @@ from sqlalchemy import or_, update
 from specivo.conversations.models.passage import STATE_DELETED, STATE_LIVE, Speaker
 from specivo.conversations.policy import policy_for
 from specivo.conversations.schemas.ingest import DeleteEvent, EventOut, MemberEvent, ReactionEvent
-from specivo.conversations.services import message_deletion, message_reactions, message_threads
+from specivo.conversations.services import message_deletion, message_reactions
 from specivo.conversations.services.ingest_batch import (
     DUPLICATE,
     REASON_DELETED,
@@ -56,8 +56,6 @@ async def delete(batch: Batch, out: EventOut, event: DeleteEvent) -> EventOut:
     passage = await passage_of(batch, key)
     if passage is None:
         await message_deletion.close_key(session, chat, event.external_id)
-        if key.number is not None:
-            await message_threads.forget_title(session, chat, key.number)
     elif settings_of(batch.source).on_source_delete == message_deletion.HIDE:
         owner = await policy_for(chat.kind).owner(session, chat)
         await message_deletion.hide(session, chat, owner, passage, batch.actor)
@@ -67,8 +65,6 @@ async def delete(batch: Batch, out: EventOut, event: DeleteEvent) -> EventOut:
         await message_deletion.purge(session, chat, passage, batch.actor, message_deletion.BY_SOURCE)
         batch.removed.append(IngestedMessage.of(passage))
         batch.deleted.append(passage.number)
-    if key.number is not None:
-        batch.forget_title(key.number)
     batch.keys[event.external_id] = replace(key, state=STATE_DELETED)
     out.result = UPDATED
     return out

@@ -19,8 +19,7 @@ Touches only schema ``conv``:
   a redaction hid.
 - A purged redaction no longer has to name who purged it: deleting that
   person's account clears the id.
-- ``conv.speakers.joined_at`` and ``left_at``; ``conv.threads.title_at`` and
-  ``title_number``: the message a thread's title came from.
+- ``conv.speakers.joined_at`` and ``left_at``.
 
 Downgrade drops all of it: attachments and reactions are lost, also the
 hidden names and texts. Deleted messages stay deleted.
@@ -117,11 +116,9 @@ def upgrade() -> None:
         " (CASE WHEN purged_at IS NULL THEN purged_by_id IS NULL ELSE attachments IS NULL END)"
     )
     op.execute("ALTER TABLE conv.speakers ADD COLUMN joined_at TIMESTAMPTZ, ADD COLUMN left_at TIMESTAMPTZ")
-    op.execute("ALTER TABLE conv.threads ADD COLUMN title_at TIMESTAMPTZ, ADD COLUMN title_number INTEGER")
 
 
 def downgrade() -> None:
-    op.execute("ALTER TABLE conv.threads DROP COLUMN title_at, DROP COLUMN title_number")
     op.execute("ALTER TABLE conv.speakers DROP COLUMN joined_at, DROP COLUMN left_at")
     op.execute("ALTER TABLE conv.passage_redactions DROP CONSTRAINT ck_passage_redactions_purged")
     op.execute("ALTER TABLE conv.passage_redactions DROP COLUMN attachments")

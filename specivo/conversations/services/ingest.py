@@ -171,7 +171,6 @@ async def _finish(batch: Batch, row: IngestBatch, results: Sequence[EventOut]) -
     for name, count in counts.items():
         setattr(row, name, count)
     await session.flush()
-    await ingest_batch.store_titles(batch)
     await ingest_messages.connect_replies(batch)
     totals = {name: int(chat.ingest_totals.get(name, 0)) + count for name, count in counts.items()}
     values: dict[str, Any] = {"ingest_totals": totals, "updated_at": Conversation.updated_at}
