@@ -181,7 +181,7 @@ from specivo.conversations.policy import (
     policy_for,
 )
 from specivo.conversations.schemas.transcript_review import HiddenAttachment, PassageRedactionOut
-from specivo.conversations.services import message_attachments, message_threads, passage_hooks, passage_revisions
+from specivo.conversations.services import message_attachments, passage_hooks, passage_revisions
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 
@@ -552,8 +552,6 @@ async def apply(
     attachments = await message_attachments.hide(session, passage) if passage is not None else []
     if not (rows or attachments or what.reason) and hidden_text in (None, REDACTED_PLACEHOLDER):
         return None
-    if passage is not None:
-        await message_threads.forget_title(session, conversation, number)
     whole = passage is not None and start == 0 and end == len(passage.text)
     details: dict[str, Any] = {"whole": whole, "history_only": passage is None}
     if what.reason is not None:
@@ -753,7 +751,6 @@ async def forget_deleted(session: AsyncSession, conversation: Conversation, numb
     holds the conversation's row lock and audits the delete.
     """
     unsynced = {"synchronize_session": False}
-    await message_threads.forget_title(session, conversation, number)
     mine = (*_history(conversation), PassageRevision.passage_number == number)
     ids = select(PassageRevision.id).where(*mine)
     await session.execute(

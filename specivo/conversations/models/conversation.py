@@ -20,8 +20,6 @@ crosses between ``conv`` and ``public``, in either direction.
     The next number per project and kind, for kinds without a core row.
 ``threads``
     A topic, a reply thread or a mail thread, by its id at the source.
-    ``title_at`` is the time of the message the title came from, so a late
-    old message does not rename it.
 ``message_keys``
     The idempotency ledger of external message ids
     (:mod:`~specivo.conversations.services.ingest`); hash partitioned by
@@ -204,9 +202,8 @@ class Thread(Base, TimestampMixin):
         BigInteger, ForeignKey(f"{SCHEMA}.conversations.id", ondelete="CASCADE"), nullable=False
     )
     external_thread_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    #: Always NULL for now: a source's titles are not taken (``schemas.ingest.ThreadIn``).
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    title_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    title_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     root_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 

@@ -207,10 +207,9 @@ async def _busy_message(client: AsyncClient, world: World, source: dict) -> None
     """Message 1 with the secret in its first form, its text, its transcript and a file name; an answer; a reaction."""
     files = [{**VOICE, "filename": f"code-{SECRET}.ogg", "text": f"say {SECRET}"}]
     await sent(client, world, source, message("1", f"First {SECRET}", attachments=files))
-    # Platforms without named threads name one after its first message.
-    topic = {"external_id": "77", "title": f"Then {SECRET}"}
+    topic = {"external_id": "77", "title": f"Then {SECRET}"}  # platforms name a thread after a message
     again = message("1", f"Then {SECRET}", version=1, attachments=files, thread=topic)
-    reply = message("2", minute=2, reply_to_external_id="1", thread=topic)  # the title comes again
+    reply = message("2", minute=2, reply_to_external_id="1", thread=topic)
     await sent(client, world, source, again, reply, reaction("1"))
 
 
@@ -222,7 +221,6 @@ async def test_a_purge_leaves_no_copy_of_the_words_in_any_table(
         "conv.passages",
         "conv.passage_revisions",
         "conv.passage_attachments",
-        "conv.threads",
     }
     (first, second) = await sent(client, world, source, gone("1"), gone("1"))
     assert (first["result"], first["number"], second["result"]) == ("updated", 1, "duplicate")
@@ -421,46 +419,62 @@ async def test_a_thread_groups_its_messages_and_the_main_stream_leaves_them_out(
     threads = {t.external_thread_id: t for t in await _rows(db_session, source, Thread)}
     assert set(threads) == {"77", "78"}
     in_thread = await _shown(client, db_session, world, source, f"?thread={threads['77'].id}")
-    assert [(m["text"], m["thread"]["title"]) for m in in_thread] == [
-        ("Message 2", "Night watch"),
-        ("Message 3", "Night watch"),
+    assert [(m["text"], m["thread"]) for m in in_thread] == [
+        ("Message 2", {"id": threads["77"].id, "title": None}),
+        ("Message 3", {"id": threads["77"].id, "title": None}),
     ]
     assert [m["text"] for m in await _shown(client, db_session, world, source, "?main=true")] == ["Message 1"]
     assert len(await _shown(client, db_session, world, source)) == 4
 
 
-@pytest.mark.parametrize("newest_first", [True, False])
-async def test_the_latest_message_names_the_thread(
-    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, newest_first: bool
+#: A word no log line has by chance.
+WORD = "gangplank"
+
+
+@pytest.mark.parametrize("title", [f"Code {WORD}", f"\x00\u202e{WORD}", 5, {"text": WORD}, WORD * 1000])
+async def test_a_thread_title_is_ignored_and_kept_nowhere(
+    client: AsyncClient,
+    world: World,
+    source: dict,
+    db_session: AsyncSession,
+    caplog: pytest.LogCaptureFixture,
+    title: Any,
 ) -> None:
-    events = [
-        message("1", minute=1, thread={"external_id": "77", "title": "Night watch"}),
-        message("2", minute=2, thread={"external_id": "77", "title": "Day watch"}),
-    ]
-    for event in reversed(events) if newest_first else events:
-        await sent(client, world, source, event)
-    db_session.expire_all()
+    """Whatever it is, the message is stored; next to a real mistake, the answer does not repeat it either."""
+    caplog.set_level("DEBUG")
+    topic = {"external_id": "77", "title": title}
+    rows = await sent(
+        client,
+        world,
+        source,
+        message("1", minute=1, thread=topic),
+        message("1", "Edited", minute=1, version=1, thread=topic),
+        message("2", minute=2, thread={**topic, "name": "x"}),
+        message("3", minute=3, thread={"title": title}),
+        message("4", minute=4, thread=topic),
+        gone("4"),
+        message("4", minute=4, thread=topic),
+    )
+    assert results(rows) == ["stored", "updated", "invalid", "invalid", "stored", "updated", "dropped"]
+    assert [[e["field"] for e in row["errors"]] for row in rows[2:4]] == [["thread.name"], ["thread.external_id"]]
+    assert WORD not in str(rows)
+    assert WORD not in caplog.text
+    assert await _tables_holding(db_session, WORD) == set()
     [thread] = await _rows(db_session, source, Thread)
-    assert (thread.title, thread.title_at) == ("Day watch", START + timedelta(minutes=2))
+    assert (thread.external_thread_id, thread.title) == ("77", None)
 
 
-async def test_an_edit_of_the_message_that_named_a_thread_renames_it(
+async def test_an_edit_moves_a_message_to_another_thread(
     client: AsyncClient, world: World, source: dict, db_session: AsyncSession
 ) -> None:
-    for version, title in enumerate(("Nihgt watch", "Night watch")):
-        topic = {"external_id": "77", "title": title}
-        await sent(client, world, source, message("1", version=version, thread=topic))
+    await sent(client, world, source, message("1", thread={"external_id": "77"}))
+    await sent(client, world, source, message("1", version=1, thread={"external_id": "78"}))
+    threads = {t.external_thread_id: t.id for t in await _rows(db_session, source, Thread)}
     (shown,) = await _shown(client, db_session, world, source)
-    assert shown["thread"]["title"] == "Night watch"
-
-
-async def test_a_title_brought_and_deleted_in_one_batch_is_gone(
-    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
-) -> None:
-    await sent(client, world, source, message("1", minute=1, thread={"external_id": "77", "title": "Berths"}))
-    topic = {"external_id": "77", "title": f"Code {SECRET}"}
-    await sent(client, world, source, message("2", minute=2, thread=topic), gone("2"))
-    assert await _tables_holding(db_session, SECRET) == set()
+    assert shown["thread"] == {"id": threads["78"], "title": None}
+    await sent(client, world, source, message("1", version=2))
+    (shown,) = await _shown(client, db_session, world, source)
+    assert shown["thread"] is None
 
 
 async def test_another_sender_is_in_the_history(
@@ -631,7 +645,7 @@ async def test_an_event_that_fails_after_a_new_thread_leaves_no_thread_behind(
 
     real = chat_text.clean_and_cut
     monkeypatch.setattr(chat_text, "clean_and_cut", lambda text: ("a\x00b", False) if text == "poison" else real(text))
-    topic = {"external_id": "77", "title": "Night watch"}
+    topic = {"external_id": "77"}
     rows = await sent(
         client,
         world,
@@ -644,4 +658,4 @@ async def test_an_event_that_fails_after_a_new_thread_leaves_no_thread_behind(
     assert row is not None
     count = await db_session.scalar(select(func.count()).select_from(Thread).where(Thread.conversation_id == row.id))
     assert count == 1
-    assert (await _shown(client, db_session, world, source))[0]["thread"]["title"] == "Night watch"
+    assert (await _shown(client, db_session, world, source))[0]["thread"] is not None
