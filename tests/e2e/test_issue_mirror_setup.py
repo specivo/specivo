@@ -471,3 +471,40 @@ def test_a_reported_name_is_confirmed_on_its_row(admin_page: Page, api_client: h
     expect(notice).to_have_count(0)
     expect(admin_page.get_by_test_id("repository-mirror-toggle")).to_be_focused()
     assert api_client.get(_path(connected)).json()["repo_full_name"] == "acme/new-name"
+
+
+def test_the_replay_key_is_shown_once_and_removed(admin_page: Page, api_client: httpx.Client, connected: dict) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    _mirror_into(api_client, connected, "Bug")
+    key = connected["project"]["key"]
+    _open_panel(admin_page, key)
+    section = admin_page.get_by_test_id("issue-mirror-replay")
+    make = section.get_by_test_id("issue-mirror-replay-make")
+    remove = section.get_by_test_id("issue-mirror-replay-remove")
+    expect(make).to_have_text("Make a replay key")
+    expect(remove).to_be_hidden()
+
+    make.click()
+    expect(section.get_by_test_id("issue-mirror-replay-shown")).to_be_focused()
+    shown = section.get_by_test_id("issue-mirror-replay-key").text_content() or ""
+    expect(section.get_by_test_id("issue-mirror-replay-url")).to_have_text(connected["integration"]["hook_url"])
+
+    # It signs a new issue.
+    replayed = {**connected["integration"], "secret": shown}
+    _send(api_client, replayed, "issues", issues_payload(number=8))
+    issues = api_client.get(f"/api/v1/projects/{key}/issues/").json()["items"]
+    assert len(issues) == 1
+
+    section.get_by_test_id("issue-mirror-replay-dismiss").click()
+    expect(make).to_be_focused()
+    _open_panel(admin_page, key)
+    expect(section.get_by_test_id("issue-mirror-replay-exists")).to_be_visible()
+    expect(section.get_by_test_id("issue-mirror-replay-key")).to_have_count(0)
+    assert shown not in admin_page.content()
+
+    remove.click()
+    expect(section.get_by_test_id("issue-mirror-replay-message")).to_contain_text("removed")
+    expect(remove).to_be_hidden()
+    expect(make).to_be_focused()
+    assert api_client.get(_path(connected)).json()["has_replay_key"] is False
+    tracker.assert_no_errors()
