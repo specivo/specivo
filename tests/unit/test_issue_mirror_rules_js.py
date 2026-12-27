@@ -255,6 +255,30 @@ def test_which_address_is_another_repository(change: dict[str, str], other: bool
     assert _run(module, "return m.isOtherRepository(a[0], { ...a[0], ...a[1] });", saved, change) is other
 
 
+def test_replacing_saved_settings_writes_back_no_address_or_role_nobody_touched() -> None:
+    before = {
+        "provider": "github",
+        "repo_full_name": "acme/widgets",
+        "repo_url": "https://github.com/acme/widgets",
+        "automation_role_id": 4,
+    }
+    after = {
+        **before,
+        "repo_full_name": "acme/gadgets",
+        "repo_url": "https://github.com/acme/gadgets",
+        "automation_role_id": None,
+    }
+    form = {**before, "automation_role_id": "4", "scope": "project"}
+    body = "return m.keepUntouched({ ...a[0], ...a[3] }, a[1], a[2]);"
+
+    def kept(**typed: str) -> dict[str, str]:
+        return _run(JS / "lib" / "repo-url.js", body, form, before, after, typed)
+
+    assert kept() == {**after, "automation_role_id": "", "scope": "project"}
+    assert kept(repo_full_name="acme/else")["repo_url"] == before["repo_url"]
+    assert kept(automation_role_id="5")["automation_role_id"] == "5"
+
+
 def test_every_message_the_panel_uses_is_on_the_page() -> None:
     known = set(re.findall(r'^    "(\w+)": _\(', DATA.read_text(), re.M))
     sources = "\n".join(path.read_text() for path in [*PARTS, RULES])

@@ -40,7 +40,7 @@
  * new hook URL and secret, revealed once like on create, with a note that the
  * webhook must be set up again on the new forge.
  */
-import { isOtherRepository, isSshAddress, parseRepoAddress } from '../lib/repo-url.js';
+import { isOtherRepository, isSshAddress, keepUntouched, parseRepoAddress } from '../lib/repo-url.js';
 
 // Read by tests/e2e/test_repository_url_autofill.py, which runs the shared case
 // table (tests/fixtures/repo_urls.json) against the parser the browser uses.
@@ -167,6 +167,8 @@ export function projectRepositories(initial) {
         serverErrors: {},
         // The save was refused, because someone saved something else since the dialog was opened.
         conflict: false,
+        // Said to screen readers after the saved settings were loaded into the dialog.
+        dialogNews: '',
         // The repository whose Mirror issues panel is open (project-issue-mirror.js), or null.
         mirrorId: null,
         mirrorProviders: initial.mirrorProviders || [],
@@ -308,6 +310,7 @@ export function projectRepositories(initial) {
             this.submitted = false;
             this.serverErrors = {};
             this.conflict = false;
+            this.dialogNews = '';
             this.autoFilled = {provider: null, repo_full_name: null};
             this.manual = {provider: false, repo_full_name: false};
             this.fillNote = null;
@@ -422,10 +425,7 @@ export function projectRepositories(initial) {
             await this._action(this.base() + r.id + '/', 'PATCH', {confirm_reported_name: name});
             if (this.notice) return;
             this.notice = i18n.renameDone.replace('{name}', name);
-            this.$nextTick(function () {
-                var el = document.getElementById('sp-mirror-toggle-' + r.id);
-                if (el) el.focus();
-            });
+            this._focusLater('sp-mirror-toggle-' + r.id);
         },
 
         /** Move to the first field showing an error: scroll it into view and focus it. */
@@ -636,10 +636,7 @@ export function projectRepositories(initial) {
 
         _dialogConflict() {
             this.conflict = true;
-            this.$nextTick(function () {
-                var el = document.getElementById('repository-conflict');
-                if (el) el.focus();
-            });
+            this._focusLater('repository-conflict');
         },
 
         /** After a conflict: go on from the saved settings, or (*mine*) save the form in their place. */
@@ -657,15 +654,31 @@ export function projectRepositories(initial) {
             }
             this.saving = false;
             if (!row) return;
+            var before = this.editing;
             this._store(row);
             if (!mine) {
                 this.openEdit(row);
-                this.$nextTick(function () { document.getElementById('repository-url').focus(); });
+                this.dialogNews = i18n.loadedSaved;
+                this._focusLater('repository-url');
                 return;
             }
+            this.form = keepUntouched(this.form, before, row);
             this.editing = row;
             this.conflict = false;
+            // The address typed here is another repository than the one saved meanwhile: the warning says so first.
+            if (this.otherRepositoryText()) {
+                this._focusLater('repository-name');
+                return;
+            }
             await this.save();
+            if (this.showModal && this.error) this._focusLater('repository-save');
+        },
+
+        _focusLater(id) {
+            this.$nextTick(function () {
+                var el = document.getElementById(id);
+                if (el) el.focus();
+            });
         },
 
         async _action(url, method, payload) {

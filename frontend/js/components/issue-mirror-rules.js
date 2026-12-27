@@ -208,7 +208,7 @@ export function issueMirrorRulesPart() {
 
         /* Said when the number of refused rules changes; the texts themselves stay quiet. */
         workflowNews() {
-            var count = this.workflowWarnings().length;
+            var count = new Set(this.workflowWarnings().map(function (gap) { return gap.row; })).size;
             return count ? fill(this.msg.workflowNews, { count: count }) : '';
         },
 

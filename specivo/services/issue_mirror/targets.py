@@ -100,16 +100,21 @@ async def _refused_ids(
     if target == mapping.TRACKER:
         return await _refused_trackers(session, project, ids)
     if target == mapping.ASSIGNEE:
-        from specivo.services.issue_assignees import assignable_ids
-
-        fine = await assignable_ids(session, project, ids, git)
-        return dict.fromkeys(ids - fine, REASON_NOT_ASSIGNABLE)
+        return dict.fromkeys(ids - await _assignable(session, project, ids, git), REASON_NOT_ASSIGNABLE)
     known = {
         mapping.PRIORITY: select(IssuePriority.id).where(IssuePriority.active.is_(True), IssuePriority.id.in_(ids)),
         mapping.STATUS: select(IssueStatus.id).where(IssueStatus.id.in_(ids)),
         mapping.TAG: select(Tag.id).where(Tag.project_id == project.id, Tag.id.in_(ids)),
     }[target]
     return dict.fromkeys(ids - set(await session.scalars(known)), REASON_UNKNOWN_TARGET)
+
+
+async def _assignable(session: AsyncSession, project: Project, ids: set[int], git: User | None) -> set[int]:
+    from specivo.services.issue_assignees import assignable_ids, previewed_assignable_ids
+
+    if git is None:
+        return await previewed_assignable_ids(session, project, ids)
+    return await assignable_ids(session, project, ids, git)
 
 
 async def _refused_trackers(session: AsyncSession, project: Project, ids: set[int]) -> dict[int, str]:
@@ -140,8 +145,8 @@ async def resolve(
     """The values of the *wanted* fields (:mod:`.mapping` names, ``tag`` for the tags) for an issue like *picture*.
 
     *git* None judges for a ``$git`` that is no member yet (a trial before
-    mirroring is on). A field no rule decides gets its default. The status has none: it is only
-    in the answer when a rule sets it.
+    mirroring is on). A field no rule decides gets its default. The status has
+    none: it is only in the answer when a rule sets it.
     """
     decided = mapping.decide(block, picture)
     chosen = {field: index for field, index in decided.fields.items() if field in wanted and index is not None}
@@ -178,14 +183,14 @@ async def _default(
     session: AsyncSession, project: Project, block: IssueMirrorSettings, field: str, git: User | None
 ) -> int | None:
     """What an issue gets in *field* without a rule."""
-    from specivo.services.issue_assignees import assignable_or_none
     from specivo.services.issue_priorities import default_priority_id
 
     if field == mapping.TRACKER:
         return block.tracker_id
     if field == mapping.PRIORITY:
         return await default_priority_id(session)
-    return await assignable_or_none(session, project, block.assignee_id, git)
+    person = block.assignee_id
+    return person if person is not None and await _assignable(session, project, {person}, git) else None
 
 
 async def _version_named(session: AsyncSession, project: Project, milestone: frozenset[str]) -> int | None:

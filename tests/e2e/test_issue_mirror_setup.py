@@ -392,7 +392,7 @@ def test_a_person_and_a_tag_are_searched(
     assert [rule["target"] for rule in _stored(api_client, connected)["rules"]] == ["tag", "assignee"]
 
 
-def test_a_reported_name_is_confirmed_and_another_one_warned_about(
+def test_another_name_than_the_reported_one_is_warned_about(
     admin_page: Page, api_client: httpx.Client, connected: dict
 ) -> None:
     _mirror_into(api_client, connected, "Bug")
@@ -415,6 +415,37 @@ def test_a_reported_name_is_confirmed_and_another_one_warned_about(
     expect(warning).to_be_hidden()
     admin_page.locator(".sp-modal-close:visible").click()
 
+    # Confirmed by someone else while the dialog is open here: replacing their settings keeps the new
+    # address when it was not touched, and warns before another one is saved.
+    api_client.patch(_path(connected), json={"confirm_reported_name": "acme/new-name"})
+    save, replace = (admin_page.get_by_test_id(f"repository-{x}") for x in ("save", "conflict-use-mine"))
+    row.get_by_role("button", name="Edit", exact=True).click()
+    save.click()
+    replace.click()
+    expect(name).to_be_hidden()
+    assert api_client.get(_path(connected)).json()["repo_full_name"] == "acme/new-name"
+
+    row.get_by_role("button", name="Edit", exact=True).click()
+    name.fill("acme/something-else")
+    api_client.patch(_path(connected), json={"scope": "project_and_subprojects"})
+    save.click()
+    replace.click()
+    expect(name).to_be_focused()
+    expect(warning).to_contain_text("This connects another repository.")
+    assert api_client.get(_path(connected)).json()["repo_full_name"] == "acme/new-name"
+    admin_page.locator(".sp-modal-close:visible").click()
+
+
+def test_a_reported_name_is_confirmed_on_its_row(admin_page: Page, api_client: httpx.Client, connected: dict) -> None:
+    _mirror_into(api_client, connected, "Bug")
+    _send(
+        api_client, connected["integration"], "issues", issues_payload(number=7, repo_updated_at="2026-12-20T10:00:00Z")
+    )
+    renamed = issues_payload(number=8, issue_id=8001, repo="acme/new-name", repo_updated_at="2026-12-21T10:00:00Z")
+    _send(api_client, connected["integration"], "issues", renamed)
+    admin_page.goto(f"/projects/{connected['project']['key']}/settings/")
+    admin_page.get_by_role("button", name="Repositories", exact=True).click()
+    notice = admin_page.get_by_test_id("repository-rename")
     admin_page.get_by_test_id("repository-rename-confirm").click()
     expect(admin_page.get_by_test_id("repository-notice")).to_contain_text("acme/new-name")
     expect(notice).to_have_count(0)

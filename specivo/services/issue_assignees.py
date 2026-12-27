@@ -40,30 +40,33 @@ logger = logging.getLogger(__name__)
 CODE_INVALID_ASSIGNEE = "invalid_assignee"
 
 
-async def assignable_ids(
-    session: AsyncSession, project: Project, user_ids: Iterable[int], actor: User | None
-) -> set[int]:
-    """The ids among *user_ids* that *actor* may assign issues of *project* to (both rules of the module docstring).
-
-    Without an *actor*: those any member of the project may assign to, for a preview of what a member will do.
-    """
-    # Imported here: project_service imports the services this module serves.
-    from specivo.services.project_service import ProjectService
-
+async def assignable_ids(session: AsyncSession, project: Project, user_ids: Iterable[int], actor: User) -> set[int]:
+    """The ids among *user_ids* that *actor* may assign issues of *project* to (both rules of the module docstring)."""
     ids = set(user_ids)
     if not ids:
         return set()
-    members = set(
-        await session.scalars(
-            select(User.id).where(User.id.in_(ids), ProjectService().assignable_users_clause(project))
-        )
-    )
-    if actor is None:
-        return set(await session.scalars(select(User.id).where(User.id.in_(members), User.status == "active")))
-    return await nameable_users.usable_by_viewers(session, actor, members)
+    return await nameable_users.usable_by_viewers(session, actor, await _on_project(session, project, ids))
 
 
-async def is_assignable(session: AsyncSession, project: Project, user_id: int, actor: User | None) -> bool:
+async def previewed_assignable_ids(session: AsyncSession, project: Project, user_ids: Iterable[int]) -> set[int]:
+    """The ids among *user_ids* that a member of *project* may assign its issues to.
+
+    Asks for no actor, so it is only for telling what a future member could
+    do; a write goes through :func:`assignable_ids`.
+    """
+    members = await _on_project(session, project, set(user_ids))
+    return set(await session.scalars(select(User.id).where(User.id.in_(members), User.status == "active")))
+
+
+async def _on_project(session: AsyncSession, project: Project, ids: set[int]) -> set[int]:
+    # Imported here: project_service imports the services this module serves.
+    from specivo.services.project_service import ProjectService
+
+    clause = ProjectService().assignable_users_clause(project)
+    return set(await session.scalars(select(User.id).where(User.id.in_(ids), clause)))
+
+
+async def is_assignable(session: AsyncSession, project: Project, user_id: int, actor: User) -> bool:
     """Whether *actor* may assign issues of *project* to user *user_id*."""
     return user_id in await assignable_ids(session, project, {user_id}, actor)
 
@@ -92,9 +95,7 @@ def assignee_choices(members: list[dict], keep: Iterable[int | None] = ()) -> li
     return [m for m in members if m.get("is_active", True) or m.get("user_id") in kept]
 
 
-async def assignable_or_none(
-    session: AsyncSession, project: Project, user_id: int | None, actor: User | None
-) -> int | None:
+async def assignable_or_none(session: AsyncSession, project: Project, user_id: int | None, actor: User) -> int | None:
     """*user_id* when :func:`is_assignable`, else None (logged): for writers that must not stop, like a series."""
     if user_id is None or await is_assignable(session, project, user_id, actor):
         return user_id

@@ -1371,6 +1371,7 @@
     "forgejo": "Forgejo"
   } | tojson }}, i18n: {{ {
     "saveFailed": _("Failed to save the repository."),
+    "loadedSaved": _("These are the saved settings."),
     "connectFailed": _("Unable to connect."),
     "loadFailed": _("Could not load deliveries."),
     "newRepository": _("Connect a repository"),
@@ -1593,9 +1594,12 @@
             </button>
           </div>
           <div class="sp-modal-body">
-            <template x-if="error">
-              <div class="flash flash-error sp-mb-lg"><span x-text="error"></span></div>
-            </template>
+            <div role="status">
+              <template x-if="error">
+                <div class="flash flash-error sp-mb-lg"><span x-text="error"></span></div>
+              </template>
+              <span class="sp-visually-hidden" x-text="dialogNews"></span>
+            </div>
             <template x-if="conflict">
               {% with conflict_id="repository-conflict", on_saved="resolveConflict(false)", on_mine="resolveConflict(true)" %}{% include "pages/projects/_repository_conflict.html" %}{% endwith %}
             </template>
@@ -1741,7 +1745,7 @@
           </div>
           <div class="sp-modal-footer">
             <button class="sp-btn sp-btn-ghost" @click="showModal = false">{% trans %}Cancel{% endtrans %}</button>
-            <button class="sp-btn sp-btn-primary" @click="save()" :disabled="saving" data-testid="repository-save">
+            <button class="sp-btn sp-btn-primary" @click="save()" :disabled="saving" id="repository-save" data-testid="repository-save">
               <span x-show="saving">{% trans %}Saving...{% endtrans %}</span>
               <span x-show="!saving" x-text="editing ? i18n.saveChanges : i18n.createRepository"></span>
             </button>

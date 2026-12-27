@@ -126,3 +126,20 @@ export function isOtherRepository(saved, form) {
     if (form.provider !== saved.provider || (host !== '' && host !== hostOf(saved.repo_url))) return true;
     return name !== '' && known.indexOf(name) === -1;
 }
+
+/**
+ * *form*, filled from *before*, with what the person left alone taken from *after*, the settings
+ * someone saved meanwhile. Only the address and the merge role: an old address written back would
+ * disconnect the mirrored issues, an old role would give Git rights nobody picked.
+ */
+export function keepUntouched(form, before, after) {
+    var address = ['provider', 'repo_full_name', 'repo_url'];
+    var fresh = {};
+    if (address.every(function (key) { return form[key] === before[key]; })) {
+        address.forEach(function (key) { fresh[key] = after[key]; });
+    }
+    if (form.automation_role_id === String(before.automation_role_id || '')) {
+        fresh.automation_role_id = String(after.automation_role_id || '');
+    }
+    return Object.assign({}, form, fresh);
+}
