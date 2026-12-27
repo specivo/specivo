@@ -20,7 +20,7 @@ from specivo.services.activity_lookups import activity_lookup_maps, metadata_val
 from specivo.services.attachment_service import AttachmentService
 from specivo.services.computed_metadata_service import merge_computed
 from specivo.services.entity_link_types import ISSUE
-from specivo.services.issue_description_history import description_history_summary, read_description_change
+from specivo.services.issue_description_history import read_description_change
 from specivo.services.issue_list_filters import (
     ISSUE_LIST_VIEW_PREFERENCE,
     ISSUE_LIST_VIEWS,
@@ -702,6 +702,7 @@ async def issue_detail(
         ai_usage=flags["show_ai_usage_tab"],
         agents=flags["show_agents_tab"],
         active_sprint=not anonymous,
+        description_history=not anonymous,
     )
 
     # NOTE: these awaits are sequential on purpose. They are logically
@@ -809,7 +810,8 @@ async def issue_detail(
             "watchers": sidebar["watchers"],
             "is_watching": any(w.id == user.id for w in sidebar["watchers"]),
             "last_activity_at": _last_activity_at(issue, window["newest_journal_at"]),
-            "description_history": None if anonymous else await description_history_summary(db, issue, user),
+            "description_versions": counts.description_versions,
+            "latest_description_id": counts.latest_description_id,
             **window,
             "active_sprint_id": counts.active_sprint_id,
             # What was typed into the Move card when it named no project (see move_issue_form).
