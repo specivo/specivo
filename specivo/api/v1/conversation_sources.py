@@ -292,7 +292,7 @@ def _read_batch(raw: bytes) -> tuple[list[Any], str]:
     responses={
         400: {"description": "invalid_json or invalid_batch: the body is no batch"},
         404: {"description": "The source is not the caller's, or chat_not_connected"},
-        409: {"description": "conversation_paused or source_paused, for a batch with no deletion"},
+        409: {"description": "source_paused, conversation_paused or conversation_archived: the batch has no deletion"},
         413: {"description": "batch_too_large: over 1 MiB"},
         422: {"description": "too_many_events: over 500; notice_required: the chat has no recording notice yet"},
         408: {"description": "request_timeout: the body took over a minute"},
@@ -308,8 +308,8 @@ async def ingest_events(
     higher ``version``. ``delete``, ``reaction`` and ``member`` say what else
     happened in the chat. Send a batch again after any failure: what is stored
     already answers ``duplicate``. One bad event is ``invalid`` with its
-    fields, the others are stored. While the source or the chat is paused,
-    ``delete`` events are applied and the others of their batch are
+    fields, the others are stored. While the source or the chat is paused, or
+    the chat is archived, ``delete`` events are applied and the others of their batch are
     ``paused``; a batch with no ``delete`` is 409. The same goes for a chat
     without a recording notice (422), until a ``notice`` event reports one.
     """

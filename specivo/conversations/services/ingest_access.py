@@ -12,16 +12,17 @@ A bot reads nothing in Specivo, so the reader's rule
    (403); a service account that works for a person needs that person to hold
    it too (403 ``on_behalf_of_not_permitted``);
 5. to store messages, the conversation is active (409
-   ``conversation_paused``).
+   ``conversation_paused``, or ``conversation_archived`` so that a bot can
+   tell a pause from a chat that will not open again by itself).
 
 Then the chat has to have been told that it is recorded (422
 ``notice_required``, :mod:`~specivo.conversations.services.chat_notice`),
 which only the write checks, since the batch itself may bring the notice.
 
-While the source or the chat is paused, a batch may still delete messages,
-because that only removes text (:func:`paused_code`,
+While the source or the chat is paused, or the chat is archived, a batch may
+still delete messages, because that only removes text (:func:`paused_code`,
 :mod:`~specivo.conversations.services.ingest`). The other checks count then
-too.
+too. A chat that is still pending takes nothing at all.
 
 The route checks before it reads the body; the write checks again with the
 source and the conversation locked, from fresh rows, so a pause or a role
@@ -39,7 +40,13 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import access, ports
-from specivo.conversations.models.conversation import KIND_CHAT, STATUS_ACTIVE, STATUS_PAUSED, Conversation
+from specivo.conversations.models.conversation import (
+    KIND_CHAT,
+    STATUS_ACTIVE,
+    STATUS_ARCHIVED,
+    STATUS_PENDING,
+    Conversation,
+)
 from specivo.conversations.models.source import SOURCE_ACTIVE, Source
 from specivo.conversations.policy import EVENT_INGEST_REFUSED
 from specivo.conversations.services.conversation_service import lock
@@ -56,6 +63,7 @@ INGEST = "ingest_conversations"
 CODE_WRONG_ACCOUNT = "wrong_account"
 CODE_SOURCE_PAUSED = "source_paused"
 CODE_CONVERSATION_PAUSED = "conversation_paused"
+CODE_CONVERSATION_ARCHIVED = "conversation_archived"
 CODE_NOT_PERMITTED = "ingest_not_permitted"
 CODE_CONNECT_CODE_INVALID = "connect_code_invalid"
 CODE_LINK_CODE_INVALID = "link_code_invalid"
@@ -167,13 +175,15 @@ async def open_chat(
 async def paused_code(session: AsyncSession, source: Source, chat: Conversation, actor: User) -> str | None:
     """Why only deletions are taken now, None when everything is.
 
-    409 ``conversation_paused`` for a chat that is neither active nor paused: it takes nothing at all.
+    409 ``conversation_paused`` for a pending chat: it takes nothing at all.
     """
-    if chat.status not in (STATUS_ACTIVE, STATUS_PAUSED):
+    if chat.status == STATUS_PENDING:
         raise await paused(session, source, chat, actor, CODE_CONVERSATION_PAUSED)
+    if chat.status == STATUS_ARCHIVED:  # before the source: it lasts longer
+        return CODE_CONVERSATION_ARCHIVED
     if source.status != SOURCE_ACTIVE:
         return CODE_SOURCE_PAUSED
-    return CODE_CONVERSATION_PAUSED if chat.status == STATUS_PAUSED else None
+    return CODE_CONVERSATION_PAUSED if chat.status != STATUS_ACTIVE else None
 
 
 async def notice_required(session: AsyncSession, source: Source, chat: Conversation, actor: User) -> AppError:
@@ -187,11 +197,11 @@ async def notice_required(session: AsyncSession, source: Source, chat: Conversat
 
 
 async def paused(session: AsyncSession, source: Source, chat: Conversation | None, actor: User, code: str) -> AppError:
-    """The audited 409 *code* of a paused source or conversation."""
+    """The audited 409 *code* of a paused source, or of a conversation that is paused or archived."""
     await refused(session, source.id, actor, code, chat)
-    message = (
-        _("This source is paused.")
-        if code == CODE_SOURCE_PAUSED
-        else _("This conversation does not take messages now.")
-    )
-    return AppError(code=code, message=message, status_code=409)
+    messages = {
+        CODE_SOURCE_PAUSED: _("This source is paused."),
+        CODE_CONVERSATION_PAUSED: _("This conversation does not take messages now."),
+        CODE_CONVERSATION_ARCHIVED: _("This conversation is archived. It takes only deletions."),
+    }
+    return AppError(code=code, message=messages[code], status_code=409)

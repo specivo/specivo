@@ -554,8 +554,8 @@ count is lost if its worker stops first; that is logged as a warning.
 
 | Event | Who | Details |
 |---|---|---|
-| `client_created` | the person or agent who added a [client](../integrations/chat-sources.md#clients) | `project_ids` |
-| `client_updated` | whoever changed one, brought it back from the archive or linked it to projects | `changed` (the names of the fields); for links also `linked`, `unlinked` and `dedicated` (project ids) |
+| `client_created` | the person or agent who added a [client](../integrations/chat-sources.md#clients) | `project_ids`, `home_project_id` |
+| `client_updated` | whoever changed one, brought it back from the archive, moved its home or linked it to projects | `changed` (the names of the fields); `home_project_id` when the home moved; for links also `linked`, `unlinked` and `dedicated` (project ids) |
 | `client_archived` | whoever archived one | `changed` |
 
 The rows name the client by its id only, never by name, and never hold its notes.
@@ -580,7 +580,7 @@ The rows name the client by its id only, never by name, and never hold its notes
 | `conversation_connect_code_created` | the person or agent who made a connect code | `connect_code_id`, `access` |
 | `conversation_ingested` | the service account that sent messages | `source_id`, `kind`, `number`, `mode`, how many events of the call were `stored`, `updated`, `duplicate`, `stale`, `invalid` and `dropped`, and `totals` (the same counts since the chat was connected) |
 | `conversation_edit_suppressed` | the service account whose edits were not applied, because somebody hid text in the messages | `source_id`, `kind`, `number`, `numbers` (the messages) |
-| `conversation_ingest_refused` | the account whose call was refused | `source_id`, `code` (`wrong_account`, `source_paused`, `module_off`, `ingest_not_permitted`, `conversation_paused`, `connect_code_invalid`, `link_code_invalid`, `account_already_linked` or `notice_required`), and the chat's `kind` and `number` when known |
+| `conversation_ingest_refused` | the account whose call was refused | `source_id`, `code` (`wrong_account`, `source_paused`, `module_off`, `ingest_not_permitted`, `conversation_paused`, `conversation_archived`, `connect_code_invalid`, `link_code_invalid`, `account_already_linked` or `notice_required`), and the chat's `kind` and `number` when known |
 | `conversation_notice_changed` | the administrator who published a text of the [recording notice](recording-chats.md), or changed the organisation or the contact in it | `language` and `version` of a new text; or `settings` (the names of the changed settings), followed by a row for each text that got a new version by it |
 | `conversation_notice_posted` | the service account that reported the notice in a chat, or that it is pinned or no longer pinned | `source_id`, `kind`, `number`, `language`, `version`, `pinned`, `posted_at`, `first_notice_at` (what was written before is not recorded), and `reported`: language, version and time of each notice the chat did not have yet. A change of `pinned` alone is written at most once a minute |
 

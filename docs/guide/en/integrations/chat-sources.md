@@ -119,8 +119,8 @@ curl -X POST https://specivo.example.com/api/v1/clients/ \
 |---|---|
 | `GET /api/v1/clients/` | The clients of all your projects. `q` searches the names, `archived=true` includes archived clients |
 | `GET /api/v1/projects/ACME/clients/` | The clients of one project |
-| `PATCH /api/v1/clients/{key}/` with `lock_version` | Change `name` or `notes`, or archive the client with `"archived": true` |
-| `PUT /api/v1/clients/{key}/projects/` with `lock_version` | Replace the client's projects. Projects you cannot see stay linked |
+| `PATCH /api/v1/clients/{key}/` with `lock_version` | Change `name`, `notes` or `home_project`, or archive the client with `"archived": true` |
+| `PUT /api/v1/clients/{key}/projects/` with `lock_version` | Replace the client's projects. The home project has to be in the list. Projects you cannot see stay linked |
 | `PATCH /api/v1/projects/ACME/conversations/chat/7/` with `client_id` and `lock_version` | Say which client a chat is held with; `null` takes the client off. This needs **Manage conversations** |
 | `PATCH /api/v1/projects/ACME/external-participants/{id}/` with `client_id` | Say which client a person without an account belongs to. This needs **Create and edit meetings** |
 
@@ -141,16 +141,27 @@ Everybody who can view a project's issues sees the names of its clients. In a pu
 every signed-in user. Visitors who are not signed in never see clients. The list does not tell whether
 there are chats with a client.
 
-Whoever can open a chat sees the name of its client. Only people who can manage the client read its notes.
+Whoever can open a chat sees the name of its client. Only an administrator sees every project of a client.
 
-To change a client you need **Manage clients** in one of its projects. To link or unlink a project you need
-it in that project too.
+### Who changes a client
 
-!!! note
-    A client is one shared record. Whoever manages clients in *any* of its projects can rename or archive it
-    and read its notes for all of them, also with an API key limited to that project. So link a client
-    to another project only if you trust the people who manage clients there. Only an administrator sees
-    every project of a client.
+A client is one shared record, and one of its projects is its **home project**. Only people with **Manage
+clients** in the home project, and administrators, can rename or archive the client, read its notes, and
+change its projects or its home. The other projects use the client: they can give it to their chats and
+people, but cannot change it or end the link.
+
+- The home is the first project you name when you add the client, or the one in `home_project`.
+- To link another project, or to change `dedicated` for it, you need **Manage clients** there too. To unlink
+  one, the permission in the home project is enough.
+- To move the home, set `home_project` to another project of the client. You need **Manage clients** in both.
+  The home project itself cannot be unlinked.
+- If you cannot see the home project, its name is not shown to you: `home_project` is `null` and `has_home`
+  is `true`.
+- While issue tracking is off in the home project, only an administrator can change the client.
+- **When the home project is deleted**, the client stays in its other projects, but only an administrator can
+  change it. `has_home` is then `false`, and `GET /api/v1/clients/?without_home=true` lists such clients, also
+  archived ones. The administrator sets a new `home_project`; if the client has no project left, they link
+  one first.
 
 ## Who is who in a chat
 
@@ -348,7 +359,7 @@ The answer is 200 with one result per event, in the same order:
 | `duplicate` | This is stored already. Nothing changed |
 | `stale` | Something newer is stored already. Nothing changed |
 | `dropped` | Not stored. `reason` is `too_old_for_retention`, `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, `before_notice` (written before the chat was [told that it is recorded](#the-recording-notice)), or `unknown_message` (a reaction to a message Specivo does not have) |
-| `paused` | Not stored, because the chat or its source is paused or the chat has no recording notice yet; `reason` says which. Keep the event, do not move the cursor past it, and send it again later |
+| `paused` | Not stored, because the chat or its source is paused, the chat is archived, or it has no recording notice yet; `reason` says which. Keep the event, do not move the cursor past it, and send it again later. For an archived chat [you need not wait](#while-a-chat-or-its-source-is-paused) |
 | `invalid` | The event is wrong; `errors` names the fields. The other events are stored. Unknown fields count as wrong |
 
 **After a timeout or a 5xx answer, send the same batch again.** What was stored answers `duplicate`.
@@ -362,7 +373,12 @@ Deletions are still applied, because they only remove text. So keep sending them
   is over.
 - A batch with no `delete` event is answered `409 conversation_paused` or `409 source_paused`.
 
-An archived chat takes no deletions either. The account still needs its permission.
+**An archived chat** works the same way, with the code `conversation_archived`: a message that is deleted on
+the platform is deleted in Specivo too. But an archived chat does not open again by itself, so the bot need
+not keep the other events. It can move its cursor on and send only the deletions. If somebody makes the chat
+active again, the messages the bot did not keep are missing, unless it can read them from the platform again.
+
+The account still needs its permission.
 
 !!! warning
     A pause does not stop a stolen key: whoever has it can still delete messages. Revoke the key, or lock
@@ -379,7 +395,8 @@ An archived chat takes no deletions either. The account still needs its permissi
 | 408 | `request_timeout` | The body took over a minute to arrive. Send it again |
 | 409 | `notice_incomplete` | The recording notice cannot be given out until an administrator has [filled in who records](../install/recording-chats.md#fill-in-who-you-are) |
 | 409 | `account_already_linked` | The account is linked to another user. They, or an administrator, remove that link first |
-| 409 | `conversation_paused`, `source_paused` | The batch has no deletion, or the chat is archived, which refuses every batch. Keep the events and try again later |
+| 409 | `conversation_paused`, `source_paused` | The batch has no deletion. Keep the events and try again later |
+| 409 | `conversation_archived` | The batch has no deletion. The chat takes [only deletions](#while-a-chat-or-its-source-is-paused) until somebody makes it active again |
 | 413 | `batch_too_large` | Send smaller batches |
 | 422 | `too_many_events`, `connect_code_invalid`, `link_code_invalid` | Split the batch; ask for a new code |
 | 422 | `notice_required` | Post [the recording notice](#the-recording-notice) and report it, then send the batch again |

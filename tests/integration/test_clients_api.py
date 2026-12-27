@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.models.client import Client, ClientProject
 from specivo.models.member import Member, MemberRole
+from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
@@ -18,6 +19,7 @@ from specivo.services.permission_service import clear_role_cache
 from specivo.services.project_service import ProjectService
 from specivo.testing.no_ai import AiGuard
 from tests.factories.project import ProjectFactory
+from tests.factories.user import ServiceAccountFactory
 from tests.integration.chat_world import chat, chat_row, chats, create_chat
 from tests.integration.client_world import (
     CLIENTS,
@@ -62,8 +64,6 @@ async def test_a_client_is_listed_in_its_projects_and_in_no_other(
     third = ProjectFactory.build(key="CLATHIRD", identifier="cla-third", name="Third", is_public=False)
     db_session.add(third)
     await db_session.flush()
-    from specivo.models.project import EnabledModule
-
     db_session.add(EnabledModule(project_id=third.id, name="issue_tracking"))
     manager_role = await db_session.scalar(select(Role).where(Role.name == "CLA Manager"))
     assert manager_role is not None
@@ -261,7 +261,7 @@ async def test_an_update_needs_the_current_version_and_is_audited_without_text(
     await make_client(client, world, "Orchard Foods")
     taken = {"name": "orchard foods", "lock_version": same["lock_version"]}
     assert _error(await call(client, world, "author", "PATCH", path, json=taken)) == (409, "client_name_exists")
-    for bad in ({"name": None}, {"archived": None}, {"key": "new"}):
+    for bad in ({"name": None}, {"archived": None}, {"home_project": None}, {"key": "new"}):
         body = {**bad, "lock_version": same["lock_version"]}
         assert (await call(client, world, "author", "PATCH", path, json=body)).status_code == 422, bad
 
@@ -347,15 +347,172 @@ async def test_nobody_gets_a_client_by_linking_it_to_their_own_project(
     assert (await call(client, world, "other_member", "PUT", f"{path}projects/", json=body)).status_code == 403
     assert await _links(db_session, made["id"]) == {world.project.id: False}
 
-    # Linked to both by somebody who may, each side changes only its own link, and keeps one.
+    # Linked to both by somebody who may, it is still changed in its home project only: not even their own link.
     linked = await call(client, world, "manager", "PUT", f"{path}projects/", json=body)
     version = linked.json()["lock_version"]
-    only_other = {"projects": [{"key": world.other.key}], "lock_version": version}
-    assert (await call(client, world, "other_member", "PUT", f"{path}projects/", json=only_other)).status_code == 403
-    only_this = {"projects": of(world), "lock_version": version}
-    lost = await call(client, world, "other_member", "PUT", f"{path}projects/", json=only_this)
-    assert lost.status_code == 422
+    for projects in ([{"key": world.other.key}], of(world), both(world)):
+        body = {"projects": projects, "lock_version": version}
+        assert (await call(client, world, "other_member", "PUT", f"{path}projects/", json=body)).status_code == 403
     assert await _links(db_session, made["id"]) == {world.project.id: False, world.other.id: False}
+
+
+async def test_only_the_home_project_changes_a_client(client: AsyncClient, world: World) -> None:
+    made = await make_client(client, world, "Harbour Lines", who="manager", projects=both(world), notes=NOTES)
+    assert (made["home_project"], made["has_home"]) == (world.project.key, True)
+    path, version = f"{CLIENTS}{made['key']}/", made["lock_version"]
+    # ``other_member`` manages clients in the other project, and is not told the name of the home.
+    seen = await call(client, world, "other_member", "GET", path)
+    shown = seen.json()
+    assert (shown["home_project"], shown["has_home"], shown["can_manage"], shown["notes"]) == (None, True, False, None)
+    assert [p["key"] for p in shown["projects"]] == [world.other.key]
+    refused = []
+    for body in ({"name": "New"}, {"archived": True}, {"notes": "New"}, {"home_project": world.other.key}):
+        resp = await call(client, world, "other_member", "PATCH", path, json={**body, "lock_version": version})
+        assert resp.status_code == 403, body
+        refused.append(resp)
+    assert all(world.project.key not in resp.text.replace(world.other.key, "") for resp in refused)
+    assert (await call(client, world, "author", "GET", path)).json()["can_manage"] is True
+    number = (await create_chat(client, world))["number"]
+    await _set_client(client, world, number, made["id"])  # to use it takes no more than the link
+
+
+async def test_the_home_moves_only_between_linked_projects_of_one_manager(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    made = await make_client(client, world, "Harbour Lines")
+    path = f"{CLIENTS}{made['key']}/"
+
+    async def move(who: str, key: str) -> tuple[int, str | None]:
+        now = (await call(client, world, "admin", "GET", path)).json()["lock_version"]
+        resp = await call(client, world, who, "PATCH", path, json={"home_project": key, "lock_version": now})
+        return resp.status_code, (resp.json().get("home_project") if resp.status_code == 200 else None)
+
+    assert await move("manager", world.other.key) == (422, None)  # not linked
+    body = {"projects": both(world), "lock_version": made["lock_version"]}
+    assert (await call(client, world, "manager", "PUT", f"{path}projects/", json=body)).status_code == 200
+    viewer = await db_session.scalar(select(Role).where(Role.name == "CLA Issues only"))
+    assert viewer is not None
+    assert await move("author", world.other.key) == (422, None)  # the same as a project that does not exist
+    await join(db_session, world.user("author"), world.other, viewer)
+    await db_session.commit()
+    clear_role_cache(db_session)
+    assert await move("author", world.other.key) == (403, None)  # sees it, but manages no clients there
+    assert await move("manager", world.other.key) == (200, world.other.key)
+    assert await move("author", world.project.key) == (403, None)
+    log = select(SecurityAuditLog).where(SecurityAuditLog.event_type.like("client_%"))
+    row = (await db_session.scalars(log.order_by(SecurityAuditLog.id.desc()).limit(1))).one()
+    assert (row.event_type, row.details["changed"], row.details["home_project_id"]) == (
+        "client_updated",
+        ["home_project_id"],
+        world.other.id,
+    )
+
+    version = (await call(client, world, "admin", "GET", path)).json()["lock_version"]
+    body = {"projects": of(world), "lock_version": version}
+    for who in ("manager", "admin"):  # the home cannot be unlinked
+        assert (await call(client, world, who, "PUT", f"{path}projects/", json=body)).status_code == 422, who
+    # The home project ends the link of a project where its manager only reads.
+    reader = await db_session.scalar(select(Role).where(Role.name == "CLA Issues only"))
+    assert reader is not None
+    await join(db_session, world.user("other_member"), world.project, reader)
+    await db_session.commit()
+    clear_role_cache(db_session)
+    body = {"projects": [{"key": world.other.key}], "lock_version": version}
+    done = await call(client, world, "other_member", "PUT", f"{path}projects/", json=body)
+    assert done.status_code == 200 and await _links(db_session, made["id"]) == {world.other.id: False}
+
+
+async def test_a_home_without_issue_tracking_leaves_the_client_to_administrators(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    made = await make_client(client, world, "Harbour Lines")
+    await db_session.execute(
+        delete(EnabledModule).where(
+            EnabledModule.project_id == world.project.id, EnabledModule.name == "issue_tracking"
+        )
+    )
+    await db_session.commit()
+    clear_role_cache(db_session)
+    path = f"{CLIENTS}{made['key']}/"
+    assert (await call(client, world, "author", "GET", path)).status_code == 404
+    now = (await call(client, world, "admin", "GET", path)).json()
+    assert (now["home_project"], now["can_manage"]) == (world.project.key, True)
+    assert [p["key"] for p in now["projects"]] == [world.project.key]
+    body = {"projects": [{"key": world.other.key}], "lock_version": now["lock_version"]}
+    left_out = await call(client, world, "admin", "PUT", f"{path}projects/", json=body)
+    assert left_out.status_code == 422 and "stays linked" in left_out.json()["errors"][0]["message"]
+    same = await change(client, world, "admin", made, home_project=world.project.key, name="Harbour Group")
+    body = {"projects": both(world), "lock_version": same["lock_version"]}
+    assert (await call(client, world, "admin", "PUT", f"{path}projects/", json=body)).status_code == 200
+    assert await _links(db_session, made["id"]) == {world.project.id: False, world.other.id: False}
+    assert (await change(client, world, "admin", made, home_project=world.other.key))["home_project"] == world.other.key
+
+
+async def test_agents_and_limited_keys_need_the_home_project(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    """The person of ``helper`` manages clients in the other project only, its account in both."""
+    editor = await db_session.scalar(select(Role).where(Role.name == "CLA Editor"))
+    viewer = await db_session.scalar(select(Role).where(Role.name == "CLA Issues only"))
+    assert editor is not None and viewer is not None
+    person = world.user("other_member")
+    await join(db_session, person, world.project, viewer)
+    helper = ServiceAccountFactory.build(login="cla_helper", status="active", works_for_id=person.id)
+    db_session.add(helper)
+    await db_session.flush()
+    for project in (world.project, world.other):
+        await join(db_session, helper, project, editor)
+    world.users["helper"] = helper
+    for who, owner, scopes in (
+        ("helper", helper, None),
+        ("limited", world.user("manager"), {"projects": [world.other.id]}),
+    ):
+        _key, world.keys[who] = await ApiKeyService().create_key(
+            db_session, owner.id, who, scopes=scopes, check_scope_access=False
+        )
+    await db_session.commit()
+    clear_role_cache(db_session)
+    made = await make_client(client, world, "Harbour Lines", who="manager", projects=both(world), notes=NOTES)
+    path = f"{CLIENTS}{made['key']}/"
+    for who, home in (("helper", world.project.key), ("limited", None)):
+        got = (await call(client, world, who, "GET", path)).json()
+        assert (got["can_manage"], got["notes"], got["home_project"]) == (False, None, home), who
+        body = {"name": "New", "lock_version": made["lock_version"]}
+        assert (await call(client, world, who, "PATCH", path, json=body)).status_code == 403, who
+
+
+async def test_a_new_client_names_its_home(client: AsyncClient, world: World) -> None:
+    made = await make_client(
+        client, world, "Harbour Lines", who="manager", projects=both(world), home_project=world.other.key
+    )
+    assert made["home_project"] == world.other.key
+    body = {"name": "Orchard Foods", "projects": of(world), "home_project": world.other.key}
+    refused = await call(client, world, "manager", "POST", CLIENTS, json=body)
+    assert refused.status_code == 422 and refused.json()["errors"][0]["field"] == "home_project"
+
+
+async def test_a_deleted_home_leaves_the_client_in_use_and_to_administrators(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    made = await make_client(
+        client, world, "Harbour Lines", who="manager", projects=both(world), home_project=world.other.key
+    )
+    number = (await create_chat(client, world))["number"]
+    await _set_client(client, world, number, made["id"])
+    await make_client(client, world, "Orchard Foods")
+    await ProjectService().delete(db_session, world.other)
+    await db_session.commit()
+    path = f"{CLIENTS}{made['key']}/"
+    for who in ("author", "manager"):
+        now = (await call(client, world, who, "GET", path)).json()
+        assert (now["home_project"], now["has_home"], now["can_manage"]) == (None, False, False), who
+        body = {"home_project": world.project.key, "lock_version": now["lock_version"]}
+        assert (await call(client, world, who, "PATCH", path, json=body)).status_code == 403, who
+    assert (await call(client, world, "author", "GET", chat(world, number))).json()["client"]["id"] == made["id"]
+    assert await names(client, world, "admin", CLIENTS, without_home=True) == ["Harbour Lines"]
+    given = await change(client, world, "admin", made, home_project=world.project.key)
+    assert (given["home_project"], given["has_home"]) == (world.project.key, True)
+    assert (await call(client, world, "author", "GET", path)).json()["can_manage"] is True
 
 
 async def test_a_project_is_dedicated_to_one_client(
@@ -408,7 +565,9 @@ async def test_a_chat_takes_only_a_client_of_its_project(
 
 
 async def test_a_chat_shows_its_client_only_while_the_project_has_it(client: AsyncClient, world: World) -> None:
-    made = await make_client(client, world, "Harbour Lines", who="manager", projects=both(world))
+    made = await make_client(
+        client, world, "Harbour Lines", who="manager", projects=both(world), home_project=world.other.key
+    )
     number = (await create_chat(client, world))["number"]
     await _set_client(client, world, number, made["id"])
     body = {"projects": [{"key": world.other.key}], "lock_version": made["lock_version"]}

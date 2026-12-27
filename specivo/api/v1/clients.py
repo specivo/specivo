@@ -5,8 +5,8 @@ issues they may view, and of each client only those projects. ``GET
 /projects/{key}/clients/`` lists one project's, for pickers. A client or project
 out of reach is 404.
 
-Changes need ``manage_clients`` (403) in one of the client's projects, and in
-each project that is linked or unlinked. See ``specivo.services.client_access``.
+Changes need ``manage_clients`` (403) in the client's home project, and a new
+link or home also in that project. See ``specivo.services.client_access``.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ _clients = ClientService()
 Caller = Annotated[User, Depends(get_current_user)]
 Search = Annotated[str | None, Query(max_length=200, description="Part of the name, any case")]
 Archived = Annotated[bool, Query(description="Archived clients too")]
+Homeless = Annotated[bool, Query(description="Only clients whose home project was deleted, archived ones too")]
 Offset = Annotated[int, Query(ge=0)]
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_LIMIT)]
 
@@ -40,12 +41,13 @@ async def list_clients(
     caller: Caller,
     q: Search = None,
     archived: Archived = False,
+    without_home: Homeless = False,
     offset: Offset = 0,
     limit: Limit = DEFAULT_PAGE_LIMIT,
     db: AsyncSession = DB_SESSION,
 ) -> PaginatedResponse[ClientOut]:
     """The clients of every project whose issues the caller may view, by name."""
-    items, total = await _clients.page(db, caller, q, archived, offset, limit)
+    items, total = await _clients.page(db, caller, q, archived, offset, limit, without_home=without_home)
     return PaginatedResponse[ClientOut](total_count=total, offset=offset, limit=limit, items=items)
 
 
@@ -66,7 +68,7 @@ async def get_client(client_key: str, caller: Caller, db: AsyncSession = DB_SESS
 async def update_client(
     client_key: str, data: ClientUpdate, caller: Caller, db: AsyncSession = DB_SESSION
 ) -> ClientOut:
-    """Change the name or the notes, or archive the client (``archived: true``) and bring it back."""
+    """Change the name, the notes or the home project, or archive the client (``archived: true``) and bring it back."""
     client = await _clients.update(db, client_key, data, caller)
     return (await _clients.to_out(db, caller, [client]))[0]
 
@@ -75,7 +77,7 @@ async def update_client(
 async def replace_client_projects(
     client_key: str, data: ClientProjectsReplace, caller: Caller, db: AsyncSession = DB_SESSION
 ) -> ClientOut:
-    """Link the client to exactly these projects, besides those the caller cannot see."""
+    """Link the client to exactly these projects, besides those the caller cannot see; its home project stays."""
     client = await _clients.replace_projects(db, client_key, data, caller)
     return (await _clients.to_out(db, caller, [client]))[0]
 

@@ -184,7 +184,7 @@ class AuditEvent(StrEnum):
     # or ``none``), ``target_id`` and ``mapped_by``; never a name or the account's id at the source.
     CONVERSATION_SPEAKER_MAPPED = "conversation_speaker_mapped"
     # A client was made, changed (also brought back or linked to projects) or archived: project ids and the
-    # names of the ``changed`` fields; never its name or notes.
+    # names of the ``changed`` fields, and ``home_project_id`` when it is new; never its name or notes.
     CLIENT_CREATED = "client_created"
     CLIENT_UPDATED = "client_updated"
     CLIENT_ARCHIVED = "client_archived"

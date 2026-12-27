@@ -17,13 +17,17 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.core.exceptions import AppError
 from specivo.models.client import Client, ClientProject
+from specivo.models.member import Member
 from specivo.models.project import EnabledModule, Project
+from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.schemas.client import ClientCreate, ClientProjectIn, ClientProjectsReplace, ClientUpdate
 from specivo.services import client_service
 from specivo.services.client_service import ClientService
+from specivo.services.project_service import ProjectService
 from tests.factories.project import ProjectFactory
-from tests.factories.user import AdminUserFactory
+from tests.factories.user import AdminUserFactory, UserFactory
+from tests.integration.meeting_world import join
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
@@ -34,8 +38,9 @@ type Act = Callable[[AsyncSession, User], Awaitable[Client]]
 
 
 class Cast:
-    def __init__(self, engine: AsyncEngine, tag: str, keys: list[str], admin_id: int) -> None:
+    def __init__(self, engine: AsyncEngine, tag: str, keys: list[str], admin_id: int, member_id: int) -> None:
         self.engine, self.tag, self.keys, self.admin_id = engine, tag, keys, admin_id
+        self.member_id = member_id
 
     def name(self, words: str) -> str:
         return f"{words} {self.tag}"
@@ -81,6 +86,10 @@ class Cast:
         pytest.fail("the second write never waited for the first")
 
 
+async def _as(session: AsyncSession, user_id: int, act: Callable[[User], Awaitable[Client]]) -> Client:
+    return await act(await session.get_one(User, user_id))
+
+
 @pytest_asyncio.fixture
 async def cast(db_engine: AsyncEngine) -> AsyncIterator[Cast]:
     tag = uuid.uuid4().hex[:6]
@@ -90,19 +99,24 @@ async def cast(db_engine: AsyncEngine) -> AsyncIterator[Cast]:
             for n in range(2)
         ]
         admin = AdminUserFactory.build(login=f"cr_admin_{tag}", display_name="CR admin", status="active")
-        session.add_all([*projects, admin])
+        member = UserFactory.build(login=f"cr_member_{tag}", display_name="CR member", status="active")
+        role = Role(name=f"CR {tag}", permissions=["view_issues", "manage_clients"], builtin=0)
+        session.add_all([*projects, admin, member, role])
         await session.flush()
+        for project in projects:
+            await join(session, member, project, role)
         session.add_all([EnabledModule(project_id=p.id, name="issue_tracking") for p in projects])
         await session.commit()
     ids = [p.id for p in projects]
     try:
-        yield Cast(db_engine, tag, [p.key for p in projects], admin.id)
+        yield Cast(db_engine, tag, [p.key for p in projects], admin.id, member.id)
     finally:
         async with AsyncSession(db_engine) as session:
             await session.execute(delete(Client).where(Client.name.endswith(tag)))
             await session.execute(delete(EnabledModule).where(EnabledModule.project_id.in_(ids)))
-            await session.execute(delete(User).where(User.id == admin.id))
             await session.execute(delete(Project).where(Project.id.in_(ids)))
+            await session.execute(delete(User).where(User.id.in_([admin.id, member.id])))
+            await session.execute(delete(Role).where(Role.id == role.id))
             await session.commit()
 
 
@@ -146,6 +160,102 @@ async def test_writes_naming_one_project_queue_for_it(cast: Cast) -> None:
         return lambda session, _admin: client_service._lock_projects(session, project_ids)  # type: ignore[return-value]
 
     assert await cast.together(lock(ids), lock(ids[1:])) == [None, None]
+
+
+@pytest.mark.parametrize("delete_first", [True, False])
+async def test_a_home_project_deleted_while_the_links_change(cast: Cast, delete_first: bool) -> None:
+    """Both write the client: the delete clears its home. They take the project first, so neither deadlocks."""
+    made = await cast.make("Harbour Lines")
+
+    async def remove(session: AsyncSession, _admin: User) -> Any:
+        project = await session.scalar(select(Project).where(Project.key == cast.keys[0]))
+        assert project is not None
+        await ProjectService().delete(session, project)
+        return "deleted"
+
+    def link(session: AsyncSession, admin: User) -> Awaitable[Client]:
+        data = ClientProjectsReplace(projects=cast.projects(0, 1), lock_version=made.lock_version)
+        return _clients.replace_projects(session, made.key, data, admin)
+
+    ends = await cast.together(*((remove, link) if delete_first else (link, remove)))
+    assert ends[1] == ("validation_error" if delete_first else "deleted")
+    async with AsyncSession(cast.engine) as session:
+        assert await session.scalar(select(Client.home_project_id).where(Client.id == made.id)) is None
+
+
+@pytest.mark.parametrize("deleted", [0, 1])
+async def test_a_home_that_moves_while_the_old_or_the_new_one_is_deleted(cast: Cast, deleted: int) -> None:
+    async with AsyncSession(cast.engine, expire_on_commit=False) as session:
+        admin = await session.get_one(User, cast.admin_id)
+        data = ClientCreate(name=cast.name("Harbour Lines"), projects=cast.projects(0, 1))
+        made = await _clients.create(session, data, admin)
+        await session.commit()
+
+    async def remove(session: AsyncSession, _admin: User) -> Any:
+        project = await session.scalar(select(Project).where(Project.key == cast.keys[deleted]))
+        assert project is not None
+        await ProjectService().delete(session, project)
+        return "deleted"
+
+    def move(session: AsyncSession, admin: User) -> Awaitable[Client]:
+        data = ClientUpdate(home_project=cast.keys[1], lock_version=made.lock_version)
+        return _clients.update(session, made.key, data, admin)
+
+    ends = await cast.together(move, remove)  # the delete waits, for the client or for its new home
+    assert ends[1] == "deleted"
+    async with AsyncSession(cast.engine) as session:
+        home = await session.scalar(
+            select(Project.key).join(Client, Client.home_project_id == Project.id).where(Client.id == made.id)
+        )
+    assert home == (cast.keys[1] if deleted == 0 else None)
+
+
+async def test_a_new_home_deleted_before_the_client_moves_there(cast: Cast) -> None:
+    async with AsyncSession(cast.engine, expire_on_commit=False) as session:
+        admin = await session.get_one(User, cast.admin_id)
+        data = ClientCreate(name=cast.name("Harbour Lines"), projects=cast.projects(0, 1))
+        made = await _clients.create(session, data, admin)
+        await session.commit()
+    fields: list[str | None] = []
+
+    async def remove(session: AsyncSession, _admin: User) -> Any:
+        project = await session.scalar(select(Project).where(Project.key == cast.keys[1]))
+        assert project is not None
+        await ProjectService().delete(session, project)
+        return "deleted"
+
+    async def move(session: AsyncSession, admin: User) -> Client:
+        data = ClientUpdate(home_project=cast.keys[1], lock_version=made.lock_version)
+        try:
+            return await _clients.update(session, made.key, data, admin)
+        except AppError as exc:
+            fields.append(exc.field)
+            raise
+
+    assert await cast.together(remove, move) == ["deleted", "validation_error"]
+    assert fields == ["home_project"]
+
+
+@pytest.mark.parametrize("creates", [False, True])
+async def test_a_role_taken_away_while_a_write_waits_counts(cast: Cast, creates: bool) -> None:
+    made = await cast.make("Harbour Lines")
+    project_id = made.home_project_id
+
+    async def demote(session: AsyncSession, admin: User) -> Any:
+        await session.scalar(select(Project.id).where(Project.id == project_id).with_for_update(key_share=True))
+        await session.scalar(select(Client.id).where(Client.id == made.id).with_for_update())
+        await session.execute(delete(Member).where(Member.project_id == project_id, Member.user_id == cast.member_id))
+        return "out"
+
+    def write(session: AsyncSession, admin: User) -> Awaitable[Client]:
+        name = cast.name("Harbour Group")
+        if creates:
+            new = ClientCreate(name=name, projects=cast.projects(0))
+            return _as(session, cast.member_id, lambda user: _clients.create(session, new, user))
+        data = ClientUpdate(name=name, lock_version=made.lock_version)
+        return _as(session, cast.member_id, lambda user: _clients.update(session, made.key, data, user))
+
+    assert await cast.together(demote, write) == ["out", "permission_denied"]
 
 
 async def test_two_names_with_one_key_get_two_keys(cast: Cast) -> None:

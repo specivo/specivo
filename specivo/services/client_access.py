@@ -6,9 +6,11 @@
   client without such a project is the same 404 as a missing one. An
   administrator sees every client, unless their API key is limited to some
   projects.
-- **Change**: ``manage_clients`` in one of the client's projects. A link to a
-  project also needs it in that project (:func:`require_manage`). So nobody
-  gets power over a client by linking it to a project of their own.
+- **Change**: ``manage_clients`` in the client's home project, also to read its
+  notes, or an administrator. A new link, and a new home, also need it in that
+  project (:func:`require_manage`). The people of the other projects use the
+  client and change nothing, not even the link of their own project. When the
+  home project is deleted, only administrators are left.
 - An agent working for a person needs the same rights for both accounts, for
   reading and for writing (403 ``on_behalf_of_not_permitted``, audited).
 
@@ -44,10 +46,6 @@ if TYPE_CHECKING:
 def client_not_found() -> NotFoundError:
     """The one 404 of a client the caller may not see, or that does not exist."""
     return NotFoundError(_("Client not found"))
-
-
-def _refused() -> PermissionDeniedError:
-    return PermissionDeniedError(_("You do not have permission to manage clients"))
 
 
 def sees_every_client(reader: User) -> bool:
@@ -112,19 +110,23 @@ async def require_manage(session: AsyncSession, actor: User, projects: Collectio
         await _refuse(session, actor, [project for project in projects if project.id in refused])
 
 
-async def require_manage_client(session: AsyncSession, actor: User, projects: Collection[Project]) -> None:
-    """403 unless *actor* may change the client linked to *projects*; see the module docstring."""
-    if sees_every_client(actor) or await manageable(session, actor, projects):
+async def require_manage_client(session: AsyncSession, actor: User, client: Client) -> None:
+    """403 unless *actor* may change *client*; see the module docstring."""
+    if sees_every_client(actor):
         return
-    await _refuse(session, actor, projects)
+    homes = list(await session.scalars(select(Project).where(Project.id == client.home_project_id)))
+    if not await manageable(session, actor, homes):
+        await _refuse(session, actor, homes, _("Only people who manage clients in its home project can change it"))
 
 
-async def _refuse(session: AsyncSession, actor: User, projects: Collection[Project]) -> NoReturn:
+async def _refuse(
+    session: AsyncSession, actor: User, projects: Collection[Project], message: str | None = None
+) -> NoReturn:
     """403 for *projects*, where *actor* may not manage clients; audited when only an agent's person may not."""
     own = await _granted(session, actor, list(projects))
     if own:
         await acting_principal.require(session, actor, Permission.MANAGE_CLIENTS, min(own), [])
-    raise _refused()
+    raise PermissionDeniedError(message or _("You do not have permission to manage clients"))
 
 
 async def client_refs(session: AsyncSession, project_id: int, client_ids: Iterable[int]) -> dict[int, ClientRefOut]:
