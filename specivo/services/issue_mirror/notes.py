@@ -44,6 +44,11 @@ def deleted_note(link: MirroredIssue) -> str:
     return _("{ref} was deleted on {forge}. This issue stays.").format(ref=ref, forge=provider_label(link.provider))
 
 
+def comment_deleted_note(provider: str) -> str:
+    """What stays of a copied comment that was deleted on the forge; it names nobody."""
+    return _("*This comment was deleted on {forge}.*").format(forge=provider_label(provider))
+
+
 def moved_note(link: MirroredIssue, old_ref: str) -> str:
     """The forge issue *old_ref* was transferred and is now *link*."""
     return _("{old} was transferred on {forge} and is now {new}.").format(

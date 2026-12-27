@@ -26,7 +26,7 @@ from specivo.models.repository import RepositoryDelivery
 from specivo.models.role import ROLE_SYSTEM_KEY_ISSUE_MIRROR, Role
 from specivo.models.watcher import Watcher
 from specivo.services import repository_delivery_retry as retry
-from specivo.services.issue_mirror import processing
+from specivo.services.issue_mirror import budget
 from specivo.services.permission_service import clear_role_cache
 from specivo.services.repository_hooks import process_delivery
 from tests.factories.user import UserFactory
@@ -501,7 +501,7 @@ class TestFloods:
         self, client, db_session, mirror, queued, monkeypatch
     ):
         monkeypatch.setattr(get_settings(), "issue_mirror_issues_per_hour", 1)
-        monkeypatch.setattr(processing, "ISSUE_MIRROR_BACKLOG_MAX", 2)
+        monkeypatch.setattr(budget, "ISSUE_MIRROR_BACKLOG_MAX", 2)
         integration = await connect(client, db_session, mirror, mirror_block=block(mirror, notify_user_ids=[]))
         outcomes = []
         for n in range(1, 5):
@@ -539,7 +539,7 @@ class TestFloods:
         self, client, db_session, mirror, queued, monkeypatch
     ):
         monkeypatch.setattr(get_settings(), "issue_mirror_issues_per_hour", 1)
-        monkeypatch.setattr(processing, "ISSUE_MIRROR_BACKLOG_MAX", 2)
+        monkeypatch.setattr(budget, "ISSUE_MIRROR_BACKLOG_MAX", 2)
         integration = await connect(client, db_session, mirror, mirror_block=block(mirror, notify_user_ids=[]))
         integration.issue_mirror_since = utcnow() - timedelta(days=365)
         await db_session.commit()

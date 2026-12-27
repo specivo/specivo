@@ -155,6 +155,28 @@ class ForgeIssueEvent:
     moved_from: ForgeIssueRef | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ForgeIssueCommentEvent:
+    """A comment on an issue as one ``issue_comment`` event describes it, nothing cleaned yet.
+
+    ``issue`` is the issue the payload says the comment is on. ``external_id``
+    is the forge's id of the comment as text, ``body_from`` the text before an
+    edit (None when the event does not say), ``author_id`` the forge's id of
+    the author (None for a deleted account).
+    """
+
+    action: str
+    issue: ForgeIssueEvent
+    external_id: str
+    body: str
+    author_login: str | None
+    author_is_bot: bool
+    created_at: datetime | None
+    updated_at: datetime | None
+    body_from: str | None = None
+    author_id: str | None = None
+
+
 def repository_id(payload: Any) -> str | None:
     """``repository.id`` of a payload, as text; None when it names none."""
     if not isinstance(payload, dict):
@@ -227,6 +249,10 @@ class ForgeProvider(Protocol):
 
     def parse_issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:
         """Parse an ``issues`` payload; None when the forge's issues are not mirrored or the shape is wrong."""
+        ...
+
+    def parse_issue_comment(self, payload: dict[str, Any]) -> ForgeIssueCommentEvent | None:
+        """Parse an ``issue_comment`` payload; None as for :meth:`parse_issue`, and for a pull request's comment."""
         ...
 
 

@@ -1,12 +1,13 @@
 """How MCP tools show a mirrored issue: where it came from, and that an outside user wrote it.
 
-The subject and description of a mirrored issue were written by someone on
-the forge, not by a member of this instance. Tools that show such an issue
+The subject and description of a mirrored issue, and the comments copied from
+the forge, were written by someone there, not by a member of this instance. Tools that show such an issue
 say so: ``specivo_show_issue`` with :func:`mirror_lines`, next to the link
 Specivo built (never one from the forge's payload); every list of issues
 (list, version and sprint lists, search, notifications, the agenda, the
 context pack) with :data:`OUTSIDE_MARK`, from one batched lookup per answer
-(:func:`outside_issue_ids`).
+(:func:`outside_issue_ids`). ``specivo_list_comments`` and comments found by
+a search carry the mark too (:func:`outside_comment_ids`).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.mcp.untrusted import one_line
 from specivo.models.issue_mirror import MirroredIssue
+from specivo.models.journal import JOURNAL_SOURCE_FORGE, Journal
 from specivo.services.issue_mirror.links import MirrorLink
 
 #: The short mark list outputs append to a mirrored issue's line.
@@ -33,6 +35,15 @@ async def outside_issue_ids(session: AsyncSession, issue_ids: Iterable[int | Non
         return set()
     rows = await session.scalars(select(MirroredIssue.issue_id).where(MirroredIssue.issue_id.in_(ids)))
     return {int(issue_id) for issue_id in rows if issue_id is not None}
+
+
+async def outside_comment_ids(session: AsyncSession, journal_ids: Iterable[int]) -> set[int]:
+    """The comments among *journal_ids* the issue mirror wrote: one query, none for an empty list."""
+    ids = sorted(set(journal_ids))
+    if not ids:
+        return set()
+    rows = await session.scalars(select(Journal.id).where(Journal.id.in_(ids), Journal.source == JOURNAL_SOURCE_FORGE))
+    return {int(journal_id) for journal_id in rows}
 
 
 def marked(line: str, outside: bool) -> str:

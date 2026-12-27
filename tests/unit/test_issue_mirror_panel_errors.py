@@ -290,3 +290,11 @@ def test_a_picked_person_is_known_when_the_panel_opens_again() -> None:
     assert person["label"] == "Priya Shah"
     assert person["secondary"] == "priya"
     assert person["unknown"] is False
+
+
+@pytest.mark.parametrize(("stored", "copied"), [({}, True), ({"comments": True}, True), ({"comments": False}, False)])
+def test_the_comments_box_is_ticked_unless_it_was_cleared(stored: dict[str, Any], copied: bool) -> None:
+    """The block replaces the stored one as a whole, so a save always sends the choice."""
+    form = {"enabled": True, "tracker_id": "3", "assignee": None, "private": False, "notify": [], **stored}
+    assert _call("mirrorBlock", form)["comments"] is copied
+    assert 'x-model="form.comments"' in PANEL.read_text()

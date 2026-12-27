@@ -132,8 +132,11 @@ def _assert_cleaned(connection: Connection, seeded: dict[str, int]) -> None:
 
 def _exercise(connection: Connection) -> None:
     migration = run_path(str(_MIGRATION))
+    # Its table hangs on mirrored_issues.
+    comments = run_path(str(_MIGRATION.with_name("0242_mirrored_comments.py")))
     with Operations.context(MigrationContext.configure(connection)):
         seeded = _seed_mirror_data(connection)
+        comments["downgrade"]()
         # A later revision adds this role; its own downgrade removes it before this one runs.
         connection.execute(text("DELETE FROM roles WHERE system_key = 'conversation_bot'"))
         migration["downgrade"]()
@@ -153,6 +156,7 @@ def _exercise(connection: Connection) -> None:
         _project_id, integration_id = _seed(connection)
 
         migration["upgrade"]()
+        comments["upgrade"]()
 
     assert _exists(connection, "mirrored_issues")
     assert {"attempts", "next_attempt_at", "reason"} <= _columns(connection, "repository_deliveries")

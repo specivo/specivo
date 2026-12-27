@@ -52,6 +52,8 @@ class IssueMirrorSettings(BaseModel):
       tracker's ``private_by_default`` needs the saver's ``set_issues_private``.
     - ``notify_user_ids``: up to 20 people told about each new issue, who
       also become its watchers.
+    - ``comments``: copy new comments on mirrored issues; on by default. Off,
+      later edits and deletions of comments copied before still count.
 
     Sending the block replaces it whole; there is no merge inside it.
     """
@@ -64,6 +66,7 @@ class IssueMirrorSettings(BaseModel):
     assignee_id: int | None = Field(default=None, gt=0)
     private: bool = False
     notify_user_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=20)
+    comments: bool = True
 
     @field_validator("notify_user_ids")
     @classmethod

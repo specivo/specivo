@@ -16,6 +16,8 @@ A public repository lets anyone write text that ends up in the tracker. So:
   (``^[A-Za-z0-9-]{1,39}$``, a bot without its ``[bot]`` suffix), else
   ``unknown``, and is never written into the body;
 - nothing is parsed as a command.
+
+A comment (:func:`comment`) gets the treatment of a body.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from dataclasses import dataclass
 
 from specivo.core.constants import ISSUE_MIRROR_SUBJECT_MAX_CHARS
 from specivo.core.i18n import gettext as _
-from specivo.hooks.providers import ForgeIssueEvent, provider_label
+from specivo.hooks.providers import ForgeIssueCommentEvent, ForgeIssueEvent, provider_label
 from specivo.hooks.repo_url import parse_repo_address
 from specivo.services.markdown_budget import MAX_MARKDOWN_CHARS
 from specivo.services.mention_text import neutralise_mentions
@@ -88,13 +90,36 @@ def description(event: ForgeIssueEvent, url: str, provider: str) -> str | None:
     body = event.body.strip()
     if not body:
         return None
-    text = neutralise_mentions(body)
+    note = _("*The text was cut here; the whole issue is on {provider}: {url}*")
+    return _cut(neutralise_mentions(body), note.format(provider=provider_label(provider), url=url))
+
+
+def _cut(text: str, note: str) -> str:
+    """*text*, cut at the Markdown limit with *note* under it when it is longer."""
     if len(text) <= MAX_MARKDOWN_CHARS:
         return text
-    note = "\n\n" + _("*The text was cut here; the whole issue is on {provider}: {url}*").format(
-        provider=provider_label(provider), url=url
-    )
+    note = f"\n\n{note}"
     return text[: MAX_MARKDOWN_CHARS - len(note)] + note
+
+
+def comment_url(host: str, repo_full_name: str, number: int, comment_id: str) -> str:
+    """The comment's address on its issue, built like :func:`issue_url`."""
+    return f"{issue_url(host, repo_full_name, number)}#issuecomment-{int(comment_id)}"
+
+
+def comment(event: ForgeIssueCommentEvent, body: str, url: str, provider: str) -> str:
+    """The Specivo comment that copies *event* with the text *body*.
+
+    Its first line, written by Specivo, says who wrote it on the forge and
+    links there; the body below it gets the treatment of a description.
+    """
+    login = safe_login(event.author_login, is_bot=event.author_is_bot)
+    if login == UNKNOWN_REPORTER:
+        login = _("Someone")
+    names = {"login": login, "provider": provider_label(provider), "url": url}
+    first = _("**{login}** wrote [on {provider}]({url}):").format(**names)
+    cut = _("*The text was cut here; the whole comment is on {provider}: {url}*").format(**names)
+    return _cut(f"{first}\n\n{neutralise_mentions(body.strip())}".rstrip(), cut)
 
 
 @dataclass(frozen=True, slots=True)

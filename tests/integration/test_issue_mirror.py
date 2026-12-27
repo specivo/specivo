@@ -17,7 +17,7 @@ from specivo.models.repository import RepositoryDelivery, RepositoryIntegration
 from specivo.models.user import User
 from specivo.models.watcher import Watcher
 from specivo.services import repository_delivery_retry as retry
-from specivo.services.issue_mirror import processing
+from specivo.services.issue_mirror import budget, processing
 from specivo.services.repository_delivery_retry import claim_due
 from specivo.services.repository_hooks import process_delivery
 from specivo.testing.sql_recorder import recorded_statements
@@ -575,7 +575,7 @@ class TestHourlyLimit:
         self, client, db_session, mirror, queued, monkeypatch
     ):
         integration = await connect(client, db_session, mirror)
-        monkeypatch.setattr(processing, "ISSUE_MIRROR_BACKLOG_MAX", 1)
+        monkeypatch.setattr(budget, "ISSUE_MIRROR_BACKLOG_MAX", 1)
 
         async def _spent(_integration_id):
             raise retry.DeliveryDeferred(utcnow() + timedelta(minutes=30), "Hourly limit.")
@@ -593,7 +593,7 @@ class TestHourlyLimit:
         async def _free(_integration_id):
             return None
 
-        monkeypatch.setattr(processing, "ISSUE_MIRROR_BACKLOG_MAX", 50)
+        monkeypatch.setattr(budget, "ISSUE_MIRROR_BACKLOG_MAX", 50)
         monkeypatch.setattr(processing, "_spend_budget", _free)
         result = await deliver(client, db_session, mirror, integration, later, queued, delivery="ghm-backlog-9")
         assert queued[-1] == second.id

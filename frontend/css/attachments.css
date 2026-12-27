@@ -124,6 +124,7 @@
    ============================================================ */
 .sp-composer { transition: border-color 0.15s, background 0.15s; }
 .sp-composer.sp-composer-dragover { border-color: var(--sp-accent); background: var(--sp-accent-subtle); }
+.sp-composer-hint { margin: 0; padding: var(--sp-space-md) var(--sp-space-lg) 0; }
 .sp-composer-files { padding: 0 var(--sp-space-lg) var(--sp-space-md); }
 .sp-composer-progress { margin: 0 var(--sp-space-lg) var(--sp-space-sm); }
 .sp-composer-progress-pct { color: var(--sp-text-muted); }

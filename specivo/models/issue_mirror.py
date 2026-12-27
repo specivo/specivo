@@ -15,11 +15,19 @@ The row outlives the issue and the integration on purpose:
   moves on to it, and a row without an issue stays behind under the old id
   (``link_state = 'transferred'``, ``applied.moved_to`` the id of the moved
   row), so a late event of the old repository finds the moved row;
+- an issue that was gone before it was mirrored leaves a marker, a row
+  without an issue and with ``applied.marks``, so a late event does not create
+  it. A mark counts only for the integration that set it;
 - disconnecting the repository sets ``integration_id`` to null, so
   reconnecting it finds the old links.
 
 ``project_id`` is the integration's project and never changes, even when the
 Specivo issue is moved later, so a move creates no second copy.
+
+``mirrored_comments`` has one row per comment of a mirrored issue. It hangs on
+the link and names the forge issue it was supplied under. After a transfer the
+row left behind under the old issue id says who may still speak for that id, so
+an old repository finds the copies it supplied and no others.
 """
 
 from __future__ import annotations
@@ -87,3 +95,44 @@ class MirroredIssue(Base, TimestampMixin):
 
     def __repr__(self) -> str:
         return f"<MirroredIssue id={self.id} {self.repo_full_name}#{self.external_number} issue={self.issue_id}>"
+
+
+class MirroredComment(Base, TimestampMixin):
+    """A comment on a mirrored forge issue and the Specivo comment that copies it.
+
+    ``supplied_under`` is the forge id of the issue (``MirroredIssue.external_id``)
+    the last event about the comment named, and ``external_id`` the comment's
+    id there. Each repository an issue was in has comment ids of its own.
+    ``journal_id`` is null once the comment was deleted on the forge (also
+    when it was never copied): the row stays, so a late event does not bring
+    the text back. The row goes with the Specivo comment. ``taken`` is the
+    fingerprint (``issue_mirror.applied``) of the forge's text the comment
+    has, or would have if nobody had changed it here; never the text.
+    """
+
+    __tablename__ = "mirrored_comments"
+    __table_args__ = (
+        Index("uq_mirrored_comments_link_external", "mirrored_issue_id", "supplied_under", "external_id", unique=True),
+        Index(
+            "uq_mirrored_comments_journal_id",
+            "journal_id",
+            unique=True,
+            postgresql_where=text("journal_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # The unique key leads with it, so it also serves as the foreign key's index.
+    mirrored_issue_id: Mapped[int] = mapped_column(ForeignKey("mirrored_issues.id", ondelete="CASCADE"), nullable=False)
+    supplied_under: Mapped[str] = mapped_column(String(64), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # When and by whom (the forge's user id) it was written there: recognizes it after a transfer that
+    # changed its id. The author goes with the text.
+    provider_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    author_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    journal_id: Mapped[int | None] = mapped_column(ForeignKey("journals.id", ondelete="CASCADE"), nullable=True)
+    provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    taken: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<MirroredComment id={self.id} link={self.mirrored_issue_id} journal={self.journal_id}>"

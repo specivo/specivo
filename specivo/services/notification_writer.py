@@ -68,8 +68,8 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import AsyncIterator, Iterable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterable, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -132,6 +132,8 @@ _KIND_RANK: dict[str, int] = {kind: rank for rank, kind in enumerate(KINDS)}
 
 #: ``session.info`` key of the open :func:`batched` block: the update events it holds back.
 _BATCH_KEY = "notification_writer_batch"
+#: ``session.info`` key set inside a :func:`muted` block.
+_MUTED_KEY = "notification_writer_muted"
 
 _ATTR = "attr"
 _STATUS = "status_id"
@@ -241,7 +243,7 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
     statements per event and a failed write here means a bug, not a state
     to recover from.)
     """
-    if event.kind not in ("created", "updated", "commented"):
+    if event.kind not in ("created", "updated", "commented") or session.info.get(_MUTED_KEY):
         return
     batch = session.info.get(_BATCH_KEY)
     if batch is not None and event.kind == "updated":
@@ -258,6 +260,17 @@ async def write_for_event(session: AsyncSession, event: IssueEvent) -> None:
             getattr(event.issue, "id", None),
             describe_error(exc),
         )
+
+
+@contextmanager
+def muted(session: AsyncSession) -> Iterator[None]:
+    """Write no notifications for the issue events inside the block; the changes themselves are written."""
+    before = session.info.get(_MUTED_KEY, False)
+    session.info[_MUTED_KEY] = True
+    try:
+        yield
+    finally:
+        session.info[_MUTED_KEY] = before
 
 
 @asynccontextmanager

@@ -89,3 +89,18 @@ def test_after_a_rename_or_another_address(case, configured, reported, follower,
         integration_id=follower, repo_full_name=link_name, external_repo_id="10", link_state="linked", applied={}
     )
     assert may_change(integration, link) is allowed, case
+
+
+@pytest.mark.parametrize(
+    ("marks", "allowed"), [({"1": "deleted_on_forge"}, True), ({"2": "deleted_on_forge"}, False), ({}, False)]
+)
+def test_a_marker_concerns_only_who_set_it(marks, allowed):
+    integration = RepositoryIntegration(id=ME, repo_full_name=MINE, external_repo_id="10")
+    marker = MirroredIssue(
+        integration_id=None,
+        repo_full_name=MINE,
+        external_repo_id="10",
+        link_state="deleted_on_forge",
+        applied={"marks": marks},
+    )
+    assert may_change(integration, marker) is allowed

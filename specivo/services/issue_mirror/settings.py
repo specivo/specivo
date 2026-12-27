@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
@@ -39,10 +39,11 @@ from specivo.core.utils import utcnow
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.lookups import Tracker
 from specivo.models.project import Project
-from specivo.models.repository import ISSUES_EVENT, RepositoryIntegration
+from specivo.models.repository import MIRROR_EVENTS, RepositoryIntegration
 from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings, RepositorySettings
 from specivo.services import repository_delivery_retry as retry
+from specivo.services.issue_mirror import applied as mirror_applied
 from specivo.services.issue_mirror import interim
 
 #: Providers whose ``parse_issue`` is implemented: the only ones that can mirror issues.
@@ -71,6 +72,12 @@ def mirroring_enabled(integration: RepositoryIntegration) -> bool:
     """Whether the integration mirrors issues now: active, a provider that can, and switched on."""
     block = mirror_settings(integration)
     return integration.is_active and integration.provider in MIRROR_PROVIDERS and block is not None and block.enabled
+
+
+def comments_enabled(integration: RepositoryIntegration) -> bool:
+    """Whether new comments are copied; only asked of an integration that mirrors issues."""
+    block = mirror_settings(integration)
+    return block is not None and block.comments
 
 
 def supports_mirroring(provider: str) -> bool:
@@ -130,6 +137,7 @@ async def restart(session: AsyncSession, integration: RepositoryIntegration) -> 
     """Another repository is connected now: what was opened there before is not new, and the old links are let go.
 
     The old repository can be connected again and follow them (``work.may_change``).
+    Marks it left (``work.mark``) are about the old repository and go.
     """
     if integration.issue_mirror_since is not None:
         integration.issue_mirror_since = utcnow()
@@ -138,6 +146,17 @@ async def restart(session: AsyncSession, integration: RepositoryIntegration) -> 
         update(MirroredIssue)
         .where(MirroredIssue.integration_id == integration.id)
         .values(integration_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    marks = MirroredIssue.applied[mirror_applied.MARKS]
+    await session.execute(
+        update(MirroredIssue)
+        .where(
+            MirroredIssue.project_id == integration.project_id,
+            MirroredIssue.issue_id.is_(None),
+            marks.op("?")(str(integration.id)),
+        )
+        .values(applied=func.jsonb_build_object(mirror_applied.MARKS, marks.op("-")(str(integration.id))))
         .execution_options(synchronize_session=False)
     )
 
@@ -247,6 +266,7 @@ def _audit_details(block: IssueMirrorSettings) -> dict[str, Any]:
         "tracker_id": block.tracker_id,
         "assignee_id": block.assignee_id,
         "private": block.private,
+        "comments": block.comments,
         "notify_user_ids": list(block.notify_user_ids),
     }
 
@@ -290,7 +310,7 @@ async def audit_turned_off(
 ) -> None:
     """The ``issue_mirror_disabled`` row: mirroring turned off, or its integration *deleted* while on.
 
-    ``waiting_at_turn_off`` counts the issues deliveries still waiting then;
+    ``waiting_at_turn_off`` counts the deliveries still waiting then;
     each is dropped as it comes due (reason ``mirroring_off``), or with the
     integration.
     """
@@ -298,7 +318,8 @@ async def audit_turned_off(
     from specivo.services.repository_delivery_retry import waiting_count
     from specivo.services.security_audit_service import AuditEvent
 
-    waiting = await waiting_count(session, integration.id, ISSUES_EVENT, cap=ISSUE_MIRROR_BACKLOG_MAX + 1)
+    cap = ISSUE_MIRROR_BACKLOG_MAX + 1
+    waiting = sum([await waiting_count(session, integration.id, event, cap=cap) for event in MIRROR_EVENTS])
     details: dict[str, Any] = {"waiting_at_turn_off": waiting}
     if deleted:
         details["integration_deleted"] = True

@@ -137,7 +137,7 @@ Send JSON. Specivo uses these events:
 
 | Forge | Events |
 |---|---|
-| GitHub | Pushes (branches and tags), Pull requests, Pull request reviews, Check runs, Check suites, Workflow runs, Workflow jobs, Deployments, Deployment statuses, Branch or tag creation, Releases; Issues when you [mirror issues](github-issue-mirror.md) |
+| GitHub | Pushes (branches and tags), Pull requests, Pull request reviews, Check runs, Check suites, Workflow runs, Workflow jobs, Deployments, Deployment statuses, Branch or tag creation, Releases; Issues and Issue comments when you [mirror issues](github-issue-mirror.md) |
 | GitLab | Push events, Tag push events, Merge request events (approvals included), Pipeline events, Job events, Deployment events, Releases events |
 | Gitea, Forgejo | Push, Create, Release, Pull request, Pull request reviewed (approved, rejected, comment), Workflow run and Workflow job (Actions) where the server offers them |
 

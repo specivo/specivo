@@ -131,6 +131,7 @@ export function mirrorBlock(form) {
         tracker_id: tracker > 0 ? tracker : null,
         assignee_id: form.assignee ? form.assignee.id : null,
         private: !!form.private,
+        comments: form.comments !== false,
         notify_user_ids: form.notify.map(function (p) { return p.id; })
     };
 }
@@ -165,7 +166,7 @@ export function projectIssueMirror() {
     return {
         cfg: {},
         msg: {},
-        form: { enabled: false, tracker_id: '', assignee: null, private: false, notify: [] },
+        form: { enabled: false, tracker_id: '', assignee: null, private: false, comments: true, notify: [] },
         stored: null,
         errors: {},
         // The people on the notify list the server refused, marked on their chips.
@@ -200,6 +201,7 @@ export function projectIssueMirror() {
                 tracker_id: s && s.tracker_id ? String(s.tracker_id) : '',
                 assignee: s && s.assignee_id ? mirrorPerson(s.assignee_id, people, unknown) : null,
                 private: !!(s && s.private),
+                comments: !(s && s.comments === false),
                 notify: (s && s.notify_user_ids ? s.notify_user_ids : []).map(function (id) { return mirrorPerson(id, people, unknown); })
             };
             this.errors = {};

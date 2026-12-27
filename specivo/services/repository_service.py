@@ -70,6 +70,7 @@ from specivo.schemas.repository import (
 from specivo.services import repository_git_membership as git_membership
 from specivo.services.issue_mirror import settings as mirror_settings
 from specivo.services.issue_mirror.rename import confirms_rename, reported_url
+from specivo.services.issue_mirror.text import mirror_host
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +186,7 @@ git_role_id = git_membership.git_role_id
 #: What an update did to the address (:func:`_apply_address`).
 _ADDRESS_SAME = None
 _ADDRESS_URL = "url"
+_ADDRESS_HOST = "host"
 _ADDRESS_REPOSITORY = "repository"
 
 
@@ -193,8 +195,8 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
 
     Provider, repository and URL are checked together whenever one is sent.
     :data:`_ADDRESS_URL` when only the URL changed (same provider, same
-    repository name, case ignored), :data:`_ADDRESS_REPOSITORY` when the
-    provider or the repository did, None when nothing did or when the name
+    repository name, case ignored), :data:`_ADDRESS_HOST` when its host did,
+    :data:`_ADDRESS_REPOSITORY` when the provider or the repository did, None when nothing did or when the name
     the forge reported after a rename was confirmed.
     """
     if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
@@ -218,16 +220,21 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
     same_repository = integration.provider == old_provider and integration.repo_full_name.lower() == old_name.lower()
     if not same_repository:
         integration.reported_repo_name = None
-    return _ADDRESS_URL if same_repository else _ADDRESS_REPOSITORY
+        return _ADDRESS_REPOSITORY
+    same_host = mirror_host(old_provider, old_url) == mirror_host(integration.provider, integration.repo_url)
+    return _ADDRESS_URL if same_host else _ADDRESS_HOST
 
 
 async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, change: str) -> None:
     """Ignore the deliveries still waiting and drop their payloads: all of them for another repository.
 
-    A new URL of the same repository ends only the ``issues`` deliveries,
+    A new URL of the same repository ends only the issue mirror's deliveries,
     whose links are built from the address; pushes and the rest still hold.
+    On the same host the forge's ids stay what they are: deletions wait on, and
+    what earlier ones named is kept.
     """
-    from specivo.models.repository import ISSUES_EVENT
+    from specivo.models.repository import MIRROR_EVENTS
+    from specivo.services.issue_mirror.deletions import forget_given_up, is_no_deletion
     from specivo.services.issue_mirror.intake import REASON_OTHER_REPOSITORY
     from specivo.services.repository_delivery_retry import drop_waiting
 
@@ -236,8 +243,11 @@ async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, c
         integration_id,
         "The repository address changed before this delivery was processed.",
         REASON_OTHER_REPOSITORY,
-        event=ISSUES_EVENT if change == _ADDRESS_URL else None,
+        events=None if change == _ADDRESS_REPOSITORY else MIRROR_EVENTS,
+        only=is_no_deletion() if change == _ADDRESS_URL else None,
     )
+    if change != _ADDRESS_URL:
+        await forget_given_up(session, integration_id)
     if dropped:
         logger.info(
             "Repository integration %s: %s waiting deliveries dropped on an address change", integration_id, dropped

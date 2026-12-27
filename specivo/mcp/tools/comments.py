@@ -7,11 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.app_url import prefixed, public_url
 from specivo.core.exceptions import ValidationError
 from specivo.mcp.client_context import mcp_api_key_id_var
+from specivo.mcp.mirror_lines import marked
 from specivo.mcp.tools._common import _issue_svc, _journal_svc, _log_tool, _require_permission
 from specivo.mcp.untrusted import content, one_line
 from specivo.models.attachment import Attachment
 from specivo.models.journal import (
     ATTACHMENT_DETAIL,
+    JOURNAL_SOURCE_FORGE,
     RECURRING_DETAIL,
     RELATION_DELAY_DETAIL,
     SCHEDULE_DETAIL,
@@ -83,7 +85,7 @@ async def _list_comments(
     else:
         for j in comments:
             author = one_line(j.user.display_name) if j.user else "(unknown)"
-            lines.append(f"[#{j.id}] {author}  {j.created_at}")
+            lines.append(marked(f"[#{j.id}] {author}  {j.created_at}", j.source == JOURNAL_SOURCE_FORGE))
             if names is not None:
                 shown = [d for d in j.details if not names.hides(d, anonymous=user.is_anonymous)]
                 lines.extend(f"  * {one_line(_change_line(d, names))}" for d in shown)

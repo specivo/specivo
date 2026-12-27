@@ -154,6 +154,10 @@ class GitLabProvider:
         """GitLab issues are not mirrored (yet)."""
         return
 
+    def parse_issue_comment(self, payload: dict[str, Any]) -> None:  # noqa: ARG002
+        """GitLab issues are not mirrored (yet)."""
+        return
+
     def _web_url(self, payload: dict[str, Any]) -> str:
         return (
             web_url(dict_at(payload, "project").get("web_url"))

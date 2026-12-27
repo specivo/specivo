@@ -180,6 +180,17 @@ sudo rm -rf <SPECIVO_DATA_DIR>/postgresql/18 <SPECIVO_DATA_DIR>/postgresql/pg-up
 
 After that there is no way back except your backup.
 
+## Upgrading to 0.23.0
+
+### Comments of mirrored GitHub issues (migration `0242`)
+
+Repositories that mirror issues now copy new comments as well (see
+[Comments](../integrations/github-issue-mirror.md#comments)). This is on by default, but nothing
+arrives until the GitHub webhook also sends **Issue comments**: tick it under **Settings →
+Webhooks** of the repository on GitHub. To keep comments out, clear **Copy new comments from
+GitHub** in the mirror panel. One repository copies at most `ISSUE_MIRROR_COMMENTS_PER_HOUR`
+comments an hour (default 300). Restart `celery-worker` with the upgrade.
+
 ## Upgrading to 0.22.0
 
 ### Images from other sites are blocked

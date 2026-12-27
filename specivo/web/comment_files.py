@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import select
+
 from specivo.core.config import get_settings
 from specivo.services.attachment_service import ALLOWED_CONTENT_TYPES, AttachmentService
 from specivo.services.comment_service import MAX_FILES_PER_COMMENT, CommentService
@@ -77,7 +79,8 @@ async def comment_files_context(
     ``editable_comment_ids`` holds the comments *user* may edit,
     ``attach_blocked_ids`` those of them *user* may not add files to (a
     private note, for anyone but an admin), ``comment_limits`` the
-    composer's limits, ``mail_comment_ids`` the comments that came by e-mail
+    composer's limits, ``forge_comment_label`` the name of the forge the
+    issue's mirrored entries come from (None without one), ``mail_comment_ids`` the comments that came by e-mail
     and ``mail_original_ids`` those whose original message *user* may
     download (their author or a global administrator, while it is kept).
     """
@@ -88,8 +91,22 @@ async def comment_files_context(
         "editable_comment_ids": await _comments.editable_ids(db, user, project_id, comments),
         "attach_blocked_ids": {j.id for j in comments if not CommentService.can_add_files(user, j)},
         "comment_limits": composer_limits(),
+        "forge_comment_label": await _forge_label(db, comments),
         **await _mail_comments(db, user, comments),
     }
+
+
+async def _forge_label(db: AsyncSession, comments: Sequence[Journal]) -> str | None:
+    """The forge the mirrored entries among *comments* (of one issue) come from; no query without any."""
+    from specivo.hooks.providers import provider_label
+    from specivo.models.issue_mirror import MirroredIssue
+    from specivo.models.journal import JOURNAL_SOURCE_FORGE
+
+    issue_id = next((j.issue_id for j in comments if j.source == JOURNAL_SOURCE_FORGE), None)
+    if issue_id is None:
+        return None
+    provider = await db.scalar(select(MirroredIssue.provider).where(MirroredIssue.issue_id == issue_id))
+    return provider_label(provider) if provider else None
 
 
 async def _mail_comments(db: AsyncSession, user: User, comments: Sequence[Journal]) -> dict[str, set[int]]:

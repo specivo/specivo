@@ -66,6 +66,10 @@ DELIVERY_STATUSES = (DELIVERY_ACCEPTED, DELIVERY_DUPLICATE, DELIVERY_IGNORED, DE
 
 #: The forge event of an issue opened or changed (GitHub's name); its deliveries hold someone else's text.
 ISSUES_EVENT = "issues"
+#: A comment on an issue (GitHub's name).
+ISSUE_COMMENT_EVENT = "issue_comment"
+#: The deliveries that hold someone else's text: the payload goes as soon as the delivery is done.
+MIRROR_EVENTS = (ISSUES_EVENT, ISSUE_COMMENT_EVENT)
 
 #: ``manual``: moved to the issue by a person (``specivo.services.repository_activity``).
 LINK_SOURCES = ("message", "branch", "manual")
@@ -161,7 +165,8 @@ class RepositoryDelivery(Base):
     """One webhook delivery received for an integration.
 
     ``payload`` is kept for processing and the delivery log, without the
-    per-commit file lists (and cleared once an ``issues`` delivery is done).
+    per-commit file lists (and cleared once a delivery of the issue mirror is
+    done; a deletion given up keeps the ids it names).
     ``provider`` is the forge that sent it: an integration's provider can
     change, and old rows keep theirs. Rows older than the retention period are
     pruned by the scheduled cleanup, except accepted ones still waiting.
@@ -181,6 +186,13 @@ class RepositoryDelivery(Base):
             postgresql_where=text("status = 'accepted'"),
         ),
         Index("ix_repository_deliveries_received_at", "received_at"),
+        # Deletions that wait or were given up, by the forge issue they name (issue_mirror.deletions).
+        Index(
+            "ix_repository_deliveries_deletions",
+            "integration_id",
+            text("(payload -> 'issue' ->> 'id')"),
+            postgresql_where=text("payload ->> 'action' = 'deleted'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
