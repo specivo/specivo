@@ -194,10 +194,12 @@ class JournalService:
         new_attrs: dict,
         notes: str | None = None,
         api_key_id: int | None = None,
+        *,
+        description_baseline: bool = False,
     ) -> Journal | None:
         """Diff old vs new issue attributes and create a journal entry; see :meth:`record_change_with_details`."""
         journal, _details = await self.record_change_with_details(
-            session, issue, user, old_attrs, new_attrs, notes, api_key_id
+            session, issue, user, old_attrs, new_attrs, notes, api_key_id, description_baseline=description_baseline
         )
         return journal
 
@@ -210,6 +212,8 @@ class JournalService:
         new_attrs: dict,
         notes: str | None = None,
         api_key_id: int | None = None,
+        *,
+        description_baseline: bool = False,
     ) -> tuple[Journal | None, tuple[tuple[str, str, str | None, str | None], ...]]:
         """Diff old vs new issue attributes and create a journal entry.
 
@@ -230,6 +234,8 @@ class JournalService:
             was applied to the issue.  Keys are issue attribute names.
         new_attrs:
             Snapshot taken AFTER the update.  Keys match old_attrs.
+        description_baseline:
+            The entry only keeps a new issue's first description, so no activity list shows it.
         """
         details: list[tuple[str, str, str | None, str | None]] = []
 
@@ -257,6 +263,7 @@ class JournalService:
             is_private=False,
             sequence=sequence,
             api_key_id=api_key_id,
+            is_description_baseline=description_baseline,
         )
         session.add(journal)
         await session.flush()  # obtain journal.id for JournalDetail FKs
