@@ -82,6 +82,14 @@ class AccountLinkedOut(BaseModel):
     verified_at: AwareDatetime
 
 
+class LinkCodeCheckedOut(BaseModel):
+    """``POST /conversation-sources/{id}/links/check/``: the code is good and still unused."""
+
+    user_display_name: str = Field(
+        description="Whose account it would become. Ask the sender in the private chat to confirm before linking"
+    )
+
+
 class AccountLinkSet(BaseModel):
     """``PUT /conversation-sources/{id}/links/{external_user_id}/`` by an administrator."""
 

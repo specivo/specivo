@@ -188,6 +188,9 @@ class AuditEvent(StrEnum):
     # account's id at the source.
     CHAT_ACCOUNT_LINKED = "chat_account_linked"
     CHAT_ACCOUNT_UNLINKED = "chat_account_unlinked"
+    # A bot service asked whose a link code is, before linking: ``user_id``; never a name, the code or the
+    # account's id at the source.
+    CHAT_LINK_CODE_CHECKED = "chat_link_code_checked"
     # A chat message was redacted: as ``meeting_transcript_redacted``; never the text, an offset or a length.
     CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
     # Chat messages were deleted, by a person here (``origin`` ``person``) or in the chat (``source``, with
@@ -943,6 +946,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_SPEAKER_MAPPED,
             AuditEvent.CHAT_ACCOUNT_LINKED,
             AuditEvent.CHAT_ACCOUNT_UNLINKED,
+            AuditEvent.CHAT_LINK_CODE_CHECKED,
             AuditEvent.CONVERSATION_PASSAGE_REDACTED,
             AuditEvent.CONVERSATION_PASSAGE_DELETED,
             AuditEvent.CONVERSATION_EDIT_SUPPRESSED,

@@ -81,6 +81,7 @@ EVENT_EDIT_SUPPRESSED = "conversation_edit_suppressed"
 #: The audit events of whose an account of a source is.
 EVENT_ACCOUNT_LINKED = "chat_account_linked"
 EVENT_ACCOUNT_UNLINKED = "chat_account_unlinked"
+EVENT_LINK_CODE_CHECKED = "chat_link_code_checked"
 
 CODE_NOT_REVIEWABLE = "not_reviewable"
 

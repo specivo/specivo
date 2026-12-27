@@ -17,10 +17,11 @@ anybody else, administrators included, the source is 404 there:
 - ``GET`` and ``PUT .../cursor/``: the bot's reading position (409
   ``cursor_conflict``);
 - ``GET .../chats/``: the chats it feeds;
-- ``POST .../links/``: an account sent a link code (422
-  ``link_code_invalid``, 409 ``account_already_linked``).
+- ``POST .../links/check/``: whose link code an account sent, and ``POST
+  .../links/``: link the account to them (422 ``link_code_invalid``, 409
+  ``account_already_linked`` from both; they share one limit).
 
-All but the last need ``ingest_conversations`` in the chat's project (403), and a
+All but the last two need ``ingest_conversations`` in the chat's project (403), and a
 service account that works for a person needs that person to hold it too (403
 ``on_behalf_of_not_permitted``). Calls are limited per source (429). The body
 of a batch is read after these checks, with no database connection held, and
@@ -43,6 +44,7 @@ from specivo.conversations.schemas.chat_people import (
     AccountLinkedOut,
     AccountLinkIn,
     AccountLinkSet,
+    LinkCodeCheckedOut,
     SourceAccountOut,
 )
 from specivo.conversations.schemas.ingest import (
@@ -179,17 +181,31 @@ async def remove_link(source_id: SourceId, external_user_id: AccountId, db: DbSe
 # ---------------------------------------------------------------------------
 
 
+async def _code_sender(source_id: SourceId, request: Request, response: Response, sender: Sender) -> User:
+    """The sender, within one limit over all calls that take a link code: checking is no cheaper way to guess one."""
+    await enforce_rate_limit(
+        request, response, "chat_account_link", LINKS_PER_MINUTE, 60, identifier=f"source:{source_id}"
+    )
+    return sender
+
+
+CodeSender = Annotated[User, Depends(_code_sender, scope="function")]
+
+
+@router.post("/{source_id}/links/check/", response_model=LinkCodeCheckedOut)
+async def check_link_code(
+    source_id: SourceId, data: AccountLinkIn, db: DbSession, sender: CodeSender
+) -> LinkCodeCheckedOut:
+    """Whose the link code is, without using it up: show the name to the sender and link only after a yes."""
+    return await conversations.chat_accounts.check_code(db, source_id, data, sender)
+
+
 @router.post("/{source_id}/links/", response_model=AccountLinkedOut)
-async def link_account(
-    source_id: SourceId, data: AccountLinkIn, request: Request, response: Response, db: DbSession, sender: Sender
-) -> AccountLinkedOut:
+async def link_account(source_id: SourceId, data: AccountLinkIn, db: DbSession, sender: CodeSender) -> AccountLinkedOut:
     """Link the account that sent the bot a link code to the person who made the code.
 
     Send the id of the account the message came from, never one named in a text.
     """
-    await enforce_rate_limit(
-        request, response, "chat_account_link", LINKS_PER_MINUTE, 60, identifier=f"source:{source_id}"
-    )
     return await conversations.chat_accounts.link_with_code(db, source_id, data, sender)
 
 

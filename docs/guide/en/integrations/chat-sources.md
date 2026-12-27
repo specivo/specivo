@@ -90,7 +90,8 @@ With a link you prove that a chat account is yours:
     the one before.
 
 2. Send the code to the bot from your chat account, in a private message. Others read what you write
-   in a group, and the first account that sends the code gets the link.
+   in a group, and the first account that sends the code gets the link. The bot may show whose code it
+   is and ask you to confirm.
 
 !!! warning
     Never send the bot a code that somebody else gave you. It would link your chat account to *their*
@@ -161,11 +162,15 @@ included, the source does not exist there (404). `{chat}` is the chat's id at th
 | `GET /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | The bot's reading position |
 | `PUT /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | Move it |
 | `GET /api/v1/conversation-sources/{id}/chats/` | The connected chats |
-| `POST /api/v1/conversation-sources/{id}/links/` | Somebody sent a [link code](#link-your-own-chat-account): `external_user_id` and `link_code`, and if you like `display_name` and `username`. At most 30 calls a minute for each source. The answer has `user_display_name`, the name of the Specivo user the account belongs to now |
+| `POST /api/v1/conversation-sources/{id}/links/` | Somebody sent a [link code](#link-your-own-chat-account): `external_user_id` and `link_code`, and if you like `display_name` and `username`. The answer has `user_display_name`, the name of the Specivo user the account belongs to now |
+| `POST /api/v1/conversation-sources/{id}/links/check/` | The same body, before linking. The answer has only `user_display_name`, the name of the user whose code it is. The code is not used up |
 
-After a link, the bot should repeat `user_display_name` in the private chat where the code was sent, and
-nowhere else, so that somebody who was given another person's code notices it. Send the name as plain
-text, without the platform's formatting: people choose their own display names.
+The bot should ask before it links. It checks the code, shows the name in the private chat where the code
+was sent, and links the account only after the sender says yes. Somebody who was given another person's
+code notices it that way. Ask them to confirm only if they made the code themselves. Send the name as
+plain text, without the platform's formatting, and nowhere else: people choose their own display names.
+
+Checking and linking together may be called 30 times a minute for each source, also with wrong codes.
 
 The conversation's title follows the platform's title until somebody renames the conversation in
 Specivo.
