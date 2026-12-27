@@ -380,8 +380,8 @@ class JournalService:
 
         The upload gets an entry of its own instead (None) when the named one
         is private, since the file is visible to every reader of the issue and
-        its history entry must be too, and once anything else has been
-        recorded after it, rather than being dated back.
+        its history entry must be too. This also applies to the description
+        baseline and to entries followed by newer activity.
 
         The per-issue journal lock is taken first and held to the end of the
         transaction, so no other entry can be added between this check and
@@ -391,7 +391,7 @@ class JournalService:
         journal = await session.get(Journal, journal_id, populate_existing=True)
         if journal is None or journal.issue_id != issue.id or journal.user_id != user.id:
             raise ValidationError(_("The history entry does not belong to this issue."), field="journal_id")
-        if journal.is_private:
+        if journal.is_private or journal.is_description_baseline:
             return None
         latest = await session.scalar(select(func.max(Journal.sequence)).where(Journal.issue_id == issue.id))
         return journal if journal.sequence == latest else None
@@ -723,27 +723,24 @@ class JournalService:
     ) -> tuple[list[Journal], int]:
         """Return a page of comment journals for an issue plus total count.
 
-        Filters to comments (:func:`comment_clause`: a non-empty ``notes``
-        body or files attached, not pure field-change entries), or with *include_changes* to every
-        entry that is not private, field changes included. Eagerly loads the
-        author, and the field changes with *include_changes*.
+        Filters to comments (:func:`comment_clause`), or with *include_changes* to public activity,
+        including field changes. Eagerly loads authors and, with *include_changes*, field changes.
 
         ``order`` must be ``"asc"`` or ``"desc"`` (by ``created_at``).
         """
         if order not in ("asc", "desc"):
             raise ValidationError("order must be 'asc' or 'desc'")
 
-        base_where: tuple[Any, ...] = (Journal.issue_id == issue_id, Journal.is_private.is_(False))
-        if not include_changes:
-            base_where += (comment_clause(),)
+        public = and_(Journal.issue_id == issue_id, ~Journal.is_private, ~Journal.is_description_baseline)
+        base_where = public if include_changes else and_(public, comment_clause())
 
-        total_stmt = select(func.count(Journal.id)).where(*base_where)
+        total_stmt = select(func.count(Journal.id)).where(base_where)
         total = int((await session.execute(total_stmt)).scalar_one())
 
         order_col = Journal.created_at.asc() if order == "asc" else Journal.created_at.desc()
         stmt = (
             select(Journal)
-            .where(*base_where)
+            .where(base_where)
             .options(joinedload(Journal.user), *([selectinload(Journal.details)] if include_changes else []))
             .order_by(order_col, Journal.id.asc() if order == "asc" else Journal.id.desc())
             .offset(offset)
@@ -757,7 +754,7 @@ class JournalService:
         """Journals of *issue_id* the reader may see, with their authors and details (see ``list_for_issue``)."""
         stmt = (
             select(Journal)
-            .where(Journal.issue_id == issue_id)
+            .where(Journal.issue_id == issue_id, ~Journal.is_description_baseline)
             .options(
                 joinedload(Journal.user),
                 joinedload(Journal.resolved_by),
@@ -868,7 +865,7 @@ class JournalService:
         queries (plus the private notes permission), whatever the history's
         length.
         """
-        readable = await self.readable_clause(session, user, issue.project_id)
+        readable = and_(await self.readable_clause(session, user, issue.project_id), ~Journal.is_description_baseline)
         fields_from = since if fields_since is None else fields_since
 
         def field_changes(by_others: bool) -> Any:
@@ -880,6 +877,7 @@ class JournalService:
                 .where(
                     entry.issue_id == issue.id,
                     entry.id > fields_from,
+                    ~entry.is_description_baseline,
                     JournalDetail.property.in_(FIELD_DETAILS),
                 )
             )

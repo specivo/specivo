@@ -929,18 +929,16 @@ class IssueService:
 
         # Store initial description as version 0 so the first edit has a diff baseline
         if issue.description:
-            empty_attrs: dict[str, str | None] = {attr: None for attr, _ in _JOURNALIZED_ATTRS}
-            initial_attrs: dict[str, str | None] = {attr: None for attr, _ in _JOURNALIZED_ATTRS}
-            initial_attrs["description"] = issue.description
-            await self._journal_service.record_change(
+            baseline = await self._journal_service.record_change(
                 session=session,
                 issue=issue,
                 user=author,
-                old_attrs=empty_attrs,
-                new_attrs=initial_attrs,
-                notes=None,
+                old_attrs={},
+                new_attrs={"description": issue.description},
                 api_key_id=api_key_id,
             )
+            if baseline is not None:
+                baseline.is_description_baseline = True
 
         logger.info(
             "Created issue %s (project=%s, tracker=%d, parent=%s)",
