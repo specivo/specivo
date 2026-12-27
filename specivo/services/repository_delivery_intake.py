@@ -152,8 +152,8 @@ def other_repository(provider: ForgeProvider, integration: RepositoryIntegration
 
     When the forge's repository id is known on both sides, it decides: the same
     id under another name is the repository renamed (``issue_mirror.rename``
-    follows it). Else a missing or different repository name (case ignored) is
-    another repository. The endpoint asks it of a new delivery, and issue
+    follows it). Else a missing name, or one that is neither the configured nor
+    the reported one (case ignored), is another repository. The endpoint asks it of a new delivery, and issue
     processing asks it again, since the address may change while a delivery waits.
     """
     from specivo.hooks.providers.base import repository_id
@@ -162,7 +162,8 @@ def other_repository(provider: ForgeProvider, integration: RepositoryIntegration
     repo_id = repository_id(payload)
     ids_known = integration.external_repo_id is not None and repo_id is not None
     same_id = ids_known and repo_id == integration.external_repo_id
-    if repo is None or (repo.lower() != integration.repo_full_name.lower() and not same_id):
+    names = (integration.repo_full_name.lower(), integration.current_repo_name.lower())
+    if repo is None or (repo.lower() not in names and not same_id):
         return f"The payload names repository {repo or '(none)'}, not {integration.repo_full_name}."
     if ids_known and not same_id:
         return (

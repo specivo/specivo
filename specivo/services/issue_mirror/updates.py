@@ -141,14 +141,14 @@ async def _take_name(work: MirrorWork, link: MirroredIssue) -> None:
     """Give *link* the integration's repository name; not a private one on an issue open to everybody."""
     if work.repository_private and await work.session.scalar(select(open_to_everybody(link.issue_id))):
         return
-    link.repo_full_name = work.integration.repo_full_name
+    link.repo_full_name = work.integration.current_repo_name
     if link.issue_id is not None:
         link.external_url = issue_url(link.host, link.repo_full_name, link.external_number)
         await set_source_ref(work.session, link.issue_id, link.provider, notes.link_ref(link))
 
 
 def _same_name(link: MirroredIssue, integration: RepositoryIntegration) -> bool:
-    return link.repo_full_name.lower() == integration.repo_full_name.lower()
+    return link.repo_full_name.lower() == integration.current_repo_name.lower()
 
 
 async def _deleted(work: MirrorWork, link: MirroredIssue) -> ProcessResult:

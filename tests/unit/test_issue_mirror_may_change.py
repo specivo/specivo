@@ -11,7 +11,7 @@ from specivo.services.issue_mirror.work import may_change
 pytestmark = pytest.mark.unit
 
 ME, OTHER, NOBODY = 1, 2, None
-#: The name a manager entered, another one, and one a delivery reported for this integration.
+#: The name a manager entered, another one, and one a delivery reported after a rename.
 MINE, THEIRS, REPORTED = "acme/widgets", "acme/gadgets", "acme/renamed"
 
 
@@ -55,9 +55,7 @@ MINE, THEIRS, REPORTED = "acme/widgets", "acme/gadgets", "acme/renamed"
     ],
 )
 def test_who_may_change_a_link(follower, my_id, link_id, name, state, allowed):
-    integration = RepositoryIntegration(
-        id=ME, repo_full_name=REPORTED, configured_repo_name=MINE, external_repo_id=my_id
-    )
+    integration = RepositoryIntegration(id=ME, repo_full_name=MINE, reported_repo_name=REPORTED, external_repo_id=my_id)
     link = MirroredIssue(
         integration_id=follower,
         repo_full_name=name,
@@ -66,3 +64,28 @@ def test_who_may_change_a_link(follower, my_id, link_id, name, state, allowed):
         applied={"gone": True} if state == "gone" else {},
     )
     assert may_change(integration, link) is allowed
+
+
+@pytest.mark.parametrize(
+    ("case", "configured", "reported", "follower", "link_name", "allowed"),
+    [
+        ("rename unconfirmed, own link", MINE, REPORTED, ME, REPORTED, True),
+        ("rename unconfirmed, free link of the new name", MINE, REPORTED, NOBODY, REPORTED, False),
+        ("rename unconfirmed, free link of the old name", MINE, REPORTED, NOBODY, MINE, True),
+        ("rename confirmed, own link", REPORTED, None, ME, REPORTED, True),
+        ("rename confirmed, free link of the new name", REPORTED, None, NOBODY, REPORTED, True),
+        ("rename confirmed, free link of the old name", REPORTED, None, NOBODY, MINE, False),
+        # Pointing the connection at another repository released its links.
+        ("repointed, old link", THEIRS, None, NOBODY, MINE, False),
+        ("repointed, free link of the new repository", THEIRS, None, NOBODY, THEIRS, True),
+    ],
+)
+@pytest.mark.parametrize("my_id", ["10", None])
+def test_after_a_rename_or_another_address(case, configured, reported, follower, link_name, allowed, my_id):
+    integration = RepositoryIntegration(
+        id=ME, repo_full_name=configured, reported_repo_name=reported, external_repo_id=my_id
+    )
+    link = MirroredIssue(
+        integration_id=follower, repo_full_name=link_name, external_repo_id="10", link_state="linked", applied={}
+    )
+    assert may_change(integration, link) is allowed, case

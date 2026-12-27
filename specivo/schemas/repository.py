@@ -222,6 +222,9 @@ class RepositoryIntegrationOut(BaseModel):
     ``issue_mirror_status`` is None for providers whose issues are not
     mirrored. ``repository_private`` says whether the latest verified delivery
     showed the repository to be private (None before the first one).
+    ``reported_repo_name`` is set while the forge calls the repository by a new
+    name nobody confirmed: saving it as ``repo_full_name``, with
+    ``reported_repo_url`` as ``repo_url``, confirms the rename.
     """
 
     model_config = {"from_attributes": True}
@@ -231,6 +234,8 @@ class RepositoryIntegrationOut(BaseModel):
     project_id: int
     provider: str
     repo_full_name: str
+    reported_repo_name: str | None = None
+    reported_repo_url: str | None = None
     repo_url: str
     default_branch: str
     scope: str

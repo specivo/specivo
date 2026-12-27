@@ -186,7 +186,7 @@ def _repository_facts(
     if not verdict.same_repository:
         return None
     takes_id = event == "ping" or provider.event_kind(event) == KIND_ISSUE
-    same_name = (provider.repo_full_name(payload) or "").lower() == integration.repo_full_name.lower()
+    same_name = (provider.repo_full_name(payload) or "").lower() == integration.current_repo_name.lower()
     return RepositoryFacts(
         external_id=repository_id(payload) if takes_id else None,
         private=repository_private(payload),

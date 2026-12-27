@@ -224,10 +224,7 @@ class TestRename:
         late = change("closed", 2, state="closed", repo_updated_at="2026-12-20T10:30:00Z")
         await deliver(client, db_session, mirror, integration, late, queued)
         await db_session.refresh(integration)
-        assert (integration.repo_full_name, integration.repo_url) == (
-            "acme/widgets-two",
-            "https://forge.example.com/acme/widgets-two",
-        )
+        assert (integration.repo_full_name, integration.reported_repo_name) == (REPO, "acme/widgets-two")
         issue = await the_issue(db_session, mirror)
         row = await link_of(db_session, issue)
         assert (row.repo_full_name, row.external_state) == ("acme/widgets-two", "closed")
@@ -239,8 +236,7 @@ class TestRename:
         await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
         issue = await the_issue(db_session, mirror)
         # As if a worker that read the old name committed the link after the rename.
-        integration.repo_full_name = NEW_REPO
-        integration.repo_url = f"https://forge.example.com/{NEW_REPO}"
+        integration.reported_repo_name = NEW_REPO
         await db_session.commit()
         await deliver(client, db_session, mirror, integration, change("closed", 1, repo=NEW_REPO), queued)
         row = await link_of(db_session, issue)
@@ -270,7 +266,7 @@ class TestRename:
             )
             await deliver(client, db_session, mirror, integration, payload, queued)
         await db_session.refresh(integration)
-        assert integration.repo_full_name == "acme/codename"
+        assert integration.reported_repo_name == "acme/codename"
         assert (await link_of(db_session, issue)).repo_full_name == REPO
         written = [*await comments(db_session, issue), *(ref for ref, _ in await refs(db_session, issue))]
         assert len(written) == 3 and "codename" not in " ".join(written)
@@ -283,7 +279,7 @@ class TestRename:
         result = await deliver(client, db_session, mirror, integration, payload, queued)
         assert result is not None and "another connection of this project already has" in result.detail
         await db_session.refresh(integration)
-        assert integration.repo_full_name == REPO
+        assert (integration.repo_full_name, integration.reported_repo_name) == (REPO, None)
         assert (await the_issue(db_session, mirror)).subject == "Newer"
 
     @pytest.mark.parametrize("name", ["../evil", "acme/wid gets", "acme/a/b", "acme/<b>"])
@@ -293,7 +289,7 @@ class TestRename:
         payload = change("edited", 1, repo=name, repo_updated_at="2026-12-20T11:00:00Z")
         await deliver(client, db_session, mirror, integration, payload, queued)
         await db_session.refresh(integration)
-        assert integration.repo_full_name == REPO
+        assert (integration.repo_full_name, integration.reported_repo_name) == (REPO, None)
 
     async def test_the_old_name_with_another_id_is_another_repository(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)

@@ -47,7 +47,7 @@ text instead.
 | Closed or reopened | A comment by **Git** says so, for a closed issue with GitHub's reason. The status in Specivo does not change. |
 | Transferred to another repository | A comment by **Git**. If that repository is connected to the same project, the **On GitHub** row now links to the issue there and Specivo follows it; otherwise the row says that later changes are not followed. |
 | Deleted | A comment by **Git**, and a note in the **On GitHub** row. The Specivo issue stays. |
-| Repository renamed or moved to another owner | With the next delivery the repository integration takes the new name and address, and so do the links of its mirrored issues. The old `owner/repo#8` still finds the issue. |
+| Repository renamed or moved to another owner | With the next delivery the links of its mirrored issues get the new name and address. The old `owner/repo#8` still finds the issue. The repository integration keeps its name until you save the new one. |
 
 **Your edits win.** Once someone changes the subject or the description in Specivo, GitHub's
 version no longer replaces that field; the other one is still followed. The field is followed
@@ -67,9 +67,14 @@ issue of its own. It gets one at once when the old repository is no longer conne
 mirror issues. After the transfer the old repository can no longer change the issue.
 
 Specivo trusts the repository name you entered, not a name or an id from a delivery. After a rename
-on GitHub, open the repository's settings and save them with the new name. Until then the
-integration follows the issues it already has, but takes over no others: not those left by a
-connection you removed, nor those transferred to it.
+on GitHub deliveries are still accepted and the mirrored issues link to the new address, but the
+integration keeps the name you entered until you save the new name and URL in its settings. Until
+then it takes over no other issues: not those left by a connection you removed, nor those
+transferred to it. Issues of a repository that was renamed while it was **disconnected** stay in
+Specivo, but are not followed again.
+
+Saving **any other** name connects a different repository: the issues of the old one stay, and are
+followed again only when you connect the old one again.
 
 !!! note "Private repositories and public projects"
     When the repository has become private and the issue in Specivo is public, new text from GitHub
@@ -254,7 +259,7 @@ Issue events appear in the repository's
 | *owner/repo#8* waits for the transfer event of its old repository. | Accepted | Normal for a transferred issue. If it stays so, check the webhook of the old repository. |
 | The issue of *owner/repo#8* was moved to another project; it is not changed there. | Processed | Normal: Specivo follows an issue only in the project of the integration. |
 | *owner/repo#8* was transferred, but the name and the id of its new repository belong to two connections of this project. | Ignored | One of the two connections has not received a ping yet, or was told a wrong repository id. Redeliver a ping to both, or rotate the secret of the wrong one, then redeliver this delivery. |
-| *owner/repo#8* names an issue that belongs to another repository. | Ignored | GitHub does not send this. Someone who knows the webhook secret may have: [rotate it](repositories.md). |
+| *owner/repo#8* names an issue that belongs to another repository. | Ignored | Normal for issues of a repository that was renamed while it was disconnected. Otherwise GitHub does not send this, but someone who knows the webhook secret may have: [rotate it](repositories.md). |
 | The repository was renamed from *owner/old* to *owner/new*. | Processed | Normal; it stands before what the delivery did. |
 | The repository is now called *owner/new*, which another connection of this project already has. | Processed | The integration keeps the old name and goes on working. Remove one of the two connections. |
 | Issue action *labeled* is not mirrored; nothing was stored. | Ignored | Normal: labels, assignees and milestones are not followed. |

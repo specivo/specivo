@@ -9,8 +9,8 @@ through, and nothing else. Every field of the payload (the repository's id and
 name, the issue's id, where it was transferred from or to) is a claim by
 whoever holds that integration's webhook secret, and a project can have
 several repositories with different people behind them. Trusted is what a
-project manager configured: the integration and the repository name entered for
-it (``trusted_repo_name``, not a new name a delivery reported). One rule
+project manager configured: the integration and its ``repo_full_name``, which no
+delivery ever writes (a new name goes to ``reported_repo_name``). One rule
 decides which link an integration may change, :func:`may_change`. A repository
 id only narrows it (known on both sides and different: refused); equal ids
 give no rights. An issue changes hands only when the integration that has it
@@ -58,7 +58,7 @@ class MirrorWork:
     @property
     def ref(self) -> str:
         """``owner/repo#8``, by the integration's name of the repository."""
-        return f"{self.integration.repo_full_name}#{self.event.number}"
+        return f"{self.integration.current_repo_name}#{self.event.number}"
 
     def owns(self, issue: Issue) -> bool:
         """Whether *issue* is still in the integration's project: mirroring was turned on for that one only."""
@@ -72,7 +72,7 @@ class MirrorWork:
 
     def texts(self, link: MirroredIssue | None = None) -> dict[str, str | None]:
         """The subject and description Specivo keeps of the event (:mod:`.text`); links by *link*'s address."""
-        repo, number = self.integration.repo_full_name, self.event.number
+        repo, number = self.integration.current_repo_name, self.event.number
         if link is not None:
             repo, number = link.repo_full_name, link.external_number
         url = mirror_text.issue_url(self.host, repo, number)
@@ -132,7 +132,7 @@ def may_change(integration: RepositoryIntegration, link: MirroredIssue) -> bool:
         return True
     given_away = link.link_state == LINK_TRANSFERRED and not (link.applied or {}).get(mirror_applied.GONE)
     free = link.integration_id is None or given_away
-    return free and integration.trusted_repo_name.lower() == link.repo_full_name.lower()
+    return free and integration.repo_full_name.lower() == link.repo_full_name.lower()
 
 
 async def find_link(work: MirrorWork, external_id: str) -> FoundLink | None:
@@ -185,7 +185,7 @@ async def leave_behind(work: MirrorWork, *, moved_to: int | None = None, issue_d
         external_repo_id=work.integration.external_repo_id,
         external_id=work.event.external_id,
         external_number=work.event.number,
-        repo_full_name=work.integration.repo_full_name,
+        repo_full_name=work.integration.current_repo_name,
         link_state=LINK_ISSUE_DELETED if issue_deleted else LINK_TRANSFERRED,
         applied={} if issue_deleted else applied,
     )

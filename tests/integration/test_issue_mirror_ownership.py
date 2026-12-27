@@ -147,10 +147,14 @@ class TestClaimedRepository:
         assert row.link_state == ("linked" if connected else "transferred")
 
 
-async def _save(client, mirror, integration, **values) -> None:
+async def _save(client, db, mirror, integration, repo: str) -> dict:
+    """A manager saves the settings form with the repository *repo*."""
     path = f"{support.repositories_path(mirror.project)}{integration.id}/"
+    values = {"repo_full_name": repo, "repo_url": f"https://forge.example.com/{repo}", "scope": "project"}
     resp = await client.patch(path, json=values, headers=mirror.headers)
     assert resp.status_code == 200, resp.text
+    await db.refresh(integration)
+    return resp.json()
 
 
 class TestConfiguredName:
@@ -190,12 +194,17 @@ class TestConfiguredName:
         forged = change("edited", 50, issue_id=1, number=1, title="Forged", **named)
         result = await deliver(client, db_session, mirror, second, forged, queued)
         assert result is not None and result.reason == "other_repository"
-        await db_session.refresh(second)
-        assert second.repo_full_name == REPO
+        # Saving the form as it was confirms nothing.
+        shown = await _save(client, db_session, mirror, second, NEW_REPO)
+        assert (shown["repo_full_name"], shown["reported_repo_name"]) == (NEW_REPO, REPO)
+        assert shown["reported_repo_url"] == f"https://forge.example.com/{REPO}"
+        result = await deliver(client, db_session, mirror, second, forged, queued)
+        assert result is not None and result.reason == "other_repository"
         issue = (await mirrored_issues(db_session, mirror.project))[0]
         await db_session.refresh(issue)
         assert issue.subject == FIRST_TITLE
-        await _save(client, mirror, second, repo_full_name=REPO)
+        shown = await _save(client, db_session, mirror, second, REPO)
+        assert (shown["repo_full_name"], shown["reported_repo_name"]) == (REPO, None)
         await deliver(client, db_session, mirror, second, {**forged}, queued)
         await db_session.refresh(issue)
         assert issue.subject == "Forged"
@@ -219,15 +228,69 @@ class TestConfiguredName:
         row = await link_of(db_session, issue)
         assert (row.external_id, row.integration_id) == ("501", second.id)
 
-    async def test_a_manager_who_corrects_the_name_keeps_the_links(self, client, db_session, mirror, queued):
+    async def test_connecting_the_old_repository_again_brings_its_links_back(self, client, db_session, mirror, queued):
+        moved, _second = await _two_repositories(client, db_session, mirror, queued)
+        other = "acme/third"
+        await _save(client, db_session, mirror, moved, other)
+        # The moved connection says it still is the old repository.
+        for payload in (
+            change("opened", 0, issue_id=9, repo=other),
+            change("edited", 50, issue_id=1, number=1, title="Forged", repo=other),
+        ):
+            result = await deliver(client, db_session, mirror, moved, payload, queued)
+        assert result is not None and result.reason == "other_repository"
+        again = await connect_early(client, db_session, mirror)
+        await deliver(client, db_session, mirror, again, change("edited", 1, issue_id=1, title="Second"), queued)
+        issue = (await mirrored_issues(db_session, mirror.project))[0]
+        await db_session.refresh(issue)
+        assert (issue.subject, (await link_of(db_session, issue)).integration_id) == ("Second", again.id)
+
+    async def test_a_transfer_goes_to_the_repository_that_has_the_name_now(self, client, db_session, mirror, queued):
+        first, renamed = await _two_repositories(client, db_session, mirror, queued)
+        named = {"repo_id": NEW_REPO_ID, "repo_updated_at": "2026-12-20T10:00:00Z"}
+        await deliver(
+            client, db_session, mirror, renamed, change("opened", 0, issue_id=9, repo=NEW_REPO, **named), queued
+        )
+        named["repo_updated_at"] = "2026-12-20T11:00:00Z"
+        await deliver(
+            client, db_session, mirror, renamed, change("closed", 1, issue_id=9, repo="acme/third", **named), queued
+        )
+        # Another repository has the old name now.
+        await _save(client, db_session, mirror, renamed, "acme/third")
+        current = await connect_early(client, db_session, mirror, repo=NEW_REPO)
+        payload = transferred()
+        payload["changes"]["new_repository"]["id"] = 777
+        await deliver(client, db_session, mirror, first, payload, queued)
+        issue = (await mirrored_issues(db_session, mirror.project))[0]
+        assert (await link_of(db_session, issue)).integration_id == current.id
+
+    async def test_a_confirmed_rename_keeps_the_links(self, client, db_session, mirror, queued):
         own = await connect(client, db_session, mirror)
-        await deliver(client, db_session, mirror, own, change("opened", 0, issue_id=1, number=1), queued)
-        await _save(client, mirror, own, repo_full_name=NEW_REPO, repo_url=f"https://forge.example.com/{NEW_REPO}")
-        await db_session.refresh(own)
-        edited = change("edited", 1, issue_id=1, number=1, title="Second title", repo=NEW_REPO)
-        await deliver(client, db_session, mirror, own, edited, queued)
+        named = {"issue_id": 1, "number": 1}
+        await deliver(client, db_session, mirror, own, change("opened", 0, **named), queued)
+        named |= {"repo": NEW_REPO, "repo_updated_at": "2026-12-20T11:00:00Z"}
+        await deliver(client, db_session, mirror, own, change("edited", 1, title="Second title", **named), queued)
         issue = await the_issue(db_session, mirror)
-        assert (issue.subject, (await link_of(db_session, issue)).repo_full_name) == ("Second title", NEW_REPO)
+        assert (issue.subject, own.repo_full_name) == ("Second title", REPO)
+        since, known_id = own.issue_mirror_since, own.external_repo_id
+        await _save(client, db_session, mirror, own, NEW_REPO)
+        assert (own.repo_full_name, own.reported_repo_name) == (NEW_REPO, None)
+        assert (own.issue_mirror_since, own.external_repo_id) == (since, known_id)
+        await deliver(client, db_session, mirror, own, change("edited", 2, title="Third title", **named), queued)
+        issue = await the_issue(db_session, mirror)
+        assert (issue.subject, (await link_of(db_session, issue)).repo_full_name) == ("Third title", NEW_REPO)
+
+    async def test_the_new_name_is_accepted_while_nobody_confirmed_it(self, client, db_session, mirror, queued):
+        own = await connect(client, db_session, mirror)
+        named = {"issue_id": 1, "number": 1, "repo_updated_at": "2026-12-20T11:00:00Z"}
+        await deliver(client, db_session, mirror, own, change("opened", 0, repo_updated_at=None, issue_id=1), queued)
+        await deliver(client, db_session, mirror, own, change("edited", 1, repo=NEW_REPO, **named), queued)
+        # A rotated secret forgets the repository's id.
+        own.external_repo_id = None
+        await db_session.commit()
+        edited = change("edited", 2, title="Second title", repo=NEW_REPO, **named)
+        await deliver(client, db_session, mirror, own, edited, queued)
+        assert (await the_issue(db_session, mirror)).subject == "Second title"
 
     async def test_a_reconnected_repository_confirms_a_transfer(self, client, db_session, mirror, queued):
         first, second = await _two_repositories(client, db_session, mirror, queued)

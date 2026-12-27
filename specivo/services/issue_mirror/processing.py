@@ -191,7 +191,7 @@ async def _create(work: MirrorWork, block: IssueMirrorSettings) -> ProcessResult
     """Claim the forge issue and create its Specivo issue; then what the event says beyond "it exists"."""
     session, integration, event = work.session, work.integration, work.event
     git, project = await git_and_project(session, integration)
-    facts = mirror_text.facts(event, work.host, integration.repo_full_name)
+    facts = mirror_text.facts(event, work.host, integration.current_repo_name)
     link_id = await _claim(session, integration, event, facts)
     if link_id is None:
         found = await find_link(work, event.external_id)
@@ -246,7 +246,7 @@ async def _mirror(
         .values(issue_id=issue.id)
         .execution_options(synchronize_session=False)
     )
-    ref = f"{integration.repo_full_name}#{event.number}"
+    ref = f"{integration.current_repo_name}#{event.number}"
     await add_source_ref(session, issue.id, integration.provider, ref)
     if block.notify_user_ids:
         from specivo.services.watcher_service import WatcherService
@@ -287,7 +287,7 @@ async def _claim(
             external_repo_id=integration.external_repo_id,
             external_id=event.external_id,
             external_number=event.number,
-            repo_full_name=integration.repo_full_name,
+            repo_full_name=integration.current_repo_name,
             external_url=facts.url,
             reporter_login=facts.reporter_login,
             reporter_association=facts.reporter_association,

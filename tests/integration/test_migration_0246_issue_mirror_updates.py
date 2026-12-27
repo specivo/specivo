@@ -71,9 +71,9 @@ def _exercise(connection: Connection) -> None:
         migration["downgrade"]()
         row = connection.execute(text("SELECT link_state, applied FROM mirrored_issues WHERE external_id = '7'")).one()
         assert tuple(row) == ("issue_deleted", {})
-        assert not {"issue_mirror_since", "external_repo_named_at", "configured_repo_name"} & _columns(connection)
+        assert not {"issue_mirror_since", "external_repo_named_at", "reported_repo_name"} & _columns(connection)
         migration["upgrade"]()
-    assert {"issue_mirror_since", "external_repo_named_at", "configured_repo_name"} <= _columns(connection)
+    assert {"issue_mirror_since", "external_repo_named_at", "reported_repo_name"} <= _columns(connection)
     since = {
         row.id: row
         for row in connection.execute(

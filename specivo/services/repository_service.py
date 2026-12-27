@@ -69,6 +69,7 @@ from specivo.schemas.repository import (
 )
 from specivo.services import repository_git_membership as git_membership
 from specivo.services.issue_mirror import settings as mirror_settings
+from specivo.services.issue_mirror.rename import confirms_rename, reported_url
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,8 @@ def integration_out(
         project_id=integration.project_id,
         provider=integration.provider,
         repo_full_name=integration.repo_full_name,
+        reported_repo_name=integration.reported_repo_name,
+        reported_repo_url=reported_url(integration),
         repo_url=integration.repo_url,
         default_branch=integration.default_branch,
         scope=integration.scope,
@@ -191,7 +194,8 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
     Provider, repository and URL are checked together whenever one is sent.
     :data:`_ADDRESS_URL` when only the URL changed (same provider, same
     repository name, case ignored), :data:`_ADDRESS_REPOSITORY` when the
-    provider or the repository did, None when nothing did.
+    provider or the repository did, None when nothing did or when the name
+    the forge reported after a rename was confirmed.
     """
     if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
         data["repo_url"] = check_repository_address(
@@ -203,14 +207,17 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
     for field in ("provider", "repo_full_name", "repo_url", "scope", "is_active"):
         if data.get(field) is not None:
             setattr(integration, field, data[field])
-    if data.get("repo_full_name") is not None:
-        integration.configured_repo_name = None
     if (integration.provider, integration.repo_full_name, integration.repo_url) == (old_provider, old_name, old_url):
+        return _ADDRESS_SAME
+    if confirms_rename(integration, old_provider, old_url):
+        integration.reported_repo_name = None
         return _ADDRESS_SAME
     # Another address: what deliveries told about the old one no longer holds.
     integration.external_repo_id = integration.external_repo_named_at = None
     integration.external_repo_private = None
     same_repository = integration.provider == old_provider and integration.repo_full_name.lower() == old_name.lower()
+    if not same_repository:
+        integration.reported_repo_name = None
     return _ADDRESS_URL if same_repository else _ADDRESS_REPOSITORY
 
 
@@ -304,7 +311,6 @@ class RepositoryIntegrationService:
         )
         session.add(integration)
         await self._flush_unique(session)
-        await mirror_settings.free_links(session, integration)
         block = data.settings.issue_mirror
         if data.settings.merge_automation_enabled or (block is not None and block.enabled):
             git = await self._sync_git_membership(

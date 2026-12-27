@@ -58,6 +58,7 @@ from specivo.services.issue_mirror.work import (
     find_link,
     leave_behind,
     lock_issue,
+    may_change,
     set_source_ref,
     waiting_delivery,
 )
@@ -149,7 +150,8 @@ async def _owner(work: MirrorWork, found: FoundLink, origin: ForgeIssueRef) -> R
     if issue is not None and not work.owns(issue):
         return None
     if link.integration_id is not None and link.link_state != LINK_TRANSFERRED:
-        return await work.session.get(RepositoryIntegration, link.integration_id)
+        follower = await work.session.get(RepositoryIntegration, link.integration_id)
+        return follower if follower is not None and may_change(follower, link) else None
     # Nobody follows it where it is: the repository may be connected since.
     here = ForgeIssueRef(
         external_id=link.external_id,
@@ -200,7 +202,7 @@ async def _connected(work: MirrorWork, repository: ForgeIssueRef) -> _Connected:
     )
     name, repo_id = repository.repo_full_name.lower(), repository.repo_id
     candidates = [row for row in rows if mirror_host(row.provider, row.repo_url) == work.host]
-    named = next((row for row in candidates if row.trusted_repo_name.lower() == name), None)
+    named = next((row for row in candidates if row.repo_full_name.lower() == name), None)
     if named is None or repo_id is None or named.external_repo_id == repo_id:
         return _Connected(named)
     if any(row.external_repo_id == repo_id for row in candidates):
@@ -271,7 +273,7 @@ async def _move(
     )
     if taken is not None:
         return False
-    name = integration.repo_full_name if integration is not None else target.repo_full_name
+    name = integration.current_repo_name if integration is not None else target.repo_full_name
     link.external_id = target.external_id
     link.external_number = target.number
     link.repo_full_name = name or link.repo_full_name
