@@ -228,9 +228,11 @@ async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, c
     whose links are built from the address; pushes and the rest still hold.
     """
     from specivo.models.repository import MIRROR_EVENTS
+    from specivo.services.issue_mirror.deletions import forget_given_up
     from specivo.services.issue_mirror.intake import REASON_OTHER_REPOSITORY
     from specivo.services.repository_delivery_retry import drop_waiting
 
+    await forget_given_up(session, integration_id)
     dropped = await drop_waiting(
         session,
         integration_id,

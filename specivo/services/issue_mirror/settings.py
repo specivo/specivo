@@ -137,10 +137,8 @@ async def restart(session: AsyncSession, integration: RepositoryIntegration) -> 
     """Another repository is connected now: what was opened there before is not new, and the old links are let go.
 
     The old repository can be connected again and follow them (``work.may_change``).
-    Marks it left (``work.mark``) and deletions it gave up are about the old repository and go.
+    Marks it left (``work.mark``) are about the old repository and go.
     """
-    from specivo.services.issue_mirror.deletions import forget_given_up
-
     if integration.issue_mirror_since is not None:
         integration.issue_mirror_since = utcnow()
         await session.flush()
@@ -150,7 +148,6 @@ async def restart(session: AsyncSession, integration: RepositoryIntegration) -> 
         .values(integration_id=None)
         .execution_options(synchronize_session=False)
     )
-    await forget_given_up(session, integration.id)
     marks = MirroredIssue.applied[mirror_applied.MARKS]
     await session.execute(
         update(MirroredIssue)

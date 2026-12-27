@@ -33,6 +33,7 @@ from specivo.core.exceptions import AppError, PermissionDeniedError
 from specivo.hooks.providers import ForgeIssueEvent, provider_label
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import (
+    LINK_DELETED_ON_FORGE,
     LINK_LINKED,
     LINK_TRANSFERRED,
     MirroredIssue,
@@ -188,9 +189,15 @@ def mark_of(integration: RepositoryIntegration, link: MirroredIssue) -> str | No
 
 
 async def find_mark(work: MirrorWork, integration: RepositoryIntegration, external_id: str) -> str | None:
-    """:func:`mark_of` another *integration* of the project for the forge id, on the locked row."""
+    """:func:`mark_of` another *integration* of the project for the forge id, on the locked row.
+
+    A deletion it told that is not done yet, or was given up, counts as its mark.
+    """
     row = await _lock_row(work, external_id)
-    return None if row is None else mark_of(integration, row)
+    marked = None if row is None else mark_of(integration, row)
+    if marked is None and await work.session.scalar(select(deletions.is_told(integration.id, external_id))):
+        return LINK_DELETED_ON_FORGE
+    return marked
 
 
 async def leave_behind(work: MirrorWork, *, moved_to: int) -> None:

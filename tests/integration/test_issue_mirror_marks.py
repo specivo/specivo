@@ -7,6 +7,7 @@ connections of one project; it says which connection has the issue at the end.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -84,12 +85,34 @@ async def _two(client, db, mirror):
     }
 
 
+@pytest.fixture(params=["free", "spent", "given up"])
+def marks(request, monkeypatch) -> str:
+    """What becomes of a deletion that has to leave a mark: done, waiting, or failed for good.
+
+    The outcome of every test that uses it is the same for all three.
+    """
+    spend = budget.spend
+
+    async def _spend(what, integration_id):
+        if what in (budget.ISSUE_MARKS, budget.COMMENT_MARKS):
+            if request.param == "spent":
+                raise retry.DeliveryDeferred(utcnow() + timedelta(hours=1), "The hourly limit is reached.")
+            if request.param == "given up":
+                raise ValueError("broken")
+        return await spend(what, integration_id)
+
+    monkeypatch.setattr(budget, "spend", _spend)
+    return request.param
+
+
 @pytest.mark.parametrize("row", ROWS, ids=lambda row: row.name)
+@pytest.mark.usefixtures("marks")
 async def test_whose_mark_counts(client, db_session, mirror, queued, row):
     connections = await _two(client, db_session, mirror)
     for minute, (sender, action) in enumerate(row.events):
         title = {"title": "Forged"} if sender == A else {}
         await deliver(client, db_session, mirror, connections[sender], says(action, minute, sender, **title), queued)
+    await support.settle(db_session)
     if row.follower is None:
         assert await mirrored_issues(db_session, mirror.project) == []
         return
@@ -100,6 +123,7 @@ async def test_whose_mark_counts(client, db_session, mirror, queued, row):
     assert await comments(db_session, issue) == []
 
 
+@pytest.mark.usefixtures("marks")
 async def test_a_mark_does_not_bring_back_an_issue_deleted_in_specivo(client, db_session, mirror, queued):
     connections = await _two(client, db_session, mirror)
     await deliver(client, db_session, mirror, connections[B], says("opened", 0, B), queued)
@@ -112,6 +136,7 @@ async def test_a_mark_does_not_bring_back_an_issue_deleted_in_specivo(client, db
     assert state == "issue_deleted"
 
 
+@pytest.mark.usefixtures("marks")
 @pytest.mark.parametrize("confirmed_first", [True, False])
 async def test_a_mark_does_not_stop_a_transfer(client, db_session, mirror, queued, confirmed_first):
     """The old repository marks the new id first: the link still moves there, once."""
@@ -165,6 +190,7 @@ async def test_made_up_deletions_spend_an_hourly_budget(client, db_session, mirr
     await the_issue(db_session, mirror)
 
 
+@pytest.mark.usefixtures("marks")
 @pytest.mark.parametrize("before", ["deleted", "created"])
 async def test_the_old_repository_cannot_occupy_a_comment_id(client, db_session, mirror, queued, before):
     """What it said about an id before the transfer does not stop, or change with, a comment written after it."""
@@ -316,6 +342,7 @@ async def test_a_transfer_dated_early_does_not_lose_the_copies(client, db_sessio
     assert not any("Copied words" in text for text in texts)
 
 
+@pytest.mark.usefixtures("marks")
 @pytest.mark.parametrize("known", [True, False])
 async def test_a_deletion_leaves_a_waiting_transfer_its_ids(client, db_session, mirror, queued, known):
     """The link still moves; the text in the waiting delivery goes."""
@@ -338,27 +365,55 @@ async def test_a_deletion_leaves_a_waiting_transfer_its_ids(client, db_session, 
     assert issue.subject and await _stored_text(db_session) == []
 
 
-@pytest.mark.parametrize("kind", ["issue", "comment"])
-@pytest.mark.parametrize("done", [True, False])
-async def test_a_row_held_during_the_deletion_does_not_wait_on(
-    client, db_session, mirror, queued, monkeypatch, kind, done
+async def _comment_77(client, db, mirror, queued, integration, action, *, issue_id=1, written, text="", names=None):
+    payload = comment_payload(
+        action=action, comment_id=77, issue_id=issue_id, number=1, text=text, created_at=at(0),
+        written_at=at(written), changed_at=at(6), **(names or {}),
+    )  # fmt: skip
+    return await deliver(client, db, mirror, integration, payload, queued)
+
+
+@pytest.mark.parametrize("before", ["done", "given up"])
+async def test_a_comment_after_the_transfer_waits_whatever_was_deleted_before_it(
+    client, db_session, mirror, queued, monkeypatch, before
 ):
-    """Its worker was at it, so the purge passed it over; then the hourly limit gives it back."""
-    first = (await _two(client, db_session, mirror))[A]
-    await deliver(client, db_session, mirror, first, change("opened", 0, issue_id=1, number=1), queued)
-    if not done:
-        await _spend_marks(client, db_session, mirror, queued, monkeypatch, first)
+    """The old repository deleted "its" comment 77; the new one's own comment 77 meets the hourly limit."""
+    connections = await _two(client, db_session, mirror)
+    await deliver(client, db_session, mirror, connections[A], change("opened", 0, issue_id=1, number=1), queued)
     with monkeypatch.context() as patched:
-        patched.setattr(deletions, "purge_waiting", AsyncMock())
-        event = "issues" if kind == "issue" else "issue_comment"
-        resp = await post_issue(client, mirror, first, _said(kind, "opened", "created"), event=event)
-        assert resp.status_code == 202
-        await db_session.commit()
-        held = queued[-1]
-        await deliver(client, db_session, mirror, first, _said(kind, "deleted", "deleted"), queued)
+        if before == "given up":
+            patched.setattr(budget, "spend", AsyncMock(side_effect=ValueError("broken")))
+        await _comment_77(client, db_session, mirror, queued, connections[A], "deleted", written=1)
+    await deliver(client, db_session, mirror, connections[A], transferred(2), queued)
+
     wait = retry.DeliveryDeferred(utcnow(), "The hourly limit is reached.")
-    outcome = await budget.wait_or_drop(db_session, held, first.id, event, wait)
-    assert (outcome.status, outcome.reason) == ("ignored", "deleted_first")
+    said = {"issue_id": 501, "written": 5, "text": "Real words", "names": NAMES[B]}
+    with monkeypatch.context() as patched:
+        patched.setattr(budget, "spend", AsyncMock(side_effect=wait))
+        await _comment_77(client, db_session, mirror, queued, connections[B], "created", **said)
+    row = await delivery_row(db_session, queued[-1])
+    assert (row.status, row.reason) == ("accepted", "hourly_limit")
+    await support.settle(db_session)
+    assert any("Real words" in text for text in await comments(db_session, await the_issue(db_session, mirror)))
+
+
+@pytest.mark.usefixtures("marks")
+@pytest.mark.parametrize("sender", [A, B])
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("action", ["created", "edited"])
+async def test_a_comment_deleted_before_the_transfer_stays_gone(
+    client, db_session, mirror, queued, sender, known, action
+):
+    """Its late events name either repository; it was written before the transfer all the same."""
+    connections = await _two(client, db_session, mirror)
+    await deliver(client, db_session, mirror, connections[A], change("opened", 0, issue_id=1, number=1), queued)
+    if known:
+        await _comment_77(client, db_session, mirror, queued, connections[A], "created", written=1, text="Secret words")
+    await _comment_77(client, db_session, mirror, queued, connections[A], "deleted", written=1)
+    await deliver(client, db_session, mirror, connections[A], transferred(2), queued)
+    said = {"issue_id": 1 if sender == A else 501, "written": 1, "text": "Secret words", "names": NAMES[sender]}
+    await _comment_77(client, db_session, mirror, queued, connections[sender], action, **said)
+    await support.settle(db_session)
     assert await _stored_text(db_session) == []
 
 
@@ -379,13 +434,18 @@ async def test_a_late_edit_does_not_write_into_a_copy_whose_deletion_was_given_u
     assert await _stored_text(db_session) == []
 
 
-async def test_a_given_up_deletion_does_not_outlive_the_repository(client, db_session, mirror, queued, monkeypatch):
+async def test_a_given_up_deletion_does_not_outlive_the_address(client, db_session, mirror, queued, monkeypatch):
     first = (await _two(client, db_session, mirror))[A]
     with monkeypatch.context() as patched:
         patched.setattr(budget, "spend", AsyncMock(side_effect=ValueError("broken")))
         await deliver(client, db_session, mirror, first, change("deleted", 0, issue_id=7, number=7), queued)
     assert (await delivery_row(db_session, queued[-1])).payload is not None
-    await deletions.forget_given_up(db_session, first.id)
+    resp = await client.patch(
+        f"{support.repositories_path(mirror.project)}{first.id}/",
+        json={"repo_url": f"https://other.example.com/{REPO}"},
+        headers=mirror.headers,
+    )
+    assert resp.status_code == 200, resp.text
     assert (await delivery_row(db_session, queued[-1])).payload is None
 
 
@@ -400,7 +460,7 @@ async def test_the_search_for_a_deletion_reads_its_index(client, db_session, mir
         assert "'id'" in scan["Index Cond"]
 
 
-def test_deletions_have_a_rate_limit_of_their_own():
+async def test_deletions_have_a_rate_limit_of_their_own():
     from specivo.hooks.development import KIND_ISSUE
     from specivo.services.issue_mirror import intake
 
@@ -408,3 +468,17 @@ def test_deletions_have_a_rate_limit_of_their_own():
         action: intake.mirror_budget(KIND_ISSUE, {"action": action}) for action in ("opened", "edited", "deleted")
     }
     assert len(set(buckets.values())) == 3
+
+
+@pytest.mark.usefixtures("marks")
+async def test_an_issue_deleted_in_its_new_repository_is_not_created_by_the_old_ones_event(
+    client, db_session, mirror, queued
+):
+    """Neither was mirrored: the new repository's deletion counts for the transfer that arrives after it."""
+    connections = await _two(client, db_session, mirror)
+    await deliver(client, db_session, mirror, connections[B], says("deleted", 4, B), queued)
+    late = transferred(2, title="Secret words", body="Secret words")
+    await deliver(client, db_session, mirror, connections[A], late, queued)
+    await deliver(client, db_session, mirror, connections[B], arrived(title="Secret words"), queued)
+    await support.settle(db_session)
+    assert await mirrored_issues(db_session, mirror.project) == []

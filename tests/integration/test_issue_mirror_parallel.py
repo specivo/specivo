@@ -282,3 +282,36 @@ async def test_another_connections_deletion_next_to_the_opened_event_loses(db_en
                 .where(MirroredIssue.project_id == project_id)
             )
             assert [tuple(row) for row in rows] == [("linked", integration_id)]
+
+
+@pytest.mark.parametrize("left", ["accepted", "processed"])
+async def test_a_deletion_waits_for_a_row_a_worker_holds(db_engine: AsyncEngine, left: str) -> None:
+    """The worker gives the row back (an hourly limit, say): its text goes. When it is done, it is left alone."""
+    from specivo.models.repository import RepositoryDelivery
+
+    times = {"created_at": "2026-12-20T10:00:00Z"}
+    async with _mirroring_project(db_engine, "GHMPH") as (_project_id, integration_id):
+        async with AsyncSession(db_engine, expire_on_commit=False) as worker:
+            held = RepositoryDelivery(
+                integration_id=integration_id,
+                provider="github",
+                delivery_id=str(uuid.uuid4()),
+                event="issues",
+                status="accepted",
+                payload=issues_payload(updated_at="2026-12-20T10:00:00Z", **times),
+            )
+            worker.add(held)
+            await worker.commit()
+            await worker.refresh(held, with_for_update=True)
+            gone = issues_payload(action="deleted", updated_at="2026-12-20T10:01:00Z", **times)
+            deletion = asyncio.create_task(_process_together(db_engine, integration_id, gone))
+            await asyncio.sleep(0.5)
+            assert not deletion.done(), "the deletion waits for the worker"
+            held.status, held.detail = left, "The worker was here."
+            await worker.commit()
+            assert await asyncio.wait_for(deletion, 10) == {"ignored"}
+            await worker.refresh(held)
+            if left == "accepted":
+                assert (held.status, held.reason, held.payload) == ("ignored", "deleted_first", None)
+            else:
+                assert (held.status, held.detail) == ("processed", "The worker was here.")
