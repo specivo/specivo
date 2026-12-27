@@ -34,6 +34,7 @@ def test_the_read_permissions_are_the_reviewed_ones() -> None:
         Permission.VIEW_PRIVATE_ISSUES,
         Permission.VIEW_WIKI,
         Permission.VIEW_MEETINGS,
+        Permission.VIEW_CONVERSATIONS,
         Permission.VIEW_TIME_ENTRIES,
         Permission.VIEW_AI_USAGE,
     }

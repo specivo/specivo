@@ -206,7 +206,10 @@ class Passage(Base, TimestampMixin, LockVersionMixin):
             "position",
             postgresql_where=text("position IS NOT NULL"),
         ),
+        # A chat is read in the order of its messages' times.
+        Index("ix_passages_conversation_occurred", "conversation_id", "occurred_at", "number"),
         Index("ix_passages_speaker_id", "speaker_id", postgresql_where=text("speaker_id IS NOT NULL")),
+        Index("ix_passages_thread_id", "thread_id", postgresql_where=text("thread_id IS NOT NULL")),
         {"schema": SCHEMA, "postgresql_partition_by": LIST_BY_KIND},
     )
 
@@ -218,6 +221,10 @@ class Passage(Base, TimestampMixin, LockVersionMixin):
     position: Mapped[int | None] = mapped_column(Integer, nullable=True)
     speaker_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey(f"{SCHEMA}.speakers.id", ondelete="SET NULL"), nullable=True
+    )
+    # The thread of a chat message; None in a meeting and outside any thread.
+    thread_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.threads.id", ondelete="SET NULL", name="fk_passages_thread"), nullable=True
     )
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     start_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)

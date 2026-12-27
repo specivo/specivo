@@ -5,7 +5,7 @@ core rows (``project_id``, ``user_id``) are plain columns: no foreign key
 crosses between ``conv`` and ``public``, in either direction.
 
 ``conversations``
-    One container per meeting today (chats and mail later). ``number`` is per
+    One container per meeting or chat (mail later). ``number`` is per
     project and kind; a meeting's conversation takes the meeting's number, so
     ``meeting:ACME/12`` is conversation 12 of kind ``meeting``.
     ``passage_sequence`` is the last passage number handed out (numbers are
@@ -14,7 +14,8 @@ crosses between ``conv`` and ``public``, in either direction.
     Who may open a ``members`` conversation. For a meeting it mirrors the user
     participants (``member``) and the author (``owner``), origin
     ``meeting_roster``, written in the same transaction as every roster or
-    visibility change (``MeetingService.sync_conversation_access``).
+    visibility change (``MeetingService.sync_conversation_access``). A chat
+    owns its members (origin ``person``; ``services/chat_service.py``).
 ``project_counters``
     The next number per project and kind, for kinds without a core row.
 ``threads``
@@ -58,7 +59,11 @@ ACCESS_PROJECT = "project"
 ACCESS_MEMBERS = "members"
 ACCESSES: tuple[str, ...] = (ACCESS_PROJECT, ACCESS_MEMBERS)
 
-STATUSES: tuple[str, ...] = ("pending", "active", "paused", "archived")
+STATUS_PENDING = "pending"
+STATUS_ACTIVE = "active"
+STATUS_PAUSED = "paused"
+STATUS_ARCHIVED = "archived"
+STATUSES: tuple[str, ...] = (STATUS_PENDING, STATUS_ACTIVE, STATUS_PAUSED, STATUS_ARCHIVED)
 
 ROLE_OWNER = "owner"
 ROLE_MEMBER = "member"
@@ -93,6 +98,7 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
         CheckConstraint("passage_sequence >= 0", name="ck_conversations_passage_sequence"),
         # Soft references (no foreign key): a core delete clears them by these (soft_references).
         Index("ix_conversations_author_id", "author_id", postgresql_where=text("author_id IS NOT NULL")),
+        Index("ix_conversations_client_id", "client_id", postgresql_where=text("client_id IS NOT NULL")),
         {"schema": SCHEMA},
     )
 
@@ -107,6 +113,8 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
     )
     status: Mapped[str] = mapped_column(String(8), nullable=False, default="active", server_default=text("'active'"))
     author_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The client a chat is held with, a soft reference; nothing writes it until clients exist.
+    client_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     passage_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

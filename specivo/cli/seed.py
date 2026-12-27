@@ -94,6 +94,8 @@ _DEFAULT_ROLES: list[dict] = [
             "manage_wiki",
             "view_meetings",
             "manage_meetings",
+            "view_conversations",
+            "manage_conversations",
             "log_time",
             "view_time_entries",
             "view_ai_usage",
@@ -114,6 +116,7 @@ _DEFAULT_ROLES: list[dict] = [
             "view_issues",
             "view_wiki",
             "view_meetings",
+            "view_conversations",
             "view_ai_usage",
         ],
         "issues_visibility": "default",
@@ -135,6 +138,7 @@ _DEFAULT_ROLES: list[dict] = [
             "view_issues",
             "view_wiki",
             "view_meetings",
+            "view_conversations",
             "log_time",
             "view_time_entries",
             "view_ai_usage",
@@ -275,7 +279,7 @@ async def is_fresh_database(session: AsyncSession) -> bool:
 
 
 async def place_system_roles_last(session: AsyncSession) -> None:
-    """Give the system roles (Automation, Issue mirror) positions after every other custom role.
+    """Give the system roles (Automation, Issue mirror, Conversation bot) positions after every other custom role.
 
     The migrations create them before the seed runs, Automation at position 1,
     so without this it would tie with Manager and, having the lower id, be

@@ -30,7 +30,7 @@ def test_every_permission_is_in_exactly_one_group() -> None:
     keys = [info.key for group in PERMISSION_GROUPS for info in group.permissions]
     assert len(keys) == len(set(keys))
     assert set(keys) == set(Permission)
-    assert len(CATALOGUE_ORDER) == len(Permission) == 34
+    assert len(CATALOGUE_ORDER) == len(Permission) == 38
 
 
 def test_group_keys_are_unique() -> None:
@@ -40,7 +40,12 @@ def test_group_keys_are_unique() -> None:
 
 def test_unenforced_permissions_are_marked() -> None:
     unenforced = {info.key for group in PERMISSION_GROUPS for info in group.permissions if not info.enforced}
-    assert unenforced == {Permission.MANAGE_SUBTASKS, Permission.DELETE_OWN_NOTES, Permission.DELETE_NOTES}
+    assert unenforced == {
+        Permission.MANAGE_SUBTASKS,
+        Permission.DELETE_OWN_NOTES,
+        Permission.DELETE_NOTES,
+        Permission.INGEST_CONVERSATIONS,
+    }
 
 
 def test_requires_map_is_valid_and_acyclic() -> None:
@@ -121,13 +126,14 @@ class TestNonMemberCeiling:
 def test_payload_shape() -> None:
     payload = catalogue_payload()
     # "Not used yet" permissions are listed but not counted.
-    assert sum(len(g["permissions"]) for g in payload["groups"]) == 34
-    assert payload["total"] == 31
+    assert sum(len(g["permissions"]) for g in payload["groups"]) == 38
+    assert payload["total"] == 34
     assert [g["key"] for g in payload["groups"]] == [
         "issues",
         "comments",
         "wiki",
         "meetings",
+        "conversations",
         "planning",
         "time",
         "ai_usage",
@@ -151,7 +157,7 @@ def test_total_counts_only_enforced_permissions() -> None:
     payload = catalogue_payload()
     listed = [p for g in payload["groups"] for p in g["permissions"]]
     unused = {p["key"] for p in listed if not p["enforced"]}
-    assert unused == {"manage_subtasks", "delete_own_notes", "delete_notes"}
+    assert unused == {"manage_subtasks", "delete_own_notes", "delete_notes", "ingest_conversations"}
     assert payload["total"] == len(listed) - len(unused)
 
 
@@ -172,6 +178,26 @@ def test_meetings_group_is_gated_by_its_module_and_closed_to_non_members() -> No
     assert {key for key in meetings if PERMISSION_MODULES[key.value] == "meetings"} == meetings
     assert not meetings & NON_MEMBER_ALLOWED
     assert requires_closure(Permission.DELETE_MEETINGS) == {Permission.MANAGE_MEETINGS, Permission.VIEW_MEETINGS}
+
+
+def test_conversations_group_is_gated_by_its_module_and_closed_to_non_members() -> None:
+    from specivo.services.permission_catalogue import NON_MEMBER_ALLOWED, PERMISSION_MODULES, requires_closure
+    from specivo.services.permission_service import ANONYMOUS_PERMISSION_CEILING
+
+    group = {
+        Permission.VIEW_CONVERSATIONS,
+        Permission.MANAGE_CONVERSATIONS,
+        Permission.INGEST_CONVERSATIONS,
+        Permission.DELETE_CONVERSATIONS,
+    }
+    assert {key for key in group if PERMISSION_MODULES[key.value] == "conversations"} == group
+    assert not group & NON_MEMBER_ALLOWED
+    assert not group & set(ANONYMOUS_PERMISSION_CEILING)
+    assert requires_closure(Permission.DELETE_CONVERSATIONS) == {
+        Permission.MANAGE_CONVERSATIONS,
+        Permission.VIEW_CONVERSATIONS,
+    }
+    assert not requires_closure(Permission.INGEST_CONVERSATIONS)  # a bot sends messages and reads nothing
 
 
 def test_manage_decisions_needs_view_issues_and_is_closed_to_non_members() -> None:

@@ -31,7 +31,8 @@ writes as audit events:
   not taken for drift. A second run finds nothing.
 
 The sweep reads conversations in batches by id and never loads passages.
-Kinds without a policy (none yet) are checked for their project only.
+Kinds without a policy (mail) are checked for their project only; a chat owns
+itself, so its access cannot drift.
 """
 
 from __future__ import annotations

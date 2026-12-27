@@ -1,0 +1,150 @@
+"""Request and response schemas of chats: the conversation, its members and its messages."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Literal, Self
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+
+from specivo.conversations.schemas.people import ParticipantUserOut
+
+TITLE_MAX = 255
+MAX_MEMBERS = 500
+
+#: The kinds of the conversations routes; a meeting's conversation is reached through its meeting.
+ConversationKind = Literal["chat", "email"]
+ConversationAccess = Literal["project", "members"]
+ConversationStatus = Literal["pending", "active", "paused", "archived"]
+MemberRole = Literal["owner", "member"]
+
+
+def _one_line(value: str) -> str:
+    line = " ".join(value.split())
+    if not line:
+        raise ValueError("The title cannot be blank")
+    return line
+
+
+Title = Annotated[str, Field(min_length=1, max_length=TITLE_MAX), AfterValidator(_one_line)]
+
+
+class MemberIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: int = Field(gt=0, le=2_147_483_647)
+    role: MemberRole = "member"
+
+
+def _unique(members: list[MemberIn]) -> list[MemberIn]:
+    if len({m.user_id for m in members}) != len(members):
+        raise ValueError("Name each user once")
+    return members
+
+
+Members = Annotated[list[MemberIn], Field(max_length=MAX_MEMBERS), AfterValidator(_unique)]
+
+
+class ConversationCreate(BaseModel):
+    """``POST /projects/{key}/conversations/``: a new chat; its author is its first owner.
+
+    By default only its members may open it. An agent acting for a person has
+    to leave that person able to open it: name them, or give ``access: project``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Title
+    access: ConversationAccess = "members"
+    members: Members = Field(default_factory=list, description="More members; the author need not be named")
+
+
+class ConversationUpdate(BaseModel):
+    """``PATCH .../chat/{n}/``: only the fields sent change; ``lock_version`` is required (409 when stale).
+
+    ``status`` archived puts the chat away; active brings it back. The
+    status of a pending chat cannot be changed here.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    lock_version: int
+    title: Title | None = None
+    access: ConversationAccess | None = None
+    status: Literal["active", "paused", "archived"] | None = None
+
+    @model_validator(mode="after")
+    def _required_stay_set(self) -> Self:
+        for name in ("title", "access", "status"):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be cleared")
+        return self
+
+
+class MembersReplace(BaseModel):
+    """``PUT .../chat/{n}/members/``: the whole new list, with at least one owner.
+
+    Members the caller sees as "Someone" (no id) cannot be named, so they stay.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    members: Members
+    lock_version: int = Field(description="The version the list was read at; 409 if the conversation changed since")
+
+
+class MemberOut(BaseModel):
+    user: ParticipantUserOut
+    role: MemberRole
+    origin: str = Field(description="person: added by hand; verified_identity: through a confirmed chat account")
+    created_at: datetime
+
+
+class ConversationListItem(BaseModel):
+    ref: str = Field(description="chat:ACME/7")
+    kind: ConversationKind
+    number: int
+    title: str | None
+    access: ConversationAccess
+    status: ConversationStatus
+    client_id: int | None
+    author: ParticipantUserOut | None
+    member_count: int
+    last_message_at: datetime | None
+    lock_version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationOut(ConversationListItem):
+    members: list[MemberOut]
+
+
+class ThreadOut(BaseModel):
+    id: int
+    title: str | None
+
+
+class MessageOut(BaseModel):
+    """One message of a chat."""
+
+    number: int
+    occurred_at: datetime
+    speaker: str | None = Field(description="The name in the chat")
+    speaker_name: str | None = Field(description="Who that is, as the reader may see it, else the name in the chat")
+    speaker_id: int | None
+    thread: ThreadOut | None
+    text: str
+    text_origin: str
+    state: str
+    lock_version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class MessageRedactOut(BaseModel):
+    """The message after a redaction; null when only the history of a removed one was hidden."""
+
+    message: MessageOut | None
+    redaction_id: uuid.UUID | None = Field(description="Null when there was nothing left to hide")

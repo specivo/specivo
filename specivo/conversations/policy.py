@@ -9,8 +9,10 @@ conversation comes from its policy, looked up with :func:`policy_for`:
   conversation's row lock, in that order (:meth:`ConversationPolicy.begin_write`,
   :meth:`ConversationPolicy.begin_import`); a hand speaker mapping asks its
   listeners first, which may lock what comes before the owner (a meeting's series);
-- **limits**: the passage cap and whether review (split, merge, replace
-  import, verify) is offered;
+- **limits**: the passage cap and whether review (an import, an edit, split,
+  merge, delete, verify) is offered (:attr:`ConversationPolicy.reviewable`);
+  redaction always is;
+- **reading order**: by position, or by time (:attr:`ConversationPolicy.reads_by_time`);
 - **time**: the ``occurred_at`` of a passage, which also gives its id and so
   its month partition;
 - **audit and events**: the audit event of each change, and what is
@@ -22,10 +24,12 @@ conversation comes from its policy, looked up with :func:`policy_for`:
 - **access**: who should open the conversation (:meth:`ConversationPolicy.expected_access`),
   which the nightly orphan sweep compares with ``conversation_members``.
 
-Only the ``meeting`` policy exists (``specivo.services.meeting_conversation``,
-in core, since it reads meetings). A policy registers itself with
-:func:`register_policy`, from core's adapters (``ports.CORE_ADAPTERS``), which
-:func:`policy_for` loads on first use, so a caller never depends on import order.
+Two exist: ``meeting`` (``specivo.services.meeting_conversation``, in core,
+since it reads meetings) and ``chat`` (:mod:`specivo.conversations.chat_policy`,
+here: a chat owns itself). A policy registers itself with
+:func:`register_policy` when its module is imported; core's adapters
+(``ports.CORE_ADAPTERS``), which :func:`policy_for` loads on first use, import
+both, so a caller never depends on import order.
 """
 
 from __future__ import annotations
@@ -40,6 +44,8 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import ports
 from specivo.conversations.ports import PersonKey
+from specivo.core.exceptions import AppError
+from specivo.core.i18n import gettext as _
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -56,6 +62,14 @@ EVENT_TRANSCRIPT_REDACTED = "transcript_redacted"
 EVENT_TRANSCRIPT_REDACTION_PURGED = "transcript_redaction_purged"
 EVENT_TRANSCRIPT_REDACTION_UNDONE = "transcript_redaction_undone"
 EVENT_SPEAKER_MAPPED = "speaker_mapped"
+#: The audit events of a chat, written through the ``Journal`` port under these names.
+EVENT_CONVERSATION_CONNECTED = "conversation_connected"
+EVENT_CONVERSATION_UPDATED = "conversation_updated"
+EVENT_CONVERSATION_DELETED = "conversation_deleted"
+EVENT_CONVERSATION_MEMBERS_CHANGED = "conversation_members_changed"
+EVENT_CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
+
+CODE_NOT_REVIEWABLE = "not_reviewable"
 
 _policies: dict[str, ConversationPolicy] = {}
 
@@ -69,17 +83,28 @@ class ExpectedAccess:
     roles: dict[int, str]
 
 
-class TranscriptOwner(Protocol):
-    """The transcript state an owner keeps on its own row (a meeting does)."""
+def not_reviewable() -> AppError:
+    """422 ``not_reviewable``: the kind takes no import, edit, split, merge, delete or verify."""
+    return AppError(
+        code=CODE_NOT_REVIEWABLE, message=_("Only a meeting's transcript can be edited this way."), status_code=422
+    )
 
-    id: int
-    project_id: int
+
+class TranscriptOwner(Protocol):
+    """The transcript state an owner keeps on its own row (a meeting does; a chat has none)."""
+
+    @property
+    def id(self) -> int: ...
+    @property
+    def project_id(self) -> int: ...
+    @property
+    def lock_version(self) -> int: ...
+
     status: str
     transcript_status: str
     verified_by_id: int | None
     verified_at: datetime | None
     transcript_warning_counts: dict[str, int] | None
-    lock_version: int
 
 
 class ConversationPolicy(Protocol):
@@ -90,6 +115,10 @@ class ConversationPolicy(Protocol):
     passage_cap: int | None
     #: ``text_origin`` of the passages an import stores.
     import_text_origin: str
+    #: Whether the transcript is reviewed here: imported, edited, split, merged, deleted from, verified.
+    reviewable: bool
+    #: Whether passages are read in the order of their times; else by position.
+    reads_by_time: bool
 
     async def owner(self, session: AsyncSession, conversation: Conversation) -> TranscriptOwner:
         """The record that owns *conversation* (404 when it is gone)."""

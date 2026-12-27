@@ -166,7 +166,8 @@ class Project(Base, TimestampMixin):
 class EnabledModule(Base):
     """Records which modules are active for a given project.
 
-    Module names: ``"issue_tracking"``, ``"wiki"``, ``"time_tracking"``, ``"meetings"``.
+    Module names: ``"issue_tracking"``, ``"wiki"``, ``"time_tracking"``, ``"meetings"``,
+    ``"conversations"``.
     """
 
     __tablename__ = "enabled_modules"
