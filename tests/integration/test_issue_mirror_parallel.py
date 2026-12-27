@@ -228,3 +228,19 @@ async def test_the_mirrors_issue_lock_lets_a_person_comment(db_engine: AsyncEngi
             await person.flush()
             await person.rollback()
             await worker.rollback()
+
+
+async def test_a_deletion_next_to_the_opened_event_ends_in_no_issue_or_a_marked_one(db_engine: AsyncEngine) -> None:
+    """Whichever runs first: no unmarked issue, no failed delivery."""
+    times = {"created_at": "2026-12-20T10:00:00Z"}
+    async with _mirroring_project(db_engine, "GHMPF") as (project_id, integration_id):
+        states = await _process_together(
+            db_engine,
+            integration_id,
+            issues_payload(updated_at="2026-12-20T10:00:00Z", **times),
+            issues_payload(action="deleted", updated_at="2026-12-20T10:01:00Z", **times),
+        )
+        assert states <= {"processed", "ignored"}
+        async with AsyncSession(db_engine) as check:
+            links = await check.scalars(select(MirroredIssue.link_state).where(MirroredIssue.project_id == project_id))
+            assert list(links) == ["deleted_on_forge"]

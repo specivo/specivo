@@ -11,7 +11,9 @@ delivery row already locked. In order:
    Then a change to an issue mirrored before is applied to it
    (:mod:`.updates`, :mod:`.transfers`) and the rest is skipped. A change to
    an unknown issue goes on and creates it, but only when it was opened after
-   mirroring was turned on (``issue_mirror_since``). An ``opened`` event
+   mirroring was turned on (``issue_mirror_since``). The deletion of an
+   unknown issue creates nothing; its forge id is kept, so no late event
+   creates the issue either. An ``opened`` event
    creates the issue whatever its age, and never changes an existing one;
 3. ``$git`` holds ``add_issues`` in the project; else a permanent error;
 4. **the claim**: ``INSERT INTO mirrored_issues ... ON CONFLICT DO NOTHING
@@ -90,6 +92,7 @@ from specivo.services.issue_mirror.work import (
     find_link,
     git_and_project,
     lock_issue,
+    remember_deleted,
     waiting_delivery,
 )
 from specivo.services.repository_delivery_intake import other_repository
@@ -174,6 +177,8 @@ async def _handle_known(work: MirrorWork) -> ProcessResult | None:
     found = await find_link(work, event.external_id)
     if found is not None:
         return await updates.apply_change(work, found)
+    if event.action == ACTION_DELETED:
+        return await _deleted_unknown(work)
     await wait_for_opened(work)
     creates = since_turned_on(work.integration, event.created_at)
     if event.action == ACTION_TRANSFERRED and await transfers.settle_unknown(work, creates=creates):
@@ -183,6 +188,23 @@ async def _handle_known(work: MirrorWork) -> ProcessResult | None:
     return ProcessResult(
         DELIVERY_IGNORED,
         f"{work.ref} is not mirrored: it was opened before mirroring was turned on.",
+        reason=REASON_NOT_MIRRORED,
+        clear_payload=True,
+    )
+
+
+async def _deleted_unknown(work: MirrorWork) -> ProcessResult:
+    """The deletion of an issue that has no link yet: nothing is created, now or later."""
+    await remember_deleted(work)
+    found = await find_link(work, work.event.external_id)
+    if found is None:
+        raise busy("The issue is being mirrored by another delivery")
+    if found.foreign or found.link.issue_id is not None:
+        # Another delivery mirrored it in the meantime.
+        return await updates.apply_change(work, found)
+    return ProcessResult(
+        DELIVERY_IGNORED,
+        f"{work.ref} was deleted on the forge before it was mirrored; no issue is created for it.",
         reason=REASON_NOT_MIRRORED,
         clear_payload=True,
     )
@@ -224,11 +246,11 @@ async def _create(work: MirrorWork, block: IssueMirrorSettings) -> ProcessResult
 
 
 async def _after_create(work: MirrorWork, result: ProcessResult) -> None:
-    """An issue first seen closed, transferred or deleted gets the comment and link state it would have by now."""
+    """An issue first seen closed or transferred gets the comment and link state it would have by now."""
     event = work.event
     closed = event.state == notes.STATE_CLOSED
-    ended = event.action in (ACTION_TRANSFERRED, ACTION_DELETED)
-    if not closed and not ended:
+    transferred = event.action == ACTION_TRANSFERRED
+    if not closed and not transferred:
         return
     found = await find_link(work, event.external_id)
     issue = await lock_issue(work.session, found.link) if found is not None else None
@@ -236,7 +258,7 @@ async def _after_create(work: MirrorWork, result: ProcessResult) -> None:
         return
     if closed:
         await updates.comment(work, issue, notes.state_note(found.link, notes.STATE_CLOSED, event.state_reason))
-    if ended:
+    if transferred:
         result.detail += f" {(await updates.apply_change(work, found)).detail}"
 
 

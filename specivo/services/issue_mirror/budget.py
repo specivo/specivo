@@ -12,14 +12,14 @@ import logging
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import ColumnElement, and_, or_, select, update
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.constants import ISSUE_MIRROR_BACKLOG_MAX, ISSUE_MIRROR_UNKNOWN_ISSUE_MAX
 from specivo.core.rate_limit import RateLimiter
 from specivo.core.utils import utcnow
-from specivo.models.repository import DELIVERY_ACCEPTED, DELIVERY_IGNORED, ISSUE_COMMENT_EVENT, RepositoryDelivery
+from specivo.models.repository import ISSUE_COMMENT_EVENT, RepositoryDelivery
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror.intake import ACTION_CREATED, ACTION_DELETED, ACTION_OPENED
 
@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 
 #: A comment waits for an issue that no delivery has told about yet.
 REASON_WAITS_FOR_ISSUE = "waits_for_issue"
-REASON_DELETED_FIRST = "deleted_first"
 _HOUR = 3600
 #: SQL: a delivery row holds a new issue or comment (not a change to one).
 _IS_NEW: ColumnElement[bool] = RepositoryDelivery.payload["action"].astext.in_((ACTION_OPENED, ACTION_CREATED))
@@ -126,24 +125,13 @@ async def _backlog_full(
 async def _drop_text_of_deleted(session: AsyncSession, delivery_pk: int, integration_id: int) -> None:
     """Before a deletion is dropped: the waiting text of its comment goes, or it would be copied later. No commit."""
     comment_id = await session.scalar(select(_COMMENT_ID).where(RepositoryDelivery.id == delivery_pk))
-    await session.execute(
-        update(RepositoryDelivery)
-        .where(
-            RepositoryDelivery.integration_id == integration_id,
-            RepositoryDelivery.status == DELIVERY_ACCEPTED,
-            RepositoryDelivery.event == ISSUE_COMMENT_EVENT,
-            RepositoryDelivery.id != delivery_pk,
-            _COMMENT_ID == comment_id,
-        )
-        .values(
-            status=DELIVERY_IGNORED,
-            detail="The comment was deleted before it was copied.",
-            reason=REASON_DELETED_FIRST,
-            payload=None,
-            processed_at=utcnow(),
-            next_attempt_at=None,
-        )
-        .execution_options(synchronize_session=False)
+    await retry.drop_waiting(
+        session,
+        integration_id,
+        "The comment was deleted before it was copied.",
+        retry.REASON_DELETED_FIRST,
+        events=(ISSUE_COMMENT_EVENT,),
+        only=and_(RepositoryDelivery.id != delivery_pk, _COMMENT_ID == comment_id),
     )
 
 

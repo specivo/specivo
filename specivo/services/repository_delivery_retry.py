@@ -98,6 +98,8 @@ REASON_MIRRORING_OFF = "mirroring_off"
 REASON_COMMENTS_OFF = "comments_off"
 #: A comment whose issue was not mirrored (in time); it can be copied once the issue is.
 REASON_COMMENT_WITHOUT_ISSUE = "comment_without_issue"
+#: The issue or comment was deleted on the forge while the delivery waited.
+REASON_DELETED_FIRST = "deleted_first"
 #: A transfer whose new repository could not be told from the connections; it can be once each sent its id.
 REASON_REPOSITORY_UNCLEAR = "repository_unclear"
 #: Ignored rows a forge redelivery accepts again, as it does failed ones: dropped while waiting, not judged.
@@ -433,17 +435,25 @@ async def drop(
 
 
 async def drop_waiting(
-    session: AsyncSession, integration_id: int, detail: str, reason: str, *, events: Collection[str] | None = None
+    session: AsyncSession,
+    integration_id: int,
+    detail: str,
+    reason: str,
+    *,
+    events: Collection[str] | None = None,
+    only: ColumnElement[bool] | None = None,
 ) -> int:
     """Mark the accepted (waiting) rows of the integration ``ignored`` without their payload; the count.
 
-    Only rows of *events* when given. Runs in the caller's transaction (no commit).
+    Only rows of *events*, and only those *only* holds for, when given. Runs in the caller's transaction (no commit).
     """
     stmt = update(RepositoryDelivery).where(
         RepositoryDelivery.integration_id == integration_id, RepositoryDelivery.status == DELIVERY_ACCEPTED
     )
     if events is not None:
         stmt = stmt.where(RepositoryDelivery.event.in_(events))
+    if only is not None:
+        stmt = stmt.where(only)
     result = await session.execute(
         stmt.values(
             status=DELIVERY_IGNORED,

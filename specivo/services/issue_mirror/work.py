@@ -31,18 +31,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import AppError, PermissionDeniedError
 from specivo.hooks.providers import ForgeIssueEvent, provider_label
 from specivo.models.issue import Issue
-from specivo.models.issue_mirror import LINK_ISSUE_DELETED, LINK_TRANSFERRED, MirroredIssue
+from specivo.models.issue_mirror import (
+    LINK_DELETED_ON_FORGE,
+    LINK_ISSUE_DELETED,
+    LINK_TRANSFERRED,
+    MirroredIssue,
+)
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.project import Project
 from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     ISSUES_EVENT,
+    MIRROR_EVENTS,
     RepositoryDelivery,
     RepositoryIntegration,
 )
 from specivo.models.user import User
+from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import applied as mirror_applied
 from specivo.services.issue_mirror import text as mirror_text
+from specivo.services.issue_mirror.intake import ACTION_DELETED
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +184,44 @@ async def leave_behind(work: MirrorWork, *, moved_to: int | None = None, issue_d
     issue has a link of its own, and the old id only says that its issue is
     gone. With *issue_deleted* the id stands for an issue deleted in Specivo.
     """
-    applied: dict[str, Any] = {mirror_applied.GONE: True} if moved_to is None else {mirror_applied.MOVED_TO: moved_to}
+    if issue_deleted:
+        await _keep_id(work, LINK_ISSUE_DELETED, {})
+    elif moved_to is None:
+        await _keep_id(work, LINK_TRANSFERRED, {mirror_applied.GONE: True})
+    else:
+        await _keep_id(work, LINK_TRANSFERRED, {mirror_applied.MOVED_TO: moved_to})
+
+
+async def remember_deleted(work: MirrorWork) -> None:
+    """Keep the forge id of an issue deleted on the forge before it was mirrored, so no late event creates it.
+
+    What waits for that issue is ended without its text. A row a worker holds
+    is left to it: it finds the link.
+    """
+    await _keep_id(work, LINK_DELETED_ON_FORGE, {})
+    waiting = (
+        select(RepositoryDelivery.id)
+        .where(
+            RepositoryDelivery.integration_id == work.integration.id,
+            RepositoryDelivery.status == DELIVERY_ACCEPTED,
+            RepositoryDelivery.event.in_(MIRROR_EVENTS),
+            RepositoryDelivery.payload["issue"]["id"].astext == work.event.external_id,
+            # The delivery at hand is one of these.
+            RepositoryDelivery.payload["action"].astext != ACTION_DELETED,
+        )
+        .with_for_update(skip_locked=True)
+    )
+    await retry.drop_waiting(
+        work.session,
+        work.integration.id,
+        f"{work.ref} was deleted on the forge before it was mirrored.",
+        retry.REASON_DELETED_FIRST,
+        only=RepositoryDelivery.id.in_((await work.session.scalars(waiting)).all()),
+    )
+
+
+async def _keep_id(work: MirrorWork, link_state: str, applied: dict[str, Any]) -> None:
+    """A link row without an issue for the forge id of the event at hand, unless the id has a row."""
     stmt = pg_insert(MirroredIssue).values(
         project_id=work.integration.project_id,
         integration_id=work.integration.id,
@@ -186,8 +231,8 @@ async def leave_behind(work: MirrorWork, *, moved_to: int | None = None, issue_d
         external_id=work.event.external_id,
         external_number=work.event.number,
         repo_full_name=work.integration.current_repo_name,
-        link_state=LINK_ISSUE_DELETED if issue_deleted else LINK_TRANSFERRED,
-        applied={} if issue_deleted else applied,
+        link_state=link_state,
+        applied=applied,
     )
     await work.session.execute(
         stmt.on_conflict_do_nothing(index_elements=["project_id", "provider", "host", "external_id"])

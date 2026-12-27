@@ -17,6 +17,7 @@ The link row is locked first, then the issue. What an event may do:
 - **Closing and reopening add a comment.** The Specivo status never changes.
 - **People are told of a limited number of these an hour** (:mod:`.quiet`).
 - **Deletion marks the link** and adds a comment; the Specivo issue stays.
+  Of an issue never mirrored only the forge id is kept (:func:`~.work.remember_deleted`).
 
 Edits go through ``IssueService`` as ``$git``, with the same text treatment
 as a new issue (:mod:`.text`), and mention nobody.
@@ -68,9 +69,11 @@ def done(detail: str, reason: str) -> ProcessResult:
 
 
 def without_issue(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
-    """The answer when the link has no issue: it was transferred away, or its issue was deleted here."""
+    """The answer when the link has no issue: transferred away, or deleted on the forge first, or deleted here."""
     if (link.applied or {}).get(mirror_applied.GONE):
         return done(f"{work.ref} was transferred to another repository.", REASON_UNCHANGED)
+    if link.link_state == LINK_DELETED_ON_FORGE:
+        return done(f"{work.ref} was deleted on the forge before it was mirrored.", REASON_UNCHANGED)
     return done(
         f"{work.ref} was mirrored before and its issue was deleted; it is not created again.", REASON_ISSUE_DELETED
     )
@@ -105,6 +108,8 @@ async def apply_change(work: MirrorWork, found: FoundLink) -> ProcessResult:
 
     if (refused := no_say(work, found)) is not None:
         return refused
+    if found.link.issue_id is None and found.link.link_state == LINK_DELETED_ON_FORGE:
+        return without_issue(work, found.link)
     if work.event.action == intake.ACTION_TRANSFERRED:
         return await transfers.follow_event(work, found)
     if found.link.issue_id is None:

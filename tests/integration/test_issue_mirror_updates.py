@@ -15,14 +15,14 @@ from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.journal import Journal
 from specivo.models.lookups import IssueStatus
 from specivo.models.reaction import Mention
-from specivo.models.repository import RepositoryIntegration
+from specivo.models.repository import RepositoryDelivery, RepositoryIntegration
 from specivo.schemas.issue import IssueUpdate
 from specivo.services.issue_mirror.links import mirror_link_for_issue
 from specivo.services.issue_service import IssueService
 from specivo.services.repository_hooks import process_delivery
 from specivo.testing.sql_recorder import recorded_statements
 from tests.factories.lookups import StatusFactory
-from tests.fixtures.forge_hooks import issues_payload
+from tests.fixtures.forge_hooks import comment_payload, issues_payload
 from tests.integration import issue_mirror_support as support
 from tests.integration.issue_mirror_support import (
     block,
@@ -248,7 +248,8 @@ class TestOrder:
             ).join(MirroredIssue, MirroredIssue.issue_id == Issue.id)
         )
         states = list(rows.all())
-        assert len(states) == 24
+        # Where the deletion came first, there is no issue.
+        assert len(states) == 18
         assert set(states) == {("Second title", FIRST_BODY, mirror.status.id, "closed", "deleted_on_forge")}
         assert await db_session.scalar(select(func.count()).select_from(MirroredIssue)) == 24
 
@@ -304,7 +305,7 @@ class TestOrder:
 
 
 class TestUnknownIssue:
-    @pytest.mark.parametrize("action", ["edited", "closed", "reopened", "transferred", "deleted"])
+    @pytest.mark.parametrize("action", ["edited", "closed", "reopened", "transferred"])
     async def test_a_change_creates_only_an_issue_opened_after_turning_on(
         self, client, db_session, mirror, queued, action
     ):
@@ -319,6 +320,50 @@ class TestUnknownIssue:
         await db_session.commit()
         await deliver(client, db_session, mirror, integration, change(action, 1), queued)
         assert (await the_issue(db_session, mirror)).subject == FIRST_TITLE
+
+    @pytest.mark.parametrize("since", [datetime(2026, 12, 1, tzinfo=UTC), None])
+    async def test_a_deletion_creates_nothing_and_no_later_event_does(self, client, db_session, mirror, queued, since):
+        integration = await connect(client, db_session, mirror)
+        integration.issue_mirror_since = since or integration.issue_mirror_since
+        await db_session.commit()
+        result = await deliver(client, db_session, mirror, integration, change("deleted", 3), queued)
+        assert (result.status, result.reason) == ("ignored", "not_mirrored")
+        for minute, action in enumerate(("opened", "edited", "closed", "deleted", "transferred", "opened")):
+            result = await deliver(client, db_session, mirror, integration, change(action, minute), queued)
+            assert result.status == "processed"
+        comment = comment_payload(created_at=at(0))
+        assert (await deliver(client, db_session, mirror, integration, comment, queued)).status == "processed"
+        assert await mirrored_issues(db_session, mirror.project) == []
+        link = await the_link(db_session)
+        assert (link.link_state, link.issue_id, link.external_url, link.reporter_login) == (
+            "deleted_on_forge",
+            None,
+            None,
+            None,
+        )
+        assert link.applied == {}
+        payloads = await db_session.scalars(select(RepositoryDelivery.payload))
+        assert [payload for payload in payloads if payload is not None] == []
+
+    async def test_a_deletion_ends_the_events_that_wait(self, client, db_session, mirror, queued):
+        integration = await connect_early(client, db_session, mirror)
+        other = change("opened", 0, issue_id=77, number=77)
+        for payload in (change("opened", 0), change("edited", 1), other):
+            assert (await post_issue(client, mirror, integration, payload)).status_code == 202
+        await db_session.commit()
+        waiting = queued[-3:]
+        await deliver(client, db_session, mirror, integration, change("deleted", 2), queued)
+        rows = [await delivery_row(db_session, row_id) for row_id in waiting]
+        assert [(row.status, row.reason, row.payload is None) for row in rows] == [
+            ("ignored", "deleted_first", True),
+            ("ignored", "deleted_first", True),
+            ("accepted", None, False),
+        ]
+        await process_delivery(db_session, waiting[2])
+        await db_session.commit()
+        (issue,) = await mirrored_issues(db_session, mirror.project)
+        links = await db_session.scalars(select(MirroredIssue).where(MirroredIssue.issue_id == issue.id))
+        assert [link.external_number for link in links] == [77]
 
     async def test_opened_creates_whatever_its_age(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)

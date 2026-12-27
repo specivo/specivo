@@ -55,7 +55,8 @@ again when it holds GitHub's text. The issue in the REST API lists such fields i
 `mirror.differs`, and the MCP tool that shows an issue names them.
 
 A change to an issue Specivo does not know yet creates it, if the issue was opened after mirroring
-was turned on. Changes to older issues are ignored. Deliveries may arrive late or twice; an older
+was turned on. Changes to older issues are ignored. The deletion of an issue Specivo does not have
+is ignored too: no issue is created, not even when an older delivery arrives after it. Deliveries may arrive late or twice; an older
 one never undoes a newer one.
 
 An issue deleted in Specivo stays deleted, whatever happens on GitHub. An issue moved to another
@@ -324,6 +325,8 @@ Issue events appear in the repository's
 | A comment on *owner/repo#8* changed, but the text changed in Specivo stays. | Processed | Someone changed the comment in Specivo. |
 | The repository is private and the issue of *owner/repo#8* is not: the comment's text stays out of it. | Processed | Make the Specivo issue private to get new comments. |
 | A comment on *owner/repo#8* waits for its issue. | Accepted | Normal: the comment arrived first. It waits about 10 minutes. |
+| *owner/repo#8* was deleted on the forge before it was mirrored; no issue is created for it. | Ignored | Normal. |
+| *owner/repo#8* was deleted on the forge before it was mirrored. | Processed or Ignored | Normal: a delivery about an issue that is already deleted on GitHub. |
 | A comment on *owner/repo#8*, which is not mirrored. | Ignored | Normal for issues that were open before mirroring was turned on. Redeliver the comment once the issue is mirrored. |
 | A comment from before *owner/repo#8* was transferred was deleted; no copy of it was found. | Processed | Look at the issue; if the comment is there, remove its text by hand. |
 | Comments of this repository are not copied; nothing was stored. | Ignored | **Copy new comments from GitHub** is off. Turn it on, then redeliver the comments you want. |
