@@ -4,7 +4,8 @@
 what the route checked (:mod:`~specivo.conversations.services.ingest_access`)
 and takes the events one by one, each in a savepoint of its own, so a bad
 event leaves nothing behind and does not stop the others. Reactions are taken
-after the rest of the batch, so one sent before its message still finds it.
+after the rest of the batch, so one sent before its message still finds it;
+a notice is taken first.
 
 A ``message`` event is the whole state of one message
 (:mod:`~specivo.conversations.services.ingest_messages`):
@@ -30,6 +31,9 @@ While the source or the chat is paused, the deletions of a batch are applied
 and its other events answer ``paused``, with the code of the pause as the
 reason: nothing of them is stored, so the bot keeps them and sends them again
 later. A batch with no deletion is refused as a whole (409 with that code).
+The same while the chat waits for its recording notice (422
+``notice_required``), unless the batch reports one
+(:mod:`~specivo.conversations.services.chat_notice`).
 
 Deletions, reactions and people who join or leave:
 :mod:`~specivo.conversations.services.ingest_changes`.
@@ -66,10 +70,12 @@ from specivo.conversations.schemas.ingest import (
     FieldProblem,
     MemberEvent,
     MessageEvent,
+    NoticeEvent,
     ReactionEvent,
 )
 from specivo.conversations.services import (
     chat_identities,
+    chat_notice,
     chat_text,
     ingest_access,
     ingest_batch,
@@ -92,7 +98,7 @@ CLOCK_AHEAD = timedelta(hours=1)
 OLDEST = timedelta(days=3653)
 _EVENT: TypeAdapter[AnyEvent] = TypeAdapter(Event)
 #: The types as they come first in the place of a problem.
-_TYPES = frozenset({"message", "delete", "reaction", "member"})
+_TYPES = frozenset({"message", "delete", "reaction", "member", "notice"})
 
 
 async def open_for_events(session: AsyncSession, source: Source, external_chat_id: str, actor: User) -> Conversation:
@@ -109,9 +115,11 @@ async def ingest(
     source = await ingest_access.open_source(session, source_id, actor, lock_for="send", active=False)
     chat = await ingest_access.open_chat(session, source, external_chat_id, actor, locked=True)
     parsed = [_parse(event) for event in events]
-    paused = await ingest_access.paused_code(session, source, chat, actor)
-    if paused is not None and not any(isinstance(event, DeleteEvent) for event in parsed):
-        raise await ingest_access.paused(session, source, chat, actor, paused)
+    notice_required = settings_of(source).require_notice
+    # A report with a wrong field counts too, so that the bot reads what is wrong; it opens nothing.
+    reports = any(isinstance(event, dict) and event.get("type") == "notice" for event in events)
+    waits = chat_notice.is_missing(chat, required=notice_required) and not reports
+    held = await _held(session, source, chat, actor, parsed, waits=waits)
     projects = await ports.facts().facts(session, {chat.project_id})
     ref = access.format_ref(chat.kind, projects[chat.project_id].key, chat.number)
     if not events:
@@ -119,7 +127,7 @@ async def ingest(
 
     row = await _open_batch(session, chat, len(events), mode, actor)
     good = [event for event in parsed if not isinstance(event, list)]
-    if paused is not None:
+    if held is not None:
         good = [event for event in good if isinstance(event, DeleteEvent)]
     now = datetime.now(UTC)
     speakers, retired, periods = await ingest_batch.known_speakers(session, chat, good)
@@ -136,16 +144,18 @@ async def ingest(
         speakers=speakers,
         retired=retired,
         periods=periods,
-        paused=paused,
+        paused=held,
+        notice_required=notice_required,
         threads=await ingest_batch.known_threads(session, chat.id, good),
     )
     known_numbers = {key.number for key in batch.keys.values() if key.number is not None}
     batch.redacted = await transcript_redaction.redacted_among(session, chat, known_numbers)
-    reactions_last = sorted(enumerate(parsed), key=lambda item: isinstance(item[1], ReactionEvent))
-    results = sorted([await _take(batch, index, event) for index, event in reactions_last], key=lambda r: r.index)
+    in_order = sorted(enumerate(parsed), key=lambda item: _turn(item[1]))
+    results = sorted([await _take(batch, index, event) for index, event in in_order], key=lambda r: r.index)
     await _finish(batch, row, results)
     await chat_identities.settle(batch)
     await _audit(batch, mode, _counts(results))
+    await chat_notice.report(batch, actor)
     await ingest_hooks.after_ingest(session, chat, batch.stored, mode)
     gone = {m.passage_id for m in batch.removed}
     changed = {m.passage_id: m for m in batch.changed if m.passage_id not in gone}
@@ -154,6 +164,37 @@ async def ingest(
         policy = policy_for(chat.kind)
         await policy.announce(session, await policy.owner(session, chat), actor, ["transcript"])
     return EventsOut(ref=ref, results=results)
+
+
+async def _held(
+    session: AsyncSession,
+    source: Source,
+    chat: Conversation,
+    actor: User,
+    events: Sequence[AnyEvent | list[FieldProblem]],
+    *,
+    waits: bool,
+) -> str | None:
+    """Why only the deletions of the batch count, None when all of it may; refuses a batch that has none.
+
+    *waits*: the chat has no notice, and the batch reports none.
+    """
+    deletes = any(isinstance(event, DeleteEvent) for event in events)
+    paused = await ingest_access.paused_code(session, source, chat, actor)
+    if paused is not None:
+        if not deletes:
+            raise await ingest_access.paused(session, source, chat, actor, paused)
+        return paused
+    if not waits:
+        return None
+    if not deletes:
+        raise await ingest_access.notice_required(session, source, chat, actor)
+    return ingest_access.CODE_NOTICE_REQUIRED
+
+
+def _turn(event: AnyEvent | list[FieldProblem]) -> int:
+    """Notices first: they decide about the rest. Reactions last: they need their messages."""
+    return 0 if isinstance(event, NoticeEvent) else 2 if isinstance(event, ReactionEvent) else 1
 
 
 def _counts(results: Sequence[EventOut]) -> dict[str, int]:
@@ -240,7 +281,7 @@ def _parse(event: Any) -> AnyEvent | list[FieldProblem]:
 
 def _problem(kind: str, loc: tuple[int | str, ...], message: str) -> FieldProblem:
     if kind.startswith("union_tag"):  # pydantic's own message repeats the value
-        return FieldProblem(field="type", message="The type is message, delete, reaction or member")
+        return FieldProblem(field="type", message="The type is message, delete, reaction, member or notice")
     if loc and loc[0] in _TYPES:
         loc = loc[1:]
     return FieldProblem(field=".".join(map(str, loc)) or "event", message=message)
@@ -251,8 +292,9 @@ async def _take(batch: Batch, index: int, event: AnyEvent | list[FieldProblem]) 
     if isinstance(event, list):
         out.errors = event
         return out
-    if batch.paused is not None and not isinstance(event, DeleteEvent):
-        out.result, out.reason = PAUSED, batch.paused
+    held = _held_back(batch, event)
+    if held is not None:
+        out.result, out.reason = PAUSED, held
         return out
     problem = _content_problem(batch, event)
     if problem is not None:
@@ -270,8 +312,22 @@ async def _take(batch: Batch, index: int, event: AnyEvent | list[FieldProblem]) 
         return EventOut(index=index, external_id=out.external_id, result=INVALID, errors=[problem])
 
 
+def _held_back(batch: Batch, event: AnyEvent) -> str | None:
+    """Why *event* has to wait; a notice the batch brought may have been wrong, so the chat is asked again."""
+    if isinstance(event, DeleteEvent):
+        return None
+    if batch.paused is not None or isinstance(event, NoticeEvent):
+        return batch.paused
+    missing = chat_notice.is_missing(batch.conversation, required=batch.notice_required)
+    return ingest_access.CODE_NOTICE_REQUIRED if missing else None
+
+
 async def _apply(batch: Batch, out: EventOut, event: AnyEvent) -> EventOut:
+    if chat_notice.came_before(batch, event):
+        return ingest_batch.dropped(out, chat_notice.REASON_BEFORE_NOTICE)
     match event:
+        case NoticeEvent():
+            return await chat_notice.take(batch, out, event)
         case MessageEvent():
             return await ingest_messages.store(batch, out, event)
         case DeleteEvent():

@@ -26,7 +26,7 @@ become remote; nothing else crosses.
     Whether an issue or a wiki page is visible to, and editable by, an actor.
 :class:`ProjectFacts`
     Key, time zone, search language and working hours of projects; a project
-    missing from the answer is gone.
+    missing from the answer is gone. Also who the instance says records its chats.
 :class:`Clients`
     The clients of a project: what a chat shows of its client, and whether an
     actor may give a chat one.
@@ -365,6 +365,10 @@ class ProjectFacts(Protocol):
         """The facts of the projects of *project_ids* that exist."""
         ...
 
+    async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:
+        """What fills the placeholders of the recording notice (``notice_texts.PLACEHOLDERS``); None: not set."""
+        ...
+
 
 class Clients(Protocol):
     """See the module docstring."""
@@ -399,6 +403,12 @@ class Journal(Protocol):
         self, session: AsyncSession, code_id: int, project_id: int, actor: User, details: dict[str, Any]
     ) -> None:
         """Write that a connect code was made (``policy.EVENT_CONNECT_CODE_CREATED``); never the code."""
+        ...
+
+    async def audit_notice_text(
+        self, session: AsyncSession, text_id: int | None, actor: User, details: dict[str, Any]
+    ) -> None:
+        """Write that a recording notice got a new version, or (no *text_id*) its settings changed; never a value."""
         ...
 
     async def audit_ingest(

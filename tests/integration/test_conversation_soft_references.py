@@ -25,6 +25,7 @@ from specivo.conversations import api as conversations
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import ConversationMember
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
+from specivo.conversations.models.notice import NoticeText
 from specivo.conversations.models.passage import PassageRevision
 from specivo.conversations.models.source import Source
 from specivo.models.agent_session import AgentSession
@@ -221,6 +222,7 @@ async def test_what_is_known_of_a_deleted_persons_chat_accounts_goes_too(
             IdentityMemory(**account, project_id=world.project.id, external_participant_id=refs.guest.id),
             LinkCode(user_id=refs.user.id, code_hash="a" * 64, expires_at=now),
             MemberRemoval(conversation_id=refs.conversation_id, user_id=refs.user.id),
+            NoticeText(language="en", version=1, text="We record.", created_by_id=refs.user.id),
         ]
     )
     await db_session.flush()
@@ -233,6 +235,8 @@ async def test_what_is_known_of_a_deleted_persons_chat_accounts_goes_too(
     ]
     assert left == [1, 0, 0, 0]
     assert await db_session.scalar(select(ChatIdentity.user_id)) is None
+    author = await db_session.execute(select(NoticeText.text, NoticeText.created_by_id))
+    assert [tuple(row) for row in author] == [("We record.", None)]
 
 
 async def test_an_orm_delete_statement_without_a_match_clears_nothing(db_session: AsyncSession, world: World) -> None:

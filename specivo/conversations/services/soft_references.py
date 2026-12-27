@@ -22,7 +22,7 @@ No foreign key crosses the schema, so a core delete cannot ``CASCADE`` or
 the rows that go with the core row (a member row grants access, so it is
 deleted, not left without a user). :data:`OUTSIDE` and :data:`OUTSIDE_ROWS`
 list the same of tables that belong to no conversation (sources, codes, the
-accounts of a source): a core delete clears them too, the sweep, which goes
+accounts of a source, the notice texts): a core delete clears them too, the sweep, which goes
 by conversation, does not look at them. The ids of ``ingest_batches`` are in
 none: a batch is a record of who sent something, like an audit row, and keeps
 them.
@@ -39,6 +39,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 from specivo.conversations.models.conversation import Conversation, ConversationMember
 from specivo.conversations.models.excerpt import Excerpt
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
+from specivo.conversations.models.notice import NoticeText
 from specivo.conversations.models.passage import PassageRedaction, PassageRevision, Speaker
 from specivo.conversations.models.source import ConnectCode, Source
 
@@ -69,7 +70,13 @@ COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
 }
 #: Per core row kind: the nullable columns of tables without a conversation (see the module docstring).
 OUTSIDE: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
-    USER: (Source.service_account_id, Source.created_by_id, ConnectCode.created_by_id, ChatIdentity.user_id)
+    USER: (
+        Source.service_account_id,
+        Source.created_by_id,
+        ConnectCode.created_by_id,
+        ChatIdentity.user_id,
+        NoticeText.created_by_id,
+    )
 }
 #: Per core row kind: the columns whose rows, of no conversation, are deleted with that row.
 OUTSIDE_ROWS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {

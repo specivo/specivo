@@ -218,6 +218,14 @@ class AuditEvent(StrEnum):
     # A call for a source was refused: ``source_id``, ``code`` (why) and, when it named a known chat, its
     # ``number``. Throttled alike.
     CONVERSATION_INGEST_REFUSED = "conversation_ingest_refused"
+    # The recording notice changed: ``language`` and ``version`` of a new text, or the names of the changed
+    # ``settings`` (the texts that use them get rows of their own); never the text or a value.
+    CONVERSATION_NOTICE_CHANGED = "conversation_notice_changed"
+    # A bot service reported the notice it posted in a chat, or that it is pinned now or no longer:
+    # ``source_id``, ``number``, ``language``, ``version``, ``pinned``, ``posted_at``, ``first_notice_at`` and
+    # ``reported`` (language, version and time of each notice new to the chat). A change of ``pinned`` alone
+    # is throttled.
+    CONVERSATION_NOTICE_POSTED = "conversation_notice_posted"
     # A passage delete or a transcript replace removed held passage links whose target is dead (a wiki
     # page in the trash, an item of a project whose module is off), which nobody could unlink: the
     # meeting's ``number`` and ``conversation_id``, ``trigger`` (``delete`` or ``replace``), ``links``
@@ -964,6 +972,8 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_CONNECT_CODE_CREATED,
             AuditEvent.CONVERSATION_INGESTED,
             AuditEvent.CONVERSATION_INGEST_REFUSED,
+            AuditEvent.CONVERSATION_NOTICE_CHANGED,
+            AuditEvent.CONVERSATION_NOTICE_POSTED,
             AuditEvent.MEETING_PASSAGE_LINKS_DROPPED,
             AuditEvent.MEETING_PASSAGE_RULE_LINKS_ADDED,
             AuditEvent.MEETING_PROPOSAL_DECIDED,

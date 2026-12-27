@@ -77,6 +77,8 @@ async def prepare(db: AsyncSession) -> None:
 
 
 async def create_source(client: AsyncClient, world: World, bot: str = "bot", **fields: Any) -> dict:
+    """A source whose chats need no recording notice, unless its *settings* say so (test_chat_notice.py)."""
+    fields["settings"] = {"require_notice": False, **fields.get("settings", {})}
     body = {"kind": "telegram", "name": "Harbour bot", "service_account_id": world.user(bot).id, **fields}
     resp = await call(client, world, "admin", "POST", SOURCES, json=body)
     assert resp.status_code == 201, resp.text

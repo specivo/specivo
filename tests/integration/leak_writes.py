@@ -727,6 +727,8 @@ EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/projects/{}/conversations/connect-codes/"): SOURCE_REASON,
     ("POST", "/api/v1/conversation-sources/"): SOURCE_REASON,
     ("PATCH", "/api/v1/conversation-sources/{}/"): SOURCE_REASON,
+    ("POST", "/api/v1/admin/conversations/notice-texts/"): "administrators only; the texts of the recording notice",
+    ("PUT", "/api/v1/admin/conversations/notice-settings/"): "administrators only; who the recording notice names",
     ("PUT", "/api/v1/conversation-sources/{}/chats/{}/"): SOURCE_REASON,
     ("PUT", "/api/v1/conversation-sources/{}/chats/{}/cursor/"): SOURCE_REASON,
     ("POST", "/api/v1/conversation-sources/{}/chats/{}/events/"): SOURCE_REASON,

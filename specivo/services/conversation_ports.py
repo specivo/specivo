@@ -22,7 +22,8 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
   candidates of speaker matching, and the external participant directory.
 - :class:`CoreTargets`: issue and wiki page visibility and edit rights.
 - :class:`CoreProjectFacts`: key and search language of projects (no per-project
-  time zone or working hours exist yet: ``None``, the instance default).
+  time zone or working hours exist yet: ``None``, the instance default), and
+  who the recording notice names.
 - :class:`CoreClients`: the clients of a project (``specivo.services.client_access``).
 - :class:`~specivo.services.conversation_journal.CoreJournal`: audit rows and
   live events of chats.
@@ -48,7 +49,13 @@ from specivo.models.project import EnabledModule, Project
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
 from specivo.schemas.meeting import ClientRefOut, ExternalParticipantOut, ParticipantUserOut
-from specivo.services import acting_principal, client_access, meeting_participants, nameable_users
+from specivo.services import (
+    acting_principal,
+    client_access,
+    conversation_notice,
+    meeting_participants,
+    nameable_users,
+)
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope, is_global_admin
 from specivo.services.conversation_journal import CoreJournal
@@ -403,6 +410,9 @@ class CoreProjectFacts:
             )
             for pid, key, language in rows.all()
         }
+
+    async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:
+        return await conversation_notice.read_details(session)
 
 
 class CoreClients:

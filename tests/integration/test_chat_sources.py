@@ -79,7 +79,7 @@ async def test_only_administrators_manage_sources(client: AsyncClient, world: Wo
 async def test_a_source_is_created_changed_and_paused_with_audit(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
-    source = await create_source(client, world, settings={"default_access": "project"})
+    source = await create_source(client, world, settings={"require_notice": True, "default_access": "project"})
     assert source["settings"] == {"require_notice": True, "on_source_delete": "purge", "default_access": "project"}
     assert source["service_account_id"] == world.user("bot").id
 
@@ -195,7 +195,8 @@ async def test_a_code_connects_a_chat_in_its_project_once(
     assert resp.status_code == 201, resp.text
     shown = resp.json()
     assert (shown["title"], shown["status"], shown["can_read_all"]) == ("Harbour group", "active", False)
-    assert shown["settings"] == {"require_notice": True, "on_source_delete": "purge"}
+    assert shown["settings"] == {"require_notice": False, "on_source_delete": "purge"}
+    assert shown["notice"] == {"state": "none", "language": None, "version": None, "posted_at": None}
 
     made = await conversation_of(db_session, source)
     assert made is not None

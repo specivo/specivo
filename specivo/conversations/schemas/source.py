@@ -33,7 +33,9 @@ class SourceSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    require_notice: bool = Field(default=True, description="Whether a chat has to be told that it is recorded")
+    require_notice: bool = Field(
+        default=True, description="Whether a chat takes messages only after its bot posted the recording notice"
+    )
     on_source_delete: Literal["purge", "hide"] = Field(
         default="purge", description="What happens here to a message deleted in the chat"
     )

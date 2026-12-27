@@ -4,6 +4,10 @@ A chat source is a bot service that sends the messages of a group chat to Speciv
 a conversation of a project. Specivo does not talk to the chat platform and never holds the bot's
 token there. The service does that, and sends what it receives through the REST API on this page.
 
+Before you connect a chat with people from outside, read
+[Recording chats: notice and consent](../install/recording-chats.md). Whoever runs the instance is
+responsible for recording lawfully.
+
 ## Set up a source
 
 An administrator does this once per bot service:
@@ -28,7 +32,7 @@ curl -X POST https://specivo.example.com/api/v1/conversation-sources/ \
 | `name` | Up to 100 characters |
 | `service_account_id` | The only account that may send for this source |
 | `settings.default_access` | Who may open a chat whose connect code does not say: `members` (default) or `project` |
-| `settings.require_notice` | Whether a chat has to be told that it is recorded. Default `true`. The bot is told this setting; Specivo does not check it yet |
+| `settings.require_notice` | Whether a chat takes messages only after its bot has posted [the recording notice](#the-recording-notice). Default `true` |
 | `settings.on_source_delete` | What happens to a message deleted in the chat: `purge` (default) or `hide`, see [Edits and deletions](#edits-and-deletions) |
 
 `GET /api/v1/conversation-sources/` lists the sources. `PATCH /api/v1/conversation-sources/{id}/`
@@ -62,6 +66,40 @@ project.
 A code sent to the bot in a chat that is already connected is used up without connecting anything. A
 code also stops working when the person who made it loses **Manage conversations** in the project or
 their account is locked.
+
+## The recording notice
+
+A chat takes no messages until its bot has told the people there that it is recorded. After connecting a
+chat, the bot:
+
+1. Asks for the text: `GET /api/v1/conversation-sources/{id}/notice/?lang=th`. The answer has `language`,
+   `version` and `text`. The language can differ from the one asked for, when there is no text in it.
+2. Posts the text in the chat as plain text and pins the message.
+3. Reports it with a `notice` event, to the same address as messages:
+
+```json
+{"type": "notice", "external_id": "1041", "occurred_at": "2026-12-03T10:40:00+07:00",
+ "language": "en", "version": 2, "pinned": true}
+```
+
+`external_id` is the id of the message with the notice, `occurred_at` the time the platform
+gives for that message. Do not use the bot's own clock: messages written before that time are lost. `language` and
+`version` are those of the answer. If the bot could not pin it, it sends `"pinned": false`; messages are
+taken then too. The first notice of a chat has to be the current version. If there is a newer one, the event is
+`invalid`: get the text again, post it and report that one. When the message is pinned or unpinned later, send the event again with the new `pinned`.
+If the notice was deleted in the chat, post it again and report the new message.
+
+Before the report, a batch is answered `422 notice_required` and nothing of it is stored. If it has
+`delete` events, it is treated as [during a pause](#while-a-chat-or-its-source-is-paused): the deletions
+are applied and the other events are `paused` with the reason `notice_required`. The report may be in one
+batch with messages, in any order.
+
+What was written before the first notice is `dropped` with the reason `before_notice`, also in `backfill`
+mode.
+
+`GET /api/v1/conversation-sources/{id}/chats/` shows each chat's `notice`. When its `state` is `out_of_date`,
+there is a new text: get it, post and pin it, and report it. Check this from time to time. Messages are
+taken meanwhile.
 
 ## Clients
 
@@ -213,7 +251,8 @@ included, the source does not exist there (404). `{chat}` is the chat's id at th
 | `POST /api/v1/conversation-sources/{id}/chats/{chat}/events/` | A batch of events: messages and what happens to them |
 | `GET /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | The bot's reading position |
 | `PUT /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | Move it |
-| `GET /api/v1/conversation-sources/{id}/chats/` | The connected chats |
+| `GET /api/v1/conversation-sources/{id}/chats/` | The connected chats, with the state of their notice |
+| `GET /api/v1/conversation-sources/{id}/notice/` | [The recording notice](#the-recording-notice) to post, in the language `lang` |
 | `POST /api/v1/conversation-sources/{id}/links/` | Somebody sent a [link code](#link-your-own-chat-account): `external_user_id` and `link_code`, and if you like `display_name` and `username`. The answer has `user_display_name`, the name of the Specivo user the account belongs to now |
 | `POST /api/v1/conversation-sources/{id}/links/check/` | The same body, before linking. The answer has only `user_display_name`, the name of the user whose code it is. The code is not used up |
 
@@ -305,11 +344,11 @@ The answer is 200 with one result per event, in the same order:
 | `result` | Meaning |
 |---|---|
 | `stored` | A new message, or a deletion that came before its message |
-| `updated` | A higher version replaced the message, or the deletion, reaction or member event was applied |
+| `updated` | A higher version replaced the message, or the deletion, reaction, member or notice event was applied |
 | `duplicate` | This is stored already. Nothing changed |
 | `stale` | Something newer is stored already. Nothing changed |
-| `dropped` | Not stored. `reason` is `too_old_for_retention`, `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, or `unknown_message` (a reaction to a message Specivo does not have) |
-| `paused` | Not stored, because the chat or its source is paused; `reason` says which. Keep the event, do not move the cursor past it, and send it again later |
+| `dropped` | Not stored. `reason` is `too_old_for_retention`, `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, `before_notice` (written before the chat was [told that it is recorded](#the-recording-notice)), or `unknown_message` (a reaction to a message Specivo does not have) |
+| `paused` | Not stored, because the chat or its source is paused or the chat has no recording notice yet; `reason` says which. Keep the event, do not move the cursor past it, and send it again later |
 | `invalid` | The event is wrong; `errors` names the fields. The other events are stored. Unknown fields count as wrong |
 
 **After a timeout or a 5xx answer, send the same batch again.** What was stored answers `duplicate`.
@@ -338,10 +377,12 @@ An archived chat takes no deletions either. The account still needs its permissi
 | 404 | `chat_not_connected` | Ask for a connect code |
 | 404 | `not_found` | Wrong source or account, or the module is off |
 | 408 | `request_timeout` | The body took over a minute to arrive. Send it again |
+| 409 | `notice_incomplete` | The recording notice cannot be given out until an administrator has [filled in who records](../install/recording-chats.md#fill-in-who-you-are) |
 | 409 | `account_already_linked` | The account is linked to another user. They, or an administrator, remove that link first |
 | 409 | `conversation_paused`, `source_paused` | The batch has no deletion, or the chat is archived, which refuses every batch. Keep the events and try again later |
 | 413 | `batch_too_large` | Send smaller batches |
 | 422 | `too_many_events`, `connect_code_invalid`, `link_code_invalid` | Split the batch; ask for a new code |
+| 422 | `notice_required` | Post [the recording notice](#the-recording-notice) and report it, then send the batch again |
 | 429 | `rate_limit_exceeded`, `conversation_busy` | Wait for the seconds in `Retry-After`. `conversation_busy`: another call for the same chat is still running, so send one batch per chat at a time |
 
 The limit is 600 calls a minute for each source, see `CONVERSATION_INGEST_RATE_LIMIT_PER_MINUTE` in

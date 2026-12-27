@@ -21,6 +21,8 @@ here (:func:`register_ports`).
   messages (:mod:`~specivo.conversations.services.ingest`) and the hooks after
   one (:func:`register_after_ingest`, :func:`register_after_change`,
   :func:`register_retention_floor`).
+- **The recording notice** (:mod:`~specivo.conversations.services.notice_texts`):
+  its texts, and the one a bot posts (:func:`notice_for_source`).
 - **Transcripts**: import, review, redaction, speakers, history.
 - **What core reads of passages** (:mod:`~specivo.conversations.services.passage_reads`):
   by number or id, the text of a range, the latest time, the people mapped,
@@ -117,7 +119,7 @@ from specivo.conversations.ports import (
     mark_core_loaded,
 )
 from specivo.conversations.ports import register as register_ports
-from specivo.conversations.services import chat_accounts, chat_people
+from specivo.conversations.services import chat_accounts, chat_people, notice_texts
 from specivo.conversations.services.chat_service import ConversationFilters, ConversationService
 from specivo.conversations.services.connect_codes import create as create_connect_code
 from specivo.conversations.services.conversation_service import (
@@ -216,7 +218,7 @@ from specivo.conversations.services.soft_references import EXTERNAL_PARTICIPANT 
 from specivo.conversations.services.soft_references import USER as REF_USER
 from specivo.conversations.services.soft_references import forget_statements
 from specivo.conversations.services.source_chats import list_chats as list_source_chats
-from specivo.conversations.services.source_chats import read_cursor, store_cursor
+from specivo.conversations.services.source_chats import notice_for_source, read_cursor, store_cursor
 from specivo.conversations.services.source_chats import upsert_chat as upsert_source_chat
 from specivo.conversations.services.source_service import SourceService
 from specivo.conversations.services.speaker_memory import register_memory
@@ -411,6 +413,8 @@ __all__ = [
     "speaker_roles",
     "chat_accounts",
     "clean_name",
+    "notice_for_source",
+    "notice_texts",
     "chat_people",
     "chat_speakers_naming",
     "create_link_code",
