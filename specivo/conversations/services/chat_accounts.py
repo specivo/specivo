@@ -113,7 +113,13 @@ async def link_with_code(session: AsyncSession, source_id: int, data: AccountLin
         )
     await session.delete(code)
     await _give(session, _Link(identity, user_id, actor, BY_CODE))
-    return AccountLinkedOut(external_user_id=identity.external_user_id, verified_at=_since(identity))
+    # Whoever was talked into sending somebody else's code sees here whose it was. People choose their names.
+    name = chat_text.one_line(await ports.people().display_name(session, user_id), TRANSCRIPT_MAX_SPEAKER_CHARS)
+    return AccountLinkedOut(
+        external_user_id=identity.external_user_id,
+        user_display_name=name or _("Someone"),
+        verified_at=_since(identity),
+    )
 
 
 async def _code_invalid(session: AsyncSession, source: Source, actor: User) -> AppError:

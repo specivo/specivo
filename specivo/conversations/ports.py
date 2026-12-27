@@ -254,6 +254,10 @@ class People(Protocol):
         """
         ...
 
+    async def display_name(self, session: AsyncSession, user_id: int) -> str:
+        """The name of a user who exists, whoever may list them: only for whom they gave a proof of theirs."""
+        ...
+
     async def usable_ids(self, session: AsyncSession, actor: User, user_ids: set[int]) -> set[int]:
         """Of *user_ids*: active real accounts (service accounts too) *actor*, and an agent's person, may name."""
         ...

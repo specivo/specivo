@@ -80,12 +80,29 @@ async def _audit(db: AsyncSession, event: str) -> list[SecurityAuditLog]:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(("name", "told"), [("Dana\n\u202eWong", "Dana Wong"), ("\u200b", "Someone")])
+async def test_the_name_told_to_the_bot_is_one_clean_line(
+    client: AsyncClient, db_session: AsyncSession, world: World, name: str, told: str
+) -> None:
+    source = await create_source(client, world)
+    member = await db_session.get(User, world.user("member").id)
+    assert member is not None
+    member.display_name = name
+    await db_session.commit()
+    linked = await use_code(client, world, source, STAFF, await link_code(client, world, "member"))
+    assert linked.json()["user_display_name"] == told
+
+
 async def test_a_code_works_once_for_one_account(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
     source = await create_source(client, world)
     code = await link_code(client, world, "member")
     first = await use_code(client, world, source, STAFF, code)
     assert first.status_code == 200, first.text
-    assert set(first.json()) == {"external_user_id", "verified_at"}  # the bot is not told whose it is
+    # The bot repeats the name to the sender, and learns nothing else about the user.
+    assert set(first.json()) == {"external_user_id", "user_display_name", "verified_at"}
+    member = world.user("member")
+    assert first.json()["user_display_name"] == member.display_name
+    assert member.email not in first.text and member.login not in first.text
 
     await forget_audit_throttle()
     for account in (CLIENT, STAFF):
