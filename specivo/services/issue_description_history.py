@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 
@@ -17,27 +16,23 @@ if TYPE_CHECKING:
     from specivo.models.user import User
 
 
-@dataclass(frozen=True)
-class DescriptionHistorySummary:
-    latest_id: int
-    total: int
+async def description_history_columns(session: AsyncSession, issue: Issue, reader: User) -> dict[str, Any]:
+    """Scalar subqueries for a page's query: how many description versions *reader* may read, and the latest's id.
 
-
-async def description_history_summary(
-    session: AsyncSession, issue: Issue, reader: User
-) -> DescriptionHistorySummary | None:
-    """Count readable description versions and link to the latest, independently of the activity page."""
+    They count the whole history, not only the entries on the activity page.
+    """
     readable = await JournalService().readable_clause(session, reader, issue.project_id)
-    row = (
-        await session.execute(
-            select(Journal.id, func.count().over())
-            .join(JournalDetail, JournalDetail.journal_id == Journal.id)
-            .where(Journal.issue_id == issue.id, JournalDetail.prop_key == "description", readable)
-            .order_by(Journal.created_at.desc(), Journal.id.desc())
-            .limit(1)
-        )
-    ).first()
-    return DescriptionHistorySummary(*row) if row else None
+    versions = (
+        select(Journal.id)
+        .join(JournalDetail, JournalDetail.journal_id == Journal.id)
+        .where(Journal.issue_id == issue.id, JournalDetail.prop_key == "description", readable)
+    )
+    return {
+        "description_versions": select(func.count()).select_from(versions.subquery()).scalar_subquery(),
+        "latest_description_id": versions.order_by(Journal.created_at.desc(), Journal.id.desc())
+        .limit(1)
+        .scalar_subquery(),
+    }
 
 
 async def read_description_change(db: AsyncSession, issue: Issue, journal_id: int, user: User) -> JournalDetail | None:
