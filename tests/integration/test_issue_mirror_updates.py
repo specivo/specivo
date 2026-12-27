@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy import delete, func, select, update
 
+from specivo.core.exceptions import ValidationError
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.journal import Journal
@@ -155,6 +156,27 @@ class TestEdits:
             f"[example-org/widgets#8]({url}) was reopened on GitHub.",
         ]
 
+    async def test_a_read_only_field_is_kept_and_the_other_followed(
+        self, client, db_session, mirror, queued, monkeypatch
+    ):
+        integration = await connect(client, db_session, mirror)
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        real = IssueService._check_update_allowed
+
+        async def _read_only_description(self, session, issue, data, user):
+            if data.description is not None:
+                raise ValidationError("This field is read-only.", field="description")
+            await real(self, session, issue, data, user)
+
+        monkeypatch.setattr(IssueService, "_check_update_allowed", _read_only_description)
+        payload = change("closed", 1, title="Their title", body="Their body", state="closed")
+        await deliver(client, db_session, mirror, integration, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        assert (issue.subject, issue.description) == ("Their title", FIRST_BODY)
+        link = await mirror_link_for_issue(db_session, issue)
+        assert link is not None and link.differs == ("description",)
+        assert len(await comments(db_session, issue)) == 1
+
     async def test_an_edit_gets_the_treatment_of_new_text(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)
         await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
@@ -242,6 +264,27 @@ class TestOrder:
         await deliver(client, db_session, mirror, integration, stale, queued)
         assert (await the_issue(db_session, mirror)).subject == "Quick fix"
         await deliver(client, db_session, mirror, integration, change("closed", 0, state="closed"), queued)
+        assert (await the_link(db_session)).external_state == "closed"
+
+    async def test_a_change_waits_for_the_opened_event_of_an_older_issue(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)  # mirrors since now: the issue is older
+        for payload in (change("opened", 0), change("closed", 1, title="Newer", state="closed")):
+            assert (await post_issue(client, mirror, integration, payload)).status_code == 202
+            await db_session.commit()
+        await db_session.refresh(integration)
+        opened, closed = queued[-2:]
+        result = await process_delivery(db_session, closed)
+        await db_session.commit()
+        assert result is not None and (result.status, result.reason) == ("accepted", "waits_for_opened")
+        await support.reload_expired(db_session)
+        await process_delivery(db_session, opened)
+        await db_session.commit()
+        row = await delivery_row(db_session, closed)
+        row.next_attempt_at = None
+        await db_session.commit()
+        await process_delivery(db_session, closed)
+        await db_session.commit()
+        assert (await the_issue(db_session, mirror)).subject == "Newer"
         assert (await the_link(db_session)).external_state == "closed"
 
     async def test_an_event_twice_changes_nothing_more(self, client, db_session, mirror, queued):

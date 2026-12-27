@@ -19,18 +19,19 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import Text, case, cast, func, literal, or_, select, update
+from sqlalchemy import Text, case, cast, func, literal, or_, select, text, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.hooks.providers import get_provider, provider_label
-from specivo.hooks.providers.base import repository_id, repository_updated_at
+from specivo.hooks.providers.base import repository_id, repository_private, repository_updated_at
 from specivo.hooks.repo_url import is_repo_full_name, renamed_url
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.repository import RepositoryIntegration
 from specivo.services.issue_mirror.text import mirror_host
+from specivo.services.issue_mirror.work import open_to_everybody
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,8 @@ async def follow_rename(
         .returning(RepositoryIntegration.id)
         .execution_options(synchronize_session=False)
     )
+    # A lock held elsewhere becomes a retry, not a hung worker; ordinary deliveries never get here.
+    await session.execute(text("SELECT set_config('lock_timeout', '10s', true)"))
     try:
         async with session.begin_nested():
             renamed = (await session.execute(stmt)).scalar_one_or_none()
@@ -74,7 +77,10 @@ async def follow_rename(
     if renamed is None:
         # Another delivery followed it a moment ago, or someone changed the address.
         return None
-    await _rename_links(session, integration, old_name)
+    private = repository_private(payload)
+    if private is None:
+        private = integration.external_repo_private
+    await _rename_links(session, integration, old_name, private=bool(private))
     logger.info("Repository %d renamed on the forge: %s is now %s", integration.id, old_name, new_name)
     return f"The repository was renamed from {old_name} to {new_name}."
 
@@ -91,8 +97,13 @@ def _new_name(integration: RepositoryIntegration, payload: dict[str, Any]) -> st
     return name if integration.provider == "gitlab" or name.count("/") == 1 else None
 
 
-async def _rename_links(session: AsyncSession, integration: RepositoryIntegration, old_name: str) -> None:
-    """The mirrored issues of the repository under its new name, in three statements whatever their number."""
+async def _rename_links(
+    session: AsyncSession, integration: RepositoryIntegration, old_name: str, *, private: bool
+) -> None:
+    """The mirrored issues of the repository under its new name, in three statements whatever their number.
+
+    Issues open to everybody do not learn the new name of a *private* repository.
+    """
     host = mirror_host(integration.provider, integration.repo_url)
     if host is None:  # pragma: no cover - the address was built from one that has a host
         return
@@ -101,6 +112,7 @@ async def _rename_links(session: AsyncSession, integration: RepositoryIntegratio
     links = (
         MirroredIssue.integration_id == integration.id,
         func.lower(MirroredIssue.repo_full_name) == old_name.lower(),
+        ~open_to_everybody(MirroredIssue.issue_id) if private else true(),
     )
     new_ref = literal(f"{name}#", Text).concat(number)
     refs = select(

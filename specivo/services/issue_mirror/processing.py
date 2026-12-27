@@ -52,7 +52,7 @@ import logging
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import ColumnElement, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -64,7 +64,14 @@ from specivo.core.utils import utcnow
 from specivo.hooks.providers import ForgeIssueEvent, get_provider
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.project import Project
-from specivo.models.repository import DELIVERY_IGNORED, DELIVERY_PROCESSED, RepositoryIntegration
+from specivo.models.repository import (
+    DELIVERY_ACCEPTED,
+    DELIVERY_IGNORED,
+    DELIVERY_PROCESSED,
+    ISSUES_EVENT,
+    RepositoryDelivery,
+    RepositoryIntegration,
+)
 from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings
 from specivo.services import repository_delivery_retry as retry
@@ -98,10 +105,15 @@ logger = logging.getLogger(__name__)
 #: Valkey key prefix of the hourly budget: ``rl:issue_mirror:<integration id>``.
 BUDGET_PREFIX = "issue_mirror"
 _HOUR = 3600
+#: A change that arrived before the ``opened`` event of its issue is tried this long after that one is due.
+_AFTER_OPENED_SECONDS = 60
+#: SQL: a delivery row holds an ``opened`` event (not a change to an issue).
+_IS_OPENED: ColumnElement[bool] = RepositoryDelivery.payload["action"].astext == ACTION_OPENED
 
 REASON_ALREADY_MIRRORED = "already_mirrored"
 REASON_ISSUE_DELETED = updates.REASON_ISSUE_DELETED
 REASON_NOT_MIRRORED = "not_mirrored"
+REASON_WAITS_FOR_OPENED = "waits_for_opened"
 REASON_MIRRORED = "mirrored"
 REASON_TRACKER_REQUIRES_METADATA = retry.REASON_TRACKER_REQUIRES_METADATA
 
@@ -146,7 +158,7 @@ async def _handle_known(work: MirrorWork) -> ProcessResult | None:
     event = work.event
     if event.action == ACTION_OPENED:
         return await transfers.opened_by_transfer(work)
-    found = await find_link(work, event.external_id)
+    found = await find_link(work, event.external_id, event.repo_id)
     if found is not None:
         return await updates.apply_change(work, found)
     if event.action == ACTION_TRANSFERRED and await transfers.already_there(work):
@@ -154,6 +166,7 @@ async def _handle_known(work: MirrorWork) -> ProcessResult | None:
     since = work.integration.issue_mirror_since
     # The forge's times have whole seconds.
     if since is None or event.created_at is None or event.created_at < since.replace(microsecond=0):
+        await _wait_for_opened(work)
         return ProcessResult(
             DELIVERY_IGNORED,
             f"{work.ref} is not mirrored: it was opened before mirroring was turned on.",
@@ -163,6 +176,27 @@ async def _handle_known(work: MirrorWork) -> ProcessResult | None:
     return None
 
 
+async def _wait_for_opened(work: MirrorWork) -> None:
+    """Give the delivery back while the ``opened`` event of its issue waits: it creates the issue whatever its age."""
+    waiting = await work.session.scalar(
+        select(RepositoryDelivery.next_attempt_at)
+        .where(
+            RepositoryDelivery.integration_id == work.integration.id,
+            RepositoryDelivery.status == DELIVERY_ACCEPTED,
+            RepositoryDelivery.event == ISSUES_EVENT,
+            _IS_OPENED,
+            RepositoryDelivery.payload["issue"]["id"].astext == work.event.external_id,
+        )
+        .limit(1)
+    )
+    if waiting is not None:
+        raise retry.DeliveryDeferred(
+            max(waiting, utcnow()) + timedelta(seconds=_AFTER_OPENED_SECONDS),
+            f"{work.ref} waits for the delivery that creates it.",
+            reason=REASON_WAITS_FOR_OPENED,
+        )
+
+
 async def _create(work: MirrorWork, block: IssueMirrorSettings) -> ProcessResult:
     """Claim the forge issue and create its Specivo issue; then what the event says beyond "it exists"."""
     session, integration, event = work.session, work.integration, work.event
@@ -170,7 +204,7 @@ async def _create(work: MirrorWork, block: IssueMirrorSettings) -> ProcessResult
     facts = mirror_text.facts(event, work.host, integration.repo_full_name)
     link_id = await _claim(session, integration, event, facts)
     if link_id is None:
-        found = await find_link(work, event.external_id)
+        found = await find_link(work, event.external_id, event.repo_id)
         if found is None:
             raise busy("The issue is being mirrored by another delivery")
         if event.action == ACTION_OPENED:
@@ -196,7 +230,7 @@ async def _after_create(work: MirrorWork, result: ProcessResult) -> None:
     ended = event.action in (ACTION_TRANSFERRED, ACTION_DELETED)
     if not closed and not ended:
         return
-    found = await find_link(work, event.external_id)
+    found = await find_link(work, event.external_id, event.repo_id)
     issue = await lock_issue(work.session, found.link) if found is not None else None
     if found is None or issue is None:  # pragma: no cover - created a moment ago in this transaction
         return
@@ -392,9 +426,19 @@ def _named_recipients(block: IssueMirrorSettings, assignee_id: int | None) -> li
     return list(dict.fromkeys(named))
 
 
-async def backlog_full(session: AsyncSession, integration_id: int, event: str) -> bool:
-    """Whether the integration already has ``ISSUE_MIRROR_BACKLOG_MAX`` other *event* deliveries waiting."""
-    waiting = await retry.waiting_count(session, integration_id, event, cap=ISSUE_MIRROR_BACKLOG_MAX + 1)
+async def _same_kind(session: AsyncSession, delivery_pk: int) -> ColumnElement[bool]:
+    """SQL: rows that wait in the same line as row *delivery_pk*, the new issues or the changes to issues.
+
+    Two lines, so an outsider who edits one waiting issue over and over
+    neither delays the new issues behind it nor fills their backlog.
+    """
+    opened = await session.scalar(select(_IS_OPENED).where(RepositoryDelivery.id == delivery_pk))
+    return _IS_OPENED if opened else _IS_OPENED.is_not(True)
+
+
+async def backlog_full(session: AsyncSession, integration_id: int, event: str, line: ColumnElement[bool]) -> bool:
+    """Whether ``ISSUE_MIRROR_BACKLOG_MAX`` other *event* deliveries of the integration wait in *line*."""
+    waiting = await retry.waiting_count(session, integration_id, event, cap=ISSUE_MIRROR_BACKLOG_MAX + 1, line=line)
     # The row being deferred is still accepted and counted.
     return waiting - 1 >= ISSUE_MIRROR_BACKLOG_MAX
 
@@ -406,9 +450,11 @@ async def wait_or_drop(
 
     Rows waiting for the hourly window do not all wake when it opens: a row
     with *n* rows of the integration ahead of it waits ``n // per_hour``
-    more hours, so each window wakes about as many as it can take.
+    more hours, so each window wakes about as many as it can take. New issues
+    and changes to issues are counted apart (:func:`_same_kind`).
     """
-    if await backlog_full(session, integration_id, event):
+    line = await _same_kind(session, delivery_pk)
+    if await backlog_full(session, integration_id, event, line):
         return await retry.drop(
             session,
             delivery_pk,
@@ -416,7 +462,9 @@ async def wait_or_drop(
             retry.REASON_BACKLOG_FULL,
         )
     if wait.reason == retry.REASON_HOURLY_LIMIT:
-        ahead = await retry.waiting_ahead(session, integration_id, event, delivery_pk, cap=ISSUE_MIRROR_BACKLOG_MAX)
+        ahead = await retry.waiting_ahead(
+            session, integration_id, event, delivery_pk, cap=ISSUE_MIRROR_BACKLOG_MAX, line=line
+        )
         per_hour = max(get_settings().issue_mirror_issues_per_hour, 1)
         wait = retry.DeliveryDeferred(
             wait.until + timedelta(seconds=(ahead // per_hour) * _HOUR), wait.detail, reason=wait.reason

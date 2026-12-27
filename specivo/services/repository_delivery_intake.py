@@ -62,7 +62,9 @@ def prune_payload(payload: dict[str, Any], *, issue_text: bool = True) -> dict[s
     """
     pruned = without_unstorable_text(payload)
     if not issue_text:
+        # "changes" holds the text before an edit, and the other issue of a transfer.
         pruned.pop("issue", None)
+        pruned.pop("changes", None)
     for key in ("commits",):
         if isinstance(pruned.get(key), list):
             pruned[key] = [_prune_commit(c) for c in pruned[key]]

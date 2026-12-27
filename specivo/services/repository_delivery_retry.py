@@ -48,7 +48,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import case, func, literal, select, update
+from sqlalchemy import ColumnElement, case, func, literal, select, true, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError
 from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
@@ -444,8 +444,19 @@ async def drop_waiting(
     return int(getattr(result, "rowcount", 0) or 0)
 
 
-async def waiting_ahead(session: AsyncSession, integration_id: int, event: str, delivery_pk: int, *, cap: int) -> int:
-    """Accepted rows of *event* of the integration received before row *delivery_pk*, counted up to *cap*."""
+async def waiting_ahead(
+    session: AsyncSession,
+    integration_id: int,
+    event: str,
+    delivery_pk: int,
+    *,
+    cap: int,
+    line: ColumnElement[bool] | None = None,
+) -> int:
+    """Accepted rows of *event* of the integration received before row *delivery_pk*, counted up to *cap*.
+
+    *line* is one more condition on the rows counted.
+    """
     ahead = (
         select(RepositoryDelivery.id)
         .where(
@@ -453,6 +464,7 @@ async def waiting_ahead(session: AsyncSession, integration_id: int, event: str, 
             RepositoryDelivery.event == event,
             RepositoryDelivery.status == DELIVERY_ACCEPTED,
             RepositoryDelivery.id < delivery_pk,
+            true() if line is None else line,
         )
         .limit(cap)
         .subquery()
@@ -460,14 +472,17 @@ async def waiting_ahead(session: AsyncSession, integration_id: int, event: str, 
     return int(await session.scalar(select(func.count()).select_from(ahead)) or 0)
 
 
-async def waiting_count(session: AsyncSession, integration_id: int, event: str, *, cap: int) -> int:
-    """Accepted rows of *event* for the integration, counted up to *cap* (the scan stops there)."""
+async def waiting_count(
+    session: AsyncSession, integration_id: int, event: str, *, cap: int, line: ColumnElement[bool] | None = None
+) -> int:
+    """Accepted rows of *event* (and *line*) for the integration, counted up to *cap* (the scan stops there)."""
     capped = (
         select(RepositoryDelivery.id)
         .where(
             RepositoryDelivery.integration_id == integration_id,
             RepositoryDelivery.status == DELIVERY_ACCEPTED,
             RepositoryDelivery.event == event,
+            true() if line is None else line,
         )
         .limit(cap)
         .subquery()

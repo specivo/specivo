@@ -95,6 +95,51 @@ class TestTransfer:
         # Each issue left one row behind under its old id.
         assert await db_session.scalar(select(func.count()).select_from(MirroredIssue)) == 48
 
+    @pytest.mark.parametrize("target", ["never_connected", "disconnected"])
+    async def test_late_events_of_the_old_repository_leave_the_new_address(
+        self, client, db_session, mirror, queued, target
+    ):
+        quiet = block(mirror, notify_user_ids=[])
+        old = await connect_early(client, db_session, mirror, mirror_block=quiet)
+        new = None
+        if target == "disconnected":
+            new = await connect(client, db_session, mirror, mirror_block=quiet, repo=NEW_REPO)
+        await deliver(client, db_session, mirror, old, change("edited", 1, issue_id=1, number=1), queued)
+        await deliver(client, db_session, mirror, old, transferred(new=542), queued)
+        if new is not None:
+            path = f"{support.repositories_path(mirror.project)}{new.id}/"
+            assert (await client.delete(path, headers=mirror.headers)).status_code == 204
+            db_session.expunge(new)
+        for payload in (
+            change("opened", 0, issue_id=1, number=1),
+            change("closed", 2, issue_id=1, number=1, state="closed"),
+        ):
+            await deliver(client, db_session, mirror, old, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        row = await link_of(db_session, issue)
+        assert (row.external_id, row.repo_full_name, row.external_number) == ("542", NEW_REPO, 42)
+        assert row.external_url == f"https://forge.example.com/{NEW_REPO}/issues/42"
+        assert row.external_state == "closed"
+        assert (await refs(db_session, issue))[0] == (f"{NEW_REPO}#42", True)
+
+    async def test_one_repository_cannot_change_the_issues_of_another(self, client, db_session, mirror, queued):
+        first = await connect(client, db_session, mirror)
+        second = await connect_early(client, db_session, mirror, repo=NEW_REPO)
+        await deliver(client, db_session, mirror, first, change("opened", 0, issue_id=1, number=1), queued)
+        for action in ("edited", "closed", "deleted", "transferred"):
+            forged = change(action, 50, issue_id=1, number=1, title="Forged", repo=NEW_REPO, repo_id=NEW_REPO_ID)
+            result = await deliver(client, db_session, mirror, second, forged, queued)
+            assert result is not None and (result.status, result.reason) == ("ignored", "other_repository")
+        issue = await the_issue(db_session, mirror)
+        row = await link_of(db_session, issue)
+        assert (issue.subject, row.link_state, row.integration_id) == (FIRST_TITLE, "linked", first.id)
+        # A made-up origin takes no link away either: the issue it opens is one of its own.
+        payload = arrived()
+        payload["changes"]["old_repository"]["id"] = 999
+        await deliver(client, db_session, mirror, second, payload, queued)
+        assert len(await mirrored_issues(db_session, mirror.project)) == 2
+        assert (await link_of(db_session, issue)).integration_id == first.id
+
     async def test_the_moved_issue_is_followed_in_the_new_repository(self, client, db_session, mirror, queued):
         old = await connect(client, db_session, mirror)
         new = await connect(client, db_session, mirror, repo=NEW_REPO)
@@ -186,6 +231,47 @@ class TestRename:
         assert (row.repo_full_name, row.external_state) == ("acme/widgets-two", "closed")
         assert row.external_url == "https://forge.example.com/acme/widgets-two/issues/8"
         assert await refs(db_session, issue) == [("acme/widgets-two#8", True), (f"{REPO}#8", False)]
+
+    async def test_a_link_created_during_the_rename_gets_the_new_name(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        issue = await the_issue(db_session, mirror)
+        # As if a worker that read the old name committed the link after the rename.
+        integration.repo_full_name = NEW_REPO
+        integration.repo_url = f"https://forge.example.com/{NEW_REPO}"
+        await db_session.commit()
+        await deliver(client, db_session, mirror, integration, change("closed", 1, repo=NEW_REPO), queued)
+        row = await link_of(db_session, issue)
+        assert (row.repo_full_name, row.external_url) == (
+            NEW_REPO,
+            f"https://forge.example.com/{NEW_REPO}/issues/8",
+        )
+        assert (await refs(db_session, issue))[0] == (f"{NEW_REPO}#8", True)
+
+    async def test_the_new_name_of_a_private_repository_stays_off_public_issues(
+        self, client, db_session, mirror, queued
+    ):
+        mirror.project.is_public = True
+        await db_session.commit()
+        integration = await connect(client, db_session, mirror, mirror_block=block(mirror, notify_user_ids=[]))
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        issue = await the_issue(db_session, mirror)
+        for minute, action in ((1, "closed"), (2, "reopened")):
+            state = "closed" if action == "closed" else "open"
+            payload = change(
+                action,
+                minute,
+                state=state,
+                repo="acme/codename",
+                private=True,
+                repo_updated_at="2026-12-20T11:00:00Z",
+            )
+            await deliver(client, db_session, mirror, integration, payload, queued)
+        await db_session.refresh(integration)
+        assert integration.repo_full_name == "acme/codename"
+        assert (await link_of(db_session, issue)).repo_full_name == REPO
+        written = [*await comments(db_session, issue), *(ref for ref, _ in await refs(db_session, issue))]
+        assert len(written) == 3 and "codename" not in " ".join(written)
 
     async def test_a_name_another_connection_has_is_not_taken(self, client, db_session, mirror, queued):
         integration = await connect(client, db_session, mirror)

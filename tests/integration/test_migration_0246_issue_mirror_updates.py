@@ -24,13 +24,19 @@ def _columns(connection: Connection) -> set[str]:
 
 
 def _integration(connection: Connection, project_id: int, name: str, enabled: str) -> int:
+    settings = f'{{"issue_mirror": {{"enabled": {enabled}}}}}'
     return connection.scalar(
         text(
             "INSERT INTO repository_integrations (public_id, project_id, provider, repo_full_name, repo_url, "
             "secret_encrypted, scope, settings, is_active) VALUES (gen_random_uuid(), :p, 'github', :n, "
-            "'https://forge.example.com/' || :n, 'x', 'project', CAST(:s AS jsonb), true) RETURNING id"
+            ":u, 'x', 'project', CAST(:s AS jsonb), true) RETURNING id"
         ),
-        {"p": project_id, "n": name, "s": f'{{"issue_mirror": {{"enabled": {enabled}}}}}'},
+        {
+            "p": project_id,
+            "n": name,
+            "u": f"https://forge.example.com/{name}",
+            "s": f'{{"issue_mirror": {{"enabled": {enabled}}}}}',
+        },
     )
 
 

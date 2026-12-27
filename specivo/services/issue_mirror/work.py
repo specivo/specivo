@@ -8,8 +8,9 @@ event of the old repository finds the row that moved on.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import Exists, exists, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,10 +72,16 @@ class MirrorWork:
 
 @dataclass(frozen=True, slots=True)
 class FoundLink:
-    """A locked link row; *direct* is False when the event named the forge id the issue had before a transfer."""
+    """A locked link row.
+
+    *direct* is False when the event named the forge id the issue had before a
+    transfer. *foreign* is True when the row of the named id is known to belong
+    to another repository than the one the event speaks for.
+    """
 
     link: MirroredIssue
     direct: bool
+    foreign: bool = False
 
 
 def busy(message: str) -> AppError:
@@ -82,8 +89,12 @@ def busy(message: str) -> AppError:
     return AppError(code="mirror_link_busy", message=message, status_code=503)
 
 
-async def find_link(work: MirrorWork, external_id: str) -> FoundLink | None:
+async def find_link(work: MirrorWork, external_id: str, repo_id: str | None) -> FoundLink | None:
     """The locked link of the forge issue *external_id* in the integration's project, or None.
+
+    *repo_id* is the repository the event says the issue is in. A project can
+    have several repositories, each with a secret of its own: the holder of one
+    may not change the issues of another by naming their ids.
 
     Asked twice before it says None: a transfer that commits while this waits
     for the lock gives the row another id, and only a new statement sees the
@@ -92,12 +103,13 @@ async def find_link(work: MirrorWork, external_id: str) -> FoundLink | None:
     row = await _lock_row(work, external_id) or await _lock_row(work, external_id)
     if row is None:
         return None
+    foreign = repo_id is not None and row.external_repo_id is not None and repo_id != row.external_repo_id
     moved_to = (row.applied or {}).get(mirror_applied.MOVED_TO)
     if moved_to is None:
-        return FoundLink(row, direct=True)
+        return FoundLink(row, direct=True, foreign=foreign)
     moved = await work.session.get(MirroredIssue, int(moved_to), with_for_update=True, populate_existing=True)
     # The row that moved on only goes with the project, and then this one goes too.
-    return FoundLink(moved, direct=False) if moved is not None else FoundLink(row, direct=False)
+    return FoundLink(moved if moved is not None else row, direct=False, foreign=foreign)
 
 
 async def _lock_row(work: MirrorWork, external_id: str) -> MirroredIssue | None:
@@ -115,14 +127,20 @@ async def _lock_row(work: MirrorWork, external_id: str) -> MirroredIssue | None:
     return row
 
 
-async def leave_behind(work: MirrorWork, old_external_id: str, number: int, link: MirroredIssue) -> bool:
-    """Keep the old forge id pointing at *link*, the row that moved on; False when that id has a row already."""
+async def leave_behind(
+    work: MirrorWork, old_external_id: str, number: int, link: MirroredIssue, *, repo_id: str | None
+) -> bool:
+    """Keep the old forge id, of repository *repo_id*, pointing at *link*, the row that moved on.
+
+    False when that id has a row already.
+    """
     stmt = (
         pg_insert(MirroredIssue)
         .values(
             project_id=link.project_id,
             provider=link.provider,
             host=link.host,
+            external_repo_id=repo_id,
             external_id=old_external_id,
             external_number=number,
             repo_full_name=link.repo_full_name,
@@ -133,6 +151,16 @@ async def leave_behind(work: MirrorWork, old_external_id: str, number: int, link
         .returning(MirroredIssue.id)
     )
     return (await work.session.execute(stmt)).scalar_one_or_none() is not None
+
+
+def open_to_everybody(issue_id: Any) -> Exists:
+    """SQL: the issue *issue_id* (a column or an id) is not private and its project is public."""
+    return exists().where(
+        Issue.id == issue_id,
+        Issue.is_private.is_(False),
+        Project.id == Issue.project_id,
+        Project.is_public.is_(True),
+    )
 
 
 async def lock_issue(session: AsyncSession, link: MirroredIssue) -> Issue | None:

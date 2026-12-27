@@ -7,7 +7,8 @@ The link row is locked first, then the issue. What an event may do:
   issue, so its title, body and state count whatever its action is: events in
   any order end in the same state. GitHub's times have whole seconds; of an
   event of the same second only what its action names counts (an edit whose
-  text before is the latest one known, a close, a reopening).
+  text before is the latest one known, a close, a reopening). A close and a
+  reopening within one second are the exception: the one that arrives last wins.
 - **A field changed in Specivo is kept.** The title and body replace the
   issue's only while the issue still holds what was last taken from the forge
   (:mod:`.applied`); else the link remembers that they differ.
@@ -33,12 +34,19 @@ from specivo.models.issue import Issue
 from specivo.models.issue_mirror import LINK_DELETED_ON_FORGE, LINK_LINKED, LINK_TRANSFERRED, MirroredIssue
 from specivo.models.journal import Journal, JournalDetail
 from specivo.models.project import Project
-from specivo.models.repository import DELIVERY_PROCESSED
+from specivo.models.repository import DELIVERY_IGNORED, DELIVERY_PROCESSED, RepositoryIntegration
 from specivo.models.user import User
 from specivo.services.issue_mirror import applied as mirror_applied
 from specivo.services.issue_mirror import intake, interim, notes
 from specivo.services.issue_mirror.text import issue_url
-from specivo.services.issue_mirror.work import FoundLink, MirrorWork, git_and_project, lock_issue, set_source_ref
+from specivo.services.issue_mirror.work import (
+    FoundLink,
+    MirrorWork,
+    git_and_project,
+    lock_issue,
+    open_to_everybody,
+    set_source_ref,
+)
 from specivo.services.repository_delivery_result import ProcessResult
 
 logger = logging.getLogger(__name__)
@@ -67,39 +75,59 @@ async def apply_change(work: MirrorWork, found: FoundLink) -> ProcessResult:
     """Apply an event that is not ``opened`` to its locked link and issue (module docstring)."""
     from specivo.services.issue_mirror import transfers
 
+    if found.foreign:
+        return ProcessResult(
+            DELIVERY_IGNORED,
+            f"{work.ref} names an issue that belongs to another repository.",
+            reason=intake.REASON_OTHER_REPOSITORY,
+            clear_payload=True,
+        )
     if work.event.action == intake.ACTION_TRANSFERRED:
         return await transfers.follow_event(work, found)
     if found.link.issue_id is None:
         return issue_deleted(work)
-    if found.direct:
-        await adopt(work, found.link)
+    await adopt(work, found.link)
     if work.event.action == intake.ACTION_DELETED:
         return await _deleted(work, found)
     return await _changed(work, found.link)
 
 
 async def adopt(work: MirrorWork, link: MirroredIssue) -> None:
-    """Let the integration follow *link* when nobody does.
+    """Let the integration follow *link* when nobody does, and give the link its repository's name.
 
-    That is after its repository was disconnected and connected again, or
-    when the repository the issue was transferred to is connected now.
+    Nobody does after the repository was disconnected and connected again, or
+    when the repository the issue was transferred to is connected now. The
+    name can be behind when the link was created while a rename was running.
+    An event that names an id the issue had before a transfer says nothing
+    about where the link is now, and changes nothing. The new name of a
+    private repository stays off an issue that is open to everybody.
     """
+    integration = work.integration
+    if link.external_id != work.event.external_id:
+        return
     gone = bool((link.applied or {}).get(mirror_applied.GONE))
     arrived = link.link_state == LINK_TRANSFERRED and not gone
     if link.integration_id is not None and not arrived:
-        return
-    integration = work.integration
-    old_name = link.repo_full_name
+        if link.integration_id != integration.id or _same_name(link, integration):
+            return
+        # Either side may be the old name: this worker may have read the integration before the rename.
+        await work.session.refresh(integration)
     link.integration_id = integration.id
-    link.repo_full_name = integration.repo_full_name
     link.external_repo_id = work.event.repo_id or link.external_repo_id
     if arrived:
         link.link_state = LINK_LINKED
+    if _same_name(link, integration):
+        return
+    if work.repository_private and await work.session.scalar(select(open_to_everybody(link.issue_id))):
+        return
+    link.repo_full_name = integration.repo_full_name
     if link.issue_id is not None:
         link.external_url = issue_url(link.host, link.repo_full_name, link.external_number)
-        if old_name.lower() != link.repo_full_name.lower():
-            ref = f"{link.repo_full_name}#{link.external_number}"
-            await set_source_ref(work.session, link.issue_id, link.provider, ref)
+        await set_source_ref(work.session, link.issue_id, link.provider, notes.link_ref(link))
+
+
+def _same_name(link: MirroredIssue, integration: RepositoryIntegration) -> bool:
+    return link.repo_full_name.lower() == integration.repo_full_name.lower()
 
 
 async def _deleted(work: MirrorWork, found: FoundLink) -> ProcessResult:
@@ -162,11 +190,13 @@ async def _take_over(
     wanted, kept = await _compare(work, link, issue, incoming)
     if wanted and await _held_back(work, issue):
         kept, wanted = [*kept, *wanted], {}
-    if wanted and not await _write(work, issue, wanted, note):
-        kept, wanted = [*kept, *wanted], {}
-    elif wanted:
+    if wanted:
+        written = await _write(work, issue, wanted, note)
+        kept = [*kept, *(name for name in wanted if name not in written)]
+        wanted = written
+        _remember(link, mirror_applied.TAKEN, mirror_applied.fingerprints(written))
+    if wanted:
         note = None
-        _remember(link, mirror_applied.TAKEN, mirror_applied.fingerprints(wanted))
     if note is not None:
         await comment(work, issue, note)
     await work.session.flush()
@@ -230,8 +260,10 @@ async def _held_back(work: MirrorWork, issue: Issue) -> bool:
     return project is None or interim.forced_private(repository_private=True, project_public=bool(project.is_public))
 
 
-async def _write(work: MirrorWork, issue: Issue, wanted: dict[str, str | None], note: str | None) -> bool:
-    """Update the issue as ``$git``; False when the rules of the issue's status refuse the change."""
+async def _write(
+    work: MirrorWork, issue: Issue, wanted: dict[str, str | None], note: str | None
+) -> dict[str, str | None]:
+    """Update the issue as ``$git``; the fields written, without the ones the rules of the issue's status refuse."""
     from specivo.schemas.issue import IssueUpdate
     from specivo.services.issue_service import IssueService
 
@@ -243,9 +275,14 @@ async def _write(work: MirrorWork, issue: Issue, wanted: dict[str, str | None], 
         await IssueService().update_with_journal(work.session, issue, data, git, notes=note)
     except ValidationError as exc:
         # Checked before anything is written: a field that is read-only in this status, for one.
-        logger.info("Issue %d keeps its text: %s", issue.id, exc.message)
-        return False
-    return True
+        logger.info("Issue %d keeps its %s: %s", issue.id, " and ".join(wanted), exc.code)
+        if len(wanted) == 1:
+            return {}
+        written: dict[str, str | None] = {}
+        for name, value in wanted.items():
+            written |= await _write(work, issue, {name: value}, None if written else note)
+        return written
+    return wanted
 
 
 async def comment(work: MirrorWork, issue: Issue, note: str) -> None:

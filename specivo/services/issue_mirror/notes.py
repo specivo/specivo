@@ -15,10 +15,15 @@ STATE_OPEN = "open"
 STATE_CLOSED = "closed"
 
 
+def link_ref(link: MirroredIssue) -> str:
+    """``owner/repo#8`` of the link as it is now."""
+    return f"{link.repo_full_name}#{link.external_number}"
+
+
 def link_markdown(link: MirroredIssue) -> str:
     """``[owner/repo#8](https://...)`` of the link as it is now."""
     url = issue_url(link.host, link.repo_full_name, link.external_number)
-    return f"[{link.repo_full_name}#{link.external_number}]({url})"
+    return f"[{link_ref(link)}]({url})"
 
 
 def state_note(link: MirroredIssue, state: str, reason: str | None) -> str:
@@ -35,7 +40,7 @@ def state_note(link: MirroredIssue, state: str, reason: str | None) -> str:
 
 
 def deleted_note(link: MirroredIssue) -> str:
-    ref = f"{link.repo_full_name}#{link.external_number}"
+    ref = link_ref(link)
     return _("{ref} was deleted on {forge}. This issue stays.").format(ref=ref, forge=provider_label(link.provider))
 
 
@@ -48,7 +53,7 @@ def moved_note(link: MirroredIssue, old_ref: str) -> str:
 
 def gone_note(link: MirroredIssue) -> str:
     """The forge issue was transferred to a repository that is not named here."""
-    ref = f"{link.repo_full_name}#{link.external_number}"
+    ref = link_ref(link)
     return _("{ref} was transferred to another repository on {forge}. Later changes there are not followed.").format(
         ref=ref, forge=provider_label(link.provider)
     )

@@ -70,8 +70,8 @@ async def opened_by_transfer(work: MirrorWork) -> ProcessResult | None:
     origin = work.event.moved_from
     if origin is None:
         return None
-    found = await find_link(work, origin.external_id)
-    if found is None or (found.link.applied or {}).get(mirror_applied.GONE):
+    found = await find_link(work, origin.external_id, origin.repo_id)
+    if found is None or found.foreign or (found.link.applied or {}).get(mirror_applied.GONE):
         return None
     if found.link.external_id != work.event.external_id:
         if not found.direct:
@@ -99,10 +99,12 @@ async def remember_origin(work: MirrorWork, link_id: int) -> None:
     if origin is None:
         return
     link = await work.session.get(MirroredIssue, link_id, populate_existing=True)
-    if link is None or await leave_behind(work, origin.external_id, origin.number, link):
+    if link is None or await leave_behind(work, origin.external_id, origin.number, link, repo_id=origin.repo_id):
         return
-    found = await find_link(work, origin.external_id)
-    if found is not None and not (found.link.applied or {}).get(mirror_applied.GONE):
+    found = await find_link(work, origin.external_id, origin.repo_id)
+    if found is None or found.foreign or found.link.id == link_id:
+        return
+    if not (found.link.applied or {}).get(mirror_applied.GONE):
         # The old issue was mirrored while this one was created: start over and move that link instead.
         raise busy("The transferred issue is being mirrored by another delivery")
 
@@ -110,10 +112,10 @@ async def remember_origin(work: MirrorWork, link_id: int) -> None:
 async def already_there(work: MirrorWork) -> bool:
     """For a ``transferred`` event of an unknown issue: the new one is mirrored, and now knows its old id."""
     target = work.event.moved_to
-    found = await find_link(work, target.external_id) if target is not None else None
-    if found is None:
+    found = await find_link(work, target.external_id, target.repo_id) if target is not None else None
+    if found is None or found.foreign:
         return False
-    await leave_behind(work, work.event.external_id, work.event.number, found.link)
+    await leave_behind(work, work.event.external_id, work.event.number, found.link, repo_id=work.event.repo_id)
     return True
 
 
@@ -147,14 +149,14 @@ async def _follow(
 ) -> bool:
     """Move *link* to *target*, or mark it as gone (module docstring); whether it moved."""
     issue = await lock_issue(work.session, link)
-    old_ref = f"{link.repo_full_name}#{link.external_number}"
+    old_ref = notes.link_ref(link)
     if (
         target is not None
         and await _may_name(work, issue, target, integration)
         and await _move(work, link, target, integration)
     ):
         if issue is not None:
-            await set_source_ref(work.session, issue.id, link.provider, f"{link.repo_full_name}#{link.external_number}")
+            await set_source_ref(work.session, issue.id, link.provider, notes.link_ref(link))
             await comment(work, issue, notes.moved_note(link, old_ref))
         return True
     link.applied = {**(link.applied or {}), mirror_applied.GONE: True}
@@ -178,11 +180,13 @@ async def _may_name(
         return private is False
     if private is None:
         private = integration.external_repo_private
-    if issue.is_private or not private:
+    if issue.is_private or private is False:
         return True
     project = await work.session.get(Project, issue.project_id)
     return project is not None and not interim.forced_private(
-        repository_private=private, project_public=bool(project.is_public)
+        # Not known counts as private.
+        repository_private=True,
+        project_public=bool(project.is_public),
     )
 
 
@@ -200,7 +204,7 @@ async def _move(
     )
     if taken is not None:
         return False
-    old_id, old_number = link.external_id, link.external_number
+    old_id, old_number, old_repo_id = link.external_id, link.external_number, link.external_repo_id
     name = integration.repo_full_name if integration is not None else target.repo_full_name
     link.external_id = target.external_id
     link.external_number = target.number
@@ -216,5 +220,5 @@ async def _move(
             await work.session.flush()
     except IntegrityError as exc:
         raise busy("The transferred issue is being mirrored by another delivery") from exc
-    await leave_behind(work, old_id, old_number, link)
+    await leave_behind(work, old_id, old_number, link, repo_id=old_repo_id)
     return True

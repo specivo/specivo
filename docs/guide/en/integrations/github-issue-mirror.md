@@ -58,12 +58,14 @@ A change to an issue Specivo does not know yet creates it, if the issue was open
 was turned on. Changes to older issues are ignored. Deliveries may arrive late or twice; an older
 one never undoes a newer one.
 
-An issue deleted in Specivo stays deleted, whatever happens on GitHub.
+An issue deleted in Specivo stays deleted, whatever happens on GitHub. An issue moved to another
+Specivo project is still followed there.
 
 !!! note "Private repositories and public projects"
     When the repository has become private and the issue in Specivo is public, new text from GitHub
     is kept out of it. An issue transferred into a private repository does not take a public issue
-    along: the public issue stays without naming the new place, and, if the private repository is
+    along, and a private repository's new name after a rename is not shown on public issues. In a
+    transfer the public issue stays without naming the new place, and, if the private repository is
     connected as well, a new private issue is created.
 
 ## Set it up
@@ -210,7 +212,8 @@ description as someone else's text:
   as the limit allows. The administrator can change the number with `ISSUE_MIRROR_ISSUES_PER_HOUR`
   (see [Configuration](../install/configuration.md#repository-integrations-and-webhooks)). The limit
   is kept in Valkey, so it applies only while `RATE_LIMIT_ENABLED` is on.
-- **Backlog cap.** At most **1,000 issues** of one repository wait at a time. Past that, a new issue
+- **Backlog cap.** At most **1,000 issues** of one repository wait at a time, and as many changes to
+  issues, counted apart. Past that, a new issue
   is dropped without its text and counted in **Dropped in the last 30 days**. Redeliver it from
   GitHub later to mirror it.
 - **One issue per GitHub issue.** A second delivery of the same GitHub issue is not mirrored twice.
@@ -237,6 +240,8 @@ Issue events appear in the repository's
 | Nothing to change for *owner/repo#8*. | Processed | Normal. |
 | The change of *owner/repo#8* is older than what is already known. | Processed | Normal: a newer change arrived first. |
 | *owner/repo#8* is not mirrored: it was opened before mirroring was turned on. | Ignored | Normal. To mirror it, redeliver its `opened` delivery from GitHub. |
+| *owner/repo#8* waits for the delivery that creates it. | Accepted | Normal: a change arrived before the issue itself. It is applied after it. |
+| *owner/repo#8* names an issue that belongs to another repository. | Ignored | GitHub does not send this. Someone who knows the webhook secret may have: [rotate it](repositories.md). |
 | The repository was renamed from *owner/old* to *owner/new*. | Processed | Normal; it stands before what the delivery did. |
 | The repository is now called *owner/new*, which another connection of this project already has. | Processed | The integration keeps the old name and goes on working. Remove one of the two connections. |
 | Issue action *labeled* is not mirrored; nothing was stored. | Ignored | Normal: labels, assignees and milestones are not followed. |
