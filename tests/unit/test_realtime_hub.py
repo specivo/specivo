@@ -426,7 +426,7 @@ class TestControl:
         assert alice.sent[-1]["payload"] == {"topic": "project:ACME", "reason": "forbidden"}
         assert bob.types() == ["subscribed", "resync", "issue.updated"]
 
-    async def test_resync_all_with_the_database_down_delivers_nothing(self, hub, authoriser):
+    async def test_resync_all_with_the_database_down_delivers_nothing(self, hub, authoriser, clock):
         conn = FakeConnection()
         await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="a"), "project:ACME")
         plain = authoriser.reauthorise
@@ -443,6 +443,7 @@ class TestControl:
         await settle(hub)
         assert conn.types() == ["subscribed", "resync"]
         down = False
+        clock.now += timedelta(seconds=hub.limits.grant_read_timeout_seconds)
         hub.dispatch(issue_event(title="later"))
         await settle(hub)
         assert conn.types() == ["subscribed", "resync", "issue.updated", "resync"]
@@ -545,6 +546,7 @@ class TestGrantRefresh:
             assert hub.counters["grant_refresh_failed"] == 1
 
             authoriser.reauthorise = plain  # the one slot was released
+            clock.now += timedelta(seconds=hub.limits.grant_read_timeout_seconds)
             hub.dispatch(issue_event(title="later"))
             await settle(hub)
             assert conn.types() == ["subscribed", "issue.updated", "resync"]
@@ -688,12 +690,42 @@ class TestGrantRefresh:
         assert conn.events() == []
         assert hub.counters["grant_refresh_failed"] == 1
 
-        hub.dispatch(issue_event(issue_id=2))
+        for issue_id in range(2, 12):
+            hub.dispatch(issue_event(issue_id=issue_id))
+        hub.heartbeat()
+        await settle(hub)
+        assert calls == 1
+        assert conn.events() == []
+        assert conn.types() == [MessageType.SUBSCRIBED, MessageType.PING]
+
+        clock.now += timedelta(seconds=hub.limits.grant_read_timeout_seconds)
+        hub.dispatch(issue_event(issue_id=12))
+        hub.dispatch(issue_event(issue_id=13))
         await settle(hub)
         assert calls == 2
-        assert [e["payload"]["issue_id"] for e in conn.events()] == [2]
-        # The client missed an event, so it is told to refetch.
-        assert any(m.get("type") == "resync" for m in conn.sent)
+        assert [e["payload"]["issue_id"] for e in conn.events()] == [12, 13]
+        assert conn.types().count(MessageType.RESYNC) == 1
+
+    async def test_heartbeat_recovers_a_quiet_subscription_after_a_failed_refresh(self, hub, authoriser, clock):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+        plain = authoriser.reauthorise
+
+        async def down(user_id, grant):
+            raise ConnectionError("database is down")
+
+        authoriser.reauthorise = down
+        clock.now += timedelta(minutes=6)
+        hub.dispatch(issue_event(issue_id=1))
+        await settle(hub)
+        authoriser.reauthorise = plain
+
+        # No event follows the lost one: only the heartbeat can tell the client to refetch.
+        clock.now += timedelta(seconds=hub.limits.grant_read_timeout_seconds)
+        hub.heartbeat()
+        await settle(hub)
+        assert conn.events() == []
+        assert conn.types() == [MessageType.SUBSCRIBED, MessageType.PING, MessageType.RESYNC]
 
 
 class TestAudienceGuard:

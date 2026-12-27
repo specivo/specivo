@@ -29,8 +29,8 @@ message):
   jitter, so grants resolved together do not expire together) is resolved
   again in the writer before delivery, at most ``grant_refresh_concurrency``
   at a time per process, each (slot wait included) within ``grant_read_timeout_seconds``; if that
-  fails (database busy, down or stalled) the old grant is kept and the next
-  event tries again; a lost grant removes the subscription and the client
+  fails, queued items for that stale grant are dropped until its retry delay
+  elapses, and the next event or heartbeat tries again; a lost grant removes the subscription and the client
   gets ``unsubscribed`` with ``forbidden``;
 * an event identical (type, topic, entity id) to one still waiting in the
   queue is dropped;
@@ -74,7 +74,7 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from specivo.core.utils import utcnow
@@ -145,9 +145,8 @@ class _Subscription:
     client_topic: str
     grant: Grant
     ttl: float  # this grant's age limit, the setting minus up to a quarter of jitter
-    # Events were dropped because the grant could not be refreshed; the client
-    # gets a resync once a refresh succeeds again.
-    missed: bool = False
+    # A failed refresh drops events until this deadline. A fresh grant clears it and sends resync.
+    retry_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -450,8 +449,13 @@ class Hub:
         if sub is None:
             return False
         while self._is_stale(sub):
+            if sub.retry_at is not None and self._now() < sub.retry_at:
+                return False
             if not await self._refresh_grant(conn, item.topic, sub):
                 return False
+        if sub.retry_at is not None:
+            sub.retry_at = None
+            self._enqueue(conn, _Item(Envelope(MessageType.RESYNC), dedup_key=("resync",)))
         if item.refresh_only:
             return False
         if item.event is not None and not audience_allows(sub.grant, conn.user_id, item.event.audience):
@@ -469,11 +473,8 @@ class Hub:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - fails closed: no delivery on a grant that cannot be refreshed
-            # Fail closed: a stale grant may no longer be valid (it can be
-            # one that an access change expired), so nothing is delivered
-            # on it. The connection stays open, the grant stays stale so
-            # the next event tries again, and the client is told to resync
-            # once a refresh succeeds.
+            # Keep the connection open and the grant stale. Drop queued items
+            # for this subscription until it is time to try again.
             self.counters["grant_refresh_failed"] += 1
             logger.warning(
                 "Realtime grant refresh failed connection=%s topic=%s (%s); event not delivered",
@@ -481,7 +482,7 @@ class Hub:
                 sub.client_topic,
                 type(exc).__name__,
             )
-            sub.missed = True
+            sub.retry_at = self._now() + timedelta(seconds=self.limits.grant_read_timeout_seconds)
             return False
         if conn.closed or conn.subs.get(topic) is not sub:
             return False
@@ -499,9 +500,6 @@ class Hub:
             # have arrived during the read without finding this subscription: read it again.
             result = result.expired()
         self._set_grant(conn, sub, result)
-        if sub.missed:
-            sub.missed = False
-            self._enqueue(conn, _Item(Envelope(MessageType.RESYNC), dedup_key=("resync",)))
         return True
 
     async def _lose_subscription(self, conn: _Conn, topic: str, sub: _Subscription) -> None:
@@ -760,7 +758,11 @@ class Hub:
             conn.missed_pongs = 0
 
     def heartbeat(self) -> None:
-        """One heartbeat tick: close connections that missed two pongs, ping the rest."""
+        """One heartbeat tick: close connections that missed two pongs, ping the rest.
+
+        It also reads again the grants whose retry delay is over, so a client that missed events
+        gets its resync even when no further event arrives on the topic.
+        """
         for conn in list(self._conns.values()):
             if conn.missed_pongs >= MAX_MISSED_PONGS:
                 self.counters["heartbeat_timeout"] += 1
@@ -768,6 +770,9 @@ class Hub:
                 continue
             conn.missed_pongs += 1
             self._enqueue(conn, _Item(Envelope(MessageType.PING), dedup_key=("ping",)))
+            for topic, sub in list(conn.subs.items()):
+                if sub.retry_at is not None and self._now() >= sub.retry_at:
+                    self._enqueue_refresh(conn, topic)
 
     def _ttl(self) -> float:
         """A grant age limit with jitter, so grants resolved together do not all expire together."""
