@@ -31,7 +31,7 @@ from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.repository import RepositoryIntegration
 from specivo.services.issue_mirror.text import mirror_host
-from specivo.services.issue_mirror.work import open_to_everybody
+from specivo.services.issue_mirror.work import in_project, open_to_everybody
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,8 @@ async def _rename_links(
 ) -> None:
     """The mirrored issues of the repository under its new name, in three statements whatever their number.
 
-    Issues open to everybody do not learn the new name of a *private* repository.
+    Issues open to everybody do not learn the new name of a *private* repository,
+    and issues moved to another project are left alone.
     """
     host = mirror_host(integration.provider, integration.repo_url)
     if host is None:  # pragma: no cover - the address was built from one that has a host
@@ -113,6 +114,7 @@ async def _rename_links(
         MirroredIssue.integration_id == integration.id,
         func.lower(MirroredIssue.repo_full_name) == old_name.lower(),
         ~open_to_everybody(MirroredIssue.issue_id) if private else true(),
+        or_(MirroredIssue.issue_id.is_(None), in_project(MirroredIssue.issue_id, integration.project_id)),
     )
     new_ref = literal(f"{name}#", Text).concat(number)
     refs = select(

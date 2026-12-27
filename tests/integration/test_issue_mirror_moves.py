@@ -84,6 +84,7 @@ class TestTransfer:
             for index in order:
                 integration, payload = events[index]
                 await deliver(client, db_session, mirror, integration, payload, queued)
+            await support.settle(db_session)
             issues = await mirrored_issues(db_session, mirror.project)
             assert len(issues) == n, order
             await db_session.refresh(issues[-1])
@@ -202,6 +203,7 @@ class TestTransfer:
         events = [(old, transferred(private=True)), (new, arrived(private=True, title="Secret"))]
         for integration, payload in reversed(events) if arrived_first else events:
             await deliver(client, db_session, mirror, integration, payload, queued)
+        await support.settle(db_session)
         public, private = await mirrored_issues(db_session, mirror.project)
         assert (public.is_private, public.subject) == (False, FIRST_TITLE)
         assert (await link_of(db_session, public)).link_state == "transferred"

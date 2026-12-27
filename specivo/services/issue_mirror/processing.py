@@ -49,7 +49,7 @@ never wait on each other in a circle.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import ColumnElement, func, select, text, update
@@ -65,10 +65,8 @@ from specivo.hooks.providers import ForgeIssueEvent, get_provider
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.project import Project
 from specivo.models.repository import (
-    DELIVERY_ACCEPTED,
     DELIVERY_IGNORED,
     DELIVERY_PROCESSED,
-    ISSUES_EVENT,
     RepositoryDelivery,
     RepositoryIntegration,
 )
@@ -96,6 +94,7 @@ from specivo.services.issue_mirror.work import (
     find_link,
     git_and_project,
     lock_issue,
+    waiting_delivery,
 )
 from specivo.services.repository_delivery_intake import other_repository
 from specivo.services.repository_delivery_result import ProcessResult
@@ -119,7 +118,7 @@ REASON_TRACKER_REQUIRES_METADATA = retry.REASON_TRACKER_REQUIRES_METADATA
 
 
 async def process_issue_delivery(
-    session: AsyncSession, integration: RepositoryIntegration, payload: dict[str, Any]
+    session: AsyncSession, integration: RepositoryIntegration, payload: dict[str, Any], *, received_at: datetime
 ) -> ProcessResult:
     """Mirror one ``issues`` delivery (module docstring); returns the ``ProcessResult`` for the delivery log."""
 
@@ -148,7 +147,7 @@ async def process_issue_delivery(
     if host is None:
         raise ValueError("The repository address has no host")
     await session.execute(text("SELECT set_config('lock_timeout', '10s', true)"))
-    work = MirrorWork(session, integration, event, host)
+    work = MirrorWork(session, integration, event, host, received_at)
     known = await _handle_known(work)
     return known if known is not None else await _create(work, block)
 
@@ -157,41 +156,33 @@ async def _handle_known(work: MirrorWork) -> ProcessResult | None:
     """The outcome of an event that needs no new issue; None when one has to be created."""
     event = work.event
     if event.action == ACTION_OPENED:
-        return await transfers.opened_by_transfer(work)
-    found = await find_link(work, event.external_id, event.repo_id)
+        await transfers.wait_for_old_repository(work)
+        return None
+    found = await find_link(work, event.external_id)
     if found is not None:
         return await updates.apply_change(work, found)
-    if event.action == ACTION_TRANSFERRED and await transfers.already_there(work):
-        return updates.done(f"{work.ref} was transferred and is mirrored already.", updates.REASON_UNCHANGED)
+    await _wait_for_opened(work)
     since = work.integration.issue_mirror_since
     # The forge's times have whole seconds.
-    if since is None or event.created_at is None or event.created_at < since.replace(microsecond=0):
-        await _wait_for_opened(work)
-        return ProcessResult(
-            DELIVERY_IGNORED,
-            f"{work.ref} is not mirrored: it was opened before mirroring was turned on.",
-            reason=REASON_NOT_MIRRORED,
-            clear_payload=True,
-        )
-    return None
+    creates = since is not None and event.created_at is not None and event.created_at >= since.replace(microsecond=0)
+    if event.action == ACTION_TRANSFERRED and await transfers.settle_unknown(work, creates=creates):
+        return updates.done(f"{work.ref} was transferred; the new issue has its own.", updates.REASON_UNCHANGED)
+    if creates:
+        return None
+    return ProcessResult(
+        DELIVERY_IGNORED,
+        f"{work.ref} is not mirrored: it was opened before mirroring was turned on.",
+        reason=REASON_NOT_MIRRORED,
+        clear_payload=True,
+    )
 
 
 async def _wait_for_opened(work: MirrorWork) -> None:
-    """Give the delivery back while the ``opened`` event of its issue waits: it creates the issue whatever its age."""
-    waiting = await work.session.scalar(
-        select(RepositoryDelivery.next_attempt_at)
-        .where(
-            RepositoryDelivery.integration_id == work.integration.id,
-            RepositoryDelivery.status == DELIVERY_ACCEPTED,
-            RepositoryDelivery.event == ISSUES_EVENT,
-            _IS_OPENED,
-            RepositoryDelivery.payload["issue"]["id"].astext == work.event.external_id,
-        )
-        .limit(1)
-    )
-    if waiting is not None:
+    """Give a change back while the ``opened`` event of its unknown issue waits: that one creates the issue."""
+    due = await waiting_delivery(work.session, work.integration.id, ACTION_OPENED, work.event.external_id)
+    if due is not None:
         raise retry.DeliveryDeferred(
-            max(waiting, utcnow()) + timedelta(seconds=_AFTER_OPENED_SECONDS),
+            max(due, utcnow()) + timedelta(seconds=_AFTER_OPENED_SECONDS),
             f"{work.ref} waits for the delivery that creates it.",
             reason=REASON_WAITS_FOR_OPENED,
         )
@@ -204,17 +195,15 @@ async def _create(work: MirrorWork, block: IssueMirrorSettings) -> ProcessResult
     facts = mirror_text.facts(event, work.host, integration.repo_full_name)
     link_id = await _claim(session, integration, event, facts)
     if link_id is None:
-        found = await find_link(work, event.external_id, event.repo_id)
+        found = await find_link(work, event.external_id)
         if found is None:
             raise busy("The issue is being mirrored by another delivery")
         if event.action == ACTION_OPENED:
-            await transfers.remember_origin(work, found.link.id)
             return await _already_mirrored(work, found)
         return await updates.apply_change(work, found)
     entry = await _spend_budget(integration.id)
     try:
         result = await _mirror(session, integration, project, block, git, event, facts, link_id)
-        await transfers.remember_origin(work, link_id)
         await _after_create(work, result)
         return result
     except BaseException:
@@ -230,7 +219,7 @@ async def _after_create(work: MirrorWork, result: ProcessResult) -> None:
     ended = event.action in (ACTION_TRANSFERRED, ACTION_DELETED)
     if not closed and not ended:
         return
-    found = await find_link(work, event.external_id, event.repo_id)
+    found = await find_link(work, event.external_id)
     issue = await lock_issue(work.session, found.link) if found is not None else None
     if found is None or issue is None:  # pragma: no cover - created a moment ago in this transaction
         return
@@ -320,8 +309,10 @@ async def _claim(
 
 async def _already_mirrored(work: MirrorWork, found: FoundLink) -> ProcessResult:
     """The answer to an ``opened`` event of an issue mirrored before: it never changes the issue."""
+    if found.foreign:
+        return updates.not_ours(work)
     if found.link.issue_id is None:
-        return updates.issue_deleted(work)
+        return updates.without_issue(work, found.link)
     from specivo.models.issue import Issue
 
     await updates.adopt(work, found.link)

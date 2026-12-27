@@ -3,14 +3,20 @@
 :func:`find_link` locks the link row of a forge issue. A transfer leaves a
 row without an issue under the old forge id (``applied.moved_to``), so an
 event of the old repository finds the row that moved on.
+
+A project can have several repositories, each with a webhook secret of its
+own, so a delivery only speaks for its own repository (``FoundLink.foreign``),
+and the integration only writes to issues of its own project
+(:meth:`MirrorWork.owns`).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Exists, exists, select, update
+from sqlalchemy import Exists, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +26,12 @@ from specivo.models.issue import Issue
 from specivo.models.issue_mirror import LINK_TRANSFERRED, MirroredIssue
 from specivo.models.issue_source_ref import IssueSourceRef
 from specivo.models.project import Project
-from specivo.models.repository import RepositoryIntegration
+from specivo.models.repository import (
+    DELIVERY_ACCEPTED,
+    ISSUES_EVENT,
+    RepositoryDelivery,
+    RepositoryIntegration,
+)
 from specivo.models.user import User
 from specivo.services.issue_mirror import applied as mirror_applied
 from specivo.services.issue_mirror import text as mirror_text
@@ -34,11 +45,21 @@ class MirrorWork:
     integration: RepositoryIntegration
     event: ForgeIssueEvent
     host: str
+    received_at: datetime
 
     @property
     def ref(self) -> str:
         """``owner/repo#8``, by the integration's name of the repository."""
         return f"{self.integration.repo_full_name}#{self.event.number}"
+
+    @property
+    def repo_id(self) -> str | None:
+        """The forge's id of the repository the delivery speaks for: its own word, else the verified one."""
+        return self.event.repo_id or self.integration.external_repo_id
+
+    def owns(self, issue: Issue) -> bool:
+        """Whether *issue* is still in the integration's project: mirroring was turned on for that one only."""
+        return issue.project_id == self.integration.project_id
 
     @property
     def repository_private(self) -> bool | None:
@@ -75,8 +96,8 @@ class FoundLink:
     """A locked link row.
 
     *direct* is False when the event named the forge id the issue had before a
-    transfer. *foreign* is True when the row of the named id is known to belong
-    to another repository than the one the event speaks for.
+    transfer. *foreign* is True when the row of the named id is not known to
+    belong to the repository the event speaks for.
     """
 
     link: MirroredIssue
@@ -89,12 +110,15 @@ def busy(message: str) -> AppError:
     return AppError(code="mirror_link_busy", message=message, status_code=503)
 
 
-async def find_link(work: MirrorWork, external_id: str, repo_id: str | None) -> FoundLink | None:
-    """The locked link of the forge issue *external_id* in the integration's project, or None.
+def _is_foreign(work: MirrorWork, row: MirroredIssue) -> bool:
+    if work.repo_id is not None and row.external_repo_id is not None:
+        return work.repo_id != row.external_repo_id
+    # An id is missing: only the integration that follows the row, or a row nobody follows.
+    return row.integration_id not in (None, work.integration.id)
 
-    *repo_id* is the repository the event says the issue is in. A project can
-    have several repositories, each with a secret of its own: the holder of one
-    may not change the issues of another by naming their ids.
+
+async def find_link(work: MirrorWork, external_id: str) -> FoundLink | None:
+    """The locked link of the forge issue *external_id* in the integration's project, or None.
 
     Asked twice before it says None: a transfer that commits while this waits
     for the lock gives the row another id, and only a new statement sees the
@@ -103,7 +127,7 @@ async def find_link(work: MirrorWork, external_id: str, repo_id: str | None) -> 
     row = await _lock_row(work, external_id) or await _lock_row(work, external_id)
     if row is None:
         return None
-    foreign = repo_id is not None and row.external_repo_id is not None and repo_id != row.external_repo_id
+    foreign = _is_foreign(work, row)
     moved_to = (row.applied or {}).get(mirror_applied.MOVED_TO)
     if moved_to is None:
         return FoundLink(row, direct=True, foreign=foreign)
@@ -127,30 +151,45 @@ async def _lock_row(work: MirrorWork, external_id: str) -> MirroredIssue | None:
     return row
 
 
-async def leave_behind(
-    work: MirrorWork, old_external_id: str, number: int, link: MirroredIssue, *, repo_id: str | None
-) -> bool:
-    """Keep the old forge id, of repository *repo_id*, pointing at *link*, the row that moved on.
+async def leave_behind(work: MirrorWork, *, moved_to: int | None) -> None:
+    """After the ``transferred`` event at hand: a row without an issue keeps the old forge id.
 
-    False when that id has a row already.
+    *moved_to* is the row that moved on. None when the new issue has a link
+    that was not this one's: then the old id only says that its issue is gone.
     """
-    stmt = (
-        pg_insert(MirroredIssue)
-        .values(
-            project_id=link.project_id,
-            provider=link.provider,
-            host=link.host,
-            external_repo_id=repo_id,
-            external_id=old_external_id,
-            external_number=number,
-            repo_full_name=link.repo_full_name,
-            link_state=LINK_TRANSFERRED,
-            applied={mirror_applied.MOVED_TO: link.id},
-        )
-        .on_conflict_do_nothing(index_elements=["project_id", "provider", "host", "external_id"])
-        .returning(MirroredIssue.id)
+    stmt = pg_insert(MirroredIssue).values(
+        project_id=work.integration.project_id,
+        integration_id=work.integration.id,
+        provider=work.integration.provider,
+        host=work.host,
+        external_repo_id=work.repo_id,
+        external_id=work.event.external_id,
+        external_number=work.event.number,
+        repo_full_name=work.integration.repo_full_name,
+        link_state=LINK_TRANSFERRED,
+        applied={mirror_applied.GONE: True} if moved_to is None else {mirror_applied.MOVED_TO: moved_to},
     )
-    return (await work.session.execute(stmt)).scalar_one_or_none() is not None
+    await work.session.execute(
+        stmt.on_conflict_do_nothing(index_elements=["project_id", "provider", "host", "external_id"])
+    )
+
+
+async def waiting_delivery(
+    session: AsyncSession, integration_id: int, action: str, external_id: str
+) -> datetime | None:
+    """When the accepted *action* delivery about the forge issue *external_id* is tried next; None without one."""
+    due: datetime | None = await session.scalar(
+        select(func.coalesce(RepositoryDelivery.next_attempt_at, func.now()))
+        .where(
+            RepositoryDelivery.integration_id == integration_id,
+            RepositoryDelivery.status == DELIVERY_ACCEPTED,
+            RepositoryDelivery.event == ISSUES_EVENT,
+            RepositoryDelivery.payload["action"].astext == action,
+            RepositoryDelivery.payload["issue"]["id"].astext == external_id,
+        )
+        .limit(1)
+    )
+    return due
 
 
 def open_to_everybody(issue_id: Any) -> Exists:
@@ -161,6 +200,11 @@ def open_to_everybody(issue_id: Any) -> Exists:
         Project.id == Issue.project_id,
         Project.is_public.is_(True),
     )
+
+
+def in_project(issue_id: Any, project_id: int) -> Exists:
+    """SQL: the issue *issue_id* (a column) is in the project."""
+    return exists().where(Issue.id == issue_id, Issue.project_id == project_id)
 
 
 async def lock_issue(session: AsyncSession, link: MirroredIssue) -> Issue | None:

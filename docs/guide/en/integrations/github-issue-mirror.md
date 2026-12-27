@@ -59,7 +59,12 @@ was turned on. Changes to older issues are ignored. Deliveries may arrive late o
 one never undoes a newer one.
 
 An issue deleted in Specivo stays deleted, whatever happens on GitHub. An issue moved to another
-Specivo project is still followed there.
+Specivo project is no longer changed: mirroring was turned on for its old project only.
+
+When both repositories are connected, a transfer moves the link only once the **old** repository's
+webhook has reported it. The new issue waits for that report up to an hour, then gets a Specivo
+issue of its own. It gets one at once when the old repository is no longer connected or does not
+mirror issues.
 
 !!! note "Private repositories and public projects"
     When the repository has become private and the issue in Specivo is public, new text from GitHub
@@ -241,6 +246,8 @@ Issue events appear in the repository's
 | The change of *owner/repo#8* is older than what is already known. | Processed | Normal: a newer change arrived first. |
 | *owner/repo#8* is not mirrored: it was opened before mirroring was turned on. | Ignored | Normal. To mirror it, redeliver its `opened` delivery from GitHub. |
 | *owner/repo#8* waits for the delivery that creates it. | Accepted | Normal: a change arrived before the issue itself. It is applied after it. |
+| *owner/repo#8* waits for the transfer event of its old repository. | Accepted | Normal for a transferred issue. If it stays so, check the webhook of the old repository. |
+| The issue of *owner/repo#8* was moved to another project; it is not changed there. | Processed | Normal: Specivo follows an issue only in the project of the integration. |
 | *owner/repo#8* names an issue that belongs to another repository. | Ignored | GitHub does not send this. Someone who knows the webhook secret may have: [rotate it](repositories.md). |
 | The repository was renamed from *owner/old* to *owner/new*. | Processed | Normal; it stands before what the delivery did. |
 | The repository is now called *owner/new*, which another connection of this project already has. | Processed | The integration keeps the old name and goes on working. Remove one of the two connections. |

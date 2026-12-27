@@ -56,6 +56,7 @@ REASON_UNCHANGED = "unchanged"
 REASON_OLDER_EVENT = "older_event"
 REASON_KEPT = "changed_in_specivo"
 REASON_ISSUE_DELETED = "issue_deleted"
+REASON_ISSUE_MOVED = "issue_moved"
 
 _STATES = (notes.STATE_OPEN, notes.STATE_CLOSED)
 
@@ -65,10 +66,27 @@ def done(detail: str, reason: str) -> ProcessResult:
     return ProcessResult(DELIVERY_PROCESSED, detail, reason=reason, clear_payload=True)
 
 
-def issue_deleted(work: MirrorWork) -> ProcessResult:
+def without_issue(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
+    """The answer when the link has no issue: it was transferred away, or its issue was deleted here."""
+    if (link.applied or {}).get(mirror_applied.GONE):
+        return done(f"{work.ref} was transferred to another repository.", REASON_UNCHANGED)
     return done(
         f"{work.ref} was mirrored before and its issue was deleted; it is not created again.", REASON_ISSUE_DELETED
     )
+
+
+def not_ours(work: MirrorWork) -> ProcessResult:
+    return ProcessResult(
+        DELIVERY_IGNORED,
+        f"{work.ref} names an issue that belongs to another repository.",
+        reason=intake.REASON_OTHER_REPOSITORY,
+        clear_payload=True,
+    )
+
+
+def moved_away(work: MirrorWork) -> ProcessResult:
+    """The answer when the issue is in another project now, where nobody turned mirroring on: nothing is written."""
+    return done(f"The issue of {work.ref} was moved to another project; it is not changed there.", REASON_ISSUE_MOVED)
 
 
 async def apply_change(work: MirrorWork, found: FoundLink) -> ProcessResult:
@@ -76,16 +94,11 @@ async def apply_change(work: MirrorWork, found: FoundLink) -> ProcessResult:
     from specivo.services.issue_mirror import transfers
 
     if found.foreign:
-        return ProcessResult(
-            DELIVERY_IGNORED,
-            f"{work.ref} names an issue that belongs to another repository.",
-            reason=intake.REASON_OTHER_REPOSITORY,
-            clear_payload=True,
-        )
+        return not_ours(work)
     if work.event.action == intake.ACTION_TRANSFERRED:
         return await transfers.follow_event(work, found)
     if found.link.issue_id is None:
-        return issue_deleted(work)
+        return without_issue(work, found.link)
     await adopt(work, found.link)
     if work.event.action == intake.ACTION_DELETED:
         return await _deleted(work, found)
@@ -112,15 +125,22 @@ async def adopt(work: MirrorWork, link: MirroredIssue) -> None:
             return
         # Either side may be the old name: this worker may have read the integration before the rename.
         await work.session.refresh(integration)
+    issue = await lock_issue(work.session, link)
+    if issue is not None and not work.owns(issue):
+        return
     link.integration_id = integration.id
     link.external_repo_id = work.event.repo_id or link.external_repo_id
     if arrived:
         link.link_state = LINK_LINKED
-    if _same_name(link, integration):
-        return
+    if not _same_name(link, integration):
+        await _take_name(work, link)
+
+
+async def _take_name(work: MirrorWork, link: MirroredIssue) -> None:
+    """Give *link* the integration's repository name; not a private one on an issue open to everybody."""
     if work.repository_private and await work.session.scalar(select(open_to_everybody(link.issue_id))):
         return
-    link.repo_full_name = integration.repo_full_name
+    link.repo_full_name = work.integration.repo_full_name
     if link.issue_id is not None:
         link.external_url = issue_url(link.host, link.repo_full_name, link.external_number)
         await set_source_ref(work.session, link.issue_id, link.provider, notes.link_ref(link))
@@ -136,10 +156,12 @@ async def _deleted(work: MirrorWork, found: FoundLink) -> ProcessResult:
     if not found.direct or link.link_state in (LINK_DELETED_ON_FORGE, LINK_TRANSFERRED):
         await work.session.flush()
         return done(f"{work.ref} is already marked as gone.", REASON_UNCHANGED)
-    link.link_state = LINK_DELETED_ON_FORGE
     issue = await lock_issue(work.session, link)
     if issue is None:  # pragma: no cover - the locked link names it
-        return issue_deleted(work)
+        return without_issue(work, link)
+    if not work.owns(issue):
+        return moved_away(work)
+    link.link_state = LINK_DELETED_ON_FORGE
     await comment(work, issue, notes.deleted_note(link))
     return done(f"{work.ref} was deleted on the forge; the issue stays.", REASON_UPDATED)
 
@@ -154,7 +176,9 @@ async def _changed(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
     same_second = known is not None and event.updated_at == known
     issue = await lock_issue(work.session, link)
     if issue is None:  # pragma: no cover - the locked link names it
-        return issue_deleted(work)
+        return without_issue(work, link)
+    if not work.owns(issue):
+        return moved_away(work)
     link.provider_updated_at = event.updated_at
     state = event.state if not same_second or event.action != intake.ACTION_EDITED else None
     note = _follow_state(link, state, event.state_reason)

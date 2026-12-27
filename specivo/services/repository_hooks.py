@@ -242,7 +242,7 @@ async def _attempt(
     handler = await session.begin_nested()
     try:
         renamed = await follow_rename(session, integration, again.payload or {})
-        result = await _dispatch(session, integration, delivery_event, again.payload or {})
+        result = await _dispatch(session, integration, again)
         if renamed:
             result.detail = f"{renamed} {result.detail}"
         await handler.commit()
@@ -266,9 +266,10 @@ async def _attempt(
 
 
 async def _dispatch(
-    session: AsyncSession, integration: RepositoryIntegration, event: str, payload: dict[str, Any]
+    session: AsyncSession, integration: RepositoryIntegration, delivery: RepositoryDelivery
 ) -> ProcessResult:
     """Process a delivery by the kind its provider gives the event."""
+    event, payload = delivery.event, delivery.payload or {}
     from specivo.hooks import development as dev
     from specivo.services import repository_activity as activity
 
@@ -276,7 +277,7 @@ async def _dispatch(
     if kind == dev.KIND_ISSUE:
         from specivo.services.issue_mirror.processing import process_issue_delivery
 
-        return await process_issue_delivery(session, integration, payload)
+        return await process_issue_delivery(session, integration, payload, received_at=delivery.received_at)
     if kind == dev.KIND_PULL_REQUEST:
         from specivo.services.repository_pull_requests import process_pull_request
 
