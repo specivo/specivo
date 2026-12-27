@@ -8,7 +8,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from specivo.conversations.schemas.people import ParticipantUserOut
+from specivo.conversations.schemas.people import ClientRefOut, ParticipantUserOut
 
 TITLE_MAX = 255
 MAX_MEMBERS = 500
@@ -73,6 +73,9 @@ class ConversationUpdate(BaseModel):
     title: Title | None = None
     access: ConversationAccess | None = None
     status: Literal["active", "paused", "archived"] | None = None
+    client_id: int | None = Field(
+        default=None, gt=0, le=2_147_483_647, description="One of the project's clients; null: none"
+    )
 
     @model_validator(mode="after")
     def _required_stay_set(self) -> Self:
@@ -108,7 +111,7 @@ class ConversationListItem(BaseModel):
     title: str | None
     access: ConversationAccess
     status: ConversationStatus
-    client_id: int | None
+    client: ClientRefOut | None = Field(description="The client the chat is held with")
     author: ParticipantUserOut | None
     member_count: int
     last_message_at: datetime | None

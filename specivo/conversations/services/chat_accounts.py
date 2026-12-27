@@ -7,6 +7,8 @@ Linking
     code is 422 ``link_code_invalid`` for all of them alike. An account that is
     another user's already is 409 ``account_already_linked``: that user, or an
     administrator, removes the link first. An administrator may also set a link.
+    Before that the bot asks whose code it is (:func:`check_code`) and lets the
+    sender confirm: the same refusals, and the code stays usable.
 Periods
     An account can change hands, so every change of its link (set, removed,
     moved to another user) starts a new period of the account: its speakers
@@ -53,12 +55,13 @@ from specivo.conversations.models.conversation import KIND_CHAT, Conversation
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import MAPPED_AUTO, Passage, Speaker
 from specivo.conversations.models.source import Source
-from specivo.conversations.policy import EVENT_ACCOUNT_LINKED, EVENT_ACCOUNT_UNLINKED
+from specivo.conversations.policy import EVENT_ACCOUNT_LINKED, EVENT_ACCOUNT_UNLINKED, EVENT_LINK_CODE_CHECKED
 from specivo.conversations.schemas.chat_people import (
     AccountLinkedOut,
     AccountLinkIn,
     AccountSourceOut,
     ChatAccountOut,
+    LinkCodeCheckedOut,
     SourceAccountOut,
 )
 from specivo.conversations.services import chat_members, chat_text, identity_memory, ingest_access, link_codes
@@ -90,6 +93,22 @@ class _Link:
 # ---------------------------------------------------------------------------
 
 
+async def check_code(session: AsyncSession, source_id: int, data: AccountLinkIn, actor: User) -> LinkCodeCheckedOut:
+    """Whose code it is, so that its sender can confirm before :func:`link_with_code`; uses nothing up.
+
+    Refused as linking would be, and audited when it is not refused too: the answer names a user.
+    """
+    source = await ingest_access.open_source(session, source_id, actor)
+    code = await link_codes.find_usable(session, data.link_code)
+    if code is None or not await _is_person(session, code.user_id):
+        raise await _code_invalid(session, source, actor)
+    linked_to = await _linked_user(session, source.id, data.external_user_id)
+    if linked_to is not None and linked_to != code.user_id:
+        raise await _linked_already(session, source, actor)
+    await ports.journal().audit_source(session, source.id, actor, EVENT_LINK_CODE_CHECKED, {"user_id": code.user_id})
+    return LinkCodeCheckedOut(user_display_name=await _told_name(session, code.user_id))
+
+
 async def link_with_code(session: AsyncSession, source_id: int, data: AccountLinkIn, actor: User) -> AccountLinkedOut:
     """Link the account to the user whose code it sent; the code is used up."""
     source = await ingest_access.open_source(session, source_id, actor)
@@ -104,21 +123,32 @@ async def link_with_code(session: AsyncSession, source_id: int, data: AccountLin
         raise await _code_invalid(session, source, actor)
     identity = await _account(session, source, data.external_user_id, data.display_name, data.username)
     if identity.user_id is not None and identity.user_id != user_id:
-        await ingest_access.refused(session, source.id, actor, ingest_access.CODE_ACCOUNT_LINKED)
-        raise AppError(
-            code=ingest_access.CODE_ACCOUNT_LINKED,
-            message=_("This account is linked to somebody else. They, or an administrator, can remove that link."),
-            status_code=409,
-            field="external_user_id",
-        )
+        raise await _linked_already(session, source, actor)
     await session.delete(code)
     await _give(session, _Link(identity, user_id, actor, BY_CODE))
-    # Whoever was talked into sending somebody else's code sees here whose it was. People choose their names.
-    name = chat_text.one_line(await ports.people().display_name(session, user_id), TRANSCRIPT_MAX_SPEAKER_CHARS)
     return AccountLinkedOut(
         external_user_id=identity.external_user_id,
-        user_display_name=name or _("Someone"),
+        user_display_name=await _told_name(session, user_id),
         verified_at=_since(identity),
+    )
+
+
+async def _told_name(session: AsyncSession, user_id: int) -> str:
+    """The user's name for the bot to repeat, on one clean line: people choose their own names.
+
+    Whoever was talked into sending somebody else's code sees here whose it is.
+    """
+    name = chat_text.one_line(await ports.people().display_name(session, user_id), TRANSCRIPT_MAX_SPEAKER_CHARS)
+    return name or _("Someone")
+
+
+async def _linked_already(session: AsyncSession, source: Source, actor: User) -> AppError:
+    await ingest_access.refused(session, source.id, actor, ingest_access.CODE_ACCOUNT_LINKED)
+    return AppError(
+        code=ingest_access.CODE_ACCOUNT_LINKED,
+        message=_("This account is linked to somebody else. They, or an administrator, can remove that link."),
+        status_code=409,
+        field="external_user_id",
     )
 
 

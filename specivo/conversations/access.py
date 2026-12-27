@@ -180,6 +180,19 @@ async def visible_ids(session: AsyncSession, user: User, ids: Iterable[int]) -> 
     return set(await session.scalars(select(Conversation.id).where(id_in(Conversation.id, wanted), clause)))
 
 
+async def visible_ids_of_client(
+    session: AsyncSession, user: User, client_id: int, project_ids: Iterable[int]
+) -> set[int]:
+    """The ids of the client's conversations in *project_ids* that *user* may open."""
+    clause = await visible_conversations_clause(session, user)
+    rows = await session.scalars(
+        select(Conversation.id).where(
+            Conversation.client_id == client_id, id_in(Conversation.project_id, project_ids), clause
+        )
+    )
+    return set(rows)
+
+
 async def is_visible(session: AsyncSession, conversation: Conversation, user: User) -> bool:
     """Whether *user* may open *conversation* (and, for an agent acting for a person, that person too)."""
     clause = await visible_conversations_clause(session, user, kinds=(conversation.kind,))

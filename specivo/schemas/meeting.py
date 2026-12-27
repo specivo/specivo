@@ -9,13 +9,18 @@ beside them, so 10:00 in ``Asia/Bangkok`` reads back as 03:00Z.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from specivo.conversations.schemas.people import ExternalParticipantOut, ParticipantUserOut, TranscriptStatus
+from specivo.conversations.schemas.people import (
+    ClientRefOut,
+    ExternalParticipantOut,
+    ParticipantUserOut,
+    TranscriptStatus,
+)
 from specivo.models.meeting import (
     EXTERNAL_EMAIL_MAX,
     EXTERNAL_NAME_MAX,
@@ -27,7 +32,12 @@ from specivo.models.meeting import (
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.media_probe import MediaProbeOut, Playable, ProbeStatus
 
-__all__ = ["ExternalParticipantOut", "ParticipantUserOut", "TranscriptStatus"]  # shared with conversations
+__all__ = [
+    "ClientRefOut",
+    "ExternalParticipantOut",
+    "ParticipantUserOut",
+    "TranscriptStatus",
+]  # shared with conversations
 
 MeetingStatus = Literal["scheduled", "held", "cancelled"]
 MeetingVisibility = Literal["project", "participants"]
@@ -229,12 +239,16 @@ class MeetingLinkCreate(BaseModel):
     target: str = Field(min_length=1, max_length=300)
 
 
+ClientId = Annotated[int | None, Field(gt=0, le=2_147_483_647, description="One of the project's clients")]
+
+
 class ExternalParticipantCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=EXTERNAL_NAME_MAX)
     email: str | None = Field(default=None, max_length=EXTERNAL_EMAIL_MAX)
     organisation: str | None = Field(default=None, max_length=EXTERNAL_ORGANISATION_MAX)
+    client_id: ClientId = None
 
     @field_validator("name")
     @classmethod
@@ -250,12 +264,21 @@ class ExternalParticipantCreate(BaseModel):
         return _clean(value)
 
 
+class ExternalPersonOut(ExternalParticipantOut):
+    """An external participant in the project's directory, with the client they belong to."""
+
+    client: ClientRefOut | None = Field(
+        default=None, description="Null as well for a caller who may not see the project's clients"
+    )
+
+
 class ExternalParticipantUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=EXTERNAL_NAME_MAX)
     email: str | None = Field(default=None, max_length=EXTERNAL_EMAIL_MAX)
     organisation: str | None = Field(default=None, max_length=EXTERNAL_ORGANISATION_MAX)
+    client_id: ClientId = None
 
     @field_validator("name")
     @classmethod

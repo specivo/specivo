@@ -183,11 +183,19 @@ class AuditEvent(StrEnum):
     # A speaker of a chat was mapped by hand: ``number``, ``speaker_id``, ``target`` (``user``, ``external``
     # or ``none``), ``target_id`` and ``mapped_by``; never a name or the account's id at the source.
     CONVERSATION_SPEAKER_MAPPED = "conversation_speaker_mapped"
+    # A client was made, changed (also brought back or linked to projects) or archived: project ids and the
+    # names of the ``changed`` fields; never its name or notes.
+    CLIENT_CREATED = "client_created"
+    CLIENT_UPDATED = "client_updated"
+    CLIENT_ARCHIVED = "client_archived"
     # An account of a source was verified to be a user's, or stopped being so: the source, ``identity_id``,
     # ``user_id`` and ``by`` (``code``, ``user`` or ``administrator``); never a name, a code or the
     # account's id at the source.
     CHAT_ACCOUNT_LINKED = "chat_account_linked"
     CHAT_ACCOUNT_UNLINKED = "chat_account_unlinked"
+    # A bot service asked whose a link code is, before linking: ``user_id``; never a name, the code or the
+    # account's id at the source.
+    CHAT_LINK_CODE_CHECKED = "chat_link_code_checked"
     # A chat message was redacted: as ``meeting_transcript_redacted``; never the text, an offset or a length.
     CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
     # Chat messages were deleted, by a person here (``origin`` ``person``) or in the chat (``source``, with
@@ -936,6 +944,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_TRANSCRIPT_REDACTED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_PURGED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_UNDONE,
+            AuditEvent.CLIENT_CREATED,
+            AuditEvent.CLIENT_UPDATED,
+            AuditEvent.CLIENT_ARCHIVED,
             AuditEvent.CONVERSATION_CONNECTED,
             AuditEvent.CONVERSATION_UPDATED,
             AuditEvent.CONVERSATION_DELETED,
@@ -943,6 +954,7 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.CONVERSATION_SPEAKER_MAPPED,
             AuditEvent.CHAT_ACCOUNT_LINKED,
             AuditEvent.CHAT_ACCOUNT_UNLINKED,
+            AuditEvent.CHAT_LINK_CODE_CHECKED,
             AuditEvent.CONVERSATION_PASSAGE_REDACTED,
             AuditEvent.CONVERSATION_PASSAGE_DELETED,
             AuditEvent.CONVERSATION_EDIT_SUPPRESSED,

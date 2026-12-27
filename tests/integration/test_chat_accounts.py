@@ -29,6 +29,7 @@ from tests.integration.chat_people_world import (
     CLIENT,
     SECOND_CHAT,
     STAFF,
+    check_code,
     link,
     link_code,
     map_to,
@@ -190,6 +191,75 @@ async def test_an_account_of_somebody_else_cannot_be_taken_over(client: AsyncCli
     assert world.user("member").login not in resp.text
     assert len(await own_accounts(client, world, "member")) == 1
     assert await own_accounts(client, world, "participant") == []
+
+
+async def test_a_checked_code_names_its_maker_and_still_works(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    source = await create_source(client, world)
+    code = await link_code(client, world, "member")
+    for _again in range(2):
+        checked = await check_code(client, world, source, STAFF, code)
+        assert (checked.status_code, checked.json()) == (200, {"user_display_name": world.user("member").display_name})
+    assert await own_accounts(client, world, "member") == []
+    assert list(await db_session.scalars(select(ChatIdentity))) == []  # the check does not even note the account
+
+    rows = await _audit(db_session, "chat_link_code_checked")
+    assert [(row.user_id, row.details["user_id"]) for row in rows] == [
+        (world.user("bot").id, world.user("member").id)
+    ] * 2
+    assert code not in str([row.details for row in rows]) and STAFF not in str([row.details for row in rows])
+    assert (await use_code(client, world, source, STAFF, code)).status_code == 200
+
+
+async def test_a_check_is_refused_as_linking_is(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
+    source = await create_source(client, world)
+    await create_source(client, world, bot="bot_for_author", name="Yard bot")
+    await link(client, world, source, STAFF, "member")
+    code = await link_code(client, world, "participant")
+    for who in ("bot_for_author", "stranger_bot", "admin", "participant"):
+        assert (await check_code(client, world, source, CLIENT, code, bot=who)).status_code == 404, who
+
+    taken = await check_code(client, world, source, STAFF, code)
+    assert (taken.status_code, taken.json()["errors"][0]["code"]) == (409, "account_already_linked")
+    assert world.user("participant").display_name not in taken.text
+    await forget_audit_throttle()
+    await db_session.execute(update(LinkCode).values(expires_at=datetime.now(UTC) - timedelta(seconds=1)))
+    await db_session.commit()
+    for bad in (code, "WRONG"):
+        resp = await check_code(client, world, source, CLIENT, bad)
+        assert (resp.status_code, resp.json()["errors"][0]["code"]) == (422, "link_code_invalid")
+    refused = [row.details["code"] for row in await _audit(db_session, "conversation_ingest_refused")]
+    assert {"account_already_linked", "link_code_invalid"} <= set(refused)
+    assert await _audit(db_session, "chat_link_code_checked") == []
+
+
+async def test_a_check_needs_an_active_source_and_user_and_cleans_the_name(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    source = await create_source(client, world)
+    code = await link_code(client, world, "member")
+    member = await db_session.get_one(User, world.user("member").id)
+    member.display_name = "Dana\n\u202eWong"
+    await db_session.commit()
+    checked = await check_code(client, world, source, STAFF, code)
+    assert checked.json() == {"user_display_name": "Dana Wong"}
+    member.status = "locked"
+    await db_session.commit()
+    assert (await check_code(client, world, source, STAFF, code)).status_code == 422
+    body = {"lock_version": source["lock_version"], "status": "paused"}
+    await call(client, world, "admin", "PATCH", f"{SOURCES}{source['id']}/", json=body)
+    paused = await check_code(client, world, source, STAFF, code)
+    assert (paused.status_code, paused.json()["errors"][0]["code"]) == (409, "source_paused")
+
+
+async def test_checks_and_links_share_one_limit(client: AsyncClient, world: World) -> None:
+    source = await create_source(client, world)
+    for _n in range(15):
+        assert (await check_code(client, world, source, STAFF, "WRONG")).status_code == 422
+        assert (await use_code(client, world, source, STAFF, "WRONG")).status_code == 422
+    assert (await check_code(client, world, source, STAFF, "WRONG")).status_code == 429
+    assert (await use_code(client, world, source, STAFF, "WRONG")).status_code == 429
 
 
 async def test_tries_are_limited(client: AsyncClient, world: World) -> None:

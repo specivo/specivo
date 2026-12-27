@@ -77,6 +77,13 @@ async def use_code(
     return await call(client, world, bot, "POST", f"{SOURCES}{source['id']}/links/", json=body)
 
 
+async def check_code(
+    client: AsyncClient, world: World, source: dict, account: str, code: str, bot: str = "bot"
+) -> Response:
+    body = {"external_user_id": account, "link_code": code}
+    return await call(client, world, bot, "POST", f"{SOURCES}{source['id']}/links/check/", json=body)
+
+
 async def link(client: AsyncClient, world: World, source: dict, account: str, who: str) -> None:
     resp = await use_code(client, world, source, account, await link_code(client, world, who))
     assert resp.status_code == 200, resp.text

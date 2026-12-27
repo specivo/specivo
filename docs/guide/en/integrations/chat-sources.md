@@ -52,7 +52,8 @@ project.
     ```
 
     The answer holds the `code` and `expires_at`. The code is shown once, works for one chat, and
-    expires after 30 minutes. `access` may be left out: the source's default applies then.
+    expires after 30 minutes. `access` may be left out: the source's default applies then. With
+    `client_id` the chat belongs to that [client](#clients) from the start.
 
 2. The person sends the code to the bot in the chat.
 3. The bot reports the chat with the code, and Specivo creates the conversation. The person who made
@@ -61,6 +62,57 @@ project.
 A code sent to the bot in a chat that is already connected is used up without connecting anything. A
 code also stops working when the person who made it loses **Manage conversations** in the project or
 their account is locked.
+
+## Clients
+
+A client is an organisation your projects work for. A client can have several projects, and a project
+several clients. A chat belongs to one project and, if you like, to one of the project's clients.
+
+People with **Manage clients** in a project add clients to it. There is no page for this yet, so use the
+API:
+
+```bash
+curl -X POST https://specivo.example.com/api/v1/clients/ \
+  -H "Authorization: Bearer $MY_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "Harbour Lines", "projects": [{"key": "ACME", "dedicated": false}]}'
+```
+
+| Call | Purpose |
+|---|---|
+| `GET /api/v1/clients/` | The clients of all your projects. `q` searches the names, `archived=true` includes archived clients |
+| `GET /api/v1/projects/ACME/clients/` | The clients of one project |
+| `PATCH /api/v1/clients/{key}/` with `lock_version` | Change `name` or `notes`, or archive the client with `"archived": true` |
+| `PUT /api/v1/clients/{key}/projects/` with `lock_version` | Replace the client's projects. Projects you cannot see stay linked |
+| `PATCH /api/v1/projects/ACME/conversations/chat/7/` with `client_id` and `lock_version` | Say which client a chat is held with; `null` takes the client off. This needs **Manage conversations** |
+| `PATCH /api/v1/projects/ACME/external-participants/{id}/` with `client_id` | Say which client a person without an account belongs to. This needs **Create and edit meetings** |
+
+- Set `dedicated` when the project exists for this client alone. All issues of the project then count as
+  the client's. In other projects, an issue counts when a message of one of the client's chats is linked
+  to it. A project can be dedicated to one client only.
+- A chat or a person can only get a client of their own project. To choose one, you also need **View
+  issues** there, with issue tracking on.
+- The name must be free in the whole of Specivo, whatever its case. The key in the address is made from the
+  first name and never changes.
+- An archived client keeps its chats, but you cannot choose it any more. Clients cannot be deleted.
+- When you unlink a client from a project, the project's chats no longer show it. Link it again and
+  they do.
+
+### Who sees clients
+
+Everybody who can view a project's issues sees the names of its clients. In a public project that can be
+every signed-in user. Visitors who are not signed in never see clients. The list does not tell whether
+there are chats with a client.
+
+Whoever can open a chat sees the name of its client. Only people who can manage the client read its notes.
+
+To change a client you need **Manage clients** in one of its projects. To link or unlink a project you need
+it in that project too.
+
+!!! note
+    A client is one shared record. Whoever manages clients in *any* of its projects can rename or archive it
+    and read its notes for all of them, also with an API key limited to that project. So link a client
+    to another project only if you trust the people who manage clients there. Only an administrator sees
+    every project of a client.
 
 ## Who is who in a chat
 
@@ -90,7 +142,8 @@ With a link you prove that a chat account is yours:
     the one before.
 
 2. Send the code to the bot from your chat account, in a private message. Others read what you write
-   in a group, and the first account that sends the code gets the link.
+   in a group, and the first account that sends the code gets the link. The bot may show whose code it
+   is and ask you to confirm.
 
 !!! warning
     Never send the bot a code that somebody else gave you. It would link your chat account to *their*
@@ -161,11 +214,15 @@ included, the source does not exist there (404). `{chat}` is the chat's id at th
 | `GET /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | The bot's reading position |
 | `PUT /api/v1/conversation-sources/{id}/chats/{chat}/cursor/` | Move it |
 | `GET /api/v1/conversation-sources/{id}/chats/` | The connected chats |
-| `POST /api/v1/conversation-sources/{id}/links/` | Somebody sent a [link code](#link-your-own-chat-account): `external_user_id` and `link_code`, and if you like `display_name` and `username`. At most 30 calls a minute for each source. The answer has `user_display_name`, the name of the Specivo user the account belongs to now |
+| `POST /api/v1/conversation-sources/{id}/links/` | Somebody sent a [link code](#link-your-own-chat-account): `external_user_id` and `link_code`, and if you like `display_name` and `username`. The answer has `user_display_name`, the name of the Specivo user the account belongs to now |
+| `POST /api/v1/conversation-sources/{id}/links/check/` | The same body, before linking. The answer has only `user_display_name`, the name of the user whose code it is. The code is not used up |
 
-After a link, the bot should repeat `user_display_name` in the private chat where the code was sent, and
-nowhere else, so that somebody who was given another person's code notices it. Send the name as plain
-text, without the platform's formatting: people choose their own display names.
+The bot should ask before it links. It checks the code, shows the name in the private chat where the code
+was sent, and links the account only after the sender says yes. Somebody who was given another person's
+code notices it that way. Ask them to confirm only if they made the code themselves. Send the name as
+plain text, without the platform's formatting, and nowhere else: people choose their own display names.
+
+Checking and linking together may be called 30 times a minute for each source, also with wrong codes.
 
 The conversation's title follows the platform's title until somebody renames the conversation in
 Specivo.

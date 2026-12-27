@@ -228,6 +228,7 @@ class ExternalParticipant(Base, TimestampMixin, ProvenanceMixin):
     __table_args__ = (
         # Not unique: a namesake hidden from the writer gets a row of its own (external_participant_service).
         Index("ix_external_participants_project_name", "project_id", func.lower(text("name"))),
+        Index("ix_external_participants_client_id", "client_id", postgresql_where=text("client_id IS NOT NULL")),
         CheckConstraint("length(btrim(name)) > 0", name="ck_external_participants_name"),
         *provenance_table_args("external_participants"),
     )
@@ -237,6 +238,8 @@ class ExternalParticipant(Base, TimestampMixin, ProvenanceMixin):
     name: Mapped[str] = mapped_column(String(EXTERNAL_NAME_MAX), nullable=False)
     email: Mapped[str | None] = mapped_column(String(EXTERNAL_EMAIL_MAX), nullable=True)
     organisation: Mapped[str | None] = mapped_column(String(EXTERNAL_ORGANISATION_MAX), nullable=True)
+    #: The client the person belongs to; counts only while that client is linked to the project.
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id", ondelete="SET NULL"), nullable=True)
 
 
 class MeetingParticipant(Base, ProvenanceMixin):

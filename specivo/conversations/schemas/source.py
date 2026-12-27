@@ -103,6 +103,9 @@ class ConnectCodeCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     access: ConversationAccess | None = Field(default=None, description="Left out: the source's default access")
+    client_id: int | None = Field(
+        default=None, gt=0, le=2_147_483_647, description="The client the chat is held with: one of the project's"
+    )
 
 
 class ConnectCodeOut(BaseModel):

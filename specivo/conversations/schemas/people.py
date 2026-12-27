@@ -2,11 +2,27 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 TranscriptStatus = Literal["none", "imported", "verified"]
+
+
+class ClientRefOut(BaseModel):
+    """The client of a chat or of an external participant."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    key: str
+    name: str
+    archived_at: datetime | None
+
+    @property
+    def archived(self) -> bool:
+        return self.archived_at is not None
 
 
 class ExternalParticipantOut(BaseModel):
