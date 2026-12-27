@@ -22,6 +22,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
+    model_validator,
 )
 
 EXTERNAL_ID_MAX = 200
@@ -109,10 +110,19 @@ class Sender(_In):
 
 
 class ThreadIn(_In):
-    """The topic or thread a message belongs to."""
+    """The topic or thread a message belongs to, by its id alone.
+
+    A ``title`` is dropped here, whatever it is: many platforms make it of a
+    message's words, and nothing says of which message, so it could not go
+    when that message is deleted or hidden.
+    """
 
     external_id: ExternalId
-    title: StrictStr | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_title(cls, value: Any) -> Any:
+        return {k: v for k, v in value.items() if k != "title"} if isinstance(value, dict) else value
 
 
 class AttachmentIn(_In):

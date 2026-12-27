@@ -109,7 +109,7 @@ Specivo.
 | `text` | Required; empty only for a message with attachments. Line breaks become spaces and invisible characters are removed. Text over 10,000 characters is cut, and the result says `truncated` |
 | `text_origin` | `typed` (default), `transcription`, `caption` or `system` |
 | `reply_to_external_id` | The message this one answers. It may arrive later |
-| `thread` | The topic the message belongs to: `external_id`, and `title` if you know it. The latest message with a title names the thread. If your platform has no thread names and you take one from a message's text, send it only with that message: it is removed when the message is deleted, and sending it again brings it back |
+| `thread` | The topic the message belongs to: `external_id`. A `title` is ignored and not stored, because platforms often make it of a message's words, which would then stay after that message is deleted |
 | `attachments` | Up to 20 descriptions of attached files. Specivo does not take the files |
 
 An attachment has a `kind` (`voice`, `audio`, `video`, `photo`, `document`, `sticker` or `other`)
@@ -200,8 +200,7 @@ any more, because they could bring the hidden words back.
 
 - `purge`: the text is deleted for good and the message reads `[deleted]`. Its earlier texts in the
   history, its attachments and its reactions go too, and so does text that was hidden in it. The
-  message keeps its number, time and sender, and answers to it stay. A thread title that came with
-  it is removed; the next message with a title names the thread again.
+  message keeps its number, time and sender, and answers to it stay.
 - `hide`: the message reads `[redacted]`. A signed-in administrator of the project or of Specivo can
   still read the text in the history of what was hidden.
 
@@ -218,7 +217,7 @@ A deleted message does not come back, whatever the source sends later. Backups m
 deletion still hold the text until they expire.
 
 Hiding text in a message, a part of it or all of it, also hides the names and texts of all its
-attachments and removes a thread title that came with it.
+attachments.
 
 ## What is recorded
 

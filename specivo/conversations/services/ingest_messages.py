@@ -73,7 +73,7 @@ async def _new(batch: Batch, out: EventOut, event: MessageEvent) -> EventOut:
     session, chat = batch.session, batch.conversation
     number = await conversation_service.take_numbers(session, chat, 1)
     speaker_id = await _speaker(batch, event)
-    thread_id = await thread_of(batch, event.thread, event.occurred_at, number)
+    thread_id = await thread_of(batch, event.thread)
     text, truncated = chat_text.clean_and_cut(event.text)
     passage_id = uuid7_at(event.occurred_at)
     key = Key(passage_id, number, event.version, STATE_LIVE)
@@ -123,7 +123,7 @@ async def _update(batch: Batch, out: EventOut, event: MessageEvent, key: Key) ->
     passage.truncated = text_cut or file_cut
     passage.text_origin, passage.source_version = event.text_origin, event.version
     old_speaker_id, passage.speaker_id = passage.speaker_id, await _speaker(batch, event)
-    passage.thread_id = await thread_of(batch, event.thread, event.occurred_at, passage.number)
+    passage.thread_id = await thread_of(batch, event.thread)
     if passage.reply_to_external_id != event.reply_to_external_id:
         passage.reply_to_external_id, passage.reply_to_number = event.reply_to_external_id, None
     await session.flush()
