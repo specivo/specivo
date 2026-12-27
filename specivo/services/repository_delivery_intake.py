@@ -15,7 +15,8 @@ import logging
 import math
 import re
 from collections.abc import Iterable
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, func, or_, select, update
@@ -147,18 +148,21 @@ def _prune_commit(commit: Any) -> Any:
 def other_repository(provider: ForgeProvider, integration: RepositoryIntegration, payload: dict) -> str | None:
     """Why *payload* is not about the integration's repository as it is now, or None when it is.
 
-    A missing or different repository name (case ignored) is another
-    repository; so is a repository id that differs from the verified one
-    when both are known. The endpoint asks it of a new delivery, and issue
+    When the forge's repository id is known on both sides, it decides: the same
+    id under another name is the repository renamed (``issue_mirror.rename``
+    follows it). Else a missing or different repository name (case ignored) is
+    another repository. The endpoint asks it of a new delivery, and issue
     processing asks it again, since the address may change while a delivery waits.
     """
     from specivo.hooks.providers.base import repository_id
 
     repo = provider.repo_full_name(payload)
-    if repo is None or repo.lower() != integration.repo_full_name.lower():
-        return f"The payload names repository {repo or '(none)'}, not {integration.repo_full_name}."
     repo_id = repository_id(payload)
-    if integration.external_repo_id is not None and repo_id is not None and repo_id != integration.external_repo_id:
+    ids_known = integration.external_repo_id is not None and repo_id is not None
+    same_id = ids_known and repo_id == integration.external_repo_id
+    if repo is None or (repo.lower() != integration.repo_full_name.lower() and not same_id):
+        return f"The payload names repository {repo or '(none)'}, not {integration.repo_full_name}."
+    if ids_known and not same_id:
         return (
             f"The payload names repository id {repo_id}, not the connected repository's {integration.external_repo_id}."
         )
@@ -183,6 +187,35 @@ def _reads_issue(integration: RepositoryIntegration, event: str) -> bool:
     return get_provider(integration.provider).event_kind(event) == KIND_ISSUE
 
 
+@dataclass(frozen=True, slots=True)
+class RepositoryFacts:
+    """What a verified delivery says about the connected repository, None for what it does not say.
+
+    ``external_id`` (from a ping or an issues delivery) is kept if none is
+    stored yet; ``private`` (any delivery's ``repository.private``) replaces
+    the stored value; ``named_at`` (when the forge last changed a repository
+    named as the integration names it) moves ``external_repo_named_at`` forward.
+    """
+
+    external_id: str | None = None
+    private: bool | None = None
+    named_at: datetime | None = None
+
+    def values(self) -> dict[str, Any]:
+        """The columns of the integration to update."""
+        values: dict[str, Any] = {}
+        if self.external_id is not None:
+            values["external_repo_id"] = func.coalesce(RepositoryIntegration.external_repo_id, self.external_id)
+        if self.private is not None:
+            values["external_repo_private"] = self.private
+        if self.named_at is not None:
+            # GREATEST leaves NULLs out.
+            values["external_repo_named_at"] = func.greatest(
+                RepositoryIntegration.external_repo_named_at, self.named_at
+            )
+        return values
+
+
 async def record_delivery(
     session: AsyncSession,
     integration: RepositoryIntegration,
@@ -193,8 +226,7 @@ async def record_delivery(
     payload: dict[str, Any] | None,
     detail: str | None = None,
     reason: str | None = None,
-    repo_id: str | None = None,
-    repo_private: bool | None = None,
+    repository: RepositoryFacts | None = None,
 ) -> int | None:
     """Insert the delivery; returns its row id, or None when the delivery id was seen before.
 
@@ -202,10 +234,8 @@ async def record_delivery(
     unjudged while it waited (the backlog was full, mirroring was off), is
     accepted again, with its payload and its retry counters started over.
 
-    Also marks the integration as having received a delivery now, in the same
-    ``UPDATE``: *repo_id* (the forge's repository id of a verified ping or
-    issues delivery) is kept if none is stored yet, and *repo_private* (any
-    verified delivery's ``repository.private``) replaces the stored value.
+    Also marks the integration as having received a delivery now, and stores
+    the *repository* facts of a verified delivery, in the same ``UPDATE``.
     """
     now = utcnow()
     accepted = status == DELIVERY_ACCEPTED
@@ -265,10 +295,8 @@ async def record_delivery(
         ).scalar_one_or_none()
     if row_id is not None:
         values: dict[str, Any] = {"last_delivery_at": now}
-        if repo_id is not None:
-            values["external_repo_id"] = func.coalesce(RepositoryIntegration.external_repo_id, repo_id)
-        if repo_private is not None:
-            values["external_repo_private"] = repo_private
+        if repository is not None:
+            values |= repository.values()
         await session.execute(
             update(RepositoryIntegration)
             .where(RepositoryIntegration.id == integration.id)

@@ -105,6 +105,20 @@ class PullRequestEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class ForgeIssueRef:
+    """The other end of a transfer: an issue in another repository, as the payload names it.
+
+    ``repo_full_name`` is None unless it looks like ``owner/repository``.
+    """
+
+    external_id: str
+    number: int
+    repo_full_name: str | None
+    repo_id: str | None
+    repo_private: bool | None
+
+
+@dataclass(frozen=True, slots=True)
 class ForgeIssueEvent:
     """An issue as one ``issues`` event describes it, in the forge's own words, nothing cleaned yet.
 
@@ -113,6 +127,10 @@ class ForgeIssueEvent:
     integration's host, and ``html_url`` is only compared, never stored.
     ``external_id`` is the forge's issue id (not the number people see) as
     text; ``repo_id`` the repository's id as text, when the payload names one.
+
+    ``title_from`` and ``body_from`` are the texts before an edit, None when
+    the event did not change them. ``moved_to`` is where a transferred issue
+    went, ``moved_from`` where an issue opened by a transfer came from.
     """
 
     action: str
@@ -129,6 +147,12 @@ class ForgeIssueEvent:
     repo_full_name: str | None
     repo_id: str | None
     repo_private: bool | None
+    created_at: datetime | None = None
+    state_reason: str | None = None
+    title_from: str | None = None
+    body_from: str | None = None
+    moved_to: ForgeIssueRef | None = None
+    moved_from: ForgeIssueRef | None = None
 
 
 def repository_id(payload: Any) -> str | None:
@@ -145,6 +169,11 @@ def repository_private(payload: Any) -> bool | None:
         return None
     value = dict_at(payload, "repository").get("private")
     return value if isinstance(value, bool) else None
+
+
+def repository_updated_at(payload: Any) -> datetime | None:
+    """``repository.updated_at`` of a payload: when the forge last changed the repository; None when it does not say."""
+    return timestamp(dict_at(payload, "repository").get("updated_at")) if isinstance(payload, dict) else None
 
 
 class ForgeProvider(Protocol):

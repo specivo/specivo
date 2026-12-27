@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.utils import utcnow
 from specivo.models.lookups import Tracker
 from specivo.models.project import Project
 from specivo.models.repository import ISSUES_EVENT, RepositoryIntegration
@@ -110,6 +111,23 @@ def provider_check(provider: str, settings: RepositorySettings) -> None:
     block = settings.issue_mirror
     if block is not None and block.enabled and not supports_mirroring(provider):
         raise ValidationError(_("Issues of this provider cannot be mirrored yet."), field=f"{_FIELD}.enabled")
+
+
+def mark_turned_on(
+    integration: RepositoryIntegration, old: IssueMirrorSettings | None, new: IssueMirrorSettings | None
+) -> None:
+    """Remember when a save turned mirroring on (``issue_mirror_since``); nothing while it is off."""
+    is_on = new is not None and new.enabled
+    if not is_on:
+        integration.issue_mirror_since = None
+    elif old is None or not old.enabled or integration.issue_mirror_since is None:
+        integration.issue_mirror_since = utcnow()
+
+
+def restart(integration: RepositoryIntegration) -> None:
+    """Another repository is connected now: what was opened there before is not new."""
+    if integration.issue_mirror_since is not None:
+        integration.issue_mirror_since = utcnow()
 
 
 async def check_on_save(

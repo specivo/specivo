@@ -124,14 +124,15 @@ async def connect(
     *,
     mirror_block: dict[str, Any] | None = None,
     provider: str = "github",
+    repo: str = REPO,
     expect: int = 201,
 ) -> RepositoryIntegration | dict:
     """Connect the repository through the API; the integration (its secret kept in ``world.secrets``)."""
     target = project or world.project
     body = {
         "provider": provider,
-        "repo_full_name": REPO,
-        "repo_url": f"https://forge.example.com/{REPO}",
+        "repo_full_name": repo,
+        "repo_url": f"https://forge.example.com/{repo}",
         "settings": {"issue_mirror": block(world) if mirror_block is None else mirror_block},
     }
     resp = await client.post(repositories_path(target), json=body, headers=world.headers)
@@ -178,6 +179,8 @@ async def deliver(
     # Start a fresh savepoint after the endpoint's row: a rollback in processing
     # must not take the row with it, as it cannot in production.
     await db.commit()
+    # A worker task reads the integration in a session of its own.
+    await db.refresh(integration)
     result = await process_delivery(db, queued[-1])
     await db.commit()
     await reload_expired(db)

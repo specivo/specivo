@@ -206,9 +206,11 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
     if (integration.provider, integration.repo_full_name, integration.repo_url) == (old_provider, old_name, old_url):
         return _ADDRESS_SAME
     # Another address: what deliveries told about the old one no longer holds.
-    integration.external_repo_id = None
+    integration.external_repo_id = integration.external_repo_named_at = None
     integration.external_repo_private = None
     same_repository = integration.provider == old_provider and integration.repo_full_name.lower() == old_name.lower()
+    if not same_repository:
+        mirror_settings.restart(integration)
     return _ADDRESS_URL if same_repository else _ADDRESS_REPOSITORY
 
 
@@ -429,6 +431,8 @@ class RepositoryIntegrationService:
             if project is None:  # pragma: no cover - the route found the project
                 raise NotFoundError("Project not found")
             await mirror_settings.check_on_save(session, integration, project, new, actor=actor, git=git)
+        mirror_settings.mark_turned_on(integration, old, new)
+        await session.flush()
         await mirror_settings.audit_change(session, integration, old, new, actor=actor, request=request)
 
     async def _audit_provider_change(
@@ -471,7 +475,7 @@ class RepositoryIntegrationService:
         raw_secret = generate_secret()
         integration.secret_encrypted = secret_box.encrypt(raw_secret, REPO_INTEGRATION_SECRET_PURPOSE)
         # Whoever held the old secret could have sent a ping naming another repository id.
-        integration.external_repo_id = None
+        integration.external_repo_id = integration.external_repo_named_at = None
         await session.flush()
         await session.refresh(integration)
         logger.info("Repository integration %d secret rotated", integration.id)

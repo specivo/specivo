@@ -137,6 +137,12 @@ class RepositoryIntegration(Base, TimestampMixin):
     external_repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # ``repository.private`` of the latest verified delivery; None before the first one.
     external_repo_private: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # The forge's update time of the repository in the latest delivery that named
+    # it as ``repo_full_name``: only a later delivery may rename the connection.
+    external_repo_named_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When issue mirroring was last turned on, or the repository changed while it
+    # was on: a change to an issue opened before that does not create it.
+    issue_mirror_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     def __repr__(self) -> str:
         return f"<RepositoryIntegration id={self.id} provider={self.provider} repo={self.repo_full_name!r}>"

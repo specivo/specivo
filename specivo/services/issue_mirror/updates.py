@@ -1,0 +1,273 @@
+"""Later changes of a mirrored forge issue: edited, closed, reopened, deleted (transfers: :mod:`.transfers`).
+
+The link row is locked first, then the issue. What an event may do:
+
+- **An older event does nothing.** Its ``updated_at`` is compared with the
+  link's ``provider_updated_at``. A newer one is a full picture of the forge
+  issue, so its title, body and state count whatever its action is: events in
+  any order end in the same state. GitHub's times have whole seconds; of an
+  event of the same second only what its action names counts (an edit whose
+  text before is the latest one known, a close, a reopening).
+- **A field changed in Specivo is kept.** The title and body replace the
+  issue's only while the issue still holds what was last taken from the forge
+  (:mod:`.applied`); else the link remembers that they differ.
+- **Text from a private repository stays out of a public issue**: it is kept
+  back like a field changed in Specivo.
+- **Closing and reopening add a comment.** The Specivo status never changes.
+- **Deletion marks the link** and adds a comment; the Specivo issue stays.
+
+Edits go through ``IssueService`` as ``$git``, with the same text treatment
+as a new issue (:mod:`.text`), and mention nobody.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sqlalchemy import select
+
+from specivo.core.constants import GIT_LOGIN
+from specivo.core.exceptions import ValidationError
+from specivo.models.issue import Issue
+from specivo.models.issue_mirror import LINK_DELETED_ON_FORGE, LINK_LINKED, LINK_TRANSFERRED, MirroredIssue
+from specivo.models.journal import Journal, JournalDetail
+from specivo.models.project import Project
+from specivo.models.repository import DELIVERY_PROCESSED
+from specivo.models.user import User
+from specivo.services.issue_mirror import applied as mirror_applied
+from specivo.services.issue_mirror import intake, interim, notes
+from specivo.services.issue_mirror.text import issue_url
+from specivo.services.issue_mirror.work import FoundLink, MirrorWork, git_and_project, lock_issue, set_source_ref
+from specivo.services.repository_delivery_result import ProcessResult
+
+logger = logging.getLogger(__name__)
+
+REASON_UPDATED = "updated"
+REASON_UNCHANGED = "unchanged"
+REASON_OLDER_EVENT = "older_event"
+REASON_KEPT = "changed_in_specivo"
+REASON_ISSUE_DELETED = "issue_deleted"
+
+_STATES = (notes.STATE_OPEN, notes.STATE_CLOSED)
+
+
+def done(detail: str, reason: str) -> ProcessResult:
+    """A finished delivery: its payload is dropped."""
+    return ProcessResult(DELIVERY_PROCESSED, detail, reason=reason, clear_payload=True)
+
+
+def issue_deleted(work: MirrorWork) -> ProcessResult:
+    return done(
+        f"{work.ref} was mirrored before and its issue was deleted; it is not created again.", REASON_ISSUE_DELETED
+    )
+
+
+async def apply_change(work: MirrorWork, found: FoundLink) -> ProcessResult:
+    """Apply an event that is not ``opened`` to its locked link and issue (module docstring)."""
+    from specivo.services.issue_mirror import transfers
+
+    if work.event.action == intake.ACTION_TRANSFERRED:
+        return await transfers.follow_event(work, found)
+    if found.link.issue_id is None:
+        return issue_deleted(work)
+    if found.direct:
+        await adopt(work, found.link)
+    if work.event.action == intake.ACTION_DELETED:
+        return await _deleted(work, found)
+    return await _changed(work, found.link)
+
+
+async def adopt(work: MirrorWork, link: MirroredIssue) -> None:
+    """Let the integration follow *link* when nobody does.
+
+    That is after its repository was disconnected and connected again, or
+    when the repository the issue was transferred to is connected now.
+    """
+    gone = bool((link.applied or {}).get(mirror_applied.GONE))
+    arrived = link.link_state == LINK_TRANSFERRED and not gone
+    if link.integration_id is not None and not arrived:
+        return
+    integration = work.integration
+    old_name = link.repo_full_name
+    link.integration_id = integration.id
+    link.repo_full_name = integration.repo_full_name
+    link.external_repo_id = work.event.repo_id or link.external_repo_id
+    if arrived:
+        link.link_state = LINK_LINKED
+    if link.issue_id is not None:
+        link.external_url = issue_url(link.host, link.repo_full_name, link.external_number)
+        if old_name.lower() != link.repo_full_name.lower():
+            ref = f"{link.repo_full_name}#{link.external_number}"
+            await set_source_ref(work.session, link.issue_id, link.provider, ref)
+
+
+async def _deleted(work: MirrorWork, found: FoundLink) -> ProcessResult:
+    link = found.link
+    # A transferred issue is gone from its old repository; that is not a deletion.
+    if not found.direct or link.link_state in (LINK_DELETED_ON_FORGE, LINK_TRANSFERRED):
+        await work.session.flush()
+        return done(f"{work.ref} is already marked as gone.", REASON_UNCHANGED)
+    link.link_state = LINK_DELETED_ON_FORGE
+    issue = await lock_issue(work.session, link)
+    if issue is None:  # pragma: no cover - the locked link names it
+        return issue_deleted(work)
+    await comment(work, issue, notes.deleted_note(link))
+    return done(f"{work.ref} was deleted on the forge; the issue stays.", REASON_UPDATED)
+
+
+async def _changed(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
+    """An edit, a close or a reopening: take over what is newer than the link knows."""
+    event = work.event
+    known = link.provider_updated_at
+    if event.updated_at is None or (known is not None and event.updated_at < known):
+        await work.session.flush()
+        return done(f"The change of {work.ref} is older than what is already known.", REASON_OLDER_EVENT)
+    same_second = known is not None and event.updated_at == known
+    issue = await lock_issue(work.session, link)
+    if issue is None:  # pragma: no cover - the locked link names it
+        return issue_deleted(work)
+    link.provider_updated_at = event.updated_at
+    state = event.state if not same_second or event.action != intake.ACTION_EDITED else None
+    note = _follow_state(link, state, event.state_reason)
+    incoming = _same_second_texts(work, link) if same_second else work.texts(link)
+    return await _take_over(work, link, issue, incoming, note)
+
+
+def _same_second_texts(work: MirrorWork, link: MirroredIssue) -> dict[str, str | None]:
+    """The fields an edit of the same second changed, when the text before is the latest known."""
+    if work.event.action != intake.ACTION_EDITED:
+        return {}
+    latest = (link.applied or {}).get(mirror_applied.LATEST) or {}
+    before = mirror_applied.fingerprints(work.texts_before(link))
+    now = work.texts(link)
+    return {name: now[name] for name, text_before in before.items() if text_before == latest.get(name)}
+
+
+def _follow_state(link: MirroredIssue, state: str | None, reason: str | None) -> str | None:
+    """Remember the forge state; the comment about it when it changed."""
+    if state not in _STATES or state == link.external_state:
+        return None
+    was = link.external_state
+    link.external_state = state
+    if state == notes.STATE_OPEN and was != notes.STATE_CLOSED:
+        return None
+    return notes.state_note(link, state, reason)
+
+
+async def _take_over(
+    work: MirrorWork, link: MirroredIssue, issue: Issue, incoming: dict[str, str | None], note: str | None
+) -> ProcessResult:
+    """Write the fields of *incoming* the team did not change, and *note*, in one history entry."""
+    wanted, kept = await _compare(work, link, issue, incoming)
+    if wanted and await _held_back(work, issue):
+        kept, wanted = [*kept, *wanted], {}
+    if wanted and not await _write(work, issue, wanted, note):
+        kept, wanted = [*kept, *wanted], {}
+    elif wanted:
+        note = None
+        _remember(link, mirror_applied.TAKEN, mirror_applied.fingerprints(wanted))
+    if note is not None:
+        await comment(work, issue, note)
+    await work.session.flush()
+    return _outcome(work, issue, wanted, kept, noted=work.event.action != intake.ACTION_EDITED)
+
+
+async def _compare(
+    work: MirrorWork, link: MirroredIssue, issue: Issue, incoming: dict[str, str | None]
+) -> tuple[dict[str, str | None], list[str]]:
+    """The fields to write, and the ones changed in Specivo; the link learns the newest forge values."""
+    if not incoming:
+        return {}, []
+    current = {name: mirror_applied.fingerprint(getattr(issue, name)) for name in incoming}
+    latest = mirror_applied.fingerprints(incoming)
+    taken = (link.applied or {}).get(mirror_applied.TAKEN)
+    if taken is None:
+        taken = await _never_edited(work, issue, current)
+    # A value the team typed that is also the forge's, now or before this event, counts as taken from there.
+    before = (link.applied or {}).get(mirror_applied.LATEST) or {}
+    same = {name: value for name, value in current.items() if value in (latest[name], before.get(name))}
+    taken = {**taken, **same}
+    _remember(link, mirror_applied.LATEST, latest)
+    _remember(link, mirror_applied.TAKEN, taken)
+    changed = [name for name in incoming if latest[name] != current[name]]
+    wanted = {name: incoming[name] for name in changed if taken.get(name) == current[name]}
+    return wanted, [name for name in changed if name not in wanted]
+
+
+def _remember(link: MirroredIssue, key: str, prints: dict[str, str]) -> None:
+    """Merge *prints* into ``applied[key]``; the column is only written when something changed."""
+    applied = dict(link.applied or {})
+    merged = {**(applied.get(key) or {}), **prints}
+    if applied.get(key) != merged:
+        link.applied = {**applied, key: merged}
+
+
+async def _never_edited(work: MirrorWork, issue: Issue, current: dict[str, str]) -> dict[str, str]:
+    """The baseline of an issue mirrored before fingerprints were kept: the fields its history never changed."""
+    rows = await work.session.scalars(
+        select(JournalDetail.prop_key)
+        .join(Journal, Journal.id == JournalDetail.journal_id)
+        .join(User, User.id == Journal.user_id)
+        .where(
+            Journal.issue_id == issue.id,
+            # $git's own entry is the description the issue was created with.
+            User.login != GIT_LOGIN,
+            JournalDetail.property == "attr",
+            JournalDetail.prop_key.in_(current),
+        )
+        .distinct()
+    )
+    edited = set(rows)
+    return {name: value for name, value in current.items() if name not in edited}
+
+
+async def _held_back(work: MirrorWork, issue: Issue) -> bool:
+    """Whether the text comes from a private repository and the issue is open to everybody."""
+    if issue.is_private or not work.repository_private:
+        return False
+    project = await work.session.get(Project, issue.project_id)
+    return project is None or interim.forced_private(repository_private=True, project_public=bool(project.is_public))
+
+
+async def _write(work: MirrorWork, issue: Issue, wanted: dict[str, str | None], note: str | None) -> bool:
+    """Update the issue as ``$git``; False when the rules of the issue's status refuse the change."""
+    from specivo.schemas.issue import IssueUpdate
+    from specivo.services.issue_service import IssueService
+
+    git, _project = await git_and_project(work.session, work.integration)
+    # None means "unchanged" there: an emptied body is an empty text.
+    values: dict[str, Any] = {name: value or "" for name, value in wanted.items()}
+    data = IssueUpdate(lock_version=issue.lock_version, **values)
+    try:
+        await IssueService().update_with_journal(work.session, issue, data, git, notes=note)
+    except ValidationError as exc:
+        # Checked before anything is written: a field that is read-only in this status, for one.
+        logger.info("Issue %d keeps its text: %s", issue.id, exc.message)
+        return False
+    return True
+
+
+async def comment(work: MirrorWork, issue: Issue, note: str) -> None:
+    """Add *note* to *issue* as ``$git``."""
+    from specivo.services.journal_service import JournalService
+
+    git, _project = await git_and_project(work.session, work.integration)
+    await JournalService().add_comment(work.session, issue, git, note)
+
+
+def _outcome(
+    work: MirrorWork, issue: Issue, wanted: dict[str, str | None], kept: list[str], *, noted: bool
+) -> ProcessResult:
+    parts = []
+    if wanted:
+        parts.append(f"Updated the {' and '.join(wanted)} from {work.ref}.")
+    if kept:
+        parts.append(f"The {' and '.join(kept)} of {work.ref} changed, but the issue keeps its own.")
+    if not parts:
+        parts.append(f"{work.ref} was {work.event.action}." if noted else f"Nothing to change for {work.ref}.")
+    reason = REASON_UPDATED if wanted else REASON_KEPT if kept else REASON_UNCHANGED
+    result = done(" ".join(parts), reason)
+    if wanted.get(mirror_applied.DESCRIPTION):
+        result.mirrored_images = (work.integration.id, issue.description or "")
+    return result

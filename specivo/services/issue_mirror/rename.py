@@ -1,0 +1,146 @@
+"""Follow a repository renamed (or moved to another owner) on the forge.
+
+A connected repository is recognised by the forge's id, so its deliveries are
+accepted under a new name (``repository_delivery_intake.other_repository``).
+Before such a delivery is processed the integration takes the new name and
+address, and so do its mirrored issues; ``issue_source_refs`` gets the new
+``owner/repo#8`` and keeps the old one as an alias.
+
+Deliveries can arrive late. Only one whose ``repository.updated_at`` is newer
+than the latest delivery that used the current name
+(``external_repo_named_at``) renames anything, so an old name never returns.
+
+When another connection of the project already has the new name, this one
+keeps the old name and goes on working by id; the delivery log says so.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sqlalchemy import Text, case, cast, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.hooks.providers import get_provider, provider_label
+from specivo.hooks.providers.base import repository_id, repository_updated_at
+from specivo.hooks.repo_url import is_repo_full_name, renamed_url
+from specivo.models.issue_mirror import MirroredIssue
+from specivo.models.issue_source_ref import IssueSourceRef
+from specivo.models.repository import RepositoryIntegration
+from specivo.services.issue_mirror.text import mirror_host
+
+logger = logging.getLogger(__name__)
+
+
+async def follow_rename(
+    session: AsyncSession, integration: RepositoryIntegration, payload: dict[str, Any]
+) -> str | None:
+    """Give *integration* the name the payload uses for its repository; what to add to the delivery log, or None."""
+    new_name = _new_name(integration, payload)
+    named_at = repository_updated_at(payload)
+    if new_name is None or named_at is None:
+        return None
+    if integration.external_repo_named_at is not None and named_at <= integration.external_repo_named_at:
+        return None
+    old_name = integration.repo_full_name
+    new_url = renamed_url(integration.repo_url, old_name, new_name)
+    if new_url is None:
+        logger.warning("Repository %d was renamed, but its address does not hold its name", integration.id)
+        return None
+    stmt = (
+        update(RepositoryIntegration)
+        .where(
+            RepositoryIntegration.id == integration.id,
+            RepositoryIntegration.repo_full_name == old_name,
+            or_(
+                RepositoryIntegration.external_repo_named_at.is_(None),
+                RepositoryIntegration.external_repo_named_at < named_at,
+            ),
+        )
+        .values(repo_full_name=new_name, repo_url=new_url, external_repo_named_at=named_at)
+        .returning(RepositoryIntegration.id)
+        .execution_options(synchronize_session=False)
+    )
+    try:
+        async with session.begin_nested():
+            renamed = (await session.execute(stmt)).scalar_one_or_none()
+    except IntegrityError:
+        logger.warning("Repository %d was renamed to a name another connection of its project has", integration.id)
+        return f"The repository is now called {new_name}, which another connection of this project already has."
+    await session.refresh(integration)
+    if renamed is None:
+        # Another delivery followed it a moment ago, or someone changed the address.
+        return None
+    await _rename_links(session, integration, old_name)
+    logger.info("Repository %d renamed on the forge: %s is now %s", integration.id, old_name, new_name)
+    return f"The repository was renamed from {old_name} to {new_name}."
+
+
+def _new_name(integration: RepositoryIntegration, payload: dict[str, Any]) -> str | None:
+    """The payload's repository name when it is the connected repository, by id, under another name."""
+    known_id = integration.external_repo_id
+    if known_id is None or repository_id(payload) != known_id:
+        return None
+    name = get_provider(integration.provider).repo_full_name(payload)
+    if name is None or name.lower() == integration.repo_full_name.lower() or not is_repo_full_name(name):
+        return None
+    # Only GitLab nests groups.
+    return name if integration.provider == "gitlab" or name.count("/") == 1 else None
+
+
+async def _rename_links(session: AsyncSession, integration: RepositoryIntegration, old_name: str) -> None:
+    """The mirrored issues of the repository under its new name, in three statements whatever their number."""
+    host = mirror_host(integration.provider, integration.repo_url)
+    if host is None:  # pragma: no cover - the address was built from one that has a host
+        return
+    name, provider = integration.repo_full_name, integration.provider
+    number = cast(MirroredIssue.external_number, Text)
+    links = (
+        MirroredIssue.integration_id == integration.id,
+        func.lower(MirroredIssue.repo_full_name) == old_name.lower(),
+    )
+    new_ref = literal(f"{name}#", Text).concat(number)
+    refs = select(
+        MirroredIssue.issue_id,
+        literal(provider),
+        new_ref,
+        literal(f"{provider_label(provider)} {name}#", Text).concat(number),
+        literal(True),
+    ).where(*links, MirroredIssue.issue_id.is_not(None))
+    # The old numbers become aliases before the rows lose the old name.
+    old_refs = select(MirroredIssue.issue_id, literal(f"{old_name}#", Text).concat(number).label("ref")).where(
+        *links, MirroredIssue.issue_id.is_not(None)
+    )
+    old = old_refs.subquery()
+    await session.execute(
+        update(IssueSourceRef)
+        .where(
+            IssueSourceRef.issue_id == old.c.issue_id,
+            IssueSourceRef.source_system == provider,
+            func.lower(IssueSourceRef.ref) == func.lower(old.c.ref),
+        )
+        .values(is_primary=False)
+        .execution_options(synchronize_session=False)
+    )
+    insert = pg_insert(IssueSourceRef).from_select(["issue_id", "source_system", "ref", "label", "is_primary"], refs)
+    await session.execute(
+        insert.on_conflict_do_update(constraint="uq_issue_source_refs_issue_system_ref", set_={"is_primary": True})
+    )
+    await session.execute(
+        update(MirroredIssue)
+        .where(*links)
+        .values(
+            repo_full_name=name,
+            # A deleted issue's link has no address, and gets none.
+            external_url=case(
+                (
+                    MirroredIssue.external_url.is_not(None),
+                    literal(f"https://{host}/{name}/issues/", Text).concat(number),
+                )
+            ),
+        )
+        .execution_options(synchronize_session=False)
+    )

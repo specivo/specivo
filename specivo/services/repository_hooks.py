@@ -216,6 +216,7 @@ async def _attempt(
     recorded (a failure, a wait) or the row moved on (result None).
     """
     from specivo.services import repository_delivery_retry as retry
+    from specivo.services.issue_mirror.rename import follow_rename
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
     delivery_event = delivery.event
@@ -236,7 +237,10 @@ async def _attempt(
     # The handler runs in a savepoint, so a failure is undone while the row stays locked.
     handler = await session.begin_nested()
     try:
+        renamed = await follow_rename(session, integration, again.payload or {})
         result = await _dispatch(session, integration, delivery_event, again.payload or {})
+        if renamed:
+            result.detail = f"{renamed} {result.detail}"
         await handler.commit()
     except retry.DeliveryDeferred as wait:
         # Undo the work, then give the row back until the window opens (or drop it).

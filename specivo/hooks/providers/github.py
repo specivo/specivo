@@ -16,6 +16,7 @@ from specivo.hooks.providers.base import (
     PR_BODY_MAX_LENGTH,
     PR_TITLE_MAX_LENGTH,
     ForgeIssueEvent,
+    ForgeIssueRef,
     PullRequestEvent,
     PushEvent,
     SignatureError,
@@ -38,6 +39,7 @@ from specivo.hooks.providers.base import (
     timestamp,
     web_url,
 )
+from specivo.hooks.repo_url import is_repo_full_name
 
 #: GitHub's ``author_association`` values for people with a role in the repository.
 _COLLABORATOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
@@ -316,6 +318,32 @@ class GitHubShapedPayloads:
 #: The longest title and body read from an issue payload; the mirror cuts them further.
 _ISSUE_TITLE_MAX_LENGTH = 1024
 _ISSUE_BODY_MAX_LENGTH = 1024 * 1024
+#: ``mirrored_issues.external_id`` and ``external_repo_id`` hold this many characters.
+_FORGE_ID_MAX_LENGTH = 64
+
+
+def _text_before(changes: dict[str, Any], field: str, limit: int) -> str | None:
+    """``changes.<field>.from`` of an edit; None when the edit did not change *field*."""
+    if not isinstance(changes.get(field), dict):
+        return None
+    return cut_text(changes[field].get("from"), limit)
+
+
+def _issue_ref(changes: dict[str, Any], which: str) -> ForgeIssueRef | None:
+    """The *which* (``new`` or ``old``) issue and repository of a transfer; None unless both are named."""
+    issue, repo = dict_at(changes, f"{which}_issue"), dict_at(changes, f"{which}_repository")
+    external_id, number = forge_id_or_none(issue.get("id")), int_or_none(issue.get("number"))
+    if external_id is None or number is None or not repo or len(str(external_id)) > _FORGE_ID_MAX_LENGTH:
+        return None
+    name = str_or_none(repo.get("full_name"))
+    repo_id = repository_id({"repository": repo})
+    return ForgeIssueRef(
+        external_id=str(external_id),
+        number=number,
+        repo_full_name=name if name is not None and is_repo_full_name(name) else None,
+        repo_id=repo_id if repo_id is None or len(repo_id) <= _FORGE_ID_MAX_LENGTH else None,
+        repo_private=repository_private({"repository": repo}),
+    )
 
 
 class GitHubProvider(GitHubShapedPayloads):
@@ -339,6 +367,7 @@ class GitHubProvider(GitHubShapedPayloads):
             return None
         user = dict_at(issue, "user")
         login = _login(user)
+        changes = dict_at(payload, "changes")
         is_bot = user.get("type") == "Bot" or (login or "").endswith("[bot]")
         return ForgeIssueEvent(
             action=action[:50],
@@ -355,6 +384,12 @@ class GitHubProvider(GitHubShapedPayloads):
             repo_full_name=self.repo_full_name(payload),
             repo_id=repository_id(payload),
             repo_private=repository_private(payload),
+            created_at=timestamp(issue.get("created_at")),
+            state_reason=str_or_none(issue.get("state_reason")),
+            title_from=_text_before(changes, "title", _ISSUE_TITLE_MAX_LENGTH),
+            body_from=_text_before(changes, "body", _ISSUE_BODY_MAX_LENGTH),
+            moved_to=_issue_ref(changes, "new"),
+            moved_from=_issue_ref(changes, "old"),
         )
 
     def verify(self, headers: Mapping[str, str], raw_body: bytes, secret: str) -> None:

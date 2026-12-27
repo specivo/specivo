@@ -127,6 +127,22 @@ async def test_every_link_of_the_row_opens_a_new_tab_without_an_opener(
         assert 'rel="noopener noreferrer"' in anchor
 
 
+@pytest.mark.parametrize(
+    ("state", "note", "links"),
+    [
+        ("transferred", "Transferred on GitHub to a repository not connected here.", 2),
+        ("deleted_on_forge", "Deleted on GitHub. This issue stays.", 1),
+    ],
+)
+async def test_a_transferred_or_deleted_github_issue_says_so(
+    admin_client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch, state: str, note: str, links: int
+) -> None:
+    _serve(monkeypatch, _link(state=state))
+    row = _section(await _issue_page(admin_client, world))
+    assert note in row
+    assert len(re.findall(r"<a ", row)) == links
+
+
 async def test_a_link_whose_issue_was_deleted_shows_the_number_without_links(
     admin_client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

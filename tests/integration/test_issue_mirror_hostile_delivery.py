@@ -527,12 +527,20 @@ class TestFloods:
     ):
         monkeypatch.setattr(get_settings(), "git_hook_rate_limit_per_minute", 3)
         integration = await connect(client, db_session, mirror)
-        for i, action in enumerate(["edited", "labeled", "unlabeled", "closed", "reopened", "assigned"] * 3):
+        for i, action in enumerate(["labeled", "unlabeled", "assigned"] * 3):
             resp = await post_issue(client, mirror, integration, issues_payload(action=action, number=i + 1))
             assert resp.status_code == 200, (action, resp.status_code)
+        answers = []
+        for i, action in enumerate(["edited", "closed", "reopened"] * 2):
+            resp = await post_issue(client, mirror, integration, issues_payload(action=action, number=i + 1))
+            answers.append(resp.status_code)
+        # Changes have a limit of their own, so what is over it is refused and pushes and new issues still pass.
+        assert answers == [202, 202, 202, 429, 429, 429]
+        resp = await post_issue(client, mirror, integration, issues_payload(number=99, issue_id=99))
+        assert resp.status_code == 202, resp.text
         body = json.dumps(push_payload("github", [commit("p1", "no refs")])).encode()
         headers = signed_headers("github", body, secret=mirror.secrets[integration.id], event="push", delivery="p1")
         resp = await client.post(hook_path(integration), content=body, headers=headers)
         assert resp.status_code == 202, resp.text
         stored = [r for r in await _rows(db_session) if r.event == "issues"]
-        assert all(r.payload is None for r in stored)
+        assert all(r.payload is None for r in stored if r.status == "ignored")

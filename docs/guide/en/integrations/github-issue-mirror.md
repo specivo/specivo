@@ -1,5 +1,5 @@
 ---
-description: "Create a Specivo issue for every new issue in a GitHub repository: the webhook, the Mirror issues panel, who is told, private issues, limits, and what the outsider's text can and cannot do."
+description: "Create a Specivo issue for every new issue in a GitHub repository and keep it up to date: the webhook, the Mirror issues panel, later changes, who is told, private issues, limits, and what the outsider's text can and cannot do."
 ---
 
 # Mirror issues from GitHub
@@ -13,8 +13,9 @@ webhook URL, secret and delivery log. It works in one direction only, from GitHu
 
 In this version:
 
-- Only **new** issues are mirrored. Later changes on GitHub (edits, comments, closing, reopening,
-  transfers) are not followed yet; the Specivo issue stays as it was created.
+- New issues are mirrored, and **later changes are followed**: edits of the title and description,
+  closing, reopening, transfers and deletion. See [Later changes on GitHub](#later-changes-on-github).
+- Comments on GitHub are not mirrored yet.
 - **Nothing is sent to GitHub.** Specivo needs no write access to the repository.
 - Issues that were already open when you turned mirroring on are not imported.
 - Only GitHub repositories can mirror issues. The **Mirror issues** button is shown on GitHub rows
@@ -37,6 +38,33 @@ login says nothing about who someone is in Specivo. The issue page shows the Git
 text instead.
 
 ![The On GitHub row in an issue's sidebar](../../assets/img/github-issue-mirror-sidebar.webp)
+
+## Later changes on GitHub
+
+| On GitHub | In Specivo |
+|---|---|
+| Title or description edited | The subject or description changes too, unless someone changed it in Specivo. |
+| Closed or reopened | A comment by **Git** says so, for a closed issue with GitHub's reason. The status in Specivo does not change. |
+| Transferred to another repository | A comment by **Git**. If that repository is connected to the same project, the **On GitHub** row now links to the issue there and Specivo follows it; otherwise the row says that later changes are not followed. |
+| Deleted | A comment by **Git**, and a note in the **On GitHub** row. The Specivo issue stays. |
+| Repository renamed or moved to another owner | With the next delivery the repository integration takes the new name and address, and so do the links of its mirrored issues. The old `owner/repo#8` still finds the issue. |
+
+**Your edits win.** Once someone changes the subject or the description in Specivo, GitHub's
+version no longer replaces that field; the other one is still followed. The field is followed
+again when it holds GitHub's text. The issue in the REST API lists such fields in
+`mirror.differs`, and the MCP tool that shows an issue names them.
+
+A change to an issue Specivo does not know yet creates it, if the issue was opened after mirroring
+was turned on. Changes to older issues are ignored. Deliveries may arrive late or twice; an older
+one never undoes a newer one.
+
+An issue deleted in Specivo stays deleted, whatever happens on GitHub.
+
+!!! note "Private repositories and public projects"
+    When the repository has become private and the issue in Specivo is public, new text from GitHub
+    is kept out of it. An issue transferred into a private repository does not take a public issue
+    along: the public issue stays without naming the new place, and, if the private repository is
+    connected as well, a new private issue is created.
 
 ## Set it up
 
@@ -187,6 +215,9 @@ description as someone else's text:
   GitHub later to mirror it.
 - **One issue per GitHub issue.** A second delivery of the same GitHub issue is not mirrored twice.
   Redelivering a delivery that was already processed changes nothing.
+- **Changes to issues** have a limit of their own per repository, as large as the one for other
+  deliveries (`GIT_HOOK_RATE_LIMIT_PER_MINUTE`), so someone who edits an issue over and over does
+  not hold up pushes and new issues. A delivery over the limit is refused; redeliver it from GitHub.
 
 ## In the delivery log
 
@@ -201,7 +232,14 @@ Issue events appear in the repository's
 | *owner/repo#8* is already mirrored as *ACME-12*. | Processed | The same GitHub issue arrived again. |
 | *owner/repo#8* was mirrored before and its issue was deleted; it is not created again. | Processed | Someone deleted the Specivo issue; it stays deleted. |
 | Issue mirroring is off for this repository; nothing was stored. | Ignored | Mirroring is off, or the integration is disabled. Turn it on, then redeliver the issues you want from GitHub. |
-| Issue action *edited* is not mirrored; nothing was stored. | Ignored | Normal: only newly opened issues are mirrored. |
+| Updated the subject and description from *owner/repo#8*. | Processed | Normal. |
+| The subject of *owner/repo#8* changed, but the issue keeps its own. | Processed | Someone changed the field in Specivo, or the text comes from a private repository and the issue is public. |
+| Nothing to change for *owner/repo#8*. | Processed | Normal. |
+| The change of *owner/repo#8* is older than what is already known. | Processed | Normal: a newer change arrived first. |
+| *owner/repo#8* is not mirrored: it was opened before mirroring was turned on. | Ignored | Normal. To mirror it, redeliver its `opened` delivery from GitHub. |
+| The repository was renamed from *owner/old* to *owner/new*. | Processed | Normal; it stands before what the delivery did. |
+| The repository is now called *owner/new*, which another connection of this project already has. | Processed | The integration keeps the old name and goes on working. Remove one of the two connections. |
+| Issue action *labeled* is not mirrored; nothing was stored. | Ignored | Normal: labels, assignees and milestones are not followed. |
 | The payload does not describe an issue; nothing was stored. | Ignored | A malformed issue event. |
 | Issue mirroring was turned off before this delivery was processed. | Ignored | It was turned off while the issue waited. Turn it on and redeliver the issue. |
 | The hourly limit of *60* mirrored issues is reached; this one waits about *N* min. | Accepted | It is created when its turn comes. |

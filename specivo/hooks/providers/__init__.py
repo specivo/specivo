@@ -9,6 +9,7 @@ from __future__ import annotations
 from specivo.hooks.providers.base import (
     CommitData,
     ForgeIssueEvent,
+    ForgeIssueRef,
     ForgeProvider,
     PullRequestEvent,
     PushEvent,
@@ -44,6 +45,7 @@ __all__ = [
     "PROVIDER_NAMES",
     "CommitData",
     "ForgeIssueEvent",
+    "ForgeIssueRef",
     "ForgeProvider",
     "PullRequestEvent",
     "PushEvent",

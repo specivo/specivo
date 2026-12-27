@@ -12,8 +12,8 @@ One URL per repository integration. In order:
    401, logged with the integration id and client address only.
 5. The delivery is recorded once (``ON CONFLICT DO NOTHING``); a delivery id
    seen before answers 200 ``duplicate`` and changes nothing.
-6. A payload that names another repository (by name, or by the forge's
-   repository id once one is known) is ``ignored``; ``ping`` is answered at
+6. A payload that names another repository (by the forge's repository id
+   once one is known, else by name) is ``ignored``; ``ping`` is answered at
    once; an event Specivo uses (push, pull/merge request, review, CI,
    deployment, tag, release, issue: ``ForgeProvider.event_kind``) is
    committed as ``accepted``, queued for the Celery task, and answered 202,
@@ -27,8 +27,9 @@ anything flagged ``confidential``) are never stored, whatever the event.
 
 An ``issues`` event is stored only while the integration mirrors issues and
 the action is one the mirror handles (``specivo.services.issue_mirror.intake``),
-and only then spends the integration's rate limit, so outsiders' edits and
-labels never crowd out pushes. The forge's repository id (from a verified
+and only then spends a rate limit: a new issue the integration's, a change to
+an issue one of its own of the same size, so outsiders' edits and labels never
+crowd out pushes or new issues. The forge's repository id (from a verified
 ``ping`` or ``issues`` delivery) and whether the repository is private (any
 verified delivery) go into the integration's ``last_delivery_at`` update.
 
@@ -55,7 +56,7 @@ from specivo.core.exceptions import AppError
 from specivo.core.rate_limit import enforce_rate_limit
 from specivo.hooks.development import KIND_ISSUE
 from specivo.hooks.providers import PROVIDER_NAMES, ForgeProvider, SignatureError, get_provider
-from specivo.hooks.providers.base import is_confidential, repository_id, repository_private
+from specivo.hooks.providers.base import is_confidential, repository_id, repository_private, repository_updated_at
 from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     DELIVERY_DUPLICATE,
@@ -64,8 +65,9 @@ from specivo.models.repository import (
     DELIVERY_PROCESSED,
     RepositoryIntegration,
 )
-from specivo.services.issue_mirror.intake import classify_issue_event
+from specivo.services.issue_mirror.intake import BUDGET_DELIVERIES, classify_issue_event, issue_budget
 from specivo.services.repository_delivery_intake import (
+    RepositoryFacts,
     decode_payload,
     find_integration,
     other_repository,
@@ -178,19 +180,26 @@ def _classify(provider: ForgeProvider, integration: RepositoryIntegration, event
 
 
 def _repository_facts(
-    event: str, provider: ForgeProvider, verdict: _Verdict, payload: Any
-) -> tuple[str | None, bool | None]:
-    """The repository id (from a ping or an issues delivery) and privacy (any) to store with the delivery."""
+    event: str, provider: ForgeProvider, integration: RepositoryIntegration, verdict: _Verdict, payload: Any
+) -> RepositoryFacts | None:
+    """What to store about the repository with the delivery; None when it is about another one."""
     if not verdict.same_repository:
-        return None, None
+        return None
     takes_id = event == "ping" or provider.event_kind(event) == KIND_ISSUE
-    return (repository_id(payload) if takes_id else None), repository_private(payload)
+    same_name = (provider.repo_full_name(payload) or "").lower() == integration.repo_full_name.lower()
+    return RepositoryFacts(
+        external_id=repository_id(payload) if takes_id else None,
+        private=repository_private(payload),
+        named_at=repository_updated_at(payload) if same_name else None,
+    )
 
 
-async def _spend_integration_budget(request: Request, response: Response, integration: RepositoryIntegration) -> None:
+async def _spend_integration_budget(
+    request: Request, response: Response, integration: RepositoryIntegration, bucket: str = BUDGET_DELIVERIES
+) -> None:
     settings = get_settings()
     await enforce_rate_limit(
-        request, response, "git_hook", settings.git_hook_rate_limit_per_minute, 60, identifier=str(integration.id)
+        request, response, bucket, settings.git_hook_rate_limit_per_minute, 60, identifier=str(integration.id)
     )
 
 
@@ -244,10 +253,10 @@ async def receive_repository_webhook(
     verdict = _classify(provider, integration, event, payload)
     status, detail = verdict.status, verdict.detail
     if issue_event and status == DELIVERY_ACCEPTED:
-        # Issue events spend the budget only when they are stored.
-        await _spend_integration_budget(request, response, integration)
+        # Issue events spend a budget only when they are stored, and changes one of their own.
+        await _spend_integration_budget(request, response, integration, issue_budget(payload))
     integration_id = integration.id
-    repo_id, repo_private = _repository_facts(event, provider, verdict, payload)
+    facts = _repository_facts(event, provider, integration, verdict, payload)
 
     row_id = await record_delivery(
         db,
@@ -258,8 +267,7 @@ async def receive_repository_webhook(
         payload=payload if verdict.keep_payload and isinstance(payload, dict) else None,
         detail=detail,
         reason=verdict.reason,
-        repo_id=repo_id,
-        repo_private=repo_private,
+        repository=facts,
     )
     log_extra = {"integration_id": integration_id, "delivery_id": delivery_id, "event": event}
     if row_id is None:
