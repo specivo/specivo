@@ -164,6 +164,9 @@ async def update_repository(
     ``settings.issue_mirror`` left out keeps the stored block; sent, it
     replaces the block whole; ``null`` is refused once a block is stored (turn it
     off with ``enabled: false``). Turning it on gives ``$git`` the Issue mirror role.
+
+    With ``settings_version`` (as last read) the answer is 409
+    ``repository_settings_changed``, and nothing is saved, when someone changed the settings since.
     """
     project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)

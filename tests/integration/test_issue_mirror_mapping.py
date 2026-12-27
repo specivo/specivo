@@ -385,6 +385,47 @@ class TestWhoSeesIt:
         issue = await the_issue(db_session, mirror)
         assert (await mirror_link_for_issue(db_session, issue)).differs == ()
 
+    async def test_nor_that_its_text_did(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, [])
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        issue = await the_issue(db_session, mirror)
+        await edit(db_session, mirror, issue, subject="Our title")
+        payload = change("edited", 1, title="Their title", private=True)
+        await deliver(client, db_session, mirror, integration, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        # The project is private: its members may know.
+        assert (await mirror_link_for_issue(db_session, issue)).differs == ("subject",)
+
+        project = await db_session.get(Project, mirror.project.id)
+        project.is_public = True
+        await db_session.commit()
+        assert (await mirror_link_for_issue(db_session, issue)).differs == ()
+        payload = change("edited", 2, title="Their other title", body="Their body", private=True)
+        result = await deliver(client, db_session, mirror, integration, payload, queued)
+        assert result is not None and "keeps its own" in result.detail
+        issue = await the_issue(db_session, mirror)
+        assert (await mirror_link_for_issue(db_session, issue)).differs == ()
+
+        # Private again, the issue is read only by those who may see it, and the next change is learned.
+        await edit(db_session, mirror, issue, is_private=True)
+        payload = change("edited", 3, title="Their other title", body="Their body", private=True)
+        await deliver(client, db_session, mirror, integration, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        assert "subject" in (await mirror_link_for_issue(db_session, issue)).differs
+
+    async def test_a_disconnected_repository_counts_as_private(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, [])
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        issue = await the_issue(db_session, mirror)
+        await edit(db_session, mirror, issue, subject="Our title")
+        project = await db_session.get(Project, mirror.project.id)
+        project.is_public = True
+        await db_session.commit()
+        assert (await mirror_link_for_issue(db_session, issue)).differs == ("subject",)
+        path = f"{support.repositories_path(mirror.project)}{integration.id}/"
+        assert (await client.delete(path, headers=mirror.headers)).status_code == 204
+        assert (await mirror_link_for_issue(db_session, issue)).differs == ()
+
 
 class TestStatus:
     async def closed_and_reopened(self, client, db, mirror, queued, integration) -> list[int]:

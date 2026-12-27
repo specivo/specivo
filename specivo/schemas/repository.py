@@ -264,6 +264,8 @@ class RepositoryIntegrationUpdate(BaseModel):
     is_active: bool | None = None
     # The project role $git gets for merge automation; its current role (or Automation) when omitted.
     automation_role_id: int | None = Field(default=None, gt=0)
+    # ``settings_version`` as last read: 409 ``repository_settings_changed`` when the settings changed since.
+    settings_version: str | None = Field(default=None, max_length=64)
 
     @field_validator("repo_full_name")
     @classmethod
@@ -322,20 +324,25 @@ class IssueMirrorTryValueOut(BaseModel):
 
     ``status`` is only listed when a rule sets it: else a new issue starts in
     its tracker's default status. ``allowed`` is false when the workflow does
-    not let ``$git`` move the issue there from its present status.
+    not let ``$git`` give the mirrored issue itself this value now.
+    ``name`` is only given for a version, which no rule names.
     """
 
     field: Literal["tracker", "priority", "status", "assignee", "version"]
     value: int | None
     rule: int | None = None
     allowed: bool = True
+    name: str | None = None
 
 
 class IssueMirrorTryOut(BaseModel):
     """What the rules make of a mirrored issue. Nothing is changed.
 
     ``unknown`` names the forge fields Specivo has not seen yet: of an issue
-    mirrored before this version, until its next change. ``filtered`` is why
+    mirrored before this version, until its next change. ``unsure`` names what
+    could come out differently because of that (``tracker``, ``priority``,
+    ``status``, ``assignee``, ``version``, ``tag``): its value in ``values`` or
+    ``tag_ids`` is a guess. ``filtered`` is why
     the filters would leave the issue out (``bot``, ``label_missing``,
     ``label_excluded``, ``labels_unknown``), null when they let it in.
     """
@@ -343,6 +350,7 @@ class IssueMirrorTryOut(BaseModel):
     issue_key: str
     ref: str
     unknown: list[str]
+    unsure: list[str]
     filtered: str | None
     rules: list[IssueMirrorTryRuleOut]
     values: list[IssueMirrorTryValueOut]
@@ -372,6 +380,8 @@ class RepositoryIntegrationOut(BaseModel):
     ``reported_repo_name`` is set while the forge calls the repository by a new
     name nobody confirmed: saving it as ``repo_full_name``, with
     ``reported_repo_url`` as ``repo_url``, confirms the rename.
+    ``settings_version`` changes with ``settings``: sent back with an update,
+    it keeps the update from overwriting what someone else saved meanwhile.
     """
 
     model_config = {"from_attributes": True}
@@ -387,6 +397,7 @@ class RepositoryIntegrationOut(BaseModel):
     default_branch: str
     scope: str
     settings: RepositorySettings
+    settings_version: str
     is_active: bool
     last_delivery_at: datetime | None
     hook_url: str

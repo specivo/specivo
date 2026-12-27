@@ -10,13 +10,14 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.project import Project
 from specivo.models.repository import RepositoryIntegration
 from specivo.models.user import User
+from specivo.models.version import Version
 from specivo.schemas.repository import (
     IssueMirrorSettings,
     IssueMirrorTryIn,
@@ -51,6 +52,7 @@ async def try_rules(
         issue_key=issue.display_key,
         ref=notes.link_ref(link),
         unknown=[name for name in mapping.PARTS if name not in picture.known()],
+        unsure=sorted(mapping.unsure(block, picture, mapping.decide(block, picture))),
         filtered=mapping.filtered(
             block.filters, picture.labels, is_bot=bool((link.applied or {}).get(mirror_applied.BOT))
         ),
@@ -60,7 +62,8 @@ async def try_rules(
                 field=name,
                 value=value,
                 rule=values.by_rule.get(name),
-                allowed=name != mapping.STATUS or await _may_move(session, issue, value, git),
+                allowed=await _may_give(session, issue, name, value, git),
+                name=await _version_name(session, value) if name == mapping.VERSION else None,
             )
             for name, value in sorted(values.fields.items())
         ],
@@ -107,8 +110,23 @@ def _rules(block: IssueMirrorSettings, picture: mapping.Picture, values: targets
     ]
 
 
-async def _may_move(session: AsyncSession, issue: Issue, status_id: int | None, git: User) -> bool:
-    """Whether the workflow lets ``$git`` move *issue* to the status."""
-    from specivo.services.workflow_service import WorkflowService
+async def _may_give(session: AsyncSession, issue: Issue, field: str, value: int | None, git: User) -> bool:
+    """Whether the workflow lets ``$git`` give *issue* the *value* in *field* now, asked as a delivery would."""
+    from specivo.services.workflow_service import WorkflowService, WorkflowWrite
 
-    return status_id == issue.status_id or status_id in await WorkflowService().allowed_status_ids(session, git, issue)
+    attribute = mirror_applied.MAPPED[field]
+    if value == getattr(issue, attribute):
+        return True
+    status_id = value if field == mapping.STATUS and value is not None else issue.status_id
+    try:
+        await WorkflowService().check(session, WorkflowWrite(issue, {attribute: value}, status_id), git)
+    except AppError as exc:
+        if exc.status_code != 422:
+            raise
+        return False
+    return True
+
+
+async def _version_name(session: AsyncSession, version_id: int | None) -> str | None:
+    version = await session.get(Version, version_id) if version_id is not None else None
+    return version.name if version is not None else None

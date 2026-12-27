@@ -27,6 +27,16 @@
     {%- endif -%}
   </p>
   {% endif %}
+  {% if mirror_link.differs and mirror_link.state == 'linked' %}
+  {% set field_names = {
+    "subject": _("Subject"), "description": _("Description"), "tracker": _("Tracker"), "priority": _("Priority"),
+    "status": _("Status"), "assignee": _("Assignee"), "version": _("Version"),
+  } %}
+  <p class="sp-mirror-link-note sp-mirror-link-differs" data-testid="issue-mirror-differs">
+    <strong>{% trans forge=forge_name %}Different on %(forge)s:{% endtrans %}</strong>
+    {% for name in mirror_link.differs %}{{ field_names[name] }}{{ ", " if not loop.last }}{% endfor %}
+  </p>
+  {% endif %}
   {% if mirror_link.reporter_login %}
   <p class="sp-mirror-link-reporter" data-testid="issue-mirror-reporter">
     {%- trans %}Reported by{% endtrans %}

@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
@@ -79,6 +80,24 @@ def connected(api_client: httpx.Client) -> dict:
     return {"project": project, "integration": resp.json()}
 
 
+def _send(api_client: httpx.Client, integration: dict, event: str, payload: dict) -> None:
+    """Deliver *payload* as GitHub does, signed with the repository's secret, and process it."""
+    body = json.dumps(payload).encode()
+    signature = "sha256=" + hmac.new(integration["secret"].encode(), body, hashlib.sha256).hexdigest()
+    resp = httpx.post(
+        str(api_client.base_url).rstrip("/") + urlparse(integration["hook_url"]).path,
+        content=body,
+        headers={
+            "X-GitHub-Event": event,
+            "X-GitHub-Delivery": f"e2e-mirror-{uuid.uuid4().hex}",
+            "X-Hub-Signature-256": signature,
+        },
+        timeout=10,
+    )
+    assert resp.status_code == 202, resp.text
+    assert _process(_latest_delivery(integration["id"])) == "processed"
+
+
 def _open_panel(page: Page, project_key: str) -> None:
     page.goto(f"/projects/{project_key}/settings/")
     page.get_by_role("button", name="Repositories", exact=True).click()
@@ -130,25 +149,9 @@ def test_mirror_an_opened_github_issue(admin_page: Page, api_client: httpx.Clien
     panel.get_by_test_id("issue-mirror-close").click()
     expect(admin_page.get_by_test_id("issue-mirror-panel")).to_have_count(0)
 
-    # GitHub sends an opened issue, signed with the repository's secret, and a comment on it.
-    def _send(event: str, payload: dict) -> None:
-        body = json.dumps(payload).encode()
-        signature = "sha256=" + hmac.new(integration["secret"].encode(), body, hashlib.sha256).hexdigest()
-        resp = httpx.post(
-            str(api_client.base_url).rstrip("/") + urlparse(integration["hook_url"]).path,
-            content=body,
-            headers={
-                "X-GitHub-Event": event,
-                "X-GitHub-Delivery": f"e2e-mirror-{event}",
-                "X-Hub-Signature-256": signature,
-            },
-            timeout=10,
-        )
-        assert resp.status_code == 202, resp.text
-        assert _process(_latest_delivery(integration["id"])) == "processed"
-
-    _send("issues", issues_payload(number=8, login="casey-example"))
-    _send("issue_comment", comment_payload(number=8))
+    # GitHub sends an opened issue and a comment on it.
+    _send(api_client, integration, "issues", issues_payload(number=8, login="casey-example"))
+    _send(api_client, integration, "issue_comment", comment_payload(number=8))
 
     # The issue links the GitHub issue and its reporter, each in a new tab.
     issue = api_client.get(f"/api/v1/projects/{key}/issues/").json()["items"][0]
@@ -174,3 +177,183 @@ def test_mirror_an_opened_github_issue(admin_page: Page, api_client: httpx.Clien
     _open_panel(admin_page, key)
     expect(admin_page.get_by_test_id("issue-mirror-last-issue")).to_have_text(issue["key"])
     tracker.assert_no_errors()
+
+
+def _path(connected: dict) -> str:
+    return f"/api/v1/projects/{connected['project']['key']}/repositories/{connected['integration']['id']}/"
+
+
+def _mirror_into(api_client: httpx.Client, connected: dict, tracker: str, **more: object) -> dict[str, int]:
+    """Turn mirroring on over the API; the ids of the trackers by name."""
+    trackers = {row["name"]: row["id"] for row in api_client.get("/api/v1/trackers/").json()}
+    block = {"enabled": True, "tracker_id": trackers[tracker], **more}
+    resp = api_client.patch(_path(connected), json={"settings": {"issue_mirror": block}})
+    assert resp.status_code == 200, resp.text
+    return trackers
+
+
+def _stored(api_client: httpx.Client, connected: dict) -> dict:
+    return api_client.get(_path(connected)).json()["settings"]["issue_mirror"]
+
+
+def test_a_label_rule_gives_a_new_issue_its_tracker(
+    admin_page: Page, api_client: httpx.Client, connected: dict
+) -> None:
+    tracker = ConsoleErrorTracker().attach(admin_page)
+    trackers = _mirror_into(api_client, connected, "Bug")
+    key, integration = connected["project"]["key"], connected["integration"]
+    _open_panel(admin_page, key)
+    panel = admin_page.get_by_test_id("issue-mirror-panel")
+    expect(panel.get_by_test_id("issue-mirror-no-rules")).to_be_visible()
+    expect(panel.get_by_test_id("issue-mirror-defaults")).to_contain_text("Bug")
+
+    # Two rules, each from the keyboard; the first is saved half filled once.
+    add = panel.get_by_test_id("issue-mirror-rule-add")
+    rules = panel.get_by_test_id("issue-mirror-rule")
+    add.press("Enter")
+    expect(rules.nth(0).get_by_test_id("issue-mirror-rule-kind")).to_be_focused()
+    rules.nth(0).get_by_test_id("issue-mirror-rule-value").fill("enhancement")
+    panel.get_by_test_id("issue-mirror-save").click()
+    target = rules.nth(0).get_by_test_id("issue-mirror-rule-target")
+    expect(target).to_have_attribute("aria-invalid", "true")
+    expect(target).to_be_focused()
+    target.select_option(label="Bug")
+    add.press("Enter")
+    rules.nth(1).get_by_test_id("issue-mirror-rule-value").fill("enhancement")
+    rules.nth(1).get_by_test_id("issue-mirror-rule-target").select_option(label="Feature")
+
+    # Moved up with the keyboard: the button keeps the focus and the list says where the rule went.
+    up = rules.nth(1).get_by_test_id("issue-mirror-rule-up")
+    up.focus()
+    admin_page.keyboard.press("Enter")
+    expect(panel.get_by_test_id("issue-mirror-rule-news")).to_have_text("Moved to position 1 of 2.")
+    moved = rules.nth(0).get_by_test_id("issue-mirror-rule-up")
+    expect(moved).to_be_focused()
+    expect(moved).to_have_attribute("aria-disabled", "true")
+    expect(rules.nth(0).get_by_test_id("issue-mirror-rule-target")).to_have_value(str(trackers["Feature"]))
+
+    # A label typed and not added is saved too.
+    panel.get_by_test_id("issue-mirror-without-labels").fill("wontfix")
+    panel.get_by_test_id("issue-mirror-save").click()
+    expect(panel.get_by_test_id("issue-mirror-message")).to_contain_text("Saved.")
+    stored = _stored(api_client, connected)
+    assert [rule["target_id"] for rule in stored["rules"]] == [trackers["Feature"], trackers["Bug"]]
+    assert stored["filters"]["without_labels"] == ["wontfix"]
+
+    payload = issues_payload(number=8, login="casey-example")
+    payload["issue"]["labels"] = [{"id": 1, "name": "Enhancement"}]
+    _send(api_client, integration, "issues", payload)
+    issue = api_client.get(f"/api/v1/projects/{key}/issues/").json()["items"][0]
+    assert issue["tracker"]["id"] == trackers["Feature"]
+
+    # Trying says which rule decided, and changes nothing.
+    panel.get_by_test_id("issue-mirror-try-number").fill("9")
+    panel.get_by_test_id("issue-mirror-try-button").click()
+    expect(panel.get_by_test_id("issue-mirror-try-error")).to_contain_text("No issue with this number")
+    panel.get_by_test_id("issue-mirror-try-number").fill("8")
+    admin_page.keyboard.press("Enter")
+    result = panel.get_by_test_id("issue-mirror-try-result")
+    expect(result).to_contain_text(issue["key"])
+    expect(result.locator('[data-field="tracker"]')).to_contain_text("Feature")
+    expect(result.locator('[data-field="tracker"]')).to_contain_text("from rule 1")
+    expect(result.get_by_test_id("issue-mirror-try-rule")).to_have_text(
+        ["Rule 1: matches", "Rule 2: matches, but another rule decides"]
+    )
+
+    # Another order makes the result out of date.
+    rules.nth(1).get_by_test_id("issue-mirror-rule-remove").click()
+    expect(result).to_have_count(0)
+    # The number that is not mirrored was answered with a 404, which the browser logs.
+    assert [error for error in tracker.errors if "404" not in error] == []
+    assert tracker.page_errors == []
+
+
+def test_rules_saved_elsewhere_are_not_overwritten(admin_page: Page, api_client: httpx.Client, connected: dict) -> None:
+    trackers = _mirror_into(api_client, connected, "Bug")
+    _open_panel(admin_page, connected["project"]["key"])
+    panel = admin_page.get_by_test_id("issue-mirror-panel")
+    panel.get_by_test_id("issue-mirror-rule-add").click()
+    value = panel.get_by_test_id("issue-mirror-rule-value")
+    value.fill("mine")
+    panel.get_by_test_id("issue-mirror-rule-target").select_option(label="Feature")
+
+    theirs = {"source": "label", "value": "theirs", "target": "tracker", "target_id": trackers["Bug"]}
+    _mirror_into(api_client, connected, "Bug", rules=[theirs])
+    panel.get_by_test_id("issue-mirror-save").click()
+    conflict = panel.get_by_test_id("issue-mirror-conflict")
+    expect(conflict).to_be_focused()
+    expect(conflict).to_contain_text("someone changed these settings")
+    expect(value).to_have_value("mine")
+    assert _stored(api_client, connected)["rules"] == [theirs]
+
+    # Their own, after being told.
+    panel.get_by_test_id("issue-mirror-use-mine").click()
+    expect(panel.get_by_test_id("issue-mirror-message")).to_contain_text("Saved.")
+    expect(conflict).to_have_count(0)
+    assert [rule["value"] for rule in _stored(api_client, connected)["rules"]] == ["mine"]
+
+    # Or the saved ones.
+    _mirror_into(api_client, connected, "Bug", rules=[theirs])
+    panel.get_by_test_id("issue-mirror-save").click()
+    panel.get_by_test_id("issue-mirror-use-saved").click()
+    expect(value).to_have_value("theirs")
+    expect(conflict).to_have_count(0)
+
+
+def test_a_person_and_a_tag_are_searched(admin_page: Page, api_client: httpx.Client, connected: dict) -> None:
+    key = connected["project"]["key"]
+    _mirror_into(api_client, connected, "Bug")
+    assert api_client.post(f"/api/v1/projects/{key}/tags/", json={"name": "frontend"}).status_code == 201
+    me = api_client.get("/api/v1/users/me/").json()
+    _open_panel(admin_page, key)
+    panel = admin_page.get_by_test_id("issue-mirror-panel")
+    rules = panel.get_by_test_id("issue-mirror-rule")
+    for index, (kind, value, field, search) in enumerate(
+        (
+            ("label:tag", "ui", "issue-mirror-rule-tag", "front"),
+            ("assignee:assignee", "casey-example", "issue-mirror-rule-person", me["login"]),
+        )
+    ):
+        panel.get_by_test_id("issue-mirror-rule-add").click()
+        row = rules.nth(index)
+        row.get_by_test_id("issue-mirror-rule-kind").select_option(kind)
+        row.get_by_test_id("issue-mirror-rule-value").fill(value)
+        row.get_by_test_id(field).fill(search)
+        expect(row.get_by_role("option").first).to_be_visible()
+        admin_page.keyboard.press("Enter")
+        expect(row.get_by_test_id("issue-mirror-rule-picked")).to_be_visible()
+    ids = admin_page.evaluate("[...document.querySelectorAll('[id]')].map((el) => el.id)")
+    assert len([i for i in ids if i.startswith("sp-mirror-")]) == len({i for i in ids if i.startswith("sp-mirror-")})
+    panel.get_by_test_id("issue-mirror-save").click()
+    expect(panel.get_by_test_id("issue-mirror-message")).to_contain_text("Saved.")
+    assert [rule["target"] for rule in _stored(api_client, connected)["rules"]] == ["tag", "assignee"]
+
+
+def test_a_reported_name_is_confirmed_and_another_one_warned_about(
+    admin_page: Page, api_client: httpx.Client, connected: dict
+) -> None:
+    _mirror_into(api_client, connected, "Bug")
+    first = issues_payload(number=7, issue_id=7001, repo_updated_at="2026-12-20T10:00:00Z")
+    renamed = issues_payload(number=8, issue_id=8001, repo="acme/new-name", repo_updated_at="2026-12-21T10:00:00Z")
+    _send(api_client, connected["integration"], "issues", first)
+    _send(api_client, connected["integration"], "issues", renamed)
+    admin_page.goto(f"/projects/{connected['project']['key']}/settings/")
+    admin_page.get_by_role("button", name="Repositories", exact=True).click()
+    notice = admin_page.get_by_test_id("repository-rename")
+    expect(notice).to_contain_text("acme/new-name")
+
+    row = admin_page.get_by_test_id("repository-row")
+    row.get_by_role("button", name="Edit", exact=True).click()
+    name, warning = admin_page.get_by_test_id("repository-name"), admin_page.get_by_test_id("repository-other-warning")
+    expect(warning).to_be_hidden()
+    name.fill("acme/something-else")
+    expect(warning).to_contain_text("This connects another repository.")
+    name.fill("acme/new-name")
+    expect(warning).to_be_hidden()
+    admin_page.locator(".sp-modal-close").first.click()
+
+    admin_page.get_by_test_id("repository-rename-confirm").click()
+    expect(admin_page.get_by_test_id("repository-notice")).to_contain_text("acme/new-name")
+    expect(notice).to_have_count(0)
+    expect(admin_page.get_by_test_id("repository-mirror-toggle")).to_be_focused()
+    assert api_client.get(_path(connected)).json()["repo_full_name"] == "acme/new-name"

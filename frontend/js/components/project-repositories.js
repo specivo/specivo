@@ -40,11 +40,28 @@
  * new hook URL and secret, revealed once like on create, with a note that the
  * webhook must be set up again on the new forge.
  */
-import { isSshAddress, parseRepoAddress } from '../lib/repo-url';
+import { isSshAddress, parseRepoAddress } from '../lib/repo-url.js';
 
 // Read by tests/e2e/test_repository_url_autofill.py, which runs the shared case
 // table (tests/fixtures/repo_urls.json) against the parser the browser uses.
 window.spParseRepoAddress = parseRepoAddress;
+
+function hostOf(url) {
+    try {
+        return new URL(url.trim()).host.toLowerCase();
+    } catch (_e) {
+        return '';
+    }
+}
+
+/** Whether *form* names another repository than *saved* does, under its name or the one its forge reports. */
+export function isOtherRepository(saved, form) {
+    var name = form.repo_full_name.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+    var known = [saved.repo_full_name, saved.reported_repo_name || ''].map(function (n) { return n.toLowerCase(); });
+    var host = hostOf(form.repo_url);
+    if (form.provider !== saved.provider || (host !== '' && host !== hostOf(saved.repo_url))) return true;
+    return name !== '' && known.indexOf(name) === -1;
+}
 
 export function projectRepositories(initial) {
     var i18n = Object.assign({
@@ -70,6 +87,10 @@ export function projectRepositories(initial) {
         filledRepo: 'Filled in repository {repo} from the URL',
         providerChanging: 'Changing the provider gives this repository a new webhook URL and secret. The current webhook stops working at once; set it up again on {provider}.',
         providerChanged: 'The provider changed from {old} to {new}. The old webhook URL no longer works: set the webhook up again on {new} with this URL and secret.',
+        renamed: '{provider} reports that this repository is now called {name}. Until you use the new name, issues transferred into it are not followed.',
+        renameDone: 'The repository is now connected as {name}.',
+        otherRepository: 'This connects another repository. Issues mirrored from {old} stay here, but later changes there are no longer followed.',
+        otherThanReported: 'If the repository was only renamed, use the name {provider} reports: {name}.',
         errEnvName: 'Enter an environment name, or a prefix ending in *.',
         errEnvStar: 'A prefix needs at least one character before the *.',
         errEnvLong: 'Use at most 255 characters.',
@@ -394,6 +415,32 @@ export function projectRepositories(initial) {
                 .split('{new}').join(labelNew);
         },
 
+        /** While editing: a warning when the address typed is another repository's and issues are mirrored from this one. */
+        otherRepositoryText() {
+            var old = this.editing;
+            if (!old || !old.settings || !old.settings.issue_mirror || !isOtherRepository(old, this.form)) return '';
+            var text = i18n.otherRepository.replace('{old}', old.repo_full_name);
+            if (!old.reported_repo_name) return text;
+            return text + ' ' + i18n.otherThanReported
+                .replace('{provider}', this.providerLabel(old.provider)).replace('{name}', old.reported_repo_name);
+        },
+
+        renameText(r) {
+            return i18n.renamed.replace('{provider}', this.providerLabel(r.provider)).replace('{name}', r.reported_repo_name);
+        },
+
+        /** Connect the repository under the name its forge reported. */
+        async confirmRename(r) {
+            var name = r.reported_repo_name;
+            await this._action(this.base() + r.id + '/', 'PATCH', {repo_full_name: name, repo_url: r.reported_repo_url});
+            if (this.notice) return;
+            this.notice = i18n.renameDone.replace('{name}', name);
+            this.$nextTick(function () {
+                var el = document.getElementById('sp-mirror-toggle-' + r.id);
+                if (el) el.focus();
+            });
+        },
+
         /** Move to the first field showing an error: scroll it into view and focus it. */
         _focusFirstError() {
             var self = this;
@@ -560,6 +607,8 @@ export function projectRepositories(initial) {
                 payload.automation_role_id = idOrNull(f.automation_role_id);
             }
             payload.provider = f.provider;
+            // Refused (409) when someone saved other settings since the dialog was opened.
+            if (this.editing) payload.settings_version = this.editing.settings_version;
             return payload;
         },
 

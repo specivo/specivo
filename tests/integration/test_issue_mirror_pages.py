@@ -127,6 +127,17 @@ async def test_every_link_of_the_row_opens_a_new_tab_without_an_opener(
         assert 'rel="noopener noreferrer"' in anchor
 
 
+async def test_the_row_names_the_fields_that_differ_as_the_page_does(
+    admin_client: AsyncClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(monkeypatch, _link(differs=("description", "version")))
+    row = " ".join(_section(await _issue_page(admin_client, world)).split())
+    assert "Different on GitHub:</strong> Description, Version </p>" in row
+    for link in (_link(), _link("deleted_on_forge", differs=("description",))):
+        _serve(monkeypatch, link)
+        assert "issue-mirror-differs" not in _section(await _issue_page(admin_client, world))
+
+
 @pytest.mark.parametrize(
     ("state", "note", "links"),
     [

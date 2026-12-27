@@ -1,0 +1,168 @@
+{# Rules and filters of the "Mirror issues" panel (issue-mirror-rules.js), inside projectIssueMirror.
+   A rule is one row: what it does, the value on GitHub, the value here. The order counts, so the rows
+   are numbered; they move with two buttons that keep the focus, and the list says where a rule went. #}
+{% set tags_endpoint = base ~ "/api/v1/projects/" ~ project.key ~ "/tags/search/" %}
+<section class="sp-mirror-section" aria-labelledby="sp-mirror-rules-title" data-testid="issue-mirror-rules">
+  <h4 class="sp-mirror-subtitle" id="sp-mirror-rules-title">{% trans %}Rules{% endtrans %}</h4>
+  <p class="sp-mirror-intro">{% trans %}Rules turn labels and other values on GitHub into fields here. For each field the first matching rule counts, and every matching tag is added. A type wins over a label for the tracker, the Priority field over a label for the priority.{% endtrans %}</p>
+  <p class="sp-mirror-intro">{% trans %}Rules apply to new issues and to later changes on GitHub. Saving them changes no issue that is already here.{% endtrans %}</p>
+
+  <template x-if="workflowWarnings().length">
+    <div class="sp-repo-warning" role="note" data-testid="issue-mirror-workflow-warning">
+      <ul class="sp-mirror-warnings">
+        <template x-for="warning in workflowWarnings()" :key="warning.key"><li x-text="warning.text"></li></template>
+      </ul>
+      <template x-if="cfg.canEditWorkflows">
+        <p><a :href="spUrl('/admin/workflows/')">{% trans %}Allow it under Administration, Workflows{% endtrans %}</a>, {% trans %}for the role Issue mirror.{% endtrans %}</p>
+      </template>
+      <template x-if="!cfg.canEditWorkflows">
+        <p>{% trans %}Ask an administrator to allow it under Administration, Workflows, for the role Issue mirror.{% endtrans %}</p>
+      </template>
+    </div>
+  </template>
+
+  <div class="sp-mirror-rule-heads" x-show="form.rules.length" aria-hidden="true">
+    <span></span><span>{% trans %}Rule{% endtrans %}</span><span>{% trans %}On GitHub{% endtrans %}</span><span>{% trans %}Here{% endtrans %}</span><span></span>
+  </div>
+  <ol class="sp-mirror-rules" x-show="form.rules.length" aria-labelledby="sp-mirror-rules-title" data-testid="issue-mirror-rule-list">
+    <template x-for="row in form.rules" :key="row.key">
+      <li data-testid="issue-mirror-rule">
+        <div class="sp-mirror-rule" role="group" :aria-label="ruleLabel('ruleName', row)">
+          <span class="sp-mirror-rule-number" aria-hidden="true" x-text="ruleNumber(row)"></span>
+          <div class="sp-mirror-rule-field">
+            <label class="form-label" :for="'sp-mirror-rule-kind-' + row.key">{% trans %}Rule{% endtrans %}</label>
+            <select class="form-input" :id="'sp-mirror-rule-kind-' + row.key" @change="onRuleKind(row, $event.target.value)" data-testid="issue-mirror-rule-kind">
+              <template x-for="kind in kindOptions()" :key="kind.value">
+                <option :value="kind.value" x-text="kind.label" :selected="kind.value === row.kind"></option>
+              </template>
+            </select>
+          </div>
+          <div class="sp-mirror-rule-field">
+            <label class="form-label" :for="'sp-mirror-rule-value-' + row.key" x-text="valueLabel(row)"></label>
+            <template x-if="isState(row)">
+              <select class="form-input" :id="'sp-mirror-rule-value-' + row.key" x-model="row.value" @change="_clearRule(row, 'value')" required
+                      :aria-invalid="ruleInvalid(row, 'value')" :aria-describedby="ruleDescribedBy(row, 'value')" data-testid="issue-mirror-rule-state">
+                <option value="">{% trans %}Choose a state{% endtrans %}</option>
+                <template x-for="state in stateOptions()" :key="state.value">
+                  <option :value="state.value" x-text="state.label" :selected="state.value === row.value"></option>
+                </template>
+              </select>
+            </template>
+            <template x-if="!isState(row)">
+              <input type="text" class="form-input" :id="'sp-mirror-rule-value-' + row.key" x-model="row.value" @input="_clearRule(row, 'value')" maxlength="256" autocomplete="off" spellcheck="false" required
+                     :aria-invalid="ruleInvalid(row, 'value')" :aria-describedby="ruleDescribedBy(row, 'value')" data-testid="issue-mirror-rule-value">
+            </template>
+            <div class="form-error" :id="'sp-mirror-rule-value-error-' + row.key" x-show="ruleError(row, 'value')" x-text="ruleError(row, 'value')" data-testid="issue-mirror-rule-value-error"></div>
+          </div>
+          <div class="sp-mirror-rule-field" @sp-mirror-rule-pick="pickRuleTarget(row, $event.detail)">
+            <template x-if="isListed(row)">
+              <div>
+                <label class="form-label" :for="'sp-mirror-rule-target-' + row.key" x-text="targetLabel(row)"></label>
+                <select class="form-input" :id="'sp-mirror-rule-target-' + row.key" x-model="row.target" @change="_clearRule(row, 'target')" required
+                        :aria-invalid="ruleInvalid(row, 'target')" :aria-describedby="ruleDescribedBy(row, 'target')" data-testid="issue-mirror-rule-target">
+                  <option value="">{% trans %}Choose{% endtrans %}</option>
+                  <template x-for="option in targetOptions(row)" :key="option.id">
+                    <option :value="String(option.id)" x-text="option.name" :selected="String(option.id) === row.target"></option>
+                  </template>
+                </select>
+              </div>
+            </template>
+            <template x-if="!isListed(row) && row.picked">
+              <div>
+                <span class="form-label" x-text="targetLabel(row)"></span>
+                <div class="sp-mirror-chips sp-mirror-rule-chip">
+                  <span class="sp-watcher-chip" :class="{ 'sp-mirror-chip-refused': ruleError(row, 'target'), 'sp-mirror-chip-unknown': row.picked.unknown }" data-testid="issue-mirror-rule-picked">
+                    <span x-text="row.picked.label"></span>
+                    <button type="button" class="sp-mirror-chip-remove" :id="'sp-mirror-rule-clear-' + row.key" @click="clearRuleTarget(row)" :aria-label="removeLabel(row.picked)" :title="removeLabel(row.picked)" :aria-describedby="ruleDescribedBy(row, 'target')">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                    </button>
+                  </span>
+                </div>
+              </div>
+            </template>
+            <template x-if="targetOf(row) === 'assignee' && !row.picked">
+              <div>
+                <label class="form-label" :for="'sp-mirror-rule-pick-' + row.key" x-text="targetLabel(row)"></label>
+                {{ pick_combobox("sp-mirror-rule-pick-", _("People"), _("Search for a person"), people_endpoint, "user", "sp-mirror-rule-pick", testid="issue-mirror-rule-person", described_by="ruleDescribedBy(row, 'target')", invalid="ruleInvalid(row, 'target')", row="row.key") }}
+              </div>
+            </template>
+            <template x-if="targetOf(row) === 'tag' && !row.picked">
+              <div>
+                <label class="form-label" :for="'sp-mirror-rule-pick-' + row.key" x-text="targetLabel(row)"></label>
+                {{ pick_combobox("sp-mirror-rule-pick-", _("Tags"), _("Search for a tag"), tags_endpoint, "tag", "sp-mirror-rule-pick", testid="issue-mirror-rule-tag", described_by="ruleDescribedBy(row, 'target')", invalid="ruleInvalid(row, 'target')", row="row.key") }}
+              </div>
+            </template>
+            <div class="form-error" :id="'sp-mirror-rule-target-error-' + row.key" x-show="ruleError(row, 'target')" x-text="ruleError(row, 'target')" data-testid="issue-mirror-rule-target-error"></div>
+          </div>
+          <div class="sp-mirror-rule-actions">
+            <button type="button" class="sp-btn sp-btn-ghost" :id="'sp-mirror-rule-up-' + row.key" @click="moveRule(row, -1)" :aria-disabled="canMove(row, -1) ? 'false' : 'true'" :aria-label="ruleLabel('ruleUp', row)" :title="ruleLabel('ruleUp', row)" data-testid="issue-mirror-rule-up">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-14" aria-hidden="true" focusable="false"><path d="m6 15 6-6 6 6"/></svg>
+            </button>
+            <button type="button" class="sp-btn sp-btn-ghost" :id="'sp-mirror-rule-down-' + row.key" @click="moveRule(row, 1)" :aria-disabled="canMove(row, 1) ? 'false' : 'true'" :aria-label="ruleLabel('ruleDown', row)" :title="ruleLabel('ruleDown', row)" data-testid="issue-mirror-rule-down">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-14" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <button type="button" class="sp-btn sp-btn-ghost" :id="'sp-mirror-rule-remove-' + row.key" @click="removeRule(row)" :aria-label="ruleLabel('ruleRemove', row)" :title="ruleLabel('ruleRemove', row)" data-testid="issue-mirror-rule-remove">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="sp-icon-14" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+      </li>
+    </template>
+  </ol>
+  <p class="sp-mirror-none" x-show="!form.rules.length" data-testid="issue-mirror-no-rules">{% trans %}No rules yet. Every new issue gets the values below.{% endtrans %}</p>
+  <span class="sp-visually-hidden" role="status" x-text="ruleNews" data-testid="issue-mirror-rule-news"></span>
+
+  <div class="sp-mirror-defaults" data-testid="issue-mirror-defaults">
+    <span id="sp-mirror-defaults-title">{% trans %}Without a matching rule{% endtrans %}</span>
+    <dl aria-labelledby="sp-mirror-defaults-title">
+      <div><dt>{% trans %}Tracker{% endtrans %}</dt><dd x-text="defaultTracker()"></dd></div>
+      <div><dt>{% trans %}Priority{% endtrans %}</dt><dd x-text="defaultPriority()"></dd></div>
+      <div><dt>{% trans %}Assignee{% endtrans %}</dt><dd x-text="defaultAssignee()"></dd></div>
+    </dl>
+  </div>
+
+  <button type="button" class="sp-btn sp-btn-ghost" id="sp-mirror-rule-add" @click="addRule()" :aria-disabled="rulesFull() ? 'true' : 'false'" data-testid="issue-mirror-rule-add">{% trans %}Add rule{% endtrans %}</button>
+  <p class="form-hint" x-show="rulesFull()">{% trans %}A repository can have 100 rules.{% endtrans %}</p>
+
+  <label class="sp-repo-check">
+    <input type="checkbox" id="sp-mirror-milestones" x-model="form.milestones" aria-describedby="sp-mirror-milestones-hint" data-testid="issue-mirror-milestones">
+    <span>{% trans %}Set the version from the milestone{% endtrans %}</span>
+  </label>
+  <div class="form-hint sp-repo-sub" id="sp-mirror-milestones-hint">{% trans %}Uses the open version with the milestone's name. If there is none, the version stays empty: Specivo creates no versions.{% endtrans %}</div>
+</section>
+
+<section class="sp-mirror-section" aria-labelledby="sp-mirror-filters-title" data-testid="issue-mirror-filters">
+  <h4 class="sp-mirror-subtitle" id="sp-mirror-filters-title">{% trans %}Which issues to mirror{% endtrans %}</h4>
+  <p class="sp-mirror-intro">{% trans %}Issues that are already here are followed whatever you choose.{% endtrans %}</p>
+  <div class="sp-mirror-fields">
+    {% for list, label, hint in [
+      ("with_labels", _("Only issues with one of these labels"), _("Leave it empty to mirror issues with any label or none.")),
+      ("without_labels", _("Never issues with one of these labels"), _("This wins when an issue has labels from both lists.")),
+    ] %}
+    <div class="form-group">
+      <label class="form-label" id="sp-mirror-{{ list }}-label" for="sp-mirror-{{ list }}">{{ label }}</label>
+      <ul class="sp-mirror-chips" id="sp-mirror-{{ list }}-list" tabindex="-1" aria-labelledby="sp-mirror-{{ list }}-label" x-show="form.filters.{{ list }}.length">
+        <template x-for="name in form.filters.{{ list }}" :key="name">
+          <li class="sp-watcher-chip" data-testid="issue-mirror-{{ list | replace('_', '-') }}-chip">
+            <span x-text="name"></span>
+            <button type="button" class="sp-mirror-chip-remove" @click="removeLabelFrom('{{ list }}', name)" :aria-label="removeLabel({ label: name })" :title="removeLabel({ label: name })">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </li>
+        </template>
+      </ul>
+      <div class="sp-mirror-label-add" x-show="!labelsFull('{{ list }}')">
+        <input type="text" class="form-input" id="sp-mirror-{{ list }}" x-model="labelDraft.{{ list }}" @keydown.enter.prevent="addLabel('{{ list }}')" maxlength="256" autocomplete="off" spellcheck="false" placeholder="{{ _('Label on GitHub') }}"
+               :aria-invalid="invalid('{{ list }}')" :aria-describedby="describedBy('{{ list }}', 'sp-mirror-{{ list }}-hint')" data-testid="issue-mirror-{{ list | replace('_', '-') }}">
+        <button type="button" class="sp-btn sp-btn-ghost" @click="addLabel('{{ list }}')" aria-describedby="sp-mirror-{{ list }}-label">{% trans %}Add{% endtrans %}</button>
+      </div>
+      <div class="form-hint" id="sp-mirror-{{ list }}-hint">{{ hint }}</div>
+      <div class="form-error" id="sp-mirror-{{ list }}-error" x-show="errorFor('{{ list }}')" x-text="errorFor('{{ list }}')"></div>
+    </div>
+    {% endfor %}
+    <label class="sp-repo-check">
+      <input type="checkbox" id="sp-mirror-skip-bots" x-model="form.filters.skip_bots" data-testid="issue-mirror-skip-bots">
+      <span>{% trans %}Skip issues opened by bots{% endtrans %}</span>
+    </label>
+  </div>
+</section>

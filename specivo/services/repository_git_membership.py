@@ -68,6 +68,16 @@ def _git_roles(project_id: int):
     )
 
 
+async def mirror_role_ids(session: AsyncSession, project_id: int) -> list[int]:
+    """The roles ``$git`` changes mirrored issues of the project with: its own there, and the Issue mirror role.
+
+    That role is counted before mirroring is switched on, too: ``$git`` gets it then.
+    """
+    held = set(await session.scalars(_git_roles(project_id).with_only_columns(MemberRole.role_id)))
+    role = await issue_mirror_role(session)
+    return sorted(held | ({role.id} if role is not None else set()))
+
+
 async def git_role_id(session: AsyncSession, project_id: int) -> int | None:
     """The project role ``$git`` holds, shown as ``automation_role_id``: the merge role first, else Issue mirror."""
     mirror_last = case((Role.system_key == ROLE_SYSTEM_KEY_ISSUE_MIRROR, 1), else_=0)
