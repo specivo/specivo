@@ -2,7 +2,7 @@
 
 **Administrators** set sources up: ``GET`` and ``POST
 /conversation-sources/``, ``GET`` and ``PATCH /conversation-sources/{id}/``
-(``status: paused`` stops it). ``GET .../links/`` lists the accounts of a
+(``status: paused`` stops it, except for deletions). ``GET .../links/`` lists the accounts of a
 source that belong to a user; ``PUT`` and ``DELETE
 .../links/{external_user_id}/`` set and remove one.
 
@@ -262,7 +262,7 @@ def _read_batch(raw: bytes) -> tuple[list[Any], str]:
     responses={
         400: {"description": "invalid_json or invalid_batch: the body is no batch"},
         404: {"description": "The source is not the caller's, or chat_not_connected"},
-        409: {"description": "conversation_paused or source_paused"},
+        409: {"description": "conversation_paused or source_paused, for a batch with no deletion"},
         413: {"description": "batch_too_large: over 1 MiB"},
         422: {"description": "too_many_events: over 500"},
         408: {"description": "request_timeout: the body took over a minute"},
@@ -278,9 +278,11 @@ async def ingest_events(
     higher ``version``. ``delete``, ``reaction`` and ``member`` say what else
     happened in the chat. Send a batch again after any failure: what is stored
     already answers ``duplicate``. One bad event is ``invalid`` with its
-    fields, the others are stored.
+    fields, the others are stored. While the source or the chat is paused,
+    ``delete`` events are applied and the others of their batch are
+    ``paused``; a batch with no ``delete`` is 409.
     """
-    source = await conversations.open_source_for_sender(db, source_id, sender)
+    source = await conversations.open_source_for_sender(db, source_id, sender, active=False)
     await conversations.open_chat_for_events(db, source, external_chat_id, sender)
     await conversations.release_connection(db)  # no pooled connection is held while the body arrives
     try:

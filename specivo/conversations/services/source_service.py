@@ -79,7 +79,7 @@ class SourceService:
         return source
 
     async def update(self, session: AsyncSession, source_id: int, data: SourceUpdate, actor: User) -> Source:
-        """Change only what *data* names; 409 when it names an older version. A paused source refuses every call."""
+        """Change only what *data* names; 409 when it names an older version. A paused source takes only deletions."""
         if data.service_account_id is not None:
             await self._usable_account(session, data.service_account_id, actor)
         # Waits for the calls being stored for it, which hold it shared: a pause is final once this returns.

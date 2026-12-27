@@ -26,6 +26,11 @@ A ``message`` event is the whole state of one message
   ``expired``, one older than the conversation keeps is
   ``too_old_for_retention``, a deleted one is ``deleted``.
 
+While the source or the chat is paused, the deletions of a batch are applied
+and its other events answer ``paused``, with the code of the pause as the
+reason: nothing of them is stored, so the bot keeps them and sends them again
+later. A batch with no deletion is refused as a whole (409 with that code).
+
 Deletions, reactions and people who join or leave:
 :mod:`~specivo.conversations.services.ingest_changes`.
 
@@ -74,7 +79,7 @@ from specivo.conversations.services import (
     message_deletion,
     transcript_redaction,
 )
-from specivo.conversations.services.ingest_batch import INVALID, RESULTS, AnyEvent, Batch
+from specivo.conversations.services.ingest_batch import INVALID, PAUSED, RESULTS, AnyEvent, Batch
 from specivo.conversations.services.source_service import settings_of
 
 if TYPE_CHECKING:
@@ -91,9 +96,9 @@ _TYPES = frozenset({"message", "delete", "reaction", "member"})
 
 
 async def open_for_events(session: AsyncSession, source: Source, external_chat_id: str, actor: User) -> Conversation:
-    """Check, before the body is read, that *actor* may store messages in the chat."""
+    """Check, before the body is read, that *actor* may send events to the chat, which may be paused."""
     chat = await ingest_access.open_chat(session, source, external_chat_id, actor)
-    await ingest_access.require_active(session, source, chat, actor)
+    await ingest_access.paused_code(session, source, chat, actor)
     return chat
 
 
@@ -101,17 +106,21 @@ async def ingest(
     session: AsyncSession, source_id: int, external_chat_id: str, events: Sequence[Any], mode: str, actor: User
 ) -> EventsOut:
     """Store *events* (parsed JSON, each checked here); one result per event, in the order given."""
-    source = await ingest_access.open_source(session, source_id, actor, lock_for="send")
+    source = await ingest_access.open_source(session, source_id, actor, lock_for="send", active=False)
     chat = await ingest_access.open_chat(session, source, external_chat_id, actor, locked=True)
-    await ingest_access.require_active(session, source, chat, actor)
+    parsed = [_parse(event) for event in events]
+    paused = await ingest_access.paused_code(session, source, chat, actor)
+    if paused is not None and not any(isinstance(event, DeleteEvent) for event in parsed):
+        raise await ingest_access.paused(session, source, chat, actor, paused)
     projects = await ports.facts().facts(session, {chat.project_id})
     ref = access.format_ref(chat.kind, projects[chat.project_id].key, chat.number)
     if not events:
         return EventsOut(ref=ref, results=[])
 
     row = await _open_batch(session, chat, len(events), mode, actor)
-    parsed = [_parse(event) for event in events]
     good = [event for event in parsed if not isinstance(event, list)]
+    if paused is not None:
+        good = [event for event in good if isinstance(event, DeleteEvent)]
     now = datetime.now(UTC)
     speakers, retired, periods = await ingest_batch.known_speakers(session, chat, good)
     batch = Batch(
@@ -127,6 +136,7 @@ async def ingest(
         speakers=speakers,
         retired=retired,
         periods=periods,
+        paused=paused,
         threads=await ingest_batch.known_threads(session, chat.id, good),
     )
     known_numbers = {key.number for key in batch.keys.values() if key.number is not None}
@@ -240,6 +250,9 @@ async def _take(batch: Batch, index: int, event: AnyEvent | list[FieldProblem]) 
     out = EventOut(index=index, external_id=getattr(event, "external_id", None), result=INVALID)
     if isinstance(event, list):
         out.errors = event
+        return out
+    if batch.paused is not None and not isinstance(event, DeleteEvent):
+        out.result, out.reason = PAUSED, batch.paused
         return out
     problem = _content_problem(batch, event)
     if problem is not None:

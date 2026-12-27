@@ -36,7 +36,7 @@ MAX_BODY_BYTES = 1024 * 1024
 _BIGINT_MAX = 9_223_372_036_854_775_807
 
 IngestMode = Literal["live", "backfill"]
-EventResult = Literal["stored", "updated", "duplicate", "stale", "dropped", "invalid"]
+EventResult = Literal["stored", "updated", "duplicate", "stale", "dropped", "invalid", "paused"]
 
 
 def _visible(value: str) -> str:
@@ -201,7 +201,7 @@ class EventOut(BaseModel):
     external_id: str | None
     result: EventResult
     number: int | None = Field(default=None, description="The message's number in the conversation")
-    reason: str | None = Field(default=None, description="Why it was dropped")
+    reason: str | None = Field(default=None, description="Why it was dropped, or which pause kept it out")
     truncated: bool = Field(default=False, description="Whether a text was longer than 10,000 characters and cut")
     errors: list[FieldProblem] = Field(default_factory=list)
 
