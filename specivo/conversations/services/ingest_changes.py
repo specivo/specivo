@@ -31,6 +31,7 @@ from specivo.conversations.services.ingest_batch import (
     UPDATED,
     Batch,
     Key,
+    Reaction,
     add_key,
     dropped,
     passage_of,
@@ -89,6 +90,8 @@ async def react(batch: Batch, out: EventOut, event: ReactionEvent) -> EventOut:
     changed = await message_reactions.react(
         batch.session, passage, speaker_id, event.emoji, active=event.action == "add", at=event.occurred_at
     )
+    if changed and event.action == "add":
+        batch.reactions.append(Reaction(passage.number, speaker_id, event.occurred_at))
     out.result = STALE if changed is None else UPDATED if changed else DUPLICATE
     return out
 

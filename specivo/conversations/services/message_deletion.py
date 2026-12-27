@@ -41,6 +41,7 @@ from specivo.conversations.services import (
     passage_hooks,
     passage_revisions,
     redaction_rights,
+    request_tracking,
     transcript_redaction,
 )
 from specivo.conversations.services.ingest_hooks import IngestedMessage
@@ -132,4 +133,5 @@ async def delete_message(session: AsyncSession, conversation: Conversation, numb
     await purge(session, conversation, passage, actor, BY_PERSON)
     await audit(session, conversation, actor, [number], mode=PURGE, origin=BY_PERSON)
     await ingest_hooks.after_change(session, conversation, removed=[IngestedMessage.of(passage)])
-    await policy.announce(session, owner, actor, ["transcript"])
+    requests = ["requests"] if await request_tracking.follow_deleted(session, conversation, [number]) else []
+    await policy.announce(session, owner, actor, ["transcript", *requests])

@@ -111,6 +111,14 @@ class Seen:
         )
 
 
+class Reaction(NamedTuple):
+    """A reaction the batch added to a message."""
+
+    number: int
+    speaker_id: int
+    at: datetime
+
+
 class Known(NamedTuple):
     """What :meth:`Batch.known` keeps."""
 
@@ -154,6 +162,7 @@ class Batch:
     #: Those of ``updated`` whose words changed, and those hidden because the source deleted them.
     changed: list[IngestedMessage] = field(default_factory=list)
     removed: list[IngestedMessage] = field(default_factory=list)
+    reactions: list[Reaction] = field(default_factory=list)
     #: The numbers of the messages deleted at the source.
     deleted: list[int] = field(default_factory=list)
     #: The numbers of the messages whose edit was not taken because something in them is hidden.

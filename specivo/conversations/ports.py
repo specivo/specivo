@@ -23,10 +23,11 @@ become remote; nothing else crosses.
     the candidates speaker matching may name, and the external participant
     directory (find, create, names).
 :class:`Targets`
-    Whether an issue or a wiki page is visible to, and editable by, an actor.
+    Whether an issue or a wiki page is visible to, and editable by, an actor, and how it is shown.
 :class:`ProjectFacts`
     Key, time zone, search language and working hours of projects; a project
-    missing from the answer is gone. Also who the instance says records its chats.
+    missing from the answer is gone. Also a project's rules for requests, and
+    who the instance says records its chats.
 :class:`Clients`
     The clients of a project: what a chat shows of its client, and whether an
     actor may give a chat one.
@@ -45,6 +46,7 @@ import importlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -94,6 +96,30 @@ class ProjectFact:
     time_zone: str | None
     search_language: str | None
     working_hours: dict[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
+class RequestRules:
+    """How a project turns client messages of its chats into requests (``services/request_bursts.py``)."""
+
+    #: Whether every client message opens or extends one; else only a person or an agent marks them.
+    every_client_message: bool = True
+    #: Whether an answered request still needs an issue.
+    requires_issue: bool = False
+    #: Whether a staff reaction to a message counts as an answer.
+    reaction_answers: bool = False
+    #: How long a request may wait for an answer, and, with ``requires_issue``, for an issue.
+    gap: timedelta = timedelta(hours=4)
+    issue_gap: timedelta = timedelta(hours=24)
+
+
+@dataclass(frozen=True, slots=True)
+class TargetRef:
+    """An issue or a wiki page as a reader who may see it is shown it."""
+
+    ref: str
+    title: str
+    url: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,6 +374,12 @@ class Targets(Protocol):
         """Of *items*, those *actor* may see and change (``edit_issues``, ``manage_wiki``), and its person too."""
         ...
 
+    async def described(
+        self, session: AsyncSession, actor: User, items: Sequence[TargetItem]
+    ) -> dict[TargetItem, TargetRef]:
+        """How those of *items* that *actor* may see are shown; the others are left out."""
+        ...
+
 
 class ConversationRef(Protocol):
     """What the journal names a conversation by (``models.Conversation`` has all of it)."""
@@ -363,6 +395,10 @@ class ProjectFacts(Protocol):
 
     async def facts(self, session: AsyncSession, project_ids: Iterable[int]) -> dict[int, ProjectFact]:
         """The facts of the projects of *project_ids* that exist."""
+        ...
+
+    async def request_rules(self, session: AsyncSession, project_ids: Iterable[int]) -> dict[int, RequestRules]:
+        """The rules for requests of each of *project_ids*; the defaults for one that sets nothing."""
         ...
 
     async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:

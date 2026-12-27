@@ -5,7 +5,7 @@ No foreign key crosses the schema, so a core delete cannot ``CASCADE`` or
 
 - **The core delete paths** clear them in the same transaction
   (:func:`forget_statements`): core's listeners run them for a user, an API
-  key, an agent session or an external participant deleted through the ORM
+  key, an agent session, an external participant or an issue deleted through the ORM
   or with an ORM ``delete()`` statement
   (``specivo.services.conversation_references``). They also clear the
   rows the database cascade removes along (a user's API keys and agent
@@ -33,7 +33,7 @@ from __future__ import annotations
 from collections.abc import Collection, Sequence
 from typing import Any
 
-from sqlalchemy import Executable, delete, exists, func, select, update
+from sqlalchemy import Executable, case, delete, exists, func, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
 from specivo.conversations.models.conversation import Conversation, ConversationMember
@@ -41,6 +41,7 @@ from specivo.conversations.models.excerpt import Excerpt
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
 from specivo.conversations.models.notice import NoticeText
 from specivo.conversations.models.passage import PassageRedaction, PassageRevision, Speaker
+from specivo.conversations.models.request import ANSWERED, LINKED, OPEN, Request
 from specivo.conversations.models.source import ConnectCode, Source
 
 #: The core rows conversations name by id.
@@ -48,7 +49,8 @@ USER = "user"
 API_KEY = "api_key"
 AGENT_SESSION = "agent_session"
 EXTERNAL_PARTICIPANT = "external_participant"
-KINDS: tuple[str, ...] = (USER, API_KEY, AGENT_SESSION, EXTERNAL_PARTICIPANT)
+ISSUE = "issue"
+KINDS: tuple[str, ...] = (USER, API_KEY, AGENT_SESSION, EXTERNAL_PARTICIPANT, ISSUE)
 
 #: Per core row kind: the columns set to NULL when that row is deleted.
 COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
@@ -63,10 +65,24 @@ COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
         PassageRedaction.purged_by_id,
         Excerpt.created_by_id,
         Excerpt.created_on_behalf_of_id,
+        Request.assignee_id,
+        Request.dismissed_by_id,
+        Request.created_by_id,
+        Request.created_on_behalf_of_id,
     ),
-    API_KEY: (Speaker.mapped_via_api_key_id, PassageRevision.api_key_id, Excerpt.created_via_api_key_id),
-    AGENT_SESSION: (PassageRevision.agent_session_id, Excerpt.created_agent_session_id),
+    API_KEY: (
+        Speaker.mapped_via_api_key_id,
+        PassageRevision.api_key_id,
+        Excerpt.created_via_api_key_id,
+        Request.created_via_api_key_id,
+    ),
+    AGENT_SESSION: (
+        PassageRevision.agent_session_id,
+        Excerpt.created_agent_session_id,
+        Request.created_agent_session_id,
+    ),
     EXTERNAL_PARTICIPANT: (Speaker.external_participant_id,),
+    ISSUE: (Request.issue_id,),
 }
 #: Per core row kind: the nullable columns of tables without a conversation (see the module docstring).
 OUTSIDE: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
@@ -119,6 +135,18 @@ def _end_account_periods(user_ids: Sequence[int]) -> list[Executable]:
     ]
 
 
+def _unlink_requests(where: Sequence[Any]) -> Executable:
+    """Requests whose issue is gone are what they were without it. Core settles them before it deletes an issue
+    (``chat_links.forget_issue``); this is for an issue deleted any other way.
+    """
+    status = case((Request.answered_at.is_(None), OPEN), else_=ANSWERED)
+    return (
+        update(Request)
+        .where(*where, Request.status == LINKED)
+        .values(status=status, lock_version=Request.lock_version + 1)
+    )
+
+
 def forget_statements(
     kind: str, ids: Collection[int], *, conversation_ids: Collection[int] | None = None
 ) -> list[Executable]:
@@ -148,6 +176,8 @@ def forget_statements(
     def _clear(columns: Sequence[InstrumentedAttribute[Any]]) -> list[Executable]:
         return [update(column.class_).where(*_where(column)).values({column.key: None}) for column in columns]
 
+    if kind == ISSUE:
+        statements.append(_unlink_requests(_where(Request.issue_id)))
     statements += _clear(sources + COLUMNS[kind])
     if kind == USER and scope is None:
         statements += _end_account_periods(wanted)
