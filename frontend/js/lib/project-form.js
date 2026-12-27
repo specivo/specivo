@@ -1,8 +1,8 @@
-/* The modules a new project starts with: issue tracking and meetings, plus
-   the wiki and time tracking when they are ticked. Meetings can be switched
-   off later in the project's settings. */
+/* The modules a new project starts with: issue tracking, meetings and
+   conversations, plus the wiki and time tracking when they are ticked. Meetings
+   and conversations can be switched off later in the project's settings. */
 export function projectModules(wiki, time) {
-    var modules = ['issue_tracking', 'meetings'];
+    var modules = ['issue_tracking', 'meetings', 'conversations'];
     if (wiki) modules.push('wiki');
     if (time) modules.push('time_tracking');
     return modules;

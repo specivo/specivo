@@ -57,7 +57,7 @@ _PROJECT_STATUS_ARCHIVED = 9
 _PROJECT_STATUS_ACTIVE = 1
 
 # Default modules enabled for every new project
-_DEFAULT_MODULES = ("issue_tracking", "wiki", "time_tracking", "meetings")
+_DEFAULT_MODULES = ("issue_tracking", "wiki", "time_tracking", "meetings", "conversations")
 
 PrincipalKind = Literal["user", "group"]
 

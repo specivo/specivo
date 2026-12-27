@@ -30,7 +30,14 @@ ROLE_SYSTEM_KEY_AUTOMATION = "automation"
 # The Issue mirror role ``$git`` holds while a repository mirrors its issues
 # into the project. It is never given to people (``ProjectService``).
 ROLE_SYSTEM_KEY_ISSUE_MIRROR = "issue_mirror"
-ROLE_SYSTEM_KEY_VALUES: tuple[str, ...] = (ROLE_SYSTEM_KEY_AUTOMATION, ROLE_SYSTEM_KEY_ISSUE_MIRROR)
+# The Conversation bot role for the service account of a chat bot: it sends
+# messages (``ingest_conversations``) and reads nothing.
+ROLE_SYSTEM_KEY_CONVERSATION_BOT = "conversation_bot"
+ROLE_SYSTEM_KEY_VALUES: tuple[str, ...] = (
+    ROLE_SYSTEM_KEY_AUTOMATION,
+    ROLE_SYSTEM_KEY_ISSUE_MIRROR,
+    ROLE_SYSTEM_KEY_CONVERSATION_BOT,
+)
 
 # Name the Non member role is seeded with. Administrators may not rename it
 # through the application, but code finds it by ``builtin``, never by name.
@@ -135,7 +142,7 @@ class Role(Base, TimestampMixin, LockVersionMixin):
             name="ck_roles_builtin_not_assignable",
         ),
         CheckConstraint(
-            "system_key IS NULL OR system_key IN ('automation', 'issue_mirror')",
+            "system_key IS NULL OR system_key IN ('automation', 'issue_mirror', 'conversation_bot')",
             name="ck_roles_system_key",
         ),
         CheckConstraint(

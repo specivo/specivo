@@ -162,6 +162,11 @@ class Permission(StrEnum):
     VIEW_MEETINGS = "view_meetings"
     MANAGE_MEETINGS = "manage_meetings"
     DELETE_MEETINGS = "delete_meetings"
+    # --- Conversations ---
+    VIEW_CONVERSATIONS = "view_conversations"
+    MANAGE_CONVERSATIONS = "manage_conversations"
+    INGEST_CONVERSATIONS = "ingest_conversations"
+    DELETE_CONVERSATIONS = "delete_conversations"
     # --- Time tracking ---
     VIEW_TIME_ENTRIES = "view_time_entries"
     LOG_TIME = "log_time"

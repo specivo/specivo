@@ -94,6 +94,11 @@ PERMISSION_KINDS: Mapping[Permission, PermissionKind] = MappingProxyType(
         # and the MCP tool (speech.job_status.sees_service_details).
         P.MANAGE_MEETINGS: WR,
         P.DELETE_MEETINGS: W,
+        # --- Conversations ---
+        P.VIEW_CONVERSATIONS: R,
+        P.MANAGE_CONVERSATIONS: W,
+        P.INGEST_CONVERSATIONS: W,
+        P.DELETE_CONVERSATIONS: W,
         # --- Time tracking ---
         P.VIEW_TIME_ENTRIES: R,
         P.LOG_TIME: W,
