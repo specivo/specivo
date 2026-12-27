@@ -165,7 +165,8 @@ class RepositoryDelivery(Base):
     """One webhook delivery received for an integration.
 
     ``payload`` is kept for processing and the delivery log, without the
-    per-commit file lists (and cleared once an ``issues`` delivery is done).
+    per-commit file lists (and cleared once a delivery of the issue mirror is
+    done; a deletion given up keeps the ids it names).
     ``provider`` is the forge that sent it: an integration's provider can
     change, and old rows keep theirs. Rows older than the retention period are
     pruned by the scheduled cleanup, except accepted ones still waiting.
@@ -185,6 +186,13 @@ class RepositoryDelivery(Base):
             postgresql_where=text("status = 'accepted'"),
         ),
         Index("ix_repository_deliveries_received_at", "received_at"),
+        # Deletions that wait or were given up, by the forge issue they name (issue_mirror.deletions).
+        Index(
+            "ix_repository_deliveries_deletions",
+            "integration_id",
+            text("(payload -> 'issue' ->> 'id')"),
+            postgresql_where=text("payload ->> 'action' = 'deleted'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

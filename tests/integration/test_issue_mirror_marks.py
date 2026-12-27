@@ -7,17 +7,23 @@ connections of one project; it says which connection has the issue at the end.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import func, select
 
 from specivo.core.config import get_settings
 from specivo.core.redis import get_redis
+from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredComment, MirroredIssue
+from specivo.models.journal import Journal
+from specivo.models.repository import RepositoryDelivery
+from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import budget
+from specivo.services.issue_mirror.work import busy
 from tests.fixtures.forge_hooks import REPO, comment_payload
 from tests.integration import issue_mirror_support as support
-from tests.integration.issue_mirror_support import block, deliver, delivery_row, mirrored_issues
+from tests.integration.issue_mirror_support import block, deliver, delivery_row, mirrored_issues, post_issue
 from tests.integration.test_issue_mirror_moves import NEW_REPO, NEW_REPO_ID, REPO_ID, arrived, link_of, transferred
 from tests.integration.test_issue_mirror_updates import at, change, comments, connect_early, the_issue
 
@@ -193,3 +199,115 @@ async def test_made_up_comment_deletions_spend_an_hourly_budget(client, db_sessi
         await deliver(client, db_session, mirror, first, payload, queued)
     assert await db_session.scalar(select(func.count()).select_from(MirroredComment)) == 2
     assert (await delivery_row(db_session, queued[-1])).reason == "hourly_limit"
+
+
+async def _spend_marks(client, db, mirror, queued, monkeypatch, integration) -> None:
+    """The integration has no mark left this hour, neither for issues nor for comments."""
+    for setting in ("issue_mirror_issues_per_hour", "issue_mirror_comments_per_hour"):
+        await _limit(monkeypatch, setting, integration)
+    for number in (91, 92):
+        await deliver(client, db, mirror, integration, change("deleted", 0, issue_id=number, number=number), queued)
+        gone = comment_payload(action="deleted", comment_id=number, issue_id=1, number=1, created_at=at(0))
+        await deliver(client, db, mirror, integration, gone, queued)
+
+
+def _said(kind: str, action: str, comment_action: str):
+    """An event about issue 40, or about comment 40 on the mirrored issue 1."""
+    if kind == "issue":
+        return change(action, 1, issue_id=40, number=40, title="Secret words", body="Secret words")
+    return comment_payload(
+        action=comment_action, comment_id=40, issue_id=1, number=1, text="Secret words", created_at=at(0)
+    )
+
+
+async def _stored_text(db) -> list[str]:
+    """Where the deleted text still is: the deliveries, the issues, their histories."""
+    found = []
+    for column in (RepositoryDelivery.payload, Issue.subject, Issue.description, Journal.notes):
+        found += [str(value) for value in await db.scalars(select(column)) if "Secret words" in str(value)]
+    return found
+
+
+@pytest.mark.parametrize("kind", ["issue", "comment"])
+@pytest.mark.parametrize("ending", ["waits", "backlog_full", "attempts_exhausted", "permanent_error"])
+@pytest.mark.parametrize("opened", ["waiting", "later"])
+async def test_a_deletion_that_cannot_be_done_yet_takes_the_text_all_the_same(
+    client, db_session, mirror, queued, monkeypatch, kind, ending, opened
+):
+    connections = await _two(client, db_session, mirror)
+    first = connections[A]
+    await deliver(client, db_session, mirror, first, change("opened", 0, issue_id=1, number=1), queued)
+    await _spend_marks(client, db_session, mirror, queued, monkeypatch, first)
+    new, gone = _said(kind, "opened", "created"), _said(kind, "deleted", "deleted")
+    event = "issues" if kind == "issue" else "issue_comment"
+    if opened == "waiting":
+        # Of another repository, naming the same ids: not touched.
+        for integration in (first, connections[B]):
+            payload = (
+                new if integration is first else {**new, "repository": {**new["repository"], "full_name": NEW_REPO}}
+            )
+            assert (await post_issue(client, mirror, integration, payload, event=event)).status_code == 202
+        await db_session.commit()
+    waiting = queued[-2:] if opened == "waiting" else []
+
+    if ending == "backlog_full":
+        monkeypatch.setattr(budget, "ISSUE_MIRROR_BACKLOG_MAX", 0)
+    elif ending == "attempts_exhausted":
+        monkeypatch.setattr(retry, "REPOSITORY_RETRY_MAX_ATTEMPTS", 1)
+    if ending in ("attempts_exhausted", "permanent_error"):
+        error = busy("busy") if ending == "attempts_exhausted" else ValueError("broken")
+        with monkeypatch.context() as patched:
+            patched.setattr(budget, "spend", AsyncMock(side_effect=error))
+            await deliver(client, db_session, mirror, first, gone, queued)
+    else:
+        await deliver(client, db_session, mirror, first, gone, queued)
+    deletion = queued[-1]
+    row = await delivery_row(db_session, deletion)
+    assert (row.status, row.reason) == {
+        "waits": ("accepted", "hourly_limit"),
+        "backlog_full": ("ignored", "backlog_full"),
+        "attempts_exhausted": ("failed", "attempts_exhausted"),
+        "permanent_error": ("failed", "permanent_error"),
+    }[ending]
+    if ending != "waits":
+        ids = {"action": "deleted", "issue": {"id": 40 if kind == "issue" else 1}}
+        assert row.payload == (ids if kind == "issue" else {**ids, "comment": {"id": 40}})
+    if waiting:
+        mine, other = [await delivery_row(db_session, row_id) for row_id in waiting]
+        assert (mine.status, mine.reason, mine.payload) == ("ignored", "deleted_first", None)
+        assert (other.status, "Secret words" in str(other.payload)) == ("accepted", True)
+        await db_session.delete(other)
+        await db_session.commit()
+
+    result = await deliver(client, db_session, mirror, first, new, queued)
+    assert result.status == "processed" and "deleted" in result.detail
+    assert await _stored_text(db_session) == []
+    assert len(await mirrored_issues(db_session, mirror.project)) == 1
+
+
+async def test_another_repositorys_waiting_deletion_stops_nothing(client, db_session, mirror, queued, monkeypatch):
+    connections = await _two(client, db_session, mirror)
+    await _limit(monkeypatch, "issue_mirror_issues_per_hour", connections[A])
+    await _limit(monkeypatch, "issue_mirror_issues_per_hour", connections[B])
+    for number in (91, 92, 501):
+        forged = change("deleted", 0, issue_id=number, number=number)
+        await deliver(client, db_session, mirror, connections[A], forged, queued)
+    assert (await delivery_row(db_session, queued[-1])).status == "accepted"
+    await deliver(client, db_session, mirror, connections[B], says("opened", 0, B), queued)
+    link = await link_of(db_session, await the_issue(db_session, mirror))
+    assert link.integration_id == connections[B].id
+
+
+async def test_a_transfer_dated_early_does_not_lose_the_copies(client, db_session, mirror, queued):
+    """The old repository's date of the transfer is a claim: the comment is the same one all the same."""
+    connections = await _two(client, db_session, mirror)
+    await deliver(client, db_session, mirror, connections[A], change("opened", 0, issue_id=1, number=1), queued)
+    written = {"comment_id": 77, "created_at": at(0), "written_at": at(1)}
+    early = comment_payload(issue_id=1, number=1, text="Copied words", **written)
+    await deliver(client, db_session, mirror, connections[A], early, queued)
+    moved = transferred(2, updated_at="1990-01-01T00:00:00Z")
+    await deliver(client, db_session, mirror, connections[A], moved, queued)
+    gone = comment_payload(action="deleted", issue_id=501, number=1, changed_at=at(5), **written, **NAMES[B])
+    await deliver(client, db_session, mirror, connections[B], gone, queued)
+    texts = await comments(db_session, await the_issue(db_session, mirror))
+    assert not any("Copied words" in text for text in texts)

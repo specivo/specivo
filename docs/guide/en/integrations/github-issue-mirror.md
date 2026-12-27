@@ -291,7 +291,8 @@ treats the title, the description and copied comments as someone else's text:
 - **One issue per GitHub issue.** A second delivery of the same GitHub issue is not mirrored twice.
   Redelivering a delivery that was already processed changes nothing.
 - **Deletions of issues and comments Specivo does not have** are counted apart too, up to the same
-  two numbers an hour. Further ones wait.
+  two numbers an hour. Further ones wait. What is deleted is not mirrored meanwhile, and its waiting text is
+  removed at once.
 - **Changes to issues** have a limit of their own per repository, as large as the one for other
   deliveries (`GIT_HOOK_RATE_LIMIT_PER_MINUTE`), so someone who edits an issue over and over does
   not hold up pushes and new issues. New and edited comments have another, and deleted comments
@@ -339,7 +340,7 @@ Issue events appear in the repository's
 | Issue mirroring was turned off before this delivery was processed. | Ignored | It was turned off while the issue waited. Turn it on and redeliver the issue. |
 | The hourly limit of *60* mirrored issues (or *300* comments) is reached; this one waits about *N* min. | Accepted | It is created when its turn comes. |
 | Too many issues (or comments) wait already; this one was dropped. Redeliver it on the forge later. | Ignored | The [backlog cap](#limits) was reached. |
-| The comment was deleted before it was copied. | Ignored | Normal: its text was not kept. |
+| The issue (or comment) was deleted on the forge before this was mirrored. | Ignored | Normal: its text was not kept. |
 | Processing failed: … Attempt *N* of 5 in *S* s. | Accepted | A passing error; it is tried again on its own. |
 | Processing failed: AppError (tracker_requires_metadata). It is not retried. | Failed | The tracker gained required fields. Choose another tracker in the panel, save, then redeliver the issue from GitHub. |
 | Processing failed: … It is not retried. | Failed | Another lasting error, for example Git may no longer add issues in the project. Save the panel again, then redeliver the issue from GitHub. |

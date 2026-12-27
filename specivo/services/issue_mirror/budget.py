@@ -34,7 +34,6 @@ _IS_NEW: ColumnElement[bool] = RepositoryDelivery.payload["action"].astext.in_((
 _IS_DELETED_COMMENT: ColumnElement[bool] = and_(
     RepositoryDelivery.event == ISSUE_COMMENT_EVENT, RepositoryDelivery.payload["action"].astext == ACTION_DELETED
 )
-_COMMENT_ID = RepositoryDelivery.payload["comment"]["id"].astext
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,19 +124,6 @@ async def _backlog_full(
     return waiting - 1 >= most
 
 
-async def _drop_text_of_deleted(session: AsyncSession, delivery_pk: int, integration_id: int) -> None:
-    """Before a deletion is dropped: the waiting text of its comment goes, or it would be copied later. No commit."""
-    comment_id = await session.scalar(select(_COMMENT_ID).where(RepositoryDelivery.id == delivery_pk))
-    await retry.drop_waiting(
-        session,
-        integration_id,
-        "The comment was deleted before it was copied.",
-        retry.REASON_DELETED_FIRST,
-        events=(ISSUE_COMMENT_EVENT,),
-        only=and_(RepositoryDelivery.id != delivery_pk, _COMMENT_ID == comment_id),
-    )
-
-
 async def wait_or_drop(
     session: AsyncSession, delivery_pk: int, integration_id: int, event: str, wait: retry.DeliveryDeferred
 ) -> retry.Outcome:
@@ -147,13 +133,10 @@ async def wait_or_drop(
     with *n* rows of the integration ahead of it waits ``n // per_hour``
     more hours, so each window wakes about as many as it can take. New ones
     and changes, issues and comments are counted apart (:func:`_same_kind`).
-    A dropped deletion of a comment takes the comment's waiting text with it.
     """
     budget = budget_of(event)
     line = await _same_kind(session, delivery_pk)
     if await _backlog_full(session, delivery_pk, integration_id, event, wait.reason, line):
-        if line is _IS_DELETED_COMMENT:
-            await _drop_text_of_deleted(session, delivery_pk, integration_id)
         return await retry.drop(
             session,
             delivery_pk,

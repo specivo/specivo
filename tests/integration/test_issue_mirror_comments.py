@@ -206,9 +206,11 @@ class TestBeforeTheIssue:
             ("ignored", "deleted_first", True),
             ("ignored", "backlog_full", True),
             ("accepted", "waits_for_issue", False),
-            ("ignored", "backlog_full", True),
+            ("ignored", "backlog_full", False),
         ]
         assert "body" not in rows[2].payload["comment"]
+        # Only what tells a later delivery that the comment is gone.
+        assert rows[3].payload == {"action": "deleted", "issue": {"id": 1}, "comment": {"id": 11}}
 
     async def test_a_comment_on_an_old_issue_is_ignored_at_once(self, client, db_session, mirror, queued):
         integration = await connect_early(client, db_session, mirror)

@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Exists, and_, exists, func, select, update
+from sqlalchemy import ColumnElement, Exists, and_, exists, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,7 +33,6 @@ from specivo.core.exceptions import AppError, PermissionDeniedError
 from specivo.hooks.providers import ForgeIssueEvent, provider_label
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import (
-    LINK_DELETED_ON_FORGE,
     LINK_LINKED,
     LINK_TRANSFERRED,
     MirroredIssue,
@@ -43,16 +42,13 @@ from specivo.models.project import Project
 from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     ISSUES_EVENT,
-    MIRROR_EVENTS,
     RepositoryDelivery,
     RepositoryIntegration,
 )
 from specivo.models.user import User
-from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import applied as mirror_applied
-from specivo.services.issue_mirror import budget
+from specivo.services.issue_mirror import budget, deletions
 from specivo.services.issue_mirror import text as mirror_text
-from specivo.services.issue_mirror.intake import ACTION_DELETED
 
 _LINK_KEY = ["project_id", "provider", "host", "external_id"]
 
@@ -236,10 +232,14 @@ async def mark(work: MirrorWork, state: str) -> None:
 async def claim(work: MirrorWork, values: dict[str, Any]) -> int | None:
     """Insert the link row of a new issue, or take over a marker the integration did not set; its id.
 
-    None when the forge id has a row that counts for the integration. Waits
-    for a transaction that writes the same row.
+    None when the forge id has a row that counts for the integration, or the
+    integration's deletion of it is told but not done (:mod:`.deletions`).
+    Waits for a transaction that writes the same row.
     """
-    stmt = pg_insert(MirroredIssue).values(values)
+    columns = MirroredIssue.__table__.c
+    told = deletions.is_told(work.integration.id, work.event.external_id)
+    row = select(*(literal(value, columns[name].type).label(name) for name, value in values.items())).where(~told)
+    stmt = pg_insert(MirroredIssue).from_select(list(values), row)
     kept = {column: stmt.excluded[column] for column in values}
     link_id: int | None = await work.session.scalar(
         stmt.on_conflict_do_update(
@@ -264,34 +264,6 @@ async def free_id(work: MirrorWork, external_id: str, integration: RepositoryInt
     await work.session.delete(row)
     await work.session.flush()
     return True
-
-
-async def remember_deleted(work: MirrorWork) -> None:
-    """:func:`mark` an issue deleted on the forge before it was mirrored, so no late event creates it.
-
-    What waits for that issue is ended without its text. A row a worker holds
-    is left to it: it finds the mark.
-    """
-    await mark(work, LINK_DELETED_ON_FORGE)
-    waiting = (
-        select(RepositoryDelivery.id)
-        .where(
-            RepositoryDelivery.integration_id == work.integration.id,
-            RepositoryDelivery.status == DELIVERY_ACCEPTED,
-            RepositoryDelivery.event.in_(MIRROR_EVENTS),
-            RepositoryDelivery.payload["issue"]["id"].astext == work.event.external_id,
-            # The delivery at hand is one of these.
-            RepositoryDelivery.payload["action"].astext != ACTION_DELETED,
-        )
-        .with_for_update(skip_locked=True)
-    )
-    await retry.drop_waiting(
-        work.session,
-        work.integration.id,
-        f"{work.ref} was deleted on the forge before it was mirrored.",
-        retry.REASON_DELETED_FIRST,
-        only=RepositoryDelivery.id.in_((await work.session.scalars(waiting)).all()),
-    )
 
 
 def is_marker(link: MirroredIssue) -> bool:

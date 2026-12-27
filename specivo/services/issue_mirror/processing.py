@@ -44,8 +44,9 @@ delivery row already locked. In order:
    ``(github, owner/repo#8)``; the notify list watches the issue.
 
 The lock order is the delivery row, then the link row's index entry, then the
-project row (the issue sequence), the same for every delivery, so two workers
-never wait on each other in a circle.
+project row (the issue sequence), the same for every delivery. Only a transfer
+locks two link rows, in the order its event names them; should two workers wait
+on each other there, the database ends one, and that delivery is tried again.
 """
 
 from __future__ import annotations
@@ -60,7 +61,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.utils import utcnow
 from specivo.hooks.providers import ForgeIssueEvent, get_provider
-from specivo.models.issue_mirror import MirroredIssue
+from specivo.models.issue_mirror import LINK_DELETED_ON_FORGE, MirroredIssue
 from specivo.models.project import Project
 from specivo.models.repository import (
     DELIVERY_IGNORED,
@@ -71,7 +72,7 @@ from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import applied as mirror_applied
-from specivo.services.issue_mirror import budget, notes, transfers, updates
+from specivo.services.issue_mirror import budget, deletions, notes, transfers, updates
 from specivo.services.issue_mirror import text as mirror_text
 from specivo.services.issue_mirror.intake import (
     ACTION_DELETED,
@@ -92,7 +93,7 @@ from specivo.services.issue_mirror.work import (
     find_link,
     git_and_project,
     lock_issue,
-    remember_deleted,
+    mark,
     waiting_delivery,
 )
 from specivo.services.repository_delivery_intake import other_repository
@@ -195,7 +196,7 @@ async def _handle_known(work: MirrorWork) -> ProcessResult | None:
 
 async def _deleted_unknown(work: MirrorWork) -> ProcessResult:
     """The deletion of an issue that has no link yet: nothing is created, now or later."""
-    await remember_deleted(work)
+    await mark(work, LINK_DELETED_ON_FORGE)
     found = await find_link(work, work.event.external_id)
     if found is None:
         raise busy("The issue is being mirrored by another delivery")
@@ -230,6 +231,8 @@ async def _create(work: MirrorWork, block: IssueMirrorSettings) -> ProcessResult
     if link_id is None:
         found = await find_link(work, event.external_id)
         if found is None:
+            if await session.scalar(select(deletions.is_told(integration.id, event.external_id))):
+                return updates.deleted_before(work)
             raise busy("The issue is being mirrored by another delivery")
         if event.action == ACTION_OPENED:
             return await _already_mirrored(work, found)

@@ -48,8 +48,9 @@ import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
-from sqlalchemy import ColumnElement, case, func, literal, select, true, update
+from sqlalchemy import ColumnElement, case, func, literal, null, select, text, true, update
 from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError
 from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
@@ -110,6 +111,8 @@ REDELIVERABLE_REASONS = (
     REASON_COMMENT_WITHOUT_ISSUE,
     REASON_REPOSITORY_UNCLEAR,
 )
+#: The outcomes after which a row of the mirror was not done, only given up (:func:`what_is_left`).
+GIVEN_UP_REASONS = frozenset({*REDELIVERABLE_REASONS, REASON_EXHAUSTED})
 #: HTTP statuses of our own refusals that pass: too many requests, a pool or service busy.
 _TEMPORARY_STATUSES = frozenset({429, 503})
 
@@ -134,6 +137,31 @@ class Outcome:
     status: str
     detail: str
     reason: str
+
+
+def what_is_left(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What a mirror's row that is given up keeps of its payload: nothing, or the ids a deletion names.
+
+    Those tell a later delivery that the issue or comment is gone (``issue_mirror.deletions``).
+    """
+    if payload is None or payload.get("action") != "deleted":
+        return None
+    named = {key: payload[key] for key in ("issue", "comment") if isinstance(payload.get(key), dict)}
+    return {"action": "deleted", **{key: {"id": item.get("id")} for key, item in named.items()}}
+
+
+def _what_is_left() -> ColumnElement[Any]:
+    """:func:`what_is_left` in SQL, for a row of the mirror."""
+    payload = RepositoryDelivery.payload
+    ids = [
+        case(
+            (payload.has_key(key), func.jsonb_build_object(key, func.jsonb_build_object("id", payload[key]["id"]))),
+            else_=text("'{}'::jsonb"),
+        )
+        for key in ("issue", "comment")
+    ]
+    left = func.jsonb_build_object("action", "deleted").op("||")(ids[0]).op("||")(ids[1])
+    return case((payload["action"].astext == "deleted", left), else_=null())
 
 
 def backoff_seconds(started: int) -> int:
@@ -299,7 +327,8 @@ async def claim_due(
             processed_at=case((used_up, literal(at)), else_=None),
             reason=case((used_up, REASON_EXHAUSTED), else_=RepositoryDelivery.reason),
             payload=case(
-                (used_up & RepositoryDelivery.event.in_(MIRROR_EVENTS), None), else_=RepositoryDelivery.payload
+                (used_up & RepositoryDelivery.event.in_(MIRROR_EVENTS), _what_is_left()),
+                else_=RepositoryDelivery.payload,
             ),
             detail=case(
                 (
@@ -384,8 +413,8 @@ async def record_failure(
 ) -> Outcome:
     """Record the failure of try number *started* once the caller has undone the try (:func:`undo_try`); commits.
 
-    A failed row of the issue mirror loses its payload (someone else's text, never
-    needed again). Returns what was recorded.
+    A failed row of the issue mirror loses its text (someone else's, never
+    needed again; :func:`what_is_left`). Returns what was recorded.
     """
     at = now or utcnow()
     outcome = failure_outcome(exc, started)
@@ -395,7 +424,7 @@ async def record_failure(
     else:
         values |= {"status": outcome.status, "processed_at": at, "next_attempt_at": None}
         if event in MIRROR_EVENTS:
-            values["payload"] = None
+            values["payload"] = _what_is_left()
     await _write(session, delivery_pk, values)
     return outcome
 
@@ -417,7 +446,7 @@ async def defer(session: AsyncSession, delivery_pk: int, wait: DeliveryDeferred)
 async def drop(
     session: AsyncSession, delivery_pk: int, detail: str, reason: str, *, now: datetime | None = None
 ) -> Outcome:
-    """Mark the row ``ignored`` without its payload, on a session the caller has rolled back; commits."""
+    """Mark a mirror's row ``ignored`` without its text (:func:`what_is_left`), on a session rolled back; commits."""
     at = now or utcnow()
     await _write(
         session,
@@ -426,7 +455,7 @@ async def drop(
             "status": DELIVERY_IGNORED,
             "detail": _cut(detail),
             "reason": reason,
-            "payload": None,
+            "payload": _what_is_left(),
             "processed_at": at,
             "next_attempt_at": None,
         },

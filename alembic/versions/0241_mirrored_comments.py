@@ -5,6 +5,7 @@ Revision ID: 0241
 Revises: 0240
 
 - ``mirrored_comments``: one row per forge comment of a link.
+- An index for the deletions among the deliveries of a repository.
 - ``journals.source`` may also be ``forge``, for what the issue mirror writes.
 
 Downgrade: entries the mirror wrote count as ``web``, the default. The copied
@@ -25,6 +26,7 @@ branch_labels = None
 depends_on = None
 
 _SOURCE_CHECK = "ck_journals_source"
+_DELETIONS_INDEX = "ix_repository_deliveries_deletions"
 
 
 def _source_check(sources: str) -> None:
@@ -63,9 +65,16 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("journal_id IS NOT NULL"),
     )
+    op.create_index(
+        _DELETIONS_INDEX,
+        "repository_deliveries",
+        ["integration_id", sa.text("(payload -> 'issue' ->> 'id')")],
+        postgresql_where=sa.text("payload ->> 'action' = 'deleted'"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index(_DELETIONS_INDEX, table_name="repository_deliveries")
     op.execute(
         "UPDATE repository_deliveries SET status = 'ignored', payload = NULL, processed_at = now(), "
         "next_attempt_at = NULL, detail = 'Comments are not mirrored by this version.' "

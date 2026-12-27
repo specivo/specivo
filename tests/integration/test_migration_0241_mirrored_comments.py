@@ -22,6 +22,8 @@ from tests.integration.issue_mirror_support import connect, deliver, post_issue
 pytestmark = [pytest.mark.integration, pytest.mark.serial]
 _MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0241_mirrored_comments.py"
 
+_INDEX = "SELECT to_regclass('public.ix_repository_deliveries_deletions')"
+
 mirror = support.mirror
 queued = support.queued
 
@@ -31,6 +33,7 @@ def _exercise(connection: Connection) -> None:
     with Operations.context(MigrationContext.configure(connection)):
         migration["downgrade"]()
         assert connection.scalar(text("SELECT to_regclass('public.mirrored_comments')")) is None
+        assert connection.scalar(text(_INDEX)) is None
         assert connection.scalar(text("SELECT count(*) FROM journals WHERE source = 'forge'")) == 0
         assert connection.scalar(text("SELECT count(*) FROM journals WHERE notes LIKE '%Firefox%'")) == 1
         waiting = connection.execute(
@@ -45,6 +48,7 @@ def _exercise(connection: Connection) -> None:
             connection.scalar(text("SELECT settings #> '{issue_mirror,enabled}' FROM repository_integrations")) is True
         )
         migration["upgrade"]()
+    assert connection.scalar(text(_INDEX)) is not None
     connection.execute(text("UPDATE journals SET source = 'forge' WHERE notes LIKE '%Firefox%'"))
     assert connection.scalar(text("SELECT count(*) FROM mirrored_comments")) == 0
 

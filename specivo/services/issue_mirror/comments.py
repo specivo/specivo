@@ -58,7 +58,7 @@ from specivo.models.journal import Journal
 from specivo.models.repository import DELIVERY_IGNORED, RepositoryIntegration
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import applied as mirror_applied
-from specivo.services.issue_mirror import budget, notes, processing, updates
+from specivo.services.issue_mirror import budget, deletions, notes, processing, updates
 from specivo.services.issue_mirror import text as mirror_text
 from specivo.services.issue_mirror.intake import (
     ACTION_CREATED,
@@ -176,7 +176,7 @@ async def _known(comment: _Comment) -> MirroredComment | None:
     session = comment.work.session
     known: MirroredComment | None = await session.scalar(rows.where(MirroredComment.external_id == event.external_id))
     moved_at = _moved_at(comment)
-    if known is not None and known.known_since_move != moved_at and not _from_before_transfer(comment):
+    if known is not None and _is_another(comment, known):
         await session.delete(known)
         await session.flush()
         return None
@@ -196,6 +196,13 @@ async def _known(comment: _Comment) -> MirroredComment | None:
     if known is not None:
         known.known_since_move = moved_at
     return known
+
+
+def _is_another(comment: _Comment, known: MirroredComment) -> bool:
+    """Whether the comment only shares the id of *known*, which the old repository of the issue made up."""
+    if known.known_since_move == _moved_at(comment) or _from_before_transfer(comment):
+        return False
+    return known.provider_created_at is None or known.provider_created_at != comment.event.created_at
 
 
 def _moved_at(comment: _Comment) -> datetime | None:
@@ -227,6 +234,9 @@ async def _add(comment: _Comment) -> ProcessResult:
         return _not_copied()
     if await updates.held_back(work, comment.issue):
         return _kept_private(work)
+    told = deletions.is_told(work.integration.id, work.event.external_id, event.external_id)
+    if await work.session.scalar(select(told)):
+        return updates.done(f"This comment on {work.ref} was deleted before.", updates.REASON_UNCHANGED)
     text = comment.text(event.body)
     entry = await budget.spend(budget.COMMENTS, work.integration.id)
     try:

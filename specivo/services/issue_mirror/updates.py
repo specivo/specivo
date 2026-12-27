@@ -76,10 +76,14 @@ def without_issue(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
     if mark == LINK_TRANSFERRED or (link.applied or {}).get(mirror_applied.GONE):
         return done(f"{work.ref} was transferred to another repository.", REASON_UNCHANGED)
     if mark == LINK_DELETED_ON_FORGE:
-        return done(f"{work.ref} was deleted on the forge before it was mirrored.", REASON_UNCHANGED)
+        return deleted_before(work)
     return done(
         f"{work.ref} was mirrored before and its issue was deleted; it is not created again.", REASON_ISSUE_DELETED
     )
+
+
+def deleted_before(work: MirrorWork) -> ProcessResult:
+    return done(f"{work.ref} was deleted on the forge before it was mirrored.", REASON_UNCHANGED)
 
 
 def not_ours(work: MirrorWork) -> ProcessResult:

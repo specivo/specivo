@@ -60,7 +60,7 @@ def prune_payload(payload: dict[str, Any], *, issue_text: bool = True, comment_t
     captured ``issues`` body sent under another event name must not keep
     someone else's text. The same goes for ``comment`` without *comment_text*;
     a comment's delivery needs the issue only to tell which one it is, so its
-    title and body go, and so does the text of a deleted comment.
+    title and body go, and so does the text of a deleted issue or comment.
     """
     pruned = without_unstorable_text(payload)
     if not issue_text:
@@ -69,10 +69,11 @@ def prune_payload(payload: dict[str, Any], *, issue_text: bool = True, comment_t
         pruned.pop("changes", None)
     if not comment_text:
         pruned.pop("comment", None)
-    elif isinstance(pruned.get("issue"), dict):
+    deleted = pruned.get("action") == "deleted"
+    if (comment_text or deleted) and isinstance(pruned.get("issue"), dict):
         pruned["issue"] = {key: value for key, value in pruned["issue"].items() if key not in ("title", "body")}
-        if pruned.get("action") == "deleted" and isinstance(pruned.get("comment"), dict):
-            pruned["comment"].pop("body", None)
+    if deleted and isinstance(pruned.get("comment"), dict):
+        pruned["comment"].pop("body", None)
     for key in ("commits",):
         if isinstance(pruned.get(key), list):
             pruned[key] = [_prune_commit(c) for c in pruned[key]]

@@ -192,7 +192,8 @@ async def process_delivery(
     delivery.processed_at = utcnow()
     delivery.next_attempt_at = None
     if result.clear_payload:
-        delivery.payload = None
+        given_up = result.reason in retry.GIVEN_UP_REASONS
+        delivery.payload = retry.what_is_left(delivery.payload) if given_up else None
     await session.flush()
     logger.info(
         "Repository delivery %d %s: %s",
@@ -220,12 +221,15 @@ async def _attempt(
     recorded (a failure, a wait) or the row moved on (result None).
     """
     from specivo.services import repository_delivery_retry as retry
+    from specivo.services.issue_mirror.deletions import purge_waiting
     from specivo.services.issue_mirror.rename import follow_rename
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
     delivery_event = delivery.event
     if (gave_up := retry.exhausted(delivery)) is not None:
         return gave_up, delivery
+    # Committed with the start of the try, so it holds whatever becomes of the deletion.
+    await purge_waiting(session, delivery)
     started = await retry.start_attempt(session, delivery)
     # The lock order stays the delivery row first: the handler's locks all come after it.
     again = (
