@@ -71,6 +71,11 @@ from specivo.services import repository_git_membership as git_membership
 from specivo.services.issue_mirror import settings as mirror_settings
 from specivo.services.issue_mirror.rename import confirms_rename, reported_url
 from specivo.services.issue_mirror.text import mirror_host
+from specivo.services.repository_settings_version import (
+    check_settings_version,
+    confirm_reported_name,
+    settings_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +127,7 @@ def integration_out(
         default_branch=integration.default_branch,
         scope=integration.scope,
         settings=settings,
+        settings_version=settings_version(integration, settings),
         is_active=integration.is_active,
         last_delivery_at=integration.last_delivery_at,
         hook_url=hook_url(integration),
@@ -379,8 +385,15 @@ class RepositoryIntegrationService:
         ``repository_provider_changed`` audit row. Commits and pull requests
         already linked stay; deliveries and pull requests keep the provider
         they came from.
+
+        With ``settings_version`` nothing is saved when the settings are not
+        the ones the caller read (``repository_settings_version``).
         """
         integration = await self.get(session, integration_id, project_id)
+        if data.get("settings_version") is not None:
+            await check_settings_version(session, integration, data["settings_version"])
+        if data.get("confirm_reported_name") is not None:
+            data.update(await confirm_reported_name(session, integration, data["confirm_reported_name"]))
         integration.created_by_id = actor.id
         old_provider, old_repository = integration.provider, integration.repo_full_name
         address_change = _apply_address(integration, data)

@@ -195,6 +195,21 @@ def reads(block: IssueMirrorSettings, target: str) -> frozenset[str]:
     return frozenset(_READS[rule.source] for rule in block.rules if rule.target == target)
 
 
+def unsure(block: IssueMirrorSettings, picture: Picture, decided: Decisions) -> set[str]:
+    """What the parts of *picture* that are not known could still change: a value given for it is a guess."""
+    unknown = set(PARTS) - picture.known().keys()
+    open_targets = {
+        target for target in (TRACKER, PRIORITY, STATUS, ASSIGNEE, VERSION, TAG) if reads(block, target) & unknown
+    }
+    # The source that wins over labels has decided: no label can change that.
+    settled = {
+        target
+        for target, index in decided.fields.items()
+        if index is not None and block.rules[index].source in _BEFORE_LABELS
+    }
+    return open_targets - settled
+
+
 def one_change(part: str, before: frozenset[str], name: str, *, removed: bool) -> frozenset[str]:
     """The *part* of a picture after *name* alone was added to it or *removed*.
 

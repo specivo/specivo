@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from specivo.models.issue import Issue
+from specivo.models.lookups import IssueStatus
 from specivo.models.repository import RepositoryIntegration
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
@@ -15,6 +16,7 @@ from specivo.models.tag import Tag, TagLink
 from specivo.models.workflow import WorkflowTransition
 from specivo.services.issue_mirror.page_data import page_data
 from specivo.services.issue_mirror.settings import mirror_settings
+from specivo.services.repository_git_membership import git_role_id, issue_mirror_role
 from tests.factories.lookups import TrackerFactory
 from tests.integration import issue_mirror_support as support
 from tests.integration import test_issue_mirror_mapping as mapping
@@ -162,6 +164,85 @@ class TestSaving:
         assert set(data["issue_mirror_people"]) == {str(mirror.alice.id), str(mirror.bob.id)}
         assert {row["name"] for row in data["issue_mirror_tags"].values()} == {"ui", "api"}
 
+    async def test_the_page_knows_what_the_workflow_lets_the_mirror_do(self, client, db_session, mirror, targets):
+        integration = await connected(client, db_session, mirror, [])
+        assert (await page_data(db_session, [integration], mirror.manager))["issue_mirror_workflow"] is None
+        ours = await issue_mirror_role(db_session)
+        theirs = (await db_session.execute(select(Role).where(Role.name == "Ghm Manager"))).scalar_one()
+        for role, new in ((ours, targets.done), (theirs, targets.again)):
+            db_session.add(move(mirror, role, new))
+        await db_session.commit()
+        data = await page_data(db_session, [integration], mirror.manager)
+        assert data["issue_mirror_workflow"][str(mirror.tracker.id)] == {
+            "start": mirror.status.id,
+            "moves": [[mirror.status.id, targets.done.id]],
+        }
+        assert data["issue_mirror_workflow"][str(targets.feature.id)]["moves"] == []
+        assert data["issue_mirror_default_priority_id"] == mirror.priority.id
+        assert (await page_data(db_session, [], mirror.manager))["issue_mirror_workflow"] is None
+
+
+def move(mirror, role: Role, new: IssueStatus) -> WorkflowTransition:
+    return WorkflowTransition(
+        tracker_id=mirror.tracker.id, role_id=role.id, old_status_id=mirror.status.id, new_status_id=new.id
+    )
+
+
+class TestSettingsVersion:
+    """A form left open does not overwrite what someone else saved meanwhile."""
+
+    async def patch(self, client, mirror, integration, **body: Any):
+        path = f"{repositories_path(mirror.project)}{integration.id}/"
+        return await client.patch(path, json=body, headers=mirror.headers)
+
+    async def read(self, client, mirror, integration) -> dict[str, Any]:
+        path = f"{repositories_path(mirror.project)}{integration.id}/"
+        return (await client.get(path, headers=mirror.headers)).json()
+
+    async def test_an_old_version_is_refused_and_nothing_is_saved(self, client, db_session, mirror, targets):
+        integration = await connected(client, db_session, mirror, [])
+        opened = (await self.read(client, mirror, integration))["settings_version"]
+        resp = await save(client, mirror, integration, rules=every_rule(targets, mirror))
+        saved = resp.json()
+        assert saved["settings_version"] != opened
+
+        draft = {"issue_mirror": block(mirror, rules=[])}
+        resp = await self.patch(
+            client, mirror, integration, settings=draft, settings_version=opened, scope="project_and_subprojects"
+        )
+        assert resp.status_code == 409, resp.text
+        assert errors(resp.json())[0]["code"] == "repository_settings_changed"
+        now = await self.read(client, mirror, integration)
+        assert (now["settings"], now["scope"]) == (saved["settings"], "project")
+
+        resp = await self.patch(client, mirror, integration, settings=draft, settings_version=now["settings_version"])
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["settings"]["issue_mirror"]["rules"] == []
+
+    async def test_other_settings_count_too_but_a_delivery_does_not(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, [])
+        opened = (await self.read(client, mirror, integration))["settings_version"]
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        assert (await self.read(client, mirror, integration))["settings_version"] == opened
+        other = await self.patch(client, mirror, integration, settings={"commands_enabled": True})
+        assert other.json()["settings_version"] != opened
+        resp = await self.patch(client, mirror, integration, settings={}, settings_version=opened)
+        assert resp.status_code == 409
+
+    async def test_an_old_page_writes_no_old_address_back(self, client, db_session, mirror, targets):
+        integration = await connected(client, db_session, mirror, [])
+        opened = await self.read(client, mirror, integration)
+        address = {"repo_full_name": "acme/moved", "repo_url": "https://forge.example.com/acme/moved"}
+        for change_made in (address, {"scope": "project_and_subprojects"}):
+            version = (await self.read(client, mirror, integration))["settings_version"]
+            resp = await self.patch(client, mirror, integration, **change_made)
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["settings_version"] != version
+        old = {key: opened[key] for key in ("provider", "repo_full_name", "repo_url", "scope", "settings_version")}
+        assert (await self.patch(client, mirror, integration, **old)).status_code == 409
+        now = await self.read(client, mirror, integration)
+        assert (now["repo_full_name"], now["scope"]) == ("acme/moved", "project_and_subprojects")
+
 
 async def try_it(client, mirror, integration: RepositoryIntegration, headers=None, **body: Any):
     path = f"{repositories_path(mirror.project)}{integration.id}/issue-mirror/try/"
@@ -220,6 +301,76 @@ class TestTrying:
         body = (await try_it(client, mirror, integration)).json()
         status = next(row for row in body["values"] if row["field"] == "status")
         assert (status["value"], status["allowed"]) == (targets.done.id, False)
+
+    async def test_a_tracker_the_workflow_refuses(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, [])
+        opened = change("opened", 0, labels=labels("enhancement"))
+        await deliver(client, db_session, mirror, integration, opened, queued)
+        draft = block(mirror, rules=every_rule(targets, mirror))
+
+        async def allowed() -> bool:
+            body = (await try_it(client, mirror, integration, issue_mirror=draft)).json()
+            tracker = next(row for row in body["values"] if row["field"] == "tracker")
+            assert (tracker["value"], tracker["rule"]) == (targets.feature.id, 0)
+            return tracker["allowed"]
+
+        assert await allowed()
+        role = await issue_mirror_role(db_session)
+        db_session.add(move(mirror, role, targets.done))
+        await db_session.commit()
+        assert not await allowed()
+        # The workflow of the other tracker knows the issue's status now.
+        there = move(mirror, role, targets.done)
+        there.tracker_id = targets.feature.id
+        db_session.add(there)
+        await db_session.commit()
+        assert await allowed()
+
+    async def test_rules_are_tried_before_mirroring_is_on_as_if_it_were(
+        self, client, db_session, mirror, queued, targets
+    ):
+        rules = every_rule(targets, mirror)
+        integration = await connected(client, db_session, mirror, rules)
+        opened = change("opened", 0, labels=labels("enhancement"), assignees=[{"login": "casey-example"}])
+        await deliver(client, db_session, mirror, integration, opened, queued)
+        await edit(db_session, mirror, await the_issue(db_session, mirror), tracker_id=mirror.tracker.id)
+        there = move(mirror, await issue_mirror_role(db_session), targets.done)
+        there.tracker_id = targets.feature.id
+        db_session.add(there)
+        await db_session.commit()
+
+        async def tried() -> tuple[dict[str, tuple[Any, bool]], list[Any]]:
+            resp = await try_it(client, mirror, integration, issue_mirror=block(mirror, rules=rules))
+            assert resp.status_code == 200, resp.text
+            values = {row["field"]: (row["value"], row["allowed"]) for row in resp.json()["values"]}
+            return values, [row["problem"] for row in resp.json()["rules"]]
+
+        while_on = await tried()
+        assert while_on[0]["tracker"] == (targets.feature.id, True)
+        assert while_on[0]["assignee"][0] == mirror.bob.id
+        resp = await save(client, mirror, integration, rules=rules, enabled=False)
+        assert resp.status_code == 200, resp.text
+        assert await git_role_id(db_session, mirror.project.id) is None
+        assert await tried() == while_on
+
+    async def test_what_is_only_a_guess_is_said(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, [])
+        opened = change("opened", 0, labels=labels("urgent"), milestone={"title": "Release 1.0"})
+        await deliver(client, db_session, mirror, integration, opened, queued)
+        draft = block(mirror, rules=every_rule(targets, mirror), milestones=True)
+        body = (await try_it(client, mirror, integration, issue_mirror=draft)).json()
+        assert "tracker" not in body["unsure"] and "version" not in body["unsure"]
+        version = next(row for row in body["values"] if row["field"] == "version")
+        assert (version["value"], version["name"]) == (targets.version.id, "Release 1.0")
+
+        # As an issue mirrored before labels were remembered.
+        link = await the_link(db_session)
+        link.applied = {key: value for key, value in link.applied.items() if key != "seen"}
+        await db_session.commit()
+        body = (await try_it(client, mirror, integration, issue_mirror=draft)).json()
+        assert body["unsure"] == ["assignee", "priority", "status", "tag", "tracker", "version"]
+        plain = (await try_it(client, mirror, integration, issue_mirror=block(mirror))).json()
+        assert plain["unsure"] == []
 
     async def test_a_target_that_is_gone_is_named(self, client, db_session, mirror, queued, targets):
         integration = await connected(client, db_session, mirror, every_rule(targets, mirror))

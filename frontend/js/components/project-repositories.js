@@ -40,7 +40,7 @@
  * new hook URL and secret, revealed once like on create, with a note that the
  * webhook must be set up again on the new forge.
  */
-import { isSshAddress, parseRepoAddress } from '../lib/repo-url';
+import { isOtherRepository, isSshAddress, keepUntouched, parseRepoAddress } from '../lib/repo-url.js';
 
 // Read by tests/e2e/test_repository_url_autofill.py, which runs the shared case
 // table (tests/fixtures/repo_urls.json) against the parser the browser uses.
@@ -70,6 +70,10 @@ export function projectRepositories(initial) {
         filledRepo: 'Filled in repository {repo} from the URL',
         providerChanging: 'Changing the provider gives this repository a new webhook URL and secret. The current webhook stops working at once; set it up again on {provider}.',
         providerChanged: 'The provider changed from {old} to {new}. The old webhook URL no longer works: set the webhook up again on {new} with this URL and secret.',
+        renamed: '{provider} reports that this repository is now called {name}. Until you use the new name, issues transferred into it are not followed.',
+        renameDone: 'The repository is now connected as {name}.',
+        otherRepository: 'This connects another repository. Issues mirrored from {old} stay here, but later changes there are no longer followed.',
+        otherThanReported: 'If the repository was only renamed, use the name {provider} reports: {name}.',
         errEnvName: 'Enter an environment name, or a prefix ending in *.',
         errEnvStar: 'A prefix needs at least one character before the *.',
         errEnvLong: 'Use at most 255 characters.',
@@ -161,6 +165,10 @@ export function projectRepositories(initial) {
         touched: {},
         submitted: false,
         serverErrors: {},
+        // The save was refused, because someone saved something else since the dialog was opened.
+        conflict: false,
+        // Said to screen readers after the saved settings were loaded into the dialog.
+        dialogNews: '',
         // The repository whose Mirror issues panel is open (project-issue-mirror.js), or null.
         mirrorId: null,
         mirrorProviders: initial.mirrorProviders || [],
@@ -301,6 +309,8 @@ export function projectRepositories(initial) {
             this.touched = {};
             this.submitted = false;
             this.serverErrors = {};
+            this.conflict = false;
+            this.dialogNews = '';
             this.autoFilled = {provider: null, repo_full_name: null};
             this.manual = {provider: false, repo_full_name: false};
             this.fillNote = null;
@@ -392,6 +402,30 @@ export function projectRepositories(initial) {
             return i18n.providerChanged
                 .replace('{old}', this.providerLabel(this.reveal.previousProvider))
                 .split('{new}').join(labelNew);
+        },
+
+        /** While editing: a warning when the address typed is another repository's and issues are mirrored from this one. */
+        otherRepositoryText() {
+            var old = this.editing;
+            if (!old || !old.settings || !old.settings.issue_mirror || !isOtherRepository(old, this.form)) return '';
+            var text = i18n.otherRepository.replace('{old}', old.repo_full_name);
+            if (!old.reported_repo_name) return text;
+            return text + ' ' + i18n.otherThanReported
+                .replace('{provider}', this.providerLabel(old.provider)).replace('{name}', old.reported_repo_name);
+        },
+
+        renameText(r) {
+            return i18n.renamed.replace('{provider}', this.providerLabel(r.provider)).replace('{name}', r.reported_repo_name);
+        },
+
+        /** Connect the repository under the name its forge reported. */
+        async confirmRename(r) {
+            if (this.busy) return;
+            var name = r.reported_repo_name;
+            await this._action(this.base() + r.id + '/', 'PATCH', {confirm_reported_name: name});
+            if (this.notice) return;
+            this.notice = i18n.renameDone.replace('{name}', name);
+            this._focusLater('sp-mirror-toggle-' + r.id);
         },
 
         /** Move to the first field showing an error: scroll it into view and focus it. */
@@ -556,10 +590,13 @@ export function projectRepositories(initial) {
                     environment_types: this._envPayload()
                 }
             };
-            if (f.merge_automation_enabled && this.canPickRole && idOrNull(f.automation_role_id) !== null) {
-                payload.automation_role_id = idOrNull(f.automation_role_id);
-            }
+            // Only a role picked here is sent: the version below does not cover it.
+            var role = idOrNull(f.automation_role_id);
+            var held = this.editing ? this.editing.automation_role_id : null;
+            if (f.merge_automation_enabled && this.canPickRole && role !== null && role !== held) payload.automation_role_id = role;
             payload.provider = f.provider;
+            // Refused (409) when someone saved something else since the dialog was opened.
+            if (this.editing) payload.settings_version = this.editing.settings_version;
             return payload;
         },
 
@@ -583,7 +620,9 @@ export function projectRepositories(initial) {
                     this.showModal = false;
                 } else {
                     var body = await res.json().catch(function () { return {}; });
-                    if (this._serverFieldErrors(body)) {
+                    if (body.errors && body.errors[0] && body.errors[0].code === 'repository_settings_changed') {
+                        this._dialogConflict();
+                    } else if (this._serverFieldErrors(body)) {
                         this._focusFirstError();
                     } else {
                         this.error = (body.errors && body.errors[0] && body.errors[0].message) || i18n.saveFailed;
@@ -593,6 +632,53 @@ export function projectRepositories(initial) {
                 this.error = i18n.connectFailed;
             }
             this.saving = false;
+        },
+
+        _dialogConflict() {
+            this.conflict = true;
+            this._focusLater('repository-conflict');
+        },
+
+        /** After a conflict: go on from the saved settings, or (*mine*) save the form in their place. */
+        async resolveConflict(mine) {
+            if (this.saving) return;
+            this.saving = true;
+            this.error = '';
+            var before = this.editing, row = null;
+            try {
+                var res = await spFetch(this.base() + this.editing.id + '/');
+                if (res.ok) row = await res.json();
+                else this.error = await this._error(res, i18n.saveFailed);
+            } catch (_e) {
+                this.error = i18n.connectFailed;
+            }
+            this.saving = false;
+            // Closed or opened anew meanwhile (which clears the conflict): the answer is for nobody.
+            if (!row || !this.showModal || !this.conflict) return;
+            this._store(row);
+            if (!mine) {
+                this.openEdit(row);
+                this.dialogNews = i18n.loadedSaved;
+                this._focusLater('repository-url');
+                return;
+            }
+            this.form = keepUntouched(this.form, before, row);
+            this.editing = row;
+            this.conflict = false;
+            // The address typed here is another repository than the one saved meanwhile: the warning says so first.
+            if (this.otherRepositoryText()) {
+                this._focusLater('repository-name');
+                return;
+            }
+            await this.save();
+            if (this.showModal && this.error) this._focusLater('repository-save');
+        },
+
+        _focusLater(id) {
+            this.$nextTick(function () {
+                var el = document.getElementById(id);
+                if (el) el.focus();
+            });
         },
 
         async _action(url, method, payload) {
