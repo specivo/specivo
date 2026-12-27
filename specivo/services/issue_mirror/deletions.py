@@ -129,6 +129,12 @@ async def _strip_text(session: AsyncSession, ids: list[int]) -> None:
     )
 
 
+def is_no_deletion() -> ColumnElement[bool]:
+    """SQL: the delivery does not tell of a deletion."""
+    other: ColumnElement[bool] = RepositoryDelivery.payload["action"].astext.is_distinct_from(ACTION_DELETED)
+    return other
+
+
 def is_told(integration_id: int, issue_id: str, comment_id: str | None = None) -> Exists:
     """SQL: a deletion of the issue (or of its comment *comment_id*) waits or was given up."""
     event = ISSUES_EVENT if comment_id is None else ISSUE_COMMENT_EVENT

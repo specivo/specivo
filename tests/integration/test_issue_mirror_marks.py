@@ -589,7 +589,7 @@ async def test_a_new_url_on_the_same_host_keeps_what_was_deleted(client, db_sess
     )
     assert resp.status_code == 200, resp.text
     row = await delivery_row(db_session, queued[-1])
-    assert (row.status, row.payload) == ("ignored", {"action": "deleted", "issue": {"id": 40}})
+    assert (row.status, row.reason) == ("accepted", None)
     await db_session.refresh(first)
     await deliver(client, db_session, mirror, first, _said("issue", "opened", ""), queued)
     assert await mirrored_issues(db_session, mirror.project) == []

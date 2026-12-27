@@ -298,8 +298,8 @@ async def _move(
     link.external_number = target.number
     link.repo_full_name = name or link.repo_full_name
     link.external_repo_id = (integration.external_repo_id if integration is not None else None) or target.repo_id
-    if integration is not None:
-        link.integration_id = integration.id
+    # Without a connection nobody follows it, the old repository least of all, until a manager connects the new one.
+    link.integration_id = integration.id if integration is not None else None
     if link.issue_id is not None:
         link.external_url = issue_url(link.host, link.repo_full_name, target.number)
         link.link_state = LINK_LINKED if integration is not None else LINK_TRANSFERRED

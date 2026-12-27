@@ -230,11 +230,11 @@ async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, c
 
     A new URL of the same repository ends only the issue mirror's deliveries,
     whose links are built from the address; pushes and the rest still hold.
-    On the same host the forge's ids stay what they are, and so what its
-    deletions named is kept.
+    On the same host the forge's ids stay what they are: deletions wait on, and
+    what earlier ones named is kept.
     """
     from specivo.models.repository import MIRROR_EVENTS
-    from specivo.services.issue_mirror.deletions import forget_given_up
+    from specivo.services.issue_mirror.deletions import forget_given_up, is_no_deletion
     from specivo.services.issue_mirror.intake import REASON_OTHER_REPOSITORY
     from specivo.services.repository_delivery_retry import drop_waiting
 
@@ -244,6 +244,7 @@ async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, c
         "The repository address changed before this delivery was processed.",
         REASON_OTHER_REPOSITORY,
         events=None if change == _ADDRESS_REPOSITORY else MIRROR_EVENTS,
+        only=is_no_deletion() if change == _ADDRESS_URL else None,
     )
     if change != _ADDRESS_URL:
         await forget_given_up(session, integration_id)

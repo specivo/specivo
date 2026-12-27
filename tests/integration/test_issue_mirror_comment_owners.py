@@ -180,3 +180,38 @@ async def test_a_copy_dated_ahead_does_not_stand_for_a_later_comment_of_its_auth
     await world.comment(B, "created", 78, 5, text="Real words")
     texts = list((await world.state()).values())
     assert any("Real words" in text for text in texts) and any("Dated ahead" in text for text in texts)
+
+
+@pytest.mark.parametrize("new_id", [None, REPO_ID], ids=["no id", "its own id"])
+async def test_a_repository_that_gave_the_issue_away_does_not_follow_it(client, db_session, mirror, queued, new_id):
+    """The new one is not connected yet, and the old one is vague about it."""
+    world = World(client, db_session, mirror, queued)
+    await world.connect(A)
+    await world.send(A, change("opened", 0, issue_id=1, number=1))
+    changes = {
+        "new_issue": {"id": 501, "number": 1},
+        "new_repository": {"id": new_id, "full_name": NEW_REPO, "private": False},
+    }
+    await world.send(A, change("transferred", 3, issue_id=1, number=1, changes=changes))
+    await world.comment(A, "created", 71, 4, issue=B, text="Not its issue")
+    assert not any("Not its issue" in text for text in (await world.state()).values())
+    await world.connect(B)
+    await world.comment(B, "created", 72, 5, text="Real words")
+    # A false id leaves the issue to nobody: it names a repository that B is not.
+    assert any("Real words" in text for text in (await world.state()).values()) is (new_id is None)
+
+
+async def test_a_new_url_on_the_same_host_does_not_lose_a_waiting_deletion(client, db_session, mirror, queued):
+    world = World(client, db_session, mirror, queued)
+    await world.connect(A)
+    await world.send(A, change("opened", 0, issue_id=1, number=1))
+    await world.comment(A, "created", 71, 1, text="Secret words")
+    gone = comment_payload(action="deleted", comment_id=71, issue_id=1, number=1, created_at=at(0), written_at=at(1))
+    resp = await support.post_issue(client, mirror, world.connections[A], gone, event="issue_comment")
+    assert resp.status_code == 202
+    await db_session.commit()
+    path = f"{support.repositories_path(mirror.project)}{world.connections[A].id}/"
+    resp = await client.patch(path, json={"repo_url": f"http://forge.example.com/{REPO}"}, headers=mirror.headers)
+    assert resp.status_code == 200, resp.text
+    await support.settle(db_session)
+    assert not any("Secret words" in text for text in (await world.state()).values())
