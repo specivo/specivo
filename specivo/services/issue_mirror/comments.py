@@ -159,7 +159,7 @@ async def _only_remove(work: MirrorWork, event: ForgeIssueCommentEvent) -> Proce
     issue = await lock_issue(work.session, found.link)
     if issue is None or not work.owns(issue):
         return None
-    return await _delete(_Comment(work, event, found.link, issue, target.row), target.row)
+    return await _apply(_Comment(work, event, found.link, issue, target.row))
 
 
 async def _resolve(work: MirrorWork, event: ForgeIssueCommentEvent, found: FoundLink) -> _Target | ProcessResult:

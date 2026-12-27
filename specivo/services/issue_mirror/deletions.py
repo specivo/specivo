@@ -21,7 +21,7 @@ reliable about another's repository (:mod:`.work`).
 
 What is remembered once a deletion is done has one writer and one reader each:
 the mark of an issue without a link (:func:`.work.mark`, :func:`.work.mark_of`)
-and the row of a comment without text (``comments._delete``, ``comments._known``).
+and the row of a comment without text (``comments._delete``, ``comments._resolve``).
 Nothing here reads them.
 """
 

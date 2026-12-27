@@ -329,5 +329,38 @@ async def test_a_transfer_after_the_deletion_moves_the_link_without_its_text(wor
     assert (await the_issue(world.db, world.mirror)).subject == "From there"
 
 
+@pytest.mark.parametrize("order", [("deleted", "transferred"), ("transferred", "deleted")])
+async def test_a_transfer_out_of_sight_does_not_hide_the_deletion(world, order):
+    before = (await the_issue(world.db, world.mirror)).subject
+    changes = {
+        "new_issue": {"id": 9501, "number": 1},
+        "new_repository": {"id": 7999, "full_name": "acme/hidden", "private": True},
+    }
+    for action in order:
+        values = {"changes": changes} if action == "transferred" else {}
+        await world.send(A, change(action, 3, issue_id=1, number=1, title=before, **values))
+    await world.send(A, change("edited", 4, issue_id=1, number=1, title="Secret words"))
+    assert (await the_issue(world.db, world.mirror)).subject == before
+
+
+async def test_a_copy_removed_once_switched_off_stays_gone_after_an_early_dated_transfer(world):
+    await world.comment(A, "created", 71, 1, text="Secret words")
+    changes = {
+        "new_issue": {"id": 501, "number": 1},
+        "new_repository": {"id": NEW_REPO_ID, "full_name": NEW_REPO, "private": False},
+    }
+    moved = change("transferred", 2, issue_id=1, number=1, changes=changes, updated_at="1990-01-01T00:00:00Z")
+    await world.send(A, moved)
+    said = {"comment_id": 71, "issue_id": 501, "number": 1, "created_at": at(0), "written_at": at(1), **NAMES[B]}
+    row_id = await _accept(world, B, comment_payload(action="deleted", **said), "issue_comment")
+    await _switch(world, B, "disabled")
+    await process_delivery(world.db, row_id)
+    world.connections[B].is_active = True
+    await world.db.commit()
+    for action in ("edited", "created"):
+        await world.send(B, comment_payload(action=action, text="Secret words", changed_at=at(6), **said))
+    assert not any("Secret words" in text for text in (await world.state()).values())
+
+
 async def _count(world: World, model: type) -> int:
     return int(await world.db.scalar(select(func.count()).select_from(model)) or 0)

@@ -188,9 +188,11 @@ async def _deleted(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
 
 
 async def _too_late(work: MirrorWork, link: MirroredIssue) -> ProcessResult | None:
-    """The answer to an event older than what the link knows, or that arrives after the issue's deletion.
+    """The answer to an event older than what the link knows, or that arrives after the issue's deletion or transfer.
 
-    What arrives after a deletion was meant to be gone. That is asked with the
+    What arrives after a deletion was meant to be gone. A transfer whose new
+    place is not followed was the old repository's last word, and hides the
+    mark of a deletion. That is asked with the
     link locked, so a deletion is either told or marked.
     """
     event, known = work.event, link.provider_updated_at
@@ -202,6 +204,9 @@ async def _too_late(work: MirrorWork, link: MirroredIssue) -> ProcessResult | No
     ):
         await work.session.flush()
         return done(f"{work.ref} was deleted on the forge; later changes are not taken over.", REASON_UNCHANGED)
+    if (link.applied or {}).get(mirror_applied.GONE):
+        await work.session.flush()
+        return done(f"{work.ref} was transferred away; later changes are not taken over.", REASON_UNCHANGED)
     return None
 
 

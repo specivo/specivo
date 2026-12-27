@@ -335,7 +335,7 @@ Issue events appear in the repository's
 | *owner/repo#8* was deleted on the forge before it was mirrored. | Processed or Ignored | Normal: a delivery about an issue that is already deleted on GitHub. |
 | A comment on *owner/repo#8*, which is not mirrored. | Ignored | Normal for issues that were open before mirroring was turned on. Redeliver the comment once the issue is mirrored. |
 | A comment on *owner/repo#8* was deleted; no copy of it was found. | Processed | Normal: it was not copied. If the message goes on about a transfer, look at the issue, and if the comment is there, remove its text by hand. |
-| *owner/repo#8* was deleted on the forge; later changes are not taken over. | Processed | Normal: a change arrived after the deletion. |
+| *owner/repo#8* was deleted on the forge (or transferred away); later changes are not taken over. | Processed | Normal: a change arrived after that. |
 | Comments of this repository are not copied; nothing was stored. | Ignored | **Copy new comments from GitHub** is off. Turn it on, then redeliver the comments you want. |
 | The payload does not describe a comment on an issue; nothing was stored. | Ignored | Normal: a comment on a pull request. |
 | Issue action *labeled* is not mirrored; nothing was stored. | Ignored | Normal: labels, assignees and milestones are not followed. |
