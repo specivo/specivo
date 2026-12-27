@@ -14,10 +14,10 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations.models.conversation import MessageKey, Thread
+from specivo.conversations.models.conversation import Conversation, MessageKey, Thread
 from specivo.conversations.models.message import PassageAttachment, PassageReaction
 from specivo.conversations.models.passage import (
     PassageRedaction,
@@ -25,8 +25,13 @@ from specivo.conversations.models.passage import (
     PassageRevisionOriginal,
     Speaker,
 )
+from specivo.conversations.models.source import IngestBatch, Source
 from specivo.conversations.services import ingest_hooks
+from specivo.conversations.services.ingest_batch import RESULTS
+from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.services.permission_service import clear_role_cache
+from specivo.services.project_service import ProjectService
 from specivo.testing.no_ai import AiGuard
 from tests.integration.browser_session import browser_headers
 from tests.integration.chat_world import chat
@@ -39,6 +44,7 @@ from tests.integration.ingest_world import (
     message,
     prepare,
     results,
+    send,
     sent,
     stored,
 )
@@ -48,7 +54,8 @@ from tests.integration.test_conversations_core import _tables_holding
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
 #: In a message, its earlier form, its transcript or a file name: never anywhere after a deletion.
-SECRET = "7731"
+#: No hex digits only: the search looks at every table, and the random hash of an API key may hold those.
+SECRET = "Q7Z1"
 VOICE = {"kind": "voice", "content_type": "audio/ogg", "size": 9000, "duration_ms": 4200, "external_file_id": "f-1"}
 
 
@@ -134,6 +141,11 @@ async def _redact(client: AsyncClient, db: AsyncSession, world: World, source: d
     resp = await client.post(url, json=body, headers=await browser_headers(client, world.user("author").login))
     assert resp.status_code == 200, resp.text
     client.cookies.clear()
+
+
+async def _redact_span(client: AsyncClient, db: AsyncSession, world: World, source: dict, start: int, end: int) -> None:
+    (row,) = await stored(db, source)
+    await _redact(client, db, world, source, {"start": start, "end": end, "lock_version": row.lock_version})
 
 
 # ---------------------------------------------------------------------------
@@ -533,6 +545,35 @@ async def test_a_search_finds_the_words_and_the_name_of_an_attachment(
         assert len(shown) == found, words
 
 
+async def test_a_search_finds_words_across_a_line_break(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    plan = {"kind": "document", "filename": "berth.pdf", "text": "Cranes on the\r\n\r\nnorth quay"}
+    await sent(client, world, source, message("1", "Gate opens\r\nat 100% tide", attachments=[plan]))
+    [shown] = await _shown(client, db_session, world, source)
+    assert (shown["text"], shown["attachments"][0]["text"]) == (
+        "Gate opens\nat 100% tide",
+        "Cranes on the\n\nnorth quay",
+    )
+    for words, found in (
+        ("%20%20", 1),
+        ("opens at", 1),
+        ("the north", 1),
+        ("opens  at 100%25", 1),
+        ("opens%25tide", 0),
+    ):
+        assert len(await _shown(client, db_session, world, source, f"?q={words}")) == found, words
+
+
+async def test_a_span_over_a_line_break_is_hidden(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1", "The code\nis 7731\nfor today"))
+    await _redact_span(client, db_session, world, source, 4, 16)
+    [shown] = await _shown(client, db_session, world, source)
+    assert shown["text"] == "The [redacted]\nfor today"
+
+
 async def test_an_edit_replaces_the_attachments_as_a_whole(
     client: AsyncClient, world: World, source: dict, db_session: AsyncSession
 ) -> None:
@@ -659,3 +700,140 @@ async def test_an_event_that_fails_after_a_new_thread_leaves_no_thread_behind(
     count = await db_session.scalar(select(func.count()).select_from(Thread).where(Thread.conversation_id == row.id))
     assert count == 1
     assert (await _shown(client, db_session, world, source))[0]["thread"] is not None
+
+
+# ---------------------------------------------------------------------------
+# While paused
+# ---------------------------------------------------------------------------
+
+
+async def _pause(db: AsyncSession, source: dict, what: str, status: str = "paused") -> None:
+    stmt = (
+        update(Source).where(Source.id == source["id"])
+        if what == "source"
+        else update(Conversation).where(Conversation.source_id == source["id"])
+    )
+    await db.execute(stmt.values(status=status))
+    await db.commit()
+
+
+@pytest.mark.parametrize("what", ["source", "conversation"])
+@pytest.mark.parametrize("mode", ["purge", "hide"])
+async def test_while_paused_only_deletions_are_applied(
+    client: AsyncClient, world: World, db_session: AsyncSession, what: str, mode: str
+) -> None:
+    made = await _source(client, world, db_session, on_source_delete=mode)
+    await sent(client, world, made, message("1", f"Then {SECRET}"), message("2", "Stays", minute=1))
+    await _pause(db_session, made, what)
+    code = f"{what}_paused"
+    others = [
+        message("2", "Changed", minute=1, version=1),
+        message("3", "New", minute=2),
+        reaction("2"),
+        member("joined", 3, who="777"),
+    ]
+    for event in others:  # with no deletion the whole batch is refused, as ever
+        refused = await send(client, world, made, event)
+        assert (refused.status_code, refused.json()["errors"][0]["code"]) == (409, code)
+    rows = await sent(client, world, made, others[0], gone("1"), *others[1:], gone("3"), "nonsense")
+    assert results(rows) == ["paused", "updated", "paused", "paused", "paused", "stored", "invalid"]
+    assert {row["reason"] for row in rows if row["result"] == "paused"} == {code}
+    assert results(await sent(client, world, made, gone("1"), others[1])) == ["duplicate", "paused"]
+    shown = await _shown(client, db_session, world, made)
+    assert [m["text"] for m in shown] == ["[deleted]" if mode == "purge" else "[redacted]", "Stays"]
+    assert len(await _rows(db_session, made, Speaker)) == 1
+    assert await _rows(db_session, made, PassageReaction) == []
+    row = await conversation_of(db_session, made)
+    assert row is not None
+    [mixed] = [b for b in await _rows(db_session, made, IngestBatch) if b.events == 7]
+    assert [getattr(mixed, name) for name in RESULTS] == [1, 1, 0, 0, 1, 0]
+    assert row.ingest_totals == {"stored": 3, "updated": 1, "duplicate": 1, "stale": 0, "invalid": 1, "dropped": 0}
+
+    await _pause(db_session, made, what, "active")
+    again = await sent(client, world, made, *others)
+    # What was sent again counts now, except the message whose deletion came during the pause.
+    assert results(again) == ["updated", "dropped", "updated", "updated"]
+
+
+async def test_a_pause_does_not_widen_what_a_bot_may_do(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1"))
+    for status in ("archived", "pending"):
+        await _pause(db_session, source, "conversation", status)
+        assert (await send(client, world, source, gone("1"))).status_code == 409, status
+    await _pause(db_session, source, "conversation")
+    assert (await send(client, world, source)).status_code == 409  # an empty batch
+    role = await db_session.scalar(select(Role).where(Role.name == "CMC Bot"))
+    assert role is not None
+    role.permissions = ["view_issues"]
+    await db_session.commit()
+    clear_role_cache(db_session)
+    assert (await send(client, world, source, gone("1"))).status_code == 403
+    assert [m.text for m in await stored(db_session, source)] == ["Message 1"]
+
+
+# ---------------------------------------------------------------------------
+# Deleting the whole chat
+# ---------------------------------------------------------------------------
+
+
+async def test_a_chat_whose_source_hides_is_deleted_by_a_project_administrator(
+    client: AsyncClient, world: World, hiding: dict, db_session: AsyncSession
+) -> None:
+    """The source hid a whole message: that counts as hidden text too."""
+    await sent(client, world, hiding, message("1", f"Then {SECRET}"), gone("1"))
+    row = await conversation_of(db_session, hiding)
+    assert row is not None
+    people = [{"user_id": world.user("author").id, "role": "owner"}, {"user_id": world.user("manager").id}]
+    body = {"members": people, "lock_version": row.lock_version}
+    put = await call(client, world, "author", "PUT", chat(world, row.number, "members/"), json=body)
+    assert put.status_code == 200, put.text
+    url = chat(world, row.number)
+    assert (await call(client, world, "manager", "DELETE", url)).status_code == 403
+    browser = await browser_headers(client, world.user("manager").login)
+    assert (await client.delete(url, headers=browser)).status_code == 204
+    client.cookies.clear()
+
+
+async def test_a_chat_with_hidden_text_is_deleted_only_by_who_may_purge_it(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1", f"Then {SECRET}"))
+    await _redact_span(client, db_session, world, source, 5, 9)
+    role = await db_session.scalar(select(Role).where(Role.name == "CMC Bot"))
+    assert role is not None
+    role.permissions = [*role.permissions, "delete_conversations"]
+    await db_session.commit()
+    clear_role_cache(db_session)
+    url = await _url(db_session, world, source, "")
+    for who in ("author", "admin"):  # an API key, also an administrator's
+        resp = await call(client, world, who, "DELETE", url)
+        assert (resp.status_code, resp.json()["errors"][0]["code"]) == (403, "api_key_not_allowed"), who
+    browser = await browser_headers(client, world.user("author").login)
+    assert (await client.delete(url, headers=browser)).status_code == 403
+    client.cookies.clear()
+    assert len(await stored(db_session, source)) == 1
+    browser = await browser_headers(client, world.user("admin").login)
+    assert (await client.delete(url, headers=browser)).status_code == 204
+    client.cookies.clear()
+    assert await conversation_of(db_session, source) is None
+
+
+async def test_once_purged_the_chat_is_deleted_as_any_other(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1", f"Then {SECRET}"))
+    await _redact_span(client, db_session, world, source, 5, 9)
+    await sent(client, world, source, gone("1"))  # purges what the redaction kept
+    assert (await call(client, world, "admin", "DELETE", await _url(db_session, world, source, ""))).status_code == 204
+
+
+async def test_a_project_with_hidden_chat_text_can_be_deleted(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    await sent(client, world, source, message("1", f"Then {SECRET}"))
+    await _redact_span(client, db_session, world, source, 5, 9)
+    await ProjectService().delete(db_session, world.project)
+    await db_session.commit()
+    assert await conversation_of(db_session, source) is None
