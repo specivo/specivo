@@ -94,7 +94,7 @@ that ticks or unticks the whole group.
 | | **Delete meetings** | Delete meetings permanently |
 | Conversations | **View conversations** | Open the project's chats. A chat for its members only stays hidden from everyone but its members, its author and administrators |
 | | **Manage conversations** | Create chats, change their title, access, status and members, hide text in messages |
-| | **Send messages to conversations** | For the account of a chat bot. **Not used yet** |
+| | **Send messages to conversations** | For the account of a chat bot: send the messages of connected chats, see [Chat sources](../integrations/chat-sources.md). Gives no right to read them |
 | | **Delete conversations** | Delete chats with their messages permanently |
 | Planning | **Manage versions** | Create, edit, close and delete versions |
 | | **Manage sprints** | Create, start, complete, edit and delete sprints |
@@ -184,7 +184,9 @@ members, so its place in the list changes no role picker.
 ## The Conversation bot role
 
 **Conversation bot** is meant for the account of a chat bot: it may send messages to conversations
-and read none. It is not offered when adding members and cannot be deleted.
+and read none (see [Chat sources](../integrations/chat-sources.md)). It is not offered when adding
+members, so make a role of your own with only **Send messages to conversations** for the account. The
+built-in role cannot be deleted.
 
 ## Deleting a role
 
