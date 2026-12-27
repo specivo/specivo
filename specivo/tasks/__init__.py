@@ -37,7 +37,7 @@ _AGENT_SESSIONS_REFRESH_INTERVAL_SECONDS = 300
 #: it only keeps the delta log (which every report also reads) short.
 _AI_USAGE_COMPACT_INTERVAL_SECONDS = 60
 # Mirrors specivo.core.constants.REPOSITORY_SWEEP_INTERVAL_SECONDS; a literal for the same reason.
-_REPOSITORY_SWEEP_INTERVAL_SECONDS = 300
+_REPOSITORY_SWEEP_INTERVAL_SECONDS = 60
 # Mirrors specivo.services.audit_throttle.SWEEP_INTERVAL_SECONDS; a literal for the same reason.
 _AUDIT_THROTTLE_SWEEP_INTERVAL_SECONDS = 120
 # Mirrors specivo.tasks.valkey_memory.CHECK_INTERVAL_SECONDS; a literal for the same reason.
