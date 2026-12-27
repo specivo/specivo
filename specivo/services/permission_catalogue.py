@@ -115,6 +115,14 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 ),
             ),
             PermissionInfo(
+                P.MANAGE_CLIENTS,
+                _l("Manage clients"),
+                _l(
+                    "Add clients, change and archive them, and link them to the project. "
+                    "Anyone who can view the project's issues sees the names of its clients."
+                ),
+            ),
+            PermissionInfo(
                 P.MANAGE_SUBTASKS,
                 _l("Manage subtasks"),
                 _l("Reserved for subtask management; changing an issue's parent is covered by Edit issues."),
@@ -348,6 +356,7 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.VIEW_PRIVATE_ISSUES: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_ISSUE_RELATIONS: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_DECISIONS: frozenset({P.VIEW_ISSUES}),
+        P.MANAGE_CLIENTS: frozenset({P.VIEW_ISSUES}),
         P.MANAGE_SUBTASKS: frozenset({P.VIEW_ISSUES}),
         P.ADD_ISSUE_NOTES: frozenset({P.VIEW_ISSUES}),
         P.EDIT_NOTES: frozenset({P.VIEW_ISSUES}),

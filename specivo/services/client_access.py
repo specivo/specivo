@@ -1,0 +1,153 @@
+"""Who may see and change clients.
+
+- **See**: a client is project data. Whoever may view the issues of a project
+  (``view_issues``, issue tracking on) sees its clients, and of each client
+  only the projects they may view themselves. Anonymous visitors see none. A
+  client without such a project is the same 404 as a missing one. An
+  administrator sees every client, unless their API key is limited to some
+  projects.
+- **Change**: ``manage_clients`` in one of the client's projects. A link to a
+  project also needs it in that project (:func:`require_manage`). So nobody
+  gets power over a client by linking it to a project of their own.
+- An agent working for a person needs the same rights for both accounts, for
+  reading and for writing (403 ``on_behalf_of_not_permitted``, audited).
+
+The client of a chat or of an external participant is shown to whoever may
+open that chat or see that person: :func:`client_refs` is not a read check.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Iterable
+from typing import TYPE_CHECKING, NoReturn
+
+from sqlalchemy import exists, select, true
+
+from specivo.conversations.schemas.people import ClientRefOut
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError
+from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
+from specivo.models.client import Client, ClientProject
+from specivo.models.project import Project
+from specivo.services import acting_principal
+from specivo.services.api_key_scope import acts_as_admin, current_project_scope
+from specivo.services.permission_service import Permission, check_module_permission, projects_granting
+from specivo.services.project_service import ProjectService
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.sql.elements import ColumnElement
+
+    from specivo.models.user import User
+
+
+def client_not_found() -> NotFoundError:
+    """The one 404 of a client the caller may not see, or that does not exist."""
+    return NotFoundError(_("Client not found"))
+
+
+def _refused() -> PermissionDeniedError:
+    return PermissionDeniedError(_("You do not have permission to manage clients"))
+
+
+def sees_every_client(reader: User) -> bool:
+    """Whether *reader* is an administrator whose rights no API key limits to some projects."""
+    return acts_as_admin(reader) and current_project_scope() is None
+
+
+async def projects_with_clients(session: AsyncSession, client_id: int | None = None) -> list[Project]:
+    """The projects that have any client, or that *client_id* is linked to."""
+    links = select(ClientProject.project_id).where(ClientProject.project_id == Project.id)
+    if client_id is not None:
+        links = links.where(ClientProject.client_id == client_id)
+    return list(await session.scalars(select(Project).where(exists(links))))
+
+
+async def viewable(session: AsyncSession, reader: User, projects: Iterable[Project]) -> set[int]:
+    """The ids of *projects* whose clients *reader* may see."""
+    if reader.is_anonymous:
+        return set()
+    return await projects_granting(session, reader, projects, Permission.VIEW_ISSUES, module=True)
+
+
+async def manageable(session: AsyncSession, actor: User, projects: Iterable[Project]) -> set[int]:
+    """The ids of *projects* whose clients *actor*, and the person an agent acts for, may change."""
+    projects = list(projects)
+    granted = await _granted(session, actor, projects)
+    binding = await acting_principal.read_binding(session, actor)
+    if binding is None or not granted:
+        return granted
+    return granted & await _granted(session, binding.person, projects) if binding.person is not None else set()
+
+
+async def _granted(session: AsyncSession, user: User, projects: list[Project]) -> set[int]:
+    holds = await projects_granting(session, user, projects, Permission.MANAGE_CLIENTS, module=True)
+    return holds & await viewable(session, user, projects)
+
+
+def visible_clause(reader: User, project_ids: Collection[int]) -> ColumnElement[bool]:
+    """The clients *reader* may see, who may view the clients of *project_ids* (:func:`viewable`)."""
+    if sees_every_client(reader):
+        return true()
+    return exists(
+        select(ClientProject.client_id).where(
+            ClientProject.client_id == Client.id, id_in(ClientProject.project_id, project_ids)
+        )
+    )
+
+
+async def project_for_reader(session: AsyncSession, reader: User, key: str) -> Project:
+    """The project *key* names, if *reader* may see its clients; else the 404 of a project that does not exist."""
+    wanted = key.strip().upper()
+    project = await ProjectService().get_readable_by_key(session, wanted, reader)
+    if not await viewable(session, reader, [project]):
+        raise NotFoundError(f"Project '{wanted}' not found")
+    return project
+
+
+async def require_manage(session: AsyncSession, actor: User, projects: Collection[Project]) -> None:
+    """403 unless *actor*, and the person an agent acts for, hold ``manage_clients`` in every one of *projects*."""
+    refused = {project.id for project in projects} - await manageable(session, actor, projects)
+    if refused:
+        await _refuse(session, actor, [project for project in projects if project.id in refused])
+
+
+async def require_manage_client(session: AsyncSession, actor: User, projects: Collection[Project]) -> None:
+    """403 unless *actor* may change the client linked to *projects*; see the module docstring."""
+    if sees_every_client(actor) or await manageable(session, actor, projects):
+        return
+    await _refuse(session, actor, projects)
+
+
+async def _refuse(session: AsyncSession, actor: User, projects: Collection[Project]) -> NoReturn:
+    """403 for *projects*, where *actor* may not manage clients; audited when only an agent's person may not."""
+    own = await _granted(session, actor, list(projects))
+    if own:
+        await acting_principal.require(session, actor, Permission.MANAGE_CLIENTS, min(own), [])
+    raise _refused()
+
+
+async def client_refs(session: AsyncSession, project_id: int, client_ids: Iterable[int]) -> dict[int, ClientRefOut]:
+    """Those of *client_ids* that are clients of the project, archived ones too, by id; not a read check."""
+    wanted = set(client_ids)
+    if not wanted:
+        return {}
+    rows = await session.scalars(
+        select(Client)
+        .join(ClientProject, ClientProject.client_id == Client.id)
+        .where(ClientProject.project_id == project_id, id_in(Client.id, wanted))
+    )
+    return {row.id: ClientRefOut.model_validate(row) for row in rows}
+
+
+async def may_choose(
+    session: AsyncSession, actor: User, project_id: int, client_id: int, current: int | None = None
+) -> bool:
+    """Whether *actor* may give *client_id* to a chat or a person of the project: linked, not archived, visible.
+
+    An archived client may stay where it is the *current* one.
+    """
+    ref = (await client_refs(session, project_id, {client_id})).get(client_id)
+    if ref is None or (ref.archived and client_id != current):
+        return False
+    return await check_module_permission(session, actor, project_id, Permission.VIEW_ISSUES)

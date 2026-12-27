@@ -64,6 +64,7 @@ from specivo.conversations.access import (
     format_ref,
     parse_ref,
     visible_conversations_clause,
+    visible_ids_of_client,
 )
 from specivo.conversations.access import find as find_for_reader
 from specivo.conversations.access import is_visible as is_conversation_visible
@@ -259,6 +260,7 @@ from specivo.conversations.services.transcript_text import (
     safe_split_point,
 )
 from specivo.conversations.transcripts import parse_speech_transcript
+from specivo.conversations.transcripts.text import normalize as clean_name
 
 __all__ = [
     "ACCESS_MEMBERS",
@@ -319,6 +321,7 @@ __all__ = [
     "redact_message",
     "visible_conversation_ids",
     "visible_conversations_clause",
+    "visible_ids_of_client",
     "ORIGIN_MEETING_ROSTER",
     "PARTITION_MONTHS_AHEAD",
     "PASSAGE_HAS_LINKS",
@@ -407,6 +410,7 @@ __all__ = [
     "register_memory",
     "speaker_roles",
     "chat_accounts",
+    "clean_name",
     "chat_people",
     "chat_speakers_naming",
     "create_link_code",

@@ -1,6 +1,6 @@
 """Core's side of the conversations boundary: the ports, implemented and registered, and the hooks core fills in.
 
-:mod:`specivo.conversations` asks core everything through five ports
+:mod:`specivo.conversations` asks core everything through six ports
 (:mod:`specivo.conversations.ports`); this module answers them from core's
 services and models and registers them with :func:`install`, which runs on
 import. The web app imports it at start-up; any other entry point (a worker,
@@ -23,6 +23,7 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
 - :class:`CoreTargets`: issue and wiki page visibility and edit rights.
 - :class:`CoreProjectFacts`: key and search language of projects (no per-project
   time zone or working hours exist yet: ``None``, the instance default).
+- :class:`CoreClients`: the clients of a project (``specivo.services.client_access``).
 - :class:`~specivo.services.conversation_journal.CoreJournal`: audit rows and
   live events of chats.
 """
@@ -46,8 +47,8 @@ from specivo.models.member import Member
 from specivo.models.project import EnabledModule, Project
 from specivo.models.user import User
 from specivo.models.user_group import UserGroupMember
-from specivo.schemas.meeting import ExternalParticipantOut, ParticipantUserOut
-from specivo.services import acting_principal, meeting_participants, nameable_users
+from specivo.schemas.meeting import ClientRefOut, ExternalParticipantOut, ParticipantUserOut
+from specivo.services import acting_principal, client_access, meeting_participants, nameable_users
 from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope, is_global_admin
 from specivo.services.conversation_journal import CoreJournal
@@ -404,6 +405,18 @@ class CoreProjectFacts:
         }
 
 
+class CoreClients:
+    """See the module docstring."""
+
+    async def refs(self, session: AsyncSession, project_id: int, client_ids: Iterable[int]) -> dict[int, ClientRefOut]:
+        return await client_access.client_refs(session, project_id, client_ids)
+
+    async def may_choose(
+        self, session: AsyncSession, actor: User, project_id: int, client_id: int, current: int | None = None
+    ) -> bool:
+        return await client_access.may_choose(session, actor, project_id, client_id, current)
+
+
 def install() -> None:
     """Register core's ports, the meeting policy, link and outcome hooks, series memory, speech jobs (idempotent)."""
     conversations.register_ports(
@@ -412,6 +425,7 @@ def install() -> None:
         targets=CoreTargets(),
         facts=CoreProjectFacts(),
         journal=CoreJournal(),
+        clients=CoreClients(),
     )
     # Each registers itself on import.
     from specivo.services import (  # noqa: F401

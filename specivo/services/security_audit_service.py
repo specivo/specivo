@@ -183,6 +183,11 @@ class AuditEvent(StrEnum):
     # A speaker of a chat was mapped by hand: ``number``, ``speaker_id``, ``target`` (``user``, ``external``
     # or ``none``), ``target_id`` and ``mapped_by``; never a name or the account's id at the source.
     CONVERSATION_SPEAKER_MAPPED = "conversation_speaker_mapped"
+    # A client was made, changed (also brought back or linked to projects) or archived: project ids and the
+    # names of the ``changed`` fields; never its name or notes.
+    CLIENT_CREATED = "client_created"
+    CLIENT_UPDATED = "client_updated"
+    CLIENT_ARCHIVED = "client_archived"
     # An account of a source was verified to be a user's, or stopped being so: the source, ``identity_id``,
     # ``user_id`` and ``by`` (``code``, ``user`` or ``administrator``); never a name, a code or the
     # account's id at the source.
@@ -939,6 +944,9 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_TRANSCRIPT_REDACTED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_PURGED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_UNDONE,
+            AuditEvent.CLIENT_CREATED,
+            AuditEvent.CLIENT_UPDATED,
+            AuditEvent.CLIENT_ARCHIVED,
             AuditEvent.CONVERSATION_CONNECTED,
             AuditEvent.CONVERSATION_UPDATED,
             AuditEvent.CONVERSATION_DELETED,

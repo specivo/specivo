@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import access, ports
 from specivo.conversations.models.source import ConnectCode
 from specivo.conversations.schemas.source import ConnectCodeCreate, ConnectCodeOut
+from specivo.conversations.services.chat_service import require_client
 from specivo.conversations.services.one_time_codes import CODE_LIFETIME, hash_code, new_code
 
 if TYPE_CHECKING:
@@ -44,11 +45,14 @@ async def create(session: AsyncSession, project_id: int, data: ConnectCodeCreate
             ConnectCode.expires_at < now - _KEEP_UNUSED,
         )
     )
+    if data.client_id is not None:
+        await require_client(session, actor, project_id, data.client_id)
     code = new_code()
     row = ConnectCode(
         code_hash=hash_code(code),
         project_id=project_id,
         access=data.access,
+        client_id=data.client_id,
         created_by_id=author,
         expires_at=now + CODE_LIFETIME,
     )
