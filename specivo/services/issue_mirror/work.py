@@ -349,6 +349,23 @@ async def lock_issue(session: AsyncSession, link: MirroredIssue) -> Issue | None
     return issue
 
 
+async def lock_issue_and_ask(
+    session: AsyncSession, link: MirroredIssue, question: ColumnElement[bool]
+) -> tuple[Issue | None, bool]:
+    """:func:`lock_issue`, and the answer to *question* from the same statement: asked with the link locked."""
+    if link.issue_id is None:
+        return None, False
+    row = (
+        await session.execute(
+            select(Issue, question)
+            .where(Issue.id == link.issue_id)
+            .with_for_update(key_share=True, of=Issue)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    return (None, False) if row is None else (row[0], bool(row[1]))
+
+
 async def git_and_project(session: AsyncSession, integration: RepositoryIntegration) -> tuple[User, Project]:
     """``$git`` and the project; a permanent error when ``$git`` may not add issues there."""
     from specivo.services.permission_service import Permission, check_permission

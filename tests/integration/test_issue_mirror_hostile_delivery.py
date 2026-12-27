@@ -561,11 +561,11 @@ class TestFloods:
     ):
         monkeypatch.setattr(get_settings(), "git_hook_rate_limit_per_minute", 3)
         integration = await connect(client, db_session, mirror)
-        for i, action in enumerate(["labeled", "unlabeled", "assigned"] * 3):
+        for i, action in enumerate(["pinned", "locked", "unpinned"] * 3):
             resp = await post_issue(client, mirror, integration, issues_payload(action=action, number=i + 1))
             assert resp.status_code == 200, (action, resp.status_code)
         answers = []
-        for i, action in enumerate(["edited", "closed", "reopened"] * 2):
+        for i, action in enumerate(["edited", "labeled", "reopened"] * 2):
             resp = await post_issue(client, mirror, integration, issues_payload(action=action, number=i + 1))
             answers.append(resp.status_code)
         # Changes have a limit of their own, so what is over it is refused and pushes and new issues still pass.

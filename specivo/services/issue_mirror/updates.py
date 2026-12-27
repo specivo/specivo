@@ -14,7 +14,14 @@ The link row is locked first, then the issue. What an event may do:
   (:mod:`.applied`); else the link remembers that they differ.
 - **Text from a private repository stays out of a public issue**: it is kept
   back like a field changed in Specivo.
-- **Closing and reopening add a comment.** The Specivo status never changes.
+- **What rules set** (tracker, priority, assignee, version, status, tags) is
+  decided again when the part of the forge issue they read has changed
+  (:mod:`.fields`), and written under the same two conditions as the text. The
+  status is the one thing taken over from a private repository as well: that
+  the issue was closed is told on a public issue anyway.
+- **Closing and reopening** set the status a rule gives, if the workflow lets
+  ``$git`` move the issue there and nobody changed the status; else they add a
+  comment and the status stays.
 - **People are told of a limited number of these an hour** (:mod:`.quiet`).
 - **Deletion marks the link** and adds a comment; the Specivo issue stays, and
   no later event changes it (:func:`_too_late`).
@@ -27,12 +34,13 @@ as a new issue (:mod:`.text`), and mention nobody.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection, Iterable
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from specivo.core.constants import GIT_LOGIN
-from specivo.core.exceptions import ValidationError
+from specivo.core.exceptions import AppError
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import LINK_DELETED_ON_FORGE, LINK_LINKED, LINK_TRANSFERRED, MirroredIssue
 from specivo.models.journal import JOURNAL_SOURCE_FORGE, Journal, JournalDetail
@@ -40,19 +48,22 @@ from specivo.models.project import Project
 from specivo.models.repository import DELIVERY_IGNORED, DELIVERY_PROCESSED, RepositoryIntegration
 from specivo.models.user import User
 from specivo.services.issue_mirror import applied as mirror_applied
-from specivo.services.issue_mirror import deletions, intake, interim, notes, quiet
+from specivo.services.issue_mirror import deletions, fields, intake, interim, mapping, notes, quiet, targets
 from specivo.services.issue_mirror.text import issue_url
 from specivo.services.issue_mirror.work import (
     FoundLink,
     MirrorWork,
+    busy,
     git_and_project,
     is_marker,
     lock_issue,
+    lock_issue_and_ask,
     mark_of,
     open_to_everybody,
     set_source_ref,
 )
 from specivo.services.repository_delivery_result import ProcessResult
+from specivo.services.workflow_service import WORKFLOW_CODES, WorkflowService, WorkflowWrite
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +73,9 @@ REASON_OLDER_EVENT = "older_event"
 REASON_KEPT = "changed_in_specivo"
 REASON_ISSUE_DELETED = "issue_deleted"
 REASON_ISSUE_MOVED = "issue_moved"
+
+#: What a delivery takes over: the issue's texts, and the ids of the fields rules set.
+Incoming = dict[str, str | int | None]
 
 _STATES = (notes.STATE_OPEN, notes.STATE_CLOSED)
 
@@ -187,40 +201,39 @@ async def _deleted(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
     return done(f"{work.ref} was deleted on the forge; the issue stays.", REASON_UPDATED)
 
 
-async def _too_late(work: MirrorWork, link: MirroredIssue) -> ProcessResult | None:
-    """The answer to an event older than what the link knows, or that arrives after the issue's deletion or transfer.
+async def _lock_in_time(work: MirrorWork, link: MirroredIssue) -> Issue | ProcessResult:
+    """The link's locked issue, or the answer to an event that comes too late to change it.
 
-    What arrives after a deletion was meant to be gone. A transfer whose new
-    place is not followed was the old repository's last word, and hides the
-    mark of a deletion. That is asked with the
-    link locked, so a deletion is either told or marked.
+    Too late is an event older than what the link knows, or one that arrives
+    after the issue's deletion or transfer. What arrives after a deletion was
+    meant to be gone. A transfer whose new place is not followed was the old
+    repository's last word, and hides the mark of a deletion. That one is
+    asked with the link locked, so a deletion is either told or marked.
     """
     event, known = work.event, link.provider_updated_at
     if event.updated_at is None or (known is not None and event.updated_at < known):
         await work.session.flush()
         return done(f"The change of {work.ref} is older than what is already known.", REASON_OLDER_EVENT)
-    if link.link_state == LINK_DELETED_ON_FORGE or await work.session.scalar(
-        select(deletions.is_told(work.integration.id, event.external_id))
-    ):
+    told = deletions.is_told(work.integration.id, event.external_id)
+    issue, deleted = await lock_issue_and_ask(work.session, link, told)
+    if deleted or link.link_state == LINK_DELETED_ON_FORGE:
         await work.session.flush()
         return done(f"{work.ref} was deleted on the forge; later changes are not taken over.", REASON_UNCHANGED)
     if (link.applied or {}).get(mirror_applied.GONE):
         await work.session.flush()
         return done(f"{work.ref} was transferred away; later changes are not taken over.", REASON_UNCHANGED)
-    return None
+    if issue is None:  # pragma: no cover - the locked link names it
+        return without_issue(work, link)
+    return issue if work.owns(issue) else moved_away(work)
 
 
 async def take_newest(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
-    """Take over the text and state of the event's issue, unless it comes too late (:func:`_too_late`)."""
-    if (late := await _too_late(work, link)) is not None:
-        return late
+    """Take over the text, the state and the mapped fields of the event's issue, unless it comes too late."""
+    issue = await _lock_in_time(work, link)
+    if isinstance(issue, ProcessResult):
+        return issue
     event, known = work.event, link.provider_updated_at
     same_second = known is not None and event.updated_at == known
-    issue = await lock_issue(work.session, link)
-    if issue is None:  # pragma: no cover - the locked link names it
-        return without_issue(work, link)
-    if not work.owns(issue):
-        return moved_away(work)
     link.provider_updated_at = event.updated_at
     state = event.state if not same_second or event.action != intake.ACTION_EDITED else None
     note = _follow_state(link, state, event.state_reason)
@@ -230,7 +243,8 @@ async def take_newest(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
         incoming.pop(mirror_applied.DESCRIPTION, None)
         if not (event.title or "").strip():
             incoming.pop(mirror_applied.SUBJECT, None)
-    return await _take_over(work, link, issue, incoming, note)
+    mapped = await fields.news(work, link, same_second=same_second, state_changed=note is not None)
+    return await take_over(work, link, issue, dict(incoming), mapped, note)
 
 
 def _same_second_texts(work: MirrorWork, link: MirroredIssue) -> dict[str, str | None]:
@@ -254,72 +268,95 @@ def _follow_state(link: MirroredIssue, state: str | None, reason: str | None) ->
     return notes.state_note(link, state, reason)
 
 
-async def _take_over(
-    work: MirrorWork, link: MirroredIssue, issue: Issue, incoming: dict[str, str | None], note: str | None
+async def take_over(
+    work: MirrorWork,
+    link: MirroredIssue,
+    issue: Issue,
+    texts: Incoming,
+    mapped: targets.Values,
+    note: str | None,
 ) -> ProcessResult:
-    """Write the fields of *incoming* the team did not change, and *note*, in one history entry."""
-    wanted, kept = await _compare(work, link, issue, incoming)
-    if wanted and await held_back(work, issue):
-        kept, wanted = [*kept, *wanted], {}
-    if wanted:
-        written = await _write(work, issue, wanted, note)
-        kept = [*kept, *(name for name in wanted if name not in written)]
-        wanted = written
+    """Write what is still the mirror's of *texts* and *mapped*, and *note*, in one history entry.
+
+    The note says that the forge issue was closed or reopened. A status that
+    a rule sets for it takes its place.
+    """
+    wanted, kept = await _compare(work, link, issue, {**texts, **mapped.fields}, mapped.by_rule)
+    private = (wanted.keys() - {mapping.STATUS} or mapped.tags is not None) and await held_back(work, issue)
+    if private:
+        kept += [name for name in wanted if name != mapping.STATUS]
+        wanted = {name: value for name, value in wanted.items() if name == mapping.STATUS}
+    refused: list[str] = []
+    written = await _write(work, issue, wanted, note, refused) if wanted else {}
+    if written:
         _remember(link, mirror_applied.TAKEN, mirror_applied.fingerprints(written))
-    if wanted:
-        note = None
-    if note is not None:
+    elif note is not None:
         await comment(work, issue, note)
+    tagged = mapped.tags is not None and not private and await fields.follow_tags(work, link, issue, mapped.tags)
     await work.session.flush()
-    return _outcome(work, issue, wanted, kept, noted=work.event.action != intake.ACTION_EDITED)
+    return _outcome(work, issue, [*written, *(["tags"] if tagged else [])], kept, refused, mapped.problems)
 
 
 async def _compare(
-    work: MirrorWork, link: MirroredIssue, issue: Issue, incoming: dict[str, str | None]
-) -> tuple[dict[str, str | None], list[str]]:
-    """The fields to write, and the ones changed in Specivo; the link learns the newest forge values."""
+    work: MirrorWork, link: MirroredIssue, issue: Issue, incoming: Incoming, by_rule: Collection[str]
+) -> tuple[Incoming, list[str]]:
+    """The fields to write, and the ones changed in Specivo; the link learns the newest forge values.
+
+    A field in neither the texts nor *by_rule* gets its default: the forge
+    has no value of its own for it then.
+    """
     if not incoming:
         return {}, []
-    current = {name: mirror_applied.fingerprint(getattr(issue, name)) for name in incoming}
-    latest = mirror_applied.fingerprints(incoming)
-    taken = (link.applied or {}).get(mirror_applied.TAKEN)
-    if taken is None:
-        taken = await _never_edited(work, issue, current)
-    # A value the team typed that is also the forge's, now or before this event, counts as taken from there.
+    holds = {name: mirror_applied.current(issue, name) for name in incoming}
+    new = mirror_applied.fingerprints(incoming)
     before = (link.applied or {}).get(mirror_applied.LATEST) or {}
-    same = {name: value for name, value in current.items() if value in (latest[name], before.get(name))}
-    taken = {**taken, **same}
-    _remember(link, mirror_applied.LATEST, latest)
-    _remember(link, mirror_applied.TAKEN, taken)
-    changed = [name for name in incoming if latest[name] != current[name]]
-    wanted = {name: incoming[name] for name in changed if taken.get(name) == current[name]}
-    return wanted, [name for name in changed if name not in wanted]
+    taken = (link.applied or {}).get(mirror_applied.TAKEN) or {}
+    changed = [name for name in incoming if new[name] != holds[name]]
+    unknown = {name for name in changed if name not in taken}
+    if unknown:
+        taken = {**taken, **await _never_edited(work, issue, {name: holds[name] for name in unknown})}
+    mine = {
+        name
+        for name in incoming
+        if mirror_applied.may_replace(
+            holds=holds[name], taken=taken.get(name), latest=before.get(name), incoming=new[name]
+        )
+    }
+    forge = {name: new[name] for name in incoming if name in mirror_applied.TEXTS or name in by_rule}
+    _remember(link, mirror_applied.LATEST, forge, forget=incoming.keys() - forge.keys())
+    _remember(link, mirror_applied.TAKEN, {name: holds[name] for name in mine})
+    wanted = {name: incoming[name] for name in changed if name in mine}
+    return wanted, [name for name in changed if name not in mine]
 
 
-def _remember(link: MirroredIssue, key: str, prints: dict[str, str]) -> None:
+def _remember(link: MirroredIssue, key: str, prints: dict[str, str], *, forget: Iterable[str] = ()) -> None:
     """Merge *prints* into ``applied[key]``; the column is only written when something changed."""
     applied = dict(link.applied or {})
     merged = {**(applied.get(key) or {}), **prints}
+    for name in forget:
+        merged.pop(name, None)
     if applied.get(key) != merged:
         link.applied = {**applied, key: merged}
 
 
 async def _never_edited(work: MirrorWork, issue: Issue, current: dict[str, str]) -> dict[str, str]:
-    """The baseline of an issue mirrored before fingerprints were kept: the fields its history never changed."""
+    """The baseline of fields the link does not know yet, of an issue mirrored before: those never changed since."""
+    names = {mirror_applied.MAPPED.get(name, name): name for name in current}
     rows = await work.session.scalars(
         select(JournalDetail.prop_key)
         .join(Journal, Journal.id == JournalDetail.journal_id)
         .join(User, User.id == Journal.user_id)
         .where(
             Journal.issue_id == issue.id,
-            # $git's own entry is the description the issue was created with.
-            User.login != GIT_LOGIN,
+            # $git's own entry is the description the issue was created with. The other fields it
+            # only changed for a merged pull request, which is the team's doing.
+            or_(User.login != GIT_LOGIN, JournalDetail.prop_key.not_in(mirror_applied.TEXTS)),
             JournalDetail.property == "attr",
-            JournalDetail.prop_key.in_(current),
+            JournalDetail.prop_key.in_(names),
         )
         .distinct()
     )
-    edited = set(rows)
+    edited = {names[key] for key in rows}
     return {name: value for name, value in current.items() if name not in edited}
 
 
@@ -331,32 +368,64 @@ async def held_back(work: MirrorWork, issue: Issue) -> bool:
     return project is None or interim.forced_private(repository_private=True, project_public=bool(project.is_public))
 
 
-async def _write(
-    work: MirrorWork, issue: Issue, wanted: dict[str, str | None], note: str | None
-) -> dict[str, str | None]:
-    """Update the issue as ``$git``; the fields written, without the ones the rules of the issue's status refuse."""
+async def _write(work: MirrorWork, issue: Issue, wanted: Incoming, note: str | None, refused: list[str]) -> Incoming:
+    """Update the issue as ``$git``; the fields written. *refused* learns the ones the workflow does not let it change.
+
+    The workflow is asked before anything is written. When it refuses, the
+    fields are tried on their own, the status first: *note* is only needed
+    without it.
+    """
+    try:
+        await _update(work, issue, wanted, None if mapping.STATUS in wanted else note)
+    except AppError as exc:
+        if exc.status_code != 422:
+            raise
+        if exc.field is None and exc.code not in WORKFLOW_CODES:
+            # The version was closed since it was looked up; the issue in memory holds half of the change by now.
+            raise busy("A value of the issue changed while it was updated") from exc
+        logger.info("Issue %d keeps its %s: %s", issue.id, " and ".join(wanted), exc.code)
+        if len(wanted) == 1:
+            refused.extend(wanted)
+            return {}
+        written: Incoming = {}
+        for name in sorted(wanted, key=lambda name: name != mapping.STATUS):
+            written |= await _write(work, issue, {name: wanted[name]}, None if written else note, refused)
+        return written
+    return wanted
+
+
+async def _update(work: MirrorWork, issue: Issue, wanted: Incoming, note: str | None) -> None:
     from specivo.schemas.issue import IssueUpdate
     from specivo.services.issue_service import IssueService
 
     git, _project = await git_and_project(work.session, work.integration)
-    # None means "unchanged" there: an emptied body is an empty text.
-    values: dict[str, Any] = {name: value or "" for name, value in wanted.items()}
-    data = IssueUpdate(lock_version=issue.lock_version, **values)
-    try:
-        async with quiet.bounded(work.session, issue):
+    values: dict[str, Any] = {mirror_applied.MAPPED.get(name, name): value for name, value in wanted.items()}
+    for name in mirror_applied.TEXTS:
+        if name in values:
+            # None means "unchanged" there: an emptied body is an empty text.
+            values[name] = values[name] or ""
+    unassign = mapping.ASSIGNEE in wanted and wanted[mapping.ASSIGNEE] is None
+    if unassign:
+        del values[mirror_applied.MAPPED[mapping.ASSIGNEE]]
+        await _check_unassign(work, issue, git)
+    async with quiet.bounded(work.session, issue):
+        if values or note is not None:
+            data = IssueUpdate(lock_version=issue.lock_version, **values)
             _issue, journal = await IssueService().update_with_journal(work.session, issue, data, git, notes=note)
-    except ValidationError as exc:
-        # Checked before anything is written: a field that is read-only in this status, for one.
-        logger.info("Issue %d keeps its %s: %s", issue.id, " and ".join(wanted), exc.code)
-        if len(wanted) == 1:
-            return {}
-        written: dict[str, str | None] = {}
-        for name, value in wanted.items():
-            written |= await _write(work, issue, {name: value}, None if written else note)
-        return written
+            _mark_source(journal)
+        if unassign:
+            _mark_source(await IssueService().clear_assignee(work.session, issue, git))
+
+
+async def _check_unassign(work: MirrorWork, issue: Issue, git: User) -> None:
+    """The workflow's word on leaving the issue unassigned, which :meth:`IssueService.clear_assignee` does not ask."""
+    write = WorkflowWrite(issue, {"assigned_to_id": None}, issue.status_id)
+    await WorkflowService().check_write(work.session, write, git)
+
+
+def _mark_source(journal: Journal | None) -> None:
     if journal is not None:
         journal.source = JOURNAL_SOURCE_FORGE
-    return wanted
 
 
 async def comment(work: MirrorWork, issue: Issue, note: str) -> Journal:
@@ -368,18 +437,30 @@ async def comment(work: MirrorWork, issue: Issue, note: str) -> Journal:
         return await JournalService().add_comment(work.session, issue, git, note, source=JOURNAL_SOURCE_FORGE)
 
 
+def _listed(names: list[str]) -> str:
+    return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+
+
 def _outcome(
-    work: MirrorWork, issue: Issue, wanted: dict[str, str | None], kept: list[str], *, noted: bool
+    work: MirrorWork,
+    issue: Issue,
+    written: list[str],
+    kept: list[str],
+    refused: list[str],
+    problems: Iterable[targets.Problem],
 ) -> ProcessResult:
     parts = []
-    if wanted:
-        parts.append(f"Updated the {' and '.join(wanted)} from {work.ref}.")
+    if written:
+        parts.append(f"Updated the {_listed(written)} from {work.ref}.")
     if kept:
-        parts.append(f"The {' and '.join(kept)} of {work.ref} changed, but the issue keeps its own.")
+        parts.append(f"The {_listed(kept)} of {work.ref} changed, but the issue keeps its own.")
+    if refused:
+        parts.append(f"The workflow does not let Git change the {_listed(refused)}.")
     if not parts:
-        parts.append(f"{work.ref} was {work.event.action}." if noted else f"Nothing to change for {work.ref}.")
-    reason = REASON_UPDATED if wanted else REASON_KEPT if kept else REASON_UNCHANGED
-    result = done(" ".join(parts), reason)
-    if wanted.get(mirror_applied.DESCRIPTION):
-        result.mirrored_images = (work.integration.id, issue.description or "")
+        edited = work.event.action == intake.ACTION_EDITED
+        parts.append(f"Nothing to change for {work.ref}." if edited else f"{work.ref} was {work.event.action}.")
+    reason = REASON_UPDATED if written else REASON_KEPT if kept or refused else REASON_UNCHANGED
+    result = done(" ".join([*parts, *map(str, problems)]), reason)
+    if mirror_applied.DESCRIPTION in written and issue.description:
+        result.mirrored_images = (work.integration.id, issue.description)
     return result

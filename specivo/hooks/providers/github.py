@@ -331,6 +331,58 @@ _ISSUE_BODY_MAX_LENGTH = 1024 * 1024
 _FORGE_ID_MAX_LENGTH = 64
 
 
+#: At most this many labels and assignees of an issue are read (GitHub allows 100 and 10), cut at this length.
+_ISSUE_NAMES_MAX = 100
+_ISSUE_NAME_MAX_LENGTH = 256
+_PRIORITY_FIELD = "priority"
+
+
+def _names(issue: dict[str, Any], key: str, name_key: str) -> tuple[str, ...] | None:
+    """The names in the list *key* of an issue; None when the payload has no such list."""
+    items = issue.get(key)
+    if not isinstance(items, list):
+        return None
+    names = (str_or_none(item.get(name_key)) for item in items[:_ISSUE_NAMES_MAX] if isinstance(item, dict))
+    return tuple(name[:_ISSUE_NAME_MAX_LENGTH] for name in names if name)
+
+
+def _name_of(issue: dict[str, Any], key: str, name_key: str) -> str | None:
+    """The name of the object *key* of an issue: empty when it is null, None when the payload has no such key."""
+    if key not in issue:
+        return None
+    if issue[key] is None:
+        return ""
+    return cut_text(dict_at(issue, key).get(name_key), _ISSUE_NAME_MAX_LENGTH) or None
+
+
+def _field_text(value: dict[str, Any], option_key: str) -> str | None:
+    """The name of the chosen option of an issue field, else its text; None for anything else."""
+    name = str_or_none(dict_at(value, option_key).get("name")) or str_or_none(value.get("value"))
+    return name[:_ISSUE_NAME_MAX_LENGTH] if name else None
+
+
+def _priority(payload: dict[str, Any], issue: dict[str, Any]) -> str | None:
+    """The value of the issue field Priority: empty without one, None when the payload does not say.
+
+    ``field_added`` and ``field_removed`` name the one field they are about
+    next to the issue; the issue's own list of values may be missing.
+    """
+    changed = str_or_none(dict_at(payload, "issue_field").get("name")) or ""
+    if changed.strip().lower() == _PRIORITY_FIELD:
+        if payload.get("action") == "field_removed":
+            return ""
+        if payload.get("action") == "field_added":
+            return _field_text(dict_at(payload, "issue_field_value"), "option")
+    values = issue.get("issue_field_values")
+    if not isinstance(values, list):
+        return None
+    for value in values[:_ISSUE_NAMES_MAX]:
+        name = str_or_none(value.get("issue_field_name")) if isinstance(value, dict) else None
+        if name is not None and name.strip().lower() == _PRIORITY_FIELD:
+            return _field_text(value, "single_select_option")
+    return ""
+
+
 def _text_before(changes: dict[str, Any], field: str, limit: int) -> str | None:
     """``changes.<field>.from`` of an edit; None when the edit did not change *field*."""
     if not isinstance(changes.get(field), dict):
@@ -424,6 +476,11 @@ class GitHubProvider(GitHubShapedPayloads):
             body_from=_text_before(changes, "body", _ISSUE_BODY_MAX_LENGTH),
             moved_to=_issue_ref(changes, "new"),
             moved_from=_issue_ref(changes, "old"),
+            labels=_names(issue, "labels", "name"),
+            type_name=_name_of(issue, "type", "name"),
+            milestone=_name_of(issue, "milestone", "title"),
+            assignees=_names(issue, "assignees", "login"),
+            priority=_priority(payload, issue),
         )
 
     def verify(self, headers: Mapping[str, str], raw_body: bytes, secret: str) -> None:

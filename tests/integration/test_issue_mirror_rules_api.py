@@ -1,0 +1,232 @@
+"""Saving mirror rules and trying them on a mirrored issue, over the API."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+
+from specivo.models.issue import Issue
+from specivo.models.repository import RepositoryIntegration
+from specivo.models.role import Role
+from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.tag import Tag, TagLink
+from specivo.models.workflow import WorkflowTransition
+from specivo.services.issue_mirror.page_data import page_data
+from specivo.services.issue_mirror.settings import mirror_settings
+from tests.factories.lookups import TrackerFactory
+from tests.integration import issue_mirror_support as support
+from tests.integration import test_issue_mirror_mapping as mapping
+from tests.integration.issue_mirror_support import block, connect, deliver, errors, repositories_path
+from tests.integration.test_issue_mirror_mapping import connected, every_rule, labels, rule, save
+from tests.integration.test_issue_mirror_updates import change, edit, the_issue, the_link
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+mirror = support.mirror
+queued = support.queued
+targets = mapping.targets
+
+BLOCK = "settings.issue_mirror"
+
+
+async def refused(client, mirror, integration, **more: Any) -> tuple[str, str | None]:
+    resp = await save(client, mirror, integration, **more)
+    assert resp.status_code == 422, resp.text
+    first = errors(resp.json())[0]
+    return first["field"], (first.get("details") or {}).get("reason")
+
+
+class TestSaving:
+    async def test_the_rules_come_back_as_sent_and_are_audited(self, client, db_session, mirror, targets):
+        integration = await connect(client, db_session, mirror)
+        rules = every_rule(targets, mirror)
+        filters = {"with_labels": ["accepted"], "without_labels": [], "skip_bots": True}
+        resp = await save(client, mirror, integration, rules=rules, filters=filters, milestones=True)
+        assert resp.status_code == 200, resp.text
+        stored = resp.json()["settings"]["issue_mirror"]
+        assert (stored["rules"], stored["filters"], stored["milestones"]) == (rules, filters, True)
+        row = (
+            await db_session.execute(select(SecurityAuditLog).order_by(SecurityAuditLog.id.desc()).limit(1))
+        ).scalar_one()
+        assert row.details["rules"][0] == ["label", "tracker", targets.feature.id]
+        assert "enhancement" not in str(row.details) and "accepted" not in str(row.details)
+
+    async def test_settings_of_the_earlier_version_still_load(self, client, db_session, mirror):
+        integration = await connect(client, db_session, mirror)
+        old = {key: value for key, value in integration.settings["issue_mirror"].items()}
+        for key in ("rules", "filters", "milestones"):
+            del old[key]
+        integration.settings = {**integration.settings, "issue_mirror": old}
+        await db_session.commit()
+        read = mirror_settings(integration)
+        assert read is not None and read.enabled and read.rules == [] and not read.milestones
+        assert not read.filters.with_labels and not read.filters.skip_bots
+
+    @pytest.mark.parametrize(
+        ("changes", "field"),
+        [
+            ({"rules": [{"source": "label", "value": "x", "target": "status", "target_id": 1}]}, "rules.0.target"),
+            ({"rules": [{"source": "type", "value": "x", "target": "tag", "target_id": 1}]}, "rules.0.target"),
+            ({"rules": [{"source": "state", "value": "done", "target": "status", "target_id": 1}]}, "rules.0.value"),
+            ({"rules": [{"source": "label", "value": "  ", "target": "tag", "target_id": 1}]}, "rules.0.value"),
+            ({"rules": [{"source": "label", "value": "a\x00b", "target": "tag", "target_id": 1}]}, "rules.0.value"),
+            ({"rules": [{"source": "label", "value": "x", "target": "tag", "target_id": 2**31}]}, "rules.0.target_id"),
+            ({"rules": [{"source": "label", "value": "x", "target": "tag", "target_id": "1"}]}, "rules.0.target_id"),
+            ({"rules": [{"source": "label", "value": "x", "target": "tag", "target_id": 1, "y": 1}]}, "rules.0.y"),
+            ({"rules": [{"source": "label", "value": "x", "target": "tag", "target_id": 1}] * 101}, "rules"),
+            ({"filters": {"with_labels": ["a\x00b"]}}, "filters.with_labels"),
+            ({"filters": {"odd": True}}, "filters.odd"),
+            ({"milestones": "yes"}, "milestones"),
+        ],
+    )
+    async def test_the_shape_is_strict(self, client, db_session, mirror, changes, field):
+        integration = await connect(client, db_session, mirror)
+        assert (await refused(client, mirror, integration, **changes))[0] == f"{BLOCK}.{field}"
+
+    async def test_every_target_is_checked(self, client, db_session, mirror, targets):
+        integration = await connect(client, db_session, mirror)
+        bare = TrackerFactory.build(name="Ghm Bare", default_status_id=None)
+        elsewhere = Tag(project_id=mirror.other.id, name="elsewhere")
+        db_session.add_all([bare, elsewhere])
+        targets.urgent.active = False
+        await db_session.commit()
+        good = rule("label", "ok", "tag", targets.ui)
+        for bad, reason in (
+            ({**good, "target": "tracker", "target_id": 2_000_000_000}, "unknown_target"),
+            (rule("type", "Bug", "tracker", bare), "tracker_without_default_status"),
+            (rule("label", "x", "priority", targets.urgent), "unknown_target"),
+            (rule("label", "x", "tag", elsewhere), "unknown_target"),
+            (
+                {**good, "source": "state", "value": "completed", "target": "status", "target_id": 2_000_000_000},
+                "unknown_target",
+            ),
+            ({**good, "source": "assignee", "target": "assignee", "target_id": 2_000_000_000}, "unknown_person"),
+        ):
+            assert await refused(client, mirror, integration, rules=[good, bad]) == (
+                f"{BLOCK}.rules.1.target_id",
+                reason,
+            )
+
+    async def test_an_assignee_from_outside_the_project_is_refused(self, client, db_session, mirror, targets):
+        integration = await connect(client, db_session, mirror)
+        from tests.factories.user import UserFactory
+
+        outsider = UserFactory.build(login="ghm_outsider")
+        db_session.add(outsider)
+        await db_session.commit()
+        field, reason = await refused(
+            client, mirror, integration, rules=[rule("assignee", "casey-example", "assignee", outsider)]
+        )
+        assert field == f"{BLOCK}.rules.0.target_id"
+        assert reason in ("unknown_person", "not_assignable")
+
+    async def test_a_rule_is_no_way_around_the_privacy_permission(self, client, db_session, mirror, targets):
+        integration = await connect(client, db_session, mirror)
+        targets.feature.private_by_default = True
+        role = (await db_session.execute(select(Role).where(Role.name == "Ghm Manager"))).scalar_one()
+        role.permissions = [name for name in role.permissions if name != "set_issues_private"]
+        await db_session.commit()
+        rules = [rule("label", "bug", "tracker", targets.feature)]
+        assert await refused(client, mirror, integration, rules=rules) == (
+            f"{BLOCK}.rules.0.target_id",
+            "privacy_needs_permission",
+        )
+
+    async def test_the_page_names_the_people_and_tags_of_the_rules(self, client, db_session, mirror, targets):
+        integration = await connected(client, db_session, mirror, every_rule(targets, mirror), assignee_id=None)
+        data = await page_data(db_session, [integration], mirror.manager)
+        assert set(data["issue_mirror_people"]) == {str(mirror.alice.id), str(mirror.bob.id)}
+        assert {row["name"] for row in data["issue_mirror_tags"].values()} == {"ui", "api"}
+
+
+async def try_it(client, mirror, integration: RepositoryIntegration, headers=None, **body: Any):
+    path = f"{repositories_path(mirror.project)}{integration.id}/issue-mirror/try/"
+    return await client.post(path, json={"number": 8, **body}, headers=headers or mirror.headers)
+
+
+async def snapshot(db, issue: Issue) -> tuple[Any, ...]:
+    await db.refresh(issue)
+    link = await the_link(db)
+    tags = list(await db.scalars(select(TagLink.tag_id).where(TagLink.issue_id == issue.id)))
+    return issue.lock_version, issue.tracker_id, issue.status_id, tags, link.applied, link.updated_at
+
+
+class TestTrying:
+    async def test_it_says_what_matches_and_changes_nothing(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, [])
+        payload = change("opened", 0, labels=labels("enhancement", "area: ui"), assignees=[], state="open")
+        payload["issue"].pop("milestone", None)
+        await deliver(client, db_session, mirror, integration, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        before = await snapshot(db_session, issue)
+        rules = [rule("label", "area: ui", "tracker", mirror.tracker), *every_rule(targets, mirror)]
+        draft = block(mirror, rules=rules, milestones=True, filters={"without_labels": ["AREA: UI"]})
+        resp = await try_it(client, mirror, integration, issue_mirror=draft)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["issue_key"] == issue.display_key
+        assert body["filtered"] == "label_excluded"
+        assert "milestone" in body["unknown"] and "labels" not in body["unknown"]
+        matched = {row["index"]: row["applies"] for row in body["rules"] if row["matches"]}
+        # The second rule matches too, but the first decides the tracker.
+        assert matched == {0: True, 1: False, 3: True}
+        values = {row["field"]: (row["value"], row["rule"]) for row in body["values"]}
+        assert values["tracker"] == (mirror.tracker.id, 0)
+        assert values["priority"] == (mirror.priority.id, None)
+        assert "version" not in values and "status" not in values
+        assert body["tag_ids"] == [targets.ui.id]
+        assert await snapshot(db_session, issue) == before
+
+    async def test_the_stored_rules_and_a_status_out_of_reach(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, every_rule(targets, mirror))
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        await edit(db_session, mirror, await the_issue(db_session, mirror), status_id=targets.again.id)
+        payload = change("closed", 1, state="closed", state_reason="completed")
+        await deliver(client, db_session, mirror, integration, payload, queued)
+        role = (await db_session.execute(select(Role).where(Role.name == "Ghm Manager"))).scalar_one()
+        db_session.add(
+            WorkflowTransition(
+                tracker_id=mirror.tracker.id,
+                role_id=role.id,
+                old_status_id=mirror.status.id,
+                new_status_id=targets.done.id,
+            )
+        )
+        await db_session.commit()
+        body = (await try_it(client, mirror, integration)).json()
+        status = next(row for row in body["values"] if row["field"] == "status")
+        assert (status["value"], status["allowed"]) == (targets.done.id, False)
+
+    async def test_a_target_that_is_gone_is_named(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, every_rule(targets, mirror))
+        await deliver(client, db_session, mirror, integration, change("opened", 0, labels=labels("area: ui")), queued)
+        await db_session.delete(targets.ui)
+        await db_session.commit()
+        body = (await try_it(client, mirror, integration)).json()
+        row = body["rules"][2]
+        assert (row["matches"], row["applies"], row["problem"]) == (True, False, "unknown_target")
+        assert body["tag_ids"] == []
+
+    async def test_who_may_ask_about_what(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, [])
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        assert (await try_it(client, mirror, integration, number=9)).status_code == 404
+        reader = await support.login_headers(client, "ghm_alice")
+        assert (await try_it(client, mirror, integration, headers=reader)).status_code == 403
+        # A private issue the manager cannot see is not there for them.
+        issue = await the_issue(db_session, mirror)
+        issue.is_private = True
+        await db_session.commit()
+        hidden = await try_it(client, mirror, integration)
+        assert hidden.status_code == 404
+        assert hidden.json()["errors"] == (await try_it(client, mirror, integration, number=9)).json()["errors"]
+
+    async def test_a_draft_names_only_people_the_viewer_knows(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, [])
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        stranger = {"source": "assignee", "value": "casey-example", "target": "assignee", "target_id": 2_000_000_000}
+        resp = await try_it(client, mirror, integration, issue_mirror=block(mirror, rules=[stranger]))
+        assert resp.status_code == 422
+        assert errors(resp.json())[0]["details"]["reason"] == "unknown_person"

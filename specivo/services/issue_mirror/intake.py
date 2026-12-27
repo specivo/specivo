@@ -35,9 +35,22 @@ ACTION_CLOSED = "closed"
 ACTION_REOPENED = "reopened"
 ACTION_TRANSFERRED = "transferred"
 ACTION_DELETED = "deleted"
+#: The actions about one field the rules may read (:mod:`.mapping`), with that field.
+FIELD_ACTIONS = {
+    "labeled": "labels",
+    "unlabeled": "labels",
+    "typed": "type",
+    "untyped": "type",
+    "milestoned": "milestone",
+    "demilestoned": "milestone",
+    "assigned": "assignees",
+    "unassigned": "assignees",
+    "field_added": "priority",
+    "field_removed": "priority",
+}
 #: The ``issues`` actions the mirror handles.
 MIRRORED_ACTIONS = frozenset(
-    {ACTION_OPENED, ACTION_EDITED, ACTION_CLOSED, ACTION_REOPENED, ACTION_TRANSFERRED, ACTION_DELETED}
+    {ACTION_OPENED, ACTION_EDITED, ACTION_CLOSED, ACTION_REOPENED, ACTION_TRANSFERRED, ACTION_DELETED, *FIELD_ACTIONS}
 )
 
 ACTION_CREATED = "created"
