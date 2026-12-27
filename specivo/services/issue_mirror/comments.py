@@ -234,8 +234,7 @@ async def _add(comment: _Comment) -> ProcessResult:
         return _not_copied()
     if await updates.held_back(work, comment.issue):
         return _kept_private(work)
-    told = deletions.is_told(work.integration.id, work.event.external_id, event.external_id)
-    if await work.session.scalar(select(told)):
+    if await _is_told_deleted(comment):
         return updates.done(f"This comment on {work.ref} was deleted before.", updates.REASON_UNCHANGED)
     text = comment.text(event.body)
     entry = await budget.spend(budget.COMMENTS, work.integration.id)
@@ -259,6 +258,13 @@ async def _add(comment: _Comment) -> ProcessResult:
         await budget.release(budget.COMMENTS, work.integration.id, entry)
         raise
     return _with_images(work, f"Copied a comment on {work.ref} to {comment.issue.display_key}.", REASON_COPIED, text)
+
+
+async def _is_told_deleted(comment: _Comment) -> bool:
+    """Whether a deletion of the comment waits or was given up."""
+    work = comment.work
+    told = deletions.is_told(work.integration.id, work.event.external_id, comment.event.external_id)
+    return bool(await work.session.scalar(select(told)))
 
 
 def _kept_private(work: MirrorWork) -> ProcessResult:
@@ -302,6 +308,8 @@ async def _edit(comment: _Comment, known: MirroredComment) -> ProcessResult:
         )
     if await updates.held_back(work, comment.issue):
         return _kept_private(work)
+    if await _is_told_deleted(comment):
+        return updates.done(f"This comment on {work.ref} was deleted before.", updates.REASON_UNCHANGED)
     git, _project = await git_and_project(work.session, work.integration)
     await JournalService().edit_comment(work.session, journal, git, text)
     known.taken = incoming

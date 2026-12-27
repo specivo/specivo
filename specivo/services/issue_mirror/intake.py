@@ -44,10 +44,11 @@ ACTION_CREATED = "created"
 #: The ``issue_comment`` actions the mirror handles.
 MIRRORED_COMMENT_ACTIONS = frozenset({ACTION_CREATED, ACTION_EDITED, ACTION_DELETED})
 
-#: Rate limit buckets of the hook endpoint, per integration: every used delivery, changes to issues,
-#: the text of comments, and their deletion.
+#: Rate limit buckets of the hook endpoint, per integration: every used delivery, changes to issues
+#: and their deletion (edits over and over must not keep one out), the text of comments, and their deletion.
 BUDGET_DELIVERIES = "git_hook"
 BUDGET_ISSUE_CHANGES = "git_hook_issue_changes"
+BUDGET_ISSUE_DELETIONS = "git_hook_issue_deletions"
 BUDGET_COMMENTS = "git_hook_issue_comments"
 BUDGET_COMMENT_DELETIONS = "git_hook_issue_comment_deletions"
 
@@ -62,6 +63,8 @@ def mirror_budget(kind: str | None, payload: dict[str, Any]) -> str:
     """The rate limit bucket an accepted delivery of the event kind *kind* (``MIRROR_KINDS``) spends."""
     if kind == KIND_ISSUE_COMMENT:
         return BUDGET_COMMENT_DELETIONS if payload.get("action") == ACTION_DELETED else BUDGET_COMMENTS
+    if payload.get("action") == ACTION_DELETED:
+        return BUDGET_ISSUE_DELETIONS
     return BUDGET_DELIVERIES if payload.get("action") == ACTION_OPENED else BUDGET_ISSUE_CHANGES
 
 

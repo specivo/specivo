@@ -206,6 +206,8 @@ async def take_newest(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
     if event.action == intake.ACTION_TRANSFERRED and not (event.body or "").strip():
         # The issue is on its way out: an empty text there does not say someone emptied it.
         incoming.pop(mirror_applied.DESCRIPTION, None)
+        if not (event.title or "").strip():
+            incoming.pop(mirror_applied.SUBJECT, None)
     return await _take_over(work, link, issue, incoming, note)
 
 

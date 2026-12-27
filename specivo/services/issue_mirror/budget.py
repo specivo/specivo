@@ -21,6 +21,7 @@ from specivo.core.rate_limit import RateLimiter
 from specivo.core.utils import utcnow
 from specivo.models.repository import ISSUE_COMMENT_EVENT, RepositoryDelivery
 from specivo.services import repository_delivery_retry as retry
+from specivo.services.issue_mirror import deletions
 from specivo.services.issue_mirror.intake import ACTION_CREATED, ACTION_DELETED, ACTION_OPENED
 
 logger = logging.getLogger(__name__)
@@ -133,7 +134,11 @@ async def wait_or_drop(
     with *n* rows of the integration ahead of it waits ``n // per_hour``
     more hours, so each window wakes about as many as it can take. New ones
     and changes, issues and comments are counted apart (:func:`_same_kind`).
+    What was deleted meanwhile does not wait on.
     """
+    if await deletions.is_gone(session, delivery_pk):
+        detail = "It was deleted on the forge while this delivery was in work."
+        return await retry.drop(session, delivery_pk, detail, retry.REASON_DELETED_FIRST)
     budget = budget_of(event)
     line = await _same_kind(session, delivery_pk)
     if await _backlog_full(session, delivery_pk, integration_id, event, wait.reason, line):
