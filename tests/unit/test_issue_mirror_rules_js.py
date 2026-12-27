@@ -110,11 +110,14 @@ def test_a_label_is_listed_once_and_twenty_at_most() -> None:
 @pytest.mark.parametrize(
     ("moves", "gaps"),
     [
-        ([[1, 5], [5, 3]], []),
-        ([[1, 5]], [["reopened", [5], 3]]),
+        ([[1, 5], [3, 5], [5, 3], [1, 3]], []),
+        # Reopened on GitHub, the issue is in 3; closed again it goes to 5 from there. Closed as a
+        # duplicate it keeps the first status, so it is reopened from that one.
+        ([[1, 5], [3, 5], [5, 3]], [["reopened", [1], 3]]),
+        ([[1, 5], [5, 3], [1, 3]], [["completed", [3], 5]]),
         # Done can be reached, but not from the status new issues start in.
-        ([[2, 5], [5, 3]], [["completed", [1], 5]]),
-        ([], [["completed", [1], 5], ["reopened", [5], 3]]),
+        ([[3, 5], [5, 3], [1, 3]], [["completed", [1], 5]]),
+        ([], [["completed", [1, 3], 5], ["reopened", [5, 1], 3]]),
     ],
 )
 def test_status_rules_the_workflow_refuses(moves: list[list[int]], gaps: list[Any]) -> None:
@@ -198,6 +201,38 @@ def test_a_save_starts_from_the_settings_the_form_was_filled_from() -> None:
     assert _run(PARTS[0], body) == ["v2", "v1"]
 
 
+def test_the_order_of_the_keys_is_no_difference() -> None:
+    """The page's own data has them sorted, an answer of the API in the order of the schema."""
+    body = """
+    const block = m.mirrorBlock({ ...a[0] }, null);
+    const sorted = (v) => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
+        ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v;
+    const loaded = { settings: { issue_mirror: sorted(block) }, version: 'v1', block: sorted(block) };
+    if (JSON.stringify(block) === JSON.stringify(sorted(block))) throw new Error('nothing to tell apart');
+    return m.savedFrom({ settings: { issue_mirror: block }, settings_version: 'v2' }, loaded).version;
+    """
+    form = {
+        "enabled": True,
+        "tracker_id": "3",
+        "assignee": None,
+        "private": False,
+        "notify": [],
+        "rules": [],
+        "milestones": False,
+        "filters": {"with_labels": ["a"], "without_labels": [], "skip_bots": False},
+    }
+    assert _run(PARTS[0], body, form) == "v2"
+
+
+@pytest.mark.parametrize("prefix", ["settings.", ""])
+def test_errors_of_a_save_and_of_a_trial_are_both_read(prefix: str) -> None:
+    refused = {"errors": [{"field": f"{prefix}issue_mirror.rules.0.value", "message": "too odd"}]}
+    body = "return Object.values(m.ruleServerErrors(a[0], m.sentRows(m.ruleRows(a[1], name)), {}));"
+    assert _run(RULES, body, refused, STORED) == ["too odd"]
+    assert _run(PARTS[0], "return m.mirrorErrorField(a[0]);", f"{prefix}issue_mirror.tracker_id") == "tracker_id"
+    assert _run(PARTS[0], "return m.mirrorErrorField(a[0]);", "settings.fixing_status_id") == ""
+
+
 @pytest.mark.parametrize(
     ("change", "other"),
     [
@@ -216,7 +251,7 @@ def test_which_address_is_another_repository(change: dict[str, str], other: bool
         "repo_url": "https://github.com/acme/widgets",
         "reported_repo_name": "acme/gadgets",
     }
-    module = JS / "components" / "project-repositories.js"
+    module = JS / "lib" / "repo-url.js"
     assert _run(module, "return m.isOtherRepository(a[0], { ...a[0], ...a[1] });", saved, change) is other
 
 
@@ -226,6 +261,7 @@ def test_every_message_the_panel_uses_is_on_the_page() -> None:
     used = set(re.findall(r"\bmsg\.(\w+)", sources)) | set(re.findall(r"_tellRules\('(\w+)'", sources))
     used |= set(re.findall(r"'((?:errRule|rule)[A-Z]\w+)'", sources))
     used |= set(re.findall(r"ruleLabel\('(\w+)'", (PROJECTS / "_repository_issue_mirror_rules.html").read_text()))
+    used |= set(re.findall(r"'(labelAdded|labelKnown)'", sources))
     kinds = _run(RULES, "return [m.RULE_KINDS, m.STATES];")
     used |= {"kind_" + kind.replace(":", "_") for kind in kinds[0]} | {"state_" + state for state in kinds[1]}
     used |= {"value_" + kind.split(":")[0] for kind in kinds[0]} | {"target_" + kind.split(":")[1] for kind in kinds[0]}

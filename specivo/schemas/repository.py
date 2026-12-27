@@ -264,8 +264,12 @@ class RepositoryIntegrationUpdate(BaseModel):
     is_active: bool | None = None
     # The project role $git gets for merge automation; its current role (or Automation) when omitted.
     automation_role_id: int | None = Field(default=None, gt=0)
-    # ``settings_version`` as last read: 409 ``repository_settings_changed`` when the settings changed since.
+    # ``settings_version`` as last read: 409 ``repository_settings_changed`` when settings, address or scope
+    # changed since.
     settings_version: str | None = Field(default=None, max_length=64)
+    # ``reported_repo_name`` as last read, to take it over: 409 ``repository_name_changed`` when it is another now.
+    # It gives the name and the URL, whatever else is sent for them.
+    confirm_reported_name: str | None = Field(default=None, max_length=255)
 
     @field_validator("repo_full_name")
     @classmethod
@@ -378,9 +382,9 @@ class RepositoryIntegrationOut(BaseModel):
     mirrored. ``repository_private`` says whether the latest verified delivery
     showed the repository to be private (None before the first one).
     ``reported_repo_name`` is set while the forge calls the repository by a new
-    name nobody confirmed: saving it as ``repo_full_name``, with
-    ``reported_repo_url`` as ``repo_url``, confirms the rename.
-    ``settings_version`` changes with ``settings``: sent back with an update,
+    name nobody confirmed: an update with it as ``confirm_reported_name``
+    confirms the rename.
+    ``settings_version`` changes with ``settings``, the address and ``scope``: sent back with an update,
     it keeps the update from overwriting what someone else saved meanwhile.
     """
 

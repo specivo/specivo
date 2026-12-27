@@ -264,6 +264,33 @@ class TestConfiguredName:
         issue = (await mirrored_issues(db_session, mirror.project))[0]
         assert (await link_of(db_session, issue)).integration_id == current.id
 
+    async def test_only_the_name_that_was_shown_is_confirmed(self, client, db_session, mirror, queued):
+        own = await connect(client, db_session, mirror)
+        named = {"issue_id": 1, "number": 1}
+        await deliver(client, db_session, mirror, own, change("opened", 0, **named), queued)
+        named |= {"repo": NEW_REPO, "repo_updated_at": "2026-12-20T11:00:00Z"}
+        await deliver(client, db_session, mirror, own, change("edited", 1, title="Second title", **named), queued)
+        path = f"{support.repositories_path(mirror.project)}{own.id}/"
+
+        async def confirm(name: str):
+            return await client.patch(path, json={"confirm_reported_name": name}, headers=mirror.headers)
+
+        # Renamed once more while the page was open.
+        resp = await confirm("acme/shown-before")
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["errors"][0]["code"] == "repository_name_changed"
+        shown = (await client.get(path, headers=mirror.headers)).json()
+        assert (shown["repo_full_name"], shown["reported_repo_name"]) == (REPO, NEW_REPO)
+
+        resp = await confirm(NEW_REPO)
+        assert resp.status_code == 200, resp.text
+        saved = resp.json()
+        assert (saved["repo_full_name"], saved["repo_url"]) == (NEW_REPO, shown["reported_repo_url"])
+        assert saved["reported_repo_name"] is None
+        assert (await link_of(db_session, await the_issue(db_session, mirror))).integration_id == own.id
+        # Confirmed already: there is no reported name left.
+        assert (await confirm(NEW_REPO)).status_code == 409
+
     async def test_a_confirmed_rename_keeps_the_links(self, client, db_session, mirror, queued):
         own = await connect(client, db_session, mirror)
         named = {"issue_id": 1, "number": 1}

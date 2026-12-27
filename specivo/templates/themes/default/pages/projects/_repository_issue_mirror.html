@@ -119,14 +119,7 @@
     </template>
 
     <template x-if="conflict">
-      <div class="sp-repo-warning sp-mirror-conflict" role="group" id="sp-mirror-conflict" tabindex="-1" aria-labelledby="sp-mirror-conflict-title" aria-describedby="sp-mirror-conflict-text" data-testid="issue-mirror-conflict">
-        <strong id="sp-mirror-conflict-title">{% trans %}Not saved: someone changed these settings since you opened them.{% endtrans %}</strong>
-        <p id="sp-mirror-conflict-text">{% trans %}What you entered is still here. Load the saved settings to continue from them, which drops your changes, or replace them with yours.{% endtrans %}</p>
-        <div class="sp-mirror-actions">
-          <button type="button" class="sp-btn sp-btn-ghost" @click="useSaved()" data-testid="issue-mirror-use-saved">{% trans %}Load the saved settings{% endtrans %}</button>
-          <button type="button" class="sp-btn sp-btn-ghost" @click="useMine()" data-testid="issue-mirror-use-mine">{% trans %}Replace them with mine{% endtrans %}</button>
-        </div>
-      </div>
+      {% with conflict_id="sp-mirror-conflict", on_saved="useSaved()", on_mine="useMine()" %}{% include "pages/projects/_repository_conflict.html" %}{% endwith %}
     </template>
 
     <div role="status" aria-atomic="true" data-testid="issue-mirror-message"><div x-show="message" x-cloak class="flash sp-mirror-message" :class="failed ? 'flash-error' : 'flash-success'" x-text="message"></div></div>

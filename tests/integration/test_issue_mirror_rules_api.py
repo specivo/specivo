@@ -16,7 +16,7 @@ from specivo.models.tag import Tag, TagLink
 from specivo.models.workflow import WorkflowTransition
 from specivo.services.issue_mirror.page_data import page_data
 from specivo.services.issue_mirror.settings import mirror_settings
-from specivo.services.repository_git_membership import issue_mirror_role
+from specivo.services.repository_git_membership import git_role_id, issue_mirror_role
 from tests.factories.lookups import TrackerFactory
 from tests.integration import issue_mirror_support as support
 from tests.integration import test_issue_mirror_mapping as mapping
@@ -229,6 +229,20 @@ class TestSettingsVersion:
         resp = await self.patch(client, mirror, integration, settings={}, settings_version=opened)
         assert resp.status_code == 409
 
+    async def test_an_old_page_writes_no_old_address_back(self, client, db_session, mirror, targets):
+        integration = await connected(client, db_session, mirror, [])
+        opened = await self.read(client, mirror, integration)
+        address = {"repo_full_name": "acme/moved", "repo_url": "https://forge.example.com/acme/moved"}
+        for change_made in (address, {"scope": "project_and_subprojects"}):
+            version = (await self.read(client, mirror, integration))["settings_version"]
+            resp = await self.patch(client, mirror, integration, **change_made)
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["settings_version"] != version
+        old = {key: opened[key] for key in ("provider", "repo_full_name", "repo_url", "scope", "settings_version")}
+        assert (await self.patch(client, mirror, integration, **old)).status_code == 409
+        now = await self.read(client, mirror, integration)
+        assert (now["repo_full_name"], now["scope"]) == ("acme/moved", "project_and_subprojects")
+
 
 async def try_it(client, mirror, integration: RepositoryIntegration, headers=None, **body: Any):
     path = f"{repositories_path(mirror.project)}{integration.id}/issue-mirror/try/"
@@ -311,6 +325,33 @@ class TestTrying:
         db_session.add(there)
         await db_session.commit()
         assert await allowed()
+
+    async def test_rules_are_tried_before_mirroring_is_on_as_if_it_were(
+        self, client, db_session, mirror, queued, targets
+    ):
+        rules = every_rule(targets, mirror)
+        integration = await connected(client, db_session, mirror, rules)
+        opened = change("opened", 0, labels=labels("enhancement"), assignees=[{"login": "casey-example"}])
+        await deliver(client, db_session, mirror, integration, opened, queued)
+        await edit(db_session, mirror, await the_issue(db_session, mirror), tracker_id=mirror.tracker.id)
+        there = move(mirror, await issue_mirror_role(db_session), targets.done)
+        there.tracker_id = targets.feature.id
+        db_session.add(there)
+        await db_session.commit()
+
+        async def tried() -> tuple[dict[str, tuple[Any, bool]], list[Any]]:
+            resp = await try_it(client, mirror, integration, issue_mirror=block(mirror, rules=rules))
+            assert resp.status_code == 200, resp.text
+            values = {row["field"]: (row["value"], row["allowed"]) for row in resp.json()["values"]}
+            return values, [row["problem"] for row in resp.json()["rules"]]
+
+        while_on = await tried()
+        assert while_on[0]["tracker"] == (targets.feature.id, True)
+        assert while_on[0]["assignee"][0] == mirror.bob.id
+        resp = await save(client, mirror, integration, rules=rules, enabled=False)
+        assert resp.status_code == 200, resp.text
+        assert await git_role_id(db_session, mirror.project.id) is None
+        assert await tried() == while_on
 
     async def test_what_is_only_a_guess_is_said(self, client, db_session, mirror, queued, targets):
         integration = await connected(client, db_session, mirror, [])

@@ -35,6 +35,7 @@ async def try_rules(
     session: AsyncSession, integration: RepositoryIntegration, project: Project, data: IssueMirrorTryIn, viewer: User
 ) -> IssueMirrorTryOut:
     """What the block sent, or the stored one, makes of the mirrored issue ``data.number``."""
+    from specivo.services.repository_git_membership import git_role_id
     from specivo.services.repository_hooks import get_git_user
 
     block, stored = data.issue_mirror, mirror_settings(integration)
@@ -47,7 +48,9 @@ async def try_rules(
     git = await get_git_user(session)
     picture = mapping.Picture.load((link.applied or {}).get(mirror_applied.SEEN))
     wanted = {*mirror_applied.MAPPED, mapping.TAG}
-    values = await targets.resolve(session, project, block, picture, git, wanted=wanted)
+    # Outside the project while nothing is mirrored: judged as the member it becomes when mirroring is on.
+    member = git if await git_role_id(session, project.id) is not None else None
+    values = await targets.resolve(session, project, block, picture, member, wanted=wanted)
     return IssueMirrorTryOut(
         issue_key=issue.display_key,
         ref=notes.link_ref(link),
@@ -111,7 +114,11 @@ def _rules(block: IssueMirrorSettings, picture: mapping.Picture, values: targets
 
 
 async def _may_give(session: AsyncSession, issue: Issue, field: str, value: int | None, git: User) -> bool:
-    """Whether the workflow lets ``$git`` give *issue* the *value* in *field* now, asked as a delivery would."""
+    """Whether the workflow lets ``$git`` give *issue* the *value* in *field* now, asked as a delivery would.
+
+    Judged with the Issue mirror role even while mirroring is off, when ``$git`` does not hold it.
+    """
+    from specivo.services.repository_git_membership import mirror_role_ids
     from specivo.services.workflow_service import WorkflowService, WorkflowWrite
 
     attribute = mirror_applied.MAPPED[field]
@@ -119,7 +126,8 @@ async def _may_give(session: AsyncSession, issue: Issue, field: str, value: int 
         return True
     status_id = value if field == mapping.STATUS and value is not None else issue.status_id
     try:
-        await WorkflowService().check(session, WorkflowWrite(issue, {attribute: value}, status_id), git)
+        write = WorkflowWrite(issue, {attribute: value}, status_id)
+        await WorkflowService().check(session, write, git, role_ids=await mirror_role_ids(session, issue.project_id))
     except AppError as exc:
         if exc.status_code != 422:
             raise

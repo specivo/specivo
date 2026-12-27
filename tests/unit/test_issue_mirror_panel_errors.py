@@ -222,7 +222,7 @@ def test_the_unknown_label_is_translated_on_the_page() -> None:
 )
 def test_the_fields_stay_shown_while_one_holds_an_error(enabled: bool, errors: dict[str, str], shown: bool) -> None:
     """The notify list is checked even with mirroring off, so its error must stay visible."""
-    state = {"form": {"enabled": enabled, "notify": []}, "errors": errors}
+    state = {"form": {**FORM, "enabled": enabled}, "errors": errors}
     assert _method("showFields", state) is shown
 
 

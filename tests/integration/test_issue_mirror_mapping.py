@@ -413,6 +413,19 @@ class TestWhoSeesIt:
         issue = await the_issue(db_session, mirror)
         assert "subject" in (await mirror_link_for_issue(db_session, issue)).differs
 
+    async def test_an_unknown_repository_counts_as_private(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, [])
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        issue = await the_issue(db_session, mirror)
+        await edit(db_session, mirror, issue, subject="Our title")
+        project = await db_session.get(Project, mirror.project.id)
+        project.is_public = True
+        await db_session.refresh(integration)
+        assert (await mirror_link_for_issue(db_session, issue)).differs == ("subject",)
+        integration.external_repo_private = None
+        await db_session.commit()
+        assert (await mirror_link_for_issue(db_session, issue)).differs == ()
+
     async def test_a_disconnected_repository_counts_as_private(self, client, db_session, mirror, queued, targets):
         integration = await connected(client, db_session, mirror, [])
         await deliver(client, db_session, mirror, integration, change("opened", 0), queued)

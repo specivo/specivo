@@ -85,7 +85,9 @@ Specivo, but are not followed again.
 Once GitHub has reported the new name, the repository's row on the **Repositories** tab shows it. Click
 **Use the new name** to confirm it. Saving **any other** name in the edit dialog, or the new one
 before GitHub has reported it, connects a different repository, and the dialog warns you: the issues
-of the old one stay, and are followed again only when you connect the old one again.
+of the old one stay, and are followed again only when you connect the old one again. In the REST API,
+send the integration's `reported_repo_name` back as `confirm_reported_name` in an update; it answers 409
+`repository_name_changed` if GitHub has reported another name since.
 
 !!! note "Private repositories and public projects"
     When the repository has become private and the issue in Specivo is public, new text from GitHub
@@ -105,7 +107,7 @@ of the **Mirror issues** panel.
 
 Click **Add rule**, choose what the rule does, enter the value on GitHub and choose the value here:
 
-| Rule | On GitHub | Here |
+| Rule | On GitHub | Sets |
 |---|---|---|
 | **Label sets the tracker** | The name of a label | A tracker |
 | **Label sets the priority** | The name of a label | A priority |
@@ -113,7 +115,7 @@ Click **Add rule**, choose what the rule does, enter the value on GitHub and cho
 | **Type sets the tracker** | The name of an issue type | A tracker |
 | **State sets the status** | Closed as completed, as not planned or as duplicate, or reopened | A status |
 | **Assignee sets the assignee** | A GitHub login | A person |
-| **Priority field sets the priority** | A value of the issue field **Priority** | A priority |
+| **Priority sets the priority** | A value of the issue field **Priority** | A priority |
 
 The arrows move a rule up or down, and the cross removes it. The line below the rules shows what an
 issue gets without a matching rule. Click **Save** when you are done.
@@ -147,7 +149,8 @@ names the rule. Such a rule does not stop you from saving other settings.
     **Administration → Workflows**. If the instance has workflow rules and the role may not make the
     change, the issue keeps its value and the delivery log says so. For a closed or reopened issue
     Git then adds the comment instead. An instance with no workflow rules allows every change.
-    The panel names the status rules that would not work, and for which tracker.
+    The panel names the status changes that the role has no transition for, and for which tracker. Fields
+    that the workflow requires are not part of that; **Try with an issue** checks them for one issue.
 
 ### Try the rules
 
@@ -188,7 +191,7 @@ The rules are in `settings.issue_mirror` of the [repository integration](reposit
 `source` is `label`, `type`, `state` (`completed`, `not_planned`, `duplicate`, `reopened`),
 `assignee` or `priority`. An update replaces the whole `issue_mirror` block, so send the other
 settings with it. Send back the `settings_version` you read as well: the update is then refused with
-409 `repository_settings_changed` if someone changed the settings in between.
+409 `repository_settings_changed` if someone changed the settings, the address or the scope in between.
 
 `POST /api/v1/projects/{key}/repositories/{id}/issue-mirror/try/` with the `number` of a mirrored
 issue, and optionally `issue_mirror`, tries the rules. `unsure` names the fields whose value is only a

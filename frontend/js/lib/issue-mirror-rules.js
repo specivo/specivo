@@ -99,7 +99,8 @@ export function ruleReason(reason, msg) {
 export function ruleServerErrors(body, sent, msg) {
     var out = {};
     ((body && body.errors) || []).forEach(function (err) {
-        var found = /^settings\.issue_mirror\.rules\.(\d+)(?:\.(\w+))?/.exec(err.field || '');
+        // A save names the block by its place in the settings, a trial sends it alone.
+        var found = /^(?:settings\.)?issue_mirror\.rules\.(\d+)(?:\.(\w+))?/.exec(err.field || '');
         var row = found && sent[parseInt(found[1], 10)];
         if (!row) return;
         var key = row.key + (found[2] === 'value' ? '.value' : '.target');
@@ -130,28 +131,35 @@ export function withLabel(labels, name) {
  * rule and tracker.
  *
  * *workflow* is {tracker id: {start, moves: [[from, to]]}}, or null when there are no workflow
- * rules. A closed issue moves from its tracker's first status; a reopened one from the statuses
- * the other rules close it with (from any, *from* empty, when no rule does).
+ * rules. The mirror changes a status only while it is the one it put there: its tracker's first
+ * status, or what a rule set. So an issue is closed from the first status or the reopened one, and
+ * reopened from what it was closed with, or from the first status when no rule names that state.
+ * *from* holds the statuses the change is refused from.
  */
 export function workflowGaps(rows, trackerIds, workflow) {
     if (!workflow) return [];
     var rules = sentRows(rows).filter(function (row) { return row.kind === 'state:status' && row.value && targetId(row); });
-    var closed = rules.filter(function (row) { return row.value !== 'reopened'; }).map(targetId);
+    var opened = rules.filter(function (row) { return row.value === 'reopened'; }).slice(0, 1).map(targetId);
+    var closed = STATES.slice(0, 3).map(function (state) { return rules.find(function (row) { return row.value === state; }); });
     var gaps = [];
     rules.forEach(function (row) {
         trackerIds.forEach(function (tracker) {
             var facts = workflow[String(tracker)];
             if (!facts) return;
-            var from = row.value === 'reopened' ? closed : [facts.start];
-            if (!mayMove(facts.moves, from, targetId(row))) gaps.push({ row: row, tracker: tracker, from: from, to: targetId(row) });
+            var from = row.value === 'reopened'
+                ? closed.map(function (rule) { return rule ? targetId(rule) : facts.start; })
+                : [facts.start].concat(opened);
+            var refused = from.filter(function (id, index) {
+                return from.indexOf(id) === index && !mayMove(facts.moves, id, targetId(row));
+            });
+            if (refused.length) gaps.push({ row: row, tracker: tracker, from: refused, to: targetId(row) });
         });
     });
     return gaps;
 }
 
 function mayMove(moves, from, to) {
-    if (from.indexOf(to) !== -1) return true;
-    return moves.some(function (move) { return move[1] === to && (from.length === 0 || from.indexOf(move[0]) !== -1); });
+    return from === to || moves.some(function (move) { return move[0] === from && move[1] === to; });
 }
 
 /** The trackers mirrored issues can have: the chosen one and those that rules set. */

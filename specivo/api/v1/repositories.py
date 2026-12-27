@@ -166,7 +166,9 @@ async def update_repository(
     off with ``enabled: false``). Turning it on gives ``$git`` the Issue mirror role.
 
     With ``settings_version`` (as last read) the answer is 409
-    ``repository_settings_changed``, and nothing is saved, when someone changed the settings since.
+    ``repository_settings_changed``, and nothing is saved, when someone changed the settings,
+    the address or the scope since. ``confirm_reported_name`` (``reported_repo_name`` as last read) takes over
+    the name the forge reports after a rename; 409 ``repository_name_changed`` when it reports another by now.
     """
     project = await _managed_project(project_key, current_user, db, write=True)
     await _check_role_choice(data.automation_role_id, project, current_user, db)

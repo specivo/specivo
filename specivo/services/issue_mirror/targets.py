@@ -78,7 +78,7 @@ NOTHING = Values({}, {})
 
 
 async def refusals(
-    session: AsyncSession, project: Project, rules: Mapping[int, IssueMirrorRule], git: User
+    session: AsyncSession, project: Project, rules: Mapping[int, IssueMirrorRule], git: User | None
 ) -> dict[int, str]:
     """Which of *rules* (by their place in the list) name a target that cannot be used in *project*, and why."""
     ids: dict[str, set[int]] = {}
@@ -95,7 +95,7 @@ async def refusals(
 
 
 async def _refused_ids(
-    session: AsyncSession, project: Project, target: str, ids: set[int], git: User
+    session: AsyncSession, project: Project, target: str, ids: set[int], git: User | None
 ) -> dict[int, str]:
     if target == mapping.TRACKER:
         return await _refused_trackers(session, project, ids)
@@ -133,13 +133,14 @@ async def resolve(
     project: Project,
     block: IssueMirrorSettings,
     picture: mapping.Picture,
-    git: User,
+    git: User | None,
     *,
     wanted: Set[str],
 ) -> Values:
     """The values of the *wanted* fields (:mod:`.mapping` names, ``tag`` for the tags) for an issue like *picture*.
 
-    A field no rule decides gets its default. The status has none: it is only
+    *git* None judges for a ``$git`` that is no member yet (a trial before
+    mirroring is on). A field no rule decides gets its default. The status has none: it is only
     in the answer when a rule sets it.
     """
     decided = mapping.decide(block, picture)
@@ -174,7 +175,7 @@ async def resolve(
 
 
 async def _default(
-    session: AsyncSession, project: Project, block: IssueMirrorSettings, field: str, git: User
+    session: AsyncSession, project: Project, block: IssueMirrorSettings, field: str, git: User | None
 ) -> int | None:
     """What an issue gets in *field* without a rule."""
     from specivo.services.issue_assignees import assignable_or_none

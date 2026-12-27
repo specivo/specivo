@@ -72,12 +72,24 @@ export function issueMirrorTrialPart() {
         tryNumber: '',
         trying: false,
         tryError: '',
+        // The error is about the number, not about the rules or the connection.
+        tryNumberInvalid: false,
+        // What is said when a result arrives; the result itself is read by the person.
+        tryNews: '',
         tryResult: null,
+        // Counts the drafts: an answer about an earlier one is dropped.
+        _draft: 0,
 
         /* Another rule or number: the result on the page is no longer about it. */
         forgetTrial() {
+            this._draft += 1;
             this.tryResult = null;
+            this.tryNews = '';
+        },
+
+        _forgetTryError() {
             this.tryError = '';
+            this.tryNumberInvalid = false;
         },
 
         _tryBody() {
@@ -90,40 +102,64 @@ export function issueMirrorTrialPart() {
         async tryRules() {
             if (this.trying) return;
             this.forgetTrial();
+            this._forgetTryError();
             if (!/^\s*#?[1-9]\d{0,8}\s*$/.test(this.tryNumber)) {
-                this._tryFailed(this.msg.errTryNumber);
+                await this._tryFailed(this.msg.errTryNumber, true);
                 return;
             }
             this.tryNumber = this.tryNumber.replace(/[#\s]/g, '');
             this._addTypedLabels();
             this.rulesChecked = true;
             if (this._firstRuleError()) {
-                this._tryFailed(this.msg.errTryRules);
+                await this._tryFailed(this.msg.errTryFields);
                 this._focusLater(this._firstRuleError());
                 return;
             }
             this.trying = true;
-            var sent = this._sentRules();
+            // The typed labels just became a part of the form: let the watcher see that first.
+            await this.$nextTick();
+            var draft = this._draft;
+            var sent = this._sent();
             try {
                 var res = await this._request('POST', 'issue-mirror/try/', this._tryBody());
                 var body = await res.json().catch(function () { return {}; });
-                if (res.ok) this.tryResult = trialView(body, this._lookup(sent), this.msg);
-                else this._tryRefused(res, body);
+                if (draft !== this._draft) await this._tryFailed(this.msg.tryOutdated);
+                else if (res.ok) this._tryShown(trialView(body, this._lookup(sent.rules), this.msg));
+                else await this._tryRefused(res, body, sent);
             } catch (_e) {
-                this._tryFailed(this.msg.connectFailed);
+                await this._tryFailed(this.msg.connectFailed);
             }
             this.trying = false;
         },
 
-        _tryRefused(res, body) {
-            var first = body.errors && body.errors[0];
-            if (res.status === 404) this._tryFailed(this.msg.tryNotMirrored);
-            else if (this._serverErrors(body)) this._tryFailed(this.msg.errTryRules);
-            else this._tryFailed((first && first.message) || this.msg.tryFailed);
+        _tryShown(view) {
+            this.tryResult = view;
+            var refused = view.values.filter(function (value) { return value.refused; }).length;
+            this.tryNews = [
+                view.title + '.', view.filtered, view.unknown ? this.msg.tryNotKnown + ': ' + view.unknown + '.' : '',
+                refused ? fill(this.msg.tryNewsRefused, { count: refused }) : '', this.msg.tryNewsBelow
+            ].filter(Boolean).join(' ');
         },
 
-        _tryFailed(text) {
+        async _tryRefused(res, body, sent) {
+            var first = body.errors && body.errors[0];
+            if (res.status === 404) {
+                await this._tryFailed(this.msg.tryNotMirrored, true);
+            } else if (this._serverErrors(body, sent)) {
+                await this._tryFailed(this.msg.errTryFields);
+                this._focusFirstError();
+            } else {
+                await this._tryFailed((first && first.message) || this.msg.tryFailed);
+            }
+        },
+
+        /* Cleared for a moment, so the same text again is a change and is announced. */
+        async _tryFailed(text, aboutNumber) {
+            this._forgetTryError();
+            await this.$nextTick();
             this.tryError = text;
+            this.tryNumberInvalid = !!aboutNumber;
+            if (aboutNumber) this._focusLater('sp-mirror-try-number');
         },
 
         _lookup(sent) {

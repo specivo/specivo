@@ -16,6 +16,7 @@ export function issueMirrorRulesPart() {
         rulesChecked: false,
         // Said by the live region of the list after a rule was moved, added or removed.
         ruleNews: '',
+        labelNews: '',
         // What is typed in the two label fields and not added yet.
         labelDraft: { with_labels: '', without_labels: '' },
 
@@ -146,8 +147,13 @@ export function issueMirrorRulesPart() {
             return this.ruleError(row, part) ? 'true' : null;
         },
 
+        /* The row's error and, on its target, what the workflow refuses. */
         ruleDescribedBy(row, part) {
-            return this.ruleError(row, part) ? 'sp-mirror-rule-' + part + '-error-' + row.key : null;
+            var ids = this.ruleError(row, part) ? ['sp-mirror-rule-' + part + '-error-' + row.key] : [];
+            if (part === 'target') {
+                this.workflowWarnings().forEach(function (gap) { if (gap.row === row.key) ids.push('sp-mirror-gap-' + gap.key); });
+            }
+            return ids.length ? ids.join(' ') : null;
         },
 
         /* The id of the control that fixes the first rule error, or ''. */
@@ -189,14 +195,21 @@ export function issueMirrorRulesPart() {
                 var from = gap.from.map(function (id) { return self.nameOf(self.cfg.statuses, id); }).filter(Boolean).join(', ');
                 return {
                     key: gap.row.key + '-' + gap.tracker,
+                    row: gap.row.key,
                     text: fill(self.msg.workflowGap, {
                         n: self.ruleNumber(gap.row),
                         tracker: self.nameOf(self.cfg.trackers, gap.tracker),
-                        from: from || self.msg.anyStatus,
+                        from: from,
                         to: self.nameOf(self.cfg.statuses, gap.to)
                     })
                 };
             });
+        },
+
+        /* Said when the number of refused rules changes; the texts themselves stay quiet. */
+        workflowNews() {
+            var count = this.workflowWarnings().length;
+            return count ? fill(this.msg.workflowNews, { count: count }) : '';
         },
 
         /* ---- Filters ---- */
@@ -206,10 +219,19 @@ export function issueMirrorRulesPart() {
         },
 
         addLabel(list) {
-            this.form.filters[list] = withLabel(this.form.filters[list], this.labelDraft[list]);
+            var before = this.form.filters[list];
+            var name = this.labelDraft[list].trim();
+            this.form.filters[list] = withLabel(before, name);
             this.labelDraft[list] = '';
+            if (name) this._tellLabels(this.form.filters[list].length > before.length ? 'labelAdded' : 'labelKnown', name);
             this._clear(list);
             if (this.labelsFull(list)) this._focusLater('sp-mirror-' + list + '-list');
+        },
+
+        async _tellLabels(key, name) {
+            this.labelNews = '';
+            await this.$nextTick();
+            this.labelNews = fill(this.msg[key], { name: name });
         },
 
         removeLabelFrom(list, label) {

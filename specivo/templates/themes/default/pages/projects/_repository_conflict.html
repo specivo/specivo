@@ -1,0 +1,11 @@
+{# A refused save (409 repository_settings_changed): what was typed stays, and the person decides.
+   conflict_id  id of the box (it gets the focus) and prefix of the ids in it
+   on_saved, on_mine  Alpine expressions of the two buttons #}
+<div class="sp-repo-warning sp-mirror-conflict" role="group" id="{{ conflict_id }}" tabindex="-1" aria-labelledby="{{ conflict_id }}-title" aria-describedby="{{ conflict_id }}-text" data-testid="{{ conflict_id }}">
+  <strong id="{{ conflict_id }}-title">{% trans %}Not saved: someone changed these settings since you opened them.{% endtrans %}</strong>
+  <p id="{{ conflict_id }}-text">{% trans %}What you entered is still here. Load the saved settings to continue from them, which drops your changes, or replace them with yours.{% endtrans %}</p>
+  <div class="sp-mirror-actions">
+    <button type="button" class="sp-btn sp-btn-ghost" @click="{{ on_saved }}" data-testid="{{ conflict_id }}-use-saved">{% trans %}Load the saved settings{% endtrans %}</button>
+    <button type="button" class="sp-btn sp-btn-ghost" @click="{{ on_mine }}" data-testid="{{ conflict_id }}-use-mine">{% trans %}Replace them with mine{% endtrans %}</button>
+  </div>
+</div>

@@ -283,14 +283,14 @@ def test_rules_saved_elsewhere_are_not_overwritten(admin_page: Page, api_client:
     theirs = {"source": "label", "value": "theirs", "target": "tracker", "target_id": trackers["Bug"]}
     _mirror_into(api_client, connected, "Bug", rules=[theirs])
     panel.get_by_test_id("issue-mirror-save").click()
-    conflict = panel.get_by_test_id("issue-mirror-conflict")
+    conflict = panel.get_by_test_id("sp-mirror-conflict")
     expect(conflict).to_be_focused()
     expect(conflict).to_contain_text("someone changed these settings")
     expect(value).to_have_value("mine")
     assert _stored(api_client, connected)["rules"] == [theirs]
 
     # Their own, after being told.
-    panel.get_by_test_id("issue-mirror-use-mine").click()
+    panel.get_by_test_id("sp-mirror-conflict-use-mine").click()
     expect(panel.get_by_test_id("issue-mirror-message")).to_contain_text("Saved.")
     expect(conflict).to_have_count(0)
     assert [rule["value"] for rule in _stored(api_client, connected)["rules"]] == ["mine"]
@@ -298,9 +298,64 @@ def test_rules_saved_elsewhere_are_not_overwritten(admin_page: Page, api_client:
     # Or the saved ones.
     _mirror_into(api_client, connected, "Bug", rules=[theirs])
     panel.get_by_test_id("issue-mirror-save").click()
-    panel.get_by_test_id("issue-mirror-use-saved").click()
+    panel.get_by_test_id("sp-mirror-conflict-use-saved").click()
     expect(value).to_have_value("theirs")
     expect(conflict).to_have_count(0)
+
+
+def test_the_edit_dialog_and_the_panel_know_of_each_other(
+    admin_page: Page, api_client: httpx.Client, connected: dict
+) -> None:
+    """A save in the dialog is no conflict for the open panel; one from elsewhere is, in the dialog too."""
+    trackers = _mirror_into(api_client, connected, "Bug")
+    _open_panel(admin_page, connected["project"]["key"])
+    panel = admin_page.get_by_test_id("issue-mirror-panel")
+    edit = admin_page.get_by_test_id("repository-row").get_by_role("button", name="Edit", exact=True)
+    save, scope = admin_page.get_by_test_id("repository-save"), admin_page.locator("#repository-scope")
+    dialog_conflict = admin_page.get_by_test_id("repository-conflict")
+
+    edit.click()
+    scope.select_option("project_and_subprojects")
+    save.click()
+    expect(scope).to_be_hidden()
+    panel.get_by_test_id("issue-mirror-without-labels").fill("wontfix")
+    panel.get_by_test_id("issue-mirror-save").click()
+    expect(panel.get_by_test_id("issue-mirror-message")).to_contain_text("Saved.")
+    expect(panel.get_by_test_id("sp-mirror-conflict")).to_have_count(0)
+
+    # Someone else saves while the dialog is open: load theirs, then replace them.
+    path = _path(connected)
+    for choice, expected in (("use-saved", "project"), ("use-mine", "project_and_subprojects")):
+        api_client.patch(path, json={"scope": "project_and_subprojects"})
+        admin_page.reload()
+        admin_page.get_by_role("button", name="Repositories", exact=True).click()
+        edit.click()
+        api_client.patch(path, json={"scope": "project"})
+        save.click()
+        expect(dialog_conflict).to_be_focused()
+        expect(scope).to_have_value("project_and_subprojects")
+        assert api_client.get(path).json()["scope"] == "project"
+        admin_page.get_by_test_id(f"repository-conflict-{choice}").click()
+        expect(dialog_conflict).to_have_count(0)
+        if choice == "use-saved":
+            expect(scope).to_have_value(expected)
+            save.click()
+        expect(scope).to_be_hidden()
+        assert api_client.get(path).json()["scope"] == expected
+    assert _stored(api_client, connected)["tracker_id"] == trackers["Bug"]
+
+
+def test_a_half_filled_rule_is_shown_when_mirroring_is_turned_off(
+    admin_page: Page, api_client: httpx.Client, connected: dict
+) -> None:
+    _mirror_into(api_client, connected, "Bug")
+    _open_panel(admin_page, connected["project"]["key"])
+    panel = admin_page.get_by_test_id("issue-mirror-panel")
+    panel.get_by_test_id("issue-mirror-rule-add").click()
+    panel.get_by_test_id("issue-mirror-rule-value").fill("bug")
+    panel.get_by_test_id("issue-mirror-enabled").uncheck()
+    panel.get_by_test_id("issue-mirror-save").click()
+    expect(panel.get_by_test_id("issue-mirror-rule-target")).to_be_focused()
 
 
 def test_a_person_and_a_tag_are_searched(

@@ -77,8 +77,8 @@ async def mirror_link_for_issue(session: AsyncSession, issue: Issue) -> MirrorLi
     row, repository_private, project_public = found
     differs = differing_fields(row.applied, issue)
     if not issue.is_private and forced_private(
-        # Disconnected since: nobody can say any more that the repository is public.
-        repository_private=repository_private or row.integration_id is None,
+        # Not known counts as private: disconnected, or connected under another address since.
+        repository_private=repository_private is not False,
         project_public=project_public,
     ):
         # Everybody reads this issue: that a private repository's text changed is not for them.

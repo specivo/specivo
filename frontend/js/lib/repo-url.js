@@ -109,3 +109,20 @@ export function isSshAddress(raw) {
     if (at !== -1) return SSH_SCHEMES.indexOf(text.slice(0, at).toLowerCase()) !== -1;
     return SCP.test(text);
 }
+
+function hostOf(url) {
+    try {
+        return new URL(url.trim()).host.toLowerCase();
+    } catch (_e) {
+        return '';
+    }
+}
+
+/** Whether *form* names another repository than *saved* does, under its name or the one its forge reports. */
+export function isOtherRepository(saved, form) {
+    var name = form.repo_full_name.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+    var known = [saved.repo_full_name, saved.reported_repo_name || ''].map(function (n) { return n.toLowerCase(); });
+    var host = hostOf(form.repo_url);
+    if (form.provider !== saved.provider || (host !== '' && host !== hostOf(saved.repo_url))) return true;
+    return name !== '' && known.indexOf(name) === -1;
+}

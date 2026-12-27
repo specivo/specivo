@@ -1596,6 +1596,9 @@
             <template x-if="error">
               <div class="flash flash-error sp-mb-lg"><span x-text="error"></span></div>
             </template>
+            <template x-if="conflict">
+              {% with conflict_id="repository-conflict", on_saved="resolveConflict(false)", on_mine="resolveConflict(true)" %}{% include "pages/projects/_repository_conflict.html" %}{% endwith %}
+            </template>
             <div class="form-group">
               <label class="form-label" for="repository-url">{% trans %}Repository URL{% endtrans %}</label>
               <input class="form-input" id="repository-url" type="url" x-model="form.repo_url" maxlength="2048" placeholder="https://example.com/owner/repository" @input="onUrlInput()" @paste="onUrlPaste()" @change="onUrlCommit()" @blur="touch('repo_url')" :aria-invalid="invalid('repo_url')" :aria-describedby="describedBy('repo_url', 'repository-url-hint')" data-testid="repository-url">

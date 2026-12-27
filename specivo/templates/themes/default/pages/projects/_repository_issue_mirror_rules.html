@@ -10,7 +10,7 @@
   <template x-if="workflowWarnings().length">
     <div class="sp-repo-warning" role="note" data-testid="issue-mirror-workflow-warning">
       <ul class="sp-mirror-warnings">
-        <template x-for="warning in workflowWarnings()" :key="warning.key"><li x-text="warning.text"></li></template>
+        <template x-for="warning in workflowWarnings()" :key="warning.key"><li :id="'sp-mirror-gap-' + warning.key" x-text="warning.text"></li></template>
       </ul>
       <template x-if="cfg.canEditWorkflows">
         <p><a :href="spUrl('/admin/workflows/')">{% trans %}Allow it under Administration, Workflows{% endtrans %}</a>, {% trans %}for the role Issue mirror.{% endtrans %}</p>
@@ -21,10 +21,12 @@
     </div>
   </template>
 
+  <span class="sp-visually-hidden" role="status" x-text="workflowNews()"></span>
+
   <div class="sp-mirror-rule-heads" x-show="form.rules.length" aria-hidden="true">
-    <span></span><span>{% trans %}Rule{% endtrans %}</span><span>{% trans %}On GitHub{% endtrans %}</span><span>{% trans %}Here{% endtrans %}</span><span></span>
+    <span></span><span>{% trans %}Rule{% endtrans %}</span><span>{% trans %}On GitHub{% endtrans %}</span><span>{% trans %}Sets{% endtrans %}</span><span></span>
   </div>
-  <ol class="sp-mirror-rules" x-show="form.rules.length" aria-labelledby="sp-mirror-rules-title" data-testid="issue-mirror-rule-list">
+  <ol class="sp-mirror-rules" role="list" x-show="form.rules.length" aria-labelledby="sp-mirror-rules-title" data-testid="issue-mirror-rule-list">
     <template x-for="row in form.rules" :key="row.key">
       <li data-testid="issue-mirror-rule">
         <div class="sp-mirror-rule" role="group" :aria-label="ruleLabel('ruleName', row)">
@@ -70,7 +72,7 @@
             <template x-if="!isListed(row) && row.picked">
               <div>
                 <span class="form-label" x-text="targetLabel(row)"></span>
-                <div class="sp-mirror-chips sp-mirror-rule-chip">
+                <div class="sp-mirror-chips sp-mirror-rule-chip" role="group" :aria-label="targetLabel(row)">
                   <span class="sp-watcher-chip" :class="{ 'sp-mirror-chip-refused': ruleError(row, 'target'), 'sp-mirror-chip-unknown': row.picked.unknown }" data-testid="issue-mirror-rule-picked">
                     <span x-text="row.picked.label"></span>
                     <button type="button" class="sp-mirror-chip-remove" :id="'sp-mirror-rule-clear-' + row.key" @click="clearRuleTarget(row)" :aria-label="removeLabel(row.picked)" :title="removeLabel(row.picked)" :aria-describedby="ruleDescribedBy(row, 'target')">
@@ -121,8 +123,8 @@
     </dl>
   </div>
 
-  <button type="button" class="sp-btn sp-btn-ghost" id="sp-mirror-rule-add" @click="addRule()" :aria-disabled="rulesFull() ? 'true' : 'false'" data-testid="issue-mirror-rule-add">{% trans %}Add rule{% endtrans %}</button>
-  <p class="form-hint" x-show="rulesFull()">{% trans %}A repository can have 100 rules.{% endtrans %}</p>
+  <button type="button" class="sp-btn sp-btn-ghost" id="sp-mirror-rule-add" @click="addRule()" :aria-disabled="rulesFull() ? 'true' : 'false'" :aria-describedby="rulesFull() ? 'sp-mirror-rules-full' : null" data-testid="issue-mirror-rule-add">{% trans %}Add rule{% endtrans %}</button>
+  <p class="form-hint" id="sp-mirror-rules-full" x-show="rulesFull()">{% trans %}A repository can have 100 rules.{% endtrans %}</p>
 
   <label class="sp-repo-check">
     <input type="checkbox" id="sp-mirror-milestones" x-model="form.milestones" aria-describedby="sp-mirror-milestones-hint" data-testid="issue-mirror-milestones">
@@ -141,7 +143,7 @@
     ] %}
     <div class="form-group">
       <label class="form-label" id="sp-mirror-{{ list }}-label" for="sp-mirror-{{ list }}">{{ label }}</label>
-      <ul class="sp-mirror-chips" id="sp-mirror-{{ list }}-list" tabindex="-1" aria-labelledby="sp-mirror-{{ list }}-label" x-show="form.filters.{{ list }}.length">
+      <ul class="sp-mirror-chips" role="list" id="sp-mirror-{{ list }}-list" tabindex="-1" aria-labelledby="sp-mirror-{{ list }}-label" x-show="form.filters.{{ list }}.length">
         <template x-for="name in form.filters.{{ list }}" :key="name">
           <li class="sp-watcher-chip" data-testid="issue-mirror-{{ list | replace('_', '-') }}-chip">
             <span x-text="name"></span>
@@ -160,6 +162,7 @@
       <div class="form-error" id="sp-mirror-{{ list }}-error" x-show="errorFor('{{ list }}')" x-text="errorFor('{{ list }}')"></div>
     </div>
     {% endfor %}
+    <span class="sp-visually-hidden" role="status" x-text="labelNews"></span>
     <label class="sp-repo-check">
       <input type="checkbox" id="sp-mirror-skip-bots" x-model="form.filters.skip_bots" data-testid="issue-mirror-skip-bots">
       <span>{% trans %}Skip issues opened by bots{% endtrans %}</span>
