@@ -14,6 +14,11 @@ A bot reads nothing in Specivo, so the reader's rule
 5. to store messages, the conversation is active (409
    ``conversation_paused``).
 
+While the source or the chat is paused, a batch may still delete messages,
+because that only removes text (:func:`paused_code`,
+:mod:`~specivo.conversations.services.ingest`). The other checks count then
+too.
+
 The route checks before it reads the body; the write checks again with the
 source and the conversation locked, from fresh rows, so a pause or a role
 taken away meanwhile refuses it. Refusals are audited
@@ -30,7 +35,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import access, ports
-from specivo.conversations.models.conversation import KIND_CHAT, STATUS_ACTIVE, Conversation
+from specivo.conversations.models.conversation import KIND_CHAT, STATUS_ACTIVE, STATUS_PAUSED, Conversation
 from specivo.conversations.models.source import SOURCE_ACTIVE, Source
 from specivo.conversations.policy import EVENT_INGEST_REFUSED
 from specivo.conversations.services.conversation_service import lock
@@ -86,8 +91,7 @@ async def open_source(
             await refused(session, source.id, actor, CODE_WRONG_ACCOUNT)
         raise NotFoundError(_("Source not found"))
     if active and source.status != SOURCE_ACTIVE:
-        await refused(session, source.id, actor, CODE_SOURCE_PAUSED)
-        raise AppError(code=CODE_SOURCE_PAUSED, message=_("This source is paused."), status_code=409)
+        raise await paused(session, source, None, actor, CODE_SOURCE_PAUSED)
     return source
 
 
@@ -155,11 +159,24 @@ async def open_chat(
     return chat
 
 
-async def require_active(session: AsyncSession, source: Source, chat: Conversation, actor: User) -> None:
-    """409 ``conversation_paused`` unless the conversation takes messages."""
-    if chat.status == STATUS_ACTIVE:
-        return
-    await refused(session, source.id, actor, CODE_CONVERSATION_PAUSED, chat)
-    raise AppError(
-        code=CODE_CONVERSATION_PAUSED, message=_("This conversation does not take messages now."), status_code=409
+async def paused_code(session: AsyncSession, source: Source, chat: Conversation, actor: User) -> str | None:
+    """Why only deletions are taken now, None when everything is.
+
+    409 ``conversation_paused`` for a chat that is neither active nor paused: it takes nothing at all.
+    """
+    if chat.status not in (STATUS_ACTIVE, STATUS_PAUSED):
+        raise await paused(session, source, chat, actor, CODE_CONVERSATION_PAUSED)
+    if source.status != SOURCE_ACTIVE:
+        return CODE_SOURCE_PAUSED
+    return CODE_CONVERSATION_PAUSED if chat.status == STATUS_PAUSED else None
+
+
+async def paused(session: AsyncSession, source: Source, chat: Conversation | None, actor: User, code: str) -> AppError:
+    """The audited 409 *code* of a paused source or conversation."""
+    await refused(session, source.id, actor, code, chat)
+    message = (
+        _("This source is paused.")
+        if code == CODE_SOURCE_PAUSED
+        else _("This conversation does not take messages now.")
     )
+    return AppError(code=code, message=message, status_code=409)

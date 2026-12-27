@@ -291,6 +291,20 @@ async def redacted_among(
     return {number for number in found if number is not None}
 
 
+async def keeps_hidden_text(session: AsyncSession, conversation: Conversation) -> bool:
+    """Whether the conversation has a redaction that was not purged yet."""
+    found = await session.scalar(
+        select(PassageRedaction.id)
+        .where(
+            PassageRedaction.kind == conversation.kind,
+            PassageRedaction.conversation_id == conversation.id,
+            PassageRedaction.purged_at.is_(None),
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
 async def number_in_history(session: AsyncSession, conversation: Conversation, number: int) -> bool:
     """Whether passage *number* ever existed in the conversation: some revision row names it."""
     found = await session.scalar(

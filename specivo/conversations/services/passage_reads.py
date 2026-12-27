@@ -66,6 +66,12 @@ def escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+def words_like(column: Any, words: str) -> ColumnElement[bool]:
+    """Whether *column* holds *words*, any case, also where the text has a line break and *words* a space."""
+    pattern = f"%{escape_like(' '.join(words.split()))}%"
+    return func.regexp_replace(column, r"\s+", " ", "g").ilike(pattern, escape="\\")
+
+
 def _ref(row: Any) -> PassageRef:
     return PassageRef(*row)
 

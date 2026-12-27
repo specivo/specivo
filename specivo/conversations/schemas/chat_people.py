@@ -73,9 +73,12 @@ class AccountLinkIn(BaseModel):
 
 
 class AccountLinkedOut(BaseModel):
-    """The account is linked; to whom, the bot is not told."""
+    """The account is linked. Of the user the bot is told the display name and nothing else."""
 
     external_user_id: str
+    user_display_name: str = Field(
+        description="Whose account it is now. Repeat it in the private chat where the code was sent"
+    )
     verified_at: AwareDatetime
 
 
