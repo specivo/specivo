@@ -30,7 +30,7 @@ message):
   again in the writer before delivery, at most ``grant_refresh_concurrency``
   at a time per process, each (slot wait included) within ``grant_read_timeout_seconds``; if that
   fails, queued items for that stale grant are dropped until its retry delay
-  elapses; a lost grant removes the subscription and the client
+  elapses, and the next event or heartbeat tries again; a lost grant removes the subscription and the client
   gets ``unsubscribed`` with ``forbidden``;
 * an event identical (type, topic, entity id) to one still waiting in the
   queue is dropped;
@@ -758,7 +758,11 @@ class Hub:
             conn.missed_pongs = 0
 
     def heartbeat(self) -> None:
-        """One heartbeat tick: close connections that missed two pongs, ping the rest."""
+        """One heartbeat tick: close connections that missed two pongs, ping the rest.
+
+        It also reads again the grants whose retry delay is over, so a client that missed events
+        gets its resync even when no further event arrives on the topic.
+        """
         for conn in list(self._conns.values()):
             if conn.missed_pongs >= MAX_MISSED_PONGS:
                 self.counters["heartbeat_timeout"] += 1
@@ -766,6 +770,9 @@ class Hub:
                 continue
             conn.missed_pongs += 1
             self._enqueue(conn, _Item(Envelope(MessageType.PING), dedup_key=("ping",)))
+            for topic, sub in list(conn.subs.items()):
+                if sub.retry_at is not None and self._now() >= sub.retry_at:
+                    self._enqueue_refresh(conn, topic)
 
     def _ttl(self) -> float:
         """A grant age limit with jitter, so grants resolved together do not all expire together."""

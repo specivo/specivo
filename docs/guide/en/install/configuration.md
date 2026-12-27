@@ -1739,7 +1739,7 @@ The bundled nginx is already set up for it. No extra container or service is nee
 
 PostgreSQL limits each live subscription permission statement to four seconds, or to the configured
 read timeout when it is shorter. If a refresh fails, that subscription skips updates for five
-seconds before trying again on the next event. Once the permission check succeeds, the browser
+seconds, then tries again on the next event or heartbeat. Once the permission check succeeds, the browser
 refetches current state.
 
 ### Your own reverse proxy

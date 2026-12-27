@@ -706,6 +706,27 @@ class TestGrantRefresh:
         assert [e["payload"]["issue_id"] for e in conn.events()] == [12, 13]
         assert conn.types().count(MessageType.RESYNC) == 1
 
+    async def test_heartbeat_recovers_a_quiet_subscription_after_a_failed_refresh(self, hub, authoriser, clock):
+        conn = FakeConnection()
+        await hub.subscribe(hub.register(conn, user_id=ALICE, session_id="s"), "project:ACME")
+        plain = authoriser.reauthorise
+
+        async def down(user_id, grant):
+            raise ConnectionError("database is down")
+
+        authoriser.reauthorise = down
+        clock.now += timedelta(minutes=6)
+        hub.dispatch(issue_event(issue_id=1))
+        await settle(hub)
+        authoriser.reauthorise = plain
+
+        # No event follows the lost one: only the heartbeat can tell the client to refetch.
+        clock.now += timedelta(seconds=hub.limits.grant_read_timeout_seconds)
+        hub.heartbeat()
+        await settle(hub)
+        assert conn.events() == []
+        assert conn.types() == [MessageType.SUBSCRIBED, MessageType.PING, MessageType.RESYNC]
+
 
 class TestAudienceGuard:
     async def test_issue_event_without_audience_is_dropped(self, hub, caplog):
