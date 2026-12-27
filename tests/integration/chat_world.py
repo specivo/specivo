@@ -21,6 +21,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.conversations.models.conversation import Conversation, Thread
 from specivo.conversations.models.passage import Passage, Speaker, normalize_label
 from specivo.conversations.services.conversation_service import take_numbers
@@ -102,6 +103,9 @@ async def add_message(
     thread: Thread | None = None,
 ) -> Passage:
     """One message as an ingest will store it: the next number, no position, the time it was sent."""
+    # As the workers do at start (task ensure_conversation_partitions). The DDL locks the shared
+    # passage tables until the test ends, so a test that stores a message is marked ``serial``.
+    await conversations.ensure_partitions(db)
     speaker_id = None
     if speaker is not None:
         found = await db.scalar(

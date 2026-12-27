@@ -92,7 +92,7 @@ async def test_update_needs_the_current_version(client: AsyncClient, db_session:
     first = await call(client, world, "author", "PATCH", path, json={"title": "New", "lock_version": version})
     assert first.status_code == 200 and first.json()["title"] == "New" and first.json()["lock_version"] > version
     stale = await call(client, world, "author", "PATCH", path, json={"title": "Old", "lock_version": version})
-    assert (stale.status_code, stale.json()["error"]["code"]) == (409, "conflict_lock_version")
+    assert (stale.status_code, stale.json()["errors"][0]["code"]) == (409, "conflict_lock_version")
     now = first.json()["lock_version"]
     same = await call(client, world, "author", "PATCH", path, json={"title": "New", "lock_version": now})
     assert same.json()["lock_version"] == now  # nothing changed, nothing written
@@ -115,6 +115,7 @@ async def test_a_pending_chat_can_only_be_archived(client: AsyncClient, db_sessi
         assert (await call(client, world, "author", "PATCH", chat(world, 1), json=body)).status_code == code
 
 
+@pytest.mark.serial
 async def test_delete_removes_everything_of_the_chat(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
@@ -264,7 +265,7 @@ async def test_a_member_the_caller_cannot_name_stays(
     owner = _member(world, "author", "owner")
     named = await _put(client, world, "author", 1, [owner, _member(world, "member")])
     unknown = await _put(client, world, "author", 1, [owner, {"user_id": 2_000_000_000}])
-    assert (named.status_code, named.json()["error"]["message"]) == (422, unknown.json()["error"]["message"])
+    assert (named.status_code, named.json()["errors"][0]["message"]) == (422, unknown.json()["errors"][0]["message"])
     assert (await _put(client, world, "author", 1, [owner])).status_code == 200
     left = await db_session.scalars(select(ConversationMember.user_id))
     assert set(left) >= {hidden, world.user("author").id}
@@ -336,6 +337,7 @@ async def test_the_list_filters_and_orders_by_activity(
         assert (await call(client, world, "author", "GET", f"{chats(world)}?{bad}")).status_code == 422, bad
 
 
+@pytest.mark.serial
 async def test_messages_by_time_and_by_number(client: AsyncClient, db_session: AsyncSession, world: World) -> None:
     await create_chat(client, world)
     row = await chat_row(db_session, world, 1)
@@ -377,6 +379,7 @@ async def test_messages_by_time_and_by_number(client: AsyncClient, db_session: A
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.serial
 async def test_a_chat_is_not_reviewed_like_a_transcript(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
@@ -394,6 +397,7 @@ async def test_a_chat_is_not_reviewed_like_a_transcript(
     assert passage.text == "As sent"
 
 
+@pytest.mark.serial
 async def test_the_issue_key_rule_makes_no_link_from_a_chat(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:

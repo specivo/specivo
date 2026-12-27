@@ -68,6 +68,7 @@ async def _refusals(db: AsyncSession) -> list[SecurityAuditLog]:
     return list(rows)
 
 
+@pytest.mark.serial
 async def test_a_members_chat_does_not_exist_for_anyone_else(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
@@ -152,6 +153,7 @@ async def test_a_member_the_reader_may_not_list_is_someone(
     role = await db_session.scalar(select(Role).where(Role.name == "CVP Viewer"))
     assert role is not None
     role.users_visibility = USERS_VISIBILITY_MEMBERS
+    await db_session.commit()
     made = await create_chat(client, world, members=["participant", "other_member"])
     seen = await call(client, world, "participant", "GET", chat(world, made["number"]))
     assert [m["user"]["id"] for m in seen.json()["members"]] == [
@@ -190,6 +192,7 @@ async def _agent_case(
     return listed.json()["total_count"], codes
 
 
+@pytest.mark.serial
 async def test_an_agent_for_a_non_member_gets_nothing_though_it_is_a_member(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
@@ -267,7 +270,7 @@ async def test_an_agent_cannot_remove_its_person_or_shut_them_out(
     resp = await call(
         client, world, "agent_for_author", "PUT", chat(world, made["number"], "members/"), json={"members": left}
     )
-    assert (resp.status_code, resp.json()["error"]["code"]) == (403, "on_behalf_of_not_permitted")
+    assert (resp.status_code, resp.json()["errors"][0]["code"]) == (403, "on_behalf_of_not_permitted")
     assert len(await _refusals(db_session)) == 1
     members = set(
         await db_session.scalars(select(ConversationMember.user_id).where(ConversationMember.conversation_id == row.id))
@@ -281,7 +284,7 @@ async def test_an_agent_cannot_remove_its_person_or_shut_them_out(
 
     # An agent may not make a chat its person cannot open, nor close one to them.
     alone = await call(client, world, "agent_for_author", "POST", chats(world), json={"title": "Alone"})
-    assert (alone.status_code, alone.json()["error"]["code"]) == (403, "on_behalf_of_not_permitted")
+    assert (alone.status_code, alone.json()["errors"][0]["code"]) == (403, "on_behalf_of_not_permitted")
     opened = await create_chat(client, world, "agent_for_author", access="project")
     shut = await call(
         client,
@@ -302,6 +305,7 @@ async def test_an_agent_cannot_remove_its_person_or_shut_them_out(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.serial
 async def test_a_redacted_span_is_read_only_by_a_signed_in_administrator(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
@@ -313,7 +317,7 @@ async def test_a_redacted_span_is_read_only_by_a_signed_in_administrator(
     redact = chat(world, made["number"], "passages/1/redact/")
 
     by_key = await call(client, world, "author", "POST", redact, json=span)
-    assert (by_key.status_code, by_key.json()["error"]["code"]) == (403, "api_key_not_allowed")
+    assert (by_key.status_code, by_key.json()["errors"][0]["code"]) == (403, "api_key_not_allowed")
 
     browser = await browser_headers(client, world.user("author").login)
     done = await client.post(redact, headers=browser, json=span)

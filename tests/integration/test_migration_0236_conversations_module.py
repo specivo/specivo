@@ -40,7 +40,7 @@ def _seed(connection: Connection) -> tuple[int, int]:
             "VALUES ('Migration chat', 'cvmig', 'CVMIG', 'cvmig', false, 1, 0, '{}'::jsonb) RETURNING id"
         )
     )
-    user_id = connection.scalar(text("SELECT id FROM users ORDER BY id LIMIT 1"))
+    user_id = connection.scalar(text("SELECT id FROM users WHERE login = '$git'"))
     member_id = connection.scalar(
         text("INSERT INTO members (user_id, project_id) VALUES (:u, :p) RETURNING id"),
         {"u": user_id, "p": project_id},
@@ -126,13 +126,14 @@ def _exercise_columns(connection: Connection) -> None:
         chat_id = connection.scalar(
             text(
                 "INSERT INTO conv.conversations (project_id, kind, number, lock_version) "
-                "VALUES (765432, 'chat', 1, 1) RETURNING id"
+                "VALUES (765432, 'meeting', 1, 1) RETURNING id"
             )
         )
         connection.execute(
             text(
-                "INSERT INTO conv.passages (kind, id, conversation_id, project_id, number, occurred_at, text_origin, "
-                "text, lock_version) VALUES ('chat', gen_random_uuid(), :c, 765432, 1, now(), 'typed', 'Hello', 1)"
+                "INSERT INTO conv.passages (kind, id, conversation_id, project_id, number, position, occurred_at, "
+                "text_origin, text, lock_version) VALUES ('meeting', gen_random_uuid(), :c, 765432, 1, 1, now(), "
+                "'typed', 'Hello', 1)"
             ),
             {"c": chat_id},
         )
