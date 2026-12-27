@@ -84,6 +84,7 @@ def test_the_audit_log_keeps_its_names_and_bounds() -> None:
 def test_the_registry_names_the_fixed_and_the_list_partitioned_tables() -> None:
     names = known_partitioned_tables()
     assert {"public.security_audit_logs", "conv.message_keys", "conv.passages", "conv.passages_email"} <= names
+    assert "conv.ingest_batches" in names
 
 
 def test_the_vector_tables_are_named_with_their_owner() -> None:

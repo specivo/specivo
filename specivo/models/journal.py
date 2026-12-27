@@ -144,6 +144,9 @@ class Journal(Base, TimestampMixin):
 
     is_private: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
+    # Version zero belongs to description history, outside the activity stream.
+    is_description_baseline: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
     # Per-entity sequence number (1, 2, 3 ...) for EntityRef keys
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
 

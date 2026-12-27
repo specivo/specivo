@@ -171,6 +171,31 @@ class AuditEvent(StrEnum):
     # ``restored_revisions`` and ``kept_revisions``, ``span_placed`` and ``unplaced`` (where unplaced words
     # went); never the text, an offset or a length.
     MEETING_TRANSCRIPT_REDACTION_UNDONE = "meeting_transcript_redaction_undone"
+    # A chat was created, changed or deleted: ``kind``, ``number``, ``access``, ``status``, the names of
+    # the ``changed`` fields and, through a key, the key, its agent session and ``on_behalf_of`` or
+    # ``autonomous``; never its title.
+    CONVERSATION_CONNECTED = "conversation_connected"
+    CONVERSATION_UPDATED = "conversation_updated"
+    CONVERSATION_DELETED = "conversation_deleted"
+    # The members of a chat changed: the user ids ``added``, ``removed`` and ``role_changed``, and the
+    # ``origin`` of the added ones; never a name.
+    CONVERSATION_MEMBERS_CHANGED = "conversation_members_changed"
+    # A chat message was redacted: as ``meeting_transcript_redacted``; never the text, an offset or a length.
+    CONVERSATION_PASSAGE_REDACTED = "conversation_passage_redacted"
+    # An administrator set up a source of chats, changed or paused it: ``kind``, ``status``,
+    # ``service_account_id`` and the names of the ``changed`` fields; never its name.
+    CONVERSATION_SOURCE_CREATED = "conversation_source_created"
+    CONVERSATION_SOURCE_UPDATED = "conversation_source_updated"
+    CONVERSATION_SOURCE_PAUSED = "conversation_source_paused"
+    # Somebody made a code that connects a chat to the project: ``connect_code_id`` and ``access``; never the code.
+    CONVERSATION_CONNECT_CODE_CREATED = "conversation_connect_code_created"
+    # A bot service sent messages: ``source_id``, ``number``, ``mode``, how this call's events ended, and
+    # ``totals``, the same counts since the chat was connected. At most one row a minute per source and
+    # chat (``suppressed``: the calls left out before it), so two rows' totals tell what came between.
+    CONVERSATION_INGESTED = "conversation_ingested"
+    # A call for a source was refused: ``source_id``, ``code`` (why) and, when it named a known chat, its
+    # ``number``. Throttled alike.
+    CONVERSATION_INGEST_REFUSED = "conversation_ingest_refused"
     # A passage delete or a transcript replace removed held passage links whose target is dead (a wiki
     # page in the trash, an item of a project whose module is off), which nobody could unlink: the
     # meeting's ``number`` and ``conversation_id``, ``trigger`` (``delete`` or ``replace``), ``links``
@@ -897,6 +922,17 @@ EVENT_CATEGORIES: dict[AuditEvent, AuditCategory] = {
             AuditEvent.MEETING_TRANSCRIPT_REDACTED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_PURGED,
             AuditEvent.MEETING_TRANSCRIPT_REDACTION_UNDONE,
+            AuditEvent.CONVERSATION_CONNECTED,
+            AuditEvent.CONVERSATION_UPDATED,
+            AuditEvent.CONVERSATION_DELETED,
+            AuditEvent.CONVERSATION_MEMBERS_CHANGED,
+            AuditEvent.CONVERSATION_PASSAGE_REDACTED,
+            AuditEvent.CONVERSATION_SOURCE_CREATED,
+            AuditEvent.CONVERSATION_SOURCE_UPDATED,
+            AuditEvent.CONVERSATION_SOURCE_PAUSED,
+            AuditEvent.CONVERSATION_CONNECT_CODE_CREATED,
+            AuditEvent.CONVERSATION_INGESTED,
+            AuditEvent.CONVERSATION_INGEST_REFUSED,
             AuditEvent.MEETING_PASSAGE_LINKS_DROPPED,
             AuditEvent.MEETING_PASSAGE_RULE_LINKS_ADDED,
             AuditEvent.MEETING_PROPOSAL_DECIDED,

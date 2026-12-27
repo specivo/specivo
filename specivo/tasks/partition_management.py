@@ -2,8 +2,9 @@
 
 :func:`registry` lists every sibling group whose month partitions are
 managed (:mod:`specivo.core.partitioning` does the DDL): the audit log
-(:data:`AUDIT_LOG`) and one group per conversation kind, which the
-conversations package defines (``conversations.api.partition_groups``).
+(:data:`AUDIT_LOG`), one group per conversation kind and the ingest batches,
+which the conversations package defines (``conversations.api.partition_groups``,
+``conversations.api.ingest_batch_group``).
 The conversation groups are kept by the conversations task
 (``specivo.services.conversation_partitions``).
 
@@ -139,8 +140,8 @@ async def _warn_on_default_usage(session: AsyncSession, day: date) -> None:
 
 
 def registry() -> list[SiblingGroup]:
-    """Every sibling group whose months are managed: audit, AI usage, and each conversation kind."""
-    return [AUDIT_LOG, AI_USAGE, *conversations.partition_groups()]
+    """Every sibling group whose months are managed: audit, AI usage, each conversation kind, the ingest batches."""
+    return [AUDIT_LOG, AI_USAGE, *conversations.partition_groups(), conversations.ingest_batch_group()]
 
 
 def partitioned_tables_owned_elsewhere() -> dict[str, tuple[str, ...]]:

@@ -182,7 +182,7 @@ After that there is no way back except your backup.
 
 ## Upgrading to 0.23.0
 
-### Comments of mirrored GitHub issues (migration `0247`)
+### Comments of mirrored GitHub issues (migration `0241`)
 
 Repositories that mirror issues now copy new comments as well (see
 [Comments](../integrations/github-issue-mirror.md#comments)). This is on by default, but nothing

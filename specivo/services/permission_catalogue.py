@@ -61,8 +61,8 @@ class PermissionGroup:
     """A heading in the role editor.
 
     ``module`` names the project module the group's permissions depend on
-    (``issue_tracking``, ``wiki``, ``time_tracking``, ``meetings``), or None when they apply
-    whatever modules a project has enabled.
+    (``issue_tracking``, ``wiki``, ``time_tracking``, ``meetings``, ``conversations``), or None when
+    they apply whatever modules a project has enabled.
     """
 
     key: str
@@ -201,6 +201,37 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
         ),
     ),
     PermissionGroup(
+        key="conversations",
+        label=_l("Conversations"),
+        module="conversations",
+        permissions=(
+            PermissionInfo(
+                P.VIEW_CONVERSATIONS,
+                _l("View conversations"),
+                _l(
+                    "Open the project's chats. A chat open to its members only stays hidden "
+                    "from everyone but its members, its author and administrators."
+                ),
+            ),
+            PermissionInfo(
+                P.MANAGE_CONVERSATIONS,
+                _l("Manage conversations"),
+                _l("Create chats, change their title, access and members, archive them and redact messages."),
+            ),
+            PermissionInfo(
+                P.INGEST_CONVERSATIONS,
+                _l("Send messages to conversations"),
+                _l("For the service account of a chat bot. It does not let the bot read any conversation."),
+                enforced=False,
+            ),
+            PermissionInfo(
+                P.DELETE_CONVERSATIONS,
+                _l("Delete conversations"),
+                _l("Delete chats with all their messages, permanently."),
+            ),
+        ),
+    ),
+    PermissionGroup(
         key="planning",
         label=_l("Planning"),
         module="issue_tracking",
@@ -334,6 +365,8 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
         P.MANAGE_GLOSSARY: frozenset({P.VIEW_WIKI}),
         P.MANAGE_MEETINGS: frozenset({P.VIEW_MEETINGS}),
         P.DELETE_MEETINGS: frozenset({P.MANAGE_MEETINGS}),
+        P.MANAGE_CONVERSATIONS: frozenset({P.VIEW_CONVERSATIONS}),
+        P.DELETE_CONVERSATIONS: frozenset({P.MANAGE_CONVERSATIONS}),
         # Logging time one cannot read back is the trap migration 0036 fixed.
         P.LOG_TIME: frozenset({P.VIEW_TIME_ENTRIES}),
         P.MANAGE_TIME_ENTRIES: frozenset({P.VIEW_TIME_ENTRIES}),
@@ -346,8 +379,8 @@ PERMISSION_REQUIRES: Mapping[Permission, frozenset[Permission]] = MappingProxyTy
 #: a permission added later stays out until someone adds it here on purpose.
 #: Rule of thumb: no Full access, no project or member management, no delete,
 #: nothing that edits other people's data and nothing that exposes private
-#: content to every signed-in user. Meetings stay out: what is said in a
-#: meeting is for the project's members.
+#: content to every signed-in user. Meetings and conversations stay out: what
+#: is said there is for the project's members.
 NON_MEMBER_ALLOWED: frozenset[Permission] = frozenset(
     {
         P.VIEW_ISSUES,

@@ -109,17 +109,25 @@ Router mounting order in `main.py` matters: API router first, then plugin router
 
 #### The conversations boundary
 
-`specivo/conversations/` (meeting transcripts today, chats and mail later) keeps its tables in the
+`specivo/conversations/` (meeting transcripts and chats today, mail later) keeps its tables in the
 PostgreSQL schema `conv` and is written so it can move to its own database later. The build enforces it:
 
 - **Imports** (`pyproject.toml`, import-linter). Core imports only `specivo.conversations.api` (the facade)
   and `specivo.conversations.schemas`; the package's models, services, policy and ports modules are
   protected (`specivo.testing` may build rows directly). The package never imports a core service or a core
   model other than the shared base; `specivo.models.user` only under `TYPE_CHECKING`, as the actor type.
-- **Ports.** What the package needs from core it asks through four protocols in
-  `specivo/conversations/ports.py` (`ProjectAccess`, `People`, `Targets`, `ProjectFacts`), implemented in
+- **Ports.** What the package needs from core it asks through five protocols in
+  `specivo/conversations/ports.py` (`ProjectAccess`, `People`, `Targets`, `ProjectFacts`, `Journal`), implemented in
   `specivo/services/conversation_ports.py` and registered at start-up (and on first use elsewhere). Tests
   swap them with `ports.override(...)`.
+- **One read rule.** Every read of a conversation by a person or an agent passes
+  `specivo/conversations/access.py` (`visible_conversations_clause`, or what is built on it: `find`,
+  `is_visible`, `visible_ids`): module, key limit, view permission, members or author, and an agent's
+  person. The services that list passages, history, redactions and speakers trust that check and make
+  none. Anyone else gets 404, and lists and totals leave the conversation out. Writes add `guard`,
+  `recheck_under_lock` and `person_opens`.
+- **Policies.** What differs between kinds is a policy object (`policy.py`): `meeting` lives in core, `chat`
+  in the package (`chat_policy.py`), since a chat owns itself.
 - **Soft references.** No foreign key crosses the schema in either direction: core ids in `conv` and
   conversation ids in core are plain columns. What a cascade would do is an explicit call in the same
   transaction (`purge_project` with the project's delete, the member mirror with every roster change, and
@@ -128,6 +136,11 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   deleted. The nightly `sweep_conversation_orphans` task reports what slipped past (project or owner gone)
   and clears the ids of deleted rows a raw SQL delete left, and repairs drifted meeting access, as audit
   events.
+- **A bot service that sends chats** reads nothing, so the read rule does not fit it. Its calls pass
+  `specivo/conversations/services/ingest_access.py` instead (the source's own service account, else 404;
+  module, `ingest_conversations`, the person it works for), before the body is read and again with the
+  source and the conversation locked. What it stores repeatedly on a conversation (times, totals, facts,
+  cursors) goes by plain SQL `UPDATE`, so `lock_version` and `updated_at` stay with what people edit.
 - **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
   tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
   two queries (core ids first, then `conv` by those ids) to a new entry.

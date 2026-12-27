@@ -251,6 +251,34 @@ async def test_a_kind_without_a_conversation_gets_its_empty_list_partitions_but_
     assert relation == "conv.passage_revisions_email_default"
 
 
+async def test_a_source_puts_chats_in_use_and_gives_the_batches_months(session: AsyncSession) -> None:
+    assert "ingest_batches" not in await conversations.ensure_partitions(session, today=TODAY)
+    await session.execute(
+        text("INSERT INTO conv.sources (kind, name, lock_version) VALUES ('telegram', 'Harbour bot', 1)")
+    )
+    meeting = await _conversation(session, "meeting")
+    batch = await session.scalar(
+        text(
+            "INSERT INTO conv.ingest_batches (received_at, conversation_id, mode, events, autonomous)"
+            " VALUES (:at, :c, 'live', 1, true) RETURNING id"
+        ),
+        {"at": OLD, "c": meeting},
+    )
+    home = text("SELECT tableoid::regclass::text FROM conv.ingest_batches WHERE id = :b")
+    assert await session.scalar(home, {"b": batch}) == "conv.ingest_batches_default"
+
+    created = await conversations.ensure_partitions(session, today=TODAY)
+
+    assert f"conv.passages_chat_{AHEAD[0][0]}_{AHEAD[0][1]:02d}" in created["chat"]
+    assert sorted(created["ingest_batches"]) == sorted(
+        f"conv.ingest_batches_{year}_{month:02d}" for year, month in [(OLD.year, OLD.month), *AHEAD]
+    )
+    assert await session.scalar(home, {"b": batch}) == "conv.ingest_batches_2026_05"
+    # The moved row still goes with its conversation.
+    await session.execute(text("DELETE FROM conv.conversations WHERE id = :c"), {"c": meeting})
+    assert await session.scalar(home, {"b": batch}) is None
+
+
 async def test_a_lock_timeout_skips_that_month_and_creates_the_others(
     session: AsyncSession, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -8,7 +8,7 @@ finds the finished link instead of creating a second issue.
 The row outlives the issue and the integration on purpose:
 
 - deleting the Specivo issue sets ``issue_id`` to null, and the trigger
-  ``trg_mirrored_issues_issue_deleted`` (migrations 0232 and 0246) clears the
+  ``trg_mirrored_issues_issue_deleted`` (migrations 0232 and 0240) clears the
   reporter, the URL and ``applied`` and sets ``link_state = 'issue_deleted'``, so a redelivery does
   not bring the issue back;
 - an issue transferred to another repository gets a new forge id. The row

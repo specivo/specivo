@@ -440,7 +440,7 @@ async def database_error_handler(request: Request, exc: Exception) -> JSONRespon
     )
 
 
-_SECRET_FIELD = re.compile(r"(?i)(key|secret|password|token)$")
+_SECRET_FIELD = re.compile(r"(?i)(key|secret|password|token|connect_code)$")
 
 
 def _echoable_input(error: Any, field_parts: list[str]) -> Any:

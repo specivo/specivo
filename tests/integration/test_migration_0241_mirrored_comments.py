@@ -20,7 +20,7 @@ from tests.integration import issue_mirror_support as support
 from tests.integration.issue_mirror_support import connect, deliver, post_issue
 
 pytestmark = [pytest.mark.integration, pytest.mark.serial]
-_MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0247_mirrored_comments.py"
+_MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0241_mirrored_comments.py"
 
 mirror = support.mirror
 queued = support.queued

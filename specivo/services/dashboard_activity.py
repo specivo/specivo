@@ -160,6 +160,7 @@ def _journal_feed_stmt(scope: DashboardScope, who: str, actor_id: int | None) ->
         .options(selectinload(Journal.details))
         .where(
             id_in(Journal.project_id, scope.project_ids),
+            ~Journal.is_description_baseline,
             or_(
                 and_(Journal.issue_id.is_not(None), scope.issue_visible()),
                 and_(Journal.wiki_page_id.is_not(None), id_in(Journal.project_id, scope.wiki_project_ids)),

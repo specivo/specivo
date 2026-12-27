@@ -1737,6 +1737,11 @@ normal sign-in is involved. Anonymous visitors open no socket.
 
 The bundled nginx is already set up for it. No extra container or service is needed.
 
+PostgreSQL limits each live subscription permission statement to four seconds, or to the configured
+read timeout when it is shorter. If a refresh fails, that subscription skips updates for five
+seconds, then tries again on the next event or heartbeat. Once the permission check succeeds, the browser
+refetches current state.
+
 ### Your own reverse proxy
 
 If Caddy, Traefik, a load balancer, a CDN or your own nginx stands in front of Specivo (in front of
@@ -1862,6 +1867,7 @@ as *Accepted* and outgoing ones as *Pending*, and both are picked up once they r
 | `SPEECH_TRANSFER_TIMEOUT_SECONDS` | Seconds an upload to or a download from the speech service may wait for data. Default `600`. |
 | `SPEECH_ALLOW_LOOPBACK` | Allow a speech service on a loopback address (`127.0.0.1`, `::1`). Default `false`: inside the containers loopback is Specivo itself. For an instance run outside the containers during development. |
 | `AI_USAGE_INGEST_RATE_LIMIT_PER_MINUTE` | Batches per minute one account may send to the [AI usage ingest API](../ai-agents/reporting-ai-usage.md) before Specivo answers 429. Default `60`. |
+| `CONVERSATION_INGEST_RATE_LIMIT_PER_MINUTE` | Calls per minute one [chat source](../integrations/chat-sources.md) may make before Specivo answers 429. Default `600`. |
 | `WEBHOOK_TIMEOUT` | Seconds an outgoing webhook may take for each step of a request (connecting, sending, reading the answer). Default `30`; a whole attempt is always cut off after 60 seconds. |
 
 The delivery log of outgoing webhooks keeps succeeded and failed deliveries for 30 days. The hourly

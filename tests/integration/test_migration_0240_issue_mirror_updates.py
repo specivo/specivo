@@ -13,7 +13,7 @@ from alembic.operations import Operations
 from sqlalchemy import Connection, text
 
 pytestmark = [pytest.mark.integration, pytest.mark.serial]
-_MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0246_issue_mirror_updates.py"
+_MIGRATION = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0240_issue_mirror_updates.py"
 
 
 def _columns(connection: Connection) -> set[str]:

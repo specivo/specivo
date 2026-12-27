@@ -253,6 +253,8 @@ forbidden_modules = ["specivo.models", "specivo.core.database"]
 name = "Core reaches conversations only through its facade and schemas"
 type = "protected"
 protected_modules = [
+    "specivo.conversations.access",
+    "specivo.conversations.chat_policy",
     "specivo.conversations.cross_schema_allowlist",
     "specivo.conversations.ids",
     "specivo.conversations.models",

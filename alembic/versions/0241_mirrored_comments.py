@@ -1,8 +1,8 @@
 """Comments of mirrored issues: which Specivo comment copies which comment on the forge.
 
 Create Date: 2026-12-27
-Revision ID: 0247
-Revises: 0246
+Revision ID: 0241
+Revises: 0240
 
 - ``mirrored_comments``: one row per forge comment of a link.
 - ``journals.source`` may also be ``forge``, for what the issue mirror writes.
@@ -19,8 +19,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0247"
-down_revision = "0246"
+revision = "0241"
+down_revision = "0240"
 branch_labels = None
 depends_on = None
 

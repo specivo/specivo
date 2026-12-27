@@ -18,7 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
-from specivo.models.role import ROLE_SYSTEM_KEY_AUTOMATION, ROLE_SYSTEM_KEY_ISSUE_MIRROR, Role, RoleBuiltin
+from specivo.models.role import (
+    ROLE_SYSTEM_KEY_AUTOMATION,
+    ROLE_SYSTEM_KEY_CONVERSATION_BOT,
+    ROLE_SYSTEM_KEY_ISSUE_MIRROR,
+    Role,
+    RoleBuiltin,
+)
 from specivo.models.user import User
 from specivo.services.permission_catalogue import ENFORCED_KEYS, FULL_ACCESS, catalogue_payload
 from specivo.services.role_service import RoleService
@@ -36,6 +42,7 @@ def _module_hints() -> dict[str, str]:
         "wiki": _("Only applies in projects with the Wiki module enabled."),
         "time_tracking": _("Only applies in projects with the Time tracking module enabled."),
         "meetings": _("Only applies in projects with the Meetings module enabled."),
+        "conversations": _("Only applies in projects with the Conversations module enabled."),
     }
 
 
@@ -148,6 +155,8 @@ def _delete_block(role: Role, membership_count: int) -> str | None:
         return "automation"
     if role.system_key == ROLE_SYSTEM_KEY_ISSUE_MIRROR:
         return "issue_mirror"
+    if role.system_key == ROLE_SYSTEM_KEY_CONVERSATION_BOT:
+        return "conversation_bot"
     if membership_count:
         return "in_use"
     return None

@@ -550,6 +550,29 @@ same rule: each worker keeps its own window (a minute for whole downloads, an ho
 ones) and counts the downloads it left out into its next row of the same key as `suppressed`. A
 count is lost if its worker stops first; that is logged as a warning.
 
+### Conversations
+
+| Event | Who | Details |
+|---|---|---|
+| `conversation_connected` | the person or agent who created the chat, or the bot that connected it | `kind`, `number`, `access`, `status`, `members` (how many); for a bot also `source_id`, `connect_code_id` and `connected_by` (the person who made the code) |
+| `conversation_updated` | whoever changed its title, access or status | the same without `members`, and `changed` (the names of the fields) |
+| `conversation_members_changed` | whoever changed the member list | `added`, `removed` and `role_changed` (user ids), `origin` (how the added ones came in: `person`) |
+| `conversation_deleted` | whoever deleted the chat | `kind`, `number`, `access`, `status` |
+| `conversation_passage_redacted` | the person who hid a message or a part of one | `number`, `passage_number`, `redaction_id`, `revision_id`, `whole`, `history_only`, `hidden_revisions` (a count) |
+| `conversation_source_created` | the administrator who added a [chat source](../integrations/chat-sources.md) | `kind`, `status`, `service_account_id`, `settings` |
+| `conversation_source_updated` | the administrator who changed one | the same, and `changed` (the names of the fields) |
+| `conversation_source_paused` | the administrator who paused one | the same as an update |
+| `conversation_connect_code_created` | the person or agent who made a connect code | `connect_code_id`, `access` |
+| `conversation_ingested` | the service account that sent messages | `source_id`, `kind`, `number`, `mode`, how many events of the call were `stored`, `updated`, `duplicate`, `stale`, `invalid` and `dropped`, and `totals` (the same counts since the chat was connected) |
+| `conversation_ingest_refused` | the account whose call was refused | `source_id`, `code` (`wrong_account`, `source_paused`, `module_off`, `ingest_not_permitted`, `conversation_paused` or `connect_code_invalid`), and the chat's `kind` and `number` when known |
+
+`conversation_ingested` and `conversation_ingest_refused` are written at most once a minute per source,
+chat, account and code. The next row counts the calls left out as `suppressed`; for sent messages the
+difference between the `totals` of two rows is everything stored between them.
+
+A change through an API key adds `api_key_id`, `agent_session_id`, and `on_behalf_of` or `autonomous`.
+No row holds a title, a name or a message.
+
 ### Meeting passage links
 
 | Event | Who acted | Details |

@@ -466,7 +466,21 @@ SURFACE_IDS = frozenset(s.id for s in SURFACES)
 
 
 #: Read routes in or next to the meetings area that serve no meeting content, with the reason.
+#: Chats hold no meeting content; their own privacy tests read and write every route as each reader.
+CHAT_REASON = "a chat, not a meeting: every route is swept in test_conversation_privacy.py"
+SOURCE_REASON = (
+    "a bot service's own calls about chats, which return no message: test_chat_sources.py, test_chat_ingest.py"
+)
 EXEMPT_READS: dict[tuple[str, str], str] = {
+    ("GET", "/api/v1/projects/{}/conversations/"): CHAT_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/passages/"): CHAT_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/revisions/"): CHAT_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/redactions/"): CHAT_REASON,
+    ("GET", "/api/v1/conversation-sources/"): SOURCE_REASON,
+    ("GET", "/api/v1/conversation-sources/{}/"): SOURCE_REASON,
+    ("GET", "/api/v1/conversation-sources/{}/chats/"): SOURCE_REASON,
+    ("GET", "/api/v1/conversation-sources/{}/chats/{}/cursor/"): SOURCE_REASON,
     ("GET", "/api/v1/projects/{project_key}/links/rebuild/status/"): "the same counts as links.stats, which is swept",
     ("GET", "/api/v1/admin/links/rebuild/status/"): "administrators only",
     ("GET", "/api/v1/admin/meeting-media/reprobe/"): "administrators only; an instance-wide count, no meeting data",

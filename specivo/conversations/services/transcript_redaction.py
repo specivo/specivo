@@ -261,6 +261,20 @@ async def redacted_numbers(session: AsyncSession, conversation: Conversation) ->
     return set(rows)
 
 
+async def is_redacted(session: AsyncSession, conversation: Conversation, number: int) -> bool:
+    """Whether a redaction of the conversation names passage *number*."""
+    found = await session.scalar(
+        select(PassageRedaction.id)
+        .where(
+            PassageRedaction.kind == conversation.kind,
+            PassageRedaction.conversation_id == conversation.id,
+            PassageRedaction.passage_number == number,
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
 async def number_in_history(session: AsyncSession, conversation: Conversation, number: int) -> bool:
     """Whether passage *number* ever existed in the conversation: some revision row names it."""
     found = await session.scalar(

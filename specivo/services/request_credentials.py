@@ -4,7 +4,7 @@ The auth dependency (``specivo.core.security.authenticate_request``) checks
 the credentials once, when the request starts. A request that then reads a
 long body (a meeting recording can take many minutes) checks them again
 before it stores anything, from fresh rows, with the same checks and the same
-answers (``transcript_access.recheck``):
+answers (:func:`recheck_caller`; ``transcript_access.recheck``):
 
 - **A browser session or a Bearer JWT**: the account may still sign in
   (``core.account_status.require_session_account``); the token's ``jti`` is
@@ -27,6 +27,8 @@ answers (``transcript_access.recheck``):
 The session (a shared advisory lock, the one revocation takes exclusively),
 the key and the account (``FOR SHARE``) stay locked until the request's
 transaction ends, so none can be revoked between the check and the commit.
+An API key caller that passes ``hold=False`` (chat ingest) reads them as fresh
+but unlocked: see :func:`recheck_caller`.
 The instance's SSO setting is not locked: switched on in those milliseconds,
 it applies from the next request.
 
@@ -47,13 +49,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.access_tokens import access_token_claims, request_access_token
 from specivo.core.account_status import require_session_account
 from specivo.core.client_ip import get_client_ip
-from specivo.core.exceptions import AppError
+from specivo.core.exceptions import AppError, UnauthorizedError
 from specivo.core.i18n import gettext as _
 from specivo.core.redis import SERVICE_BUSY
 from specivo.core.refused_credential import audit_refused_credential
 from specivo.core.security import is_access_token_revoked, token_revoked
 from specivo.models.auth import ApiKey
 from specivo.models.user import User
+from specivo.services import acting_principal
+from specivo.services.api_key_scope import activate_api_key_scope
 from specivo.services.api_key_service import check_key_usable, refused_api_key_id
 from specivo.services.security_audit_service import SecurityAuditService, current_request_info
 from specivo.services.session_service import SessionService
@@ -108,14 +112,17 @@ async def recheck_session(session: AsyncSession, user: User, request: Request | 
         raise
 
 
-async def recheck_api_key(session: AsyncSession, user: User, api_key_id: int, request: Request | None) -> ApiKey:
+async def recheck_api_key(
+    session: AsyncSession, user: User, api_key_id: int, request: Request | None, *, hold: bool = True
+) -> ApiKey:
     """The API key the request came with, read again; refused (401, or 403 as at the start) unless still usable.
 
     Without an HTTP request (an MCP call) the client address is the bound
     request context's, as the MCP key check reads it at the start.
     """
-    # FOR SHARE until the transaction ends: not revoked or narrowed between this check and the commit.
-    key = await session.get(ApiKey, api_key_id, populate_existing=True, with_for_update={"read": True})
+    # Held (FOR SHARE) until the transaction ends: not revoked or narrowed between this check and the commit.
+    lock = {"read": True} if hold else None
+    key = await session.get(ApiKey, api_key_id, populate_existing=True, with_for_update=lock)
     if key is None or key.user_id != user.id:
         # Deleted meanwhile: at the start an unknown key is ``api_key_invalid``, audited without an id.
         await _audit(session, "api_key_invalid", request)
@@ -128,3 +135,26 @@ async def recheck_api_key(session: AsyncSession, user: User, api_key_id: int, re
         # The start's answer, without the key id the refusal carries for the audit row only.
         raise AppError(code=exc.code, message=exc.message, status_code=exc.status_code) from None
     return key
+
+
+async def recheck_caller(session: AsyncSession, actor: User, request: Request | None, *, hold: bool = True) -> None:
+    """Refused unless the caller may still act as it signed in; the key's project limit is read again.
+
+    With *hold* the account and the key stay locked until the transaction
+    ends, so neither is deactivated between this check and the commit. An
+    account that makes many calls at once passes False: each sign-in may
+    write its time of use to both rows and would wait for the running call.
+    A key revoked in between then lets that one call finish.
+    """
+    lock = {"read": True} if hold else None
+    current = await session.get(User, actor.id, populate_existing=True, with_for_update=lock)
+    if current is None:
+        raise UnauthorizedError(_("Your account is not active."))
+    principal = acting_principal.principal_for(actor.id)
+    if principal is None or principal.api_key_id is None:
+        await recheck_session(session, current, request)
+        return
+    key = await recheck_api_key(session, current, principal.api_key_id, request, hold=hold)
+    await activate_api_key_scope(session, key)
+    # A service account may have been given another person to work for meanwhile.
+    await acting_principal.activate_checked(session, current, key, principal.agent_session_id)

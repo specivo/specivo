@@ -5,7 +5,7 @@ core rows (``project_id``, ``user_id``) are plain columns: no foreign key
 crosses between ``conv`` and ``public``, in either direction.
 
 ``conversations``
-    One container per meeting today (chats and mail later). ``number`` is per
+    One container per meeting or chat (mail later). ``number`` is per
     project and kind; a meeting's conversation takes the meeting's number, so
     ``meeting:ACME/12`` is conversation 12 of kind ``meeting``.
     ``passage_sequence`` is the last passage number handed out (numbers are
@@ -14,20 +14,30 @@ crosses between ``conv`` and ``public``, in either direction.
     Who may open a ``members`` conversation. For a meeting it mirrors the user
     participants (``member``) and the author (``owner``), origin
     ``meeting_roster``, written in the same transaction as every roster or
-    visibility change (``MeetingService.sync_conversation_access``).
+    visibility change (``MeetingService.sync_conversation_access``). A chat
+    owns its members (origin ``person``; ``services/chat_service.py``).
 ``project_counters``
     The next number per project and kind, for kinds without a core row.
 ``threads``
     A topic, a reply thread or a mail thread (used by chats, later).
 ``message_keys``
-    The idempotency ledger of external message ids (used by chat ingest,
-    later); hash partitioned by ``conversation_id`` into 16 parts.
+    The idempotency ledger of external message ids
+    (:mod:`~specivo.conversations.services.ingest`); hash partitioned by
+    ``conversation_id`` into 16 parts.
+
+A chat that a bot service feeds names its source and its id there
+(``source_id``, ``external_chat_id``); ``source_facts`` is what the source
+says about it (title, type, ``can_read_all``, member count), ``cursors`` the
+bot's own reading positions, ``ingest_totals`` how many events ended how
+since it was connected, and ``history_starts_at`` the time of the first
+message there can be: when the chat was connected, or its oldest message.
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -42,7 +52,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
@@ -58,7 +68,11 @@ ACCESS_PROJECT = "project"
 ACCESS_MEMBERS = "members"
 ACCESSES: tuple[str, ...] = (ACCESS_PROJECT, ACCESS_MEMBERS)
 
-STATUSES: tuple[str, ...] = ("pending", "active", "paused", "archived")
+STATUS_PENDING = "pending"
+STATUS_ACTIVE = "active"
+STATUS_PAUSED = "paused"
+STATUS_ARCHIVED = "archived"
+STATUSES: tuple[str, ...] = (STATUS_PENDING, STATUS_ACTIVE, STATUS_PAUSED, STATUS_ARCHIVED)
 
 ROLE_OWNER = "owner"
 ROLE_MEMBER = "member"
@@ -86,6 +100,7 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
         UniqueConstraint("project_id", "kind", "number", name="uq_conversations_project_kind_number"),
         # The target of the (conversation_id, kind) foreign keys of the passage tables.
         UniqueConstraint("id", "kind", name="uq_conversations_id_kind"),
+        UniqueConstraint("source_id", "external_chat_id", name="uq_conversations_source_chat"),
         CheckConstraint(in_list("kind", KINDS), name="ck_conversations_kind"),
         CheckConstraint(in_list("access", ACCESSES), name="ck_conversations_access"),
         CheckConstraint(in_list("status", STATUSES), name="ck_conversations_status"),
@@ -93,6 +108,7 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
         CheckConstraint("passage_sequence >= 0", name="ck_conversations_passage_sequence"),
         # Soft references (no foreign key): a core delete clears them by these (soft_references).
         Index("ix_conversations_author_id", "author_id", postgresql_where=text("author_id IS NOT NULL")),
+        Index("ix_conversations_client_id", "client_id", postgresql_where=text("client_id IS NOT NULL")),
         {"schema": SCHEMA},
     )
 
@@ -107,8 +123,24 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
     )
     status: Mapped[str] = mapped_column(String(8), nullable=False, default="active", server_default=text("'active'"))
     author_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The client a chat is held with, a soft reference; nothing writes it until clients exist.
+    client_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     passage_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.sources.id", name="fk_conversations_source"), nullable=True
+    )
+    external_chat_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source_facts: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    history_starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cursors: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    ingest_totals: Mapped[dict[str, int]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
 
     def __repr__(self) -> str:
         return f"<Conversation id={self.id} kind={self.kind} project_id={self.project_id} number={self.number}>"

@@ -49,6 +49,7 @@ from specivo.models.meeting_series import (
 )
 from specivo.models.notification import Notification
 from specivo.models.passage_link import PassageLink
+from tests.integration.leak_surfaces import CHAT_REASON, SOURCE_REASON
 from tests.integration.leak_world import CanaryWorld
 from tests.integration.meeting_world import call
 from tests.integration.passage_link_helpers import vtt
@@ -710,6 +711,17 @@ WRITES = tuple(sorted(WRITES, key=lambda case: _ORDER.index(case.id)))
 
 #: Write routes of the area that are not meeting writes, or have no agent path, with the reason.
 EXEMPT_WRITES: dict[tuple[str, str], str] = {
+    ("POST", "/api/v1/projects/{}/conversations/"): CHAT_REASON,
+    ("PATCH", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
+    ("DELETE", "/api/v1/projects/{}/conversations/chat/{}/"): CHAT_REASON,
+    ("PUT", "/api/v1/projects/{}/conversations/chat/{}/members/"): CHAT_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/passages/{}/redact/"): CHAT_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/connect-codes/"): SOURCE_REASON,
+    ("POST", "/api/v1/conversation-sources/"): SOURCE_REASON,
+    ("PATCH", "/api/v1/conversation-sources/{}/"): SOURCE_REASON,
+    ("PUT", "/api/v1/conversation-sources/{}/chats/{}/"): SOURCE_REASON,
+    ("PUT", "/api/v1/conversation-sources/{}/chats/{}/cursor/"): SOURCE_REASON,
+    ("POST", "/api/v1/conversation-sources/{}/chats/{}/events/"): SOURCE_REASON,
     (
         "POST",
         "/api/v1/admin/meeting-media/reprobe/",

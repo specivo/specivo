@@ -15,18 +15,22 @@ from specivo.conversations.models.passage import (
     PassageRevisionOriginal,
     Speaker,
 )
+from specivo.conversations.models.source import ConnectCode, IngestBatch, Source
 
 __all__ = [
+    "ConnectCode",
     "Conversation",
     "ConversationMember",
     "Excerpt",
     "ExcerptPart",
+    "IngestBatch",
     "MessageKey",
     "Passage",
     "PassageRedaction",
     "PassageRevision",
     "PassageRevisionOriginal",
     "ProjectCounter",
+    "Source",
     "Speaker",
     "Thread",
 ]
