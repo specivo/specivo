@@ -1,8 +1,8 @@
 """Issue mirroring follows later changes: link states, when it was turned on, repository renames.
 
 Create Date: 2026-12-27
-Revision ID: 0246
-Revises: 0235
+Revision ID: 0240
+Revises: 0239
 
 - ``mirrored_issues.link_state`` may also be ``transferred`` and
   ``deleted_on_forge``.
@@ -26,8 +26,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0246"
-down_revision = "0235"
+revision = "0240"
+down_revision = "0239"
 branch_labels = None
 depends_on = None
 
