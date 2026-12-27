@@ -73,7 +73,8 @@ then it takes over no other issues: not those left by a connection you removed, 
 transferred to it. Issues of a repository that was renamed while it was **disconnected** stay in
 Specivo, but are not followed again.
 
-Saving **any other** name connects a different repository: the issues of the old one stay, and are
+Save the new name only after the delivery log says *The repository was renamed*. Saving **any other**
+name, or the new one before GitHub has reported it, connects a different repository: the issues of the old one stay, and are
 followed again only when you connect the old one again.
 
 !!! note "Private repositories and public projects"
