@@ -80,7 +80,12 @@ async def react(batch: Batch, out: EventOut, event: ReactionEvent) -> EventOut:
     passage = await passage_of(batch, key)
     if passage is None:
         return dropped(out, REASON_EXPIRED)
-    speaker_id = await speaker_of(batch, event.sender)
+    retired = [former.speaker_id for former in batch.retired.get(event.sender.external_user_id, ())]
+    speaker_id = None
+    if retired:
+        speaker_id = await message_reactions.reacted(batch.session, passage, retired, event.emoji, event.occurred_at)
+    if speaker_id is None:
+        speaker_id = await speaker_of(batch, event.sender, event.occurred_at)
     changed = await message_reactions.react(
         batch.session, passage, speaker_id, event.emoji, active=event.action == "add", at=event.occurred_at
     )
@@ -90,7 +95,7 @@ async def react(batch: Batch, out: EventOut, event: ReactionEvent) -> EventOut:
 
 async def member(batch: Batch, out: EventOut, event: MemberEvent) -> EventOut:
     """Each time only moves forward, so the events give the same state in any order."""
-    speaker_id = await speaker_of(batch, event.sender)
+    speaker_id = await speaker_of(batch, event.sender, event.occurred_at)
     column = Speaker.joined_at if event.action == "joined" else Speaker.left_at
     moved = await batch.session.scalar(
         update(Speaker)

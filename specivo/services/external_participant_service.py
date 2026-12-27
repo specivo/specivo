@@ -16,7 +16,8 @@ participant list may name). A person is "in" a meeting as its participant or
 as the person a speaker of its transcript is mapped to; a meeting series
 counts like a meeting for its default participants, under the series' own
 visibility; a person only its speaker memory names is in use (kept, not
-editable by someone who may not open the series) but shown by no series. Changing or deleting
+editable by someone who may not open the series) but shown by no series. A chat
+one of whose speakers is mapped to the person counts like a meeting. Changing or deleting
 a person also needs every meeting they are in to be one the actor may open
 (:func:`editable_clause`); anything else is 404, like the meetings themselves.
 
@@ -151,15 +152,15 @@ def _series_uses(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
 
 
 def _in_use() -> ColumnElement[bool]:
-    """Whether any meeting or meeting series names the person."""
-    return or_(_uses(), _series_uses())
+    """Whether any meeting, meeting series or chat names the person."""
+    return or_(_uses(), _series_uses(), conversations.chat_speakers_naming(ExternalParticipant.id))
 
 
 async def visible_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
-    """The people *reader* may see: in no meeting or series, or in a meeting or as a series participant they may open.
+    """The people *reader* may see: named nowhere, or in a meeting, a chat or as a series participant they may open.
 
-    Someone listed only in meetings (or series) the reader may not open would
-    tell them who attends those, so they are left out like the meetings. A
+    Someone listed only in meetings, chats or series the reader may not open would
+    tell them who takes part in those, so they are left out like them. A
     series' speaker memory hides a person but never shows one: the label was
     mapped in a meeting that may be more restricted than the series, and the
     meeting's own rule decides who sees that mapping.
@@ -168,14 +169,23 @@ async def visible_clause(session: AsyncSession, reader: User) -> ColumnElement[b
         ~_in_use(),
         _uses(await visible_meetings_clause(session, reader)),
         _series_participant(await visible_series_clause(session, reader)),
+        conversations.chat_speakers_naming(ExternalParticipant.id, await _open_chats(session, reader)),
     )
 
 
 async def editable_clause(session: AsyncSession, reader: User) -> ColumnElement[bool]:
-    """The people *reader* may change: in no meeting or series (participant or memory) they may not open."""
+    """The people *reader* may change: in no meeting, chat or series (participant or memory) they may not open."""
     return and_(
         ~_uses(~await visible_meetings_clause(session, reader)),
         ~_series_uses(~await visible_series_clause(session, reader)),
+        ~conversations.chat_speakers_naming(ExternalParticipant.id, ~await _open_chats(session, reader)),
+    )
+
+
+async def _open_chats(session: AsyncSession, reader: User) -> ColumnElement[bool]:
+    """The chats and mail conversations *reader* may open."""
+    return await conversations.visible_conversations_clause(
+        session, reader, kinds=(conversations.KIND_CHAT, conversations.KIND_EMAIL)
     )
 
 
@@ -395,7 +405,7 @@ class ExternalParticipantService:
         return row
 
     async def delete(self, session: AsyncSession, row: ExternalParticipant) -> None:
-        """Delete a person in no meeting (participant or mapped speaker); else 409 ``external_participant_in_use``.
+        """Delete a person no meeting or chat names (participant, mapped speaker); 409 ``external_participant_in_use``.
 
         Refused rather than cascading, so deleting never changes meetings the
         actor may not open; the refusal names no meeting.
@@ -405,14 +415,14 @@ class ExternalParticipantService:
         if used:
             raise AppError(
                 code="external_participant_in_use",
-                message=_("This person takes part in meetings; remove them from those meetings first."),
+                message=_("This person takes part in meetings or conversations; remove them from those first."),
                 status_code=409,
             )
         await session.delete(row)
         await session.flush()
 
     async def prune_orphans(self, session: AsyncSession, project_id: int, ids: Sequence[int]) -> int:
-        """Delete those of *ids* that no meeting names any more; how many went.
+        """Delete those of *ids* that no meeting, series or chat names any more; how many went.
 
         Called when a restricted meeting is deleted or drops people from its
         participants (``MeetingService``), after that change is flushed: a

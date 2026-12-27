@@ -14,8 +14,10 @@ Members
     whose owners were deleted. A new member must be somebody the actor (and an
     agent's person) may name; a member they see as "Someone" cannot be named
     and stays. An agent may not leave out its own person (403, audited). A
-    member who was added another way (``verified_identity``) keeps that
-    origin. Being a member opens the chat only together with
+    member who was added another way (``verified_identity``,
+    :mod:`~specivo.conversations.services.chat_members`) keeps that origin
+    until somebody changes their role. Whoever is taken out here is not
+    added again by their verified link. Being a member opens the chat only together with
     ``view_conversations`` in the project. The author may open the chat
     also when they are no longer a member.
 Audit
@@ -63,7 +65,7 @@ from specivo.conversations.schemas.conversation import (
     MemberOut,
     MembersReplace,
 )
-from specivo.conversations.services import conversation_service
+from specivo.conversations.services import chat_members, conversation_service, identity_memory
 from specivo.conversations.services.passage_reads import escape_like
 from specivo.core.exceptions import ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -311,7 +313,11 @@ class ConversationService:
         readers = await access.reader_ids(session, chat)
         await self._audit(session, chat, actor, EVENT_CONVERSATION_DELETED, {})
         await ports.journal().changed(session, chat, actor, readers, ["deleted"])
+        guests = await identity_memory.named_in(session, chat.id)
+        if guests:
+            await ports.people().lock_external_changes(session, chat.project_id)
         await conversation_service.delete_conversation(session, chat.id)
+        await identity_memory.let_go(session, chat, guests)
 
     # ------------------------------------------------------------------
     # Members
@@ -360,9 +366,12 @@ class ConversationService:
             ids = [uid for uid, wanted in changes.role_changed.items() if wanted == role]
             if ids:
                 await session.execute(
-                    update(ConversationMember).where(mine, ConversationMember.user_id.in_(ids)).values(role=role)
+                    update(ConversationMember)
+                    .where(mine, ConversationMember.user_id.in_(ids))
+                    .values(role=role, origin=ORIGIN_PERSON)
                 )
         self._add(session, chat, changes.added, actor)
+        await chat_members.note_by_hand(session, chat, added=set(changes.added), removed=changes.removed)
         # The list is part of the conversation: its version moves, so a stale page's change is refused.
         chat.updated_at = func.now()
         await session.flush()

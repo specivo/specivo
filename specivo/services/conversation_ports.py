@@ -157,6 +157,9 @@ class CoreProjectAccess:
     async def require_write(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
         await acting_principal.require(session, actor, permission, project_id, [])
 
+    async def person_allows(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> bool:
+        return await acting_principal.person_refusal(session, actor, permission, project_id) is None
+
     async def audit_person_refusal(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
         principal = acting_principal.principal_for(actor.id)
         if principal is None or not principal.acts_for_someone_else:
@@ -203,6 +206,17 @@ async def _listable(session: AsyncSession, viewers: Sequence[User], *conditions:
     return where
 
 
+def _is_project_member(project_id: int, user_id: Any) -> ColumnElement[bool]:
+    """Whether *user_id* (a column) is a member of the project, by itself or through a group."""
+    direct = exists(select(Member.id).where(Member.project_id == project_id, Member.user_id == user_id))
+    via_group = exists(
+        select(Member.id)
+        .join(UserGroupMember, UserGroupMember.group_id == Member.group_id)
+        .where(Member.project_id == project_id, UserGroupMember.user_id == user_id)
+    )
+    return or_(direct, via_group)
+
+
 class CorePeople:
     """See the module docstring."""
 
@@ -216,12 +230,15 @@ class CorePeople:
     ) -> dict[int, ParticipantUserOut]:
         return await meeting_participants.actors_out(session, reader, project_id, user_ids)
 
-    async def lock_users(self, session: AsyncSession, user_ids: Iterable[int]) -> set[int]:
+    async def lock_users(self, session: AsyncSession, user_ids: Iterable[int], *, wait: bool = True) -> set[int]:
         wanted = sorted({int(uid) for uid in user_ids})
         if not wanted:
             return set()
         rows = await session.scalars(
-            select(User.id).where(User.id.in_(wanted)).order_by(User.id).with_for_update(key_share=True)
+            select(User.id)
+            .where(User.id.in_(wanted))
+            .order_by(User.id)
+            .with_for_update(read=True, key_share=True, skip_locked=not wait)
         )
         return set(rows)
 
@@ -251,6 +268,17 @@ class CorePeople:
         found = await session.scalar(select(User.id).where(*await _listable(session, viewers, condition)))
         return int(found) if found is not None else None
 
+    async def project_members(self, session: AsyncSession, project_id: int, user_ids: Iterable[int]) -> set[int]:
+        wanted = sorted(set(user_ids))
+        if not wanted:
+            return set()
+        rows = await session.scalars(
+            select(User.id).where(
+                User.id.in_(wanted), *await _listable(session, ()), _is_project_member(project_id, User.id)
+            )
+        )
+        return set(rows)
+
     async def user_candidates(
         self,
         session: AsyncSession,
@@ -260,14 +288,8 @@ class CorePeople:
         on_roster: conversations.RosterClause,
     ) -> list[conversations.Candidate]:
         is_participant = on_roster(User.id)
-        direct = exists(select(Member.id).where(Member.project_id == project_id, Member.user_id == User.id))
-        via_group = exists(
-            select(Member.id)
-            .join(UserGroupMember, UserGroupMember.group_id == Member.group_id)
-            .where(Member.project_id == project_id, UserGroupMember.user_id == User.id)
-        )
         named = or_(_collapsed(User.display_name).in_(names), func.lower(User.login).in_(names))
-        where = await _listable(session, viewers, or_(is_participant, direct, via_group), named)
+        where = await _listable(session, viewers, or_(is_participant, _is_project_member(project_id, User.id)), named)
         rows = await session.execute(
             select(User.id, User.login, User.display_name, is_participant).where(*where).order_by(User.id)
         )
@@ -285,8 +307,10 @@ class CorePeople:
         *,
         ids: set[int] | None = None,
         names: set[str] | None = None,
+        hold: bool = True,
     ) -> list[conversations.Candidate]:
-        await lock_guest_changes(session, project_id)
+        if hold:
+            await lock_guest_changes(session, project_id)
         is_participant = on_roster(ExternalParticipant.id)
         stmt = select(ExternalParticipant.id, ExternalParticipant.name, is_participant).where(
             ExternalParticipant.project_id == project_id
@@ -297,8 +321,19 @@ class CorePeople:
             stmt = stmt.where(func.lower(ExternalParticipant.name).in_(sorted(names)))
         for viewer in viewers:
             stmt = stmt.where(await visible_clause(session, viewer))
-        rows = await session.execute(key_share_locked(stmt.order_by(ExternalParticipant.id)))
+        stmt = stmt.order_by(ExternalParticipant.id)
+        rows = await session.execute(key_share_locked(stmt) if hold else stmt)
         return [conversations.Candidate(("external", eid), name, None, bool(p)) for eid, name, p in rows.all()]
+
+    async def hold_externals(self, session: AsyncSession, project_id: int, ids: Iterable[int]) -> set[int]:
+        await lock_guest_changes(session, project_id)
+        stmt = select(ExternalParticipant.id).where(
+            ExternalParticipant.project_id == project_id, ExternalParticipant.id.in_(sorted(set(ids)))
+        )
+        return set(await session.scalars(key_share_locked(stmt.order_by(ExternalParticipant.id))))
+
+    async def prune_externals(self, session: AsyncSession, project_id: int, ids: Sequence[int]) -> None:
+        await _externals.prune_orphans(session, project_id, ids)
 
     async def externals_by_ids(
         self, session: AsyncSession, project_id: int, ids: Sequence[int], actor: User

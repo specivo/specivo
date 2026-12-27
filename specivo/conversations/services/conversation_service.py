@@ -19,7 +19,7 @@ already decided that, in the same transaction.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import timedelta
 from typing import cast
 
@@ -36,6 +36,7 @@ from specivo.conversations.models.conversation import (
     ConversationMember,
     ProjectCounter,
 )
+from specivo.conversations.models.identity import IdentityMemory
 from specivo.conversations.models.passage import Passage
 from specivo.conversations.models.source import ConnectCode
 from specivo.core.exceptions import NotFoundError
@@ -104,6 +105,21 @@ async def lock(session: AsyncSession, conversation: Conversation) -> Conversatio
     return locked
 
 
+async def lock_many(session: AsyncSession, ids: Collection[int]) -> list[Conversation]:
+    """:func:`lock` for several conversations at once, in id order; those gone are left out."""
+    if not ids:
+        return []
+    await announce_write(session)
+    rows = await session.scalars(
+        select(Conversation)
+        .where(Conversation.id.in_(sorted(ids)))
+        .order_by(Conversation.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return list(rows)
+
+
 async def announce_write(session: AsyncSession) -> None:
     """``ROW EXCLUSIVE`` on ``conv.conversations``: what a writer of passages takes before anything else."""
     await session.execute(text(f"LOCK TABLE {SCHEMA}.conversations IN ROW EXCLUSIVE MODE"))
@@ -148,13 +164,14 @@ async def lock_project(session: AsyncSession, project_id: int) -> list[int]:
 
 
 async def purge_project(session: AsyncSession, project_id: int) -> int:
-    """Delete every conversation of *project_id*, its counters and connect codes; how many conversations went."""
+    """Delete every conversation of *project_id*, its counters, connect codes and memory; how many went."""
     result = await session.execute(
         delete(Conversation).where(Conversation.project_id == project_id).returning(Conversation.id)
     )
     gone = len(result.all())
     await session.execute(delete(ProjectCounter).where(ProjectCounter.project_id == project_id))
     await session.execute(delete(ConnectCode).where(ConnectCode.project_id == project_id))
+    await session.execute(delete(IdentityMemory).where(IdentityMemory.project_id == project_id))
     return gone
 
 

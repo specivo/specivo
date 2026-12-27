@@ -32,8 +32,12 @@ here (:func:`register_ports`).
   core rows that name them (the allowed join ``passage_link_order``).
 - **Hooks** core fills in: what core keeps on excerpts goes with them
   (``register_excerpts_removed``), passage links follow edits, the link check of a
-  replace import, the series memory of speakers (read before matching,
-  written on every hand mapping).
+  replace import, the memory of speakers (read before matching, written on
+  every hand mapping).
+- **People of chats**: the speakers of a chat and mapping them
+  (:mod:`~specivo.conversations.services.chat_people`), staff, client or bot
+  (:func:`speaker_roles`), whose the accounts of a source are
+  (:mod:`~specivo.conversations.services.chat_accounts`).
 - **Policies** of the kinds register here.
 - **Soft references**: what a core delete of a user, an API key, an agent
   session or an external participant does in ``conv``
@@ -112,6 +116,7 @@ from specivo.conversations.ports import (
     mark_core_loaded,
 )
 from specivo.conversations.ports import register as register_ports
+from specivo.conversations.services import chat_accounts, chat_people
 from specivo.conversations.services.chat_service import ConversationFilters, ConversationService
 from specivo.conversations.services.connect_codes import create as create_connect_code
 from specivo.conversations.services.conversation_service import (
@@ -159,6 +164,7 @@ from specivo.conversations.services.ingest_hooks import (
     register_after_ingest,
     register_retention_floor,
 )
+from specivo.conversations.services.link_codes import create as create_link_code
 from specivo.conversations.services.message_deletion import delete_message
 from specivo.conversations.services.message_list import MessageFilters, list_messages
 from specivo.conversations.services.message_list import redact as redact_message
@@ -187,6 +193,7 @@ from specivo.conversations.services.passage_hooks import (
 )
 from specivo.conversations.services.passage_reads import (
     PassageRef,
+    chat_speakers_naming,
     conversations_spoken_in,
     last_passage_ms,
     mapped_external_ids,
@@ -211,14 +218,14 @@ from specivo.conversations.services.source_chats import list_chats as list_sourc
 from specivo.conversations.services.source_chats import read_cursor, store_cursor
 from specivo.conversations.services.source_chats import upsert_chat as upsert_source_chat
 from specivo.conversations.services.source_service import SourceService
+from specivo.conversations.services.speaker_memory import register_memory
+from specivo.conversations.services.speaker_names import names_of_speakers
+from specivo.conversations.services.speaker_roles import speaker_roles
 from specivo.conversations.services.speaker_service import (
     MappingListener,
     OnMapped,
-    SeriesMemory,
     SpeakerService,
-    names_of_speakers,
     register_mapping_listener,
-    register_series_memory,
 )
 from specivo.conversations.services.transcript_redaction import (
     can_see_redacted,
@@ -339,7 +346,6 @@ __all__ = [
     "ProjectFacts",
     "RevisionReader",
     "RosterClause",
-    "SeriesMemory",
     "SpeakerService",
     "TargetItem",
     "Targets",
@@ -398,7 +404,12 @@ __all__ = [
     "register_ports",
     "register_reindex",
     "Written",
-    "register_series_memory",
+    "register_memory",
+    "speaker_roles",
+    "chat_accounts",
+    "chat_people",
+    "chat_speakers_naming",
+    "create_link_code",
     "remap_spans",
     "release_connection",
     "replace_members",

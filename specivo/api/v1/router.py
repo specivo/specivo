@@ -45,6 +45,7 @@ from specivo.api.v1.api_keys import router as api_keys_router
 from specivo.api.v1.attachments import router as attachments_router
 from specivo.api.v1.auth import router as auth_router
 from specivo.api.v1.calendar_feeds import router as calendar_feeds_router
+from specivo.api.v1.chat_accounts import router as chat_accounts_router
 from specivo.api.v1.concepts import router as concepts_router
 from specivo.api.v1.context_pack import router as context_pack_router
 from specivo.api.v1.conversation_sources import router as conversation_sources_router
@@ -121,6 +122,7 @@ api_router.include_router(sprints_router)
 api_router.include_router(meetings_router)
 api_router.include_router(conversations_router)
 api_router.include_router(conversation_sources_router)
+api_router.include_router(chat_accounts_router)
 api_router.include_router(decisions_router)
 api_router.include_router(knowledge_health_router)
 api_router.include_router(glossary_router)
