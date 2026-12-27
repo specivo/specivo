@@ -554,8 +554,8 @@ count is lost if its worker stops first; that is logged as a warning.
 
 | Event | Who | Details |
 |---|---|---|
-| `client_created` | the person or agent who added a [client](../integrations/chat-sources.md#clients) | `project_ids` |
-| `client_updated` | whoever changed one, brought it back from the archive or linked it to projects | `changed` (the names of the fields); for links also `linked`, `unlinked` and `dedicated` (project ids) |
+| `client_created` | the person or agent who added a [client](../integrations/chat-sources.md#clients) | `project_ids`, `home_project_id` |
+| `client_updated` | whoever changed one, brought it back from the archive, moved its home or linked it to projects | `changed` (the names of the fields); `home_project_id` when the home moved; for links also `linked`, `unlinked` and `dedicated` (project ids) |
 | `client_archived` | whoever archived one | `changed` |
 
 The rows name the client by its id only, never by name, and never hold its notes.

@@ -8,6 +8,9 @@ one such client. A chat names its client in ``conv.conversations.client_id``
 ``external_participants.client_id``; both count only while the client is linked
 to their project. A client is archived, never deleted, so its key is not reused.
 
+``home_project_id`` is the one of its projects whose client managers may change
+it. NULL once that project is deleted: then only administrators may.
+
 Who sees and changes clients: ``specivo.services.client_access``.
 """
 
@@ -46,6 +49,7 @@ class Client(Base, TimestampMixin, LockVersionMixin):
         UniqueConstraint("key", name="uq_clients_key"),
         CheckConstraint("length(btrim(name)) > 0", name="ck_clients_name"),
         Index("uq_clients_name", func.lower(text("name")), unique=True),
+        Index("ix_clients_home_project_id", "home_project_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -53,6 +57,9 @@ class Client(Base, TimestampMixin, LockVersionMixin):
     key: Mapped[str] = mapped_column(String(KEY_MAX), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    home_project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", name="clients_home_project_id_fkey", ondelete="SET NULL"), nullable=True
+    )
 
     def __repr__(self) -> str:
         return f"<Client id={self.id} key={self.key!r}>"

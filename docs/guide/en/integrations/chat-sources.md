@@ -119,8 +119,8 @@ curl -X POST https://specivo.example.com/api/v1/clients/ \
 |---|---|
 | `GET /api/v1/clients/` | The clients of all your projects. `q` searches the names, `archived=true` includes archived clients |
 | `GET /api/v1/projects/ACME/clients/` | The clients of one project |
-| `PATCH /api/v1/clients/{key}/` with `lock_version` | Change `name` or `notes`, or archive the client with `"archived": true` |
-| `PUT /api/v1/clients/{key}/projects/` with `lock_version` | Replace the client's projects. Projects you cannot see stay linked |
+| `PATCH /api/v1/clients/{key}/` with `lock_version` | Change `name`, `notes` or `home_project`, or archive the client with `"archived": true` |
+| `PUT /api/v1/clients/{key}/projects/` with `lock_version` | Replace the client's projects. The home project has to be in the list. Projects you cannot see stay linked |
 | `PATCH /api/v1/projects/ACME/conversations/chat/7/` with `client_id` and `lock_version` | Say which client a chat is held with; `null` takes the client off. This needs **Manage conversations** |
 | `PATCH /api/v1/projects/ACME/external-participants/{id}/` with `client_id` | Say which client a person without an account belongs to. This needs **Create and edit meetings** |
 
@@ -141,16 +141,27 @@ Everybody who can view a project's issues sees the names of its clients. In a pu
 every signed-in user. Visitors who are not signed in never see clients. The list does not tell whether
 there are chats with a client.
 
-Whoever can open a chat sees the name of its client. Only people who can manage the client read its notes.
+Whoever can open a chat sees the name of its client. Only an administrator sees every project of a client.
 
-To change a client you need **Manage clients** in one of its projects. To link or unlink a project you need
-it in that project too.
+### Who changes a client
 
-!!! note
-    A client is one shared record. Whoever manages clients in *any* of its projects can rename or archive it
-    and read its notes for all of them, also with an API key limited to that project. So link a client
-    to another project only if you trust the people who manage clients there. Only an administrator sees
-    every project of a client.
+A client is one shared record, and one of its projects is its **home project**. Only people with **Manage
+clients** in the home project, and administrators, can rename or archive the client, read its notes, and
+change its projects or its home. The other projects use the client: they can give it to their chats and
+people, but cannot change it or end the link.
+
+- The home is the first project you name when you add the client, or the one in `home_project`.
+- To link another project, or to change `dedicated` for it, you need **Manage clients** there too. To unlink
+  one, the permission in the home project is enough.
+- To move the home, set `home_project` to another project of the client. You need **Manage clients** in both.
+  The home project itself cannot be unlinked.
+- If you cannot see the home project, its name is not shown to you: `home_project` is `null` and `has_home`
+  is `true`.
+- While issue tracking is off in the home project, only an administrator can change the client.
+- **When the home project is deleted**, the client stays in its other projects, but only an administrator can
+  change it. `has_home` is then `false`, and `GET /api/v1/clients/?without_home=true` lists such clients, also
+  archived ones. The administrator sets a new `home_project`; if the client has no project left, they link
+  one first.
 
 ## Who is who in a chat
 

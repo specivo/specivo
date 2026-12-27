@@ -36,10 +36,13 @@ Key = Annotated[str, Field(min_length=1, max_length=KEY_MAX, pattern=r"^[a-z0-9]
 Notes = Annotated[str | None, Field(max_length=NOTES_MAX), AfterValidator(_notes)]
 
 
+ProjectKey = Annotated[str, Field(min_length=1, max_length=128)]
+
+
 class ClientProjectIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    key: str = Field(min_length=1, max_length=128, description="A project's key")
+    key: ProjectKey = Field(description="A project's key")
     dedicated: bool = Field(
         default=False, description="The project exists for this client alone, so all of its issues are the client's"
     )
@@ -63,6 +66,10 @@ class ClientCreate(BaseModel):
     key: Key | None = Field(default=None, description="For URLs; made from the name when left out. It never changes")
     notes: Notes = None
     projects: Projects
+    home_project: ProjectKey | None = Field(
+        default=None,
+        description="The one of ``projects`` whose client managers may change the client; the first when left out",
+    )
 
 
 class ClientUpdate(BaseModel):
@@ -74,17 +81,23 @@ class ClientUpdate(BaseModel):
     name: Name | None = None
     notes: Notes = None
     archived: bool | None = Field(default=None, description="true hides the client from lists and pickers")
+    home_project: ProjectKey | None = Field(
+        default=None, description="Another of the client's projects, where the caller may manage clients too"
+    )
 
     @model_validator(mode="after")
     def _required_stay_set(self) -> Self:
-        for name in ("name", "archived"):
+        for name in ("name", "archived", "home_project"):
             if name in self.model_fields_set and getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be cleared")
         return self
 
 
 class ClientProjectsReplace(BaseModel):
-    """``PUT /clients/{key}/projects/``: the whole new list. Projects the caller cannot see stay linked."""
+    """``PUT /clients/{key}/projects/``: the whole new list, with the home project.
+
+    Projects the caller cannot see stay linked.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -108,6 +121,10 @@ class ClientOut(BaseModel):
     can_manage: bool = Field(description="Whether the caller may change the client")
     archived_at: datetime | None
     projects: list[ClientProjectOut]
+    home_project: str | None = Field(
+        description="The project whose client managers may change the client, by key; null if the caller cannot see it"
+    )
+    has_home: bool = Field(description="false once the home project is deleted: only an administrator can change it")
     lock_version: int
     created_at: datetime
     updated_at: datetime

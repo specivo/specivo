@@ -108,7 +108,8 @@ async def test_every_issue_of_a_dedicated_project_the_reader_may_see(
 async def test_only_projects_and_chats_the_client_is_linked_to_count(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
-    made = await make_client(client, world, "Harbour Lines", who="manager", projects=both(world))
+    fields = {"projects": both(world), "home_project": world.other.key}
+    made = await make_client(client, world, "Harbour Lines", who="manager", **fields)
     await _chat_with(client, db_session, world, made["id"], "linked", access="project")
     assert await _subjects(db_session, world, made["id"], "manager") == {"linked subject"}
     assert await _subjects(db_session, world, made["id"], "manager", world.other) == set()

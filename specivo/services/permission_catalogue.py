@@ -118,7 +118,7 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
                 P.MANAGE_CLIENTS,
                 _l("Manage clients"),
                 _l(
-                    "Add clients, change and archive them, and link them to the project. "
+                    "Add clients, and change, archive and link those whose home is this project. "
                     "Anyone who can view the project's issues sees the names of its clients."
                 ),
             ),
