@@ -30,7 +30,7 @@ def test_every_permission_is_in_exactly_one_group() -> None:
     keys = [info.key for group in PERMISSION_GROUPS for info in group.permissions]
     assert len(keys) == len(set(keys))
     assert set(keys) == set(Permission)
-    assert len(CATALOGUE_ORDER) == len(Permission) == 38
+    assert len(CATALOGUE_ORDER) == len(Permission) == 39
 
 
 def test_group_keys_are_unique() -> None:
@@ -126,8 +126,8 @@ class TestNonMemberCeiling:
 def test_payload_shape() -> None:
     payload = catalogue_payload()
     # "Not used yet" permissions are listed but not counted.
-    assert sum(len(g["permissions"]) for g in payload["groups"]) == 38
-    assert payload["total"] == 34
+    assert sum(len(g["permissions"]) for g in payload["groups"]) == 39
+    assert payload["total"] == 35
     assert [g["key"] for g in payload["groups"]] == [
         "issues",
         "comments",
@@ -206,6 +206,14 @@ def test_manage_decisions_needs_view_issues_and_is_closed_to_non_members() -> No
     assert PERMISSION_MODULES[Permission.MANAGE_DECISIONS.value] == "issue_tracking"
     assert requires_closure(Permission.MANAGE_DECISIONS) == {Permission.VIEW_ISSUES}
     assert Permission.MANAGE_DECISIONS not in NON_MEMBER_ALLOWED
+
+
+def test_manage_clients_needs_view_issues_and_is_closed_to_non_members() -> None:
+    from specivo.services.permission_catalogue import PERMISSION_MODULES
+
+    assert PERMISSION_MODULES[Permission.MANAGE_CLIENTS.value] == "issue_tracking"
+    assert requires_closure(Permission.MANAGE_CLIENTS) == {Permission.VIEW_ISSUES}
+    assert Permission.MANAGE_CLIENTS not in NON_MEMBER_ALLOWED
 
 
 def test_manage_glossary_needs_view_wiki_and_is_closed_to_non_members() -> None:

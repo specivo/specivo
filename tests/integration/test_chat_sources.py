@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations.models.conversation import ConversationMember
 from specivo.conversations.models.source import ConnectCode, Source
 from specivo.conversations.services.one_time_codes import hash_code
+from specivo.models.client import Client, ClientProject
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
@@ -152,15 +153,42 @@ async def test_a_chat_without_a_code_is_not_connected_and_nothing_is_stored(
     assert await conversations_in(db_session, world) == before
 
 
+async def _client(db: AsyncSession, world: World) -> Client:
+    """A client of the project."""
+    made = Client(name="Harbour Lines", key="harbour-lines")
+    db.add(made)
+    await db.flush()
+    db.add(ClientProject(client_id=made.id, project_id=world.project.id))
+    await db.commit()
+    return made
+
+
+async def test_a_code_takes_only_a_client_the_project_still_has(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    source = await create_source(client, world)
+    harbour = await _client(db_session, world)
+    unknown = await call(
+        client, world, "author", "POST", f"{chats(world)}connect-codes/", json={"client_id": harbour.id + 1}
+    )
+    assert (unknown.status_code, unknown.json()["errors"][0]["field"]) == (422, "client_id")
+    assert await db_session.scalar(select(ConnectCode.id)) is None
+
+    code = await make_code(client, world, client_id=harbour.id)
+    harbour.archived_at = datetime.now(UTC)
+    await db_session.commit()
+    resp = await call(client, world, "bot", "PUT", chat_url(source), json={"title": "x", "connect_code": code})
+    assert resp.status_code == 201, resp.text
+    made = await conversation_of(db_session, source)
+    assert made is not None and made.client_id is None
+
+
 async def test_a_code_connects_a_chat_in_its_project_once(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
     source = await create_source(client, world)
-    code = await make_code(client, world, access="project")
-    row = await db_session.scalar(select(ConnectCode).where(ConnectCode.code_hash == hash_code(code)))
-    assert row is not None
-    row.client_id = 77  # what the client step will write
-    await db_session.commit()
+    harbour = await _client(db_session, world)
+    code = await make_code(client, world, access="project", client_id=harbour.id)
 
     body = {"title": "Harbour\u202e group", "type": "supergroup", "can_read_all": False, "member_count": 12}
     resp = await call(client, world, "bot", "PUT", chat_url(source), json={**body, "connect_code": code})
@@ -172,7 +200,7 @@ async def test_a_code_connects_a_chat_in_its_project_once(
     made = await conversation_of(db_session, source)
     assert made is not None
     assert shown["ref"] == f"chat:{world.project.key}/{made.number}"
-    assert (made.project_id, made.access, made.client_id) == (world.project.id, "project", 77)
+    assert (made.project_id, made.access, made.client_id) == (world.project.id, "project", harbour.id)
     assert made.author_id == world.user("author").id
     members = (
         await db_session.execute(

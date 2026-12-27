@@ -22,6 +22,7 @@ from specivo.models.auth import ApiKey, RefreshToken
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
 from specivo.models.billing_rate import BillingRate
 from specivo.models.calendar_feed import CalendarFeed
+from specivo.models.client import Client, ClientProject
 from specivo.models.concept import ConceptExtractionSource, ConceptMention, ConceptTerm, EntityConcept
 from specivo.models.credential import CredentialAuditLog, ExternalSystem, IssuedCredential
 from specivo.models.currency import Currency
@@ -185,6 +186,8 @@ __all__ = [
     "EntityConcept",
     "ConceptMention",
     "ConceptTerm",
+    "Client",
+    "ClientProject",
     "ConceptExtractionSource",
     "ProjectAiProvider",
     "ExchangeRate",

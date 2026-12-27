@@ -65,6 +65,7 @@ from specivo.conversations.schemas.conversation import (
     MemberOut,
     MembersReplace,
 )
+from specivo.conversations.schemas.people import ClientRefOut
 from specivo.conversations.services import (
     chat_members,
     conversation_service,
@@ -79,7 +80,7 @@ from specivo.core.i18n import gettext as _
 if TYPE_CHECKING:
     from specivo.models.user import User
 
-_FIELDS = ("title", "access", "status")
+_FIELDS = ("title", "access", "status", "client_id")
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +159,8 @@ class ConversationService:
             await access.visible_conversations_clause(session, reader, kinds=kinds),
         )
         if filters.client_id is not None:
+            if filters.client_id not in await ports.clients().refs(session, project_id, {filters.client_id}):
+                return [], 0
             stmt = stmt.where(Conversation.client_id == filters.client_id)
         if filters.status is not None:
             stmt = stmt.where(Conversation.status == filters.status)
@@ -189,9 +192,10 @@ class ConversationService:
         )
         authors = {c.author_id for c in conversations if c.author_id is not None}
         people = await ports.people().people_out(session, reader, authors)
+        clients = await _clients(session, conversations)
         return [
             ConversationListItem(
-                **_fields(c, project_key), author=_of(people, c.author_id), member_count=counts.get(c.id, 0)
+                **_fields(c, project_key, clients), author=_of(people, c.author_id), member_count=counts.get(c.id, 0)
             )
             for c in conversations
         ]
@@ -210,7 +214,7 @@ class ConversationService:
         named = {row.user_id for row in rows} | ({conversation.author_id} - {None})
         people = await ports.people().people_out(session, reader, cast("set[int]", named))
         return ConversationOut(
-            **_fields(conversation, project_key),
+            **_fields(conversation, project_key, await _clients(session, [conversation])),
             author=_of(people, conversation.author_id),
             member_count=len(rows),
             members=[
@@ -253,6 +257,8 @@ class ConversationService:
         chat = await access.recheck_under_lock(session, actor, access.MANAGE, conversation)
         _check_version(chat, data.lock_version)
         wanted = {name: getattr(data, name) for name in _FIELDS if name in data.model_fields_set}
+        if data.client_id is not None:
+            await require_client(session, actor, chat.project_id, data.client_id, chat.client_id)
         changed = [name for name, value in wanted.items() if getattr(chat, name) != value]
         if not changed:
             return chat
@@ -410,7 +416,24 @@ def _of(people: Mapping[int, Any], user_id: int | None) -> Any:
     return people.get(user_id) if user_id is not None else None
 
 
-def _fields(conversation: Conversation, project_key: str) -> dict[str, Any]:
+async def require_client(
+    session: AsyncSession, actor: User, project_id: int, client_id: int, current: int | None = None
+) -> None:
+    """422 unless *actor* may give a chat of the project this client; says the same whatever is wrong with it."""
+    if not await ports.clients().may_choose(session, actor, project_id, client_id, current):
+        raise ValidationError(_("This is not a client of the project"), field="client_id")
+
+
+async def _clients(session: AsyncSession, conversations: Sequence[Conversation]) -> dict[int, ClientRefOut]:
+    """The clients of *conversations*, all of one project, by conversation; a client unlinked since is left out."""
+    named = {c.id: c.client_id for c in conversations if c.client_id is not None}
+    if not named:
+        return {}
+    refs = await ports.clients().refs(session, conversations[0].project_id, named.values())
+    return {cid: refs[client_id] for cid, client_id in named.items() if client_id in refs}
+
+
+def _fields(conversation: Conversation, project_key: str, clients: Mapping[int, ClientRefOut]) -> dict[str, Any]:
     return {
         "ref": access.format_ref(conversation.kind, project_key, conversation.number),
         "kind": conversation.kind,
@@ -418,7 +441,7 @@ def _fields(conversation: Conversation, project_key: str) -> dict[str, Any]:
         "title": conversation.title,
         "access": conversation.access,
         "status": conversation.status,
-        "client_id": conversation.client_id,
+        "client": clients.get(conversation.id),
         "last_message_at": conversation.last_message_at,
         "lock_version": conversation.lock_version,
         "created_at": conversation.created_at,

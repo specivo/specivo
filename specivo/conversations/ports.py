@@ -1,4 +1,4 @@
-"""What conversations need from core, as five ports: the only way this package asks core anything.
+"""What conversations need from core, as six ports: the only way this package asks core anything.
 
 The package never imports a core model (other than the shared base) or a
 core service; it asks through these protocols, which core implements in
@@ -27,6 +27,9 @@ become remote; nothing else crosses.
 :class:`ProjectFacts`
     Key, time zone, search language and working hours of projects; a project
     missing from the answer is gone.
+:class:`Clients`
+    The clients of a project: what a chat shows of its client, and whether an
+    actor may give a chat one.
 :class:`Journal`
     The audit log and the live events: what happened to a conversation that
     owns itself (a chat), and to the sources that feed them, in ids and
@@ -48,7 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 if TYPE_CHECKING:
-    from specivo.conversations.schemas.people import ExternalParticipantOut, ParticipantUserOut
+    from specivo.conversations.schemas.people import ClientRefOut, ExternalParticipantOut, ParticipantUserOut
     from specivo.models.user import User
 
 #: ``("user", id)`` or ``("external", id)``.
@@ -363,6 +366,20 @@ class ProjectFacts(Protocol):
         ...
 
 
+class Clients(Protocol):
+    """See the module docstring."""
+
+    async def refs(self, session: AsyncSession, project_id: int, client_ids: Iterable[int]) -> dict[int, ClientRefOut]:
+        """Those of *client_ids* that are clients of the project now, by id; for readers who may open the chat."""
+        ...
+
+    async def may_choose(
+        self, session: AsyncSession, actor: User, project_id: int, client_id: int, current: int | None = None
+    ) -> bool:
+        """Whether *actor* (and an agent's person) sees it as a client of the project, not archived or *current*."""
+        ...
+
+
 class Journal(Protocol):
     """See the module docstring."""
 
@@ -420,6 +437,7 @@ class _Registry:
     targets: Targets | None = None
     facts: ProjectFacts | None = None
     journal: Journal | None = None
+    clients: Clients | None = None
 
 
 _registry = _Registry()
@@ -440,6 +458,7 @@ def register(
     targets: Targets | None = None,
     facts: ProjectFacts | None = None,
     journal: Journal | None = None,
+    clients: Clients | None = None,
 ) -> None:
     """Install the implementations given (the others stay)."""
     if access is not None:
@@ -452,6 +471,8 @@ def register(
         _registry.facts = facts
     if journal is not None:
         _registry.journal = journal
+    if clients is not None:
+        _registry.clients = clients
 
 
 @contextmanager
@@ -462,17 +483,18 @@ def override(
     targets: Targets | None = None,
     facts: ProjectFacts | None = None,
     journal: Journal | None = None,
+    clients: Clients | None = None,
 ) -> Iterator[None]:
     """Use the given implementations inside the block (tests), then restore the previous ones."""
     ensure_core()
     saved = replace(_registry)
-    register(access=access, people=people, targets=targets, facts=facts, journal=journal)
+    register(access=access, people=people, targets=targets, facts=facts, journal=journal, clients=clients)
     try:
         yield
     finally:
         _registry.access, _registry.people = saved.access, saved.people
         _registry.targets, _registry.facts = saved.targets, saved.facts
-        _registry.journal = saved.journal
+        _registry.journal, _registry.clients = saved.journal, saved.clients
 
 
 def ensure_core() -> None:
@@ -515,3 +537,8 @@ def facts() -> ProjectFacts:
 def journal() -> Journal:
     ensure_core()
     return _required(_registry.journal, "journal")
+
+
+def clients() -> Clients:
+    ensure_core()
+    return _required(_registry.clients, "clients")

@@ -723,6 +723,7 @@ EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ("PUT", "/api/v1/conversation-sources/{}/links/{}/"): PEOPLE_REASON,
     ("DELETE", "/api/v1/conversation-sources/{}/links/{}/"): PEOPLE_REASON,
     ("POST", "/api/v1/conversation-sources/{}/links/"): PEOPLE_REASON,
+    ("POST", "/api/v1/conversation-sources/{}/links/check/"): PEOPLE_REASON,
     ("POST", "/api/v1/projects/{}/conversations/connect-codes/"): SOURCE_REASON,
     ("POST", "/api/v1/conversation-sources/"): SOURCE_REASON,
     ("PATCH", "/api/v1/conversation-sources/{}/"): SOURCE_REASON,

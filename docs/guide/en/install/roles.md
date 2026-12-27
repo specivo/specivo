@@ -79,6 +79,7 @@ that ticks or unticks the whole group.
 | | **Make issues private** | Mark issues as private, so only their author and assignee (and administrators) can see them |
 | | **View private issues of others** | See private issues you do not own. It works only while the role shows all issues: a role that shows only your own issues still sees only those. The Manager role has it; the Non member role cannot get it. Anyone who can manage members can give it, by giving a member a role that has it |
 | | **Manage issue relations** | Add and remove links between issues, such as blocks or relates to |
+| | **Manage clients** | Add [clients](../integrations/chat-sources.md#clients), change and archive them, link them to the project and read their notes. Anyone who can view the project's issues sees the names of its clients |
 | | **Manage subtasks** | Not used yet; changing an issue's parent is covered by *Edit issues* |
 | Comments | **Add comments** | Write comments on issues |
 | | **Edit own comments** | Edit your own comments, and add and remove their attachments |

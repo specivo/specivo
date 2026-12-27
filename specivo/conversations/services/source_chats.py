@@ -195,7 +195,9 @@ async def _create(
     chat.source_id = source.id
     chat.external_chat_id = external_chat_id
     chat.source_facts = facts
-    chat.client_id = code.client_id
+    if code.client_id is not None:
+        client = (await ports.clients().refs(session, code.project_id, {code.client_id})).get(code.client_id)
+        chat.client_id = client.id if client is not None and not client.archived else None
     chat.history_starts_at = now
     session.add(
         ConversationMember(

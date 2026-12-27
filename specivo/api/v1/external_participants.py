@@ -19,8 +19,8 @@ from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.common import PaginatedResponse
-from specivo.schemas.meeting import ExternalParticipantCreate, ExternalParticipantOut, ExternalParticipantUpdate
-from specivo.services.external_participant_service import SEARCH_LIMIT_MAX, ExternalParticipantService
+from specivo.schemas.meeting import ExternalParticipantCreate, ExternalParticipantUpdate, ExternalPersonOut
+from specivo.services.external_participant_service import SEARCH_LIMIT_MAX, ExternalParticipantService, directory_out
 from specivo.services.meeting_access import guard, require_access
 from specivo.services.permission_service import Permission
 from specivo.services.project_service import ProjectService
@@ -40,7 +40,7 @@ async def _project(db: AsyncSession, project_key: str, user: User, permission: P
     return project
 
 
-@router.get(f"{_BASE}/", response_model=PaginatedResponse[ExternalParticipantOut])
+@router.get(f"{_BASE}/", response_model=PaginatedResponse[ExternalPersonOut])
 async def list_external_participants(
     project_key: str,
     request: Request,
@@ -49,39 +49,40 @@ async def list_external_participants(
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=SEARCH_LIMIT_MAX),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> PaginatedResponse[ExternalParticipantOut]:
+) -> PaginatedResponse[ExternalPersonOut]:
     project = await _project(db, project_key, current_user, Permission.VIEW_MEETINGS, request)
     rows, total = await _service.list_for_project(db, project.id, current_user, q, offset, limit)
-    items = [ExternalParticipantOut.model_validate(row) for row in rows]
-    return PaginatedResponse[ExternalParticipantOut](total_count=total, offset=offset, limit=limit, items=items)
+    items = await directory_out(db, project.id, rows, current_user)
+    return PaginatedResponse[ExternalPersonOut](total_count=total, offset=offset, limit=limit, items=items)
 
 
-@router.post(f"{_BASE}/", response_model=ExternalParticipantOut, status_code=status.HTTP_201_CREATED)
+@router.post(f"{_BASE}/", response_model=ExternalPersonOut, status_code=status.HTTP_201_CREATED)
 async def create_external_participant(
     project_key: str,
     data: ExternalParticipantCreate,
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> ExternalParticipantOut:
+) -> ExternalPersonOut:
     project = await _project(db, project_key, current_user, Permission.MANAGE_MEETINGS, request)
     row = await _service.create(db, project.id, data, current_user)
-    return ExternalParticipantOut.model_validate(row)
+    return (await directory_out(db, project.id, [row], current_user))[0]
 
 
-@router.get(f"{_BASE}/{{participant_id}}/", response_model=ExternalParticipantOut)
+@router.get(f"{_BASE}/{{participant_id}}/", response_model=ExternalPersonOut)
 async def get_external_participant(
     project_key: str,
     participant_id: int,
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> ExternalParticipantOut:
+) -> ExternalPersonOut:
     project = await _project(db, project_key, current_user, Permission.VIEW_MEETINGS, request)
-    return ExternalParticipantOut.model_validate(await _service.get(db, project.id, participant_id, current_user))
+    row = await _service.get(db, project.id, participant_id, current_user)
+    return (await directory_out(db, project.id, [row], current_user))[0]
 
 
-@router.patch(f"{_BASE}/{{participant_id}}/", response_model=ExternalParticipantOut)
+@router.patch(f"{_BASE}/{{participant_id}}/", response_model=ExternalPersonOut)
 async def update_external_participant(
     project_key: str,
     participant_id: int,
@@ -89,10 +90,10 @@ async def update_external_participant(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
-) -> ExternalParticipantOut:
+) -> ExternalPersonOut:
     project = await _project(db, project_key, current_user, Permission.MANAGE_MEETINGS, request)
     row = await _service.change(db, project.id, participant_id, data, current_user)
-    return ExternalParticipantOut.model_validate(row)
+    return (await directory_out(db, project.id, [row], current_user))[0]
 
 
 @router.delete(f"{_BASE}/{{participant_id}}/", status_code=status.HTTP_204_NO_CONTENT)
