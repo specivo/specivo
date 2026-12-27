@@ -11,7 +11,8 @@
 - ``issue_mirror_workflow``: what the workflow lets ``$git`` change on
   mirrored issues (:func:`workflow_data`), so the form can say which rules
   it would refuse;
-- ``issue_mirror_default_priority_id``: the priority without a rule.
+- ``issue_mirror_default_priority_id``: the priority without a rule,
+  None while no priority is active.
 
 The tab requires ``manage_project``; the people listed are the ones a
 manager of the project already put in its settings, and only those the
@@ -76,14 +77,14 @@ async def page_data(session: AsyncSession, integrations: list[RepositoryIntegrat
 
 async def _rules_data(session: AsyncSession, integrations: list[RepositoryIntegration]) -> dict[str, Any]:
     """What only the form of the rules needs; no query while no connected repository can be mirrored."""
-    from specivo.services.issue_priorities import default_priority_id
+    from specivo.services.issue_priorities import find_default_priority_id
 
     project_id = next((i.project_id for i in integrations if i.provider in MIRROR_PROVIDERS), None)
     if project_id is None:
         return {"issue_mirror_workflow": None, "issue_mirror_default_priority_id": None}
     return {
         "issue_mirror_workflow": await workflow_data(session, project_id),
-        "issue_mirror_default_priority_id": await default_priority_id(session),
+        "issue_mirror_default_priority_id": await find_default_priority_id(session),
     }
 
 
