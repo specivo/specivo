@@ -731,6 +731,21 @@ class TestQueries:
         assert result is not None and result.status == "processed"
         assert len(statements) == self._STATEMENTS, f"{len(statements)}\n" + "\n".join(statements)
 
+    @pytest.mark.usefixtures("queued")
+    async def test_the_hook_answers_an_issue_with_the_statements_of_a_push(self, client, db_session, mirror):
+        integration = await connect(client, db_session, mirror)
+        counts = []
+        push = push_payload("github", [commit("a", "No refs")])
+        for event, payload in (("push", push), ("issues", issues_payload())):
+            await db_session.commit()
+            db_session.expire_all()
+            await db_session.refresh(integration)
+            with recorded_statements(db_session) as statements:
+                resp = await post_issue(client, mirror, integration, payload, event=event)
+            assert resp.status_code == 202, resp.text
+            counts.append(len(statements))
+        assert counts[0] == counts[1], counts
+
     @pytest.mark.usefixtures("pinned_lookup_cache")
     async def test_mirroring_costs_little_over_a_plain_create(self, client, db_session, mirror, queued):
         from specivo.schemas.issue import IssueCreate

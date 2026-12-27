@@ -183,11 +183,15 @@ class Load:
         await self._until(empty, "the queue to run empty")
         await asyncio.sleep(1)
 
+    async def _warm_up(self) -> None:
+        """The first tasks of a worker process import the application."""
+        await self._burst([self.other] * 4)
+        await self.idle()
+
     # -- the bursts ---------------------------------------------------------
 
     async def bursts(self) -> dict[str, Any]:
-        await self._burst([self.other] * 4)  # the first tasks of a worker process import the application
-        await self.idle()
+        await self._warm_up()
         one = await self._burst([self.big] * BURST)
         await self.idle()
         many = self.repositories[1:]
@@ -199,6 +203,7 @@ class Load:
 
     async def backlog(self) -> dict[str, Any]:
         """A thousand new issues of the big repository due at once, with 60 an hour allowed."""
+        await self._warm_up()
         page_before = await self._page()
         alone = [(await self._burst([self.other]))["to_issue_s"]["max"] for _ in range(5)]
         await self._add_backlog()
@@ -300,9 +305,10 @@ class Load:
 async def run(engine: AsyncEngine, repositories: list[Repository]) -> dict[str, Any]:
     async with _app() as client:
         load = Load(engine, client, repositories)
-        with _worker(_NO_LIMIT):
-            result = await load.bursts()
+        # The backlog first: the bursts spend the hourly budget it is about.
         with _worker("60"):
-            result["backlog"] = await load.backlog()
+            backlog = await load.backlog()
+        with _worker(_NO_LIMIT):
+            result = {**await load.bursts(), "backlog": backlog}
         await load.valkey.aclose()
     return {"celery_workers": WORKERS, **result}

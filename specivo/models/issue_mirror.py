@@ -66,6 +66,8 @@ class MirroredIssue(Base, TimestampMixin):
         Index("ix_mirrored_issues_integration_id", "integration_id"),
         # Search finds a linked issue by its forge number ("#8", "GitHub #8").
         Index("ix_mirrored_issues_external_number", "external_number", postgresql_where=text("issue_id IS NOT NULL")),
+        # The marks of a repository, taken back when it is replaced (issue_mirror.settings.restart).
+        Index("ix_mirrored_issues_without_issue", "project_id", postgresql_where=text("issue_id IS NULL")),
         CheckConstraint(
             "link_state IN ('linked', 'issue_deleted', 'transferred', 'deleted_on_forge')",
             name="ck_mirrored_issues_link_state",

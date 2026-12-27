@@ -156,6 +156,33 @@ project (`spv-bench`) and its database container (`spv-bench-bench-db-1`) are fi
 `BENCH_DATABASE_URL` points the bench at another database (then `--cold restart` is refused:
 it restarts the stack's container; use `--cold discard`).
 
+## The load check of issue mirroring
+
+`make bench-mirror` checks the webhook path on a dataset of its own, so it needs an empty bench
+database (`make bench-down && make bench-up`; run again on its own data, it reuses it):
+
+- 21 projects with a connected repository each, 100,000 mirrored issues, 50,000 copied comments
+  and 100,000 rows of the delivery log. The first repository has half of everything.
+- **A backlog:** 1,000 new issues of the first repository are due at once and 60 an hour may be
+  mirrored. After each sweep an issue of another repository arrives; the run reports how long it
+  took, the time of each sweep, and the page of the repositories with and without the backlog.
+  Then the whole backlog is queued in one go, which the sweeper never does.
+- **Bursts:** 100 deliveries for one project, and 100 spread over 20 projects, 20 under way at a
+  time: the time to the answer and the time to the issue.
+- **Plans:** every code path that reads or writes the mirror's tables runs once, and each
+  statement on them is explained with `ANALYZE` and rolled back.
+
+The app runs with two processes, the Celery worker too (`BENCH_CELERY_WORKERS`). There is no
+beat: the run plays the sweeper itself. It exits with 1 when a statement reads a whole table for
+less than a fifth of its rows, or when an issue of another repository takes longer than 30
+seconds behind the backlog.
+
+```bash
+sh -c 'make bench-up && make bench-mirror; make bench-down'
+make bench-mirror ARGS='--plans-only --out bench/results/mirror.json'
+make bench-mirror ARGS='--links 2000 --deliveries 2000'    # a quick trial
+```
+
 ## What the runner measures
 
 Each scenario calls the real service functions (`SearchService.search`,
