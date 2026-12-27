@@ -196,7 +196,11 @@ async def delete_chat(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = DB_SESSION,
 ) -> Response:
-    """Delete the chat with its messages, history and redactions, for good."""
+    """Delete the chat with its messages, history and redactions, for good.
+
+    When text of it is hidden and not purged: only a global or project
+    administrator signed in in a browser (403), as for a purge.
+    """
     _project, chat = await find_chat(
         db, project_key, number, current_user, Permission.DELETE_CONVERSATIONS, request=request
     )

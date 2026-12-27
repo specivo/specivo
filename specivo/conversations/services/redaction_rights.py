@@ -1,4 +1,4 @@
-"""Who may destroy what a redaction keeps: the one check of a purge, and of deleting a message that has one."""
+"""Who may destroy what a redaction keeps: the one check of a purge, and of deleting a message or chat that has one."""
 
 from __future__ import annotations
 

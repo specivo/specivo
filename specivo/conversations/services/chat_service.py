@@ -65,7 +65,13 @@ from specivo.conversations.schemas.conversation import (
     MemberOut,
     MembersReplace,
 )
-from specivo.conversations.services import chat_members, conversation_service, identity_memory
+from specivo.conversations.services import (
+    chat_members,
+    conversation_service,
+    identity_memory,
+    redaction_rights,
+    transcript_redaction,
+)
 from specivo.conversations.services.passage_reads import escape_like
 from specivo.core.exceptions import ConflictError, ValidationError
 from specivo.core.i18n import gettext as _
@@ -307,9 +313,15 @@ class ConversationService:
         return chat
 
     async def delete(self, session: AsyncSession, conversation: Conversation, actor: User) -> None:
-        """Delete the chat with its messages, history, redactions and members, for good."""
+        """Delete the chat with its messages, history, redactions and members, for good.
+
+        When text of it is hidden and not purged, only who may purge that (403): the words kept for
+        administrators go too. Deleting the project asks nobody again and takes its chats along.
+        """
         await access.guard(session, actor, access.DELETE, conversation.project_id, conversation=conversation)
         chat = await access.recheck_under_lock(session, actor, access.DELETE, conversation)
+        if await transcript_redaction.keeps_hidden_text(session, chat):
+            await redaction_rights.require_purge(session, actor, chat.project_id)
         readers = await access.reader_ids(session, chat)
         await self._audit(session, chat, actor, EVENT_CONVERSATION_DELETED, {})
         await ports.journal().changed(session, chat, actor, readers, ["deleted"])
