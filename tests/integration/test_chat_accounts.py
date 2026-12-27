@@ -234,6 +234,25 @@ async def test_a_check_is_refused_as_linking_is(client: AsyncClient, db_session:
     assert await _audit(db_session, "chat_link_code_checked") == []
 
 
+async def test_a_check_needs_an_active_source_and_user_and_cleans_the_name(
+    client: AsyncClient, db_session: AsyncSession, world: World
+) -> None:
+    source = await create_source(client, world)
+    code = await link_code(client, world, "member")
+    member = await db_session.get_one(User, world.user("member").id)
+    member.display_name = "Dana\n\u202eWong"
+    await db_session.commit()
+    checked = await check_code(client, world, source, STAFF, code)
+    assert checked.json() == {"user_display_name": "Dana Wong"}
+    member.status = "locked"
+    await db_session.commit()
+    assert (await check_code(client, world, source, STAFF, code)).status_code == 422
+    body = {"lock_version": source["lock_version"], "status": "paused"}
+    await call(client, world, "admin", "PATCH", f"{SOURCES}{source['id']}/", json=body)
+    paused = await check_code(client, world, source, STAFF, code)
+    assert (paused.status_code, paused.json()["errors"][0]["code"]) == (409, "source_paused")
+
+
 async def test_checks_and_links_share_one_limit(client: AsyncClient, world: World) -> None:
     source = await create_source(client, world)
     for _n in range(15):

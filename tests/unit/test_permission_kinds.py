@@ -48,6 +48,7 @@ def test_the_writes_that_gate_reads_are_the_reviewed_ones() -> None:
         Permission.DELETE_WIKI_PAGES,
         Permission.MANAGE_RECURRING_TASKS,
         Permission.MANAGE_GLOSSARY,
+        Permission.MANAGE_CLIENTS,
         Permission.ADD_ISSUES,
         Permission.MANAGE_MEETINGS,
     }

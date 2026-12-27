@@ -17,6 +17,7 @@ from specivo.conversations.models.passage import Passage
 from specivo.conversations.schemas.conversation import ConversationCreate, ConversationUpdate, MembersReplace
 from specivo.conversations.schemas.transcript_review import PassageEditIn
 from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
+from specivo.models.client import Client, ClientProject
 from specivo.models.passage_link import PassageLink
 from specivo.models.project import Project
 from specivo.models.security_audit import SecurityAuditLog
@@ -495,7 +496,11 @@ async def test_the_list_filters_and_orders_by_activity(
     rows[0].last_message_at = datetime(2026, 12, 3, 20, 0, tzinfo=UTC)
     rows[1].last_message_at = datetime(2026, 12, 2, 5, 0, tzinfo=UTC)
     rows[2].last_message_at = datetime(2026, 12, 5, 5, 0, tzinfo=UTC)
-    rows[1].client_id, rows[2].status = 41, "paused"
+    harbour = Client(name="Harbour Lines", key="harbour-lines")
+    db_session.add(harbour)
+    await db_session.flush()
+    db_session.add(ClientProject(client_id=harbour.id, project_id=world.project.id))
+    rows[1].client_id, rows[2].status = harbour.id, "paused"
     db_session.add(Conversation(kind="email", project_id=world.project.id, number=1, title="Mail", access="project"))
     world.user("author").timezone = "Asia/Bangkok"
     await db_session.commit()
@@ -511,7 +516,8 @@ async def test_the_list_filters_and_orders_by_activity(
     assert set(await _titles()) == {"Gamma", "Alpha", "100% beta", "Mail"}
     assert await _titles(**{"from": "2026-12-04", "to": "2026-12-04"}) == ["Alpha"]
     assert await _titles(kind="chat", to="2026-12-03") == ["100% beta"]
-    assert await _titles(client=41) == ["100% beta"]
+    assert await _titles(client=harbour.id) == ["100% beta"]
+    assert await _titles(client=harbour.id + 1) == []
     assert await _titles(status="paused") == ["Gamma"]
     assert await _titles(q="0%") == ["100% beta"]
     assert await _titles(q="_") == []
