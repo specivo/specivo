@@ -22,6 +22,7 @@ from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.services.api_key_service import ApiKeyService
 from specivo.services.permission_service import clear_role_cache
+from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.issue import IssueFactory
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting, join
 from tests.integration.passage_link_helpers import RuleRuns, import_transcript, passages
@@ -85,11 +86,11 @@ async def _rule_links(db: AsyncSession) -> dict[int, PassageLink]:
 
 async def _audit_rows(db: AsyncSession, event: str = ADDED) -> list[SecurityAuditLog]:
     stmt = select(SecurityAuditLog).where(SecurityAuditLog.event_type == event).order_by(SecurityAuditLog.id)
-    return list((await db.execute(stmt)).scalars())
+    return list((await db.execute(only_own_audit_rows(stmt))).scalars())
 
 
 async def _audit_count(db: AsyncSession) -> int:
-    return int(await db.scalar(select(func.count()).select_from(SecurityAuditLog)) or 0)
+    return int(await db.scalar(only_own_audit_rows(select(func.count()).select_from(SecurityAuditLog))) or 0)
 
 
 async def _edit(client: AsyncClient, w: World, who: str, number: int, text: str) -> None:
