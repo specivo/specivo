@@ -26,7 +26,7 @@ The link row is locked first, then the issue. What an event may do:
   comment and the status stays.
 - **People are told of a limited number of these an hour** (:mod:`.quiet`).
 - **Deletion marks the link** and adds a comment; the Specivo issue stays, and
-  no later event changes it (:func:`_too_late`).
+  no later event changes it (:func:`_lock_in_time`).
   Of an issue never mirrored only the forge id is kept (:func:`~.work.mark`).
 
 Edits go through ``IssueService`` as ``$git``, with the same text treatment
@@ -287,8 +287,7 @@ async def take_over(
     out = mirror_applied.kept_out(
         mapped.fields.keys(),
         held_back=private,
-        is_private=issue.is_private,
-        created_private=bool((link.applied or {}).get(mirror_applied.PRIVATE)),
+        made_private=mapping.ASSIGNEE in mapped.fields and await _made_private(work, issue),
     )
     # The link does not learn these values either: everybody who sees the issue is told in what it differs.
     values = {name: value for name, value in mapped.fields.items() if name not in out}
@@ -381,6 +380,18 @@ async def held_back(work: MirrorWork, issue: Issue) -> bool:
         return False
     project = await work.session.get(Project, issue.project_id)
     return project is None or interim.forced_private(repository_private=True, project_public=bool(project.is_public))
+
+
+async def _made_private(work: MirrorWork, issue: Issue) -> bool:
+    """Whether the issue is private and its privacy was ever changed here: created private, it never was."""
+    if not issue.is_private:
+        return False
+    changed = (
+        select(JournalDetail.id)
+        .join(Journal, Journal.id == JournalDetail.journal_id)
+        .where(Journal.issue_id == issue.id, JournalDetail.property == "attr", JournalDetail.prop_key == "is_private")
+    )
+    return bool(await work.session.scalar(select(changed.exists())))
 
 
 async def _write(work: MirrorWork, issue: Issue, wanted: Incoming, note: str | None, refused: list[str]) -> Incoming:

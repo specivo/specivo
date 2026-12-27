@@ -35,8 +35,8 @@ def downgrade() -> None:
         "WHERE jsonb_typeof(settings -> 'issue_mirror') = 'object'"
     )
     op.execute(
-        "UPDATE mirrored_issues SET applied = applied - '{seen,tags,bot,private}'::text[] "
+        "UPDATE mirrored_issues SET applied = applied - '{seen,tags,bot}'::text[] "
         "#- '{taken,tracker}' #- '{taken,priority}' #- '{taken,status}' #- '{taken,assignee}' #- '{taken,version}' "
         "#- '{latest,tracker}' #- '{latest,priority}' #- '{latest,status}' #- '{latest,assignee}' #- '{latest,version}' "
-        "WHERE applied ?| '{taken,latest,seen,tags,bot,private}'::text[]"
+        "WHERE applied ?| '{taken,latest,seen,tags,bot}'::text[]"
     )

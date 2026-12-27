@@ -46,6 +46,8 @@ LABELS, TYPE, MILESTONE, ASSIGNEES, PRIORITY_FIELD, STATE = (
     "state",
 )
 PARTS = (LABELS, TYPE, MILESTONE, ASSIGNEES, PRIORITY_FIELD, STATE)
+#: The names a part is given one by one at most; a payload's own list holds no more either.
+_NAMES_MAX = 100
 #: The part of a picture each kind of rule reads.
 _READS = {"label": LABELS, "type": TYPE, "state": STATE, "assignee": ASSIGNEES, "priority": PRIORITY_FIELD}
 #: The more specific source wins for a field two kinds of rule can set; then the order of the rules counts.
@@ -203,7 +205,9 @@ def one_change(part: str, before: frozenset[str], name: str, *, removed: bool) -
     key = frozenset({name_key(name)})
     if removed:
         return before - key
-    return before | key if part in (LABELS, ASSIGNEES) else key
+    if part not in (LABELS, ASSIGNEES):
+        return key
+    return before | key if len(before) < _NAMES_MAX else before
 
 
 def changed_sources(seen: Picture, now: Picture, *, named: Set[str], only_named: bool) -> dict[str, frozenset[str]]:

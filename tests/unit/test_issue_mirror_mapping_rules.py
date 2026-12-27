@@ -145,20 +145,22 @@ def test_what_one_change_leaves(part, before, name, removed, after):
 
 
 @pytest.mark.parametrize(
-    ("held_back", "is_private", "created_private", "out"),
+    ("held_back", "made_private", "out"),
     [
-        (False, False, False, set()),
-        (False, False, True, set()),
-        (False, True, True, set()),
+        (False, False, set()),
         # Made private by the team: whoever is assigned would see it.
-        (False, True, False, {"assignee"}),
-        (True, False, False, {"assignee", "tracker"}),
+        (False, True, {"assignee"}),
+        (True, False, {"assignee", "tracker"}),
     ],
 )
-def test_what_the_forge_may_not_change(held_back, is_private, created_private, out):
+def test_what_the_forge_may_not_change(held_back, made_private, out):
     names = {"assignee", "tracker", "status"}
-    kept = applied.kept_out(names, held_back=held_back, is_private=is_private, created_private=created_private)
-    assert kept == out
+    assert applied.kept_out(names, held_back=held_back, made_private=made_private) == out
+
+
+def test_added_names_are_limited():
+    full = keys(*map(str, range(100)))
+    assert mapping.one_change("labels", full, "one more", removed=False) == full
 
 
 @pytest.mark.parametrize(

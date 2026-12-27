@@ -25,7 +25,7 @@ A row can hold more keys. ``seen`` is what was last known of the forge
 issue's labels, type, milestone, assignees, Priority and state, as
 fingerprints (:class:`.mapping.Picture`). ``tags`` lists the ids of the tags
 the mirror added (:func:`tag_changes`). ``bot`` is there when a bot opened
-the issue, ``private`` when the mirror created it private (:func:`kept_out`).
+the issue.
 ``moved_to`` marks a row left behind under the old forge id of a transferred
 issue; it is the id of the row that moved on.
 ``gone`` marks a link whose issue went to a repository Specivo does not name.
@@ -65,7 +65,6 @@ MARKS = "marks"
 SEEN = "seen"
 TAGS = "tags"
 BOT = "bot"
-PRIVATE = "private"
 
 
 def fingerprint(value: str | int | None) -> str:
@@ -103,19 +102,19 @@ def may_replace(*, holds: str, taken: str | None, latest: str | None, incoming: 
     return holds in (taken, latest, incoming)
 
 
-def kept_out(names: Set[str], *, held_back: bool, is_private: bool, created_private: bool) -> set[str]:
+def kept_out(names: Set[str], *, held_back: bool, made_private: bool) -> set[str]:
     """Which of the mapped fields *names* the forge may not change on this issue, whoever set them last.
 
     - *held_back*: the values come from a private repository and the issue is
       open to everybody. Only the status passes, like the comment that says
       the issue was closed.
-    - The assignee of a private issue can see it. When the team made the issue
-      private (it was not *created_private*), nobody on the forge chooses who
-      that is.
+    - *made_private*: the issue is private because someone made it so here,
+      not because the mirror creates private issues. Its assignee can see it,
+      so nobody on the forge chooses who that is.
     """
     if held_back:
         return set(names - {"status"})
-    return set(names & {"assignee"}) if is_private and not created_private else set()
+    return set(names & {"assignee"}) if made_private else set()
 
 
 @dataclass(frozen=True, slots=True)

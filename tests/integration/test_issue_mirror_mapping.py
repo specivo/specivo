@@ -345,16 +345,26 @@ class TestSameSecond:
 
 
 class TestWhoSeesIt:
-    @pytest.mark.parametrize("by_the_team", [True, False])
-    async def test_the_assignee_of_a_private_issue(self, client, db_session, mirror, queued, targets, by_the_team):
+    @pytest.mark.parametrize(
+        ("private", "changes", "by_the_team"),
+        [
+            (True, (), False),
+            (False, (True,), True),
+            # Opened to the project and closed again: the second decision is the team's.
+            (True, (False, True), True),
+        ],
+    )
+    async def test_the_assignee_of_a_private_issue(
+        self, client, db_session, mirror, queued, targets, private, changes, by_the_team
+    ):
         integration = await connected(
-            client, db_session, mirror, every_rule(targets, mirror), private=not by_the_team, notify_user_ids=[]
+            client, db_session, mirror, every_rule(targets, mirror), private=private, notify_user_ids=[]
         )
         await deliver(client, db_session, mirror, integration, change("opened", 0, assignees=[]), queued)
         issue = await the_issue(db_session, mirror)
-        assert (issue.is_private, issue.assigned_to_id) == (not by_the_team, mirror.alice.id)
-        issue.is_private = True
-        await db_session.commit()
+        assert (issue.is_private, issue.assigned_to_id) == (private, mirror.alice.id)
+        for is_private in changes:
+            await edit(db_session, mirror, issue, is_private=is_private)
         payload = change("assigned", 1, assignees=[{"login": "casey-example"}], labels=labels("urgent"))
         result = await deliver(client, db_session, mirror, integration, payload, queued)
         issue = await the_issue(db_session, mirror)

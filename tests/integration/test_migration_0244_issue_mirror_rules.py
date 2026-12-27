@@ -73,7 +73,6 @@ def _exercise(connection: Connection) -> None:
             "seen": {"labels": []},
             "tags": [1],
             "bot": True,
-            "private": True,
             "moved_at": "x",
         },
     )
