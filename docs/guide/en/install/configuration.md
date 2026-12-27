@@ -1737,6 +1737,11 @@ normal sign-in is involved. Anonymous visitors open no socket.
 
 The bundled nginx is already set up for it. No extra container or service is needed.
 
+PostgreSQL limits each live subscription permission statement to four seconds, or to the configured
+read timeout when it is shorter. If a refresh fails, that subscription skips updates for five
+seconds before trying again on the next event. Once the permission check succeeds, the browser
+refetches current state.
+
 ### Your own reverse proxy
 
 If Caddy, Traefik, a load balancer, a CDN or your own nginx stands in front of Specivo (in front of

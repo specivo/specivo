@@ -47,15 +47,18 @@ its own session on the global engine.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from contextlib import AbstractAsyncContextManager, AbstractContextManager, nullcontext
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Protocol
 
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import NotFoundError
+from specivo.core.statement_timeout import current_timeout_ms, is_statement_timeout, set_local_sql
 from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.project import Project
@@ -70,6 +73,8 @@ TopicKind = Literal["project", "issue"]
 _PROJECT_KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,127}$")
 _ISSUE_KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]{1,127})-([1-9][0-9]{0,9})$")
 _MAX_INT4 = 2**31 - 1
+# Let PostgreSQL cancel a blocked statement before the hub's five-second deadline.
+_GRANT_STATEMENT_TIMEOUT_MS = 4000
 
 
 class TopicError(ValueError):
@@ -391,12 +396,26 @@ class DatabaseAuthoriser:
         self._open_session = open_session or _factory_session
 
     async def authorise(self, user_id: int, ref: TopicRef) -> Grant | Refusal:
-        async with self._open_session() as session:
+        async with self._bounded_session() as session:
             return await authorise(session, user_id, ref)
 
     async def reauthorise(self, user_id: int, grant: Grant) -> Grant | Refusal:
-        async with self._open_session() as session:
+        async with self._bounded_session() as session:
             return await reauthorise(session, user_id, grant)
+
+    @asynccontextmanager
+    async def _bounded_session(self) -> AsyncIterator[AsyncSession]:
+        request_limit = current_timeout_ms() or _GRANT_STATEMENT_TIMEOUT_MS
+        limit = min(_GRANT_STATEMENT_TIMEOUT_MS, request_limit)
+        try:
+            async with self._open_session() as session:
+                await session.execute(text(set_local_sql(limit)))
+                yield session
+        except DBAPIError as exc:
+            if is_statement_timeout(exc):
+                # The session has already been closed. Let the hub handle this as a timed-out read.
+                raise TimeoutError("Realtime grant statement timed out") from exc
+            raise
 
 
 def _factory_session() -> AbstractAsyncContextManager[AsyncSession]:
