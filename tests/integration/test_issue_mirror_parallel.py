@@ -315,3 +315,139 @@ async def test_a_deletion_waits_for_a_row_a_worker_holds(db_engine: AsyncEngine,
                 assert (held.status, held.reason, held.payload) == ("ignored", "deleted_first", None)
             else:
                 assert (held.status, held.detail) == ("processed", "The worker was here.")
+
+
+_TIMES = {"created_at": "2026-12-20T10:00:00Z"}
+
+
+async def _deliver_row(db_engine: AsyncEngine, integration_id: int, payload: dict[str, Any]) -> int:
+    """An accepted delivery, committed and not processed."""
+    from specivo.models.repository import RepositoryDelivery
+
+    async with AsyncSession(db_engine, expire_on_commit=False) as session:
+        row = RepositoryDelivery(
+            integration_id=integration_id,
+            provider="github",
+            delivery_id=str(uuid.uuid4()),
+            event="issue_comment" if "comment" in payload else "issues",
+            status="accepted",
+            payload=payload,
+        )
+        session.add(row)
+        await session.commit()
+        return row.id
+
+
+async def _process_row(db_engine: AsyncEngine, row_id: int) -> None:
+    from specivo.services.repository_hooks import process_delivery
+
+    async with AsyncSession(db_engine, expire_on_commit=False) as session:
+        await process_delivery(session, row_id)
+        await session.commit()
+
+
+@pytest.mark.parametrize("moment", ["before the mark is read", "after the mark is read", "arrives before it"])
+async def test_a_deletion_done_between_two_reads_is_seen(db_engine: AsyncEngine, monkeypatch, moment: str) -> None:
+    """The deletion waits when the reader starts, or arrives next; it commits right before or after the mark is read."""
+    from specivo.hooks.providers import get_provider
+    from specivo.services.issue_mirror import work as mirror_work
+
+    async with _mirroring_project(db_engine, "GHMPI") as (_project_id, integration_id):
+        gone = issues_payload(action="deleted", **_TIMES)
+        deletion = 0 if moment.startswith("arrives") else await _deliver_row(db_engine, integration_id, gone)
+        event = get_provider("github").parse_issue(issues_payload(**_TIMES))
+        assert event is not None
+        read, done = mirror_work._lock_row, False
+
+        async def _finish() -> None:
+            nonlocal done
+            if not done:
+                done = True
+                await _process_row(db_engine, deletion or await _deliver_row(db_engine, integration_id, gone))
+
+        async def _lock_row(work, external_id):
+            if work.session is not reader:
+                return await read(work, external_id)
+            if not moment.startswith("after"):
+                await _finish()
+            row = await read(work, external_id)
+            if row is None:
+                await _finish()
+            return row
+
+        monkeypatch.setattr(mirror_work, "_lock_row", _lock_row)
+        async with AsyncSession(db_engine) as reader:
+            integration = await reader.get_one(RepositoryIntegration, integration_id)
+            work = MirrorWork(reader, integration, event, "forge.example.com", datetime.now(UTC))
+            assert await mirror_work.find_mark(work, integration, event.external_id) == "deleted_on_forge"
+
+
+@pytest.mark.parametrize("moment", ["before the claim", "after the claim"])
+async def test_a_deletion_done_next_to_the_claim_leaves_no_issue(
+    db_engine: AsyncEngine, monkeypatch, moment: str
+) -> None:
+    from specivo.models.issue import Issue
+    from specivo.models.repository import RepositoryDelivery
+
+    claim = processing.claim
+    async with _mirroring_project(db_engine, "GHMPJ") as (project_id, integration_id):
+        deletion = await _deliver_row(db_engine, integration_id, issues_payload(action="deleted", **_TIMES))
+
+        async def _claim(work, values):
+            if moment.startswith("before"):
+                await _process_row(db_engine, deletion)
+            claimed = await claim(work, values)
+            if moment.startswith("after"):
+                await _process_row(db_engine, deletion)
+            return claimed
+
+        monkeypatch.setattr(processing, "claim", _claim)
+        # It arrives while the deletion waits, so the deletion's purge does not end it.
+        monkeypatch.setattr("specivo.services.issue_mirror.deletions.purge_waiting", _nothing)
+        opened = await _deliver_row(db_engine, integration_id, issues_payload(**_TIMES))
+        await _process_row(db_engine, opened)
+        async with AsyncSession(db_engine) as check:
+            assert await check.scalar(select(func.count(Issue.id)).where(Issue.project_id == project_id)) == 0
+            row = await check.get_one(RepositoryDelivery, opened)
+            assert (row.status, row.payload) == ("processed", None)
+
+
+async def _nothing(*_args: Any) -> None:
+    return None
+
+
+async def test_a_comments_deletion_cannot_end_between_two_reads(db_engine: AsyncEngine, monkeypatch) -> None:
+    """The copy reads the comment's row, then the deliveries: the link's lock keeps the deletion out meanwhile."""
+    from specivo.models.issue import Issue
+    from specivo.models.journal import Journal
+    from specivo.models.repository import RepositoryDelivery
+    from specivo.services.issue_mirror import comments
+
+    told = comments._is_told_deleted
+    async with _mirroring_project(db_engine, "GHMPK") as (project_id, integration_id):
+        await _process_together(db_engine, integration_id, issues_payload(**_TIMES))
+        deletion = await _deliver_row(
+            db_engine, integration_id, comment_payload(action="deleted", changed_at="2026-12-20T10:05:00Z")
+        )
+        running: list[asyncio.Task[None]] = []
+
+        async def _told(comment):
+            running.append(asyncio.create_task(_process_row(db_engine, deletion)))
+            await asyncio.sleep(0.5)
+            assert not running[0].done(), "the deletion waits for the link"
+            return await told(comment)
+
+        monkeypatch.setattr(comments, "_is_told_deleted", _told)
+        monkeypatch.setattr("specivo.services.issue_mirror.deletions.purge_waiting", _nothing)
+        created = await _deliver_row(db_engine, integration_id, comment_payload())
+        await _process_row(db_engine, created)
+        await asyncio.wait_for(running[0], 10)
+        async with AsyncSession(db_engine) as check:
+            copies = select(func.count(Journal.id)).join(Issue, Issue.id == Journal.issue_id)
+            assert (
+                await check.scalar(copies.where(Issue.project_id == project_id, Journal.notes.like("%Firefox%"))) == 0
+            )
+            rows = await check.scalars(
+                select(RepositoryDelivery.status).where(RepositoryDelivery.id.in_([created, deletion]))
+            )
+            assert set(rows) == {"processed"}

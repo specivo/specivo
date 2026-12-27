@@ -191,13 +191,14 @@ def mark_of(integration: RepositoryIntegration, link: MirroredIssue) -> str | No
 async def find_mark(work: MirrorWork, integration: RepositoryIntegration, external_id: str) -> str | None:
     """:func:`mark_of` another *integration* of the project for the forge id, on the locked row.
 
-    A deletion it told that is not done yet, or was given up, counts as its mark.
+    A deletion it told that is not done yet, or was given up, counts as its
+    mark. That is asked first: a deletion turns from told into a mark in one
+    commit, so the other order could see neither.
     """
-    row = await _lock_row(work, external_id)
-    marked = None if row is None else mark_of(integration, row)
-    if marked is None and await work.session.scalar(select(deletions.is_told(integration.id, external_id))):
+    if await work.session.scalar(select(deletions.is_told(integration.id, external_id))):
         return LINK_DELETED_ON_FORGE
-    return marked
+    row = await _lock_row(work, external_id)
+    return None if row is None else mark_of(integration, row)
 
 
 async def leave_behind(work: MirrorWork, *, moved_to: int) -> None:

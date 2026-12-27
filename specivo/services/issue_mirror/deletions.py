@@ -8,7 +8,9 @@ its delivery (done, waiting for an hourly limit, failed, dropped),
   only loses its text: a link still has to follow it;
 - while the deletion waits, and after it was given up, its row still names
   the issue or comment (``repository_delivery_retry.what_is_left``), and
-  nothing is created for one it names (:func:`is_told`).
+  nothing is created for one it names (:func:`is_told`). The commit that takes
+  the ids away also writes the mark, so whoever reads both in two statements
+  asks for the deletion first, or holds the link's lock, as comments do.
 
 Both only concern deliveries of one integration: a delivery says nothing
 reliable about another's repository (:mod:`.work`).

@@ -229,9 +229,11 @@ async def _create(work: MirrorWork, block: IssueMirrorSettings) -> ProcessResult
     facts = mirror_text.facts(event, work.host, integration.current_repo_name)
     link_id = await _claim(work, facts)
     if link_id is None:
+        # Asked before the link is read, as in ``work.find_mark``.
+        told = await session.scalar(select(deletions.is_told(integration.id, event.external_id)))
         found = await find_link(work, event.external_id)
         if found is None:
-            if await session.scalar(select(deletions.is_told(integration.id, event.external_id))):
+            if told:
                 return updates.deleted_before(work)
             raise busy("The issue is being mirrored by another delivery")
         if event.action == ACTION_OPENED:
