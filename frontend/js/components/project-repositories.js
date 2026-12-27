@@ -644,7 +644,7 @@ export function projectRepositories(initial) {
             if (this.saving) return;
             this.saving = true;
             this.error = '';
-            var row = null;
+            var before = this.editing, row = null;
             try {
                 var res = await spFetch(this.base() + this.editing.id + '/');
                 if (res.ok) row = await res.json();
@@ -653,8 +653,8 @@ export function projectRepositories(initial) {
                 this.error = i18n.connectFailed;
             }
             this.saving = false;
-            if (!row) return;
-            var before = this.editing;
+            // Closed or opened anew meanwhile (which clears the conflict): the answer is for nobody.
+            if (!row || !this.showModal || !this.conflict) return;
             this._store(row);
             if (!mine) {
                 this.openEdit(row);

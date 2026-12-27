@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 import asyncpg
 import httpx
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from specivo.testing.e2e_base import create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
@@ -343,6 +343,26 @@ def test_the_edit_dialog_and_the_panel_know_of_each_other(
         expect(scope).to_be_hidden()
         assert api_client.get(path).json()["scope"] == expected
     assert _stored(api_client, connected)["tracker_id"] == trackers["Bug"]
+
+    # Closed before the answer is there: nothing is saved after all.
+    edit.click()
+    scope.select_option("project")
+    api_client.patch(path, json={"settings": {"commands_enabled": True}})
+    save.click()
+    expect(dialog_conflict).to_be_focused()
+    waiting: list[Route] = []
+    admin_page.route(f"**{path}", lambda route: waiting.append(route))
+    with admin_page.expect_request(f"**{path}"):
+        admin_page.get_by_test_id("repository-conflict-use-mine").click()
+    admin_page.locator(".sp-modal-close:visible").click()
+    expect(scope).to_be_hidden()
+    sent: list[str] = []
+    admin_page.on("request", lambda request: sent.append(request.method))
+    with admin_page.expect_response(f"**{path}"):
+        waiting[0].continue_()
+    admin_page.wait_for_timeout(300)
+    assert "PATCH" not in sent
+    assert api_client.get(path).json()["scope"] == "project_and_subprojects"
 
 
 def test_a_half_filled_rule_is_shown_when_mirroring_is_turned_off(
