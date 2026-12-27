@@ -9,7 +9,10 @@ One URL per repository integration. In order:
 3. Rate limits: per integration, and per client address for ids that match
    nothing. 429.
 4. The signature or token is checked on the raw bytes, before any parsing.
-   401, logged with the integration id and client address only.
+   401, logged with the integration id and client address only. A request
+   signed with the integration's replay key instead of its secret counts only
+   as a new issue, and is cut down to that
+   (``specivo.services.issue_mirror.replay``); any other is a 401 too.
 5. The delivery is recorded once (``ON CONFLICT DO NOTHING``); a delivery id
    seen before answers 200 ``duplicate`` and changes nothing.
 6. A payload that names another repository (by the forge's repository id
@@ -65,7 +68,8 @@ from specivo.models.repository import (
     DELIVERY_PROCESSED,
     RepositoryIntegration,
 )
-from specivo.services.issue_mirror.intake import BUDGET_DELIVERIES, classify_mirror_event, mirror_budget
+from specivo.services.issue_mirror.intake import BUDGET_DELIVERIES, BUDGET_REPLAY, classify_mirror_event, mirror_budget
+from specivo.services.issue_mirror.replay import replay_key, replayed_payload
 from specivo.services.repository_delivery_intake import (
     RepositoryFacts,
     decode_payload,
@@ -118,7 +122,10 @@ async def _lookup(db: AsyncSession, provider_name: str, public_id: str) -> Repos
     return await find_integration(db, provider_name, parsed)
 
 
-def _verify(provider: ForgeProvider, integration: RepositoryIntegration, request: Request, body: bytes) -> None:
+def _verify(
+    provider: ForgeProvider, integration: RepositoryIntegration, request: Request, body: bytes
+) -> dict[str, Any] | None:
+    """Refuse a request that is not signed; the payload that counts when the replay key signed it, else None."""
     client = get_client_ip(request) or "unknown"
     try:
         secret = secret_box.decrypt(integration.secret_encrypted, REPO_INTEGRATION_SECRET_PURPOSE)
@@ -131,7 +138,11 @@ def _verify(provider: ForgeProvider, integration: RepositoryIntegration, request
         raise AppError(code="webhook_unauthorized", message="Invalid signature", status_code=401) from None
     try:
         provider.verify(request.headers, body, secret)
+        return None
     except SignatureError as exc:
+        replayed = _replayed(provider, integration, request, body)
+        if replayed is not None:
+            return replayed
         logger.warning(
             "Repository hook signature refused: integration %d from %s (%s)",
             integration.id,
@@ -140,6 +151,20 @@ def _verify(provider: ForgeProvider, integration: RepositoryIntegration, request
             extra={"integration_id": integration.id, "client_ip": client, "outcome": "unauthorized"},
         )
         raise AppError(code="webhook_unauthorized", message="Invalid signature", status_code=401) from None
+
+
+def _replayed(
+    provider: ForgeProvider, integration: RepositoryIntegration, request: Request, body: bytes
+) -> dict[str, Any] | None:
+    """The new issue in a request signed with the replay key; None for any other request."""
+    key = replay_key(integration)
+    if key is None:
+        return None
+    try:
+        provider.verify(request.headers, body, key)
+    except SignatureError:
+        return None
+    return replayed_payload(provider, provider.event_type(request.headers) or "", decode_payload(body))
 
 
 def _is_used(provider: ForgeProvider, event: str) -> bool:
@@ -204,6 +229,33 @@ async def _spend_integration_budget(
     )
 
 
+async def _spend_sender_budget(request: Request, response: Response) -> None:
+    """For a request that reaches no integration, or is not signed for it: the client address pays."""
+    await enforce_rate_limit(
+        request,
+        response,
+        "git_hook_unknown",
+        get_settings().git_hook_unknown_rate_limit_per_minute,
+        60,
+        identifier=rate_limit_subject(get_client_ip(request) or "unknown"),
+    )
+
+
+async def _spend_delivery_budget(
+    request: Request,
+    response: Response,
+    integration: RepositoryIntegration,
+    kind: str | None,
+    payload: dict[str, Any],
+    *,
+    replayed: bool,
+) -> None:
+    """The budget of a stored issue event: replayed ones and changes have their own."""
+    await _spend_integration_budget(
+        request, response, integration, BUDGET_REPLAY if replayed else mirror_budget(kind, payload)
+    )
+
+
 @hooks_router.post("/{provider_name}/{public_id}/")
 async def receive_repository_webhook(
     provider_name: str,
@@ -213,35 +265,19 @@ async def receive_repository_webhook(
     db: AsyncSession = DB_SESSION,
 ) -> JSONResponse:
     """Receive a webhook from GitHub, GitLab, Gitea or Forgejo for one repository integration."""
-    settings = get_settings()
-    body = await _read_body(request, settings.git_hook_max_body_bytes)
+    body = await _read_body(request, get_settings().git_hook_max_body_bytes)
 
     integration = await _lookup(db, provider_name, public_id)
     if integration is None:
-        subject = rate_limit_subject(get_client_ip(request) or "unknown")
-        await enforce_rate_limit(
-            request,
-            response,
-            "git_hook_unknown",
-            settings.git_hook_unknown_rate_limit_per_minute,
-            60,
-            identifier=subject,
-        )
+        await _spend_sender_budget(request, response)
         raise _not_found()
     provider = get_provider(provider_name)
     try:
-        _verify(provider, integration, request, body)
+        replayed = _verify(provider, integration, request, body)
     except AppError:
         # Bad signatures spend the sender's IP bucket, not the integration's,
         # so someone who learned the URL cannot starve the real forge.
-        await enforce_rate_limit(
-            request,
-            response,
-            "git_hook_unknown",
-            settings.git_hook_unknown_rate_limit_per_minute,
-            60,
-            identifier=rate_limit_subject(get_client_ip(request) or "unknown"),
-        )
+        await _spend_sender_budget(request, response)
         raise
     event = provider.event_type(request.headers) or "unknown"
     kind = provider.event_kind(event)
@@ -251,14 +287,14 @@ async def receive_repository_webhook(
         # and do not spend the integration's budget.
         await _spend_integration_budget(request, response, integration)
     delivery_id = provider.delivery_id(request.headers, body)
-    payload: Any = decode_payload(body)
+    payload: Any = decode_payload(body) if replayed is None else replayed
     verdict = _classify(provider, integration, event, payload)
     status, detail = verdict.status, verdict.detail
     if issue_event and status == DELIVERY_ACCEPTED:
         # Issue events spend a budget only when they are stored, and changes one of their own.
-        await _spend_integration_budget(request, response, integration, mirror_budget(kind, payload))
+        await _spend_delivery_budget(request, response, integration, kind, payload, replayed=replayed is not None)
     integration_id = integration.id
-    facts = _repository_facts(event, provider, integration, verdict, payload)
+    facts = _repository_facts(event, provider, integration, verdict, payload) if replayed is None else None
 
     row_id = await record_delivery(
         db,

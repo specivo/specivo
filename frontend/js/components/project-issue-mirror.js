@@ -18,9 +18,11 @@
  * stays as it is, and the person chooses between the saved settings and their own.
  *
  * The rules with their filters, and "Try with an issue", are parts of their own
- * (issue-mirror-rules.js, issue-mirror-trial.js), mixed in below.
+ * (issue-mirror-rules.js, issue-mirror-trial.js), mixed in below; so is the key for issues
+ * that are already open (issue-mirror-replay.js).
  */
 import { fill, ruleBlock, ruleClientErrors, ruleRows, ruleServerErrors } from '../lib/issue-mirror-rules.js';
+import { issueMirrorReplayPart } from './issue-mirror-replay.js';
 import { issueMirrorRulesPart } from './issue-mirror-rules.js';
 import { issueMirrorTrialPart } from './issue-mirror-trial.js';
 
@@ -225,7 +227,7 @@ function formOf(block, person, tag) {
 }
 
 export function projectIssueMirror() {
-    return Object.assign(issueMirrorRulesPart(), issueMirrorTrialPart(), {
+    return Object.assign(issueMirrorRulesPart(), issueMirrorTrialPart(), issueMirrorReplayPart(), {
         cfg: {},
         msg: {},
         form: formOf(null),

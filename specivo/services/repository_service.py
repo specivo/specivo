@@ -134,6 +134,7 @@ def integration_out(
         automation_role_id=git_role_id if settings.merge_automation_enabled or mirror_on else None,
         issue_mirror_status=status,
         repository_private=integration.external_repo_private,
+        has_replay_key=integration.replay_key_encrypted is not None,
         created_at=integration.created_at,
         updated_at=integration.updated_at,
     )
@@ -401,6 +402,7 @@ class RepositoryIntegrationService:
         if integration.provider != old_provider:
             raw_secret = generate_secret()
             integration.secret_encrypted = secret_box.encrypt(raw_secret, REPO_INTEGRATION_SECRET_PURPOSE)
+            integration.replay_key_encrypted = None
         old_block = mirror_settings.mirror_settings(integration)
         new_block = old_block
         if data.get("settings") is not None:

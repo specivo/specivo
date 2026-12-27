@@ -109,6 +109,10 @@ target-version = "py314"
 line-length = 120
 extend-exclude = ["alembic/versions"]
 
+[tool.ruff.per-file-target-version]
+# Runs on any machine with Python 3.10 or later.
+"scripts/replay_github_issues.py" = "py310"
+
 [tool.ruff.format]
 # Code samples in Markdown docs are laid out by hand.
 exclude = ["*.md"]
