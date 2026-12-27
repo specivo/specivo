@@ -66,6 +66,11 @@ webhook has reported it. The new issue waits for that report up to an hour, then
 issue of its own. It gets one at once when the old repository is no longer connected or does not
 mirror issues. After the transfer the old repository can no longer change the issue.
 
+Specivo trusts the repository name you entered, not a name or an id from a delivery. After a rename
+on GitHub, open the repository's settings and save them with the new name. Until then the
+integration follows the issues it already has, but takes over no others: not those left by a
+connection you removed, nor those transferred to it.
+
 !!! note "Private repositories and public projects"
     When the repository has become private and the issue in Specivo is public, new text from GitHub
     is kept out of it. An issue transferred into a private repository does not take a public issue
@@ -248,6 +253,7 @@ Issue events appear in the repository's
 | *owner/repo#8* waits for the delivery that creates it. | Accepted | Normal: a change arrived before the issue itself. It is applied after it. |
 | *owner/repo#8* waits for the transfer event of its old repository. | Accepted | Normal for a transferred issue. If it stays so, check the webhook of the old repository. |
 | The issue of *owner/repo#8* was moved to another project; it is not changed there. | Processed | Normal: Specivo follows an issue only in the project of the integration. |
+| *owner/repo#8* was transferred, but the name and the id of its new repository belong to two connections of this project. | Ignored | One of the two connections has not received a ping yet, or was told a wrong repository id. Redeliver a ping to both, or rotate the secret of the wrong one, then redeliver this delivery. |
 | *owner/repo#8* names an issue that belongs to another repository. | Ignored | GitHub does not send this. Someone who knows the webhook secret may have: [rotate it](repositories.md). |
 | The repository was renamed from *owner/old* to *owner/new*. | Processed | Normal; it stands before what the delivery did. |
 | The repository is now called *owner/new*, which another connection of this project already has. | Processed | The integration keeps the old name and goes on working. Remove one of the two connections. |

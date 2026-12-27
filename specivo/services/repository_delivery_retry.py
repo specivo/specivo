@@ -93,8 +93,10 @@ GAVE_UP_PREFIX = f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. "
 REASON_HOURLY_LIMIT = "hourly_limit"
 REASON_BACKLOG_FULL = "backlog_full"
 REASON_MIRRORING_OFF = "mirroring_off"
+#: A transfer whose new repository could not be told from the connections; it can be once each sent its id.
+REASON_REPOSITORY_UNCLEAR = "repository_unclear"
 #: Ignored rows a forge redelivery accepts again, as it does failed ones: dropped while waiting, not judged.
-REDELIVERABLE_REASONS = (REASON_BACKLOG_FULL, REASON_MIRRORING_OFF)
+REDELIVERABLE_REASONS = (REASON_BACKLOG_FULL, REASON_MIRRORING_OFF, REASON_REPOSITORY_UNCLEAR)
 #: HTTP statuses of our own refusals that pass: too many requests, a pool or service busy.
 _TEMPORARY_STATUSES = frozenset({429, 503})
 

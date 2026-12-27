@@ -203,6 +203,8 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
     for field in ("provider", "repo_full_name", "repo_url", "scope", "is_active"):
         if data.get(field) is not None:
             setattr(integration, field, data[field])
+    if data.get("repo_full_name") is not None:
+        integration.configured_repo_name = None
     if (integration.provider, integration.repo_full_name, integration.repo_url) == (old_provider, old_name, old_url):
         return _ADDRESS_SAME
     # Another address: what deliveries told about the old one no longer holds.
@@ -302,6 +304,7 @@ class RepositoryIntegrationService:
         )
         session.add(integration)
         await self._flush_unique(session)
+        await mirror_settings.free_links(session, integration)
         block = data.settings.issue_mirror
         if data.settings.merge_automation_enabled or (block is not None and block.enabled):
             git = await self._sync_git_membership(

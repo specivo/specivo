@@ -11,7 +11,8 @@ from specivo.services.issue_mirror.work import may_change
 pytestmark = pytest.mark.unit
 
 ME, OTHER, NOBODY = 1, 2, None
-MINE, THEIRS = "acme/widgets", "acme/gadgets"
+#: The name a manager entered, another one, and one a delivery reported for this integration.
+MINE, THEIRS, REPORTED = "acme/widgets", "acme/gadgets", "acme/renamed"
 
 
 @pytest.mark.parametrize(
@@ -31,15 +32,20 @@ MINE, THEIRS = "acme/widgets", "acme/gadgets"
         (OTHER, None, None, MINE, "linked", False),
         (OTHER, "10", "20", THEIRS, "linked", False),
         (OTHER, "10", "10", MINE, "deleted_on_forge", False),
-        # Nobody follows it (disconnected): the same repository only, by id, by name when an id is missing.
-        (NOBODY, "10", "10", THEIRS, "linked", True),
+        # Nobody follows it (disconnected): the repository a manager connected, by its name. An id only rules out.
+        (NOBODY, "10", "10", "ACME/Widgets", "linked", True),
+        (NOBODY, "10", "10", THEIRS, "linked", False),
+        (NOBODY, "10", "10", REPORTED, "linked", False),
         (NOBODY, "10", "20", MINE, "linked", False),
-        (NOBODY, "10", None, "ACME/Widgets", "linked", True),
+        (NOBODY, "10", None, MINE, "linked", True),
         (NOBODY, None, "10", MINE, "linked", True),
         (NOBODY, "10", None, THEIRS, "linked", False),
         (NOBODY, None, None, THEIRS, "linked", False),
+        (NOBODY, None, None, REPORTED, "linked", False),
         # Its integration gave it away to a repository connected later: that repository.
         (OTHER, "10", "10", MINE, "transferred", True),
+        (OTHER, "10", "10", THEIRS, "transferred", False),
+        (OTHER, "10", "10", REPORTED, "transferred", False),
         (OTHER, "10", "20", MINE, "transferred", False),
         (OTHER, "10", None, MINE, "transferred", True),
         (OTHER, "10", None, THEIRS, "transferred", False),
@@ -49,7 +55,9 @@ MINE, THEIRS = "acme/widgets", "acme/gadgets"
     ],
 )
 def test_who_may_change_a_link(follower, my_id, link_id, name, state, allowed):
-    integration = RepositoryIntegration(id=ME, repo_full_name=MINE, external_repo_id=my_id)
+    integration = RepositoryIntegration(
+        id=ME, repo_full_name=REPORTED, configured_repo_name=MINE, external_repo_id=my_id
+    )
     link = MirroredIssue(
         integration_id=follower,
         repo_full_name=name,

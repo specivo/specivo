@@ -10,6 +10,10 @@ Deliveries can arrive late. Only one whose ``repository.updated_at`` is newer
 than the latest delivery that used the current name
 (``external_repo_named_at``) renames anything, so an old name never returns.
 
+The new name is only the sender's word. The integration keeps following the
+links it has, but takes over no others by that name until a manager saves it
+(``RepositoryIntegration.trusted_repo_name``).
+
 When another connection of the project already has the new name, this one
 keeps the old name and goes on working by id; the delivery log says so.
 """
@@ -46,7 +50,7 @@ async def follow_rename(
         return None
     if integration.external_repo_named_at is not None and named_at <= integration.external_repo_named_at:
         return None
-    old_name = integration.repo_full_name
+    old_name, trusted = integration.repo_full_name, integration.trusted_repo_name
     new_url = renamed_url(integration.repo_url, old_name, new_name)
     if new_url is None:
         logger.warning("Repository %d was renamed, but its address does not hold its name", integration.id)
@@ -61,7 +65,12 @@ async def follow_rename(
                 RepositoryIntegration.external_repo_named_at < named_at,
             ),
         )
-        .values(repo_full_name=new_name, repo_url=new_url, external_repo_named_at=named_at)
+        .values(
+            repo_full_name=new_name,
+            configured_repo_name=None if new_name.lower() == trusted.lower() else trusted,
+            repo_url=new_url,
+            external_repo_named_at=named_at,
+        )
         .returning(RepositoryIntegration.id)
         .execution_options(synchronize_session=False)
     )

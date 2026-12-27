@@ -30,8 +30,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import update
+from sqlalchemy import exists, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
@@ -44,6 +45,7 @@ from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings, RepositorySettings
 from specivo.services import repository_delivery_retry as retry
 from specivo.services.issue_mirror import interim
+from specivo.services.issue_mirror.text import mirror_host
 
 #: Providers whose ``parse_issue`` is implemented: the only ones that can mirror issues.
 MIRROR_PROVIDERS: tuple[str, ...] = ("github",)
@@ -127,16 +129,33 @@ def mark_turned_on(
 
 
 async def restart(session: AsyncSession, integration: RepositoryIntegration) -> None:
-    """Another repository is connected now: what was opened there before is not new, and the old links are let go.
-
-    The old repository can be connected again and follow them (``work.may_change``).
-    """
+    """Another repository is connected now: what was opened there before is not new."""
     if integration.issue_mirror_since is not None:
         integration.issue_mirror_since = utcnow()
         await session.flush()
+    await free_links(session, integration)
+
+
+async def free_links(session: AsyncSession, integration: RepositoryIntegration) -> None:
+    """A manager connected the repository: its links that a connection of another one still holds are free now.
+
+    Such a connection was moved to another repository since. One that holds
+    the links by the repository's id keeps them.
+    """
+    other = aliased(RepositoryIntegration)
+    held_by_id = exists().where(
+        other.id == MirroredIssue.integration_id, other.external_repo_id == MirroredIssue.external_repo_id
+    )
     await session.execute(
         update(MirroredIssue)
-        .where(MirroredIssue.integration_id == integration.id)
+        .where(
+            MirroredIssue.project_id == integration.project_id,
+            MirroredIssue.provider == integration.provider,
+            MirroredIssue.host == mirror_host(integration.provider, integration.repo_url),
+            func.lower(MirroredIssue.repo_full_name) == integration.repo_full_name.lower(),
+            MirroredIssue.integration_id != integration.id,
+            ~held_by_id,
+        )
         .values(integration_id=None)
         .execution_options(synchronize_session=False)
     )

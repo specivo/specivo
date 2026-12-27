@@ -61,6 +61,7 @@ def upgrade() -> None:
     op.add_column(
         "repository_integrations", sa.Column("issue_mirror_since", sa.DateTime(timezone=True), nullable=True)
     )
+    op.add_column("repository_integrations", sa.Column("configured_repo_name", sa.String(255), nullable=True))
     op.execute(
         """
         UPDATE repository_integrations i
@@ -75,6 +76,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("repository_integrations", "configured_repo_name")
     op.drop_column("repository_integrations", "issue_mirror_since")
     op.drop_column("repository_integrations", "external_repo_named_at")
 

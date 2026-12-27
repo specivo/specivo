@@ -183,6 +183,9 @@ async def take_newest(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
     state = event.state if not same_second or event.action != intake.ACTION_EDITED else None
     note = _follow_state(link, state, event.state_reason)
     incoming = _same_second_texts(work, link) if same_second else work.texts(link)
+    if event.action == intake.ACTION_TRANSFERRED and not (event.body or "").strip():
+        # The issue is on its way out: an empty text there does not say someone emptied it.
+        incoming.pop(mirror_applied.DESCRIPTION, None)
     return await _take_over(work, link, issue, incoming, note)
 
 

@@ -8,16 +8,14 @@ event of the old repository finds the row that moved on.
 through, and nothing else. Every field of the payload (the repository's id and
 name, the issue's id, where it was transferred from or to) is a claim by
 whoever holds that integration's webhook secret, and a project can have
-several repositories with different people behind them. So one rule decides
-which link an integration may change, :func:`may_change`: it compares the
-stored link with the stored integration, never with the payload. An issue
-changes hands only when the integration that has it says so
-(:mod:`.transfers`), and the integration only writes to issues of its own
-project (:meth:`MirrorWork.owns`).
-
-The integration's own repository id was once a claim too: the first delivery
-that names one sets it, unless another connection of the project has it. A
-false one can reach links nobody follows, and nothing else.
+several repositories with different people behind them. Trusted is what a
+project manager configured: the integration and the repository name entered for
+it (``trusted_repo_name``, not a new name a delivery reported). One rule
+decides which link an integration may change, :func:`may_change`. A repository
+id only narrows it (known on both sides and different: refused); equal ids
+give no rights. An issue changes hands only when the integration that has it
+says so (:mod:`.transfers`), and the integration only writes to issues of its
+own project (:meth:`MirrorWork.owns`).
 """
 
 from __future__ import annotations
@@ -121,21 +119,20 @@ def may_change(integration: RepositoryIntegration, link: MirroredIssue) -> bool:
 
     - Never, when both repository ids are known and differ.
     - The integration that follows the link may.
-    - Another one may only take over a link that is free, when it is about the
-      same repository: by the ids, or by the name when an id is missing. Free
-      is a link nobody follows (its repository was disconnected), and one its
-      integration gave away to a repository that was not connected then.
+    - Another one may only take over a link that is free and is about the
+      repository a manager connected, by its name. Free is a link nobody
+      follows (its repository was disconnected), and one its integration gave
+      away to a repository that was not connected then.
     """
-    mine, theirs = integration.external_repo_id, link.external_repo_id
-    ids_known = mine is not None and theirs is not None
-    if ids_known and mine != theirs:
+    if None not in (integration.external_repo_id, link.external_repo_id) and (
+        integration.external_repo_id != link.external_repo_id
+    ):
         return False
     if link.integration_id == integration.id:
         return True
     given_away = link.link_state == LINK_TRANSFERRED and not (link.applied or {}).get(mirror_applied.GONE)
-    if link.integration_id is not None and not given_away:
-        return False
-    return ids_known or integration.repo_full_name.lower() == link.repo_full_name.lower()
+    free = link.integration_id is None or given_away
+    return free and integration.trusted_repo_name.lower() == link.repo_full_name.lower()
 
 
 async def find_link(work: MirrorWork, external_id: str) -> FoundLink | None:

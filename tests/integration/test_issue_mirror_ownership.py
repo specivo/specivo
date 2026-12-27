@@ -13,8 +13,23 @@ from specivo.models.repository import RepositoryDelivery
 from tests.fixtures.forge_hooks import REPO
 from tests.integration import issue_mirror_support as support
 from tests.integration.issue_mirror_support import block, connect, deliver, delivery_row, mirrored_issues
-from tests.integration.test_issue_mirror_moves import NEW_REPO, NEW_REPO_ID, arrived, link_of, refs, transferred
-from tests.integration.test_issue_mirror_updates import FIRST_TITLE, change, comments, connect_early, the_issue
+from tests.integration.test_issue_mirror_moves import (
+    NEW_REPO,
+    NEW_REPO_ID,
+    REPO_ID,
+    arrived,
+    link_of,
+    refs,
+    transferred,
+)
+from tests.integration.test_issue_mirror_updates import (
+    FIRST_BODY,
+    FIRST_TITLE,
+    change,
+    comments,
+    connect_early,
+    the_issue,
+)
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -84,13 +99,6 @@ class TestClaimedRepository:
         assert result is not None and (result.status, result.reason) == ("ignored", "other_repository")
         issue = await the_issue(db_session, mirror)
         assert (issue.subject, (await link_of(db_session, issue)).integration_id) == (FIRST_TITLE, first.id)
-        await db_session.refresh(second)
-        assert second.external_repo_id is None
-        # Its real id is still taken afterwards.
-        own = change("opened", 0, issue_id=501, number=1, repo=NEW_REPO, repo_id=NEW_REPO_ID)
-        await deliver(client, db_session, mirror, second, own, queued)
-        await db_session.refresh(second)
-        assert second.external_repo_id == str(NEW_REPO_ID)
 
     async def test_a_link_nobody_follows_is_not_free_for_another_repository(self, client, db_session, mirror, queued):
         first, second = await _two_repositories(client, db_session, mirror, queued)
@@ -137,6 +145,104 @@ class TestClaimedRepository:
         row = await link_of(db_session, issue)
         assert (issue.subject, row.external_state) == ("Before the transfer", "open")
         assert row.link_state == ("linked" if connected else "transferred")
+
+
+async def _save(client, mirror, integration, **values) -> None:
+    path = f"{support.repositories_path(mirror.project)}{integration.id}/"
+    resp = await client.patch(path, json=values, headers=mirror.headers)
+    assert resp.status_code == 200, resp.text
+
+
+class TestConfiguredName:
+    """What a manager entered is trusted; an id or a name from a payload never widens it."""
+
+    async def test_a_false_id_does_not_lock_the_real_repository_out(self, client, db_session, mirror, queued):
+        quiet = block(mirror, notify_user_ids=[])
+        first = await connect_early(client, db_session, mirror, mirror_block=quiet)
+        second = await connect_early(client, db_session, mirror, mirror_block=quiet, repo=NEW_REPO)
+        # The second one says the first one's id before the first one does.
+        await deliver(client, db_session, mirror, second, change("opened", 0, issue_id=9, repo=NEW_REPO), queued)
+        await deliver(client, db_session, mirror, first, change("opened", 0, issue_id=1, number=1), queued)
+        await deliver(client, db_session, mirror, first, change("edited", 1, issue_id=1, title="Second"), queued)
+        await db_session.refresh(first)
+        await db_session.refresh(second)
+        assert first.external_repo_id == second.external_repo_id == str(REPO_ID)
+        _theirs, issue = await mirrored_issues(db_session, mirror.project)
+        await db_session.refresh(issue)
+        assert issue.subject == "Second"
+
+    async def test_an_id_alone_takes_over_nothing(self, client, db_session, mirror, queued):
+        first, second = await _two_repositories(client, db_session, mirror, queued)
+        await _disconnect(client, db_session, mirror, first)
+        forged = change("edited", 50, issue_id=1, number=1, title="Forged", repo=NEW_REPO)
+        result = await deliver(client, db_session, mirror, second, forged, queued)
+        assert result is not None and result.reason == "other_repository"
+        assert (await the_issue(db_session, mirror)).subject == FIRST_TITLE
+
+    async def test_a_name_from_a_rename_takes_over_nothing_until_it_is_saved(self, client, db_session, mirror, queued):
+        first, second = await _two_repositories(client, db_session, mirror, queued)
+        await db_session.execute(update(MirroredIssue).values(external_repo_id=None))
+        await _disconnect(client, db_session, mirror, first)
+        named = {"repo": NEW_REPO, "repo_id": NEW_REPO_ID, "repo_updated_at": "2026-12-20T10:00:00Z"}
+        await deliver(client, db_session, mirror, second, change("opened", 0, issue_id=501, **named), queued)
+        # It says it is called what the disconnected one was.
+        named |= {"repo": REPO, "repo_updated_at": "2026-12-20T11:00:00Z"}
+        forged = change("edited", 50, issue_id=1, number=1, title="Forged", **named)
+        result = await deliver(client, db_session, mirror, second, forged, queued)
+        assert result is not None and result.reason == "other_repository"
+        await db_session.refresh(second)
+        assert second.repo_full_name == REPO
+        issue = (await mirrored_issues(db_session, mirror.project))[0]
+        await db_session.refresh(issue)
+        assert issue.subject == FIRST_TITLE
+        await _save(client, mirror, second, repo_full_name=REPO)
+        await deliver(client, db_session, mirror, second, {**forged}, queued)
+        await db_session.refresh(issue)
+        assert issue.subject == "Forged"
+
+    async def test_a_transfer_goes_to_the_name_not_to_the_id(self, client, db_session, mirror, queued):
+        first, second = await _two_repositories(client, db_session, mirror, queued)
+        third = await connect_early(client, db_session, mirror, repo="acme/third")
+        claim = change("opened", 0, issue_id=9, repo="acme/third", repo_id=NEW_REPO_ID)
+        await deliver(client, db_session, mirror, third, claim, queued)
+        issue = (await mirrored_issues(db_session, mirror.project))[0]
+        # The name says the second one, whose id is not known yet; the id says the third one.
+        result = await deliver(client, db_session, mirror, first, transferred(title="Not taken"), queued)
+        assert result is not None and (result.status, result.reason) == ("ignored", "repository_unclear")
+        row = await link_of(db_session, issue)
+        await db_session.refresh(issue)
+        assert (row.external_id, row.integration_id, issue.subject) == ("1", first.id, FIRST_TITLE)
+        # Once the second one has sent its id, the same event sent again goes there.
+        own = change("opened", 0, issue_id=700, repo=NEW_REPO, repo_id=NEW_REPO_ID)
+        await deliver(client, db_session, mirror, second, own, queued)
+        await deliver(client, db_session, mirror, first, transferred(), queued)
+        row = await link_of(db_session, issue)
+        assert (row.external_id, row.integration_id) == ("501", second.id)
+
+    async def test_a_manager_who_corrects_the_name_keeps_the_links(self, client, db_session, mirror, queued):
+        own = await connect(client, db_session, mirror)
+        await deliver(client, db_session, mirror, own, change("opened", 0, issue_id=1, number=1), queued)
+        await _save(client, mirror, own, repo_full_name=NEW_REPO, repo_url=f"https://forge.example.com/{NEW_REPO}")
+        await db_session.refresh(own)
+        edited = change("edited", 1, issue_id=1, number=1, title="Second title", repo=NEW_REPO)
+        await deliver(client, db_session, mirror, own, edited, queued)
+        issue = await the_issue(db_session, mirror)
+        assert (issue.subject, (await link_of(db_session, issue)).repo_full_name) == ("Second title", NEW_REPO)
+
+    async def test_a_reconnected_repository_confirms_a_transfer(self, client, db_session, mirror, queued):
+        first, second = await _two_repositories(client, db_session, mirror, queued)
+        await _disconnect(client, db_session, mirror, first)
+        again = await connect_early(client, db_session, mirror)
+        await deliver(client, db_session, mirror, second, arrived(), queued)
+        await deliver(client, db_session, mirror, again, transferred(), queued)
+        await support.settle(db_session)
+        assert (await link_of(db_session, await the_issue(db_session, mirror))).integration_id == second.id
+
+    async def test_a_transfer_without_a_body_keeps_the_description(self, client, db_session, mirror, queued):
+        first, _second = await _two_repositories(client, db_session, mirror, queued)
+        await deliver(client, db_session, mirror, first, transferred(title="Second title", body=""), queued)
+        issue = await the_issue(db_session, mirror)
+        assert (issue.subject, issue.description) == ("Second title", FIRST_BODY)
 
 
 class TestDeletedIssue:

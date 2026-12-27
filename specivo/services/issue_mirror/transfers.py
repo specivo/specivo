@@ -25,9 +25,10 @@ The Specivo issue is never moved, copied or deleted.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from specivo.core.utils import utcnow
@@ -35,7 +36,7 @@ from specivo.hooks.providers import ForgeIssueRef
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import LINK_ISSUE_DELETED, LINK_LINKED, LINK_TRANSFERRED, MirroredIssue
 from specivo.models.project import Project
-from specivo.models.repository import RepositoryIntegration
+from specivo.models.repository import DELIVERY_IGNORED, RepositoryIntegration
 from specivo.services.issue_mirror import applied as mirror_applied
 from specivo.services.issue_mirror import interim, notes
 from specivo.services.issue_mirror.intake import ACTION_TRANSFERRED
@@ -61,7 +62,7 @@ from specivo.services.issue_mirror.work import (
     waiting_delivery,
 )
 from specivo.services.repository_delivery_result import ProcessResult
-from specivo.services.repository_delivery_retry import DeliveryDeferred
+from specivo.services.repository_delivery_retry import REASON_REPOSITORY_UNCLEAR, DeliveryDeferred
 
 REASON_WAITS_FOR_TRANSFER = "waits_for_transfer"
 #: How long an ``opened`` event by transfer waits for the old repository's event, and how often it looks.
@@ -71,6 +72,14 @@ _CONFIRM_RETRY = timedelta(minutes=1)
 _CONFIRM_AT_MOST = timedelta(days=1)
 
 
+@dataclass(frozen=True, slots=True)
+class _Connected:
+    """The integration found; *unclear* when the name and the id lead to two different ones."""
+
+    integration: RepositoryIntegration | None
+    unclear: bool = False
+
+
 async def follow_event(work: MirrorWork, found: FoundLink) -> ProcessResult:
     """The ``transferred`` event of the old repository, for the locked link of the old issue."""
     if _is_gone(found.link):
@@ -78,11 +87,19 @@ async def follow_event(work: MirrorWork, found: FoundLink) -> ProcessResult:
     issue = await lock_issue(work.session, found.link)
     if issue is not None and not work.owns(issue):
         return moved_away(work)
+    target = work.event.moved_to
+    connected = await _connected(work, target) if target is not None else _Connected(None)
+    if connected.unclear:
+        return ProcessResult(
+            DELIVERY_IGNORED,
+            f"{work.ref} was transferred, but the name and the id of its new repository belong to two connections "
+            "of this project. Nothing was changed.",
+            reason=REASON_REPOSITORY_UNCLEAR,
+            clear_payload=True,
+        )
     # The last word of the old repository: a change before the transfer that arrives later no longer counts.
     result = await take_newest(work, found.link) if issue is not None else done("", REASON_UPDATED)
-    target = work.event.moved_to
-    integration = await _connected(work, target) if target is not None else None
-    moved = await _follow(work, found.link, issue, target, integration)
+    moved = await _follow(work, found.link, issue, target, connected.integration)
     outcome = "its link moved along" if moved else "the new repository is not followed here"
     result.detail, result.reason = f"{work.ref} was transferred; {outcome}.", REASON_UPDATED
     return result
@@ -103,7 +120,7 @@ async def wait_for_old_repository(work: MirrorWork) -> ProcessResult | None:
     if found is not None and found.link.link_state == LINK_ISSUE_DELETED and _is_about(found.link, origin):
         await leave_behind(work, issue_deleted=True)
         return without_issue(work, found.link)
-    owner = await (_connected(work, origin) if found is None else _owner(work, found, origin))
+    owner = await _owner(work, found, origin) if found is not None else (await _connected(work, origin)).integration
     if owner is None or owner.id == work.integration.id or not mirroring_enabled(owner):
         return None
     age = utcnow() - work.received_at
@@ -126,12 +143,14 @@ def _is_about(link: MirroredIssue, origin: ForgeIssueRef) -> bool:
 async def _owner(work: MirrorWork, found: FoundLink, origin: ForgeIssueRef) -> RepositoryIntegration | None:
     """The integration that can confirm the transfer of the found *origin*; None when it did, or nobody can."""
     link = found.link
-    if not found.direct or _is_gone(link) or link.integration_id is None or not _is_about(link, origin):
+    if not found.direct or _is_gone(link) or not _is_about(link, origin):
         return None
     issue = await lock_issue(work.session, link)
     if issue is not None and not work.owns(issue):
         return None
-    # Not simply the one that follows the link: it may have given the issue to a repository that is not connected.
+    if link.integration_id is not None and link.link_state != LINK_TRANSFERRED:
+        return await work.session.get(RepositoryIntegration, link.integration_id)
+    # Nobody follows it where it is: the repository may be connected since.
     here = ForgeIssueRef(
         external_id=link.external_id,
         number=link.external_number,
@@ -139,7 +158,7 @@ async def _owner(work: MirrorWork, found: FoundLink, origin: ForgeIssueRef) -> R
         repo_id=link.external_repo_id,
         repo_private=None,
     )
-    return await _connected(work, here)
+    return (await _connected(work, here)).integration
 
 
 async def settle_unknown(work: MirrorWork, *, creates: bool) -> bool:
@@ -153,7 +172,7 @@ async def settle_unknown(work: MirrorWork, *, creates: bool) -> bool:
     if target is None:
         return False
     if await find_link(work, target.external_id) is None:
-        follower = None if creates else await _connected(work, target)
+        follower = None if creates else (await _connected(work, target)).integration
         if follower is None or follower.id == work.integration.id or not mirroring_enabled(follower):
             return False
     await leave_behind(work)
@@ -164,29 +183,29 @@ def _is_gone(link: MirroredIssue) -> bool:
     return bool((link.applied or {}).get(mirror_applied.GONE))
 
 
-async def _connected(work: MirrorWork, target: ForgeIssueRef) -> RepositoryIntegration | None:
-    """The integration of the project that follows *target*'s repository, by its forge id, else by its name."""
-    same = []
-    if target.repo_id is not None:
-        same.append(RepositoryIntegration.external_repo_id == target.repo_id)
-    if target.repo_full_name is not None:
-        same.append(func.lower(RepositoryIntegration.repo_full_name) == target.repo_full_name.lower())
-    if not same:
-        return None
+async def _connected(work: MirrorWork, repository: ForgeIssueRef) -> _Connected:
+    """The integration of the project a manager connected for the repository *repository* names.
+
+    Its name decides; the ids only rule out (``work`` module docstring).
+    """
+    if repository.repo_full_name is None:
+        return _Connected(None)
     rows = await work.session.scalars(
         select(RepositoryIntegration)
         .where(
             RepositoryIntegration.project_id == work.integration.project_id,
             RepositoryIntegration.provider == work.integration.provider,
-            or_(*same),
         )
         .order_by(RepositoryIntegration.id)
     )
+    name, repo_id = repository.repo_full_name.lower(), repository.repo_id
     candidates = [row for row in rows if mirror_host(row.provider, row.repo_url) == work.host]
-    by_id = [row for row in candidates if target.repo_id is not None and row.external_repo_id == target.repo_id]
-    # A name match whose known id is another one is another repository that took the name.
-    by_name = [row for row in candidates if row.external_repo_id is None or target.repo_id is None]
-    return next(iter([*by_id, *by_name]), None)
+    named = next((row for row in candidates if row.trusted_repo_name.lower() == name), None)
+    if named is None or repo_id is None or named.external_repo_id == repo_id:
+        return _Connected(named)
+    if any(row.external_repo_id == repo_id for row in candidates):
+        return _Connected(None, unclear=True)
+    return _Connected(named if named.external_repo_id is None else None)
 
 
 async def _follow(
