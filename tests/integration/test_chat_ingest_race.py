@@ -15,7 +15,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from specivo.conversations import access as conversation_access
@@ -23,9 +23,11 @@ from specivo.conversations import api as conversations
 from specivo.conversations import ports
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.models.identity import IdentityMemory, LinkCode
+from specivo.conversations.models.notice import NoticeText
 from specivo.conversations.models.source import ConnectCode, Source
 from specivo.conversations.schemas.chat_people import AccountLinkIn
 from specivo.conversations.schemas.ingest import ChatUpsert
+from specivo.conversations.schemas.notice import NoticeTextCreate
 from specivo.conversations.services import ingest_access, one_time_codes
 from specivo.core.exceptions import AppError
 from specivo.services import acting_principal, request_credentials
@@ -40,6 +42,7 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 _PROJECT = 9_238_000
 _BOT = SimpleNamespace(id=9_238_001)
 _USER = 9_238_002
+_LONG_AGO = datetime(2026, 1, 1, tzinfo=UTC)
 _LINK_CODE = "AAAAA-BBBBB-CCCCC-DDDDD-FFFFF"
 
 
@@ -47,7 +50,7 @@ _LINK_CODE = "AAAAA-BBBBB-CCCCC-DDDDD-FFFFF"
 async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[int]:
     monkeypatch.setattr(ingest_access, "LOCK_WAIT", "20s")  # the order is the subject, not the wait
     async with AsyncSession(db_engine, expire_on_commit=False) as setup:
-        source = Source(kind="telegram", name="Race", service_account_id=_BOT.id)
+        source = Source(kind="telegram", name="Race", service_account_id=_BOT.id, settings={"require_notice": False})
         setup.add(source)
         await setup.flush()
         chat = await conversations.create(setup, project_id=_PROJECT, kind=conversations.KIND_CHAT, title="Race")
@@ -119,6 +122,55 @@ async def test_two_calls_with_one_new_message_store_it_once(db_engine: AsyncEngi
         assert await asyncio.wait_for(second, timeout=30) == ["duplicate"]
     assert [r.result for r in out.results] == ["stored"]
     assert await _counts(db_engine) == (1, 1, 1, 1)
+
+
+async def test_the_gate_sees_a_notice_another_call_has_just_stored(db_engine: AsyncEngine, source_id: int) -> None:
+    """Decided under the chat's lock: the waiting batch is judged by what the first call left, not by what it read."""
+    sent_at = message("1")["occurred_at"]
+    notice = {"type": "notice", "external_id": "n", "occurred_at": sent_at, "language": "en", "version": 1}
+    async with AsyncSession(db_engine, expire_on_commit=False) as setup:
+        setup.add(
+            NoticeText(language="en", version=1, text="We record.", filled_text="We record.", created_at=_LONG_AGO)
+        )
+        await setup.execute(update(Source).where(Source.id == source_id).values(settings={"require_notice": True}))
+        await setup.commit()
+    try:
+        with pytest.raises(AppError) as refused:
+            await _send(db_engine, source_id, [message("1")])
+        assert refused.value.code == "notice_required"
+        async with AsyncSession(db_engine, expire_on_commit=False) as first:
+            told = [{**notice, "pinned": True}]
+            await conversations.ingest_events(first, source_id, CHAT_ID, told, "live", _BOT)  # type: ignore[arg-type]
+            second = asyncio.create_task(_send(db_engine, source_id, [message("1")]))
+            await asyncio.sleep(0.5)
+            assert not second.done()
+            await first.commit()
+            assert await asyncio.wait_for(second, timeout=30) == ["stored"]
+        assert (await _counts(db_engine))[0] == 1
+    finally:
+        async with db_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM conv.notice_texts"))
+
+
+async def test_texts_published_at_once_become_one_version_after_another(db_engine: AsyncEngine, source_id: int) -> None:
+    async def _publish(words: str) -> int:
+        async with AsyncSession(db_engine, expire_on_commit=False) as session:
+            data = NoticeTextCreate(language="th", text=words)
+            row, _made = await conversations.notice_texts.publish(session, data, _BOT)  # type: ignore[arg-type]
+            await session.commit()
+            return row.version
+
+    ports.facts().notice_details = AsyncMock(return_value={})  # type: ignore[method-assign]
+    ports.journal().audit_notice_text = AsyncMock()  # type: ignore[method-assign]
+    try:
+        versions = sorted(await asyncio.gather(*(_publish(f"Text {n}") for n in range(4))))
+        assert versions == list(range(versions[0], versions[0] + 4))
+        async with db_engine.connect() as conn:
+            active = await conn.execute(text("SELECT version FROM conv.notice_texts WHERE language = 'th' AND active"))
+            assert [row[0] for row in active] == versions[-1:]
+    finally:
+        async with db_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM conv.notice_texts"))
 
 
 async def test_many_calls_with_overlapping_batches_in_any_order(db_engine: AsyncEngine, source_id: int) -> None:
