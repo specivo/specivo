@@ -137,6 +137,9 @@ class MessageOut(BaseModel):
     thread: ThreadOut | None
     text: str
     text_origin: str
+    truncated: bool = Field(description="Whether the text was longer than 10,000 characters and cut")
+    is_reply: bool = Field(description="Whether it answers another message")
+    reply_to_number: int | None = Field(description="That message; null while it has not been recorded")
     state: str
     lock_version: int
     created_at: datetime

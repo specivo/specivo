@@ -136,6 +136,11 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   deleted. The nightly `sweep_conversation_orphans` task reports what slipped past (project or owner gone)
   and clears the ids of deleted rows a raw SQL delete left, and repairs drifted meeting access, as audit
   events.
+- **A bot service that sends chats** reads nothing, so the read rule does not fit it. Its calls pass
+  `specivo/conversations/services/ingest_access.py` instead (the source's own service account, else 404;
+  module, `ingest_conversations`, the person it works for), before the body is read and again with the
+  source and the conversation locked. What it stores repeatedly on a conversation (times, totals, facts,
+  cursors) goes by plain SQL `UPDATE`, so `lock_version` and `updated_at` stay with what people edit.
 - **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
   tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
   two queries (core ids first, then `conv` by those ids) to a new entry.

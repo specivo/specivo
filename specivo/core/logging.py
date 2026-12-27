@@ -54,10 +54,14 @@ _TOKEN_PATH_PATTERN = re.compile(
     "(" + "|".join(map(re.escape, _TOKEN_PATH_MARKERS)) + r")([A-Za-z0-9_-]{1,8}+)(?!\.\.\.)[A-Za-z0-9_%-]*"
 )
 
+#: The chat's id at its platform in a source's URLs can be a phone number.
+_CHAT_PATH_MARKER = "/conversation-sources/"
+_CHAT_PATH_PATTERN = re.compile(r"(/conversation-sources/\d+/chats/)(?!\.\.\.)[^/?\s\"']+")
+
 
 def redact_feed_tokens(text: str) -> str:
-    """Cut calendar feed, HTTP mail source and Hermes receiver tokens to their prefixes."""
-    return _TOKEN_PATH_PATTERN.sub(r"\1\2...", text)
+    """Cut calendar feed, HTTP mail source and Hermes receiver tokens to their prefixes, and drop chat ids."""
+    return _CHAT_PATH_PATTERN.sub(r"\1...", _TOKEN_PATH_PATTERN.sub(r"\1\2...", text))
 
 
 # PostgreSQL's DETAIL of a check or partition violation repeats the whole row ("Failing row contains (...)"),
@@ -83,7 +87,7 @@ def _redact(text: str) -> str:
 
 
 def _needs_redaction(text: str) -> bool:
-    return _FAILING_ROW_MARKER in text or any(marker in text for marker in _TOKEN_PATH_MARKERS)
+    return _FAILING_ROW_MARKER in text or any(marker in text for marker in (*_TOKEN_PATH_MARKERS, _CHAT_PATH_MARKER))
 
 
 class FeedTokenFilter(logging.Filter):

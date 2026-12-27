@@ -29,7 +29,8 @@ become remote; nothing else crosses.
     missing from the answer is gone.
 :class:`Journal`
     The audit log and the live events: what happened to a conversation that
-    owns itself (a chat), in ids and codes, never text.
+    owns itself (a chat), and to the sources that feed them, in ids and
+    codes, never text.
 
 The actor type is core's ``User``, imported for type checking only: an actor
 is an object handed in by the caller, never loaded or queried here.
@@ -189,6 +190,13 @@ class ProjectAccess(Protocol):
         """Whether *actor* holds *permission* in the project (the actor alone; no person is consulted)."""
         ...
 
+    async def account_holds(self, session: AsyncSession, user_id: int, project_id: int, permission: str) -> bool:
+        """Whether the account *user_id* is active and holds *permission* in the project, read afresh.
+
+        For someone who is not the caller: the person who made a connect code.
+        """
+        ...
+
 
 class People(Protocol):
     """See the module docstring."""
@@ -213,6 +221,10 @@ class People(Protocol):
         delete of the user then waits for the writer, and its own clean-up
         sees the row the writer stored (or the writer sees the user gone).
         """
+        ...
+
+    async def is_service_account(self, session: AsyncSession, user_id: int) -> bool:
+        """Whether *user_id* is an active service account."""
         ...
 
     async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
@@ -329,6 +341,35 @@ class Journal(Protocol):
         self, session: AsyncSession, conversation: ConversationRef, actor: User, event: str, details: dict[str, Any]
     ) -> None:
         """Write audit *event* (``policy.EVENT_CONVERSATION_*``); *details* hold ids, counts and codes, never text."""
+        ...
+
+    async def audit_source(
+        self, session: AsyncSession, source_id: int, actor: User, event: str, details: dict[str, Any]
+    ) -> None:
+        """Write audit *event* about a source (``policy.EVENT_SOURCE_*``); ids, codes and field names only."""
+        ...
+
+    async def audit_connect_code(
+        self, session: AsyncSession, code_id: int, project_id: int, actor: User, details: dict[str, Any]
+    ) -> None:
+        """Write that a connect code was made (``policy.EVENT_CONNECT_CODE_CREATED``); never the code."""
+        ...
+
+    async def audit_ingest(
+        self,
+        session: AsyncSession,
+        source_id: int,
+        conversation: ConversationRef | None,
+        actor: User,
+        event: str,
+        details: dict[str, Any],
+    ) -> None:
+        """Write audit *event* about a call of a source (``policy.EVENT_INGEST*``), at most one row a minute.
+
+        One per event, source, conversation, account and ``details["code"]``;
+        the calls left out are counted in the next row. A refusal's row stays
+        though the call is rolled back.
+        """
         ...
 
     async def changed(

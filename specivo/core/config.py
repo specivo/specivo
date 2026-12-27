@@ -688,6 +688,9 @@ class Settings(BaseSettings):
     # AI usage ingest (``/api/v1/ai-usage/ingest``): batches per minute per account.
     ai_usage_ingest_rate_limit_per_minute: int = Field(default=60, ge=1)
 
+    # Chat ingest (``/api/v1/conversation-sources/{id}/``): calls per minute per source.
+    conversation_ingest_rate_limit_per_minute: int = Field(default=600, ge=1)
+
     # Hermes event receiver (``/api/v1/hermes/events/{token}/``): the largest
     # body accepted (a ``post_tool_call`` carries the tool's raw input and
     # result, which are read and dropped), and requests per minute per client

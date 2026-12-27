@@ -34,6 +34,7 @@ from specivo.conversations.schemas.conversation import (
     MessageOut,
     MessageRedactOut,
 )
+from specivo.conversations.schemas.source import ConnectCodeCreate, ConnectCodeOut
 from specivo.conversations.schemas.transcript_review import PassageRedactIn, PassageRedactionOut, PassageRevisionOut
 from specivo.core.constants import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 from specivo.core.database import DB_SESSION
@@ -129,6 +130,24 @@ async def create_conversation(
     project = await find_project(db, project_key, current_user, Permission.MANAGE_CONVERSATIONS, request=request)
     chat = await _chats.create(db, project.id, data, current_user)
     return await _chats.to_out(db, project.key, chat, current_user)
+
+
+@router.post(f"{_BASE}/connect-codes/", response_model=ConnectCodeOut, status_code=status.HTTP_201_CREATED)
+async def create_connect_code(
+    project_key: str,
+    request: Request,
+    response: Response,
+    data: ConnectCodeCreate | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> ConnectCodeOut:
+    """A code that connects one chat to this project: send it to the bot there within 30 minutes.
+
+    The caller becomes the chat's author and first owner. The code is shown this once.
+    """
+    response.headers["Cache-Control"] = _NO_STORE
+    project = await find_project(db, project_key, current_user, Permission.MANAGE_CONVERSATIONS, request=request)
+    return await conversations.create_connect_code(db, project.id, data or ConnectCodeCreate(), current_user)
 
 
 @router.get(f"{_CHAT}/", response_model=ConversationOut)

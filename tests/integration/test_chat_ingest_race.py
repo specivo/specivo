@@ -1,0 +1,203 @@
+"""Two calls bring the same new message at once, on two connections: one passage, one key.
+
+A second call in one session would only show that a session sees its own
+writes. Committed for real (``serial``); the rows are deleted at the end.
+The core ports are stand-ins: who may send is tested over REST.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from specivo.conversations import api as conversations
+from specivo.conversations import ports
+from specivo.conversations.models.source import ConnectCode, Source
+from specivo.conversations.schemas.ingest import ChatUpsert
+from specivo.conversations.services import connect_codes, ingest_access
+from specivo.core.exceptions import AppError
+from specivo.services import acting_principal, request_credentials
+from specivo.services.api_key_service import ApiKeyService
+from tests.factories.user import ServiceAccountFactory
+from tests.integration.ingest_world import CHAT_ID, message
+from tests.integration.test_conversation_partition_attach import _ensure_chat, drop_chat_partitions
+
+pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
+
+_PROJECT = 9_238_000
+_BOT = SimpleNamespace(id=9_238_001)
+
+
+@pytest.fixture
+async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[int]:
+    monkeypatch.setattr(ingest_access, "LOCK_WAIT", "20s")  # the order is the subject, not the wait
+    async with AsyncSession(db_engine, expire_on_commit=False) as setup:
+        source = Source(kind="telegram", name="Race", service_account_id=_BOT.id)
+        setup.add(source)
+        await setup.flush()
+        chat = await conversations.create(setup, project_id=_PROJECT, kind=conversations.KIND_CHAT, title="Race")
+        chat.source_id, chat.external_chat_id = source.id, CHAT_ID
+        await setup.commit()
+        await _ensure_chat(setup, [])  # committed; dropped again below
+        await setup.commit()
+    access = MagicMock()
+    access.principal.return_value = None
+    access.module_enabled = AsyncMock(return_value=True)
+    access.has_permission = AsyncMock(return_value=True)
+    access.require_write = AsyncMock()
+    access.lock_project = AsyncMock(return_value=True)
+    access.account_holds = AsyncMock(return_value=True)
+    access.audience = AsyncMock(return_value=SimpleNamespace(admins=set(), holders=set()))
+    people = MagicMock(lock_users=AsyncMock(side_effect=lambda _s, ids: set(ids)))
+    journal = MagicMock(audit_ingest=AsyncMock(), audit=AsyncMock(), changed=AsyncMock())
+    facts = MagicMock(facts=AsyncMock(return_value={_PROJECT: SimpleNamespace(key="RACE")}))
+    try:
+        with ports.override(access=access, journal=journal, facts=facts, people=people):
+            yield source.id
+    finally:
+        async with db_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM conv.conversations WHERE project_id = :p"), {"p": _PROJECT})
+            await conn.execute(text("DELETE FROM conv.project_counters WHERE project_id = :p"), {"p": _PROJECT})
+            await conn.execute(text("DELETE FROM conv.sources WHERE id = :s"), {"s": source.id})
+            await conn.execute(text("DELETE FROM conv.connect_codes WHERE project_id = :p"), {"p": _PROJECT})
+        async with AsyncSession(db_engine) as cleanup:
+            await drop_chat_partitions(cleanup)
+            await cleanup.commit()
+
+
+async def _send(db_engine: AsyncEngine, source_id: int, events: list[Any]) -> list[str]:
+    async with AsyncSession(db_engine, expire_on_commit=False) as session:
+        out = await conversations.ingest_events(session, source_id, CHAT_ID, events, "live", _BOT)  # type: ignore[arg-type]
+        await session.commit()
+    return [r.result for r in out.results]
+
+
+async def _counts(db_engine: AsyncEngine) -> tuple[int, int, int, int]:
+    async with db_engine.connect() as conn:
+        row = await conn.execute(
+            text(
+                "SELECT (SELECT count(*) FROM conv.passages p WHERE p.conversation_id = c.id),"
+                " (SELECT count(DISTINCT number) FROM conv.passages p WHERE p.conversation_id = c.id),"
+                " (SELECT count(*) FROM conv.message_keys k WHERE k.conversation_id = c.id),"
+                " (SELECT count(*) FROM conv.speakers s WHERE s.conversation_id = c.id)"
+                " FROM conv.conversations c WHERE c.project_id = :p"
+            ),
+            {"p": _PROJECT},
+        )
+        return tuple(row.one())  # type: ignore[return-value]
+
+
+async def test_two_calls_with_one_new_message_store_it_once(db_engine: AsyncEngine, source_id: int) -> None:
+    async with AsyncSession(db_engine, expire_on_commit=False) as first:
+        out = await conversations.ingest_events(first, source_id, CHAT_ID, [message("1")], "live", _BOT)  # type: ignore[arg-type]
+        second = asyncio.create_task(_send(db_engine, source_id, [message("1")]))
+        await asyncio.sleep(0.5)
+        assert not second.done()  # it waits for the first to commit
+        await first.commit()
+        assert await asyncio.wait_for(second, timeout=30) == ["duplicate"]
+    assert [r.result for r in out.results] == ["stored"]
+    assert await _counts(db_engine) == (1, 1, 1, 1)
+
+
+async def test_many_calls_with_overlapping_batches_in_any_order(db_engine: AsyncEngine, source_id: int) -> None:
+    events = [message(str(n), minute=n) for n in range(12)]
+    batches = [events[:8], events[4:], events[::-1], events[2:10]]
+    answers = await asyncio.gather(*(_send(db_engine, source_id, batch) for batch in batches))
+    assert sum(answer.count("stored") for answer in answers) == 12
+    assert {result for answer in answers for result in answer} == {"stored", "duplicate"}
+    assert await _counts(db_engine) == (12, 12, 12, 1)
+
+
+async def test_two_versions_at_once_end_with_the_higher(db_engine: AsyncEngine, source_id: int) -> None:
+    await _send(db_engine, source_id, [message("1", "First.")])
+    answers = await asyncio.gather(
+        *(_send(db_engine, source_id, [message("1", f"Form {v}.", version=v)]) for v in (3, 1, 2))
+    )
+    assert all(answer[0] in {"updated", "stale"} for answer in answers)
+    assert await _counts(db_engine) == (1, 1, 1, 1)
+    async with db_engine.connect() as conn:
+        kept = await conn.scalar(text("SELECT text FROM conv.passages WHERE project_id = :p"), {"p": _PROJECT})
+    assert kept == "Form 3."
+
+
+async def test_a_call_waits_only_shortly_for_another_of_the_same_chat(
+    db_engine: AsyncEngine, source_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ingest_access, "LOCK_WAIT", "200ms")
+    async with AsyncSession(db_engine, expire_on_commit=False) as first:
+        await conversations.ingest_events(first, source_id, CHAT_ID, [message("1")], "live", _BOT)  # type: ignore[arg-type]
+        with pytest.raises(AppError) as busy:
+            await asyncio.wait_for(_send(db_engine, source_id, [message("2")]), timeout=10)
+        await first.commit()
+    assert (busy.value.status_code, busy.value.code) == (429, "conversation_busy")
+    assert busy.value.headers == {"Retry-After": "1"}
+    assert await _send(db_engine, source_id, [message("2")]) == ["stored"]
+
+
+async def test_one_code_for_two_chats_at_once_connects_one(db_engine: AsyncEngine, source_id: int) -> None:
+    code = "AAAAA-BBBBB-CCCCC-DDDDD-EEEEE"
+    async with AsyncSession(db_engine) as setup:
+        setup.add(
+            ConnectCode(
+                code_hash=connect_codes.hash_code(code),
+                project_id=_PROJECT,
+                created_by_id=_BOT.id,
+                expires_at=datetime.now(UTC) + timedelta(minutes=5),
+            )
+        )
+        await setup.commit()
+
+    async def connect(chat_id: str) -> str:
+        async with AsyncSession(db_engine, expire_on_commit=False) as session:
+            data = ChatUpsert(title="Race", connect_code=code)
+            try:
+                _chat, created = await conversations.upsert_source_chat(session, source_id, chat_id, data, _BOT)  # type: ignore[arg-type]
+            except AppError as exc:
+                return exc.code
+            await session.commit()
+            return "created" if created else "known"
+
+    # One code for two chats: the first wins, and the second connects nothing.
+    answers = await asyncio.gather(connect("-1"), connect("-2"))
+    assert sorted(answers) == ["connect_code_invalid", "created"]
+    async with db_engine.connect() as conn:
+        made = await conn.scalar(
+            text("SELECT count(*) FROM conv.conversations WHERE source_id = :s AND external_chat_id <> :c"),
+            {"s": source_id, "c": CHAT_ID},
+        )
+    assert made == 1
+
+
+async def test_the_recheck_of_a_batch_does_not_hold_up_the_next_sign_in(db_engine: AsyncEngine) -> None:
+    """Authentication writes the time of use to the account and the key: a running batch must not lock them."""
+    async with AsyncSession(db_engine, expire_on_commit=False) as setup:
+        user = ServiceAccountFactory.build(status="active")
+        setup.add(user)
+        await setup.flush()
+        key, _raw = await ApiKeyService().create_key(setup, user.id, "race", check_scope_access=False)
+        await setup.commit()
+    touch = [
+        text("UPDATE users SET last_login_at = now() WHERE id = :id").bindparams(id=user.id),
+        text("UPDATE api_keys SET last_used_at = now() WHERE id = :id").bindparams(id=key.id),
+    ]
+    try:
+        async with AsyncSession(db_engine) as batch, AsyncSession(db_engine) as sign_in:
+            with acting_principal.bound(acting_principal.ActingPrincipal(actor_id=user.id, api_key_id=key.id)):
+                await request_credentials.recheck_caller(batch, user, None, hold=False)
+            await sign_in.execute(text("SET LOCAL lock_timeout = '500ms'"))
+            for statement in touch:
+                await sign_in.execute(statement)
+            await sign_in.rollback()
+            await batch.rollback()
+    finally:
+        async with db_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM api_keys WHERE id = :id"), {"id": key.id})
+            await conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": user.id})

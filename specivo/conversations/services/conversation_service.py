@@ -37,6 +37,7 @@ from specivo.conversations.models.conversation import (
     ProjectCounter,
 )
 from specivo.conversations.models.passage import Passage
+from specivo.conversations.models.source import ConnectCode
 from specivo.core.exceptions import NotFoundError
 
 
@@ -147,12 +148,13 @@ async def lock_project(session: AsyncSession, project_id: int) -> list[int]:
 
 
 async def purge_project(session: AsyncSession, project_id: int) -> int:
-    """Delete every conversation of *project_id* and its counters; how many conversations went."""
+    """Delete every conversation of *project_id*, its counters and connect codes; how many conversations went."""
     result = await session.execute(
         delete(Conversation).where(Conversation.project_id == project_id).returning(Conversation.id)
     )
     gone = len(result.all())
     await session.execute(delete(ProjectCounter).where(ProjectCounter.project_id == project_id))
+    await session.execute(delete(ConnectCode).where(ConnectCode.project_id == project_id))
     return gone
 
 
