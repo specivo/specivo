@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.core.partitioning import (
     PartitionBlockedError,
     PartitionsBusyError,
+    Reference,
     SiblingGroup,
     _checked,
     _join_on,
@@ -32,18 +33,30 @@ from specivo.core.partitioning import (
 logger = logging.getLogger(__name__)
 
 
+def _across_months(group: SiblingGroup) -> list[Reference]:
+    """The references whose two rows can be in different months: not those that join range key to range key."""
+    return [
+        ref
+        for ref in group.references
+        if (group.tables[ref.child].key, group.tables[ref.parent].key)
+        not in zip(ref.child_columns, ref.parent_columns, strict=True)
+    ]
+
+
 async def blocked_months(session: AsyncSession, group: SiblingGroup) -> list[date]:
     """The months a row of another month points into, oldest first (only with ``month_of_key``).
 
     Such a month cannot be split out of a default partition, nor dropped
     (:class:`PartitionBlockedError`). The referencing tables of a group are
     the small history tables, each read once and joined to the rows they
-    point at by key.
+    point at by key. A table that is partitioned by its key into another
+    (a message's attachments, by its passage) cannot be in another month
+    and is not read.
     """
     if group.month_of_key is None:
         return []
     months: set[date] = set()
-    for ref in group.references:
+    for ref in _across_months(group):
         parent, child = group.tables[ref.parent], group.tables[ref.child]
         if not (await exists(session, parent.parent) and await exists(session, child.parent)):
             continue
@@ -115,7 +128,7 @@ def _drop_locks(group: SiblingGroup) -> list[str]:
 
 async def _check_drop_references(session: AsyncSession, group: SiblingGroup, month: date) -> None:
     """Raise :class:`PartitionBlockedError` when a row of another month points at a row of *month*."""
-    for ref in group.references:
+    for ref in _across_months(group):
         parent, child = group.tables[ref.parent], group.tables[ref.child]
         if not (await exists(session, parent.parent) and await exists(session, child.parent)):
             continue
