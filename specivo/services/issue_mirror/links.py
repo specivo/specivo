@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.hooks.providers import provider_label
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredIssue
+from specivo.services.issue_mirror.applied import differing_fields
 from specivo.services.issue_mirror.text import issue_url, profile_url
 
 
@@ -27,7 +28,9 @@ class MirrorLink:
     url: str  # https://<host>/<repo>/issues/<number>, built, never from the payload
     reporter_login: str | None
     reporter_url: str | None  # https://<host>/<login>, built
-    state: str  # "linked" | "issue_deleted" | later "transferred", "deleted_on_forge"
+    state: str  # "linked" | "transferred" | "deleted_on_forge" | "issue_deleted"
+    #: The fields whose newest forge value is not the issue's; only filled by :func:`mirror_link_for_issue`.
+    differs: tuple[str, ...] = ()
 
     @property
     def ref(self) -> str:
@@ -39,7 +42,7 @@ class MirrorLink:
         return provider_label(self.provider)
 
 
-def _link(row: MirroredIssue) -> MirrorLink:
+def _link(row: MirroredIssue, issue: Issue | None = None) -> MirrorLink:
     return MirrorLink(
         provider=row.provider,
         host=row.host,
@@ -49,6 +52,7 @@ def _link(row: MirroredIssue) -> MirrorLink:
         reporter_login=row.reporter_login,
         reporter_url=profile_url(row.host, row.reporter_login),
         state=row.link_state,
+        differs=tuple(differing_fields(row.applied, issue)) if issue is not None else (),
     )
 
 
@@ -57,7 +61,7 @@ async def mirror_link_for_issue(session: AsyncSession, issue: Issue) -> MirrorLi
     if issue.id is None:
         return None
     row = await session.scalar(select(MirroredIssue).where(MirroredIssue.issue_id == issue.id))
-    return _link(row) if row is not None else None
+    return _link(row, issue) if row is not None else None
 
 
 async def mirror_links_for_issues(session: AsyncSession, issue_ids: Iterable[int]) -> dict[int, MirrorLink]:

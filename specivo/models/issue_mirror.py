@@ -8,9 +8,13 @@ finds the finished link instead of creating a second issue.
 The row outlives the issue and the integration on purpose:
 
 - deleting the Specivo issue sets ``issue_id`` to null, and the trigger
-  ``trg_mirrored_issues_issue_deleted`` (migration 0231) clears the reporter
-  and the URL and sets ``link_state = 'issue_deleted'``, so a redelivery does
+  ``trg_mirrored_issues_issue_deleted`` (migrations 0232 and 0240) clears the
+  reporter, the URL and ``applied`` and sets ``link_state = 'issue_deleted'``, so a redelivery does
   not bring the issue back;
+- an issue transferred to another repository gets a new forge id. The row
+  moves on to it, and a row without an issue stays behind under the old id
+  (``link_state = 'transferred'``, ``applied.moved_to`` the id of the moved
+  row), so a late event of the old repository finds the moved row;
 - disconnecting the repository sets ``integration_id`` to null, so
   reconnecting it finds the old links.
 
@@ -30,7 +34,10 @@ from specivo.models.base import Base, TimestampMixin
 
 LINK_LINKED = "linked"
 LINK_ISSUE_DELETED = "issue_deleted"
-LINK_STATES = (LINK_LINKED, LINK_ISSUE_DELETED)
+#: The forge issue went to a repository that is not connected to the project.
+LINK_TRANSFERRED = "transferred"
+LINK_DELETED_ON_FORGE = "deleted_on_forge"
+LINK_STATES = (LINK_LINKED, LINK_ISSUE_DELETED, LINK_TRANSFERRED, LINK_DELETED_ON_FORGE)
 
 
 class MirroredIssue(Base, TimestampMixin):
@@ -39,8 +46,9 @@ class MirroredIssue(Base, TimestampMixin):
     ``external_id`` is the forge's issue id as text (not the number people
     see). ``external_url`` is built from the host, the repository and the
     number, never taken from the payload. ``reporter_login`` is a login that
-    matched GitHub's login pattern, else ``unknown``. ``applied`` keeps the
-    values last taken from the forge, for later updates.
+    matched GitHub's login pattern, else ``unknown``. ``applied`` keeps
+    fingerprints of the values last taken from the forge, never the text
+    (``specivo.services.issue_mirror.applied``).
     """
 
     __tablename__ = "mirrored_issues"
@@ -50,7 +58,10 @@ class MirroredIssue(Base, TimestampMixin):
         Index("ix_mirrored_issues_integration_id", "integration_id"),
         # Search finds a linked issue by its forge number ("#8", "GitHub #8").
         Index("ix_mirrored_issues_external_number", "external_number", postgresql_where=text("issue_id IS NOT NULL")),
-        CheckConstraint("link_state IN ('linked', 'issue_deleted')", name="ck_mirrored_issues_link_state"),
+        CheckConstraint(
+            "link_state IN ('linked', 'issue_deleted', 'transferred', 'deleted_on_forge')",
+            name="ck_mirrored_issues_link_state",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

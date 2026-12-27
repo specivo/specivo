@@ -69,6 +69,7 @@ from specivo.schemas.repository import (
 )
 from specivo.services import repository_git_membership as git_membership
 from specivo.services.issue_mirror import settings as mirror_settings
+from specivo.services.issue_mirror.rename import confirms_rename, reported_url
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,8 @@ def integration_out(
         project_id=integration.project_id,
         provider=integration.provider,
         repo_full_name=integration.repo_full_name,
+        reported_repo_name=integration.reported_repo_name,
+        reported_repo_url=reported_url(integration),
         repo_url=integration.repo_url,
         default_branch=integration.default_branch,
         scope=integration.scope,
@@ -191,7 +194,8 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
     Provider, repository and URL are checked together whenever one is sent.
     :data:`_ADDRESS_URL` when only the URL changed (same provider, same
     repository name, case ignored), :data:`_ADDRESS_REPOSITORY` when the
-    provider or the repository did, None when nothing did.
+    provider or the repository did, None when nothing did or when the name
+    the forge reported after a rename was confirmed.
     """
     if any(data.get(f) is not None for f in ("provider", "repo_full_name", "repo_url")):
         data["repo_url"] = check_repository_address(
@@ -205,10 +209,15 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
             setattr(integration, field, data[field])
     if (integration.provider, integration.repo_full_name, integration.repo_url) == (old_provider, old_name, old_url):
         return _ADDRESS_SAME
+    if confirms_rename(integration, old_provider, old_url):
+        integration.reported_repo_name = None
+        return _ADDRESS_SAME
     # Another address: what deliveries told about the old one no longer holds.
-    integration.external_repo_id = None
+    integration.external_repo_id = integration.external_repo_named_at = None
     integration.external_repo_private = None
     same_repository = integration.provider == old_provider and integration.repo_full_name.lower() == old_name.lower()
+    if not same_repository:
+        integration.reported_repo_name = None
     return _ADDRESS_URL if same_repository else _ADDRESS_REPOSITORY
 
 
@@ -384,6 +393,8 @@ class RepositoryIntegrationService:
         await self._flush_unique(session)
         if address_change is not None:
             await _drop_waiting_deliveries(session, integration.id, address_change)
+        if address_change == _ADDRESS_REPOSITORY:
+            await mirror_settings.restart(session, integration)
         if data.get("settings") is not None or data.get("automation_role_id") is not None:
             git = await self._sync_git_membership(
                 session, project_id, data.get("automation_role_id"), actor=actor, request=request
@@ -429,6 +440,8 @@ class RepositoryIntegrationService:
             if project is None:  # pragma: no cover - the route found the project
                 raise NotFoundError("Project not found")
             await mirror_settings.check_on_save(session, integration, project, new, actor=actor, git=git)
+        mirror_settings.mark_turned_on(integration, old, new)
+        await session.flush()
         await mirror_settings.audit_change(session, integration, old, new, actor=actor, request=request)
 
     async def _audit_provider_change(
@@ -471,7 +484,7 @@ class RepositoryIntegrationService:
         raw_secret = generate_secret()
         integration.secret_encrypted = secret_box.encrypt(raw_secret, REPO_INTEGRATION_SECRET_PURPOSE)
         # Whoever held the old secret could have sent a ping naming another repository id.
-        integration.external_repo_id = None
+        integration.external_repo_id = integration.external_repo_named_at = None
         await session.flush()
         await session.refresh(integration)
         logger.info("Repository integration %d secret rotated", integration.id)

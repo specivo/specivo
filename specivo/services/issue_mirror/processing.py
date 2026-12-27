@@ -4,10 +4,15 @@
 here (:func:`process_issue_delivery`), inside its transaction, with the
 delivery row already locked. In order:
 
-1. mirroring is still on and the action is still ``opened``; else the row is
-   ``ignored`` (reason ``mirroring_off``) and its payload dropped;
+1. mirroring is still on and the action is one the mirror handles; else the
+   row is ``ignored`` (reason ``mirroring_off``) and its payload dropped;
 2. ``lock_timeout`` 10 s for the rest of the transaction, so a lock held
-   elsewhere becomes a temporary error (55P03) and a retry, not a hung worker;
+   elsewhere becomes a temporary error (55P03) and a retry, not a hung worker.
+   Then a change to an issue mirrored before is applied to it
+   (:mod:`.updates`, :mod:`.transfers`) and the rest is skipped. A change to
+   an unknown issue goes on and creates it, but only when it was opened after
+   mirroring was turned on (``issue_mirror_since``). An ``opened`` event
+   creates the issue whatever its age, and never changes an existing one;
 3. ``$git`` holds ``add_issues`` in the project; else a permanent error;
 4. **the claim**: ``INSERT INTO mirrored_issues ... ON CONFLICT DO NOTHING
    RETURNING id`` on ``(project_id, provider, host, external_id)``. At READ
@@ -44,34 +49,53 @@ never wait on each other in a circle.
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import ColumnElement, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.config import get_settings
 from specivo.core.constants import ISSUE_MIRROR_BACKLOG_MAX
-from specivo.core.exceptions import AppError, PermissionDeniedError, ValidationError
+from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.rate_limit import RateLimiter
 from specivo.core.utils import utcnow
-from specivo.hooks.providers import ForgeIssueEvent, get_provider, provider_label
-from specivo.models.issue_mirror import LINK_ISSUE_DELETED, MirroredIssue
-from specivo.models.issue_source_ref import IssueSourceRef
+from specivo.hooks.providers import ForgeIssueEvent, get_provider
+from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.project import Project
-from specivo.models.repository import DELIVERY_IGNORED, DELIVERY_PROCESSED, RepositoryIntegration
+from specivo.models.repository import (
+    DELIVERY_IGNORED,
+    DELIVERY_PROCESSED,
+    RepositoryDelivery,
+    RepositoryIntegration,
+)
 from specivo.models.user import User
 from specivo.schemas.repository import IssueMirrorSettings
 from specivo.services import repository_delivery_retry as retry
+from specivo.services.issue_mirror import applied as mirror_applied
+from specivo.services.issue_mirror import notes, transfers, updates
 from specivo.services.issue_mirror import text as mirror_text
 from specivo.services.issue_mirror.intake import (
+    ACTION_DELETED,
+    ACTION_OPENED,
+    ACTION_TRANSFERRED,
     MIRRORED_ACTIONS,
     REASON_MIRRORING_OFF,
     REASON_NOT_AN_ISSUE,
     REASON_OTHER_REPOSITORY,
 )
 from specivo.services.issue_mirror.settings import effective_private, mirror_settings, mirroring_enabled
+from specivo.services.issue_mirror.work import (
+    FoundLink,
+    MirrorWork,
+    add_source_ref,
+    busy,
+    find_link,
+    git_and_project,
+    lock_issue,
+    waiting_delivery,
+)
 from specivo.services.repository_delivery_intake import other_repository
 from specivo.services.repository_delivery_result import ProcessResult
 
@@ -80,15 +104,21 @@ logger = logging.getLogger(__name__)
 #: Valkey key prefix of the hourly budget: ``rl:issue_mirror:<integration id>``.
 BUDGET_PREFIX = "issue_mirror"
 _HOUR = 3600
+#: A change that arrived before the ``opened`` event of its issue is tried this long after that one is due.
+_AFTER_OPENED_SECONDS = 60
+#: SQL: a delivery row holds an ``opened`` event (not a change to an issue).
+_IS_OPENED: ColumnElement[bool] = RepositoryDelivery.payload["action"].astext == ACTION_OPENED
 
 REASON_ALREADY_MIRRORED = "already_mirrored"
-REASON_ISSUE_DELETED = "issue_deleted"
+REASON_ISSUE_DELETED = updates.REASON_ISSUE_DELETED
+REASON_NOT_MIRRORED = "not_mirrored"
+REASON_WAITS_FOR_OPENED = "waits_for_opened"
 REASON_MIRRORED = "mirrored"
 REASON_TRACKER_REQUIRES_METADATA = retry.REASON_TRACKER_REQUIRES_METADATA
 
 
 async def process_issue_delivery(
-    session: AsyncSession, integration: RepositoryIntegration, payload: dict[str, Any]
+    session: AsyncSession, integration: RepositoryIntegration, payload: dict[str, Any], *, received_at: datetime
 ) -> ProcessResult:
     """Mirror one ``issues`` delivery (module docstring); returns the ``ProcessResult`` for the delivery log."""
 
@@ -109,7 +139,7 @@ async def process_issue_delivery(
     if event is None or event.action not in MIRRORED_ACTIONS:
         return ProcessResult(
             DELIVERY_IGNORED,
-            "The payload does not describe an opened issue.",
+            "The payload does not describe an issue change that is mirrored.",
             reason=REASON_NOT_AN_ISSUE,
             clear_payload=True,
         )
@@ -117,19 +147,85 @@ async def process_issue_delivery(
     if host is None:
         raise ValueError("The repository address has no host")
     await session.execute(text("SELECT set_config('lock_timeout', '10s', true)"))
-    git, project = await _git_and_project(session, integration)
-    facts = mirror_text.facts(event, host, integration.repo_full_name)
+    work = MirrorWork(session, integration, event, host, received_at)
+    known = await _handle_known(work)
+    return known if known is not None else await _create(work, block)
 
+
+async def _handle_known(work: MirrorWork) -> ProcessResult | None:
+    """The outcome of an event that needs no new issue; None when one has to be created."""
+    event = work.event
+    if event.action == ACTION_OPENED:
+        return await transfers.wait_for_old_repository(work)
+    found = await find_link(work, event.external_id)
+    if found is not None:
+        return await updates.apply_change(work, found)
+    await _wait_for_opened(work)
+    since = work.integration.issue_mirror_since
+    # The forge's times have whole seconds.
+    creates = since is not None and event.created_at is not None and event.created_at >= since.replace(microsecond=0)
+    if event.action == ACTION_TRANSFERRED and await transfers.settle_unknown(work, creates=creates):
+        return updates.done(f"{work.ref} was transferred; the new issue has its own.", updates.REASON_UNCHANGED)
+    if creates:
+        return None
+    return ProcessResult(
+        DELIVERY_IGNORED,
+        f"{work.ref} is not mirrored: it was opened before mirroring was turned on.",
+        reason=REASON_NOT_MIRRORED,
+        clear_payload=True,
+    )
+
+
+async def _wait_for_opened(work: MirrorWork) -> None:
+    """Give a change back while the ``opened`` event of its unknown issue waits: that one creates the issue."""
+    due = await waiting_delivery(work.session, work.integration.id, ACTION_OPENED, work.event.external_id)
+    if due is not None:
+        raise retry.DeliveryDeferred(
+            max(due, utcnow()) + timedelta(seconds=_AFTER_OPENED_SECONDS),
+            f"{work.ref} waits for the delivery that creates it.",
+            reason=REASON_WAITS_FOR_OPENED,
+        )
+
+
+async def _create(work: MirrorWork, block: IssueMirrorSettings) -> ProcessResult:
+    """Claim the forge issue and create its Specivo issue; then what the event says beyond "it exists"."""
+    session, integration, event = work.session, work.integration, work.event
+    git, project = await git_and_project(session, integration)
+    facts = mirror_text.facts(event, work.host, integration.current_repo_name)
     link_id = await _claim(session, integration, event, facts)
     if link_id is None:
-        return await _already_mirrored(session, integration, event, host)
+        found = await find_link(work, event.external_id)
+        if found is None:
+            raise busy("The issue is being mirrored by another delivery")
+        if event.action == ACTION_OPENED:
+            return await _already_mirrored(work, found)
+        return await updates.apply_change(work, found)
     entry = await _spend_budget(integration.id)
     try:
-        return await _mirror(session, integration, project, block, git, event, facts, link_id)
+        result = await _mirror(session, integration, project, block, git, event, facts, link_id)
+        await _after_create(work, result)
+        return result
     except BaseException:
         # The work rolls back: the budget it spent is taken back with it.
         await _release_budget(integration.id, entry)
         raise
+
+
+async def _after_create(work: MirrorWork, result: ProcessResult) -> None:
+    """An issue first seen closed, transferred or deleted gets the comment and link state it would have by now."""
+    event = work.event
+    closed = event.state == notes.STATE_CLOSED
+    ended = event.action in (ACTION_TRANSFERRED, ACTION_DELETED)
+    if not closed and not ended:
+        return
+    found = await find_link(work, event.external_id)
+    issue = await lock_issue(work.session, found.link) if found is not None else None
+    if found is None or issue is None:  # pragma: no cover - created a moment ago in this transaction
+        return
+    if closed:
+        await updates.comment(work, issue, notes.state_note(found.link, notes.STATE_CLOSED, event.state_reason))
+    if ended:
+        result.detail += f" {(await updates.apply_change(work, found)).detail}"
 
 
 async def _mirror(
@@ -150,18 +246,8 @@ async def _mirror(
         .values(issue_id=issue.id)
         .execution_options(synchronize_session=False)
     )
-    ref = f"{integration.repo_full_name}#{event.number}"
-    await session.execute(
-        pg_insert(IssueSourceRef)
-        .values(
-            issue_id=issue.id,
-            source_system=integration.provider,
-            ref=ref[:255],
-            label=f"{provider_label(integration.provider)} {ref}"[:300],
-            is_primary=True,
-        )
-        .on_conflict_do_nothing()
-    )
+    ref = f"{integration.current_repo_name}#{event.number}"
+    await add_source_ref(session, issue.id, integration.provider, ref)
     if block.notify_user_ids:
         from specivo.services.watcher_service import WatcherService
 
@@ -184,20 +270,6 @@ def _detail(key: str, ref: str, *, unassigned: bool, url_differed: bool) -> str:
     return " ".join(parts)
 
 
-async def _git_and_project(session: AsyncSession, integration: RepositoryIntegration) -> tuple[User, Project]:
-    """``$git`` and the project; a permanent error when ``$git`` may not add issues there."""
-    from specivo.services.permission_service import Permission, check_permission
-    from specivo.services.repository_hooks import get_git_user
-
-    git = await get_git_user(session)
-    project = await session.get(Project, integration.project_id)
-    if project is None:  # pragma: no cover - the integration is deleted with its project
-        raise ValueError("The project of the integration is gone")
-    if not await check_permission(git, project.id, Permission.ADD_ISSUES, session):
-        raise PermissionDeniedError("$git may not add issues in this project; save the mirror settings again")
-    return git, project
-
-
 async def _claim(
     session: AsyncSession,
     integration: RepositoryIntegration,
@@ -212,15 +284,21 @@ async def _claim(
             integration_id=integration.id,
             provider=integration.provider,
             host=facts.host,
-            external_repo_id=event.repo_id,
+            external_repo_id=integration.external_repo_id,
             external_id=event.external_id,
             external_number=event.number,
-            repo_full_name=integration.repo_full_name,
+            repo_full_name=integration.current_repo_name,
             external_url=facts.url,
             reporter_login=facts.reporter_login,
             reporter_association=facts.reporter_association,
             external_state=(event.state or "")[:20] or None,
             provider_updated_at=event.updated_at,
+            applied=mirror_applied.initial(
+                {
+                    mirror_applied.SUBJECT: mirror_text.subject(event, integration.provider),
+                    mirror_applied.DESCRIPTION: mirror_text.description(event, facts.url, integration.provider),
+                }
+            ),
         )
         .on_conflict_do_nothing(index_elements=["project_id", "provider", "host", "external_id"])
         .returning(MirroredIssue.id)
@@ -228,36 +306,25 @@ async def _claim(
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
-async def _already_mirrored(
-    session: AsyncSession, integration: RepositoryIntegration, event: ForgeIssueEvent, host: str
-) -> ProcessResult:
-
-    row = (
-        await session.execute(
-            select(MirroredIssue.issue_id, MirroredIssue.link_state).where(
-                MirroredIssue.project_id == integration.project_id,
-                MirroredIssue.provider == integration.provider,
-                MirroredIssue.host == host,
-                MirroredIssue.external_id == event.external_id,
-            )
+async def _already_mirrored(work: MirrorWork, found: FoundLink) -> ProcessResult:
+    """The answer to an ``opened`` event of an issue mirrored before: it never changes the issue."""
+    if found.foreign:
+        logger.warning(
+            "Integration %d opened issue %s, which another repository of its project has",
+            work.integration.id,
+            work.event.external_id,
         )
-    ).one_or_none()
-    ref = f"{integration.repo_full_name}#{event.number}"
-    if row is None or row.issue_id is None or row.link_state == LINK_ISSUE_DELETED:
-        return ProcessResult(
-            DELIVERY_PROCESSED,
-            f"{ref} was mirrored before and its issue was deleted; it is not created again.",
-            reason=REASON_ISSUE_DELETED,
-            clear_payload=True,
-        )
+        return updates.not_ours(work)
+    if found.link.issue_id is None:
+        return updates.without_issue(work, found.link)
     from specivo.models.issue import Issue
 
-    key = await session.scalar(
-        select(func.concat(Issue.project_key, "-", Issue.sequence_number)).where(Issue.id == row.issue_id)
+    await updates.adopt(work, found.link)
+    await work.session.flush()
+    key = await work.session.scalar(
+        select(func.concat(Issue.project_key, "-", Issue.sequence_number)).where(Issue.id == found.link.issue_id)
     )
-    return ProcessResult(
-        DELIVERY_PROCESSED, f"{ref} is already mirrored as {key}.", reason=REASON_ALREADY_MIRRORED, clear_payload=True
-    )
+    return updates.done(f"{work.ref} is already mirrored as {key}.", REASON_ALREADY_MIRRORED)
 
 
 def _budget() -> RateLimiter:
@@ -354,9 +421,19 @@ def _named_recipients(block: IssueMirrorSettings, assignee_id: int | None) -> li
     return list(dict.fromkeys(named))
 
 
-async def backlog_full(session: AsyncSession, integration_id: int, event: str) -> bool:
-    """Whether the integration already has ``ISSUE_MIRROR_BACKLOG_MAX`` other *event* deliveries waiting."""
-    waiting = await retry.waiting_count(session, integration_id, event, cap=ISSUE_MIRROR_BACKLOG_MAX + 1)
+async def _same_kind(session: AsyncSession, delivery_pk: int) -> ColumnElement[bool]:
+    """SQL: rows that wait in the same line as row *delivery_pk*, the new issues or the changes to issues.
+
+    Two lines, so an outsider who edits one waiting issue over and over
+    neither delays the new issues behind it nor fills their backlog.
+    """
+    opened = await session.scalar(select(_IS_OPENED).where(RepositoryDelivery.id == delivery_pk))
+    return _IS_OPENED if opened else _IS_OPENED.is_not(True)
+
+
+async def backlog_full(session: AsyncSession, integration_id: int, event: str, line: ColumnElement[bool]) -> bool:
+    """Whether ``ISSUE_MIRROR_BACKLOG_MAX`` other *event* deliveries of the integration wait in *line*."""
+    waiting = await retry.waiting_count(session, integration_id, event, cap=ISSUE_MIRROR_BACKLOG_MAX + 1, line=line)
     # The row being deferred is still accepted and counted.
     return waiting - 1 >= ISSUE_MIRROR_BACKLOG_MAX
 
@@ -368,9 +445,11 @@ async def wait_or_drop(
 
     Rows waiting for the hourly window do not all wake when it opens: a row
     with *n* rows of the integration ahead of it waits ``n // per_hour``
-    more hours, so each window wakes about as many as it can take.
+    more hours, so each window wakes about as many as it can take. New issues
+    and changes to issues are counted apart (:func:`_same_kind`).
     """
-    if await backlog_full(session, integration_id, event):
+    line = await _same_kind(session, delivery_pk)
+    if await backlog_full(session, integration_id, event, line):
         return await retry.drop(
             session,
             delivery_pk,
@@ -378,7 +457,9 @@ async def wait_or_drop(
             retry.REASON_BACKLOG_FULL,
         )
     if wait.reason == retry.REASON_HOURLY_LIMIT:
-        ahead = await retry.waiting_ahead(session, integration_id, event, delivery_pk, cap=ISSUE_MIRROR_BACKLOG_MAX)
+        ahead = await retry.waiting_ahead(
+            session, integration_id, event, delivery_pk, cap=ISSUE_MIRROR_BACKLOG_MAX, line=line
+        )
         per_hour = max(get_settings().issue_mirror_issues_per_hour, 1)
         wait = retry.DeliveryDeferred(
             wait.until + timedelta(seconds=(ahead // per_hour) * _HOUR), wait.detail, reason=wait.reason

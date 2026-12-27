@@ -180,8 +180,11 @@ def issues_payload(
     repo_id: int | None = 186853002,
     private: bool = False,
     html_url: str | None = None,
+    changes: dict[str, Any] | None = None,
+    repo_updated_at: str | None = None,
+    **issue: Any,
 ) -> dict[str, Any]:
-    """A GitHub ``issues`` payload, built on its fixture."""
+    """A GitHub ``issues`` payload, built on its fixture; *issue* sets more of its issue (``state``, ``updated_at``)."""
     payload = copy.deepcopy(fixture_payload("github_issues.json"))
     payload["action"] = action
     payload["repository"].update(full_name=repo, private=private)
@@ -196,7 +199,12 @@ def issues_payload(
         body=body,
         html_url=html_url or f"https://forge.example.com/{repo}/issues/{number}",
         user={"login": login, "id": 58010001, "type": user_type},
+        **issue,
     )
+    if changes is not None:
+        payload["changes"] = changes
+    if repo_updated_at is not None:
+        payload["repository"]["updated_at"] = repo_updated_at
     return payload
 
 

@@ -483,7 +483,8 @@ async def _updated(session: AsyncSession, event: IssueEvent, found: _Candidates)
     if follower_kind is not None:
         found.followers(await _followers(session, issue), follower_kind)
     logins: list[str] = []
-    if _DESCRIPTION in attrs:
+    if _DESCRIPTION in attrs and not _is_git(event.actor):
+        # An edit $git mirrored is an outsider's text too: it never mentions anyone.
         # The full texts: the journal detail is cut at 500 characters, which
         # would miss later mentions and cut a login in two at the boundary.
         old_text = event.before.description if event.before is not None else attrs[_DESCRIPTION][0]

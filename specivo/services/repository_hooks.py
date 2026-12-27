@@ -68,6 +68,7 @@ from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     DELIVERY_IGNORED,
     DELIVERY_PROCESSED,
+    ISSUES_EVENT,
     SCOPE_PROJECT_AND_SUBPROJECTS,
     IssueCommitLink,
     RepositoryCommit,
@@ -168,13 +169,16 @@ async def process_delivery(
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
     if not integration.is_active:
-        result = ProcessResult(DELIVERY_IGNORED, "The integration is disabled.")
+        result = ProcessResult(
+            DELIVERY_IGNORED, "The integration is disabled.", clear_payload=delivery.event == ISSUES_EVENT
+        )
     elif delivery.provider != integration.provider:
         # Queued before the provider changed: the payload is the old forge's
         # and names the old repository, so it is not read as the new one's.
         result = ProcessResult(
             DELIVERY_IGNORED,
             f"Received from {delivery.provider}; the integration now uses {integration.provider}.",
+            clear_payload=delivery.event == ISSUES_EVENT,
         )
     else:
         attempt_result, locked = await _attempt(session, delivery, integration)
@@ -216,6 +220,7 @@ async def _attempt(
     recorded (a failure, a wait) or the row moved on (result None).
     """
     from specivo.services import repository_delivery_retry as retry
+    from specivo.services.issue_mirror.rename import follow_rename
 
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
     delivery_event = delivery.event
@@ -236,7 +241,10 @@ async def _attempt(
     # The handler runs in a savepoint, so a failure is undone while the row stays locked.
     handler = await session.begin_nested()
     try:
-        result = await _dispatch(session, integration, delivery_event, again.payload or {})
+        renamed = await follow_rename(session, integration, again.payload or {})
+        result = await _dispatch(session, integration, again)
+        if renamed:
+            result.detail = f"{renamed} {result.detail}"
         await handler.commit()
     except retry.DeliveryDeferred as wait:
         # Undo the work, then give the row back until the window opens (or drop it).
@@ -258,9 +266,10 @@ async def _attempt(
 
 
 async def _dispatch(
-    session: AsyncSession, integration: RepositoryIntegration, event: str, payload: dict[str, Any]
+    session: AsyncSession, integration: RepositoryIntegration, delivery: RepositoryDelivery
 ) -> ProcessResult:
     """Process a delivery by the kind its provider gives the event."""
+    event, payload = delivery.event, delivery.payload or {}
     from specivo.hooks import development as dev
     from specivo.services import repository_activity as activity
 
@@ -268,7 +277,7 @@ async def _dispatch(
     if kind == dev.KIND_ISSUE:
         from specivo.services.issue_mirror.processing import process_issue_delivery
 
-        return await process_issue_delivery(session, integration, payload)
+        return await process_issue_delivery(session, integration, payload, received_at=delivery.received_at)
     if kind == dev.KIND_PULL_REQUEST:
         from specivo.services.repository_pull_requests import process_pull_request
 

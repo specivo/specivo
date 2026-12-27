@@ -193,12 +193,12 @@ class TestEndpoint:
     ):
         spent: list[int] = []
 
-        async def _spend(_request, _response, integration):
+        async def _spend(_request, _response, integration, _bucket):
             spent.append(integration.id)
 
         monkeypatch.setattr("specivo.hooks.router._spend_integration_budget", _spend)
         integration = await connect(client, db_session, mirror)
-        resp = await post_issue(client, mirror, integration, issues_payload(action="edited"))
+        resp = await post_issue(client, mirror, integration, issues_payload(action="labeled"))
         assert resp.status_code == 200 and resp.json()["status"] == "ignored"
         row = (await db_session.execute(select(RepositoryDelivery))).scalar_one()
         assert (row.status, row.reason, row.payload) == ("ignored", "action_not_mirrored", None)
@@ -242,7 +242,11 @@ class TestRepositoryChange:
         await db_session.execute(
             update(RepositoryIntegration)
             .where(RepositoryIntegration.id == integration.id)
-            .values(repo_full_name="example-org/gadgets", repo_url="https://forge.example.com/example-org/gadgets")
+            .values(
+                repo_full_name="example-org/gadgets",
+                repo_url="https://forge.example.com/example-org/gadgets",
+                external_repo_id=None,
+            )
         )
         await db_session.commit()
         await db_session.refresh(integration)

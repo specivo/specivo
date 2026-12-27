@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import func, select
 
 from specivo.core.config import get_settings
+from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.journal import Journal
@@ -153,12 +154,24 @@ class TestSignatures:
             await db_session.refresh(row)
             assert "Captured" not in json.dumps(row.payload or {}), (event, row.status)
 
+    async def test_a_disabled_integration_drops_the_text_of_what_waits(self, client, db_session, mirror, queued):
+        integration = await connect(client, db_session, mirror)
+        resp = await post_issue(client, mirror, integration, issues_payload(action="edited"))
+        assert resp.status_code == 202
+        integration.is_active = False
+        await db_session.commit()
+        await process_delivery(db_session, queued[-1])
+        await db_session.commit()
+        row = await delivery_row(db_session, queued[-1])
+        assert (row.status, row.payload) == ("ignored", None)
+
     @pytest.mark.parametrize("event", ["push", "pull_request"])
     async def test_a_captured_issue_body_sent_as_a_used_event_keeps_no_text(
         self, client, db_session, mirror, queued, event
     ):
         integration = await connect(client, db_session, mirror)
-        payload = issues_payload(title="Captured title", body="Captured body")
+        changes = {"title": {"from": "Captured before"}, "old_issue": {"title": "Captured origin"}}
+        payload = issues_payload(title="Captured title", body="Captured body", changes=changes)
         resp = await post_issue(client, mirror, integration, payload, event=event)
         assert resp.status_code in (200, 202)
         await db_session.commit()
@@ -522,17 +535,46 @@ class TestFloods:
             assert (row.status, row.reason, row.payload) == ("ignored", "mirroring_off", None)
         assert await _issue_count(db_session, mirror.project) == 1
 
+    async def test_edits_of_a_waiting_issue_do_not_drop_or_delay_new_issues(
+        self, client, db_session, mirror, queued, monkeypatch
+    ):
+        monkeypatch.setattr(get_settings(), "issue_mirror_issues_per_hour", 1)
+        monkeypatch.setattr(processing, "ISSUE_MIRROR_BACKLOG_MAX", 2)
+        integration = await connect(client, db_session, mirror, mirror_block=block(mirror, notify_user_ids=[]))
+        integration.issue_mirror_since = utcnow() - timedelta(days=365)
+        await db_session.commit()
+
+        async def outcome(action: str, n: int) -> RepositoryDelivery:
+            payload = issues_payload(action=action, number=n, issue_id=1000 + n)
+            await deliver(client, db_session, mirror, integration, payload, queued)
+            return await delivery_row(db_session, queued[-1])
+
+        assert (await outcome("opened", 1)).status == "processed"
+        edits = [await outcome("edited", 2) for _ in range(4)]
+        assert [row.status for row in edits] == ["accepted", "accepted", "ignored", "ignored"]
+        fresh = await outcome("opened", 3)
+        assert (fresh.status, fresh.reason) == ("accepted", retry.REASON_HOURLY_LIMIT)
+        assert fresh.next_attempt_at < utcnow() + timedelta(minutes=61)
+
     async def test_outsiders_edits_and_labels_do_not_crowd_out_pushes(
         self, client, db_session, mirror, queued, monkeypatch
     ):
         monkeypatch.setattr(get_settings(), "git_hook_rate_limit_per_minute", 3)
         integration = await connect(client, db_session, mirror)
-        for i, action in enumerate(["edited", "labeled", "unlabeled", "closed", "reopened", "assigned"] * 3):
+        for i, action in enumerate(["labeled", "unlabeled", "assigned"] * 3):
             resp = await post_issue(client, mirror, integration, issues_payload(action=action, number=i + 1))
             assert resp.status_code == 200, (action, resp.status_code)
+        answers = []
+        for i, action in enumerate(["edited", "closed", "reopened"] * 2):
+            resp = await post_issue(client, mirror, integration, issues_payload(action=action, number=i + 1))
+            answers.append(resp.status_code)
+        # Changes have a limit of their own, so what is over it is refused and pushes and new issues still pass.
+        assert answers == [202, 202, 202, 429, 429, 429]
+        resp = await post_issue(client, mirror, integration, issues_payload(number=99, issue_id=99))
+        assert resp.status_code == 202, resp.text
         body = json.dumps(push_payload("github", [commit("p1", "no refs")])).encode()
         headers = signed_headers("github", body, secret=mirror.secrets[integration.id], event="push", delivery="p1")
         resp = await client.post(hook_path(integration), content=body, headers=headers)
         assert resp.status_code == 202, resp.text
         stored = [r for r in await _rows(db_session) if r.event == "issues"]
-        assert all(r.payload is None for r in stored)
+        assert all(r.payload is None for r in stored if r.status == "ignored")

@@ -1,5 +1,5 @@
 ---
-description: "Create a Specivo issue for every new issue in a GitHub repository: the webhook, the Mirror issues panel, who is told, private issues, limits, and what the outsider's text can and cannot do."
+description: "Create a Specivo issue for every new issue in a GitHub repository and keep it up to date: the webhook, the Mirror issues panel, later changes, who is told, private issues, limits, and what the outsider's text can and cannot do."
 ---
 
 # Mirror issues from GitHub
@@ -13,8 +13,9 @@ webhook URL, secret and delivery log. It works in one direction only, from GitHu
 
 In this version:
 
-- Only **new** issues are mirrored. Later changes on GitHub (edits, comments, closing, reopening,
-  transfers) are not followed yet; the Specivo issue stays as it was created.
+- New issues are mirrored, and **later changes are followed**: edits of the title and description,
+  closing, reopening, transfers and deletion. See [Later changes on GitHub](#later-changes-on-github).
+- Comments on GitHub are not mirrored yet.
 - **Nothing is sent to GitHub.** Specivo needs no write access to the repository.
 - Issues that were already open when you turned mirroring on are not imported.
 - Only GitHub repositories can mirror issues. The **Mirror issues** button is shown on GitHub rows
@@ -37,6 +38,51 @@ login says nothing about who someone is in Specivo. The issue page shows the Git
 text instead.
 
 ![The On GitHub row in an issue's sidebar](../../assets/img/github-issue-mirror-sidebar.webp)
+
+## Later changes on GitHub
+
+| On GitHub | In Specivo |
+|---|---|
+| Title or description edited | The subject or description changes too, unless someone changed it in Specivo. |
+| Closed or reopened | A comment by **Git** says so, for a closed issue with GitHub's reason. The status in Specivo does not change. |
+| Transferred to another repository | A comment by **Git**. If that repository is connected to the same project, the **On GitHub** row now links to the issue there and Specivo follows it; otherwise the row says that later changes are not followed. |
+| Deleted | A comment by **Git**, and a note in the **On GitHub** row. The Specivo issue stays. |
+| Repository renamed or moved to another owner | With the next delivery the links of its mirrored issues get the new name and address. The old `owner/repo#8` still finds the issue. The repository integration keeps its name until you save the new one. |
+
+**Your edits win.** Once someone changes the subject or the description in Specivo, GitHub's
+version no longer replaces that field; the other one is still followed. The field is followed
+again when it holds GitHub's text. The issue in the REST API lists such fields in
+`mirror.differs`, and the MCP tool that shows an issue names them.
+
+A change to an issue Specivo does not know yet creates it, if the issue was opened after mirroring
+was turned on. Changes to older issues are ignored. Deliveries may arrive late or twice; an older
+one never undoes a newer one.
+
+An issue deleted in Specivo stays deleted, whatever happens on GitHub. An issue moved to another
+Specivo project is no longer changed: mirroring was turned on for its old project only.
+
+When both repositories are connected, a transfer moves the link only once the **old** repository's
+webhook has reported it. The new issue waits for that report up to an hour, then gets a Specivo
+issue of its own. It gets one at once when the old repository is no longer connected or does not
+mirror issues. After the transfer the old repository can no longer change the issue.
+
+Specivo trusts the repository name you entered, not a name or an id from a delivery. After a rename
+on GitHub deliveries are still accepted and the mirrored issues link to the new address, but the
+integration keeps the name you entered until you save the new name and URL in its settings. Until
+then it takes over no other issues: not those left by a connection you removed, nor those
+transferred to it. Issues of a repository that was renamed while it was **disconnected** stay in
+Specivo, but are not followed again.
+
+Save the new name only after the delivery log says *The repository was renamed*. Saving **any other**
+name, or the new one before GitHub has reported it, connects a different repository: the issues of the old one stay, and are
+followed again only when you connect the old one again.
+
+!!! note "Private repositories and public projects"
+    When the repository has become private and the issue in Specivo is public, new text from GitHub
+    is kept out of it. An issue transferred into a private repository does not take a public issue
+    along, and a private repository's new name after a rename is not shown on public issues. In a
+    transfer the public issue stays without naming the new place, and, if the private repository is
+    connected as well, a new private issue is created.
 
 ## Set it up
 
@@ -182,11 +228,15 @@ description as someone else's text:
   as the limit allows. The administrator can change the number with `ISSUE_MIRROR_ISSUES_PER_HOUR`
   (see [Configuration](../install/configuration.md#repository-integrations-and-webhooks)). The limit
   is kept in Valkey, so it applies only while `RATE_LIMIT_ENABLED` is on.
-- **Backlog cap.** At most **1,000 issues** of one repository wait at a time. Past that, a new issue
+- **Backlog cap.** At most **1,000 issues** of one repository wait at a time, and as many changes to
+  issues, counted apart. Past that, a new issue
   is dropped without its text and counted in **Dropped in the last 30 days**. Redeliver it from
   GitHub later to mirror it.
 - **One issue per GitHub issue.** A second delivery of the same GitHub issue is not mirrored twice.
   Redelivering a delivery that was already processed changes nothing.
+- **Changes to issues** have a limit of their own per repository, as large as the one for other
+  deliveries (`GIT_HOOK_RATE_LIMIT_PER_MINUTE`), so someone who edits an issue over and over does
+  not hold up pushes and new issues. A delivery over the limit is refused; redeliver it from GitHub.
 
 ## In the delivery log
 
@@ -201,7 +251,19 @@ Issue events appear in the repository's
 | *owner/repo#8* is already mirrored as *ACME-12*. | Processed | The same GitHub issue arrived again. |
 | *owner/repo#8* was mirrored before and its issue was deleted; it is not created again. | Processed | Someone deleted the Specivo issue; it stays deleted. |
 | Issue mirroring is off for this repository; nothing was stored. | Ignored | Mirroring is off, or the integration is disabled. Turn it on, then redeliver the issues you want from GitHub. |
-| Issue action *edited* is not mirrored; nothing was stored. | Ignored | Normal: only newly opened issues are mirrored. |
+| Updated the subject and description from *owner/repo#8*. | Processed | Normal. |
+| The subject of *owner/repo#8* changed, but the issue keeps its own. | Processed | Someone changed the field in Specivo, or the text comes from a private repository and the issue is public. |
+| Nothing to change for *owner/repo#8*. | Processed | Normal. |
+| The change of *owner/repo#8* is older than what is already known. | Processed | Normal: a newer change arrived first. |
+| *owner/repo#8* is not mirrored: it was opened before mirroring was turned on. | Ignored | Normal. To mirror it, redeliver its `opened` delivery from GitHub. |
+| *owner/repo#8* waits for the delivery that creates it. | Accepted | Normal: a change arrived before the issue itself. It is applied after it. |
+| *owner/repo#8* waits for the transfer event of its old repository. | Accepted | Normal for a transferred issue. If it stays so, check the webhook of the old repository. |
+| The issue of *owner/repo#8* was moved to another project; it is not changed there. | Processed | Normal: Specivo follows an issue only in the project of the integration. |
+| *owner/repo#8* was transferred, but the name and the id of its new repository belong to two connections of this project. | Ignored | One of the two connections has not received a ping yet, or was told a wrong repository id. Redeliver a ping to both, or rotate the secret of the wrong one, then redeliver this delivery. |
+| *owner/repo#8* names an issue that belongs to another repository. | Ignored | Normal for issues of a repository that was renamed while it was disconnected. Otherwise GitHub does not send this, but someone who knows the webhook secret may have: [rotate it](repositories.md). |
+| The repository was renamed from *owner/old* to *owner/new*. | Processed | Normal; it stands before what the delivery did. |
+| The repository is now called *owner/new*, which another connection of this project already has. | Processed | The integration keeps the old name and goes on working. Remove one of the two connections. |
+| Issue action *labeled* is not mirrored; nothing was stored. | Ignored | Normal: labels, assignees and milestones are not followed. |
 | The payload does not describe an issue; nothing was stored. | Ignored | A malformed issue event. |
 | Issue mirroring was turned off before this delivery was processed. | Ignored | It was turned off while the issue waited. Turn it on and redeliver the issue. |
 | The hourly limit of *60* mirrored issues is reached; this one waits about *N* min. | Accepted | It is created when its turn comes. |

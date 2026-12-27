@@ -9,6 +9,10 @@ deleted at the end.
 from __future__ import annotations
 
 import asyncio
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
 
 import pytest
 from sqlalchemy import delete, func, select
@@ -58,26 +62,24 @@ async def test_two_parallel_claims_make_one_link(db_engine: AsyncEngine) -> None
             await cleanup.commit()
 
 
-async def test_two_whole_parallel_runs_make_one_issue(db_engine: AsyncEngine) -> None:
-    """Two deliveries of the same forge issue, processed at once by two workers, end as one issue."""
-    from specivo.models.issue import Issue
+@asynccontextmanager
+async def _mirroring_project(db_engine: AsyncEngine, key: str) -> AsyncIterator[tuple[int, int]]:
+    """``(project id, integration id)`` of a committed project that mirrors issues; deleted at the end."""
     from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
-    from specivo.models.repository import RepositoryDelivery
     from specivo.models.user import User
     from specivo.services import repository_git_membership
     from specivo.services.repository_git_membership import issue_mirror_role
-    from specivo.services.repository_hooks import process_delivery
     from tests.factories.lookups import PriorityFactory, StatusFactory, TrackerFactory
     from tests.factories.user import UserFactory
 
     async with AsyncSession(db_engine, expire_on_commit=False) as setup:
-        status = StatusFactory.build(name="Ghm Parallel New")
-        priority = PriorityFactory.build(name="Ghm Parallel Normal", is_default=True)
-        actor = UserFactory.build(login="ghm_parallel_admin", email="parallel-admin@example.com", is_admin=True)
+        status = StatusFactory.build(name=f"{key} New")
+        priority = PriorityFactory.build(name=f"{key} Normal", is_default=True)
+        actor = UserFactory.build(login=f"{key.lower()}_admin", email=f"{key.lower()}@example.com", is_admin=True)
         setup.add_all([status, priority, actor])
         await setup.flush()
-        tracker = TrackerFactory.build(name="Ghm Parallel Bug", default_status_id=status.id)
-        project = ProjectFactory.build(key="GHMPB", identifier="ghmpb", name="Parallel mirror runs")
+        tracker = TrackerFactory.build(name=f"{key} Bug", default_status_id=status.id)
+        project = ProjectFactory.build(key=key, identifier=key.lower(), name=f"Parallel mirror runs {key}")
         setup.add_all([tracker, project])
         await setup.flush()
         integration = await make_integration(
@@ -85,45 +87,93 @@ async def test_two_whole_parallel_runs_make_one_issue(db_engine: AsyncEngine) ->
         )
         role = await issue_mirror_role(setup)
         await repository_git_membership.sync(setup, project.id, role.id if role else None, actor=actor)
+        await setup.commit()
+    try:
+        yield project.id, integration.id
+    finally:
+        async with AsyncSession(db_engine) as cleanup:
+            await cleanup.execute(delete(Project).where(Project.id == project.id))
+            await cleanup.execute(delete(Tracker).where(Tracker.id == tracker.id))
+            await cleanup.execute(delete(IssueStatus).where(IssueStatus.id == status.id))
+            await cleanup.execute(delete(IssuePriority).where(IssuePriority.id == priority.id))
+            await cleanup.execute(delete(User).where(User.id == actor.id))
+            await cleanup.commit()
+
+
+async def _process_together(db_engine: AsyncEngine, integration_id: int, *payloads: dict[str, Any]) -> set[str]:
+    """Process one delivery per payload at once, each by a worker of its own; their final states."""
+    from specivo.models.repository import RepositoryDelivery
+    from specivo.services.repository_hooks import process_delivery
+
+    async with AsyncSession(db_engine, expire_on_commit=False) as setup:
         rows = [
             RepositoryDelivery(
-                integration_id=integration.id,
+                integration_id=integration_id,
                 provider="github",
-                delivery_id=f"parallel-{n}",
+                delivery_id=str(uuid.uuid4()),
                 event="issues",
                 status="accepted",
-                payload=issues_payload(),
+                payload=payload,
             )
-            for n in (1, 2)
+            for payload in payloads
         ]
         setup.add_all(rows)
         await setup.commit()
         ids = [row.id for row in rows]
-        lookups = (status.id, priority.id, tracker.id, actor.id)
 
-    async def _worker(row_id: int):
+    async def _worker(row_id: int) -> None:
         async with AsyncSession(db_engine, expire_on_commit=False) as session:
-            result = await process_delivery(session, row_id)
+            await process_delivery(session, row_id)
             await session.commit()
-            return result
 
-    try:
-        await asyncio.wait_for(asyncio.gather(*(_worker(row_id) for row_id in ids)), 30)
+    await asyncio.wait_for(asyncio.gather(*(_worker(row_id) for row_id in ids)), 30)
+    async with AsyncSession(db_engine) as check:
+        states = await check.scalars(select(RepositoryDelivery.status).where(RepositoryDelivery.id.in_(ids)))
+        return set(states)
+
+
+async def test_two_whole_parallel_runs_make_one_issue(db_engine: AsyncEngine) -> None:
+    """Two deliveries of the same forge issue, processed at once by two workers, end as one issue."""
+    from specivo.models.issue import Issue
+
+    async with _mirroring_project(db_engine, "GHMPB") as (project_id, integration_id):
+        states = await _process_together(db_engine, integration_id, issues_payload(), issues_payload())
         async with AsyncSession(db_engine) as check:
-            issues = await check.scalar(select(func.count()).select_from(Issue).where(Issue.project_id == project.id))
+            issues = await check.scalar(select(func.count()).select_from(Issue).where(Issue.project_id == project_id))
             links = await check.scalar(
-                select(func.count()).select_from(MirroredIssue).where(MirroredIssue.project_id == project.id)
+                select(func.count()).select_from(MirroredIssue).where(MirroredIssue.project_id == project_id)
             )
-            statuses = (
-                await check.execute(select(RepositoryDelivery.status).where(RepositoryDelivery.id.in_(ids)))
-            ).scalars()
-            assert (issues, links) == (1, 1)
-            assert "failed" not in set(statuses)
-    finally:
-        async with AsyncSession(db_engine) as cleanup:
-            await cleanup.execute(delete(Project).where(Project.id == project.id))
-            await cleanup.execute(delete(Tracker).where(Tracker.id == lookups[2]))
-            await cleanup.execute(delete(IssueStatus).where(IssueStatus.id == lookups[0]))
-            await cleanup.execute(delete(IssuePriority).where(IssuePriority.id == lookups[1]))
-            await cleanup.execute(delete(User).where(User.id == lookups[3]))
-            await cleanup.commit()
+        assert (issues, links) == (1, 1)
+        assert "failed" not in states
+
+
+async def test_an_edit_next_to_a_transfer_finds_the_moved_link(db_engine: AsyncEngine) -> None:
+    """The edit names the old forge id: whether it runs before or after the transfer, its text is there."""
+    from specivo.models.issue import Issue
+
+    times = {"created_at": "2026-12-20T10:00:00Z"}
+    changes = {
+        "new_issue": {"id": 77, "number": 7},
+        "new_repository": {"id": 555, "full_name": "example-org/gadgets", "private": False},
+    }
+    async with _mirroring_project(db_engine, "GHMPC") as (project_id, integration_id):
+        opened = issues_payload(updated_at="2026-12-20T10:00:00Z", **times)
+        assert await _process_together(db_engine, integration_id, opened) == {"processed"}
+        states = await _process_together(
+            db_engine,
+            integration_id,
+            issues_payload(
+                action="transferred", title="Edited", changes=changes, updated_at="2026-12-20T10:02:00Z", **times
+            ),
+            issues_payload(action="edited", title="Edited", updated_at="2026-12-20T10:01:00Z", **times),
+        )
+        assert states == {"processed"}
+        async with AsyncSession(db_engine) as check:
+            row = (
+                await check.execute(
+                    select(Issue.subject, MirroredIssue.external_id, MirroredIssue.link_state)
+                    .join(MirroredIssue, MirroredIssue.issue_id == Issue.id)
+                    .where(Issue.project_id == project_id)
+                )
+            ).one()
+        assert tuple(row) == ("Edited", "77", "transferred")

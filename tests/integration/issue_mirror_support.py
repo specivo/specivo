@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from httpx import AsyncClient
 from sqlalchemy import inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from specivo.core.utils import utcnow
 from specivo.models.issue import Issue
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
@@ -124,14 +126,15 @@ async def connect(
     *,
     mirror_block: dict[str, Any] | None = None,
     provider: str = "github",
+    repo: str = REPO,
     expect: int = 201,
 ) -> RepositoryIntegration | dict:
     """Connect the repository through the API; the integration (its secret kept in ``world.secrets``)."""
     target = project or world.project
     body = {
         "provider": provider,
-        "repo_full_name": REPO,
-        "repo_url": f"https://forge.example.com/{REPO}",
+        "repo_full_name": repo,
+        "repo_url": f"https://forge.example.com/{repo}",
         "settings": {"issue_mirror": block(world) if mirror_block is None else mirror_block},
     }
     resp = await client.post(repositories_path(target), json=body, headers=world.headers)
@@ -178,6 +181,8 @@ async def deliver(
     # Start a fresh savepoint after the endpoint's row: a rollback in processing
     # must not take the row with it, as it cannot in production.
     await db.commit()
+    # A worker task reads the integration in a session of its own.
+    await db.refresh(integration)
     result = await process_delivery(db, queued[-1])
     await db.commit()
     await reload_expired(db)
@@ -189,6 +194,22 @@ async def reload_expired(db: AsyncSession) -> None:
     for obj in list(db.sync_session.identity_map.values()):
         if inspect(obj).expired:
             await db.refresh(obj)
+
+
+async def settle(db: AsyncSession) -> None:
+    """Process the deliveries that wait for another one, as if their time had come, until all are done."""
+    for _ in range(6):
+        waiting = select(RepositoryDelivery.id).where(RepositoryDelivery.status == "accepted")
+        ids = list(await db.scalars(waiting.order_by(RepositoryDelivery.id)))
+        if not ids:
+            return
+        for row_id in ids:
+            row = await delivery_row(db, row_id)
+            row.next_attempt_at = utcnow() - timedelta(seconds=1)
+            await db.commit()
+            await process_delivery(db, row_id)
+            await db.commit()
+            await reload_expired(db)
 
 
 async def mirrored_issues(db: AsyncSession, project: Project) -> list[Issue]:

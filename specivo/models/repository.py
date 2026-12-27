@@ -123,6 +123,10 @@ class RepositoryIntegration(Base, TimestampMixin):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
     provider: Mapped[str] = mapped_column(String(20), nullable=False)
     repo_full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # What the forge calls the repository since a rename nobody confirmed; None
+    # while that is ``repo_full_name``, which only a manager sets. For display
+    # and the address of its issues: it gives no rights.
+    reported_repo_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     repo_url: Mapped[str] = mapped_column(String(2048), nullable=False)
     secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     default_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="main", server_default="main")
@@ -137,6 +141,17 @@ class RepositoryIntegration(Base, TimestampMixin):
     external_repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # ``repository.private`` of the latest verified delivery; None before the first one.
     external_repo_private: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # The forge's update time of the repository in the latest delivery that named
+    # it by its current name: only a later delivery may report another one.
+    external_repo_named_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When issue mirroring was last turned on, or the repository changed while it
+    # was on: a change to an issue opened before that does not create it.
+    issue_mirror_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def current_repo_name(self) -> str:
+        """The name the repository has on the forge, as far as known; not a proof of anything."""
+        return self.reported_repo_name or self.repo_full_name
 
     def __repr__(self) -> str:
         return f"<RepositoryIntegration id={self.id} provider={self.provider} repo={self.repo_full_name!r}>"

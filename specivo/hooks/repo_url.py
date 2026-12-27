@@ -144,6 +144,32 @@ def repo_name_in_path(repo_full_name: str, path: tuple[str, ...]) -> bool:
     return any(lowered[i : i + width] == name for i in range(len(lowered) - width + 1))
 
 
+def is_repo_full_name(name: str) -> bool:
+    """Whether *name* reads as ``owner/repository`` (groups may nest) and fits its column."""
+    segments = name.split("/")
+    return (
+        len(name) <= 255
+        and len(segments) >= 2
+        and all(_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments)
+    )
+
+
+def renamed_url(url: str, old_name: str, new_name: str) -> str | None:
+    """The web URL of the repository once it is called *new_name*: what follows the old name in *url* goes.
+
+    None when the path of *url* does not hold *old_name* (case aside).
+    """
+    parts = urlsplit(url)
+    segments = [s for s in parts.path.split("/") if s]
+    lowered = [_strip_git(s).lower() for s in segments]
+    old = old_name.lower().split("/")
+    for start in range(len(lowered) - len(old) + 1):
+        if lowered[start : start + len(old)] == old:
+            path = "/".join([*segments[:start], new_name])
+            return f"{parts.scheme}://{parts.netloc}/{path}"
+    return None
+
+
 def is_ssh_address(raw: str) -> bool:
     """Whether *raw* is written in one of the SSH forms (which the form converts to a web URL)."""
     text = raw.strip()
