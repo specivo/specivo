@@ -18,13 +18,15 @@ from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.conversations.ids import uuid7_at
 from specivo.conversations.models.conversation import ConversationMember
+from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, LinkCode, MemberRemoval
 from specivo.conversations.models.passage import PassageRevision
+from specivo.conversations.models.source import Source
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
 from specivo.models.meeting import ExternalParticipant
@@ -201,6 +203,36 @@ async def test_an_orm_delete_statement_clears_the_ids_in_the_same_transaction(
     await db_session.execute(delete(model).where(model.id == target.id))  # type: ignore[attr-defined]
 
     assert await _state(db_session, refs) == _cleared(refs, *_GONE[kind])
+
+
+async def test_what_is_known_of_a_deleted_persons_chat_accounts_goes_too(
+    db_session: AsyncSession, world: World
+) -> None:
+    """The account stays, as the source's; the link, the open code, the removal and the memory do not."""
+    refs = await _refs(db_session, world)
+    source = Source(kind="telegram", name="Harbour bot")
+    db_session.add(source)
+    await db_session.flush()
+    now = datetime(2026, 12, 3, 10, tzinfo=UTC)
+    account = {"source_id": source.id, "external_user_id": "501"}
+    db_session.add_all(
+        [
+            ChatIdentity(**account, user_id=refs.user.id, verified_at=now, first_seen_at=now, last_seen_at=now),
+            IdentityMemory(**account, project_id=world.project.id, external_participant_id=refs.guest.id),
+            LinkCode(user_id=refs.user.id, code_hash="a" * 64, expires_at=now),
+            MemberRemoval(conversation_id=refs.conversation_id, user_id=refs.user.id),
+        ]
+    )
+    await db_session.flush()
+    await db_session.delete(refs.guest)
+    await db_session.delete(refs.user)
+    await db_session.flush()
+    left = [
+        await db_session.scalar(select(func.count()).select_from(model))
+        for model in (ChatIdentity, IdentityMemory, LinkCode, MemberRemoval)
+    ]
+    assert left == [1, 0, 0, 0]
+    assert await db_session.scalar(select(ChatIdentity.user_id)) is None
 
 
 async def test_an_orm_delete_statement_without_a_match_clears_nothing(db_session: AsyncSession, world: World) -> None:

@@ -409,7 +409,7 @@ async def test_members_are_known_people_named_once(client: AsyncClient, db_sessi
     assert stale.status_code == 409
 
 
-async def test_a_member_change_moves_the_version_and_keeps_an_origin(
+async def test_a_member_change_moves_the_version_and_a_role_given_by_hand_is_a_persons(
     client: AsyncClient, db_session: AsyncSession, world: World
 ) -> None:
     made = await create_chat(client, world)
@@ -425,7 +425,7 @@ async def test_a_member_change_moves_the_version_and_keeps_an_origin(
     assert changed["lock_version"] > made["lock_version"]
     assert {m["user"]["id"]: (m["role"], m["origin"]) for m in changed["members"]} == {
         world.user("author").id: ("owner", "person"),
-        world.user("member").id: ("owner", "verified_identity"),
+        world.user("member").id: ("owner", "person"),  # no longer the link's to take back
         world.user("participant").id: ("member", "person"),
     }
     same = (await _put(client, world, "author", 1, people)).json()

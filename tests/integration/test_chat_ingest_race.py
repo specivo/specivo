@@ -22,13 +22,16 @@ from specivo.conversations import access as conversation_access
 from specivo.conversations import api as conversations
 from specivo.conversations import ports
 from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.identity import IdentityMemory, LinkCode
 from specivo.conversations.models.source import ConnectCode, Source
+from specivo.conversations.schemas.chat_people import AccountLinkIn
 from specivo.conversations.schemas.ingest import ChatUpsert
-from specivo.conversations.services import connect_codes, ingest_access
+from specivo.conversations.services import ingest_access, one_time_codes
 from specivo.core.exceptions import AppError
 from specivo.services import acting_principal, request_credentials
 from specivo.services.api_key_service import ApiKeyService
-from tests.factories.user import ServiceAccountFactory
+from specivo.services.conversation_ports import CorePeople
+from tests.factories.user import ServiceAccountFactory, UserFactory
 from tests.integration.ingest_world import CHAT_ID, message
 from tests.integration.test_conversation_partition_attach import _ensure_chat, drop_chat_partitions
 
@@ -36,6 +39,8 @@ pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integratio
 
 _PROJECT = 9_238_000
 _BOT = SimpleNamespace(id=9_238_001)
+_USER = 9_238_002
+_LINK_CODE = "AAAAA-BBBBB-CCCCC-DDDDD-FFFFF"
 
 
 @pytest.fixture
@@ -55,11 +60,16 @@ async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> 
     access.module_enabled = AsyncMock(return_value=True)
     access.has_permission = AsyncMock(return_value=True)
     access.require_write = AsyncMock()
+    access.person_allows = AsyncMock(return_value=True)
     access.lock_project = AsyncMock(return_value=True)
     access.account_holds = AsyncMock(return_value=True)
     access.audience = AsyncMock(return_value=SimpleNamespace(admins=set(), holders=set()))
-    people = MagicMock(lock_users=AsyncMock(side_effect=lambda _s, ids: set(ids)))
-    journal = MagicMock(audit_ingest=AsyncMock(), audit=AsyncMock(), changed=AsyncMock())
+    people = MagicMock(
+        lock_users=AsyncMock(side_effect=lambda _s, ids, **_k: set(ids)),
+        find_user=AsyncMock(return_value=_USER),
+        listable_user_ids=AsyncMock(side_effect=lambda _s, _viewers, ids: set(ids)),
+    )
+    journal = MagicMock(audit_ingest=AsyncMock(), audit=AsyncMock(), audit_source=AsyncMock(), changed=AsyncMock())
     facts = MagicMock(facts=AsyncMock(return_value={_PROJECT: SimpleNamespace(key="RACE")}))
     try:
         with ports.override(access=access, journal=journal, facts=facts, people=people):
@@ -70,6 +80,7 @@ async def source_id(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> 
             await conn.execute(text("DELETE FROM conv.project_counters WHERE project_id = :p"), {"p": _PROJECT})
             await conn.execute(text("DELETE FROM conv.sources WHERE id = :s"), {"s": source.id})
             await conn.execute(text("DELETE FROM conv.connect_codes WHERE project_id = :p"), {"p": _PROJECT})
+            await conn.execute(text("DELETE FROM conv.link_codes WHERE user_id = :u"), {"u": _USER})
         async with AsyncSession(db_engine) as cleanup:
             await drop_chat_partitions(cleanup)
             await cleanup.commit()
@@ -221,7 +232,7 @@ async def test_one_code_for_two_chats_at_once_connects_one(db_engine: AsyncEngin
     async with AsyncSession(db_engine) as setup:
         setup.add(
             ConnectCode(
-                code_hash=connect_codes.hash_code(code),
+                code_hash=one_time_codes.hash_code(code),
                 project_id=_PROJECT,
                 created_by_id=_BOT.id,
                 expires_at=datetime.now(UTC) + timedelta(minutes=5),
@@ -248,6 +259,171 @@ async def test_one_code_for_two_chats_at_once_connects_one(db_engine: AsyncEngin
             {"s": source_id, "c": CHAT_ID},
         )
     assert made == 1
+
+
+async def _open_link_code(db_engine: AsyncEngine) -> None:
+    async with AsyncSession(db_engine) as setup:
+        code_hash = one_time_codes.hash_code(_LINK_CODE)
+        setup.add(LinkCode(user_id=_USER, code_hash=code_hash, expires_at=datetime.now(UTC) + timedelta(minutes=5)))
+        await setup.commit()
+
+
+async def _link(session: AsyncSession, source_id: int, account: str = "501") -> str:
+    data = AccountLinkIn(external_user_id=account, link_code=_LINK_CODE)
+    try:
+        await conversations.chat_accounts.link_with_code(session, source_id, data, _BOT)  # type: ignore[arg-type]
+    except AppError as exc:
+        return exc.code
+    await session.commit()
+    return "linked"
+
+
+@pytest.mark.parametrize("link_first", [True, False])
+async def test_a_link_and_the_accounts_first_message_at_once(
+    db_engine: AsyncEngine, source_id: int, link_first: bool
+) -> None:
+    """Whichever commits first, the other sees it: the speaker is mapped and the user a member."""
+    await _open_link_code(db_engine)
+
+    async def message_side(session: AsyncSession) -> None:
+        await conversations.ingest_events(session, source_id, CHAT_ID, [message("1")], "live", _BOT)  # type: ignore[arg-type]
+
+    async def link_side(session: AsyncSession) -> None:
+        data = AccountLinkIn(external_user_id="501", link_code=_LINK_CODE)
+        await conversations.chat_accounts.link_with_code(session, source_id, data, _BOT)  # type: ignore[arg-type]
+
+    first, second = (link_side, message_side) if link_first else (message_side, link_side)
+
+    async def then() -> None:
+        async with AsyncSession(db_engine, expire_on_commit=False) as session:
+            await second(session)
+            await session.commit()
+
+    async with AsyncSession(db_engine, expire_on_commit=False) as session:
+        await first(session)
+        waiting = asyncio.create_task(then())
+        await asyncio.sleep(0.5)
+        assert not waiting.done()
+        await session.commit()
+        await asyncio.wait_for(waiting, timeout=30)
+    async with db_engine.connect() as conn:
+        row = await conn.execute(
+            text(
+                "SELECT s.user_id, s.mapped_by, m.role, m.origin FROM conv.speakers s"
+                " JOIN conv.conversations c ON c.id = s.conversation_id"
+                " LEFT JOIN conv.conversation_members m ON m.conversation_id = c.id AND m.user_id = s.user_id"
+                " WHERE c.project_id = :p"
+            ),
+            {"p": _PROJECT},
+        )
+        assert tuple(row.one()) == (_USER, "auto", "member", "verified_identity")
+
+
+async def test_one_link_code_for_two_accounts_at_once_links_one(db_engine: AsyncEngine, source_id: int) -> None:
+    await _open_link_code(db_engine)
+
+    async def link(account: str) -> str:
+        async with AsyncSession(db_engine, expire_on_commit=False) as session:
+            return await _link(session, source_id, account)
+
+    assert sorted(await asyncio.gather(link("501"), link("502"))) == ["link_code_invalid", "linked"]
+    async with db_engine.connect() as conn:
+        linked = await conn.scalar(
+            text("SELECT count(*) FROM conv.identities WHERE source_id = :s AND user_id IS NOT NULL"),
+            {"s": source_id},
+        )
+    assert linked == 1
+
+
+async def test_a_batch_does_not_wait_for_the_delete_of_a_linked_user(db_engine: AsyncEngine, source_id: int) -> None:
+    """A delete holds the user and then asks for the chat's rows; a batch waiting for the user would close a circle."""
+    async with AsyncSession(db_engine, expire_on_commit=False) as setup:
+        user = UserFactory.build()
+        setup.add(user)
+        await setup.commit()
+    real = CorePeople()
+    ports.people().lock_users.side_effect = real.lock_users  # type: ignore[attr-defined]
+    ports.people().find_user.return_value = user.id  # type: ignore[attr-defined]
+    try:
+        async with AsyncSession(db_engine) as setup:
+            code_hash = one_time_codes.hash_code(_LINK_CODE)
+            expires_at = datetime.now(UTC) + timedelta(minutes=5)
+            setup.add(LinkCode(user_id=user.id, code_hash=code_hash, expires_at=expires_at))
+            await setup.commit()
+        async with AsyncSession(db_engine, expire_on_commit=False) as session:
+            assert await _link(session, source_id) == "linked"
+        async with db_engine.connect() as deleter:
+            await deleter.execute(text("DELETE FROM users WHERE id = :u"), {"u": user.id})
+            assert await asyncio.wait_for(_send(db_engine, source_id, [message("1")]), timeout=10) == ["stored"]
+            await deleter.rollback()
+        members = text(
+            "SELECT count(*) FROM conv.conversation_members m JOIN conv.conversations c ON c.id = m.conversation_id"
+            " WHERE c.project_id = :p"
+        )
+        async with db_engine.connect() as conn:
+            assert await conn.scalar(members, {"p": _PROJECT}) == 0
+        # The user is there after all: the next batch makes up for it.
+        assert await _send(db_engine, source_id, [message("2", minute=1)]) == ["stored"]
+        async with db_engine.connect() as conn:
+            assert await conn.scalar(members, {"p": _PROJECT}) == 1
+    finally:
+        async with db_engine.begin() as conn:
+            await conn.execute(text("DELETE FROM users WHERE id = :u"), {"u": user.id})
+            await conn.execute(text("DELETE FROM conv.link_codes WHERE user_id = :u"), {"u": user.id})
+
+
+async def test_a_rename_does_not_wait_for_the_clean_up_of_a_deleted_user(
+    db_engine: AsyncEngine, source_id: int
+) -> None:
+    """The delete holds the speaker and then wants the account, which the batch holds."""
+    await _send(db_engine, source_id, [message("1")])
+    async with db_engine.connect() as deleter:
+        await deleter.execute(
+            text(
+                "UPDATE conv.speakers SET user_id = NULL WHERE conversation_id IN"
+                " (SELECT id FROM conv.conversations WHERE project_id = :p)"
+            ),
+            {"p": _PROJECT},
+        )
+        renamed = message("2", minute=1, sender={"external_user_id": "501", "display_name": "Dana Moon"})
+        assert await asyncio.wait_for(_send(db_engine, source_id, [renamed]), timeout=10) == ["stored"]
+        await deleter.rollback()
+    renamed = message("3", minute=2, sender={"external_user_id": "501", "display_name": "Dana Moon"})
+    await _send(db_engine, source_id, [renamed])
+    async with db_engine.connect() as conn:
+        label = await conn.scalar(
+            text(
+                "SELECT s.label FROM conv.speakers s JOIN conv.conversations c ON c.id = s.conversation_id"
+                " WHERE c.project_id = :p"
+            ),
+            {"p": _PROJECT},
+        )
+    assert label == "Dana Moon"
+
+
+async def test_a_link_change_forgets_what_a_running_mapping_remembers(db_engine: AsyncEngine, source_id: int) -> None:
+    """A mapping by hand holds the chat and then writes the memory: the link waits for it, and forgets it."""
+    await _open_link_code(db_engine)
+    await _send(db_engine, source_id, [message("1")])
+    async with AsyncSession(db_engine) as mapping, AsyncSession(db_engine, expire_on_commit=False) as session:
+        await mapping.execute(
+            text("SELECT id FROM conv.conversations WHERE project_id = :p FOR UPDATE"), {"p": _PROJECT}
+        )
+        linking = asyncio.create_task(_link(session, source_id))
+        await asyncio.sleep(0.5)
+        assert not linking.done()
+        mapping.add(
+            IdentityMemory(
+                project_id=_PROJECT, source_id=source_id, external_user_id="501", external_participant_id=9_238_003
+            )
+        )
+        await mapping.commit()
+        assert await asyncio.wait_for(linking, timeout=30) == "linked"
+    async with db_engine.connect() as conn:
+        left = await conn.scalar(
+            text("SELECT count(*) FROM conv.identity_memory WHERE source_id = :s"), {"s": source_id}
+        )
+    assert left == 0
 
 
 async def test_the_recheck_of_a_batch_does_not_hold_up_the_next_sign_in(db_engine: AsyncEngine) -> None:
