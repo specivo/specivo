@@ -2,7 +2,7 @@
 
 Create Date: 2026-12-27
 Revision ID: 0244
-Revises: 0242
+Revises: 0243
 
 The rules, the filters and the milestone switch are keys of the stored
 ``issue_mirror`` settings with defaults, and what the mirror remembers of an
@@ -19,7 +19,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "0244"
-down_revision = "0242"
+down_revision = "0243"
 branch_labels = None
 depends_on = None
 
