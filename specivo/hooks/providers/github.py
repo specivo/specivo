@@ -335,6 +335,17 @@ _FORGE_ID_MAX_LENGTH = 64
 _ISSUE_NAMES_MAX = 100
 _ISSUE_NAME_MAX_LENGTH = 256
 _PRIORITY_FIELD = "priority"
+#: Where an event about one label, type, milestone or assignee names it, next to the issue.
+_CHANGED = {
+    "labeled": ("label", "name"),
+    "unlabeled": ("label", "name"),
+    "typed": ("type", "name"),
+    "untyped": ("type", "name"),
+    "milestoned": ("milestone", "title"),
+    "demilestoned": ("milestone", "title"),
+    "assigned": ("assignee", "login"),
+    "unassigned": ("assignee", "login"),
+}
 
 
 def _names(issue: dict[str, Any], key: str, name_key: str) -> tuple[str, ...] | None:
@@ -353,6 +364,14 @@ def _name_of(issue: dict[str, Any], key: str, name_key: str) -> str | None:
     if issue[key] is None:
         return ""
     return cut_text(dict_at(issue, key).get(name_key), _ISSUE_NAME_MAX_LENGTH) or None
+
+
+def _changed_name(payload: dict[str, Any], action: str) -> str | None:
+    """The name an event about one label, type, milestone or assignee adds or takes away; None when it has none."""
+    if action not in _CHANGED:
+        return None
+    key, name_key = _CHANGED[action]
+    return _name_of(payload, key, name_key) or None
 
 
 def _field_text(value: dict[str, Any], option_key: str) -> str | None:
@@ -481,6 +500,7 @@ class GitHubProvider(GitHubShapedPayloads):
             milestone=_name_of(issue, "milestone", "title"),
             assignees=_names(issue, "assignees", "login"),
             priority=_priority(payload, issue),
+            changed_name=_changed_name(payload, action),
         )
 
     def verify(self, headers: Mapping[str, str], raw_body: bytes, secret: str) -> None:

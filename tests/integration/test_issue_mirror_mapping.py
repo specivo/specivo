@@ -311,6 +311,71 @@ class TestLaterChanges:
         assert not await tag_names(db_session, issue)
 
 
+class TestSameSecond:
+    """Two events of one second, delivered in the wrong order."""
+
+    async def test_a_label_event_does_not_reopen_the_issue(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, every_rule(targets, mirror))
+        await deliver(client, db_session, mirror, integration, change("opened", 0, labels=[]), queued)
+        payload = change("closed", 1, state="closed", state_reason="completed", labels=labels("urgent"))
+        await deliver(client, db_session, mirror, integration, payload, queued)
+        payload = {**change("labeled", 1, state="open", labels=labels("urgent")), "label": {"name": "urgent"}}
+        await deliver(client, db_session, mirror, integration, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        assert (issue.status_id, issue.priority_id) == (targets.done.id, targets.urgent.id)
+        assert (await the_link(db_session)).external_state == "closed"
+        assert not await comments(db_session, issue)
+
+    async def test_both_labels_and_the_last_milestone_count(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, every_rule(targets, mirror), milestones=True)
+        opened = change("opened", 0, labels=[], milestone={"title": "Another"})
+        await deliver(client, db_session, mirror, integration, opened, queued)
+        first, both = labels("area: ui"), labels("area: ui", "area: api")
+        new = {"title": "Release 1.0"}
+        for payload in (
+            {**change("labeled", 1, labels=both, milestone={"title": "Another"}), "label": {"name": "area: api"}},
+            {**change("labeled", 1, labels=first, milestone={"title": "Another"}), "label": {"name": "area: ui"}},
+            {**change("milestoned", 2, labels=both, milestone=new), "milestone": new},
+            {**change("demilestoned", 2, labels=both, milestone=None), "milestone": {"title": "Another"}},
+        ):
+            await deliver(client, db_session, mirror, integration, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        assert await tag_names(db_session, issue) == {"ui", "api"}
+        assert issue.fixed_version_id == targets.version.id
+
+
+class TestWhoSeesIt:
+    @pytest.mark.parametrize("by_the_team", [True, False])
+    async def test_the_assignee_of_a_private_issue(self, client, db_session, mirror, queued, targets, by_the_team):
+        integration = await connected(
+            client, db_session, mirror, every_rule(targets, mirror), private=not by_the_team, notify_user_ids=[]
+        )
+        await deliver(client, db_session, mirror, integration, change("opened", 0, assignees=[]), queued)
+        issue = await the_issue(db_session, mirror)
+        assert (issue.is_private, issue.assigned_to_id) == (not by_the_team, mirror.alice.id)
+        issue.is_private = True
+        await db_session.commit()
+        payload = change("assigned", 1, assignees=[{"login": "casey-example"}], labels=labels("urgent"))
+        result = await deliver(client, db_session, mirror, integration, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        assert issue.assigned_to_id == (mirror.alice.id if by_the_team else mirror.bob.id)
+        assert issue.priority_id == targets.urgent.id
+        assert result is not None and ("assignee" in result.detail and "keeps its own" in result.detail) is by_the_team
+
+    async def test_a_public_issue_does_not_tell_what_changed_in_private(
+        self, client, db_session, mirror, queued, targets
+    ):
+        integration = await connected(client, db_session, mirror, every_rule(targets, mirror))
+        await deliver(client, db_session, mirror, integration, change("opened", 0, labels=[]), queued)
+        project = await db_session.get(Project, mirror.project.id)
+        project.is_public = True
+        await db_session.commit()
+        payload = change("labeled", 1, labels=labels("urgent", "enhancement"), private=True)
+        await deliver(client, db_session, mirror, integration, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        assert (await mirror_link_for_issue(db_session, issue)).differs == ()
+
+
 class TestStatus:
     async def closed_and_reopened(self, client, db, mirror, queued, integration) -> list[int]:
         seen = []
@@ -339,6 +404,41 @@ class TestStatus:
         issue = await the_issue(db_session, mirror)
         assert issue.status_id == targets.again.id
         assert ["closed as completed" in note for note in await comments(db_session, issue)] == [True]
+
+    async def test_an_issue_does_not_differ_in_a_status_no_rule_gives(
+        self, client, db_session, mirror, queued, targets
+    ):
+        only_done = [rule("state", "completed", "status", targets.done)]
+        integration = await connected(client, db_session, mirror, only_done)
+        await deliver(client, db_session, mirror, integration, change("opened", 0), queued)
+        await self.closed_and_reopened(client, db_session, mirror, queued, integration)
+        issue = await the_issue(db_session, mirror)
+        assert issue.status_id == targets.done.id
+        await edit(db_session, mirror, issue, status_id=targets.again.id)
+        issue = await the_issue(db_session, mirror)
+        assert (await mirror_link_for_issue(db_session, issue)).differs == ()
+
+    async def test_unassigning_respects_the_new_status(self, client, db_session, mirror, queued, targets):
+        integration = await connected(client, db_session, mirror, every_rule(targets, mirror), assignee_id=None)
+        opened = change("opened", 0, assignees=[{"login": "casey-example"}])
+        await deliver(client, db_session, mirror, integration, opened, queued)
+        role = await issue_mirror_role(db_session)
+        assert role is not None
+        db_session.add(
+            WorkflowFieldRule(
+                tracker_id=mirror.tracker.id,
+                role_id=role.id,
+                status_id=targets.done.id,
+                field_name="assigned_to_id",
+                rule="required",
+            )
+        )
+        await db_session.commit()
+        payload = change("closed", 1, state="closed", state_reason="completed", assignees=[])
+        result = await deliver(client, db_session, mirror, integration, payload, queued)
+        issue = await the_issue(db_session, mirror)
+        assert (issue.status_id, issue.assigned_to_id) == (targets.done.id, mirror.bob.id)
+        assert result is not None and "workflow does not let Git change the assignee" in result.detail
 
     async def test_a_status_the_workflow_forbids_is_not_forced(self, client, db_session, mirror, queued, targets):
         integration = await connected(client, db_session, mirror, every_rule(targets, mirror))

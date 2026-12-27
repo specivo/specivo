@@ -128,6 +128,40 @@ def test_what_is_news(now, named, only_named, news):
 
 
 @pytest.mark.parametrize(
+    ("part", "before", "name", "removed", "after"),
+    [
+        ("labels", keys("a"), "B", False, keys("a", "b")),
+        ("labels", keys("a", "b"), "A", True, keys("b")),
+        ("labels", keys("b"), "a", True, keys("b")),
+        ("assignees", frozenset(), "casey-example", False, keys("casey-example")),
+        # An issue has one type and one milestone: the old one taken off after the new one was set changes nothing.
+        ("type", keys("Task"), "Bug", False, keys("Bug")),
+        ("milestone", keys("2.0"), "1.0", True, keys("2.0")),
+        ("milestone", keys("1.0"), "1.0", True, frozenset()),
+    ],
+)
+def test_what_one_change_leaves(part, before, name, removed, after):
+    assert mapping.one_change(part, before, name, removed=removed) == after
+
+
+@pytest.mark.parametrize(
+    ("held_back", "is_private", "created_private", "out"),
+    [
+        (False, False, False, set()),
+        (False, False, True, set()),
+        (False, True, True, set()),
+        # Made private by the team: whoever is assigned would see it.
+        (False, True, False, {"assignee"}),
+        (True, False, False, {"assignee", "tracker"}),
+    ],
+)
+def test_what_the_forge_may_not_change(held_back, is_private, created_private, out):
+    names = {"assignee", "tracker", "status"}
+    kept = applied.kept_out(names, held_back=held_back, is_private=is_private, created_private=created_private)
+    assert kept == out
+
+
+@pytest.mark.parametrize(
     ("holds", "taken", "latest", "incoming", "mirrors"),
     [
         ("a", "a", "a", "b", True),

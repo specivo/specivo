@@ -36,12 +36,12 @@ async def try_rules(
     """What the block sent, or the stored one, makes of the mirrored issue ``data.number``."""
     from specivo.services.repository_hooks import get_git_user
 
-    block = data.issue_mirror
+    block, stored = data.issue_mirror, mirror_settings(integration)
     if block is not None:
         # The answer says who can be assigned: only about people the viewer may name.
-        await check_named_people(session, block, viewer)
+        await check_named_people(session, block, viewer, before=stored)
     else:
-        block = mirror_settings(integration) or IssueMirrorSettings()
+        block = stored or IssueMirrorSettings()
     link, issue = await _mirrored(session, integration, project, data.number, viewer)
     git = await get_git_user(session)
     picture = mapping.Picture.load((link.applied or {}).get(mirror_applied.SEEN))

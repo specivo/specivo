@@ -341,6 +341,8 @@ async def _mirror(
     }
     if event.reporter_is_bot:
         applied[mirror_applied.BOT] = True
+    if issue.is_private:
+        applied[mirror_applied.PRIVATE] = True
     if values.tags:
         from specivo.services.tag_service import TagService
 

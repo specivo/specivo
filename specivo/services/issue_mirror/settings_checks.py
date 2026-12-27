@@ -15,6 +15,10 @@ Three checks, each with one place:
   decides, so the assignee counts as an owner of a private issue and holders
   of ``view_private_issues`` pass, by the same rules as every notification.
 
+A rule that was in the block before is not checked again
+(:func:`rules_to_check`): a tag deleted since, which deliveries cope with,
+must not stand in the way of every other setting.
+
 A refusal is a ``ValidationError`` on ``settings.issue_mirror.<field>`` with
 ``details = {"reason": ..., "user_id": ...}``, for the first failing index only.
 """
@@ -31,7 +35,7 @@ from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.schemas.repository import IssueMirrorSettings
+from specivo.schemas.repository import IssueMirrorRule, IssueMirrorSettings
 from specivo.services.issue_mirror import mapping, targets
 
 _FIELD = "settings.issue_mirror"
@@ -56,8 +60,19 @@ def _refusal(field: str, reason: str, user_id: int) -> ValidationError:
     return ValidationError(messages[reason], field=f"{_FIELD}.{field}", details={"reason": reason, "user_id": user_id})
 
 
-async def check_named_people(session: AsyncSession, block: IssueMirrorSettings, saver: User) -> None:
-    """Every id of the block is an active person *saver* may list; else the first one's ``ValidationError``."""
+def rules_to_check(block: IssueMirrorSettings, before: IssueMirrorSettings | None) -> dict[int, IssueMirrorRule]:
+    """The rules of *block*, by their place in it, that were not in the block *before*."""
+    known = before.rules if before is not None else []
+    return {index: rule for index, rule in enumerate(block.rules) if rule not in known}
+
+
+async def check_named_people(
+    session: AsyncSession, block: IssueMirrorSettings, saver: User, *, before: IssueMirrorSettings | None = None
+) -> None:
+    """Every id of the block is an active person *saver* may list; else the first one's ``ValidationError``.
+
+    *before* is the stored block; its rules are not looked at again.
+    """
     from specivo.services.anonymous_user_service import real_users_clause
     from specivo.services.user_listing import visible_users_clause
 
@@ -66,7 +81,7 @@ async def check_named_people(session: AsyncSession, block: IssueMirrorSettings, 
         named.append(("assignee_id", block.assignee_id))
     named.extend(
         (f"rules.{index}.target_id", rule.target_id)
-        for index, rule in enumerate(block.rules)
+        for index, rule in rules_to_check(block, before).items()
         if rule.target == mapping.ASSIGNEE
     )
     if not named:
@@ -83,9 +98,16 @@ async def check_named_people(session: AsyncSession, block: IssueMirrorSettings, 
             raise _refusal(field, REASON_UNKNOWN_PERSON, user_id)
 
 
-async def check_rules(session: AsyncSession, project: Project, block: IssueMirrorSettings, git: User) -> None:
-    """Every target of the rules can be used in *project* (:func:`.targets.refusals`); else the first one's error."""
-    refused = await targets.refusals(session, project, dict(enumerate(block.rules)), git)
+async def check_rules(
+    session: AsyncSession,
+    project: Project,
+    block: IssueMirrorSettings,
+    git: User,
+    *,
+    before: IssueMirrorSettings | None,
+) -> None:
+    """What the rules not in *before* set can be used in *project* (:func:`.targets.refusals`); else the first error."""
+    refused = await targets.refusals(session, project, rules_to_check(block, before), git)
     if not refused:
         return
     index = min(refused)

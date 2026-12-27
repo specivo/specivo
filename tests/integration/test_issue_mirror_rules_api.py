@@ -78,6 +78,8 @@ class TestSaving:
             ({"rules": [{"source": "label", "value": "x", "target": "tag", "target_id": 1}] * 101}, "rules"),
             ({"filters": {"with_labels": ["a\x00b"]}}, "filters.with_labels"),
             ({"filters": {"odd": True}}, "filters.odd"),
+            ({"tracker_id": 2**31}, "tracker_id"),
+            ({"notify_user_ids": [2**31]}, "notify_user_ids.0"),
             ({"milestones": "yes"}, "milestones"),
         ],
     )
@@ -132,6 +134,26 @@ class TestSaving:
         assert await refused(client, mirror, integration, rules=rules) == (
             f"{BLOCK}.rules.0.target_id",
             "privacy_needs_permission",
+        )
+
+    async def test_a_target_that_is_gone_blocks_no_other_setting(self, client, db_session, mirror, targets):
+        integration = await connect(client, db_session, mirror)
+        rules = every_rule(targets, mirror)
+        resp = await save(client, mirror, integration, rules=rules)
+        assert resp.status_code == 200, resp.text
+        await db_session.delete(targets.ui)
+        mirror.bob.status = "locked"
+        await db_session.commit()
+        for changes in ({"comments": False}, {"enabled": False}):
+            resp = await save(client, mirror, integration, rules=rules, notify_user_ids=[], **changes)
+            assert resp.status_code == 200, resp.text
+        # Turning it on again checks what the rules set, and so does a rule that names the target anew.
+        gone = [index for index, one in enumerate(rules) if one["target_id"] == targets.ui.id][0]
+        assert (await refused(client, mirror, integration, rules=rules, notify_user_ids=[]))[1] == "unknown_target"
+        again = [{**rules[gone], "value": "another"}]
+        assert await refused(client, mirror, integration, rules=again, notify_user_ids=[]) == (
+            f"{BLOCK}.rules.0.target_id",
+            "unknown_target",
         )
 
     async def test_the_page_names_the_people_and_tags_of_the_rules(self, client, db_session, mirror, targets):

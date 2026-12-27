@@ -144,10 +144,10 @@ class IssueMirrorSettings(BaseModel):
 
     version: Literal[1] = 1
     enabled: bool = False
-    tracker_id: int | None = Field(default=None, gt=0, validate_default=True)
-    assignee_id: int | None = Field(default=None, gt=0)
+    tracker_id: int | None = Field(default=None, gt=0, le=MAX_DB_INT, validate_default=True)
+    assignee_id: int | None = Field(default=None, gt=0, le=MAX_DB_INT)
     private: bool = False
-    notify_user_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=20)
+    notify_user_ids: list[Annotated[int, Field(gt=0, le=MAX_DB_INT)]] = Field(default_factory=list, max_length=20)
     comments: bool = True
     rules: list[IssueMirrorRule] = Field(default_factory=list, max_length=100)
     milestones: bool = False

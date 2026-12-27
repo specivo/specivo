@@ -442,14 +442,14 @@ class RepositoryIntegrationService:
         if new is not None and new != old:
             from specivo.services.issue_mirror.settings_checks import check_named_people
 
-            await check_named_people(session, new, actor)
+            await check_named_people(session, new, actor, before=old)
         if new is not None and new.enabled:
             from specivo.models.project import Project
 
             project = await session.get(Project, integration.project_id)
             if project is None:  # pragma: no cover - the route found the project
                 raise NotFoundError("Project not found")
-            await mirror_settings.check_on_save(session, integration, project, new, actor=actor, git=git)
+            await mirror_settings.check_on_save(session, integration, project, new, before=old, actor=actor, git=git)
         mirror_settings.mark_turned_on(integration, old, new)
         await session.flush()
         await mirror_settings.audit_change(session, integration, old, new, actor=actor, request=request)

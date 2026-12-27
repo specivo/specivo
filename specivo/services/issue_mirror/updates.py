@@ -7,8 +7,9 @@ The link row is locked first, then the issue. What an event may do:
   issue, so its title, body and state count whatever its action is: events in
   any order end in the same state. GitHub's times have whole seconds; of an
   event of the same second only what its action names counts (an edit whose
-  text before is the latest one known, a close, a reopening). A close and a
-  reopening within one second are the exception: the one that arrives last wins.
+  text before is the latest one known, a close, a reopening, the one label it
+  adds or removes). A change and its opposite within one second are the
+  exception: the one that arrives last wins.
 - **A field changed in Specivo is kept.** The title and body replace the
   issue's only while the issue still holds what was last taken from the forge
   (:mod:`.applied`); else the link remembers that they differ.
@@ -16,9 +17,10 @@ The link row is locked first, then the issue. What an event may do:
   back like a field changed in Specivo.
 - **What rules set** (tracker, priority, assignee, version, status, tags) is
   decided again when the part of the forge issue they read has changed
-  (:mod:`.fields`), and written under the same two conditions as the text. The
-  status is the one thing taken over from a private repository as well: that
-  the issue was closed is told on a public issue anyway.
+  (:mod:`.fields`), and written under the same two conditions as the text
+  (:func:`~.applied.kept_out`). The status is the one thing
+  taken over from a private repository as well: that the issue was closed is
+  told on a public issue anyway.
 - **Closing and reopening** set the status a rule gives, if the workflow lets
   ``$git`` move the issue there and nobody changed the status; else they add a
   comment and the status stays.
@@ -235,7 +237,7 @@ async def take_newest(work: MirrorWork, link: MirroredIssue) -> ProcessResult:
     event, known = work.event, link.provider_updated_at
     same_second = known is not None and event.updated_at == known
     link.provider_updated_at = event.updated_at
-    state = event.state if not same_second or event.action != intake.ACTION_EDITED else None
+    state = None if same_second and event.action in intake.STATELESS_ACTIONS else event.state
     note = _follow_state(link, state, event.state_reason)
     incoming = _same_second_texts(work, link) if same_second else work.texts(link)
     if event.action == intake.ACTION_TRANSFERRED and not (event.body or "").strip():
@@ -281,11 +283,24 @@ async def take_over(
     The note says that the forge issue was closed or reopened. A status that
     a rule sets for it takes its place.
     """
-    wanted, kept = await _compare(work, link, issue, {**texts, **mapped.fields}, mapped.by_rule)
-    private = (wanted.keys() - {mapping.STATUS} or mapped.tags is not None) and await held_back(work, issue)
+    private = await held_back(work, issue)
+    out = mirror_applied.kept_out(
+        mapped.fields.keys(),
+        held_back=private,
+        is_private=issue.is_private,
+        created_private=bool((link.applied or {}).get(mirror_applied.PRIVATE)),
+    )
+    # The link does not learn these values either: everybody who sees the issue is told in what it differs.
+    values = {name: value for name, value in mapped.fields.items() if name not in out}
+    wanted, kept = await _compare(work, link, issue, {**texts, **values}, mapped.by_rule)
+    kept += [
+        name
+        for name in mapped.fields
+        if name in out and mirror_applied.fingerprint(mapped.fields[name]) != mirror_applied.current(issue, name)
+    ]
     if private:
-        kept += [name for name in wanted if name != mapping.STATUS]
-        wanted = {name: value for name, value in wanted.items() if name == mapping.STATUS}
+        kept += [name for name in wanted if name in mirror_applied.TEXTS]
+        wanted = {name: value for name, value in wanted.items() if name not in mirror_applied.TEXTS}
     refused: list[str] = []
     written = await _write(work, issue, wanted, note, refused) if wanted else {}
     if written:
@@ -406,8 +421,11 @@ async def _update(work: MirrorWork, issue: Issue, wanted: Incoming, note: str | 
             values[name] = values[name] or ""
     unassign = mapping.ASSIGNEE in wanted and wanted[mapping.ASSIGNEE] is None
     if unassign:
+        # ``clear_assignee`` does not ask the workflow, so it is asked here: about the whole change,
+        # in the status and the tracker the issue ends up in.
+        write = WorkflowWrite(issue, dict(values), values.get("status_id") or issue.status_id)
+        await WorkflowService().check_write(work.session, write, git)
         del values[mirror_applied.MAPPED[mapping.ASSIGNEE]]
-        await _check_unassign(work, issue, git)
     async with quiet.bounded(work.session, issue):
         if values or note is not None:
             data = IssueUpdate(lock_version=issue.lock_version, **values)
@@ -415,12 +433,6 @@ async def _update(work: MirrorWork, issue: Issue, wanted: Incoming, note: str | 
             _mark_source(journal)
         if unassign:
             _mark_source(await IssueService().clear_assignee(work.session, issue, git))
-
-
-async def _check_unassign(work: MirrorWork, issue: Issue, git: User) -> None:
-    """The workflow's word on leaving the issue unassigned, which :meth:`IssueService.clear_assignee` does not ask."""
-    write = WorkflowWrite(issue, {"assigned_to_id": None}, issue.status_id)
-    await WorkflowService().check_write(work.session, write, git)
 
 
 def _mark_source(journal: Journal | None) -> None:

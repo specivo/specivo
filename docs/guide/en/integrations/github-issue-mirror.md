@@ -62,7 +62,8 @@ A change to an issue Specivo does not know yet creates it, if the issue was open
 was turned on. Changes to older issues are ignored. The deletion of an issue Specivo does not have
 is ignored too: no issue is created, not even when an older delivery of the same repository arrives
 after it. Such a deletion never stops another connected repository's issue. Deliveries may arrive
-late or twice; an older one never undoes a newer one.
+late or twice; an older one never undoes a newer one. GitHub's times have whole seconds: when
+something is changed and changed back within one second, the delivery that arrives last counts.
 
 An issue deleted in Specivo stays deleted, whatever happens on GitHub. An issue moved to another
 Specivo project is no longer changed: mirroring was turned on for its old project only.
@@ -132,7 +133,10 @@ An update replaces the whole `issue_mirror` block, so send the other settings wi
 - With **`milestones`** on, an issue gets the project's open version that has the name of its
   milestone. Specivo never creates a version, a tag or a person.
 - **Rules decide only what they name.** A label or a login on GitHub can pick one of the values you
-  listed and nothing else. No rule changes who can see an issue.
+  listed and nothing else. No rule makes an issue public or private.
+- **The assignee of a private issue can see it.** For issues the mirror creates private, that is the
+  person your rule or the panel names. When someone made the issue private in Specivo later, GitHub
+  no longer changes its assignee.
 - **Saving rules changes no existing issue.** They count for new issues, and for an issue that is
   already mirrored from the next time that field changes on GitHub.
 - **Filters** decide which GitHub issues get a Specivo issue: only those with one of the labels in
@@ -142,7 +146,7 @@ An update replaces the whole `issue_mirror` block, so send the other settings wi
 
 When you save, Specivo checks that everything a rule names exists and can be used. If a tracker,
 tag, priority, status or person is deleted later, the default is used instead and the delivery log
-names the rule.
+names the rule. Such a rule does not stop you from saving other settings.
 
 !!! note "Workflow rules"
     The status, and the tracker of an issue that exists already, change as **Git**, with the **Issue

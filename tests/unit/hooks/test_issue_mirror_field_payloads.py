@@ -88,3 +88,26 @@ def test_the_events_about_one_field(action, field, value):
         issue_field_value={"id": 5, "option": {"id": 2, "name": "P0"}},
     )
     assert parsed(payload)[-1] == value
+
+
+@pytest.mark.parametrize(
+    ("action", "key", "value", "name"),
+    [
+        ("labeled", "label", {"name": "bug"}, "bug"),
+        ("unlabeled", "label", {"name": "bug"}, "bug"),
+        ("untyped", "type", {"name": "Task"}, "Task"),
+        ("demilestoned", "milestone", {"title": "1.0"}, "1.0"),
+        ("unassigned", "assignee", {"login": "casey-example"}, "casey-example"),
+        ("labeled", "label", None, None),
+        ("labeled", "label", "bug", None),
+        ("labeled", "assignee", {"login": "casey-example"}, None),
+        ("edited", "label", {"name": "bug"}, None),
+    ],
+)
+def test_the_one_name_an_event_is_about(action, key, value, name):
+    payload = bare()
+    for other in ("label", "type", "milestone", "assignee"):
+        payload.pop(other, None)
+    payload.update({"action": action, key: value})
+    event = get_provider("github").parse_issue(payload)
+    assert event is not None and event.changed_name == name

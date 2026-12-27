@@ -19,7 +19,7 @@ first failure, with the field path of the error envelope
   ``set_issues_private`` (``private``), for the tracker of every rule too
   (``rules.<n>.target_id``);
 - what each rule sets exists and can be used (``settings_checks.check_rules``,
-  ``rules.<n>.target_id``).
+  ``rules.<n>.target_id``), for rules the enabled block did not have before.
 
 The checks run while the block is enabled. A disabled block is stored as
 sent and checked again when it is turned on.
@@ -172,10 +172,13 @@ async def check_on_save(
     project: Project,
     block: IssueMirrorSettings,
     *,
+    before: IssueMirrorSettings | None,
     actor: User,
     git: User,
 ) -> None:
     """The database checks of an enabled block (module docstring); the first failure raises ``ValidationError``.
+
+    *before* is the block stored until now.
 
     Call it once ``$git`` holds its role in the project (the assignee check is
     ``$git``'s), inside the transaction of the save.
@@ -197,8 +200,9 @@ async def check_on_save(
         )
     await _check_tracker_metadata(session, project, tracker)
     await _check_privacy(session, project, tracker, block, actor, field="private")
-    await check_rules(session, project, block, git)
-    await _check_privacy_of_rules(session, project, block, actor)
+    checked = before if before is not None and before.enabled else None
+    await check_rules(session, project, block, git, before=checked)
+    await _check_privacy_of_rules(session, project, block, actor, before=checked)
     if block.assignee_id is not None:
         from specivo.services.issue_assignees import check_assignee
 
@@ -207,11 +211,22 @@ async def check_on_save(
 
 
 async def _check_privacy_of_rules(
-    session: AsyncSession, project: Project, block: IssueMirrorSettings, actor: User
+    session: AsyncSession,
+    project: Project,
+    block: IssueMirrorSettings,
+    actor: User,
+    *,
+    before: IssueMirrorSettings | None,
 ) -> None:
-    """:func:`_check_privacy` for the tracker of every rule: a rule is no way around it."""
+    """:func:`_check_privacy` for the tracker of every rule: a rule is no way around it.
+
+    Rules of the block *before* passed it, for the privacy it had.
+    """
+    from specivo.services.issue_mirror.settings_checks import rules_to_check
+
     first: dict[int, int] = {}
-    for index, rule in enumerate(block.rules):
+    passed = before if before is not None and before.private == block.private else None
+    for index, rule in rules_to_check(block, passed).items():
         if rule.target == "tracker":
             first.setdefault(rule.target_id, index)
     if not first:

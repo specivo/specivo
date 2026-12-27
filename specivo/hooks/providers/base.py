@@ -135,6 +135,8 @@ class ForgeIssueEvent:
     ``labels``, ``type_name``, ``milestone``, ``assignees`` and ``priority``
     (the value of the field of that name) are optional in a payload: None
     means that it does not say, an empty value that the issue has none.
+    ``changed_name`` is the label, type, milestone or assignee that an event
+    about one of them adds or takes away.
     """
 
     action: str
@@ -162,6 +164,7 @@ class ForgeIssueEvent:
     milestone: str | None = None
     assignees: tuple[str, ...] | None = None
     priority: str | None = None
+    changed_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

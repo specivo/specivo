@@ -7,6 +7,8 @@ nothing here can change who sees an issue. Each question has one function:
 
 - :func:`filtered`: whether an issue gets a Specivo issue at all;
 - :func:`decide`: which rule, if any, sets which field;
+- :func:`one_change`: what an event about one name says when its list cannot
+  be trusted to be the newest;
 - :func:`changed_sources`: which of the forge's fields an event changed, so a
   field is only set again when what its rules read has changed. Saving other
   rules therefore rewrites nothing.
@@ -189,6 +191,19 @@ def reads(block: IssueMirrorSettings, target: str) -> frozenset[str]:
     if target == VERSION:
         return frozenset({MILESTONE}) if block.milestones else frozenset()
     return frozenset(_READS[rule.source] for rule in block.rules if rule.target == target)
+
+
+def one_change(part: str, before: frozenset[str], name: str, *, removed: bool) -> frozenset[str]:
+    """The *part* of a picture after *name* alone was added to it or *removed*.
+
+    Two events of the same second cannot be ordered, and each carries the list
+    as it was at its own time. What they add or take away can be put together
+    in any order, except for one name added and removed within the second.
+    """
+    key = frozenset({name_key(name)})
+    if removed:
+        return before - key
+    return before | key if part in (LABELS, ASSIGNEES) else key
 
 
 def changed_sources(seen: Picture, now: Picture, *, named: Set[str], only_named: bool) -> dict[str, frozenset[str]]:
