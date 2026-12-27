@@ -23,6 +23,8 @@ from specivo.models.repository import RepositoryIntegration
 from specivo.models.user import User
 from specivo.schemas.common import PaginatedResponse
 from specivo.schemas.repository import (
+    IssueMirrorTryIn,
+    IssueMirrorTryOut,
     RepositoryDeliveryOut,
     RepositoryIntegrationCreate,
     RepositoryIntegrationOut,
@@ -32,6 +34,7 @@ from specivo.schemas.repository import (
 )
 from specivo.services import acting_principal, agent_read_guard, agent_write_guard
 from specivo.services.issue_mirror.status import mirror_status_for
+from specivo.services.issue_mirror.trial import try_rules
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 from specivo.services.repository_service import (
@@ -195,6 +198,26 @@ async def rotate_repository_secret(
     project = await _managed_project(project_key, current_user, db, write=True)
     integration, secret = await _service.rotate_secret(db, integration_id, project.id, actor=current_user)
     return await _secret_out(db, integration, project, secret, current_user)
+
+
+@router.post("/{integration_id}/issue-mirror/try/", response_model=IssueMirrorTryOut)
+async def try_issue_mirror_rules(
+    project_key: str,
+    integration_id: int,
+    data: IssueMirrorTryIn,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = DB_SESSION,
+) -> IssueMirrorTryOut:
+    """Which mirror rules match an issue that is mirrored already, and what a new one like it would get.
+
+    Changes nothing and asks the forge nothing: the answer goes by what the
+    last delivery about the issue said. ``issue_mirror`` tries a block that is
+    not saved yet. 404 when no issue of this number from this repository is
+    mirrored in the project, or the caller may not see it.
+    """
+    project = await _managed_project(project_key, current_user, db)
+    integration = await _service.get(db, integration_id, project.id)
+    return await try_rules(db, integration, project, data, current_user)
 
 
 @router.get("/{integration_id}/deliveries/", response_model=PaginatedResponse[RepositoryDeliveryOut])

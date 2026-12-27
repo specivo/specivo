@@ -131,6 +131,12 @@ class ForgeIssueEvent:
     ``title_from`` and ``body_from`` are the texts before an edit, None when
     the event did not change them. ``moved_to`` is where a transferred issue
     went, ``moved_from`` where an issue opened by a transfer came from.
+
+    ``labels``, ``type_name``, ``milestone``, ``assignees`` and ``priority``
+    (the value of the field of that name) are optional in a payload: None
+    means that it does not say, an empty value that the issue has none.
+    ``changed_name`` is the label, type, milestone or assignee that an event
+    about one of them adds or takes away.
     """
 
     action: str
@@ -153,6 +159,12 @@ class ForgeIssueEvent:
     body_from: str | None = None
     moved_to: ForgeIssueRef | None = None
     moved_from: ForgeIssueRef | None = None
+    labels: tuple[str, ...] | None = None
+    type_name: str | None = None
+    milestone: str | None = None
+    assignees: tuple[str, ...] | None = None
+    priority: str | None = None
+    changed_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

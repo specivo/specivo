@@ -11,7 +11,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.core.exceptions import ValidationError
+from specivo.core.exceptions import AppError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.models.lookups import IssuePriority
 
@@ -26,3 +26,19 @@ async def require_priority(
     if await session.scalar(stmt) is None:
         message = _("Unknown or inactive priority") if active else _("Unknown priority")
         raise ValidationError(message, field=field)
+
+
+async def default_priority_id(session: AsyncSession) -> int:
+    """The priority of an issue that names none: the active default one, else the first active one."""
+    priority_id = await session.scalar(
+        select(IssuePriority.id).where(IssuePriority.is_default.is_(True), IssuePriority.active.is_(True)).limit(1)
+    )
+    if priority_id is None:
+        priority_id = await session.scalar(
+            select(IssuePriority.id).where(IssuePriority.active.is_(True)).order_by(IssuePriority.position).limit(1)
+        )
+    if priority_id is None:
+        raise AppError(
+            code="validation_error", message=_("No issue priorities found; run seed data first"), status_code=422
+        )
+    return priority_id

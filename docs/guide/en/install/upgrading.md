@@ -191,6 +191,14 @@ Webhooks** of the repository on GitHub. To keep comments out, clear **Copy new c
 GitHub** in the mirror panel. One repository copies at most `ISSUE_MIRROR_COMMENTS_PER_HOUR`
 comments an hour (default 300). Restart `celery-worker` with the upgrade.
 
+### Rules for mirrored GitHub issues (migration `0244`)
+
+Mirrored issues can take their tracker, priority, tags, assignee, version and status from GitHub
+(see [Rules and filters](../integrations/github-issue-mirror.md#rules-and-filters)). Nothing changes
+until you add rules. If your instance has workflow rules, grant the **Issue mirror** role the
+transitions you want under **Administration → Workflows**. A downgrade removes the rules from the
+settings. Issues keep the values they have.
+
 ## Upgrading to 0.22.0
 
 ### Images from other sites are blocked

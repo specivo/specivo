@@ -8,9 +8,10 @@ from datetime import datetime
 from typing import Annotated, Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationInfo, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from specivo.core.constants import MAX_DB_INT
 from specivo.hooks.development import EnvironmentType
 from specivo.hooks.repo_url import is_ssh_address
 from specivo.schemas.common import PaginatedResponse
@@ -43,6 +44,77 @@ def _validate_repo_url(v: str) -> str:
     return v
 
 
+#: Which forge field a rule may read, and which Specivo field it may set from it.
+MIRROR_RULE_TARGETS: dict[str, tuple[str, ...]] = {
+    "label": ("tracker", "priority", "tag"),
+    "type": ("tracker",),
+    "state": ("status",),
+    "assignee": ("assignee",),
+    "priority": ("priority",),
+}
+#: The values of a ``state`` rule: closed for one of GitHub's reasons, or opened again.
+MIRROR_STATES = ("completed", "not_planned", "duplicate", "reopened")
+
+ForgeName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+
+
+class IssueMirrorRule(BaseModel):
+    """When the forge issue has *value* in *source*, the Specivo issue gets *target_id* in *target*.
+
+    ``source`` is ``label``, ``type``, ``state`` (``completed``,
+    ``not_planned``, ``duplicate`` or ``reopened``), ``assignee`` (a login) or
+    ``priority`` (a value of the Priority field). A label sets the tracker,
+    the priority or a tag; the others the field they stand for. Names are
+    compared without regard to case. ``target_id`` is the id of what the rule sets.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    source: Literal["label", "type", "state", "assignee", "priority"]
+    value: ForgeName
+    target: Literal["tracker", "priority", "tag", "status", "assignee"]
+    target_id: int = Field(gt=0, le=MAX_DB_INT)
+
+    @field_validator("value")
+    @classmethod
+    def _known_state(cls, value: str, info: ValidationInfo) -> str:
+        if not value.isprintable():
+            raise ValueError("a name cannot hold control characters")
+        if info.data.get("source") == "state" and value not in MIRROR_STATES:
+            raise ValueError("a state is one of: " + ", ".join(MIRROR_STATES))
+        return value
+
+    @field_validator("target")
+    @classmethod
+    def _target_fits(cls, target: str, info: ValidationInfo) -> str:
+        source = info.data.get("source")
+        if source is not None and target not in MIRROR_RULE_TARGETS[source]:
+            raise ValueError(f"a {source} cannot set the {target}")
+        return target
+
+
+class IssueMirrorFilters(BaseModel):
+    """Which forge issues get a Specivo issue; one that has it already is followed whatever they say.
+
+    - ``with_labels``: only issues with at least one of these labels; empty for all.
+    - ``without_labels``: never issues with one of these labels.
+    - ``skip_bots``: not issues opened by a bot.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    with_labels: list[ForgeName] = Field(default_factory=list, max_length=20)
+    without_labels: list[ForgeName] = Field(default_factory=list, max_length=20)
+    skip_bots: bool = False
+
+    @field_validator("with_labels", "without_labels")
+    @classmethod
+    def _printable(cls, value: list[str]) -> list[str]:
+        if not all(name.isprintable() for name in value):
+            raise ValueError("a name cannot hold control characters")
+        return value
+
+
 class IssueMirrorSettings(BaseModel):
     """Mirror the repository's new issues into the project (GitHub only, for now).
 
@@ -54,6 +126,16 @@ class IssueMirrorSettings(BaseModel):
       also become its watchers.
     - ``comments``: copy new comments on mirrored issues; on by default. Off,
       later edits and deletions of comments copied before still count.
+    - ``rules``: up to 100 (:class:`IssueMirrorRule`), in order: the first
+      that matches wins for each field it sets; a type wins over a label for
+      the tracker, the Priority field over a label for the priority. Every
+      matching tag is added. Without a match the field gets its default.
+    - ``milestones``: give the issue the project's open version with the name
+      of its milestone; versions are never created.
+    - ``filters``: which issues are mirrored (:class:`IssueMirrorFilters`).
+
+    Rules count for new issues and later changes on the forge; saving them
+    changes no issue mirrored before.
 
     Sending the block replaces it whole; there is no merge inside it.
     """
@@ -62,11 +144,14 @@ class IssueMirrorSettings(BaseModel):
 
     version: Literal[1] = 1
     enabled: bool = False
-    tracker_id: int | None = Field(default=None, gt=0, validate_default=True)
-    assignee_id: int | None = Field(default=None, gt=0)
+    tracker_id: int | None = Field(default=None, gt=0, le=MAX_DB_INT, validate_default=True)
+    assignee_id: int | None = Field(default=None, gt=0, le=MAX_DB_INT)
     private: bool = False
-    notify_user_ids: list[Annotated[int, Field(gt=0)]] = Field(default_factory=list, max_length=20)
+    notify_user_ids: list[Annotated[int, Field(gt=0, le=MAX_DB_INT)]] = Field(default_factory=list, max_length=20)
     comments: bool = True
+    rules: list[IssueMirrorRule] = Field(default_factory=list, max_length=100)
+    milestones: bool = False
+    filters: IssueMirrorFilters = Field(default_factory=IssueMirrorFilters)
 
     @field_validator("notify_user_ids")
     @classmethod
@@ -203,6 +288,65 @@ class IssueMirrorFailureOut(BaseModel):
 
     at: datetime
     reason: str
+
+
+class IssueMirrorTryIn(BaseModel):
+    """A mirrored issue to try rules on: its ``number`` on the forge.
+
+    ``issue_mirror``: a block that is not saved yet; without it the stored one is tried.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    number: int = Field(gt=0, le=MAX_DB_INT)
+    issue_mirror: IssueMirrorSettings | None = None
+
+
+class IssueMirrorTryRuleOut(BaseModel):
+    """One rule of the block, by its place in it.
+
+    ``matches`` is null when Specivo has not seen that field of the forge
+    issue yet. ``applies``: the rule decides its field; one that matches
+    without applying comes after another, or its target cannot be used
+    (``problem``, a code as in the errors of a save).
+    """
+
+    index: int
+    matches: bool | None
+    applies: bool
+    problem: str | None = None
+
+
+class IssueMirrorTryValueOut(BaseModel):
+    """What a new issue like this one would get in ``field``: ``value`` (an id), by the rule ``rule`` or the default.
+
+    ``status`` is only listed when a rule sets it: else a new issue starts in
+    its tracker's default status. ``allowed`` is false when the workflow does
+    not let ``$git`` move the issue there from its present status.
+    """
+
+    field: Literal["tracker", "priority", "status", "assignee", "version"]
+    value: int | None
+    rule: int | None = None
+    allowed: bool = True
+
+
+class IssueMirrorTryOut(BaseModel):
+    """What the rules make of a mirrored issue. Nothing is changed.
+
+    ``unknown`` names the forge fields Specivo has not seen yet: of an issue
+    mirrored before this version, until its next change. ``filtered`` is why
+    the filters would leave the issue out (``bot``, ``label_missing``,
+    ``label_excluded``, ``labels_unknown``), null when they let it in.
+    """
+
+    issue_key: str
+    ref: str
+    unknown: list[str]
+    filtered: str | None
+    rules: list[IssueMirrorTryRuleOut]
+    values: list[IssueMirrorTryValueOut]
+    tag_ids: list[int]
 
 
 class IssueMirrorStatusOut(BaseModel):

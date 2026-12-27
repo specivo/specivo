@@ -16,7 +16,10 @@ first failure, with the field path of the error envelope
   issues in the project, and private ones when the mirror creates private
   issues (``settings_checks.can_see_private``) (``notify_user_ids.<n>``);
 - a privacy other than the tracker's default needs the saver's
-  ``set_issues_private`` (``private``).
+  ``set_issues_private`` (``private``), for the tracker of every rule too
+  (``rules.<n>.target_id``);
+- what each rule sets exists and can be used (``settings_checks.check_rules``,
+  ``rules.<n>.target_id``), for rules the enabled block did not have before.
 
 The checks run while the block is enabled. A disabled block is stored as
 sent and checked again when it is turned on.
@@ -30,7 +33,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ValidationError
@@ -55,6 +58,8 @@ _FIELD = "settings.issue_mirror"
 #: ``details.reason`` of a tracker refused because its metadata schema requires keys; a delivery
 #: that fails for the same cause later keeps the same code as its reason.
 REASON_TRACKER_REQUIRES_METADATA = retry.REASON_TRACKER_REQUIRES_METADATA
+
+REASON_PRIVACY_NEEDS_PERMISSION = "privacy_needs_permission"
 
 
 def mirror_settings(integration: RepositoryIntegration) -> IssueMirrorSettings | None:
@@ -167,15 +172,19 @@ async def check_on_save(
     project: Project,
     block: IssueMirrorSettings,
     *,
+    before: IssueMirrorSettings | None,
     actor: User,
     git: User,
 ) -> None:
     """The database checks of an enabled block (module docstring); the first failure raises ``ValidationError``.
 
+    *before* is the block stored until now.
+
     Call it once ``$git`` holds its role in the project (the assignee check is
     ``$git``'s), inside the transaction of the save.
     """
     from specivo.services import issue_read_rule
+    from specivo.services.issue_mirror.settings_checks import check_rules
 
     if not block.enabled:
         return
@@ -190,7 +199,10 @@ async def check_on_save(
             field=f"{_FIELD}.tracker_id",
         )
     await _check_tracker_metadata(session, project, tracker)
-    await _check_privacy(session, project, tracker, block, actor)
+    await _check_privacy(session, project, tracker, block, actor, field="private")
+    checked = before if before is not None and before.enabled else None
+    await check_rules(session, project, block, git, before=checked)
+    await _check_privacy_of_rules(session, project, block, actor, before=checked)
     if block.assignee_id is not None:
         from specivo.services.issue_assignees import check_assignee
 
@@ -198,14 +210,40 @@ async def check_on_save(
     await _check_people(session, integration, project, block, git)
 
 
+async def _check_privacy_of_rules(
+    session: AsyncSession,
+    project: Project,
+    block: IssueMirrorSettings,
+    actor: User,
+    *,
+    before: IssueMirrorSettings | None,
+) -> None:
+    """:func:`_check_privacy` for the tracker of every rule: a rule is no way around it.
+
+    Rules of the block *before* passed it, for the privacy it had.
+    """
+    from specivo.services.issue_mirror.settings_checks import rules_to_check
+
+    first: dict[int, int] = {}
+    passed = before if before is not None and before.private == block.private else None
+    for index, rule in rules_to_check(block, passed).items():
+        if rule.target == "tracker":
+            first.setdefault(rule.target_id, index)
+    if not first:
+        return
+    rows = await session.scalars(select(Tracker).where(Tracker.id.in_(first)))
+    for tracker in sorted(rows, key=lambda row: first[row.id]):
+        await _check_privacy(session, project, tracker, block, actor, field=f"rules.{first[tracker.id]}.target_id")
+
+
 async def _check_privacy(
-    session: AsyncSession, project: Project, tracker: Tracker, block: IssueMirrorSettings, actor: User
+    session: AsyncSession, project: Project, tracker: Tracker, block: IssueMirrorSettings, actor: User, *, field: str
 ) -> None:
     """A privacy other than the tracker's default needs ``set_issues_private``.
 
     The actor's own, and for an agent working for a person, the person's too
     (``agent_write_guard.issue_privacy``, which audits the refusal); either
-    refusal is a field error on ``private``.
+    refusal is a field error on *field*.
     """
     if block.private == tracker.private_by_default:
         return
@@ -214,12 +252,13 @@ async def _check_privacy(
     from specivo.services.permission_service import Permission, check_permission
 
     message = _("Choosing a privacy other than the tracker's default needs the permission to set issue privacy.")
+    details = {"reason": REASON_PRIVACY_NEEDS_PERMISSION}
     if not await check_permission(actor, project.id, Permission.SET_ISSUES_PRIVATE, session):
-        raise ValidationError(message, field=f"{_FIELD}.private")
+        raise ValidationError(message, field=f"{_FIELD}.{field}", details=details)
     try:
         await agent_write_guard.issue_privacy(session, actor, project.id)
     except OnBehalfOfError as exc:
-        raise ValidationError(message, field=f"{_FIELD}.private") from exc
+        raise ValidationError(message, field=f"{_FIELD}.{field}", details=details) from exc
 
 
 async def _check_people(
@@ -268,6 +307,14 @@ def _audit_details(block: IssueMirrorSettings) -> dict[str, Any]:
         "private": block.private,
         "comments": block.comments,
         "notify_user_ids": list(block.notify_user_ids),
+        "milestones": block.milestones,
+        # Names a manager typed are left out, like every name from the forge.
+        "rules": [[rule.source, rule.target, rule.target_id] for rule in block.rules],
+        "filters": {
+            "with_labels": len(block.filters.with_labels),
+            "without_labels": len(block.filters.without_labels),
+            "skip_bots": block.filters.skip_bots,
+        },
     }
 
 

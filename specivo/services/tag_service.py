@@ -9,11 +9,12 @@ recolor, delete) is gated at the API/MCP layer.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from typing import Any, Literal
 
-from sqlalchemy import and_, func, literal, select
+from sqlalchemy import and_, delete, func, literal, select
 from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError
@@ -333,6 +334,22 @@ class TagService:
                 removed.append(tag.name)
 
         return {"added": added, "removed": removed}
+
+    async def change_issue_tags(
+        self, session: AsyncSession, project: Project, issue_id: int, add: Set[int], remove: Set[int], user: User
+    ) -> None:
+        """Add and remove tags of an issue by id. Only tags of *project* are added; none is created."""
+        if add:
+            chosen = select(Tag.id, literal(issue_id), literal(user.id)).where(
+                Tag.project_id == project.id, Tag.id.in_(add)
+            )
+            await session.execute(
+                pg_insert(TagLink)
+                .from_select(["tag_id", "issue_id", "created_by_id"], chosen)
+                .on_conflict_do_nothing(constraint="uq_tag_links_tag_issue")
+            )
+        if remove:
+            await session.execute(delete(TagLink).where(TagLink.issue_id == issue_id, TagLink.tag_id.in_(remove)))
 
     async def bulk_add_to_issues(
         self, session: AsyncSession, project: Project, issue_ids: list[int], name: str, user: User

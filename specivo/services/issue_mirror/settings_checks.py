@@ -1,17 +1,23 @@
 """Who may be named in a mirror block: the saver's view of people, and who can see the mirrored issues.
 
-Two checks, each with one place:
+Three checks, each with one place:
 
 - :func:`check_named_people` (every save, the block on or off): each id in
-  ``notify_user_ids`` and ``assignee_id`` is an active person the saver may
+  ``notify_user_ids`` and ``assignee_id``, and each person a rule assigns, is an active person the saver may
   list (``visible_users_clause``), so a save never confirms that an account
   exists to someone who cannot see it.
+- :func:`check_rules` (an enabled block): what each rule sets exists and can
+  be used by the mirror.
 - :func:`notify_list_refusal` (an enabled block): each person to notify can
   see the issues the mirror would create. A sample issue is built the way
   the mirror creates one (author ``$git``, the default assignee, the
   privacy of ``effective_private``) and ``IssueService.users_who_can_view``
   decides, so the assignee counts as an owner of a private issue and holders
   of ``view_private_issues`` pass, by the same rules as every notification.
+
+A rule that was in the block before is not checked again
+(:func:`rules_to_check`): a tag deleted since, which deliveries cope with,
+must not stand in the way of every other setting.
 
 A refusal is a ``ValidationError`` on ``settings.issue_mirror.<field>`` with
 ``details = {"reason": ..., "user_id": ...}``, for the first failing index only.
@@ -29,7 +35,8 @@ from specivo.core.i18n import gettext as _
 from specivo.models.issue import Issue
 from specivo.models.project import Project
 from specivo.models.user import User
-from specivo.schemas.repository import IssueMirrorSettings
+from specivo.schemas.repository import IssueMirrorRule, IssueMirrorSettings
+from specivo.services.issue_mirror import mapping, targets
 
 _FIELD = "settings.issue_mirror"
 
@@ -53,14 +60,30 @@ def _refusal(field: str, reason: str, user_id: int) -> ValidationError:
     return ValidationError(messages[reason], field=f"{_FIELD}.{field}", details={"reason": reason, "user_id": user_id})
 
 
-async def check_named_people(session: AsyncSession, block: IssueMirrorSettings, saver: User) -> None:
-    """Every id of the block is an active person *saver* may list; else the first one's ``ValidationError``."""
+def rules_to_check(block: IssueMirrorSettings, before: IssueMirrorSettings | None) -> dict[int, IssueMirrorRule]:
+    """The rules of *block*, by their place in it, that were not in the block *before*."""
+    known = before.rules if before is not None else []
+    return {index: rule for index, rule in enumerate(block.rules) if rule not in known}
+
+
+async def check_named_people(
+    session: AsyncSession, block: IssueMirrorSettings, saver: User, *, before: IssueMirrorSettings | None = None
+) -> None:
+    """Every id of the block is an active person *saver* may list; else the first one's ``ValidationError``.
+
+    *before* is the stored block; its rules are not looked at again.
+    """
     from specivo.services.anonymous_user_service import real_users_clause
     from specivo.services.user_listing import visible_users_clause
 
     named = [(f"notify_user_ids.{index}", user_id) for index, user_id in enumerate(block.notify_user_ids)]
     if block.assignee_id is not None:
         named.append(("assignee_id", block.assignee_id))
+    named.extend(
+        (f"rules.{index}.target_id", rule.target_id)
+        for index, rule in rules_to_check(block, before).items()
+        if rule.target == mapping.ASSIGNEE
+    )
     if not named:
         return
     stmt = select(User.id).where(
@@ -73,6 +96,34 @@ async def check_named_people(session: AsyncSession, block: IssueMirrorSettings, 
     for field, user_id in named:
         if user_id not in known:
             raise _refusal(field, REASON_UNKNOWN_PERSON, user_id)
+
+
+async def check_rules(
+    session: AsyncSession,
+    project: Project,
+    block: IssueMirrorSettings,
+    git: User,
+    *,
+    before: IssueMirrorSettings | None,
+) -> None:
+    """What the rules not in *before* set can be used in *project* (:func:`.targets.refusals`); else the first error."""
+    refused = await targets.refusals(session, project, rules_to_check(block, before), git)
+    if not refused:
+        return
+    index = min(refused)
+    messages = {
+        targets.REASON_UNKNOWN_TARGET: _("What this rule sets does not exist here."),
+        targets.REASON_NO_DEFAULT_STATUS: _("Give this tracker a default status first: mirrored issues start in it."),
+        targets.REASON_TRACKER_REQUIRES_METADATA: _(
+            "This tracker requires metadata in this project, which mirrored issues cannot fill. Choose another."
+        ),
+        targets.REASON_NOT_ASSIGNABLE: _("This user cannot be assigned issues in this project."),
+    }
+    raise ValidationError(
+        messages[refused[index]],
+        field=f"{_FIELD}.rules.{index}.target_id",
+        details={"reason": refused[index], "target_id": block.rules[index].target_id},
+    )
 
 
 async def notify_list_refusal(

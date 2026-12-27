@@ -79,7 +79,7 @@ class TestNoSecretNoText:
         await deliver(client, db_session, mirror, integration, _payload(), queued)
         # A change of it, and ignored ones: an action that is not mirrored and another repository's issue.
         await deliver(client, db_session, mirror, integration, _payload(action="edited"), queued)
-        await post_issue(client, mirror, integration, _payload(action="labeled", number=9, issue_id=9))
+        await post_issue(client, mirror, integration, _payload(action="pinned", number=9, issue_id=9))
         await post_issue(
             client, mirror, integration, _payload(repo="someone-else/widgets", repo_id=10, number=10, issue_id=10)
         )

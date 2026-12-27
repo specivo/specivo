@@ -1,5 +1,5 @@
 ---
-description: "Create a Specivo issue for every new issue in a GitHub repository and keep it up to date, comments included: the webhook, the Mirror issues panel, later changes, who is told, private issues, limits, and what the outsider's text can and cannot do."
+description: "Create a Specivo issue for every new issue in a GitHub repository and keep it up to date, comments included: the webhook, the Mirror issues panel, rules for labels and other fields, later changes, who is told, private issues, limits, and what the outsider's text can and cannot do."
 ---
 
 # Mirror issues from GitHub
@@ -16,6 +16,8 @@ In this version:
 - New issues are mirrored, and **later changes are followed**: edits of the title and description,
   closing, reopening, transfers and deletion. See [Later changes on GitHub](#later-changes-on-github).
 - **New comments are copied** to the Specivo issue. See [Comments](#comments).
+- **Rules** can set the tracker, priority, tags, assignee, version and status from the labels and
+  other fields on GitHub. See [Rules and filters](#rules-and-filters).
 - **Nothing is sent to GitHub.** Specivo needs no write access to the repository.
 - Issues that were already open when you turned mirroring on are not imported.
 - Only GitHub repositories can mirror issues. The **Mirror issues** button is shown on GitHub rows
@@ -30,8 +32,9 @@ In this version:
 | Issue number and link | The **On GitHub** row in the issue's sidebar, linking to the GitHub issue. |
 | Who opened it | **Reported by** in the same row, with a link to their GitHub profile. |
 
-Labels, assignees and milestones on GitHub are not copied. The Specivo issue gets the tracker,
-assignee and privacy you set in the panel below.
+Labels, the type, the milestone, assignees and the priority on GitHub only count where you set up
+[rules](#rules-and-filters) for them. Otherwise the Specivo issue gets the tracker, assignee and
+privacy you set in the panel below.
 
 The author of a mirrored issue is the **Git** service account (`$git`), not a person: a GitHub
 login says nothing about who someone is in Specivo. The issue page shows the GitHub reporter as
@@ -44,21 +47,23 @@ text instead.
 | On GitHub | In Specivo |
 |---|---|
 | Title or description edited | The subject or description changes too, unless someone changed it in Specivo. |
-| Closed or reopened | A comment by **Git** says so, for a closed issue with GitHub's reason. The status in Specivo does not change. |
+| Closed or reopened | A comment by **Git** says so, for a closed issue with GitHub's reason. The status in Specivo changes only by a [rule](#rules-and-filters), and then there is no comment. |
+| Labels, type, milestone, assignees or priority changed | What your [rules](#rules-and-filters) set from them changes too, unless someone changed it in Specivo. |
 | Transferred to another repository | A comment by **Git**. If that repository is connected to the same project, the **On GitHub** row now links to the issue there and Specivo follows it; otherwise the row says that later changes are not followed. |
 | Deleted | A comment by **Git**, and a note in the **On GitHub** row. The Specivo issue stays, and changes that arrive after the deletion are not taken over. |
 | Repository renamed or moved to another owner | With the next delivery the links of its mirrored issues get the new name and address. The old `owner/repo#8` still finds the issue. The repository integration keeps its name until you save the new one. |
 
-**Your edits win.** Once someone changes the subject or the description in Specivo, GitHub's
-version no longer replaces that field; the other one is still followed. The field is followed
-again when it holds GitHub's text. The issue in the REST API lists such fields in
+**Your edits win.** Once someone changes the subject, the description or a field that a rule sets in
+Specivo, GitHub's version no longer replaces that field; the others are still followed. The field is
+followed again when it holds GitHub's value. The issue in the REST API lists such fields in
 `mirror.differs`, and the MCP tool that shows an issue names them.
 
 A change to an issue Specivo does not know yet creates it, if the issue was opened after mirroring
 was turned on. Changes to older issues are ignored. The deletion of an issue Specivo does not have
 is ignored too: no issue is created, not even when an older delivery of the same repository arrives
 after it. Such a deletion never stops another connected repository's issue. Deliveries may arrive
-late or twice; an older one never undoes a newer one.
+late or twice; an older one never undoes a newer one. GitHub's times have whole seconds: when
+something is changed and changed back within one second, the delivery that arrives last counts.
 
 An issue deleted in Specivo stays deleted, whatever happens on GitHub. An issue moved to another
 Specivo project is no longer changed: mirroring was turned on for its old project only.
@@ -86,6 +91,78 @@ followed again only when you connect the old one again.
     along, and a private repository's new name after a rename is not shown on public issues. In a
     transfer the public issue stays without naming the new place, and, if the private repository is
     connected as well, a new private issue is created.
+
+## Rules and filters
+
+Rules say what a value on GitHub means in your project. They belong to one repository and are part
+of its mirror settings. In this version you set them with the REST API: they are in
+`settings.issue_mirror` of the [repository integration](repositories.md), next to the settings of
+the panel. Saving the panel keeps them.
+
+| `source` | `value` | `target` |
+|---|---|---|
+| `label` | The name of a label | `tracker`, `priority` or `tag` |
+| `type` | The name of an issue type | `tracker` |
+| `priority` | A value of the issue field **Priority** | `priority` |
+| `assignee` | A GitHub login | `assignee` |
+| `state` | `completed`, `not_planned`, `duplicate` (why it was closed) or `reopened` | `status` |
+
+`target_id` is the id of the tracker, priority, tag, person or status. For example, issues labelled
+*bug* get the tracker with the id 2 and the tag with the id 7, and closing one as completed sets
+the status with the id 5:
+
+```json
+{
+  "rules": [
+    {"source": "label", "value": "bug", "target": "tracker", "target_id": 2},
+    {"source": "label", "value": "bug", "target": "tag", "target_id": 7},
+    {"source": "state", "value": "completed", "target": "status", "target_id": 5}
+  ],
+  "milestones": true,
+  "filters": {"with_labels": [], "without_labels": ["spam"], "skip_bots": true}
+}
+```
+
+An update replaces the whole `issue_mirror` block, so send the other settings with it.
+
+- **The first matching rule wins** for each field. A type wins over a label for the tracker, and the
+  Priority field over a label for the priority. Every tag whose rule matches is added. Upper and
+  lower case do not matter. A repository can have up to **100 rules**.
+- **Without a match the default is used**: the tracker and the assignee of the panel, and the
+  instance's default priority.
+- With **`milestones`** on, an issue gets the project's open version that has the name of its
+  milestone. Specivo never creates a version, a tag or a person.
+- **Rules decide only what they name.** A label or a login on GitHub can pick one of the values you
+  listed and nothing else. No rule makes an issue public or private.
+- **The assignee of a private issue can see it.** For issues the mirror creates private, that is the
+  person your rule or the panel names. When someone made the issue private in Specivo later, GitHub
+  no longer changes its assignee.
+- **Saving rules changes no existing issue.** They count for new issues, and for an issue that is
+  already mirrored from the next time that field changes on GitHub.
+- **Filters** decide which GitHub issues get a Specivo issue: only those with one of the labels in
+  `with_labels`, never those with one in `without_labels`, and none opened by bots with `skip_bots`.
+  A label added later brings an issue in, if the issue was opened after mirroring was turned on. An
+  issue that is mirrored already is followed whatever its labels are.
+
+When you save, Specivo checks that everything a rule names exists and can be used. If a tracker,
+tag, priority, status or person is deleted later, the default is used instead and the delivery log
+names the rule. Such a rule does not stop you from saving other settings.
+
+!!! note "Workflow rules"
+    The status, and the tracker of an issue that exists already, change as **Git**, with the **Issue
+    mirror** role. That role has no workflow transitions until an administrator grants them in
+    **Administration → Workflows**. If the instance has workflow rules and the role may not make the
+    change, the issue keeps its value and the delivery log says so. For a closed or reopened issue
+    Git then adds the comment instead. An instance with no workflow rules allows every change.
+
+**Try the rules.** `POST /api/v1/projects/{key}/repositories/{id}/issue-mirror/try/` with the
+`number` of a mirrored GitHub issue tells which rules match it and what a new issue like it would
+get. It changes nothing. Send `issue_mirror` as well to try settings before you save them. Specivo
+goes by the last delivery about the issue. Issues mirrored before version 0.23.0 have their fields
+in `unknown` until they change on GitHub.
+
+For a private repository and a public issue in Specivo, only the status follows GitHub. The other
+fields and tags stay as they are, like the text.
 
 ## Comments
 
@@ -316,6 +393,10 @@ Issue events appear in the repository's
 | Updated the subject and description from *owner/repo#8*. | Processed | Normal. |
 | The subject of *owner/repo#8* changed, but the issue keeps its own. | Processed | Someone changed the field in Specivo, or the text comes from a private repository and the issue is public. |
 | Nothing to change for *owner/repo#8*. | Processed | Normal. |
+| … The tracker of rule 3 does not exist any more, so the default was used. | Processed | Change or remove the [rule](#rules-and-filters). The same for priorities, tags, statuses and people. |
+| … The project has no open version with the milestone's name. | Processed | Create or reopen the version. The issue gets it with the next change of its milestone. |
+| … The workflow does not let Git change the status. | Processed | Grant the **Issue mirror** role the transition in **Administration → Workflows**. |
+| *owner/repo#8* is not mirrored: it has none of the wanted labels. | Ignored | Normal: a [filter](#rules-and-filters) leaves it out. |
 | The change of *owner/repo#8* is older than what is already known. | Processed | Normal: a newer change arrived first. |
 | *owner/repo#8* is not mirrored: it was opened before mirroring was turned on. | Ignored | Normal. To mirror it, redeliver its `opened` delivery from GitHub. |
 | *owner/repo#8* waits for the delivery that creates it. | Accepted | Normal: a change arrived before the issue itself. It is applied after it. |
@@ -338,7 +419,7 @@ Issue events appear in the repository's
 | *owner/repo#8* was deleted on the forge (or transferred away); later changes are not taken over. | Processed | Normal: a change arrived after that. |
 | Comments of this repository are not copied; nothing was stored. | Ignored | **Copy new comments from GitHub** is off. Turn it on, then redeliver the comments you want. |
 | The payload does not describe a comment on an issue; nothing was stored. | Ignored | Normal: a comment on a pull request. |
-| Issue action *labeled* is not mirrored; nothing was stored. | Ignored | Normal: labels, assignees and milestones are not followed. |
+| Issue action *pinned* is not mirrored; nothing was stored. | Ignored | Normal: pinning and locking are not followed. |
 | The payload does not describe an issue; nothing was stored. | Ignored | A malformed issue event. |
 | Issue mirroring was turned off before this delivery was processed. | Ignored | It was turned off while the issue waited. Turn it on and redeliver the issue. |
 | The hourly limit of *60* mirrored issues (or *300* comments) is reached; this one waits about *N* min. | Accepted | It is created when its turn comes. |

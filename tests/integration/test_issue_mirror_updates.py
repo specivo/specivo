@@ -430,8 +430,8 @@ class TestQueries:
 
     # The delivery row: lock, the committed start, the lock again, the result.
     _BOOKKEEPING = 4
-    # lock_timeout, the link, a deletion that waits, the issue, the link's new time.
-    _WITHOUT_EFFECT = 5
+    # lock_timeout, the link, the issue (and whether a deletion waits), the link's new time.
+    _WITHOUT_EFFECT = 4
 
     @pytest.mark.usefixtures("pinned_lookup_cache")
     async def test_a_change_without_effect_runs_few_statements(self, client, db_session, mirror, queued):

@@ -122,10 +122,13 @@ export function mirrorPerson(id, people, unknown) {
     };
 }
 
-/** The `issue_mirror` block saved for *form*. */
-export function mirrorBlock(form) {
+/**
+ * The `issue_mirror` block saved for *form*. It replaces the *stored* one as a whole, so
+ * what this panel has no fields for (rules, filters, milestones) is sent back as it was.
+ */
+export function mirrorBlock(form, stored) {
     var tracker = parseInt(form.tracker_id, 10);
-    return {
+    return Object.assign({}, stored || {}, {
         version: 1,
         enabled: !!form.enabled,
         tracker_id: tracker > 0 ? tracker : null,
@@ -133,7 +136,7 @@ export function mirrorBlock(form) {
         private: !!form.private,
         comments: form.comments !== false,
         notify_user_ids: form.notify.map(function (p) { return p.id; })
-    };
+    });
 }
 
 // The people this page knows by id: the page data, plus everyone picked since. A panel is
@@ -363,7 +366,7 @@ export function projectIssueMirror() {
                 return;
             }
             this.saving = true;
-            var settings = Object.assign({}, this.r.settings || {}, { issue_mirror: mirrorBlock(this.form) });
+            var settings = Object.assign({}, this.r.settings || {}, { issue_mirror: mirrorBlock(this.form, this.stored) });
             var url = spUrl('/api/v1/projects/' + encodeURIComponent(this.projectKey) + '/repositories/' + this.r.id + '/');
             try {
                 var res = await spFetch(url, {

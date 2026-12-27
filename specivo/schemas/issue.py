@@ -317,8 +317,10 @@ class MirrorLinkOut(BaseModel):
     host, never taken from the forge's payload. ``state`` is ``linked``,
     ``transferred`` (the forge issue went to a repository not connected to the
     project), ``deleted_on_forge`` or ``issue_deleted``. ``differs`` names the
-    fields (``subject``, ``description``) whose latest forge value is not the
-    issue's: someone changed them here, and the team's value stays.
+    fields whose latest forge value is not the issue's: someone changed them
+    here, and the team's value stays. ``subject``, ``description``, and of the
+    ones a mirror rule sets ``tracker``, ``priority``, ``status``,
+    ``assignee`` and ``version``.
     """
 
     provider: str

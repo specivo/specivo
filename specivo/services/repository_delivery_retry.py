@@ -95,6 +95,8 @@ GAVE_UP_PREFIX = f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. "
 REASON_HOURLY_LIMIT = "hourly_limit"
 REASON_BACKLOG_FULL = "backlog_full"
 REASON_MIRRORING_OFF = "mirroring_off"
+#: The filters of the mirror leave the forge issue out.
+REASON_FILTERED = "filtered"
 REASON_DISABLED = "integration_disabled"
 DETAIL_DISABLED = "The integration is disabled."
 #: A new comment while the repository's comments are not copied.

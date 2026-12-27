@@ -198,7 +198,7 @@ class TestEndpoint:
 
         monkeypatch.setattr("specivo.hooks.router._spend_integration_budget", _spend)
         integration = await connect(client, db_session, mirror)
-        resp = await post_issue(client, mirror, integration, issues_payload(action="labeled"))
+        resp = await post_issue(client, mirror, integration, issues_payload(action="pinned"))
         assert resp.status_code == 200 and resp.json()["status"] == "ignored"
         row = (await db_session.execute(select(RepositoryDelivery))).scalar_one()
         assert (row.status, row.reason, row.payload) == ("ignored", "action_not_mirrored", None)
