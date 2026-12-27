@@ -20,7 +20,11 @@ No foreign key crosses the schema, so a core delete cannot ``CASCADE`` or
 
 :data:`COLUMNS` lists every column by the core row it names; :data:`ROWS`
 the rows that go with the core row (a member row grants access, so it is
-deleted, not left without a user).
+deleted, not left without a user). :data:`OUTSIDE` lists the columns of
+tables that belong to no conversation (sources, connect codes): a core delete
+clears them too, the sweep, which goes by conversation, does not look at
+them. The ids of ``ingest_batches`` are in none: a batch is a record of who
+sent something, like an audit row, and keeps them.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from sqlalchemy.orm import InstrumentedAttribute
 from specivo.conversations.models.conversation import Conversation, ConversationMember
 from specivo.conversations.models.excerpt import Excerpt
 from specivo.conversations.models.passage import PassageRedaction, PassageRevision, Speaker
+from specivo.conversations.models.source import ConnectCode, Source
 
 #: The core rows conversations name by id.
 USER = "user"
@@ -60,6 +65,10 @@ COLUMNS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
     AGENT_SESSION: (PassageRevision.agent_session_id, Excerpt.created_agent_session_id),
     EXTERNAL_PARTICIPANT: (Speaker.external_participant_id,),
 }
+#: Per core row kind: the nullable columns of tables without a conversation (see the module docstring).
+OUTSIDE: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {
+    USER: (Source.service_account_id, Source.created_by_id, ConnectCode.created_by_id)
+}
 #: Per core row kind: the columns whose rows are deleted with that row.
 ROWS: dict[str, tuple[InstrumentedAttribute[Any], ...]] = {USER: (ConversationMember.user_id,)}
 
@@ -84,7 +93,11 @@ def forget_statements(
         return clauses
 
     statements: list[Executable] = [delete(column.class_).where(*_where(column)) for column in ROWS.get(kind, ())]
-    statements += [update(column.class_).where(*_where(column)).values({column.key: None}) for column in COLUMNS[kind]]
+    outside = OUTSIDE.get(kind, ()) if scope is None else ()
+    # The order ingest locks them in: a source, its conversations, a code.
+    sources = tuple(column for column in outside if column.class_ is Source)
+    nullable = sources + COLUMNS[kind] + tuple(column for column in outside if column.class_ is not Source)
+    statements += [update(column.class_).where(*_where(column)).values({column.key: None}) for column in nullable]
     return statements
 
 

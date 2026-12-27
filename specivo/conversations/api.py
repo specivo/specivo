@@ -14,6 +14,12 @@ here (:func:`register_ports`).
 - **Chats** (:mod:`~specivo.conversations.services.chat_service`,
   :mod:`~specivo.conversations.services.message_list`): the list, create,
   change, members, delete; messages by time or number, and their redaction.
+- **Ingest**: sources and connect codes
+  (:mod:`~specivo.conversations.services.source_service`,
+  :mod:`~specivo.conversations.services.connect_codes`), a source's chats and
+  cursors (:mod:`~specivo.conversations.services.source_chats`), batches of
+  messages (:mod:`~specivo.conversations.services.ingest`) and the hooks after
+  one (:func:`register_after_ingest`, :func:`register_retention_floor`).
 - **Transcripts**: import, review, redaction, speakers, history.
 - **What core reads of passages** (:mod:`~specivo.conversations.services.passage_reads`):
   by number or id, the text of a range, the latest time, the people mapped,
@@ -106,6 +112,7 @@ from specivo.conversations.ports import (
 )
 from specivo.conversations.ports import register as register_ports
 from specivo.conversations.services.chat_service import ConversationFilters, ConversationService
+from specivo.conversations.services.connect_codes import create as create_connect_code
 from specivo.conversations.services.conversation_service import (
     create,
     delete_conversation,
@@ -139,6 +146,16 @@ from specivo.conversations.services.excerpts import create_whole_passages as cre
 from specivo.conversations.services.excerpts import delete_excerpts
 from specivo.conversations.services.excerpts import move_to_passage as move_excerpt_to_passage
 from specivo.conversations.services.excerpts import update as update_excerpt
+from specivo.conversations.services.ingest import ingest as ingest_events
+from specivo.conversations.services.ingest import open_for_events as open_chat_for_events
+from specivo.conversations.services.ingest_access import open_source as open_source_for_sender
+from specivo.conversations.services.ingest_hooks import (
+    AfterIngest,
+    IngestedMessage,
+    RetentionFloor,
+    register_after_ingest,
+    register_retention_floor,
+)
 from specivo.conversations.services.message_list import MessageFilters, list_messages
 from specivo.conversations.services.message_list import redact as redact_message
 from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
@@ -148,6 +165,7 @@ from specivo.conversations.services.orphan_sweep import sweep as sweep_orphans
 from specivo.conversations.services.orphan_sweep import sweep_batch as sweep_orphans_batch
 from specivo.conversations.services.partitions import FIXED_PARTITIONED_TABLES, KindPartitions
 from specivo.conversations.services.partitions import MONTHS_AHEAD as PARTITION_MONTHS_AHEAD
+from specivo.conversations.services.partitions import batch_group as ingest_batch_group
 from specivo.conversations.services.partitions import blocked_months as blocked_partition_months
 from specivo.conversations.services.partitions import drop_month as drop_partition_month
 from specivo.conversations.services.partitions import ensure as ensure_partitions
@@ -185,6 +203,10 @@ from specivo.conversations.services.soft_references import API_KEY as REF_API_KE
 from specivo.conversations.services.soft_references import EXTERNAL_PARTICIPANT as REF_EXTERNAL_PARTICIPANT
 from specivo.conversations.services.soft_references import USER as REF_USER
 from specivo.conversations.services.soft_references import forget_statements
+from specivo.conversations.services.source_chats import list_chats as list_source_chats
+from specivo.conversations.services.source_chats import read_cursor, store_cursor
+from specivo.conversations.services.source_chats import upsert_chat as upsert_source_chat
+from specivo.conversations.services.source_service import SourceService
 from specivo.conversations.services.speaker_service import (
     MappingListener,
     OnMapped,
@@ -249,7 +271,22 @@ __all__ = [
     "MODULE",
     "PERMISSION_DELETE",
     "PERMISSION_MANAGE",
+    "AfterIngest",
     "Audience",
+    "IngestedMessage",
+    "RetentionFloor",
+    "SourceService",
+    "create_connect_code",
+    "ingest_batch_group",
+    "ingest_events",
+    "list_source_chats",
+    "open_chat_for_events",
+    "open_source_for_sender",
+    "read_cursor",
+    "register_after_ingest",
+    "register_retention_floor",
+    "store_cursor",
+    "upsert_source_chat",
     "ConversationFilters",
     "ConversationKey",
     "ConversationRef",

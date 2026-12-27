@@ -3,7 +3,8 @@
 An audit row names the conversation by id, kind and number, and says what
 happened in ids, counts and codes, never a title, a message or a person's
 name. A change through an API key carries the key, the agent session and
-``on_behalf_of`` or ``autonomous``.
+``on_behalf_of`` or ``autonomous``. What a source sends can come many times a
+minute, so those rows are throttled (:mod:`specivo.services.audit_throttle`).
 
 A live event (``conversation.updated``) goes to the user topics of the
 readers only, since who may open a chat is narrower than the project; it
@@ -23,12 +24,15 @@ from specivo.models.user import User
 from specivo.realtime.envelope import MessageType
 from specivo.realtime.events import LiveEvent, user_topic
 from specivo.realtime.publisher import publish
-from specivo.services import acting_principal
+from specivo.services import acting_principal, audit_throttle
 from specivo.services.domain_events import is_suppressed
 from specivo.services.meeting_service import principal_details
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 RESOURCE_TYPE = "conversation"
+SOURCE_RESOURCE_TYPE = "conversation_source"
+#: A bot can repeat its calls at will: throttled in this process while Valkey is down.
+_INGEST_POLICY = audit_throttle.Policy(local_fallback=True)
 
 _audit = SecurityAuditService()
 
@@ -64,6 +68,58 @@ class CoreJournal:
             resource_id=conversation.id,
             project_id=conversation.project_id,
             details={"kind": conversation.kind, "number": conversation.number, **details, **_origin(actor)},
+        )
+
+    async def audit_source(
+        self, session: AsyncSession, source_id: int, actor: User, event: str, details: dict[str, Any]
+    ) -> None:
+        await _audit.log_event(
+            session,
+            AuditEvent(event),
+            user_id=actor.id,
+            resource_type=SOURCE_RESOURCE_TYPE,
+            resource_id=source_id,
+            details={**details, **_origin(actor)},
+        )
+
+    async def audit_connect_code(
+        self, session: AsyncSession, code_id: int, project_id: int, actor: User, details: dict[str, Any]
+    ) -> None:
+        await _audit.log_event(
+            session,
+            AuditEvent.CONVERSATION_CONNECT_CODE_CREATED,
+            user_id=actor.id,
+            project_id=project_id,
+            details={"connect_code_id": code_id, **details, **_origin(actor)},
+        )
+
+    async def audit_ingest(
+        self,
+        session: AsyncSession,
+        source_id: int,
+        conversation: conversations.ConversationRef | None,
+        actor: User,
+        event: str,
+        details: dict[str, Any],
+    ) -> None:
+        about: dict[str, Any] = {"resource_type": SOURCE_RESOURCE_TYPE, "resource_id": source_id}
+        named: dict[str, Any] = {"source_id": source_id}
+        if conversation is not None:
+            about = {
+                "resource_type": RESOURCE_TYPE,
+                "resource_id": conversation.id,
+                "project_id": conversation.project_id,
+            }
+            named |= {"kind": conversation.kind, "number": conversation.number}
+        chat = conversation.id if conversation is not None else "-"
+        await audit_throttle.write(
+            session,
+            f"{event}:{source_id}:{chat}:{actor.id}:{details.get('code', '-')}",
+            AuditEvent(event),
+            policy=_INGEST_POLICY,
+            user_id=actor.id,
+            details={**named, **details, **_origin(actor)},
+            **about,
         )
 
     async def changed(

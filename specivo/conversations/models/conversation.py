@@ -21,14 +21,23 @@ crosses between ``conv`` and ``public``, in either direction.
 ``threads``
     A topic, a reply thread or a mail thread (used by chats, later).
 ``message_keys``
-    The idempotency ledger of external message ids (used by chat ingest,
-    later); hash partitioned by ``conversation_id`` into 16 parts.
+    The idempotency ledger of external message ids
+    (:mod:`~specivo.conversations.services.ingest`); hash partitioned by
+    ``conversation_id`` into 16 parts.
+
+A chat that a bot service feeds names its source and its id there
+(``source_id``, ``external_chat_id``); ``source_facts`` is what the source
+says about it (title, type, ``can_read_all``, member count), ``cursors`` the
+bot's own reading positions, ``ingest_totals`` how many events ended how
+since it was connected, and ``history_starts_at`` the time of the first
+message there can be: when the chat was connected, or its oldest message.
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -43,7 +52,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from specivo.models.base import Base, LockVersionMixin, TimestampMixin
@@ -91,6 +100,7 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
         UniqueConstraint("project_id", "kind", "number", name="uq_conversations_project_kind_number"),
         # The target of the (conversation_id, kind) foreign keys of the passage tables.
         UniqueConstraint("id", "kind", name="uq_conversations_id_kind"),
+        UniqueConstraint("source_id", "external_chat_id", name="uq_conversations_source_chat"),
         CheckConstraint(in_list("kind", KINDS), name="ck_conversations_kind"),
         CheckConstraint(in_list("access", ACCESSES), name="ck_conversations_access"),
         CheckConstraint(in_list("status", STATUSES), name="ck_conversations_status"),
@@ -117,6 +127,20 @@ class Conversation(Base, TimestampMixin, LockVersionMixin):
     client_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     passage_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey(f"{SCHEMA}.sources.id", name="fk_conversations_source"), nullable=True
+    )
+    external_chat_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source_facts: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    history_starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cursors: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    ingest_totals: Mapped[dict[str, int]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
 
     def __repr__(self) -> str:
         return f"<Conversation id={self.id} kind={self.kind} project_id={self.project_id} number={self.number}>"

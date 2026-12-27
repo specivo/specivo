@@ -68,10 +68,15 @@ def add_months(month: date, count: int) -> date:
     return date(index // 12, index % 12 + 1, 1)
 
 
+def id_lower_bound(at: datetime) -> uuid.UUID:
+    """The smallest UUID v7 of the millisecond *at*, all other bits zero."""
+    return uuid.UUID(int=_ms(at) << 80)
+
+
 def month_lower_bound(month: date) -> uuid.UUID:
     """The smallest UUID v7 of *month* (any day of it): the month's first instant in UTC, all other bits zero."""
     first = month_start(month)
-    return uuid.UUID(int=_ms(datetime(first.year, first.month, 1, tzinfo=UTC)) << 80)
+    return id_lower_bound(datetime(first.year, first.month, 1, tzinfo=UTC))
 
 
 def month_bounds(month: date) -> tuple[uuid.UUID, uuid.UUID]:

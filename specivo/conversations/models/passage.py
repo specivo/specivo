@@ -7,6 +7,8 @@ Tables
     (case-sensitive, ``SPEAKER_00``, "Alex Kim"), with the normalised form for
     matching. A speaker is mapped later to a user or an external participant
     (at most one; plain ids, no foreign key into core); ``mapped_by`` says how.
+    In a chat a speaker is one account of the platform (``external_user_id``,
+    unique in the conversation), and two of them may share a label.
 ``passages``
     One passage. ``number`` is stable within its conversation and never
     reused (``conversations.passage_sequence`` hands them out under the
@@ -16,6 +18,11 @@ Tables
     and replace. ``start_ms`` / ``end_ms`` are offsets into the media;
     ``occurred_at`` is the absolute time (a meeting's start plus
     ``start_ms``). ``text`` is plain text, never rendered as HTML.
+    An ingested message keeps its id and version at the source
+    (``external_id``, ``source_version``), the message it answers
+    (``reply_to_external_id`` as sent, ``reply_to_number`` once that message
+    is known), whether its text was cut (``truncated``) and the batch that
+    stored it (``ingest_batch_id``, an id of the monthly ``ingest_batches``).
 ``passage_revisions``
     Every change to a transcript, one row each, with who made it. ``seq``
     is the order of the history; ids are built from the passage's time and
@@ -61,7 +68,6 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    UniqueConstraint,
     func,
     text,
 )
@@ -145,7 +151,20 @@ class Speaker(Base, TimestampMixin):
 
     __tablename__ = "speakers"
     __table_args__ = (
-        UniqueConstraint("conversation_id", "label", name="uq_speakers_conversation_label"),
+        Index(
+            "uq_speakers_conversation_label",
+            "conversation_id",
+            "label",
+            unique=True,
+            postgresql_where=text("external_user_id IS NULL"),
+        ),
+        Index(
+            "uq_speakers_conversation_external_user",
+            "conversation_id",
+            "external_user_id",
+            unique=True,
+            postgresql_where=text("external_user_id IS NOT NULL"),
+        ),
         Index("ix_speakers_conversation_normalized", "conversation_id", "label_normalized"),
         Index("ix_speakers_user_id", "user_id", postgresql_where=text("user_id IS NOT NULL")),
         Index(
@@ -208,6 +227,13 @@ class Passage(Base, TimestampMixin, LockVersionMixin):
         ),
         # A chat is read in the order of its messages' times.
         Index("ix_passages_conversation_occurred", "conversation_id", "occurred_at", "number"),
+        # Answers whose message has not arrived yet, found when it does.
+        Index(
+            "ix_passages_open_replies",
+            "conversation_id",
+            "reply_to_external_id",
+            postgresql_where=text("reply_to_external_id IS NOT NULL AND reply_to_number IS NULL"),
+        ),
         Index("ix_passages_speaker_id", "speaker_id", postgresql_where=text("speaker_id IS NOT NULL")),
         Index("ix_passages_thread_id", "thread_id", postgresql_where=text("thread_id IS NOT NULL")),
         {"schema": SCHEMA, "postgresql_partition_by": LIST_BY_KIND},
@@ -231,6 +257,12 @@ class Passage(Base, TimestampMixin, LockVersionMixin):
     end_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     text_origin: Mapped[str] = mapped_column(String(16), nullable=False)
     state: Mapped[str] = mapped_column(String(8), nullable=False, default=STATE_LIVE, server_default=text("'live'"))
+    external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    reply_to_external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    reply_to_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    ingest_batch_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     text: Mapped[str] = mapped_column(Text, nullable=False)
 
 

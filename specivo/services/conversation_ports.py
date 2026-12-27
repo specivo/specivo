@@ -183,6 +183,10 @@ class CoreProjectAccess:
     async def has_permission(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> bool:
         return await check_permission(actor, project_id, permission, session)
 
+    async def account_holds(self, session: AsyncSession, user_id: int, project_id: int, permission: str) -> bool:
+        account = await session.get(User, user_id, populate_existing=True)
+        return account is not None and await acting_principal.account_holds(session, account, permission, project_id)
+
 
 def _collapsed(column: Any) -> ColumnElement[str]:
     """*column* lower-cased with its whitespace collapsed: the SQL side of ``normalize_label`` (casefold aside)."""
@@ -220,6 +224,12 @@ class CorePeople:
             select(User.id).where(User.id.in_(wanted)).order_by(User.id).with_for_update(key_share=True)
         )
         return set(rows)
+
+    async def is_service_account(self, session: AsyncSession, user_id: int) -> bool:
+        found = await session.scalar(
+            select(User.id).where(User.id == user_id, User.is_service_account, User.status == "active")
+        )
+        return found is not None
 
     async def existing_ids(self, session: AsyncSession, kind: str, ids: Iterable[int]) -> set[int]:
         wanted = sorted(set(ids))

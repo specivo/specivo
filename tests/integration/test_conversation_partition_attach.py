@@ -55,6 +55,16 @@ async def _ensure_chat(session: AsyncSession, months: list[date]) -> list[str]:
     return await partitioning.ensure(session, _chat_group(), months, commit=True)
 
 
+async def drop_chat_partitions(session: AsyncSession) -> None:
+    """Leave the passage tables as a fresh database has them: without partitions for ``chat``."""
+    for table in reversed(TABLES):  # the tables that point at others first
+        if await partitioning.exists(session, f"conv.{table}_chat"):
+            # Detached first: a referenced partition cannot be dropped while it is attached.
+            await session.execute(text(f"ALTER TABLE conv.{table} DETACH PARTITION conv.{table}_chat"))
+    for table in reversed(TABLES):
+        await session.execute(text(f"DROP TABLE IF EXISTS conv.{table}_chat"))
+
+
 @pytest_asyncio.fixture
 async def session(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
     async with db_engine.connect() as conn:
@@ -73,12 +83,7 @@ async def committed(db_engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
             yield s
         finally:
             await s.rollback()
-            for table in reversed(TABLES):  # the tables that point at others first
-                if await partitioning.exists(s, f"conv.{table}_chat"):
-                    # Detached first: a referenced partition cannot be dropped while it is attached.
-                    await s.execute(text(f"ALTER TABLE conv.{table} DETACH PARTITION conv.{table}_chat"))
-            for table in reversed(TABLES):
-                await s.execute(text(f"DROP TABLE IF EXISTS conv.{table}_chat"))
+            await drop_chat_partitions(s)
             await s.execute(text("DELETE FROM conv.conversations WHERE kind = 'chat' AND project_id = 987654"))
             await s.commit()
 
