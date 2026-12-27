@@ -15,6 +15,7 @@ from specivo.hooks.development import CiRunEvent, DeploymentEvent, ReleaseEvent,
 from specivo.hooks.providers.base import (
     PR_BODY_MAX_LENGTH,
     PR_TITLE_MAX_LENGTH,
+    ForgeIssueCommentEvent,
     ForgeIssueEvent,
     ForgeIssueRef,
     PullRequestEvent,
@@ -47,6 +48,10 @@ _COLLABORATOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 def _login(user: dict[str, Any]) -> str | None:
     return str_or_none(user.get("login")) or str_or_none(user.get("username"))
+
+
+def _is_bot(user: dict[str, Any]) -> bool:
+    return user.get("type") == "Bot" or (_login(user) or "").endswith("[bot]")
 
 
 def _repo_id(side: Any) -> int | None:
@@ -158,6 +163,10 @@ class GitHubShapedPayloads:
         return self._KINDS.get(event)
 
     def parse_issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:  # noqa: ARG002
+        """Gitea and Forgejo issues are not mirrored (yet); GitHub overrides this."""
+        return None
+
+    def parse_issue_comment(self, payload: dict[str, Any]) -> ForgeIssueCommentEvent | None:  # noqa: ARG002
         """Gitea and Forgejo issues are not mirrored (yet); GitHub overrides this."""
         return None
 
@@ -350,15 +359,42 @@ class GitHubProvider(GitHubShapedPayloads):
     name = "github"
     sends_author_association = True
 
-    _KINDS = {**GitHubShapedPayloads._KINDS, "issues": dev.KIND_ISSUE}
+    _KINDS = {**GitHubShapedPayloads._KINDS, "issues": dev.KIND_ISSUE, "issue_comment": dev.KIND_ISSUE_COMMENT}
 
     def parse_issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:
         """An ``issues`` event: the action, the issue and the repository; None unless the shape is an issue's.
 
         The payload must name an action, the issue's id and number, and must
         not be about a pull request (GitHub sends those as pull request events,
-        but a crafted body could claim otherwise).
+        but a crafted body could claim otherwise). The signature does not cover
+        the event's name, so a body with a ``comment`` is not read as a change
+        to the issue whatever name it came under.
         """
+        return None if "comment" in payload else self._issue(payload)
+
+    def parse_issue_comment(self, payload: dict[str, Any]) -> ForgeIssueCommentEvent | None:
+        """An ``issue_comment`` event; None unless it names a comment and the issue it is on (:meth:`parse_issue`)."""
+        comment = dict_at(payload, "comment")
+        external_id = forge_id_or_none(comment.get("id"))
+        issue = self._issue(payload)
+        if issue is None or external_id is None or len(str(external_id)) > _FORGE_ID_MAX_LENGTH:
+            return None
+        user = dict_at(comment, "user")
+        author_id = forge_id_or_none(user.get("id"))
+        return ForgeIssueCommentEvent(
+            action=issue.action,
+            issue=issue,
+            external_id=str(external_id),
+            body=cut_text(comment.get("body"), _ISSUE_BODY_MAX_LENGTH),
+            author_login=_login(user),
+            author_is_bot=_is_bot(user),
+            created_at=timestamp(comment.get("created_at")),
+            updated_at=timestamp(comment.get("updated_at")),
+            body_from=_text_before(dict_at(payload, "changes"), "body", _ISSUE_BODY_MAX_LENGTH),
+            author_id=None if author_id is None else str(author_id)[:_FORGE_ID_MAX_LENGTH],
+        )
+
+    def _issue(self, payload: dict[str, Any]) -> ForgeIssueEvent | None:
         issue = dict_at(payload, "issue")
         action = str_or_none(payload.get("action"))
         external_id = forge_id_or_none(issue.get("id"))
@@ -366,9 +402,7 @@ class GitHubProvider(GitHubShapedPayloads):
         if action is None or external_id is None or number is None or "pull_request" in issue:
             return None
         user = dict_at(issue, "user")
-        login = _login(user)
         changes = dict_at(payload, "changes")
-        is_bot = user.get("type") == "Bot" or (login or "").endswith("[bot]")
         return ForgeIssueEvent(
             action=action[:50],
             external_id=str(external_id),
@@ -376,8 +410,8 @@ class GitHubProvider(GitHubShapedPayloads):
             title=cut_text(issue.get("title"), _ISSUE_TITLE_MAX_LENGTH),
             body=cut_text(issue.get("body"), _ISSUE_BODY_MAX_LENGTH),
             html_url=web_url(issue.get("html_url")),
-            reporter_login=login,
-            reporter_is_bot=is_bot,
+            reporter_login=_login(user),
+            reporter_is_bot=_is_bot(user),
             reporter_association=str_or_none(issue.get("author_association")),
             state=str_or_none(issue.get("state")),
             updated_at=timestamp(issue.get("updated_at")),

@@ -198,6 +198,10 @@ REPOSITORY_RETRY_MAX_ATTEMPTS = 5
 ISSUE_MIRROR_BACKLOG_MAX = 1000
 ISSUE_MIRROR_NOTIFY_MAX = 20
 ISSUE_MIRROR_SUBJECT_MAX_CHARS = 256
+# Waiting comments (or edits of them) per integration whose issue no delivery has told about yet.
+ISSUE_MIRROR_UNKNOWN_ISSUE_MAX = 100
+# What the mirror writes on one issue in an hour before it stops telling people.
+ISSUE_MIRROR_NOTICES_PER_HOUR = 20
 # Commits handled per database round trip while processing a push.
 REPOSITORY_COMMIT_BATCH = 500
 # Linked commits listed by specivo_show_issue before "and N more".

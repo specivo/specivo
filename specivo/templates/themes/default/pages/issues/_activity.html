@@ -1,5 +1,5 @@
 {# Expects: thread_tree (list of {journal, replies}), lookup_maps, user, issue, newest_journal_id;
-   comment_files / editable_comment_ids / comment_limits (specivo.web.comment_files);
+   comment_files / editable_comment_ids / comment_limits / forge_comment_label (specivo.web.comment_files);
    trail_journal_ids: the entries whose evidence trail the reader may open (evidence_trail.offered_ids). #}
 {% from "components/macros.html" import avatar %}
 {% from "components/attachments.html" import attachment_tiles, comment_composer %}
@@ -31,6 +31,10 @@
         {% endif %}
         {% if mail_comment_ids is defined and j.id in mail_comment_ids %}
         <span class="sp-mail-via" data-testid="comment-via-email" title="{{ _('This comment was sent as a reply to a notification e-mail.') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>{% trans %}via e-mail{% endtrans %}</span>
+        {% endif %}
+        {% if j.source == 'forge' and forge_comment_label is defined and forge_comment_label %}
+        {% set outside %}{% trans forge=forge_comment_label %}Mirrored from %(forge)s, where people outside the project write{% endtrans %}{% endset %}
+        <span class="sp-badge-forge" data-testid="comment-from-forge" title="{{ outside }}"><span aria-hidden="true">{{ forge_comment_label }}</span><span class="sp-visually-hidden">{{ outside }}</span></span>
         {% endif %}
         <span style="color:var(--sp-text-muted);font-size:var(--sp-font-size-xs);">#{{ j.sequence }}</span>
         {% if j.edited_at %}

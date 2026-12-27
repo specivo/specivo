@@ -15,6 +15,7 @@ The link row is locked first, then the issue. What an event may do:
 - **Text from a private repository stays out of a public issue**: it is kept
   back like a field changed in Specivo.
 - **Closing and reopening add a comment.** The Specivo status never changes.
+- **People are told of a limited number of these an hour** (:mod:`.quiet`).
 - **Deletion marks the link** and adds a comment; the Specivo issue stays.
 
 Edits go through ``IssueService`` as ``$git``, with the same text treatment
@@ -32,12 +33,12 @@ from specivo.core.constants import GIT_LOGIN
 from specivo.core.exceptions import ValidationError
 from specivo.models.issue import Issue
 from specivo.models.issue_mirror import LINK_DELETED_ON_FORGE, LINK_LINKED, LINK_TRANSFERRED, MirroredIssue
-from specivo.models.journal import Journal, JournalDetail
+from specivo.models.journal import JOURNAL_SOURCE_FORGE, Journal, JournalDetail
 from specivo.models.project import Project
 from specivo.models.repository import DELIVERY_IGNORED, DELIVERY_PROCESSED, RepositoryIntegration
 from specivo.models.user import User
 from specivo.services.issue_mirror import applied as mirror_applied
-from specivo.services.issue_mirror import intake, interim, notes
+from specivo.services.issue_mirror import intake, interim, notes, quiet
 from specivo.services.issue_mirror.text import issue_url
 from specivo.services.issue_mirror.work import (
     FoundLink,
@@ -89,14 +90,21 @@ def moved_away(work: MirrorWork) -> ProcessResult:
     return done(f"The issue of {work.ref} was moved to another project; it is not changed there.", REASON_ISSUE_MOVED)
 
 
-async def apply_change(work: MirrorWork, found: FoundLink) -> ProcessResult:
-    """Apply an event that is not ``opened`` to its locked link and issue (module docstring)."""
-    from specivo.services.issue_mirror import transfers
-
+def no_say(work: MirrorWork, found: FoundLink) -> ProcessResult | None:
+    """The answer to a delivery whose integration has no say in the link; None when it has."""
     if found.foreign:
         return not_ours(work)
     if not found.direct:
         return done(f"{work.ref} was transferred before; its old repository changes nothing.", REASON_UNCHANGED)
+    return None
+
+
+async def apply_change(work: MirrorWork, found: FoundLink) -> ProcessResult:
+    """Apply an event that is not ``opened`` to its locked link and issue (module docstring)."""
+    from specivo.services.issue_mirror import transfers
+
+    if (refused := no_say(work, found)) is not None:
+        return refused
     if work.event.action == intake.ACTION_TRANSFERRED:
         return await transfers.follow_event(work, found)
     if found.link.issue_id is None:
@@ -215,7 +223,7 @@ async def _take_over(
 ) -> ProcessResult:
     """Write the fields of *incoming* the team did not change, and *note*, in one history entry."""
     wanted, kept = await _compare(work, link, issue, incoming)
-    if wanted and await _held_back(work, issue):
+    if wanted and await held_back(work, issue):
         kept, wanted = [*kept, *wanted], {}
     if wanted:
         written = await _write(work, issue, wanted, note)
@@ -279,7 +287,7 @@ async def _never_edited(work: MirrorWork, issue: Issue, current: dict[str, str])
     return {name: value for name, value in current.items() if name not in edited}
 
 
-async def _held_back(work: MirrorWork, issue: Issue) -> bool:
+async def held_back(work: MirrorWork, issue: Issue) -> bool:
     """Whether the text comes from a private repository and the issue is open to everybody."""
     if issue.is_private or not work.repository_private:
         return False
@@ -299,7 +307,8 @@ async def _write(
     values: dict[str, Any] = {name: value or "" for name, value in wanted.items()}
     data = IssueUpdate(lock_version=issue.lock_version, **values)
     try:
-        await IssueService().update_with_journal(work.session, issue, data, git, notes=note)
+        async with quiet.bounded(work.session, issue):
+            _issue, journal = await IssueService().update_with_journal(work.session, issue, data, git, notes=note)
     except ValidationError as exc:
         # Checked before anything is written: a field that is read-only in this status, for one.
         logger.info("Issue %d keeps its %s: %s", issue.id, " and ".join(wanted), exc.code)
@@ -309,15 +318,18 @@ async def _write(
         for name, value in wanted.items():
             written |= await _write(work, issue, {name: value}, None if written else note)
         return written
+    if journal is not None:
+        journal.source = JOURNAL_SOURCE_FORGE
     return wanted
 
 
-async def comment(work: MirrorWork, issue: Issue, note: str) -> None:
+async def comment(work: MirrorWork, issue: Issue, note: str) -> Journal:
     """Add *note* to *issue* as ``$git``."""
     from specivo.services.journal_service import JournalService
 
     git, _project = await git_and_project(work.session, work.integration)
-    await JournalService().add_comment(work.session, issue, git, note)
+    async with quiet.bounded(work.session, issue):
+        return await JournalService().add_comment(work.session, issue, git, note, source=JOURNAL_SOURCE_FORGE)
 
 
 def _outcome(

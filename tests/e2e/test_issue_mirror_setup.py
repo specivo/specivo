@@ -21,7 +21,7 @@ from playwright.sync_api import Page, expect
 
 from specivo.testing.e2e_base import create_project
 from tests.e2e.e2e_helpers import ConsoleErrorTracker
-from tests.fixtures.forge_hooks import REPO, issues_payload
+from tests.fixtures.forge_hooks import REPO, comment_payload, issues_payload
 
 pytestmark = [pytest.mark.e2e]
 
@@ -99,6 +99,7 @@ def test_mirror_an_opened_github_issue(admin_page: Page, api_client: httpx.Clien
     panel.get_by_test_id("issue-mirror-enabled").check()
     expect(panel.get_by_test_id("issue-mirror-notify-chip")).to_have_count(1)
     expect(panel.get_by_test_id("issue-mirror-private")).not_to_be_checked()
+    expect(panel.get_by_test_id("issue-mirror-comments")).to_be_checked()
 
     # Saving without a tracker marks the tracker and puts the focus on it; nothing is sent.
     panel.get_by_test_id("issue-mirror-save").click()
@@ -129,17 +130,25 @@ def test_mirror_an_opened_github_issue(admin_page: Page, api_client: httpx.Clien
     panel.get_by_test_id("issue-mirror-close").click()
     expect(admin_page.get_by_test_id("issue-mirror-panel")).to_have_count(0)
 
-    # GitHub sends an opened issue, signed with the repository's secret.
-    body = json.dumps(issues_payload(number=8, login="casey-example")).encode()
-    signature = "sha256=" + hmac.new(integration["secret"].encode(), body, hashlib.sha256).hexdigest()
-    resp = httpx.post(
-        str(api_client.base_url).rstrip("/") + urlparse(integration["hook_url"]).path,
-        content=body,
-        headers={"X-GitHub-Event": "issues", "X-GitHub-Delivery": "e2e-mirror-1", "X-Hub-Signature-256": signature},
-        timeout=10,
-    )
-    assert resp.status_code == 202, resp.text
-    assert _process(_latest_delivery(integration["id"])) == "processed"
+    # GitHub sends an opened issue, signed with the repository's secret, and a comment on it.
+    def _send(event: str, payload: dict) -> None:
+        body = json.dumps(payload).encode()
+        signature = "sha256=" + hmac.new(integration["secret"].encode(), body, hashlib.sha256).hexdigest()
+        resp = httpx.post(
+            str(api_client.base_url).rstrip("/") + urlparse(integration["hook_url"]).path,
+            content=body,
+            headers={
+                "X-GitHub-Event": event,
+                "X-GitHub-Delivery": f"e2e-mirror-{event}",
+                "X-Hub-Signature-256": signature,
+            },
+            timeout=10,
+        )
+        assert resp.status_code == 202, resp.text
+        assert _process(_latest_delivery(integration["id"])) == "processed"
+
+    _send("issues", issues_payload(number=8, login="casey-example"))
+    _send("issue_comment", comment_payload(number=8))
 
     # The issue links the GitHub issue and its reporter, each in a new tab.
     issue = api_client.get(f"/api/v1/projects/{key}/issues/").json()["items"][0]
@@ -151,6 +160,11 @@ def test_mirror_an_opened_github_issue(admin_page: Page, api_client: httpx.Clien
     expect(ref).to_have_attribute("href", f"https://github.com/{REPO}/issues/8")
     expect(ref).to_have_attribute("target", "_blank")
     expect(row.get_by_test_id("issue-mirror-reporter")).to_contain_text("casey-example")
+
+    # The comment is marked, and the box below says that an answer stays here.
+    copied = admin_page.locator(".journal-entry", has=admin_page.get_by_test_id("comment-from-forge"))
+    expect(copied).to_contain_text("robin-example")
+    expect(admin_page.get_by_test_id("comment-composer-hint")).to_contain_text("Nobody on GitHub sees it.")
 
     # The person told has it in their notifications.
     admin_page.goto("/my/notifications/")

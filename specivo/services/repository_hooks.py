@@ -34,8 +34,8 @@ references to them are not references at all (see ``specivo.hooks.refs``).
 A sweeper re-queues ``accepted`` rows that are due: never processed (broker
 down at commit time) or waiting for a retry, with a bounded number of tries
 (``specivo.services.repository_delivery_retry``); processing is idempotent,
-so a row handled twice is harmless. ``issues`` deliveries go to the issue
-mirror (``specivo.services.issue_mirror``).
+so a row handled twice is harmless. ``issues`` and ``issue_comment``
+deliveries go to the issue mirror (``specivo.services.issue_mirror``).
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     DELIVERY_IGNORED,
     DELIVERY_PROCESSED,
-    ISSUES_EVENT,
+    MIRROR_EVENTS,
     SCOPE_PROJECT_AND_SUBPROJECTS,
     IssueCommitLink,
     RepositoryCommit,
@@ -170,7 +170,7 @@ async def process_delivery(
     delivery_pk, forge_delivery_id, integration_id = delivery.id, delivery.delivery_id, integration.id
     if not integration.is_active:
         result = ProcessResult(
-            DELIVERY_IGNORED, "The integration is disabled.", clear_payload=delivery.event == ISSUES_EVENT
+            DELIVERY_IGNORED, "The integration is disabled.", clear_payload=delivery.event in MIRROR_EVENTS
         )
     elif delivery.provider != integration.provider:
         # Queued before the provider changed: the payload is the old forge's
@@ -178,7 +178,7 @@ async def process_delivery(
         result = ProcessResult(
             DELIVERY_IGNORED,
             f"Received from {delivery.provider}; the integration now uses {integration.provider}.",
-            clear_payload=delivery.event == ISSUES_EVENT,
+            clear_payload=delivery.event in MIRROR_EVENTS,
         )
     else:
         attempt_result, locked = await _attempt(session, delivery, integration)
@@ -249,7 +249,7 @@ async def _attempt(
     except retry.DeliveryDeferred as wait:
         # Undo the work, then give the row back until the window opens (or drop it).
         await retry.undo_try(session, handler, wait)
-        from specivo.services.issue_mirror.processing import wait_or_drop
+        from specivo.services.issue_mirror.budget import wait_or_drop
 
         outcome = await wait_or_drop(session, delivery_pk, integration_id, delivery_event, wait)
         return ProcessResult(outcome.status, outcome.detail, reason=outcome.reason), None
@@ -274,10 +274,8 @@ async def _dispatch(
     from specivo.services import repository_activity as activity
 
     kind = get_provider(integration.provider).event_kind(event)
-    if kind == dev.KIND_ISSUE:
-        from specivo.services.issue_mirror.processing import process_issue_delivery
-
-        return await process_issue_delivery(session, integration, payload, received_at=delivery.received_at)
+    if kind in dev.MIRROR_KINDS:
+        return await _mirror(session, integration, kind, delivery)
     if kind == dev.KIND_PULL_REQUEST:
         from specivo.services.repository_pull_requests import process_pull_request
 
@@ -300,6 +298,18 @@ async def _dispatch(
     if kind == dev.KIND_PUSH:
         return await _process_push(session, integration, payload)
     return ProcessResult(DELIVERY_IGNORED, f"Event {event} is not used by Specivo.")
+
+
+async def _mirror(
+    session: AsyncSession, integration: RepositoryIntegration, kind: str, delivery: RepositoryDelivery
+) -> ProcessResult:
+    """Hand a delivery to the issue mirror."""
+    from specivo.hooks.development import KIND_ISSUE_COMMENT
+    from specivo.services.issue_mirror.comments import process_comment_delivery
+    from specivo.services.issue_mirror.processing import process_issue_delivery
+
+    process = process_comment_delivery if kind == KIND_ISSUE_COMMENT else process_issue_delivery
+    return await process(session, integration, delivery.payload or {}, received_at=delivery.received_at)
 
 
 async def scope_project_keys(session: AsyncSession, integration: RepositoryIntegration) -> dict[str, int]:

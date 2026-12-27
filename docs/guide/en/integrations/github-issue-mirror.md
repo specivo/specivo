@@ -1,5 +1,5 @@
 ---
-description: "Create a Specivo issue for every new issue in a GitHub repository and keep it up to date: the webhook, the Mirror issues panel, later changes, who is told, private issues, limits, and what the outsider's text can and cannot do."
+description: "Create a Specivo issue for every new issue in a GitHub repository and keep it up to date, comments included: the webhook, the Mirror issues panel, later changes, who is told, private issues, limits, and what the outsider's text can and cannot do."
 ---
 
 # Mirror issues from GitHub
@@ -15,7 +15,7 @@ In this version:
 
 - New issues are mirrored, and **later changes are followed**: edits of the title and description,
   closing, reopening, transfers and deletion. See [Later changes on GitHub](#later-changes-on-github).
-- Comments on GitHub are not mirrored yet.
+- **New comments are copied** to the Specivo issue. See [Comments](#comments).
 - **Nothing is sent to GitHub.** Specivo needs no write access to the repository.
 - Issues that were already open when you turned mirroring on are not imported.
 - Only GitHub repositories can mirror issues. The **Mirror issues** button is shown on GitHub rows
@@ -84,6 +84,47 @@ followed again only when you connect the old one again.
     transfer the public issue stays without naming the new place, and, if the private repository is
     connected as well, a new private issue is created.
 
+## Comments
+
+A new comment on a mirrored issue becomes a comment by **Git** in Specivo. Its first line says who
+wrote it and links to the comment on GitHub, and a **GitHub** badge marks it.
+
+![A comment copied from GitHub in an issue's activity](../../assets/img/github-issue-mirror-comment.webp)
+
+**It works one way.** A comment you write in Specivo stays there: nobody on GitHub sees it. A note
+above the comment box of a mirrored issue says so. To answer the reporter, write on GitHub.
+
+| On GitHub | In Specivo |
+|---|---|
+| Comment written | A new comment by **Git**. |
+| Comment edited | The text changes too, and the comment shows as edited, unless someone changed it in Specivo. It is followed again once it holds GitHub's text. |
+| Comment deleted | The text is removed, also when someone changed it in Specivo. A line says that the comment was deleted on GitHub; it names nobody. |
+
+- Comments on **pull requests**, review comments and reactions are not copied.
+- Comments written before the issue was mirrored are not imported. To bring one in, redeliver its
+  `created` delivery from GitHub once the issue is in Specivo. This works for deliveries GitHub
+  still lists and that Specivo did not refuse before comments were supported. If the comment was
+  edited or deleted since, redeliver those deliveries too.
+- Comments by bots are copied like any other.
+- Search leaves copied comments out by default, like other comments by service accounts
+  (`SEARCH_EXCLUDE_BOT_COMMENTS`, see [Semantic search](../install/semantic-search.md)).
+- A comment that arrives before its issue waits for it. If the issue is not mirrored, the comment is
+  ignored; a comment never creates an issue.
+- When the repository is private and the issue in Specivo is public, new text stays out. A
+  deletion still removes the text.
+- An issue moved to another Specivo project gets no comments any more, and a comment deleted on
+  GitHub keeps its text there. Edit that comment by hand if the text has to go.
+- After GitHub transferred the issue to another repository, an older comment may have another id
+  there. Specivo then recognizes it by its author and the time it was written. When two comments
+  could be meant it leaves both as they are, and the delivery log says so for a deletion.
+- Deletions reach Specivo only while mirroring is on and the webhook sends **Issue comments**.
+
+**Who is told.** The assignee and the watchers get a notification for a new comment, as for any
+comment by an automation. Edits and deletions of a comment tell nobody.
+
+To stop copying comments, clear **Copy new comments from GitHub** in the panel. Edits and deletions
+of comments copied before are still followed.
+
 ## Set it up
 
 You need the **Manage project settings** permission. If the repository is not connected yet,
@@ -102,12 +143,12 @@ You need the **Manage project settings** permission. If the repository is not co
 
 ### On GitHub
 
-The repository's webhook must send **Issues** events as well:
+The repository's webhook must send **Issues** and **Issue comments** events as well:
 
 1. In the repository on GitHub, open **Settings → Webhooks** and edit the webhook that points to
    Specivo.
 2. Under **Which events would you like to trigger this webhook?**, choose **Let me select
-   individual events** and tick **Issues** (or choose **Send me everything**).
+   individual events** and tick **Issues** and **Issue comments** (or choose **Send me everything**).
 3. Save the webhook.
 
 GitHub must be able to reach your Specivo instance at the webhook URL. Specivo's own sign-in does
@@ -129,6 +170,7 @@ delivery from GitHub.
 | **Assign new issues to** | Optional. The person who gets each new issue. Git must be allowed to assign issues to them. |
 | **People to tell** | Up to **20 people**. Each gets a notification (and an e-mail, by their notification settings), and watches the new issue. The hint under the field counts them, for example *2 of 20 people*. |
 | **Create as private issues** | Off by default. See [Private issues](#private-issues). |
+| **Copy new comments from GitHub** | On by default. See [Comments](#comments). |
 
 While the box is ticked, the panel also repeats the two steps on GitHub. Below them it shows how
 mirroring is doing:
@@ -137,8 +179,8 @@ mirroring is doing:
 |---|---|
 | **Last issue** | The latest mirrored issue **you may see**, and when it was created. Someone who may not see private issues sees the latest one they can open, not a newer private one. *None yet* when there is none. |
 | **Last failure** | Shown after a failure: when the last delivery failed, and whether it will be tried again. When the tracker gained required fields, it says *The tracker has required fields that a mirrored issue cannot fill in.*; for other failures, the delivery log has the cause. |
-| **Waiting to be processed** | Shown when issue deliveries wait: for the hourly limit (see [Limits](#limits)), for another attempt, or in the queue. |
-| **Dropped in the last 30 days, because too many were waiting** | Shown when issues were not mirrored because the queue was full. |
+| **Waiting to be processed** | Shown when issues or comments wait: for the hourly limit (see [Limits](#limits)), for another attempt, or in the queue. |
+| **Dropped in the last 30 days, because too many were waiting** | Shown when issues or comments were not mirrored because the queue was full. |
 
 **Delivery log** opens the repository's [delivery log](#in-the-delivery-log); **Close** closes the
 panel without saving.
@@ -197,27 +239,32 @@ issues: someone who cannot open them would not be told.
 
 ## The text comes from outsiders
 
-Anyone on the internet can open an issue in a public repository, so Specivo treats the title and
-description as someone else's text:
+Anyone on the internet can open an issue in a public repository, or comment on one, so Specivo
+treats the title, the description and copied comments as someone else's text:
 
 - **It is marked.** The sidebar shows **Reported by** with a **GitHub** badge, which screen readers
   read as *Someone outside the project, writing on GitHub*. The MCP tools that AI agents use say so
   too: an issue's details name where it was mirrored from and that an outside user wrote it, issue
-  lists add `[written by an outside user]`, and JSON answers carry `written_by_outside_user`.
-- **Mentions tell no one.** An `@login` in the title or description does not notify anybody, and
-  issue keys and words such as "fixes" trigger no commands.
+  lists, comment lists and search results add `[written by an outside user]`, and JSON answers carry
+  `written_by_outside_user`. In the REST API a copied comment has `source` set to `forge`.
+- **Mentions tell no one.** An `@login` in the title, the description or a comment does not notify
+  anybody, and issue keys and words such as "fixes" trigger no commands.
 - **Links are built by Specivo.** The links to the GitHub issue and the reporter's profile are made
   from the repository's address, not taken from the payload.
 - **Images follow the [external images](../install/external-images.md) setting**, like any other
   image from another site. With [**Copied into Specivo**](../install/external-images.md#copy-images-into-specivo),
-  Specivo asks for copies of up to 20 images when it creates the issue, so they are usually ready
-  before anyone opens it and stay even if they are deleted on GitHub.
+  Specivo asks for copies of up to 20 images when it creates the issue or copies a comment, so
+  they are usually ready before anyone opens it. They stay even if the image, or the comment it was
+  in, is deleted on GitHub.
 - **Markdown is cleaned** the same way as everywhere else in Specivo: scripts and unsafe links are
   removed.
 
 !!! warning "Outgoing webhooks pass the text on unmarked"
     An [outgoing webhook](webhooks.md) for issue events sends the mirrored issue's subject and
-    description like any other issue's, without a mark that an outsider wrote them. If it feeds
+    description like any other issue's, without a mark that an outsider wrote them. A copied
+    comment is sent as well, with `source` set to `forge`; a comment deleted on GitHub later cannot
+    be taken back from the receiver, and a webhook delivery still being retried sends the old text. An automation that posts Specivo comments to GitHub must skip
+    comments with this `source`, or it answers itself in a loop. If it feeds
     Slack, a chat bot or another automation, treat that text as untrusted there: a chat may turn
     words such as `<!here>` into a ping for everyone in the channel.
 
@@ -228,15 +275,23 @@ description as someone else's text:
   as the limit allows. The administrator can change the number with `ISSUE_MIRROR_ISSUES_PER_HOUR`
   (see [Configuration](../install/configuration.md#repository-integrations-and-webhooks)). The limit
   is kept in Valkey, so it applies only while `RATE_LIMIT_ENABLED` is on.
+- **Hourly limit for comments.** One repository copies at most **300 new comments an hour** by
+  default (`ISSUE_MIRROR_COMMENTS_PER_HOUR`), counted apart from issues. Further ones wait. Edits
+  and deletions do not count.
+- **Notifications.** For one issue, people are told of the first **20 things** the mirror writes
+  within an hour: comments, edits, closing and so on. Later ones are written without telling
+  anybody, so read the issue when a discussion on GitHub gets busy.
 - **Backlog cap.** At most **1,000 issues** of one repository wait at a time, and as many changes to
-  issues, counted apart. Past that, a new issue
+  issues, counted apart. The same goes for new comments, edited comments and
+  deleted ones, but only 100 of each may wait for an issue Specivo has not heard of. Past that, a new issue or comment
   is dropped without its text and counted in **Dropped in the last 30 days**. Redeliver it from
   GitHub later to mirror it.
 - **One issue per GitHub issue.** A second delivery of the same GitHub issue is not mirrored twice.
   Redelivering a delivery that was already processed changes nothing.
 - **Changes to issues** have a limit of their own per repository, as large as the one for other
   deliveries (`GIT_HOOK_RATE_LIMIT_PER_MINUTE`), so someone who edits an issue over and over does
-  not hold up pushes and new issues. A delivery over the limit is refused; redeliver it from GitHub.
+  not hold up pushes and new issues. New and edited comments have another, and deleted comments
+  a third. A delivery over the limit is refused; redeliver it from GitHub.
 
 ## In the delivery log
 
@@ -263,11 +318,22 @@ Issue events appear in the repository's
 | *owner/repo#8* names an issue that belongs to another repository. | Ignored | Normal for issues of a repository that was renamed while it was disconnected. Otherwise GitHub does not send this, but someone who knows the webhook secret may have: [rotate it](repositories.md). |
 | The repository was renamed from *owner/old* to *owner/new*. | Processed | Normal; it stands before what the delivery did. |
 | The repository is now called *owner/new*, which another connection of this project already has. | Processed | The integration keeps the old name and goes on working. Remove one of the two connections. |
+| Copied a comment on *owner/repo#8* to *ACME-12*. | Processed | Normal. |
+| Updated a comment on *owner/repo#8*. | Processed | Normal. |
+| Removed the text of a comment deleted on *owner/repo#8*. | Processed | Normal. |
+| A comment on *owner/repo#8* changed, but the text changed in Specivo stays. | Processed | Someone changed the comment in Specivo. |
+| The repository is private and the issue of *owner/repo#8* is not: the comment's text stays out of it. | Processed | Make the Specivo issue private to get new comments. |
+| A comment on *owner/repo#8* waits for its issue. | Accepted | Normal: the comment arrived first. It waits about 10 minutes. |
+| A comment on *owner/repo#8*, which is not mirrored. | Ignored | Normal for issues that were open before mirroring was turned on. Redeliver the comment once the issue is mirrored. |
+| A comment from before *owner/repo#8* was transferred was deleted; no copy of it was found. | Processed | Look at the issue; if the comment is there, remove its text by hand. |
+| Comments of this repository are not copied; nothing was stored. | Ignored | **Copy new comments from GitHub** is off. Turn it on, then redeliver the comments you want. |
+| The payload does not describe a comment on an issue; nothing was stored. | Ignored | Normal: a comment on a pull request. |
 | Issue action *labeled* is not mirrored; nothing was stored. | Ignored | Normal: labels, assignees and milestones are not followed. |
 | The payload does not describe an issue; nothing was stored. | Ignored | A malformed issue event. |
 | Issue mirroring was turned off before this delivery was processed. | Ignored | It was turned off while the issue waited. Turn it on and redeliver the issue. |
-| The hourly limit of *60* mirrored issues is reached; this one waits about *N* min. | Accepted | It is created when its turn comes. |
-| Too many issues wait for the hourly limit; this one was dropped. Redeliver it on the forge later. | Ignored | The [backlog cap](#limits) was reached. |
+| The hourly limit of *60* mirrored issues (or *300* comments) is reached; this one waits about *N* min. | Accepted | It is created when its turn comes. |
+| Too many issues (or comments) wait already; this one was dropped. Redeliver it on the forge later. | Ignored | The [backlog cap](#limits) was reached. |
+| The comment was deleted before it was copied. | Ignored | Normal: its text was not kept. |
 | Processing failed: … Attempt *N* of 5 in *S* s. | Accepted | A passing error; it is tried again on its own. |
 | Processing failed: AppError (tracker_requires_metadata). It is not retried. | Failed | The tracker gained required fields. Choose another tracker in the panel, save, then redeliver the issue from GitHub. |
 | Processing failed: … It is not retried. | Failed | Another lasting error, for example Git may no longer add issues in the project. Save the panel again, then redeliver the issue from GitHub. |

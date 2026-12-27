@@ -224,10 +224,10 @@ def _apply_address(integration: RepositoryIntegration, data: dict[str, Any]) -> 
 async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, change: str) -> None:
     """Ignore the deliveries still waiting and drop their payloads: all of them for another repository.
 
-    A new URL of the same repository ends only the ``issues`` deliveries,
+    A new URL of the same repository ends only the issue mirror's deliveries,
     whose links are built from the address; pushes and the rest still hold.
     """
-    from specivo.models.repository import ISSUES_EVENT
+    from specivo.models.repository import MIRROR_EVENTS
     from specivo.services.issue_mirror.intake import REASON_OTHER_REPOSITORY
     from specivo.services.repository_delivery_retry import drop_waiting
 
@@ -236,7 +236,7 @@ async def _drop_waiting_deliveries(session: AsyncSession, integration_id: int, c
         integration_id,
         "The repository address changed before this delivery was processed.",
         REASON_OTHER_REPOSITORY,
-        event=ISSUES_EVENT if change == _ADDRESS_URL else None,
+        events=MIRROR_EVENTS if change == _ADDRESS_URL else None,
     )
     if dropped:
         logger.info(

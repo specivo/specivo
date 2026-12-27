@@ -175,8 +175,9 @@ async def deliver(
     *,
     delivery: str | None = None,
 ) -> ProcessResult | None:
-    """Post an ``issues`` delivery that must be accepted, then process it."""
-    resp = await post_issue(client, world, integration, payload, delivery=delivery)
+    """Post a delivery that must be accepted, then process it: ``issue_comment`` with a comment, else ``issues``."""
+    event = "issue_comment" if "comment" in payload else "issues"
+    resp = await post_issue(client, world, integration, payload, delivery=delivery, event=event)
     assert resp.status_code == 202, resp.text
     # Start a fresh savepoint after the endpoint's row: a rollback in processing
     # must not take the row with it, as it cannot in production.

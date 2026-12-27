@@ -1850,9 +1850,10 @@ as *Accepted* and outgoing ones as *Pending*, and both are picked up once they r
 | Variable | Purpose / default |
 |---|---|
 | `GIT_HOOK_MAX_BODY_BYTES` | Largest webhook body a repository integration accepts; larger ones are answered 413. Default `5242880` (5 MB), at least `1024`. |
-| `GIT_HOOK_RATE_LIMIT_PER_MINUTE` | Webhook requests per minute one repository integration may receive before Specivo answers 429. Changes to GitHub issues (edited, closed and so on) are counted apart, up to the same number. Default `120`. |
+| `GIT_HOOK_RATE_LIMIT_PER_MINUTE` | Webhook requests per minute one repository integration may receive before Specivo answers 429. Changes to GitHub issues (edited, closed and so on), comments on them and deleted comments are each counted apart, up to the same number. Default `120`. |
 | `GIT_HOOK_UNKNOWN_RATE_LIMIT_PER_MINUTE` | Requests per minute one client address may send to hook URLs that match no integration, or with a bad signature. Default `30`. |
 | `ISSUE_MIRROR_ISSUES_PER_HOUR` | New issues one repository may [mirror from GitHub](../integrations/github-issue-mirror.md) per hour; further ones wait for the next hour. Default `60`, at least `1`. Kept in Valkey, so it applies only with `RATE_LIMIT_ENABLED` on. |
+| `ISSUE_MIRROR_COMMENTS_PER_HOUR` | The same for new [comments on mirrored issues](../integrations/github-issue-mirror.md#comments). Default `300`, at least `1`. |
 | `HERMES_EVENT_MAX_BODY_BYTES` | Largest event body a [Hermes receiver](../ai-agents/hermes-events.md) accepts; larger ones are answered 413. Default `1048576` (1 MB), at least `1024`. |
 | `HERMES_EVENT_RATE_LIMIT_PER_MINUTE` | Hermes events per minute one client address may send before Specivo answers 429. Default `600`. |
 | `SPEECH_WEBHOOK_MAX_BODY_BYTES` | Largest event body the [speech service](../integrations/speech-service.md) receiver accepts; larger ones are answered 413. Default `262144` (256 KB), at least `1024`. |

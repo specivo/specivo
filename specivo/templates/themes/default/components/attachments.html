@@ -75,8 +75,9 @@
 {# The comment composer: text, a paperclip, drag and drop and pasted images.
    ``mode`` is "create" (a new comment under the activity) or "edit" (an
    existing comment ``journal``, with its ``tiles``). Edit mode lives inside
-   an element whose Alpine scope has ``editing``; Cancel sets it to false. #}
-{% macro comment_composer(issue, limits, mode='create', journal=none, tiles=[], user=none, can_attach=True) %}
+   an element whose Alpine scope has ``editing``; Cancel sets it to false.
+   ``hint`` is a line above the text, read with it. #}
+{% macro comment_composer(issue, limits, mode='create', journal=none, tiles=[], user=none, can_attach=True, hint='') %}
 {% set config = {
   'displayKey': issue.display_key,
   'mode': mode,
@@ -104,9 +105,10 @@
      @dragleave.self="dragging = false"
      @drop.prevent="onDrop($event)">
   <label class="sp-visually-hidden" for="composer-text-{{ journal.id if journal else 'new' }}">{% if mode == 'create' %}{% trans %}Comment{% endtrans %}{% else %}{% trans %}Edit comment{% endtrans %}{% endif %}</label>
+  {% if hint %}<p class="form-hint sp-composer-hint" id="composer-hint" data-testid="comment-composer-hint">{{ hint }}</p>{% endif %}
   {# In edit mode the text is loaded from the API when the editor opens, so
      the page does not carry every editable comment twice. #}
-  <textarea id="composer-text-{{ journal.id if journal else 'new' }}" x-model="notes" @paste="onPaste($event)" :disabled="loading"
+  <textarea id="composer-text-{{ journal.id if journal else 'new' }}" x-model="notes" @paste="onPaste($event)" :disabled="loading"{% if hint %} aria-describedby="composer-hint"{% endif %}
             placeholder="{{ _('Write a comment (Markdown supported)...') }}"></textarea>
 
   {% if tiles %}

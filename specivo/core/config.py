@@ -684,6 +684,8 @@ class Settings(BaseSettings):
     # beyond wait for the next window. Kept in Valkey, so it applies only with
     # RATE_LIMIT_ENABLED on.
     issue_mirror_issues_per_hour: int = Field(default=60, ge=1)
+    # The same for new comments on mirrored issues.
+    issue_mirror_comments_per_hour: int = Field(default=300, ge=1)
 
     # AI usage ingest (``/api/v1/ai-usage/ingest``): batches per minute per account.
     ai_usage_ingest_rate_limit_per_minute: int = Field(default=60, ge=1)

@@ -45,6 +45,7 @@ lease brings the row back.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -66,7 +67,7 @@ from specivo.models.repository import (
     DELIVERY_ACCEPTED,
     DELIVERY_FAILED,
     DELIVERY_IGNORED,
-    ISSUES_EVENT,
+    MIRROR_EVENTS,
     RepositoryDelivery,
 )
 from specivo.services.repository_delivery_result import DETAIL_MAX_LENGTH, ProcessResult, cut_detail
@@ -93,10 +94,20 @@ GAVE_UP_PREFIX = f"Gave up after {REPOSITORY_RETRY_MAX_ATTEMPTS} attempts. "
 REASON_HOURLY_LIMIT = "hourly_limit"
 REASON_BACKLOG_FULL = "backlog_full"
 REASON_MIRRORING_OFF = "mirroring_off"
+#: A new comment while the repository's comments are not copied.
+REASON_COMMENTS_OFF = "comments_off"
+#: A comment whose issue was not mirrored (in time); it can be copied once the issue is.
+REASON_COMMENT_WITHOUT_ISSUE = "comment_without_issue"
 #: A transfer whose new repository could not be told from the connections; it can be once each sent its id.
 REASON_REPOSITORY_UNCLEAR = "repository_unclear"
 #: Ignored rows a forge redelivery accepts again, as it does failed ones: dropped while waiting, not judged.
-REDELIVERABLE_REASONS = (REASON_BACKLOG_FULL, REASON_MIRRORING_OFF, REASON_REPOSITORY_UNCLEAR)
+REDELIVERABLE_REASONS = (
+    REASON_BACKLOG_FULL,
+    REASON_MIRRORING_OFF,
+    REASON_COMMENTS_OFF,
+    REASON_COMMENT_WITHOUT_ISSUE,
+    REASON_REPOSITORY_UNCLEAR,
+)
 #: HTTP statuses of our own refusals that pass: too many requests, a pool or service busy.
 _TEMPORARY_STATUSES = frozenset({429, 503})
 
@@ -153,7 +164,7 @@ def exhausted(delivery: RepositoryDelivery) -> ProcessResult | None:
         DELIVERY_FAILED,
         cut_detail(detail) or "",
         reason=REASON_EXHAUSTED,
-        clear_payload=delivery.event == ISSUES_EVENT,
+        clear_payload=delivery.event in MIRROR_EVENTS,
     )
 
 
@@ -286,7 +297,7 @@ async def claim_due(
             processed_at=case((used_up, literal(at)), else_=None),
             reason=case((used_up, REASON_EXHAUSTED), else_=RepositoryDelivery.reason),
             payload=case(
-                (used_up & (RepositoryDelivery.event == ISSUES_EVENT), None), else_=RepositoryDelivery.payload
+                (used_up & RepositoryDelivery.event.in_(MIRROR_EVENTS), None), else_=RepositoryDelivery.payload
             ),
             detail=case(
                 (
@@ -371,7 +382,7 @@ async def record_failure(
 ) -> Outcome:
     """Record the failure of try number *started* once the caller has undone the try (:func:`undo_try`); commits.
 
-    A failed ``issues`` row loses its payload (someone else's text, never
+    A failed row of the issue mirror loses its payload (someone else's text, never
     needed again). Returns what was recorded.
     """
     at = now or utcnow()
@@ -381,7 +392,7 @@ async def record_failure(
         values["next_attempt_at"] = at + timedelta(seconds=backoff_seconds(started))
     else:
         values |= {"status": outcome.status, "processed_at": at, "next_attempt_at": None}
-        if event == ISSUES_EVENT:
+        if event in MIRROR_EVENTS:
             values["payload"] = None
     await _write(session, delivery_pk, values)
     return outcome
@@ -422,17 +433,17 @@ async def drop(
 
 
 async def drop_waiting(
-    session: AsyncSession, integration_id: int, detail: str, reason: str, *, event: str | None = None
+    session: AsyncSession, integration_id: int, detail: str, reason: str, *, events: Collection[str] | None = None
 ) -> int:
     """Mark the accepted (waiting) rows of the integration ``ignored`` without their payload; the count.
 
-    Only rows of *event* when given. Runs in the caller's transaction (no commit).
+    Only rows of *events* when given. Runs in the caller's transaction (no commit).
     """
     stmt = update(RepositoryDelivery).where(
         RepositoryDelivery.integration_id == integration_id, RepositoryDelivery.status == DELIVERY_ACCEPTED
     )
-    if event is not None:
-        stmt = stmt.where(RepositoryDelivery.event == event)
+    if events is not None:
+        stmt = stmt.where(RepositoryDelivery.event.in_(events))
     result = await session.execute(
         stmt.values(
             status=DELIVERY_IGNORED,

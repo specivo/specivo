@@ -228,10 +228,17 @@ def in_project(issue_id: Any, project_id: int) -> Exists:
 
 
 async def lock_issue(session: AsyncSession, link: MirroredIssue) -> Issue | None:
-    """The linked issue, locked after its link row; None when it was deleted in Specivo."""
+    """The linked issue, locked after its link row; None when it was deleted in Specivo.
+
+    ``FOR NO KEY UPDATE``: a person's comment, which holds the lock of the
+    issue's history and then checks its foreign key, is not blocked, so the
+    two cannot wait for each other.
+    """
     if link.issue_id is None:
         return None
-    issue: Issue | None = await session.get(Issue, link.issue_id, with_for_update=True, populate_existing=True)
+    issue: Issue | None = await session.get(
+        Issue, link.issue_id, with_for_update={"key_share": True}, populate_existing=True
+    )
     return issue
 
 

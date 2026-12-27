@@ -23,6 +23,8 @@ from specivo.models.base import Base, TimestampMixin
 
 JOURNAL_SOURCE_WEB = "web"
 JOURNAL_SOURCE_EMAIL = "email"
+#: Written by the issue mirror: an outsider's comment, or what happened to the issue on its forge.
+JOURNAL_SOURCE_FORGE = "forge"
 
 
 class Journal(Base, TimestampMixin):
@@ -57,7 +59,7 @@ class Journal(Base, TimestampMixin):
     __tablename__ = "journals"
 
     __table_args__ = (
-        CheckConstraint("source IN ('web', 'api', 'mcp', 'import', 'email')", name="ck_journals_source"),
+        CheckConstraint("source IN ('web', 'api', 'mcp', 'import', 'email', 'forge')", name="ck_journals_source"),
         # C3 fix: exactly one parent entity must be set
         CheckConstraint(
             "(issue_id IS NOT NULL)::int + (wiki_page_id IS NOT NULL)::int = 1",

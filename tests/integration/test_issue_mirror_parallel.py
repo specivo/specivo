@@ -12,6 +12,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -23,7 +24,7 @@ from specivo.models.project import Project
 from specivo.services.issue_mirror import processing
 from specivo.services.issue_mirror import text as mirror_text
 from tests.factories.project import ProjectFactory
-from tests.fixtures.forge_hooks import REPO, issues_payload, make_integration
+from tests.fixtures.forge_hooks import REPO, comment_payload, issues_payload, make_integration
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration, pytest.mark.serial]
 
@@ -85,6 +86,7 @@ async def _mirroring_project(db_engine: AsyncEngine, key: str) -> AsyncIterator[
         integration = await make_integration(
             setup, project, settings={"issue_mirror": {"enabled": True, "tracker_id": tracker.id}}
         )
+        integration.issue_mirror_since = datetime(2026, 12, 1, tzinfo=UTC)
         role = await issue_mirror_role(setup)
         await repository_git_membership.sync(setup, project.id, role.id if role else None, actor=actor)
         await setup.commit()
@@ -111,7 +113,7 @@ async def _process_together(db_engine: AsyncEngine, integration_id: int, *payloa
                 integration_id=integration_id,
                 provider="github",
                 delivery_id=str(uuid.uuid4()),
-                event="issues",
+                event="issue_comment" if "comment" in payload else "issues",
                 status="accepted",
                 payload=payload,
             )
@@ -177,3 +179,52 @@ async def test_an_edit_next_to_a_transfer_finds_the_moved_link(db_engine: AsyncE
                 )
             ).one()
         assert tuple(row) == ("Edited", "77", "transferred")
+
+
+async def test_parallel_deliveries_of_one_comment_make_one_comment(db_engine: AsyncEngine) -> None:
+    """Twice created, next to an edit: one comment, with the edited text."""
+    from specivo.models.issue import Issue
+    from specivo.models.journal import Journal
+
+    async with _mirroring_project(db_engine, "GHMPD") as (project_id, integration_id):
+        assert await _process_together(db_engine, integration_id, issues_payload()) == {"processed"}
+        states = await _process_together(
+            db_engine,
+            integration_id,
+            comment_payload(),
+            comment_payload(),
+            comment_payload(action="edited", text="Edited", changed_at="2026-12-20T10:05:00Z"),
+        )
+        assert states == {"processed"}
+        async with AsyncSession(db_engine) as check:
+            texts = await check.scalars(
+                select(Journal.notes)
+                .join(Issue, Issue.id == Journal.issue_id)
+                .where(Issue.project_id == project_id, Journal.source == "forge")
+            )
+            (text,) = texts
+        assert text.endswith("Edited")
+
+
+async def test_the_mirrors_issue_lock_lets_a_person_comment(db_engine: AsyncEngine) -> None:
+    """A person's comment checks its issue's key while it holds the history lock the mirror takes next."""
+    from sqlalchemy import text
+
+    from specivo.models.journal import Journal
+    from specivo.services.issue_mirror.work import lock_issue
+
+    async with _mirroring_project(db_engine, "GHMPE") as (project_id, integration_id):
+        await _process_together(db_engine, integration_id, issues_payload())
+        async with AsyncSession(db_engine) as worker, AsyncSession(db_engine) as person:
+            link = (
+                await worker.execute(select(MirroredIssue).where(MirroredIssue.project_id == project_id))
+            ).scalar_one()
+            issue = await lock_issue(worker, link)
+            assert issue is not None
+            await person.execute(text("SET LOCAL lock_timeout = '2s'"))
+            person.add(
+                Journal(issue_id=issue.id, project_id=project_id, user_id=issue.author_id, notes="Hello", sequence=99)
+            )
+            await person.flush()
+            await person.rollback()
+            await worker.rollback()

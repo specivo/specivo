@@ -744,7 +744,8 @@
     {# Comment form #}
     {% if not anonymous %}
     {% from "components/attachments.html" import comment_composer %}
-    {{ comment_composer(issue, comment_limits, mode='create', user=user) }}
+    {% if mirror_link %}{% set composer_hint %}{% trans forge=mirror_link.provider_label %}Your comment stays in Specivo. Nobody on %(forge)s sees it.{% endtrans %}{% endset %}{% endif %}
+    {{ comment_composer(issue, comment_limits, mode='create', user=user, hint=composer_hint | default('')) }}
     {% endif %}
 
     {# Plugin slot for the issue detail page #}

@@ -54,7 +54,7 @@ from specivo.core.config import get_settings
 from specivo.core.database import DB_SESSION
 from specivo.core.exceptions import AppError
 from specivo.core.rate_limit import enforce_rate_limit
-from specivo.hooks.development import KIND_ISSUE
+from specivo.hooks.development import MIRROR_KINDS
 from specivo.hooks.providers import PROVIDER_NAMES, ForgeProvider, SignatureError, get_provider
 from specivo.hooks.providers.base import is_confidential, repository_id, repository_private, repository_updated_at
 from specivo.models.repository import (
@@ -65,7 +65,7 @@ from specivo.models.repository import (
     DELIVERY_PROCESSED,
     RepositoryIntegration,
 )
-from specivo.services.issue_mirror.intake import BUDGET_DELIVERIES, classify_issue_event, issue_budget
+from specivo.services.issue_mirror.intake import BUDGET_DELIVERIES, classify_mirror_event, mirror_budget
 from specivo.services.repository_delivery_intake import (
     RepositoryFacts,
     decode_payload,
@@ -166,7 +166,8 @@ def _classify(provider: ForgeProvider, integration: RepositoryIntegration, event
         return _Verdict(DELIVERY_IGNORED, f"Event {event} is not used by Specivo; the payload was not stored.", False)
     if not isinstance(payload, dict):
         return _Verdict(DELIVERY_FAILED, "The body is not a JSON object.", False)
-    issue_event = provider.event_kind(event) == KIND_ISSUE
+    kind = provider.event_kind(event)
+    issue_event = kind in MIRROR_KINDS
     mismatch = other_repository(provider, integration, payload)
     if mismatch is not None:
         # Someone else's issue text is never kept.
@@ -174,7 +175,7 @@ def _classify(provider: ForgeProvider, integration: RepositoryIntegration, event
     if event == "ping":
         return _Verdict(DELIVERY_PROCESSED, "Ping received.", True, same_repository=True)
     if issue_event:
-        status, detail, reason = classify_issue_event(provider, integration, payload)
+        status, detail, reason = classify_mirror_event(kind, provider, integration, payload)
         return _Verdict(status, detail, status == DELIVERY_ACCEPTED, reason, same_repository=True)
     return _Verdict(DELIVERY_ACCEPTED, None, True, same_repository=True)
 
@@ -185,7 +186,7 @@ def _repository_facts(
     """What to store about the repository with the delivery; None when it is about another one."""
     if not verdict.same_repository:
         return None
-    takes_id = event == "ping" or provider.event_kind(event) == KIND_ISSUE
+    takes_id = event == "ping" or provider.event_kind(event) in MIRROR_KINDS
     same_name = (provider.repo_full_name(payload) or "").lower() == integration.current_repo_name.lower()
     return RepositoryFacts(
         external_id=repository_id(payload) if takes_id else None,
@@ -243,7 +244,8 @@ async def receive_repository_webhook(
         )
         raise
     event = provider.event_type(request.headers) or "unknown"
-    issue_event = provider.event_kind(event) == KIND_ISSUE
+    kind = provider.event_kind(event)
+    issue_event = kind in MIRROR_KINDS
     if _is_used(provider, event) and not issue_event:
         # Verified events Specivo does not use are cheap (no payload, no task)
         # and do not spend the integration's budget.
@@ -254,7 +256,7 @@ async def receive_repository_webhook(
     status, detail = verdict.status, verdict.detail
     if issue_event and status == DELIVERY_ACCEPTED:
         # Issue events spend a budget only when they are stored, and changes one of their own.
-        await _spend_integration_budget(request, response, integration, issue_budget(payload))
+        await _spend_integration_budget(request, response, integration, mirror_budget(kind, payload))
     integration_id = integration.id
     facts = _repository_facts(event, provider, integration, verdict, payload)
 

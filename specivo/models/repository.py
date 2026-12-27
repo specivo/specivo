@@ -66,6 +66,10 @@ DELIVERY_STATUSES = (DELIVERY_ACCEPTED, DELIVERY_DUPLICATE, DELIVERY_IGNORED, DE
 
 #: The forge event of an issue opened or changed (GitHub's name); its deliveries hold someone else's text.
 ISSUES_EVENT = "issues"
+#: A comment on an issue (GitHub's name).
+ISSUE_COMMENT_EVENT = "issue_comment"
+#: The deliveries that hold someone else's text: the payload goes as soon as the delivery is done.
+MIRROR_EVENTS = (ISSUES_EVENT, ISSUE_COMMENT_EVENT)
 
 #: ``manual``: moved to the issue by a person (``specivo.services.repository_activity``).
 LINK_SOURCES = ("message", "branch", "manual")

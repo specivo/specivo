@@ -45,7 +45,19 @@ KIND_DEPLOYMENT = "deployment"
 KIND_RELEASE = "release"
 #: Issues opened on the forge, mirrored into the project (``specivo.services.issue_mirror``).
 KIND_ISSUE = "issue"
-EVENT_KINDS = (KIND_PUSH, KIND_PULL_REQUEST, KIND_REVIEW, KIND_CI, KIND_DEPLOYMENT, KIND_RELEASE, KIND_ISSUE)
+#: Comments on those issues.
+KIND_ISSUE_COMMENT = "issue_comment"
+#: The kinds that carry an outsider's text for the issue mirror.
+MIRROR_KINDS = (KIND_ISSUE, KIND_ISSUE_COMMENT)
+EVENT_KINDS = (
+    KIND_PUSH,
+    KIND_PULL_REQUEST,
+    KIND_REVIEW,
+    KIND_CI,
+    KIND_DEPLOYMENT,
+    KIND_RELEASE,
+    *MIRROR_KINDS,
+)
 
 # ---------------------------------------------------------------------------
 # Statuses

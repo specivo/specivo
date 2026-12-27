@@ -78,10 +78,16 @@
 
       {% include "pages/projects/_repository_issue_mirror_private.html" %}
 
+      <label class="sp-repo-check">
+        <input type="checkbox" id="sp-mirror-comments" x-model="form.comments" aria-describedby="sp-mirror-comments-hint" data-testid="issue-mirror-comments">
+        <span>{% trans %}Copy new comments from GitHub{% endtrans %}</span>
+      </label>
+      <div class="form-hint sp-repo-sub" id="sp-mirror-comments-hint">{% trans %}Comments written here never go to GitHub.{% endtrans %}</div>
+
       <div class="sp-repo-setup">
         <div class="sp-repo-field-label">{% trans %}On GitHub{% endtrans %}</div>
         <ol>
-          <li>{% trans %}Open the repository's webhook in Settings, then Webhooks, and tick Issues under "Let me select individual events".{% endtrans %}</li>
+          <li>{% trans %}Open the repository's webhook in Settings, then Webhooks, and tick Issues and Issue comments under "Let me select individual events".{% endtrans %}</li>
           <li>{% trans %}GitHub must be able to reach this instance at the webhook URL. A ping in the delivery log shows that it can.{% endtrans %}</li>
         </ol>
       </div>

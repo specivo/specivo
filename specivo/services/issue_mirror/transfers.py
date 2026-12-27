@@ -274,6 +274,10 @@ async def _move(
     if taken is not None:
         return False
     name = integration.current_repo_name if integration is not None else target.repo_full_name
+    # Comments older than this were written in the old repository (``comments``).
+    # Not later than now: a time in the future would keep the new repository's comments out.
+    moved_at = min(work.event.updated_at or work.received_at, work.received_at)
+    link.applied = {**(link.applied or {}), mirror_applied.MOVED_AT: moved_at.isoformat()}
     link.external_id = target.external_id
     link.external_number = target.number
     link.repo_full_name = name or link.repo_full_name
