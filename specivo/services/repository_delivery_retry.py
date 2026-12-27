@@ -111,9 +111,10 @@ REDELIVERABLE_REASONS = (
     REASON_COMMENTS_OFF,
     REASON_COMMENT_WITHOUT_ISSUE,
     REASON_REPOSITORY_UNCLEAR,
+    REASON_DISABLED,
 )
 #: The outcomes after which a row of the mirror was not done, only given up (:func:`what_is_left`).
-GIVEN_UP_REASONS = frozenset({*REDELIVERABLE_REASONS, REASON_EXHAUSTED, REASON_DISABLED})
+GIVEN_UP_REASONS = frozenset({*REDELIVERABLE_REASONS, REASON_EXHAUSTED})
 #: HTTP statuses of our own refusals that pass: too many requests, a pool or service busy.
 _TEMPORARY_STATUSES = frozenset({429, 503})
 

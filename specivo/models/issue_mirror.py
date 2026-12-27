@@ -25,8 +25,9 @@ The row outlives the issue and the integration on purpose:
 Specivo issue is moved later, so a move creates no second copy.
 
 ``mirrored_comments`` has one row per comment of a mirrored issue. It hangs on
-the link, not on the integration: whoever may change the link may change its
-comments, also after a transfer.
+the link and names the forge issue it was supplied under. After a transfer the
+row left behind under the old issue id says who may still speak for that id, so
+an old repository finds the copies it supplied and no others.
 """
 
 from __future__ import annotations
@@ -99,7 +100,9 @@ class MirroredIssue(Base, TimestampMixin):
 class MirroredComment(Base, TimestampMixin):
     """A comment on a mirrored forge issue and the Specivo comment that copies it.
 
-    ``external_id`` is the forge's comment id, unique within its link.
+    ``supplied_under`` is the forge id of the issue (``MirroredIssue.external_id``)
+    the last event about the comment named, and ``external_id`` the comment's
+    id there. Each repository an issue was in has comment ids of its own.
     ``journal_id`` is null once the comment was deleted on the forge (also
     when it was never copied): the row stays, so a late event does not bring
     the text back. The row goes with the Specivo comment. ``taken`` is the
@@ -109,7 +112,7 @@ class MirroredComment(Base, TimestampMixin):
 
     __tablename__ = "mirrored_comments"
     __table_args__ = (
-        Index("uq_mirrored_comments_link_external", "mirrored_issue_id", "external_id", unique=True),
+        Index("uq_mirrored_comments_link_external", "mirrored_issue_id", "supplied_under", "external_id", unique=True),
         Index(
             "uq_mirrored_comments_journal_id",
             "journal_id",
@@ -121,13 +124,12 @@ class MirroredComment(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     # The unique key leads with it, so it also serves as the foreign key's index.
     mirrored_issue_id: Mapped[int] = mapped_column(ForeignKey("mirrored_issues.id", ondelete="CASCADE"), nullable=False)
+    supplied_under: Mapped[str] = mapped_column(String(64), nullable=False)
     external_id: Mapped[str] = mapped_column(String(64), nullable=False)
     # When and by whom (the forge's user id) it was written there: recognizes it after a transfer that
     # changed its id. The author goes with the text.
     provider_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     author_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # The transfer (``applied.moved_at`` of the link) since which ``external_id`` is known to be the present id.
-    known_since_move: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     journal_id: Mapped[int | None] = mapped_column(ForeignKey("journals.id", ondelete="CASCADE"), nullable=True)
     provider_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     taken: Mapped[str | None] = mapped_column(String(64), nullable=True)

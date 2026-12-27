@@ -1,8 +1,8 @@
 """Comments of mirrored issues: which Specivo comment copies which comment on the forge.
 
 Create Date: 2026-12-27
-Revision ID: 0241
-Revises: 0240
+Revision ID: 0242
+Revises: 0241
 
 - ``mirrored_comments``: one row per forge comment of a link.
 - An index for the deletions among the deliveries of a repository.
@@ -20,8 +20,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0241"
-down_revision = "0240"
+revision = "0242"
+down_revision = "0241"
 branch_labels = None
 depends_on = None
 
@@ -45,10 +45,10 @@ def upgrade() -> None:
             sa.ForeignKey("mirrored_issues.id", ondelete="CASCADE"),
             nullable=False,
         ),
+        sa.Column("supplied_under", sa.String(64), nullable=False),
         sa.Column("external_id", sa.String(64), nullable=False),
         sa.Column("provider_created_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("author_id", sa.String(64), nullable=True),
-        sa.Column("known_since_move", sa.DateTime(timezone=True), nullable=True),
         sa.Column("journal_id", sa.BigInteger(), sa.ForeignKey("journals.id", ondelete="CASCADE"), nullable=True),
         sa.Column("provider_updated_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("taken", sa.String(64), nullable=True),
@@ -56,7 +56,10 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
     )
     op.create_index(
-        "uq_mirrored_comments_link_external", "mirrored_comments", ["mirrored_issue_id", "external_id"], unique=True
+        "uq_mirrored_comments_link_external",
+        "mirrored_comments",
+        ["mirrored_issue_id", "supplied_under", "external_id"],
+        unique=True,
     )
     op.create_index(
         "uq_mirrored_comments_journal_id",

@@ -66,7 +66,8 @@ Specivo project is no longer changed: mirroring was turned on for its old projec
 When both repositories are connected, a transfer moves the link only once the **old** repository's
 webhook has reported it. The new issue waits for that report up to an hour, then gets a Specivo
 issue of its own. It gets one at once when the old repository is no longer connected or does not
-mirror issues. After the transfer the old repository can no longer change the issue.
+mirror issues. After the transfer the old repository can no longer change the issue. It can only
+delete comments that were copied from it.
 
 Specivo trusts the repository name you entered, not a name or an id from a delivery. After a rename
 on GitHub deliveries are still accepted and the mirrored issues link to the new address, but the

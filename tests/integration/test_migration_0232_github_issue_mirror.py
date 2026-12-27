@@ -133,7 +133,7 @@ def _assert_cleaned(connection: Connection, seeded: dict[str, int]) -> None:
 def _exercise(connection: Connection) -> None:
     migration = run_path(str(_MIGRATION))
     # Its table hangs on mirrored_issues.
-    comments = run_path(str(_MIGRATION.with_name("0241_mirrored_comments.py")))
+    comments = run_path(str(_MIGRATION.with_name("0242_mirrored_comments.py")))
     with Operations.context(MigrationContext.configure(connection)):
         seeded = _seed_mirror_data(connection)
         comments["downgrade"]()

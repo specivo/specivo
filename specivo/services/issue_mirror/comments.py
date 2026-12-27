@@ -8,7 +8,7 @@ the link, never by its own id alone. So nothing is written unless
 
 - the integration may change the link (:func:`~.work.may_change`), under the
   issue's present forge id: after a transfer the old repository has no say,
-  but to take back a copy it supplied (:func:`_may_take_back`);
+  but to delete a copy it supplied itself (:func:`_resolve`);
 - the Specivo issue exists and is still in the integration's project
   (:meth:`~.work.MirrorWork.owns`).
 
@@ -23,16 +23,15 @@ What an event does then:
   too, if it was written while mirroring was on. A comment from before the
   issue was transferred here is never added: it is on the issue already.
 - **After a transfer** a comment may have another id. An unknown one from before
-  it is recognized by its author and the second it was written in, and each copy
-  takes a new id once per transfer (:func:`_known`).
+  it is recognized by its author and the second it was written in, and is the
+  new repository's from then on (:func:`_handed_over`).
 - **An edit** replaces the text, unless someone changed it in Specivo (until it
   is the forge's text again). An older event does nothing; of an event of the
   same second only an edit of the latest text known counts.
 - **A deletion** replaces the text with a short note, whatever it is by then,
   and the comment is let go: no later event finds it. A deletion that comes
   before its comment leaves a row behind, so the comment is not added after it.
-  What the old repository of a transferred issue said about an id does not count
-  for a comment written after the transfer.
+  Such a row counts only for the repository that said it.
 - **An event that comes before its issue** waits: while a delivery that creates
   the issue waits, and else a few minutes. It never creates the issue.
 
@@ -48,7 +47,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.core.utils import utcnow
@@ -80,13 +79,22 @@ _ISSUE_RETRY = timedelta(minutes=1)
 
 
 @dataclass(frozen=True, slots=True)
+class _Target:
+    """What :func:`_resolve` found: the event's row, and whether its sender is the issue's *present* repository."""
+
+    row: MirroredComment | None
+    present: bool
+
+
+@dataclass(frozen=True, slots=True)
 class _Comment:
-    """The comment at hand on its locked link and issue."""
+    """The comment at hand, its row (*known*) if it has one, on its locked link and issue."""
 
     work: MirrorWork
     event: ForgeIssueCommentEvent
     link: MirroredIssue
     issue: Issue
+    known: MirroredComment | None
 
     def text(self, body: str) -> str:
         link = self.link
@@ -111,34 +119,71 @@ async def process_comment_delivery(
     if found is None:
         return await _without_link(work)
     link = found.link
-    if (no_say := updates.no_say(work, found)) is not None and not await _may_take_back(work, event, found):
-        return no_say
-    if link.issue_id is not None and no_say is None:
+    target = await _resolve(work, event, found)
+    if isinstance(target, ProcessResult):
+        return target
+    if link.issue_id is not None and target.present:
         await updates.adopt(work, link)
     issue = await lock_issue(session, link)
     if issue is None:
         return updates.without_issue(work, link)
-    result = await _apply(_Comment(work, event, link, issue)) if work.owns(issue) else updates.moved_away(work)
+    if not work.owns(issue):
+        return updates.moved_away(work)
+    result = await _apply(_Comment(work, event, link, issue, target.row))
     await session.flush()
     return result
 
 
-async def _may_take_back(work: MirrorWork, event: ForgeIssueCommentEvent, found: FoundLink) -> bool:
-    """Whether the old repository of a transferred issue deletes a copy it supplied before any transfer.
+async def _resolve(work: MirrorWork, event: ForgeIssueCommentEvent, found: FoundLink) -> _Target | ProcessResult:
+    """The one row the event is about, if there is one, or the answer to a sender that may do nothing.
 
-    The new repository never tells of it, and a deletion can be processed
-    after the transfer. Only takes text away; a copy an event was applied to
-    since is the new repository's.
+    The only place that looks a comment up. A row belongs to the forge issue
+    it was supplied under: an integration is let through to the rows of an
+    issue id by :func:`~.work.may_change` on the link row of that id, also
+    once the issue moved on, and after its repository was connected again.
+
+    - The repository the issue is in now may do everything, with its own rows
+      and with a copy an earlier repository supplied (:func:`_handed_over`).
+    - An earlier one may delete a copy it supplied, and nothing else.
     """
-    if found.foreign or found.direct or event.action != ACTION_DELETED:
-        return False
-    copy = select(MirroredComment.id).where(
+    own = select(MirroredComment).where(
         MirroredComment.mirrored_issue_id == found.link.id,
+        MirroredComment.supplied_under == event.issue.external_id,
         MirroredComment.external_id == event.external_id,
-        MirroredComment.journal_id.is_not(None),
-        MirroredComment.known_since_move.is_(None),
     )
-    return await work.session.scalar(copy) is not None
+    row: MirroredComment | None = await work.session.scalar(own.execution_options(populate_existing=True))
+    if (no_say := updates.no_say(work, found)) is None:
+        return _Target(row or await _handed_over(work, event, found.link), present=True)
+    takes_back = not found.foreign and event.action == ACTION_DELETED and row is not None and row.journal_id is not None
+    return _Target(row, present=False) if takes_back else no_say
+
+
+async def _handed_over(work: MirrorWork, event: ForgeIssueCommentEvent, link: MirroredIssue) -> MirroredComment | None:
+    """The copy an earlier repository supplied of the comment, which may have another id since the transfer.
+
+    Written in the same second, it is the one with the same id, or, of a
+    comment from before the transfer, the only one by the same author. When
+    two could be meant neither is taken. Rows without text are never meant:
+    what was deleted before a transfer is not in the new repository.
+    """
+    if event.created_at is None:
+        return None
+    copies = (
+        await work.session.scalars(
+            select(MirroredComment)
+            .where(
+                MirroredComment.mirrored_issue_id == link.id,
+                MirroredComment.supplied_under != event.issue.external_id,
+                MirroredComment.journal_id.is_not(None),
+                MirroredComment.provider_created_at == event.created_at,
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    meant = [copy for copy in copies if copy.external_id == event.external_id]
+    if not meant and event.author_id and _from_before_transfer(event, link):
+        meant = [copy for copy in copies if copy.author_id == event.author_id]
+    return meant[0] if len(meant) == 1 else None
 
 
 def _ignored(detail: str, reason: str) -> ProcessResult:
@@ -167,9 +212,12 @@ async def _without_link(work: MirrorWork) -> ProcessResult:
 async def _apply(comment: _Comment) -> ProcessResult:
     """What the event does to its comment, on a link and issue the integration may change."""
     event, ref = comment.event, comment.work.ref
-    known = await _known(comment)
+    known = comment.known
     if known is not None and known.journal_id is None:
         return updates.done(f"This comment on {ref} was deleted before.", updates.REASON_UNCHANGED)
+    if known is not None:
+        # A copy that was handed over goes by the ids of the present repository now.
+        known.supplied_under, known.external_id = event.issue.external_id, event.external_id
     if event.action == ACTION_DELETED:
         return await _delete(comment, known)
     if comment.link.link_state != LINK_LINKED:
@@ -181,64 +229,16 @@ async def _apply(comment: _Comment) -> ProcessResult:
     return await _edit(comment, known)
 
 
-async def _known(comment: _Comment) -> MirroredComment | None:
-    """The row of the comment in its link: by id, or by author and time when a transfer may have changed the id.
-
-    When two rows of the second could be meant, also one without text, neither
-    is taken. A row whose id was seen since the transfer is not taken either:
-    another id is another comment. A row the old repository made for the id of a
-    comment written after the transfer is about something else, and is let go.
-    """
-    event = comment.event
-    rows = select(MirroredComment).where(MirroredComment.mirrored_issue_id == comment.link.id)
-    rows = rows.execution_options(populate_existing=True)
-    session = comment.work.session
-    known: MirroredComment | None = await session.scalar(rows.where(MirroredComment.external_id == event.external_id))
-    moved_at = _moved_at(comment)
-    if known is not None and _is_another(comment, known):
-        await session.delete(known)
-        await session.flush()
-        return None
-    if known is None and _from_before_transfer(comment) and event.created_at is not None and event.author_id:
-        meant = (
-            await session.scalars(
-                rows.where(
-                    MirroredComment.provider_created_at == event.created_at,
-                    or_(MirroredComment.author_id == event.author_id, MirroredComment.author_id.is_(None)),
-                    MirroredComment.known_since_move.is_distinct_from(moved_at),
-                )
-            )
-        ).all()
-        if len(meant) == 1 and meant[0].author_id is not None:
-            known = meant[0]
-            known.external_id = event.external_id
-    if known is not None:
-        known.known_since_move = moved_at
-    return known
-
-
-def _is_another(comment: _Comment, known: MirroredComment) -> bool:
-    """Whether the comment only shares the id of *known*, which the old repository of the issue made up."""
-    if known.known_since_move == _moved_at(comment) or _from_before_transfer(comment):
-        return False
-    return known.provider_created_at is None or known.provider_created_at != comment.event.created_at
-
-
-def _moved_at(comment: _Comment) -> datetime | None:
-    moved_at = (comment.link.applied or {}).get(mirror_applied.MOVED_AT)
-    return None if moved_at is None else datetime.fromisoformat(moved_at)
-
-
-def _from_before_transfer(comment: _Comment) -> bool:
+def _from_before_transfer(event: ForgeIssueCommentEvent, link: MirroredIssue) -> bool:
     """Whether the comment was written before the issue was transferred here (also when that is not known)."""
-    written, moved_at = comment.event.created_at, _moved_at(comment)
-    return moved_at is not None and (written is None or written <= moved_at)
+    moved_at = (link.applied or {}).get(mirror_applied.MOVED_AT)
+    return moved_at is not None and (event.created_at is None or event.created_at <= datetime.fromisoformat(moved_at))
 
 
 def _is_new_here(comment: _Comment) -> bool:
     """Whether an unknown comment is to be added: not one written before the issue came here."""
     event, integration = comment.event, comment.work.integration
-    if _from_before_transfer(comment):
+    if _from_before_transfer(event, comment.link):
         return False
     return event.action == ACTION_CREATED or processing.since_turned_on(integration, event.created_at)
 
@@ -262,11 +262,11 @@ async def _add(comment: _Comment) -> ProcessResult:
         work.session.add(
             MirroredComment(
                 mirrored_issue_id=comment.link.id,
+                supplied_under=event.issue.external_id,
                 external_id=event.external_id,
                 journal_id=journal.id,
                 provider_created_at=event.created_at,
                 author_id=event.author_id,
-                known_since_move=_moved_at(comment),
                 provider_updated_at=event.updated_at,
                 taken=mirror_applied.fingerprint(text),
             )
@@ -353,13 +353,13 @@ async def _delete(comment: _Comment, known: MirroredComment | None) -> ProcessRe
         work.session.add(
             MirroredComment(
                 mirrored_issue_id=comment.link.id,
+                supplied_under=event.issue.external_id,
                 external_id=event.external_id,
                 provider_created_at=event.created_at,
-                known_since_move=_moved_at(comment),
             )
         )
         await budget.spend(budget.COMMENT_MARKS, work.integration.id)
-        if _from_before_transfer(comment):
+        if _from_before_transfer(event, comment.link):
             return updates.done(
                 f"A comment from before {work.ref} was transferred was deleted; no copy of it was found. "
                 "If the issue has one, remove its text by hand.",
