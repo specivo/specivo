@@ -97,7 +97,7 @@ async def _claim(batch: Batch, out: EventOut, event: MessageEvent, key: Key) -> 
     passage = await passage_of(batch, key)
     if await _is_same(batch, key, passage, event):
         out = await _update(batch, out, event, key)
-        if passage is not None:
+        if passage is not None and event.version == 0:  # an edit, as ever, changes no request
             batch.claimed.append(passage.number)
         return out
     if passage is not None:
@@ -223,8 +223,9 @@ async def _update(batch: Batch, out: EventOut, event: MessageEvent, key: Key) ->
 
 
 async def _speaker(batch: Batch, event: MessageEvent, edited: Passage | None = None) -> int | None:
-    if event.sender is None:  # a system message
-        return None
+    if event.sender is None:  # a system message, unless a file knew who wrote it
+        known = batch.keys.get(event.external_id)
+        return edited.speaker_id if edited is not None and known is not None and known.imported else None
     if edited is not None:
         retired = batch.retired.get(event.sender.external_user_id, ())
         if any(edited.speaker_id == former.speaker_id for former in retired):

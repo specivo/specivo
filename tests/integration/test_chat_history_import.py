@@ -299,6 +299,15 @@ async def test_what_the_bot_sends_too_opens_a_request_and_keeps_its_answers(
     assert await db_session.scalar(select(func.count()).select_from(Request)) == 1
     rows = {p.external_id: p for p in await passages(db_session, source)}
     assert (rows["2"].text, rows["3"].reply_to_number) == ("Real", rows["2"].number)
+    # An edit of an old message is no new question, and a sender the bot leaves out is still known.
+    await imported(client, world, source, said(4, "Quesion?", at=at - timedelta(days=9)), said(5))
+    old = {"occurred_at": (at - timedelta(days=9)).isoformat()}
+    unsigned = message("5", minute=5)
+    del unsigned["sender"]
+    await bot_sends(client, world, source, message("4", "Question?", version=1) | old, unsigned)
+    assert await db_session.scalar(select(func.count()).select_from(Request)) == 1
+    rows = {p.external_id: p for p in await passages(db_session, source)}
+    assert (rows["4"].text, rows["5"].speaker_id) == ("Question?", rows["4"].speaker_id)
 
 
 async def test_a_file_changes_nothing_that_is_stored(
