@@ -1,0 +1,66 @@
+{# The Members tab: who may open the chat, their role, and how they came to be a member. Each button is a form of
+   its own and carries the version of the list it was drawn from. #}
+{% from "components/choice_field.html" import choice_field %}
+{% set action = (chat_url | prefixed) ~ "members/" %}
+{% set owners = out.members | selectattr("role", "equalto", "owner") | list %}
+{% macro fields(op, user_id) %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="lock_version" value="{{ out.lock_version }}">
+<input type="hidden" name="op" value="{{ op }}">
+{% if user_id %}<input type="hidden" name="user_id" value="{{ user_id }}">{% endif %}
+{% endmacro %}
+<h2 class="sp-meeting-panel-title">{% trans %}Members{% endtrans %} <span class="sp-meeting-count">{{ out.member_count }}</span></h2>
+<p class="sp-chat-lead">
+  {%- if out.access == "members" %}{% trans %}Only these people can open the chat, besides administrators of this instance.{% endtrans %}
+  {%- else %}{% trans %}Everyone who may see the project's chats can open this one. Members are told about it, for example of requests that wait.{% endtrans %}{% endif -%}
+</p>
+{% if errors.form or errors.members %}<p class="form-error" role="alert" data-testid="members-error">{{ errors.form or errors.members }}</p>{% endif %}
+<ul class="sp-chat-people" data-testid="members-list">
+  {% for member in out.members %}
+  {% set last_owner = member.role == "owner" and owners | length == 1 %}
+  <li class="sp-chat-member" data-testid="member-row" data-user="{{ member.user.id or '' }}">
+    <div class="sp-chat-member-main">
+      <span class="sp-chat-person-name">{{ member.user.name }}</span>
+      <span class="sp-meeting-badge {{ 'sp-meeting-badge-scheduled' if member.role == 'owner' else 'sp-meeting-badge-held' }}" data-testid="member-role">{% if member.role == "owner" %}{% trans %}Owner{% endtrans %}{% else %}{% trans %}Member{% endtrans %}{% endif %}</span>
+      <span class="sp-chat-person-facts" data-testid="member-origin">{% if member.origin == "verified_identity" %}{% trans %}Joined through a linked chat account{% endtrans %}{% else %}{% trans when=member.created_at | localdt(user.timezone, 'yMMMd') %}Added on %(when)s{% endtrans %}{% endif %}</span>
+    </div>
+    {% if rights.manage and member.user.id %}
+    {% if last_owner %}
+    <p class="sp-chat-person-facts" data-testid="member-last-owner">{% trans %}The only owner: make somebody else an owner first to change or remove them.{% endtrans %}</p>
+    {% elif owns or member.role != "owner" %}
+    <div class="sp-chat-member-actions">
+      {% if owns %}
+      <form method="post" action="{{ action }}">
+        {{ fields("role", member.user.id) }}
+        <input type="hidden" name="role" value="{{ 'member' if member.role == 'owner' else 'owner' }}">
+        <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-testid="member-toggle">{% if member.role == "owner" %}{% trans %}Make a member{% endtrans %}{% else %}{% trans %}Make an owner{% endtrans %}{% endif %}<span class="sp-visually-hidden">, {{ member.user.name }}</span></button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ action }}">
+        {{ fields("remove", member.user.id) }}
+        <button type="submit" class="sp-btn sp-btn-sm sp-btn-ghost" data-confirm="{% trans name=member.user.name %}Remove %(name)s from the chat?{% endtrans %}" data-testid="member-remove">{% trans %}Remove{% endtrans %}<span class="sp-visually-hidden">, {{ member.user.name }}</span></button>
+      </form>
+    </div>
+    {% endif %}
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% if rights.manage %}
+<section class="sp-chat-section" aria-labelledby="sp-chat-add-title">
+  <h3 class="sp-chat-section-title" id="sp-chat-add-title">{% trans %}Add a member{% endtrans %}</h3>
+  <form method="post" action="{{ action }}" class="sp-chat-form" data-testid="member-add">
+    {{ fields("add", none) }}
+    {{ choice_field("user_id", "sp-chat-member", action ~ "choices/", "sp-chat-member-pick", none, {
+         "label": _("Person"), "list": _("People"), "placeholder": _("Search the project's members"),
+         "chosen": _("Person:"), "cleared": _("Person cleared"), "clear": _("Clear the person")
+       }, "member-person", error=errors.get("user_id", ""), error_id="sp-chat-member-error") }}
+    <div class="form-group">
+      <label class="form-label" for="sp-chat-member-role">{% trans %}Role{% endtrans %}</label>
+      <select id="sp-chat-member-role" name="role" class="form-input"><option value="member">{% trans %}Member{% endtrans %}</option>{% if owns %}<option value="owner">{% trans %}Owner{% endtrans %}</option>{% endif %}</select>
+      {% if not owns %}<p class="form-hint">{% trans %}Only an owner of the chat can add another owner.{% endtrans %}</p>{% endif %}
+    </div>
+    <button type="submit" class="sp-btn sp-btn-primary">{% trans %}Add member{% endtrans %}</button>
+  </form>
+</section>
+{% endif %}

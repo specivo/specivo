@@ -1,0 +1,58 @@
+{# One message of a chat (a MessageRow `r`), a list item. The text, the names and the file names are plain text,
+   always escaped. The speaker is shown where a turn starts and kept for screen readers on the other messages of
+   the turn. What is unusual about a message is said in words under its text (`r.marks`); a new kind of mark needs
+   no change here. The menu button moves the page's one menu (_actions.html) under the message, in the flow. #}
+{% set m = r.message %}
+<li id="p{{ m.number }}" class="sp-transcript-passage sp-chat-message sp-transcript-hue-{{ r.hue }}{% if r.turn_start %} sp-transcript-turn{% endif %}"
+    data-message="{{ m.number }}" data-lock="{{ m.lock_version }}" data-url="{{ r.url | prefixed }}"{% if m.speaker_id %} data-speaker-id="{{ m.speaker_id }}"{% endif %}{% if m.deleted %} data-deleted{% endif %}{% if r.hidden %} data-hidden{% endif %} tabindex="-1" data-testid="chat-message">
+  <div class="sp-transcript-meta">
+    <span class="sp-transcript-speaker{% if not r.turn_start %} sp-visually-hidden{% endif %}" data-sp-speaker-name data-testid="message-speaker">{{ r.name }}</span>
+    <a class="sp-transcript-time" href="{{ r.url | prefixed }}" aria-label="{% trans number=m.number, time=r.time %}Message %(number)s, %(time)s{% endtrans %}" data-testid="message-time"><time datetime="{{ r.iso }}">{{ r.time }}</time></a>
+    <div class="sp-passage-tools">
+      <button type="button" class="sp-passage-menu-toggle" aria-expanded="false" aria-controls="sp-chat-menu"
+              aria-label="{% trans number=m.number %}Actions for message %(number)s{% endtrans %}" data-sp-chat-menu-toggle data-testid="message-menu">
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="sp-chat-body">
+    {% if r.reply %}
+    {% if r.reply.number %}
+    <a class="sp-chat-reply" href="{{ r.reply.url | prefixed }}" data-testid="message-reply"><span class="sp-chat-reply-who">{% trans name=r.reply.name %}In reply to %(name)s{% endtrans %}</span> <span class="sp-chat-reply-text">{{ r.reply.text }}</span></a>
+    {% else %}
+    <p class="sp-chat-reply" data-testid="message-reply">{% trans %}In reply to a message that is not recorded{% endtrans %}</p>
+    {% endif %}
+    {% endif %}
+    {% if m.text %}<p class="sp-transcript-text{% if r.hidden %} sp-chat-gone{% endif %}" data-sp-chat-text data-testid="message-text">{{ m.text }}</p>{% endif %}
+    {% if r.files %}
+    <ul class="sp-chat-files" aria-label="{{ _('Attachments') }}">
+      {% for f in r.files %}
+      <li class="sp-chat-file" data-testid="message-file" data-kind="{{ f.kind }}">
+        <span class="sp-chat-file-kind">{{ f.label }}</span>
+        {% if f.name %}<span class="sp-chat-file-name">{{ f.name }}</span>{% endif %}
+        {% if f.facts %}<span class="sp-chat-file-facts">{{ f.facts }}</span>{% endif %}
+        {% if f.text and f.text != m.text %}<p class="sp-chat-file-text">{{ f.text }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if r.marks or r.links or m.reactions or (r.thread_size > 1 and not ask.thread) %}
+    <div class="sp-chat-foot">
+      {% for mark in r.marks %}
+      {% if mark.url %}<a class="sp-chat-mark" href="{{ mark.url | prefixed }}" data-testid="message-mark" data-mark="{{ mark.code }}">{{ mark.label }}<span class="sp-visually-hidden">, {% trans %}show the earlier text{% endtrans %}</span></a>
+      {% else %}<span class="sp-chat-mark" data-testid="message-mark" data-mark="{{ mark.code }}">{{ mark.label }}</span>{% endif %}
+      {% endfor %}
+      {% if r.thread_size > 1 and not ask.thread %}
+      <a class="sp-chat-chip" href="{{ chat_url | prefixed }}?thread={{ r.thread_id }}" data-testid="message-thread">{% trans count=r.thread_size %}Thread, {{ count }} message{% pluralize %}Thread, {{ count }} messages{% endtrans %}</a>
+      {% endif %}
+      {% for link in r.links %}
+      <a class="sp-chat-chip" href="{{ link.url | prefixed }}" title="{{ link.target_title }}" data-testid="message-link">{{ link.target_ref }}<span class="sp-visually-hidden">: {{ link.target_title }}</span></a>
+      {% endfor %}
+      {% for reaction in m.reactions %}
+      <span class="sp-chat-reaction" data-testid="message-reaction"><span class="sp-visually-hidden">{% trans %}Reaction:{% endtrans %}</span> {{ reaction.emoji }} {{ reaction.count }}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if ask.q %}<a class="sp-transcript-context" href="{{ r.url | prefixed }}" data-testid="message-context">{% trans %}Show in the chat{% endtrans %}</a>{% endif %}
+  </div>
+</li>

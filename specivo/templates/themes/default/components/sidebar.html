@@ -92,6 +92,12 @@
       {% trans %}Meetings{% endtrans %}
     </a>
     {% endif %}
+    {% if project_navigation and project_navigation.project_id == active_project.id and project_navigation.conversations %}
+    <a class="sidebar-item{% if active_page == 'conversations' %} active{% endif %}"{% if active_page == 'conversations' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/conversations/" data-testid="sidebar-project-conversations">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4H4a2 2 0 00-2 2v12l4-3h8a2 2 0 002-2V6a2 2 0 00-2-2z"/><path d="M19 9h1a2 2 0 012 2v10l-4-3h-6a2 2 0 01-2-1"/></svg>
+      {% trans %}Chats{% endtrans %}
+    </a>
+    {% endif %}
     <a class="sidebar-item{% if active_page == 'project_timeline' %} active{% endif %}"{% if active_page == 'project_timeline' %} aria-current="page"{% endif %} href="{{ base }}/projects/{{ active_project.key }}/timeline/" data-testid="sidebar-project-timeline">
       <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h10M7 12h12M5 19h8"/><path d="M3 3v18" stroke-width="1.5"/></svg>
       {% trans %}Timeline{% endtrans %}

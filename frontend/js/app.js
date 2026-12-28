@@ -42,6 +42,7 @@ import { initTranscriptReview } from './modules/transcript-review';
 import { initTranscriptSelect } from './modules/transcript-select';
 import { initMeetingQuotes } from './modules/meeting-quotes';
 import { initRedactionActions } from './modules/redaction-actions';
+import { initConversation } from './modules/conversation';
 import { initExternalImageCopy } from './modules/external-image-copy';
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -80,5 +81,6 @@ document.addEventListener('DOMContentLoaded', function () {
     initTranscriptSelect();
     initMeetingQuotes();
     initRedactionActions();
+    initConversation();
     initExternalImageCopy();
 });

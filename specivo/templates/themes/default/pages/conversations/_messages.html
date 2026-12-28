@@ -1,0 +1,15 @@
+{# A window of messages as list items, oldest first, between the links to the windows beside it. The links work
+   as pages; with htmx each is replaced by its messages as soon as it scrolls into view. A day is named before
+   its first message; conversation.js drops a day named twice where two windows meet. #}
+{% macro beside(query, direction, label) %}
+<li class="sp-chat-more" data-sp-chat-more="{{ direction }}">
+  <a href="{{ chat_url | prefixed }}?{{ query }}" hx-get="{{ chat_url | prefixed }}messages/?{{ query }}"
+     hx-trigger="click, intersect root:#sp-chat-scroll" hx-target="closest li" hx-swap="outerHTML" hx-sync="this:drop" data-testid="messages-{{ direction }}">{{ label }}</a>
+</li>
+{% endmacro %}
+{% if older_query %}{{ beside(older_query, "older", _("Older messages")) }}{% endif %}
+{% for r in rows %}
+{% if r.day %}<li class="sp-chat-day" data-day="{{ r.day_iso }}" data-testid="chat-day"><h3>{{ r.day }}</h3></li>{% endif %}
+{% include "pages/conversations/_message.html" %}
+{% endfor %}
+{% if newer_query %}{{ beside(newer_query, "newer", _("Newer messages")) }}{% endif %}

@@ -17,7 +17,7 @@ permission of a write; the services check both again under the chat's lock.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -144,9 +144,10 @@ async def change_member(
 
 
 async def member_choices(
-    session: AsyncSession, project: Project, taken: Collection[int], q: str, offset: int, limit: int
+    session: AsyncSession, project: Project, chat: conversations.Conversation, q: str, offset: int, limit: int
 ) -> list[User]:
     """People of the project who are no members of the chat yet, by name."""
+    taken = await conversations.members(session, chat.id)
     found = await _projects.search_assignable_users(
         session, project, q, offset=0, limit=offset + limit + len(taken), people_only=True
     )

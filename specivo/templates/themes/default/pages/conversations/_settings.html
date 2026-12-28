@@ -1,0 +1,80 @@
+{# The Settings tab. A time that deletes messages comes back once with how many (`preview`), and saving again with
+   `confirmed_days` keeps it. The legal hold is a form of its own, for those who may manage the project. #}
+{% from "components/choice_field.html" import choice_field %}
+{% macro problem(name) %}{% if errors.get(name) %}<p class="form-error" id="sp-cs-{{ name }}-error" data-testid="settings-error-{{ name }}">{{ errors[name] }}</p>{% endif %}{% endmacro %}
+{% macro invalid(name) %}{% if errors.get(name) %} aria-invalid="true" aria-describedby="sp-cs-{{ name }}-error"{% endif %}{% endmacro %}
+{% if rights.manage %}
+<form method="post" action="{{ chat_url | prefixed }}settings/" class="sp-chat-form" novalidate data-testid="chat-settings">
+  <h2 class="sp-meeting-panel-title">{% trans %}Chat settings{% endtrans %}</h2>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="lock_version" value="{{ form.lock_version }}">
+  {% if errors.form %}<p class="form-error" role="alert" data-testid="settings-error-form">{{ errors.form }}</p>{% endif %}
+  <div class="form-group">
+    <label class="form-label" for="sp-cs-title">{% trans %}Title{% endtrans %}</label>
+    <input type="text" id="sp-cs-title" name="title" class="form-input" maxlength="255" value="{{ form.title }}"{{ invalid("title") }} data-testid="settings-title">
+    {{ problem("title") }}
+  </div>
+  {% if owns %}
+  <fieldset class="sp-chat-choices">
+    <legend class="form-label">{% trans %}Who may open it{% endtrans %}</legend>
+    <label class="sp-meeting-choice"><input type="radio" name="access" value="members"{% if form.access == "members" %} checked{% endif %} data-testid="settings-access-members">
+      <span>{% trans %}Its members{% endtrans %}<span class="form-hint">{% trans %}The people on the Members tab{% endtrans %}</span></span></label>
+    <label class="sp-meeting-choice"><input type="radio" name="access" value="project"{% if form.access == "project" %} checked{% endif %} data-testid="settings-access-project">
+      <span>{% trans %}Everyone in the project{% endtrans %}<span class="form-hint">{% trans %}All who may see the project's chats{% endtrans %}</span></span></label>
+    {{ problem("access") }}
+  </fieldset>
+  {% else %}
+  <input type="hidden" name="access" value="{{ form.access }}">
+  <p class="form-hint">{% trans %}Who may open the chat is decided by its owners.{% endtrans %}</p>
+  {% endif %}
+  {{ choice_field("client_id", "sp-cs-client", base ~ "/projects/" ~ project.key ~ "/conversations/clients/", "sp-chat-client-pick", client_choice, {
+       "label": _("Client (optional)"), "list": _("Clients"), "placeholder": _("Search clients"),
+       "chosen": _("Client:"), "cleared": _("Client cleared"), "clear": _("Clear the client")
+     }, "settings-client", error=errors.get("client_id", ""), error_id="sp-cs-client_id-error") }}
+  {% if out.status != "pending" %}
+  <div class="form-group">
+    <label class="form-label" for="sp-cs-status">{% trans %}Recording{% endtrans %}</label>
+    <select id="sp-cs-status" name="status" class="form-input"{{ invalid("status") }} data-testid="settings-status">
+      <option value="active"{% if form.status == "active" %} selected{% endif %}>{% trans %}Active: messages are recorded{% endtrans %}</option>
+      <option value="paused"{% if form.status == "paused" %} selected{% endif %}>{% trans %}Paused: new messages are not kept{% endtrans %}</option>
+      <option value="archived"{% if form.status == "archived" %} selected{% endif %}>{% trans %}Archived: put away, nothing is recorded{% endtrans %}</option>
+    </select>
+    {{ problem("status") }}
+  </div>
+  {% endif %}
+  <div class="form-group">
+    <label class="form-label" for="sp-cs-days">{% trans %}Keep messages for (days, optional){% endtrans %}</label>
+    <input type="number" id="sp-cs-days" name="days" class="form-input sp-chat-days" min="1"{% if max_days %} max="{{ max_days }}"{% endif %} inputmode="numeric" value="{{ form.days }}" aria-describedby="sp-cs-days-hint{% if errors.days %} sp-cs-days-error{% endif %}"{% if errors.days %} aria-invalid="true"{% endif %} data-testid="settings-days">
+    <p class="form-hint" id="sp-cs-days-hint">{% trans %}Older messages are deleted for good once a day.{% endtrans %}
+      {% if max_days %}{% trans days=max_days %}This instance keeps messages for at most %(days)s days.{% endtrans %}{% else %}{% trans %}Empty: as long as the project keeps them.{% endtrans %}{% endif %}</p>
+    {{ problem("days") }}
+  </div>
+  {% if preview %}
+  <div class="sp-purge-warning sp-chat-confirm" role="alert" data-testid="settings-expires">
+    <p>{% trans count=preview.messages, days=form.days, before=preview.floor | localdt(user.timezone, 'yMMMd') %}Keeping messages for {{ days }} days deletes {{ count }} message sent before {{ before }}, for good. It goes with the next daily run.{% pluralize %}Keeping messages for {{ days }} days deletes {{ count }} messages sent before {{ before }}, for good. They go with the next daily run.{% endtrans %}</p>
+  </div>
+  <input type="hidden" name="confirmed_days" value="{{ form.days }}">
+  <div class="sp-chat-form-actions">
+    <button type="submit" class="sp-btn sp-btn-danger" data-testid="settings-confirm">{% trans %}Save and delete them{% endtrans %}</button>
+    <a class="sp-btn sp-btn-ghost" href="{{ chat_url | prefixed }}?tab=settings">{% trans %}Cancel{% endtrans %}</a>
+  </div>
+  {% else %}
+  <button type="submit" class="sp-btn sp-btn-primary" data-testid="settings-save">{% trans %}Save settings{% endtrans %}</button>
+  {% endif %}
+</form>
+{% endif %}
+{% if rights.hold %}
+<section class="sp-chat-section" aria-labelledby="sp-chat-hold-title" data-testid="legal-hold">
+  <h2 class="sp-meeting-panel-title" id="sp-chat-hold-title">{% trans %}Legal hold{% endtrans %}</h2>
+  <p class="sp-chat-lead">
+    {%- if out.legal_hold %}{% trans %}The chat is on hold: no message expires, a message deleted in the chat app is only hidden, and neither the chat nor the project can be deleted.{% endtrans %}
+    {%- else %}{% trans %}A hold keeps the chat as evidence: no message expires, a message deleted in the chat app is only hidden, and neither the chat nor the project can be deleted until you lift it.{% endtrans %}{% endif -%}
+  </p>
+  {% if errors.hold %}<p class="form-error" role="alert" data-testid="hold-error">{{ errors.hold }}</p>{% endif %}
+  <form method="post" action="{{ chat_url | prefixed }}legal-hold/">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="held" value="{{ '0' if out.legal_hold else '1' }}">
+    <button type="submit" class="sp-btn sp-btn-ghost"{% if out.legal_hold %} data-confirm="{{ _('Lift the legal hold? Messages expire again from the next daily run.') }}"{% endif %} data-testid="hold-toggle">{% if out.legal_hold %}{% trans %}Lift the hold{% endtrans %}{% else %}{% trans %}Set a hold{% endtrans %}{% endif %}</button>
+  </form>
+</section>
+{% endif %}

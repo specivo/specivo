@@ -1,0 +1,20 @@
+{# What one change of a passage or message changed (`rev`: a HistoryRow): a word diff, the two speakers, or the
+   text a split, a merge or a delete moved. Plain text, printed escaped. #}
+{% if rev.diff %}
+<p class="sp-history-diff" data-testid="history-diff">
+  {%- for part in rev.diff -%}
+  {%- if part.op == "removed" -%}<del class="sp-history-del"><span class="sp-visually-hidden">{% trans %}removed:{% endtrans %} </span>{{ part.text }}</del>
+  {%- elif part.op == "added" -%}<ins class="sp-history-ins"><span class="sp-visually-hidden">{% trans %}added:{% endtrans %} </span>{{ part.text }}</ins>
+  {%- else -%}{{ part.text }}{%- endif -%}
+  {%- endfor -%}
+</p>
+{% elif rev.action == "change_speaker" %}
+<p class="sp-history-detail" data-testid="history-detail">{{ rev.old_speaker or _("No speaker") }} <span aria-hidden="true">→</span><span class="sp-visually-hidden">{% trans %}changed to{% endtrans %}</span> {{ rev.new_speaker or _("No speaker") }}</p>
+{% elif rev.extra_text %}
+<p class="sp-history-detail" data-testid="history-detail">
+  {%- if rev.action == "split" %}<span class="sp-history-label">{% trans %}Second part:{% endtrans %}</span> {{ rev.extra_text }}
+  {%- elif rev.action == "merge" %}<span class="sp-history-label">{% trans %}Now reads:{% endtrans %}</span> {{ rev.extra_text }}
+  {%- elif rev.action == "unredact" %}<span class="sp-history-label">{% trans %}Not put back in the passage:{% endtrans %}</span> {{ rev.extra_text }}
+  {%- else %}<del class="sp-history-del"><span class="sp-visually-hidden">{% trans %}removed:{% endtrans %} </span>{{ rev.extra_text }}</del>{% endif -%}
+</p>
+{% endif %}

@@ -1,0 +1,130 @@
+/* Chats (/projects/KEY/conversations/...): the list, one chat with its messages, people, members, history and
+   settings, and the "Connect a chat" dialog.
+
+   A chat reads like a meeting's transcript (meetings.css: the speaker's coloured rule, the gutter with name and
+   time, the menu under the message); what is here is what a chat has besides: a region that opens at its end,
+   days, answers, files, and the marks and chips under a message. */
+
+/* ---- The list ---- */
+.sp-chat-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-space-sm) var(--sp-space-lg);
+  align-items: center; padding: var(--sp-space-md) 0; border-bottom: 1px solid var(--sp-border);
+}
+
+/* ---- The messages ---- */
+.sp-chat-warning { border-left-color: var(--sp-warning-border); background: var(--sp-warning-subtle); }
+.sp-chat-layout { grid-template-columns: minmax(0, 1fr) 20rem; }
+.sp-chat { min-width: 0; }
+/* Column-reverse with one child: the region opens at its last message without a script, and stays where the
+   reader is when older messages are put before. A window that starts at its first message opens there. */
+.sp-chat-scroll {
+  display: flex; flex-direction: column-reverse; max-height: max(24rem, calc(100dvh - 12rem)); overflow-y: auto;
+  overscroll-behavior: contain; border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius-lg);
+  background: var(--sp-bg-surface);
+}
+.sp-chat-scroll-start { flex-direction: column; }
+.sp-chat-scroll:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 2px; }
+.sp-chat-list { flex: none; padding: var(--sp-space-md); }
+.sp-chat-message { scroll-margin: 3rem 0; }
+.sp-chat-message:target { background: var(--sp-accent-subtle); outline: 2px solid var(--sp-accent-strong); outline-offset: -2px; }
+.sp-chat-body { grid-column: 2; min-width: 0; padding-bottom: 2px; }
+.sp-chat-gone { color: var(--sp-text-secondary); font-style: italic; }
+.sp-chat-day { padding: var(--sp-space-lg) 0 var(--sp-space-xs); }
+.sp-chat-day h3 {
+  margin: 0; padding-bottom: 2px; border-bottom: 1px solid var(--sp-border);
+  font-size: var(--sp-font-size-sm); font-weight: 600; color: var(--sp-text-secondary);
+}
+.sp-chat-list > .sp-chat-day:first-child { padding-top: 0; }
+.sp-chat-more { padding: var(--sp-space-sm) 0; text-align: center; font-size: var(--sp-font-size-sm); }
+.sp-chat-more a { display: inline-block; padding: var(--sp-space-sm) var(--sp-space-md); }
+
+.sp-chat-reply {
+  display: block; max-width: 70ch; margin: 2px 0; padding: 2px var(--sp-space-sm); border-left: 2px solid var(--sp-border-strong);
+  color: var(--sp-text-secondary); font-size: var(--sp-font-size-sm); text-decoration: none; overflow-wrap: anywhere;
+}
+a.sp-chat-reply:hover { border-left-color: var(--sp-accent-strong); text-decoration: underline; }
+a.sp-chat-reply:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-chat-reply-who { font-weight: 600; color: var(--sp-text-link); }
+
+.sp-chat-files { list-style: none; max-width: 70ch; margin: var(--sp-space-xs) 0; padding: 0; }
+.sp-chat-file {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-space-sm); padding: var(--sp-space-xs) var(--sp-space-sm);
+  border: 1px solid var(--sp-border); border-radius: var(--sp-border-radius); background: var(--sp-bg-page); font-size: var(--sp-font-size-sm);
+}
+.sp-chat-file + .sp-chat-file { margin-top: var(--sp-space-xs); }
+.sp-chat-file-kind { font-weight: 600; }
+.sp-chat-file-name { min-width: 0; overflow-wrap: anywhere; }
+.sp-chat-file-facts { color: var(--sp-text-secondary); font-variant-numeric: tabular-nums; }
+.sp-chat-file-text { flex-basis: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.sp-chat-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--sp-space-sm); padding: 2px 0 var(--sp-space-xs); font-size: var(--sp-font-size-xs); }
+.sp-chat-mark { color: var(--sp-text-secondary); }
+a.sp-chat-mark { text-decoration: underline; }
+.sp-chat-chip {
+  display: inline-block; max-width: 100%; padding: 2px var(--sp-space-sm); border: 1px solid var(--sp-border-strong); border-radius: 999px;
+  background: var(--sp-bg-surface); color: var(--sp-text-link); text-decoration: none; overflow-wrap: anywhere;
+}
+.sp-chat-chip:hover { border-color: var(--sp-accent-strong); background: var(--sp-accent-subtle); }
+.sp-chat-chip:focus-visible, .sp-chat-mark:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: 1px; }
+.sp-chat-reaction { padding: 1px 6px; border-radius: 999px; background: var(--sp-bg-page); font-variant-numeric: tabular-nums; }
+
+/* ---- People and members ---- */
+.sp-chat-panel { max-width: 60rem; }
+.sp-chat-lead { max-width: 70ch; margin: 0 0 var(--sp-space-md); font-size: var(--sp-font-size-sm); line-height: 1.6; color: var(--sp-text-secondary); }
+.sp-chat-people { list-style: none; margin: 0 0 var(--sp-space-md); padding: 0; border-top: 1px solid var(--sp-border); }
+.sp-chat-person {
+  --sp-speaker: var(--sp-border-strong);
+  padding: var(--sp-space-sm) var(--sp-space-md); border-bottom: 1px solid var(--sp-border); border-left: 4px solid var(--sp-speaker);
+}
+.sp-chat-person.sp-speaker-row-unmapped { background: var(--sp-warning-subtle); }
+.sp-chat-person:focus { outline: none; }
+.sp-chat-person:focus-visible { outline: 2px solid var(--sp-border-focus); outline-offset: -2px; }
+.sp-chat-person-head, .sp-chat-member-main { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-space-sm); min-width: 0; }
+.sp-chat-person-name { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.sp-chat-person-facts {
+  display: flex; flex-wrap: wrap; gap: 0 var(--sp-space-md); margin: 2px 0; min-width: 0;
+  font-size: var(--sp-font-size-xs); color: var(--sp-text-secondary); overflow-wrap: anywhere;
+}
+.sp-chat-suggestions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-xs); margin: var(--sp-space-xs) 0; font-size: var(--sp-font-size-sm); }
+.sp-chat-suggestions .sp-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.sp-chat-member {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-space-xs) var(--sp-space-md);
+  padding: var(--sp-space-sm) 0; border-bottom: 1px solid var(--sp-border);
+}
+.sp-chat-member-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs); }
+.sp-chat-member-actions form { margin: 0; }
+.sp-chat-aside-people { margin-top: var(--sp-space-lg); padding-top: var(--sp-space-md); border-top: 1px solid var(--sp-border); }
+.sp-chat-section { margin-top: var(--sp-space-2xl); }
+.sp-chat-section-title { margin: 0 0 var(--sp-space-sm); font-size: var(--sp-font-size-md); font-weight: 600; }
+.sp-chat-history-nav { display: flex; flex-wrap: wrap; gap: var(--sp-space-xs) var(--sp-space-lg); font-size: var(--sp-font-size-sm); }
+
+/* ---- Forms ---- */
+.sp-chat-form { max-width: 34rem; }
+.sp-chat-choices { min-width: 0; margin: 0 0 var(--sp-space-lg); padding: 0; border: 0; }
+.sp-chat-days { max-width: 10rem; }
+.sp-chat-confirm { margin-bottom: var(--sp-space-md); }
+.sp-chat-confirm p { margin: 0; }
+.sp-chat-form-actions { display: flex; flex-wrap: wrap; gap: var(--sp-space-sm); }
+
+/* ---- Codes: connecting a chat, linking an account ---- */
+.sp-chat-code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-space-sm); margin: var(--sp-space-sm) 0; }
+.sp-chat-code-text {
+  min-width: 0; padding: var(--sp-space-sm) var(--sp-space-md); border: 1px solid var(--sp-border-strong); border-radius: var(--sp-border-radius);
+  background: var(--sp-bg-page); font-family: var(--sp-font-mono, monospace); font-size: var(--sp-font-size-md); overflow-wrap: anywhere; user-select: all;
+}
+.sp-chat-waiting { margin: var(--sp-space-md) 0 0; font-weight: 600; }
+
+@media (max-width: 1100px) {
+  .sp-chat-layout { grid-template-columns: minmax(0, 1fr); }
+  /* The messages come first; the people have their own tab. */
+  .sp-chat-aside { order: 0; }
+  .sp-chat-aside-people { display: none; }
+}
+@media (max-width: 640px) {
+  .sp-chat-row, .sp-chat-member { grid-template-columns: minmax(0, 1fr); }
+  .sp-chat-row .sp-meeting-row-badges { grid-column: 1; }
+  .sp-chat-list { padding: var(--sp-space-sm); }
+  .sp-chat-body { grid-column: 1; }
+  .sp-chat-message .sp-passage-tools { margin-left: auto; }
+  .sp-chat-message .sp-passage-menu-toggle { min-width: 2.75rem; min-height: 2.75rem; }
+}

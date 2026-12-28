@@ -1,0 +1,72 @@
+{# One chat: its header, what to know about it, and one of its tabs. #}
+{% extends "base.html" %}
+{% from "components/macros.html" import breadcrumbs %}
+{% from "pages/conversations/_macros.html" import status_badge, access_badge %}
+{% set title = out.title or _("Chat %(number)s") % {"number": chat_number} %}
+{% block title %}{{ title }} - {% trans %}Chats{% endtrans %} - {{ project.name }} - {{ brand_name }}{% endblock %}
+
+{% block content %}
+{{ breadcrumbs([
+  {"label": _("Home"), "url": base ~ "/"},
+  {"label": project.name, "url": base ~ "/projects/" ~ project.key},
+  {"label": _("Chats"), "url": base ~ "/projects/" ~ project.key ~ "/conversations/"},
+  {"label": title}
+]) }}
+
+<header class="page-header sp-meeting-head sp-chat-head" data-testid="chat-header">
+  <div class="sp-meeting-head-main">
+    <h1 class="sp-meeting-title">{{ title }}</h1>
+    <p class="sp-meeting-head-when">
+      {% if out.client %}<span class="sp-meeting-location">{{ out.client.name }}</span>{% endif %}
+      {% if platform %}<span>{{ platform }}</span>{% endif %}
+    </p>
+    <div class="sp-meeting-head-badges">
+      {{ access_badge(out.access) }}
+      {{ status_badge(out.status) }}
+      {% if out.legal_hold %}<span class="sp-meeting-badge sp-meeting-badge-restricted" data-testid="chat-held">{% trans %}Legal hold{% endtrans %}</span>{% endif %}
+    </div>
+  </div>
+</header>
+
+{% set notices = {"saved": _("Settings saved."), "held": _("The chat is on legal hold."), "released": _("The legal hold was lifted."), "member_added": _("Member added."), "member_removed": _("Member removed."), "member_changed": _("Role changed.")} %}
+{% if notice %}<div class="flash flash-success" role="status" data-testid="chat-notice-done">{{ notices[notice] }}</div>{% endif %}
+
+{% if out.status == "paused" %}<div class="sp-meeting-note sp-chat-warning" data-testid="chat-paused">{% trans %}Recording is paused: new messages are not kept.{% endtrans %}</div>
+{% elif out.status == "archived" %}<div class="sp-meeting-note" data-testid="chat-archived">{% trans %}This chat is archived. Nothing new is recorded.{% endtrans %}</div>
+{% elif facts.source_paused %}<div class="sp-meeting-note sp-chat-warning" data-testid="chat-source-paused">{% trans %}The bot of this chat is paused for the whole instance: new messages are not kept.{% endtrans %}</div>{% endif %}
+{% if facts.reads_all == false %}<div class="sp-meeting-note sp-chat-warning" data-testid="chat-partial">{% trans %}The bot cannot read every message in the chat, so parts of the conversation are missing here.{% endtrans %}</div>{% endif %}
+{% if silent_deletions and tab == "messages" %}<div class="sp-meeting-note" data-testid="chat-deletions">{% trans app=platform %}%(app)s does not tell bots about deleted messages: a message deleted there stays here until somebody deletes it here.{% endtrans %}</div>{% endif %}
+{% if facts.expired and tab == "messages" %}<div class="sp-meeting-note" data-testid="chat-expired">{% trans when=facts.kept_from | localdt(user.timezone, 'yMMMd') %}Messages sent before %(when)s were deleted: the chat does not keep them longer.{% endtrans %}</div>{% endif %}
+
+{% set labels = {"messages": _("Messages"), "people": _("People"), "members": _("Members"), "history": _("History"), "settings": _("Settings")} %}
+<nav class="sp-meeting-tabs" aria-label="{{ _('Chat sections') }}" data-testid="chat-tabs">
+  {% for name in tabs %}
+  <a class="sp-meeting-tab{% if tab == name %} sp-meeting-tab-current{% endif %}" href="{{ chat_url | prefixed }}{% if name != 'messages' %}?tab={{ name }}{% endif %}"{% if tab == name %} aria-current="page"{% endif %} data-testid="chat-tab-{{ name }}">{{ labels[name] }}</a>
+  {% endfor %}
+</nav>
+
+{% if tab == "messages" %}
+<div class="sp-meeting-layout sp-chat-layout">
+  <section class="sp-meeting-main" aria-label="{{ labels[tab] }}">{% include "pages/conversations/_chat.html" %}</section>
+  <aside class="sp-meeting-aside sp-chat-aside" aria-label="{{ _('About the chat') }}">
+    {% include "pages/conversations/_facts.html" %}
+    {% if people %}
+    <div class="sp-chat-aside-people">
+      <h2 class="sp-chat-section-title">{% trans %}People{% endtrans %} <span class="sp-meeting-count">{{ people_total }}</span></h2>
+      <ul class="sp-chat-people" data-testid="people-panel">
+        {% for person in people %}{% include "pages/conversations/_person.html" %}{% endfor %}
+      </ul>
+      {% if people_total > people | length %}<p><a href="{{ chat_url | prefixed }}?tab=people">{% trans %}All people{% endtrans %}</a></p>{% endif %}
+    </div>
+    {% endif %}
+  </aside>
+</div>
+{% else %}
+<section class="sp-chat-panel" aria-label="{{ labels[tab] }}" data-testid="chat-panel-{{ tab }}">
+  {% if tab == "people" %}{% include "pages/conversations/_people.html" %}
+  {% elif tab == "members" %}{% include "pages/conversations/_members.html" %}
+  {% elif tab == "history" %}{% include "pages/conversations/_history.html" %}
+  {% else %}{% include "pages/conversations/_settings.html" %}{% endif %}
+</section>
+{% endif %}
+{% endblock %}

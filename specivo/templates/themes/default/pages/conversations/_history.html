@@ -1,0 +1,37 @@
+{# The History tab: what was changed, hidden and deleted in the chat's messages, newest first; with `history_message`
+   of one message. The reader's rights decide what the rows show (the services did): hidden text only to
+   administrators. All of it is plain text, escaped. #}
+{% from "components/macros.html" import pagination %}
+{% set actions = {"edit_text": _("Edited the text"), "change_speaker": _("Changed the speaker"), "delete": _("Deleted a message"), "redact": _("Hid text of a message"), "unredact": _("Showed hidden text again")} %}
+<div data-testid="history-panel">
+<h2 class="sp-meeting-panel-title">{% if history_message %}{% trans number=history_message %}Changes to message %(number)s{% endtrans %}{% else %}{% trans %}History of the messages{% endtrans %}{% endif %}</h2>
+{% if history_message %}
+<p class="sp-chat-history-nav">
+  <a href="{{ chat_url | prefixed }}?at={{ history_message }}#p{{ history_message }}" data-testid="history-back">{% trans %}Back to the message{% endtrans %}</a>
+  <a href="{{ chat_url | prefixed }}?tab=history" data-testid="history-all">{% trans %}All changes{% endtrans %}</a>
+</p>
+{% endif %}
+{% if revisions %}
+<ol class="sp-meeting-history" data-testid="chat-history">
+  {% for rev in revisions %}
+  <li class="sp-meeting-history-item" data-testid="history-row" data-action="{{ rev.action }}">
+    <div class="sp-meeting-history-head">
+      <span class="sp-meeting-history-who" data-testid="history-who">
+        {{- rev.who -}}
+        {%- if rev.on_behalf_of %} <span class="sp-meeting-history-for">{% trans name=rev.on_behalf_of %}for %(name)s{% endtrans %}</span>{% endif -%}
+      </span>
+      <span>{{ actions.get(rev.action, rev.action) }}
+        {%- if rev.passage_number %} <a href="{{ chat_url | prefixed }}?at={{ rev.passage_number }}#p{{ rev.passage_number }}" aria-label="{% trans number=rev.passage_number %}Message %(number)s{% endtrans %}">#{{ rev.passage_number }}</a>{% endif %}
+        {%- if rev.redacted %} <span class="sp-meeting-person-tag" data-testid="history-hidden">{% trans %}Text hidden{% endtrans %}</span>{% endif %}
+      </span>
+      <time class="sp-meeting-history-when" datetime="{{ rev.created_at.isoformat() }}">{{ rev.created_at | localdt(user.timezone) }}</time>
+    </div>
+    {% include "components/passage_change.html" %}
+  </li>
+  {% endfor %}
+</ol>
+{% elif not paging.past_end(revisions_total) %}
+<p class="sp-meeting-none" data-testid="chat-history-empty">{% if history_message %}{% trans %}This message was not changed.{% endtrans %}{% else %}{% trans %}No message was changed yet.{% endtrans %}{% endif %}</p>
+{% endif %}
+{% if revisions_total > paging.per_page or paging.past_end(revisions_total) %}{{ pagination(revisions_total, paging, chat_url, query="tab=history" ~ ("&message=" ~ history_message if history_message else "")) }}{% endif %}
+</div>
