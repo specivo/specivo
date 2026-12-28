@@ -176,6 +176,8 @@ def test_saying_who_somebody_is_renames_the_turns(admin_page: Page, chat: ChatBo
     expect(page.message(128).get_by_test_id("message-speaker")).to_have_text("Alexandra Rivera")
     renamed = admin_page.get_by_test_id("person-row").filter(has_text="Alexandra Rivera")
     expect(renamed.get_by_test_id("person-saved")).to_be_visible()
+    expect(renamed).to_be_focused()
+    expect(renamed.locator(".sp-ac-menu")).to_be_hidden()
 
 
 def test_no_page_is_wider_than_the_screen(responsive_page: Page, viewport_size: dict, chat: ChatBot, key: str) -> None:

@@ -145,6 +145,7 @@ async def test_threads_search_and_a_lost_message(client: AsyncClient, db_session
     assert 'data-testid="chat-no-match"' in (await view(client, world, "author", "chat/1/?q=zebra")).text
     lost = (await view(client, world, "author", "chat/1/?at=400")).text
     assert 'data-testid="chat-lost"' in lost and numbers(lost) == list(range(1, 10))
+    assert "sp-chat-scroll-start" not in html, "all of a short chat opens at its last message too"
 
 
 @pytest.mark.serial
@@ -164,6 +165,10 @@ async def test_older_messages_are_a_plain_link_and_a_fragment(
     assert "<html" not in part and "before=21" in part and "after=70" not in part, "it joins what is there"
     newer = (await view(client, world, "author", "chat/1/messages/?after=20")).text
     assert "after=70" in newer and "before=21" not in newer
+    first = (await view(client, world, "author", "chat/1/?before=21")).text
+    after = (await view(client, world, "author", "chat/1/?after=20")).text
+    opens_at_start = ["sp-chat-scroll-start" in html for html in (last, page, first, after)]
+    assert opens_at_start == [False, False, True, True], "where the region opens without a script"
     lost = (await view(client, world, "author", "chat/1/?before=400")).text
     assert 'data-testid="chat-lost"' in lost and numbers(lost) == numbers(last), "a link to a message that expired"
     end = (await view(client, world, "author", "chat/1/messages/?before=400")).text

@@ -88,7 +88,8 @@ class OpenChat:
             "rows": rows,
             "ask": here,
             "lost": (ask.at or ask.before or ask.after) if not found.window.found else None,
-            "from_start": found.window.found and (ask.after is not None or not found.window.has_older),
+            "from_start": found.window.found
+            and (ask.after is not None or (found.window.has_newer and not found.window.has_older)),
             "older_query": here.query(before=rows[0].message.number) if rows and found.window.has_older else "",
             "newer_query": here.query(after=rows[-1].message.number) if rows and found.window.has_newer else "",
         }

@@ -1,6 +1,7 @@
 {# One speaker of a chat (`person`: a ChatPersonOut), a list item with its colour as in the messages. Somebody
    nobody mapped yet is marked in words. With the manage right the field says who it is as soon as a person is
-   picked (htmx swaps this item); a suggestion is one press. Names and logins are plain text, escaped. #}
+   picked (htmx swaps this item, settling at once: later it would undo the style by which Alpine hides the
+   suggestions); a suggestion is one press. Names and logins are plain text, escaped. #}
 {% from "components/filter_combobox.html" import person_combobox %}
 {% set p = person %}
 {% set unmapped = not p.mapped_by and not p.is_bot %}
@@ -31,7 +32,7 @@
   </p>
   {% if rights.manage and not p.is_bot %}
   {% if unmapped and p.suggestions %}
-  <form class="sp-chat-suggestions" method="post" action="{{ action | prefixed }}" hx-post="{{ action | prefixed }}" hx-target="closest li" hx-swap="outerHTML" role="group" aria-label="{% trans label=p.label %}Who is %(label)s{% endtrans %}" data-testid="person-suggestions">
+  <form class="sp-chat-suggestions" method="post" action="{{ action | prefixed }}" hx-post="{{ action | prefixed }}" hx-target="closest li" hx-swap="outerHTML settle:0s" role="group" aria-label="{% trans label=p.label %}Who is %(label)s{% endtrans %}" data-testid="person-suggestions">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <span>{% trans %}Is it{% endtrans %}</span>
     {% for s in p.suggestions %}
@@ -41,7 +42,7 @@
   </form>
   {% endif %}
   {% if not p.verified and not p.ended_at %}
-  <form class="sp-speaker-form" method="post" action="{{ action | prefixed }}" hx-post="{{ action | prefixed }}" hx-target="closest li" hx-swap="outerHTML" data-testid="person-form">
+  <form class="sp-speaker-form" method="post" action="{{ action | prefixed }}" hx-post="{{ action | prefixed }}" hx-target="closest li" hx-swap="outerHTML settle:0s" data-testid="person-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label class="sp-visually-hidden" for="sp-chat-person-{{ p.id }}-target">{% trans label=p.label %}Who is %(label)s{% endtrans %}</label>
     {{ person_combobox("target", "sp-chat-person-" ~ p.id ~ "-target", _("People"),
