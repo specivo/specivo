@@ -44,7 +44,8 @@ dashboard, the project list, the link graph and the unresolved-links report, and
 answer *Permission denied*. The files of a wiki page and of its comments can no longer be downloaded
 either, and the same holds for the files of a page in the trash until it is restored. Nothing is
 deleted: switch the module back on and the pages show again at once, with no reindexing. The
-**meetings** module works the same way for [meetings](meetings.md).
+**meetings** module works the same way for [meetings](meetings.md), and the **conversations** module
+for recorded chats.
 
 The **Issue tracking** module works the same way for issues. With it off, the project behaves as if
 it had no issues: the issue list, the new-issue page and every issue page answer *Not found*, REST

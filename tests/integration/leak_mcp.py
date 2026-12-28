@@ -144,7 +144,7 @@ MCP_READS: tuple[McpRead, ...] = (
         "search.canary",
         "specivo_search",
         lambda cw: {"query": "CANARY", "project_key": cw.key, "mode": "keyword"},
-        absent_for_all=True,
+        ("title",),
     ),
     McpRead(
         "search.semantic",

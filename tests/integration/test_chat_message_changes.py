@@ -231,6 +231,7 @@ async def test_a_purge_leaves_no_copy_of_the_words_in_any_table(
     await _busy_message(client, world, source)
     assert await _tables_holding(db_session, SECRET) == {
         "conv.passages",
+        "conv.passage_chunks",
         "conv.passage_revisions",
         "conv.passage_attachments",
     }

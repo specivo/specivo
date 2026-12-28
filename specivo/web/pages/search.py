@@ -22,7 +22,7 @@ from specivo.core.sql_ids import id_in
 from specivo.models.project import Project
 from specivo.models.search_impression import CHANNEL_WEB
 from specivo.schemas.search import SearchFilters, count_label
-from specivo.services import search_impressions, search_projects, search_trace
+from specivo.services import search_impressions, search_projects, search_trace, search_unified
 from specivo.services.audit_best_effort import best_effort_audit
 from specivo.services.project_service import ProjectService
 from specivo.services.search_keyword import SearchTimeoutError
@@ -323,6 +323,8 @@ class _SearchPageQuery:
 async def _results(
     db: AsyncSession, user: User, criteria: _SearchPageQuery
 ) -> tuple[list, int, dict[str, int], bool, search_trace.SearchTrace]:
+    if criteria.query.strip():
+        return await _keyword_or_hybrid(db, user, criteria)
     kwargs: dict[str, Any] = {
         "user": user,
         "project_ids": criteria.project_ids,
@@ -330,8 +332,6 @@ async def _results(
         "limit": criteria.paging.limit,
         "filters": criteria.filters,
     }
-    if criteria.query.strip():
-        return await _keyword_or_hybrid(db, criteria, kwargs)
     if criteria.filters is None:
         return [], 0, {}, False, search_trace.SearchTrace()
     if criteria.filters.tag_names:
@@ -345,25 +345,30 @@ async def _results(
 
 
 async def _keyword_or_hybrid(
-    db: AsyncSession, criteria: _SearchPageQuery, kwargs: dict[str, Any]
+    db: AsyncSession, user: User, criteria: _SearchPageQuery
 ) -> tuple[list, int, dict[str, int], bool, search_trace.SearchTrace]:
     """Then whether hybrid search has only a lower bound for the total, and the model it ranked with."""
     lower_bound = False
 
-    async def hybrid() -> _SearchOutcome:
+    wanted = search_unified.SearchRequest(
+        query=criteria.query,
+        mode="hybrid" if criteria.mode == "hybrid" else "keyword",
+        scope=criteria.scope,
+        project_ids=criteria.project_ids,
+        offset=criteria.paging.offset,
+        limit=criteria.paging.limit,
+        filters=criteria.filters,
+    )
+
+    async def run() -> _SearchOutcome:
         nonlocal lower_bound
-        page = await _search_svc.hybrid_page(db, criteria.query, scope=criteria.scope, **kwargs)
+        page = await search_unified.search(db, user, wanted)
         lower_bound = page.total_is_lower_bound
         return page.results, page.total, page.type_counts
 
-    run = (
-        hybrid()
-        if criteria.mode == "hybrid"
-        else _search_svc.search(db, criteria.query, scope=criteria.scope, **kwargs)
-    )
     with search_trace.tracing() as trace:
         outcome = await _guarded(
-            run, "Search failed for q=%r scope=%s mode=%s", criteria.query, criteria.scope, criteria.mode
+            run(), "Search failed for q=%r scope=%s mode=%s", criteria.query, criteria.scope, criteria.mode
         )
     return *outcome, lower_bound, trace
 

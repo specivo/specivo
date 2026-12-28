@@ -265,6 +265,7 @@ name = "Core reaches conversations only through its facade and schemas"
 type = "protected"
 protected_modules = [
     "specivo.conversations.access",
+    "specivo.conversations.search",
     "specivo.conversations.chat_policy",
     "specivo.conversations.cross_schema_allowlist",
     "specivo.conversations.ids",

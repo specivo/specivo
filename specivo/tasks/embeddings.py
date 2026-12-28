@@ -7,7 +7,11 @@ Tasks:
   built, then build its vector indexes and document vectors
   (``embedding_model_lifecycle.finish_backfill``).
 
-Both run on the ``EMBEDDING_QUEUE`` queue (see ``specivo.tasks``), so only the
+- embed_conversation_chunks: Embed new search chunks of meetings and chats, for every model being written.
+- embed_missing_conversation_chunks: The same for every such chunk without an embedding; daily, and after
+  the index backfill (``specivo.services.conversation_embeddings``).
+
+All run on the ``EMBEDDING_QUEUE`` queue (see ``specivo.tasks``), so only the
 worker that consumes it loads the model. Each process of that worker also
 answers search query embeddings for the API, from threads of its own
 (:mod:`specivo.services.query_embedding_server`), with the same model copy.
@@ -17,6 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
+from collections.abc import Coroutine
+from typing import Any
 
 from celery.signals import worker_init, worker_process_init, worker_process_shutdown, worker_ready
 
@@ -126,6 +133,55 @@ async def _refresh_document_vectors(
         return
     if changed and suggest:
         dispatch_compute(items=changed)
+
+
+@celery_app.task(
+    bind=True, ignore_result=True, max_retries=CELERY_MAX_RETRIES, default_retry_delay=CELERY_RETRY_DELAY_EMBEDDING
+)
+def embed_conversation_chunks(self, kind: str, chunk_ids: list[str]) -> None:
+    """Embed the search chunks *chunk_ids* of conversations of *kind* that have no embedding.
+
+    A chunk replaced or deleted meanwhile (an edit, a redaction) is skipped.
+    """
+    _retried(self, _embed_conversation_chunks_async(kind, [uuid.UUID(one) for one in chunk_ids]))
+
+
+async def _embed_conversation_chunks_async(kind: str, chunk_ids: list[uuid.UUID]) -> int:
+    from specivo.services.conversation_embeddings import embed_chunks
+
+    async with task_session() as session:
+        return await embed_chunks(session, kind, chunk_ids)
+
+
+@celery_app.task(bind=True, ignore_result=True, max_retries=1, default_retry_delay=300)
+def embed_missing_conversation_chunks(self) -> None:
+    """Embed every search chunk of a conversation that should have an embedding and has none."""
+    _retried(self, _embed_missing_conversation_chunks_async())
+
+
+async def _embed_missing_conversation_chunks_async() -> int:
+    from specivo.core.locks import beat_lock
+    from specivo.services.conversation_embeddings import embed_missing
+
+    async with beat_lock("specivo:embed_missing_conversation_chunks", 3600) as acquired:
+        if not acquired:
+            return 0
+        async with task_session() as session:
+            return await embed_missing(session)
+
+
+def _retried(task, work: Coroutine[Any, Any, int]) -> None:
+    """Run *work*; a failure is logged without its content (a database error quotes the text) and retried."""
+    from specivo.core.error_text import describe_error
+
+    failure = None
+    try:
+        run_async(work)
+    except Exception as exc:  # noqa: BLE001 - logged without its content, then retried
+        failure = describe_error(exc)
+        logger.warning("Embedding of conversation chunks failed: %s", failure)
+    if failure is not None:  # outside the except block: the error itself, which can quote the text, is not chained
+        raise task.retry(exc=RuntimeError(failure))
 
 
 def _consumes_embedding_queue(consumer: object) -> bool:

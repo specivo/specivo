@@ -83,6 +83,24 @@ async def _granted(session: AsyncSession, user: User, projects: list[Project]) -
     return holds & await viewable(session, user, projects)
 
 
+async def find_for_viewers(session: AsyncSession, viewers: Collection[User], key: str) -> tuple[int, set[int]] | None:
+    """The id of the client *key* names, and its projects whose clients every one of *viewers* may see.
+
+    None without such a project, as for a key nobody uses, and after the same statements.
+    """
+    projects = await projects_with_clients(session)
+    seen = {project.id for project in projects}
+    for viewer in viewers:
+        seen &= await viewable(session, viewer, projects)
+    rows = await session.execute(
+        select(Client.id, ClientProject.project_id)
+        .join(ClientProject, ClientProject.client_id == Client.id)
+        .where(Client.key == key.strip().lower(), id_in(ClientProject.project_id, seen))
+    )
+    found = rows.tuples().all()
+    return (found[0][0], {project_id for _client, project_id in found}) if found else None
+
+
 def visible_clause(reader: User, project_ids: Collection[int]) -> ColumnElement[bool]:
     """The clients *reader* may see, who may view the clients of *project_ids* (:func:`viewable`)."""
     if sees_every_client(reader):

@@ -19,6 +19,7 @@ from specivo.conversations.models.passage import (
     Speaker,
 )
 from specivo.conversations.models.request import Request
+from specivo.conversations.models.search import PassageChunk, PassageEmbedding
 from specivo.conversations.models.source import ConnectCode, IngestBatch, Source
 
 __all__ = [
@@ -36,6 +37,8 @@ __all__ = [
     "NoticeText",
     "Passage",
     "PassageAttachment",
+    "PassageChunk",
+    "PassageEmbedding",
     "PassageReaction",
     "PassageRedaction",
     "PassageRevision",

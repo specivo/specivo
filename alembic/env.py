@@ -1,6 +1,7 @@
 """Alembic environment with async engine support."""
 
 import asyncio
+import re
 from logging.config import fileConfig
 
 from sqlalchemy import text
@@ -30,9 +31,13 @@ _MIGRATION_ONLY: dict[str, frozenset[str]] = {
     # and wiki page.
     "column": frozenset({"issues.search_vector", "wiki_contents.search_vector"}),
     # The HNSW index of each embedding model is on its partition of the vector tables,
-    # which the partition filter below skips with its indexes.
+    # which the partition filter below skips with its indexes. Those of the conversation
+    # embeddings are on the partitioned table (``_MODEL_INDEX`` below).
     "index": frozenset({"ix_issues_search_gin", "ix_wiki_contents_search_gin_current"}),
 }
+
+#: The HNSW index of an embedding model on ``conv.passage_embeddings``, made by the application.
+_MODEL_INDEX = re.compile(r"ix_passage_embeddings_m\d+_hnsw")
 
 #: The schemas the models live in: the core and the conversations (``specivo.conversations``).
 _SCHEMAS = frozenset({"public", "conv"})
@@ -61,6 +66,8 @@ def _include_object(obj, name, type_, reflected, compare_to) -> bool:
         return False
     if type_ == "column":
         name = f"{obj.table.name}.{name}"
+    if type_ == "index" and _MODEL_INDEX.fullmatch(name):
+        return False
     return name not in _MIGRATION_ONLY.get(type_, frozenset())
 
 

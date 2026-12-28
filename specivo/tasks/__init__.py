@@ -85,6 +85,8 @@ celery_app.config_from_object(
         "task_routes": {
             "specivo.tasks.embeddings.embed_search_sources": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.embeddings.backfill_model_embeddings": {"queue": EMBEDDING_QUEUE},
+            "specivo.tasks.embeddings.embed_conversation_chunks": {"queue": EMBEDDING_QUEUE},
+            "specivo.tasks.embeddings.embed_missing_conversation_chunks": {"queue": EMBEDDING_QUEUE},
             "specivo.tasks.media.probe_media_file": {"queue": MEDIA_QUEUE},
             "specivo.tasks.media.refresh_media_tools_report": {"queue": MEDIA_QUEUE},
         },
@@ -110,6 +112,12 @@ celery_app.config_from_object(
             "ensure-conversation-partitions": {
                 "task": "specivo.tasks.conversations.ensure_conversation_partitions",
                 "schedule": 86400,  # daily
+            },
+            # The search index of meetings and chats, then the embeddings a lost task left out
+            # (also queued at worker start).
+            "index-conversations": {
+                "task": "specivo.tasks.conversations.index_conversations",
+                "schedule": crontab(minute=50, hour=2),
             },
             "purge-wiki-trash": {
                 "task": "specivo.tasks.cleanup.purge_wiki_trash",

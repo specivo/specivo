@@ -17,6 +17,8 @@ and an ``embedding_model_drop_requested`` audit row) and queues the
    parents are never locked against searches. A lock that stays busy raises
    :class:`VectorStorageBusyError` and the task retries with a growing delay
    (:func:`retry_delay`); an interrupted detach is finished by the next try;
+   The vectors of conversation chunks share partitions with other models':
+   their index is dropped and the rows deleted, a partition at a time;
 4. deletes the model's row, marks the job done and audits the outcome
    (``embedding_model_dropped``, or ``embedding_model_drop_failed`` after
    the last try). The row is re-read ``FOR UPDATE`` first: a model made the
@@ -41,6 +43,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from specivo.conversations import api as conversations
 from specivo.core.exceptions import AppError
 from specivo.core.lock_namespaces import LockNamespace
 from specivo.core.locks import try_advisory_lock
@@ -265,6 +268,8 @@ async def run(engine: AsyncEngine, model_id: int, task_id: str | None) -> bool:
                 return await _refuse(session, run_, model_id, "embedding_model_is_default")
             await session.commit()
             dropped = await vectors.drop_model_storage_concurrently(engine, model_id)
+            if await conversations.forget_embedding_model(session, model_id):
+                dropped.append(conversations.EMBEDDINGS_TABLE)
             # Re-read under a row lock, in the transaction that deletes the row: the row cannot become
             # the default between this check and the delete.
             model = await session.scalar(select(EmbeddingModel).where(EmbeddingModel.id == model_id).with_for_update())

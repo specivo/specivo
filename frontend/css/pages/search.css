@@ -48,6 +48,7 @@
 .search-result.result-type-comment { border-left: 3px solid var(--sp-info); }
 .search-result.result-type-attachment { border-left: 3px solid var(--sp-text-muted); }
 .search-result.result-type-decision { border-left: 3px solid var(--sp-chart-7, #DB2777); }
+.search-result.result-type-passage { border-left: 3px solid var(--sp-chart-6, #0891B2); }
 .sp-search-decision-status { padding: 1px 6px; border-radius: 4px; background: var(--sp-bg-input); color: var(--sp-text-secondary); }
 .sp-search-decision-status--accepted { background: var(--sp-success-subtle); color: var(--sp-success-text); }
 .sp-search-decision-status--superseded,
@@ -56,6 +57,9 @@
 .result-type-icon { width: 18px; height: 18px; color: var(--sp-text-muted); flex-shrink: 0; }
 .result-title { font-size: var(--sp-font-size-md); font-weight: 600; color: var(--sp-text-accent); text-decoration: none; }
 .result-title:hover { text-decoration: underline; }
+/* A title with no page behind it (a chat): it must not look like a link */
+span.result-title { color: var(--sp-text-primary); }
+span.result-title:hover { text-decoration: none; }
 .result-subtitle { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-bottom: var(--sp-space-sm); display: flex; align-items: center; gap: var(--sp-space-sm); }
 .result-subtitle .project-key { font-family: var(--sp-font-mono); background: var(--sp-accent-subtle); color: var(--sp-text-secondary); padding: 1px 5px; border-radius: 3px; }
 .result-snippet { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); line-height: 1.6; }

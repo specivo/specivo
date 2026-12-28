@@ -1977,6 +1977,7 @@ grace period; see [Changing the model](semantic-search.md#changing-the-model). S
 | `VECTOR_INDEX_BUILD_MEMORY` | Memory of a model's vector index build (`maintenance_work_mem`), from `64MB` to `2047GB`, written like `512MB` or `1GB`. Default `256MB`. With parallel workers it must fit in the database container's `/dev/shm` (`DB_SHM_SIZE`), or the build fails. See [Building the index](semantic-search.md#building-the-index). |
 | `VECTOR_INDEX_BUILD_PARALLEL_WORKERS` | Extra processes a vector index build may use (`max_parallel_maintenance_workers`, 0 to 64). Default `0`. Workers need `/dev/shm` larger than the build memory in the database container: raise `DB_SHM_SIZE` first. |
 | `DB_SHM_SIZE` | Shared memory (`shm_size`) of the bundled `db` container, used by parallel index builds and parallel queries. Default `1g`. |
+| `CONVERSATION_EMBEDDINGS` | Which parts of meetings and chats get an embedding: `recent` (the last 12 months, the default), `all` or `off`. Keyword search covers all of them in any case. See [What gets indexed](semantic-search.md#what-gets-indexed). |
 | `SEARCH_SEMANTIC_MIN_SIMILARITY` | Minimum cosine similarity (-1 to 1) a chunk needs to count as a semantic match; in hybrid search it applies to matches found by meaning alone. Unset by default, which uses the model's own minimum (`0.82` for `multilingual-e5-small`); `-1` turns it off. See [Minimum similarity](semantic-search.md#minimum-similarity). |
 
 ### Where search queries are embedded {#query-embedding}
