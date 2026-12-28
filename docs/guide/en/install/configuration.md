@@ -1853,6 +1853,8 @@ messages in each, and a `confirm_phrase`. Look at these before you go on:
   person as an attendee are shown too, for this reason.
 - `merged_in` counts passages of somebody else that were merged into a passage of this person. Those words are erased
   with it.
+- `given_away` counts passages that were this person's until somebody gave them to another speaker. They are **not** erased,
+  because that is how a wrong speaker is corrected. If the words are the person's after all, set the speaker back first.
 - `replaced_history` counts entries in the change history of a transcript that a new import replaced. Nobody can say any
   more who said those words, so the text of all of them is erased, other people's too. A meeting that does not name the person at all any more, neither
   as a speaker nor as an attendee, is not found: its old history stays.
@@ -1875,7 +1877,7 @@ counts all of them. Clear the hold, then confirm again.
 
 A Celery worker does the rest in the background. If it is stopped, it goes on within ten minutes. From the
 confirmation on, nothing new from the accounts is stored, and until the erasure ends no legal hold can be set on
-the conversations it is about, and nobody can map a speaker or edit a transcript there. If the person asks not to be recorded meanwhile, they stay blocked afterwards.
+the conversations it is about, and nobody can map a speaker there, edit the transcript, or redact text. If the person asks not to be recorded meanwhile, they stay blocked afterwards.
 
 ### 3. Read the report
 
@@ -1890,6 +1892,8 @@ the counts, and for each conversation what a person should still look at. It hol
   person, a line of 20 characters or more that somebody else quoted is replaced too when the person said just the same.
 - `title_check` in the counts of a chat means that its title still has the person's name in it. Rename the chat by hand. A
   chat named exactly like the person is renamed for you, and the bot cannot bring the name back.
+- `given_away` lists the passages that were given to another speaker, as in the preview. Read them, and what was copied from
+  them, and edit them by hand if you have to.
 - `merged_into` lists transcript passages of other people that can hold the person's words since a merge. They are not
   changed, so edit them by hand.
 - `has_recording` marks a meeting whose recording may hold the person's voice. Specivo cannot cut one voice out, so

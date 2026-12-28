@@ -116,6 +116,7 @@ async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User
             passages=await _subjects.count(session, chat, found.get(chat.id, ())),
             unmapped_speakers=unmapped.get(chat.id, 0),
             merged_in=await _subjects.merged_in(session, chat, found.get(chat.id, ())),
+            given_away=len(await _subjects.given_away(session, chat, found.get(chat.id, ()))),
             replaced_history=await _erasure.replaced_history(session, chat),
             legal_hold=chat.legal_hold,
         )
@@ -294,6 +295,7 @@ async def _report(session: AsyncSession, request: conversations.ErasureRequest) 
                 counts=part.counts,
                 copies=[_copy_out(item, outcome, refs) for item, outcome in sorted(part.items.items())],
                 merged_into=part.merged_numbers,
+                given_away=part.given_away,
                 has_recording=chat.id in recorded,
             )
             for part, chat in parts

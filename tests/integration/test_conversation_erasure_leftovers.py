@@ -215,17 +215,48 @@ async def test_a_step_that_kills_the_worker_does_not_stop_the_others(
 async def test_nobody_is_mapped_while_the_erasure_runs(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
-    number = await meeting_with(client, world, ("Dana", f"The {MARK} price"))
+    number = await meeting_with(client, world, ("Dana", f"The {MARK} price"), ("Sam Lee", "Fine"))
     guest, other = await _guest(db_session, world), await _guest(db_session, world)
     assert (await _map(client, world, number, "Dana", guest)).status_code == 200
     body = await preview(client, world, external_participant_ids=[guest.id])
     assert (await confirm(client, world, body["id"])).status_code == 202
     url = f"{world.base}{number}/passages/1/"
     moved = await call(client, world, "author", "PATCH", url, json={"lock_version": 1, "speaker": "Somebody else"})
-    for refused in (moved, await _map(client, world, number, "Dana", other)):
+    split = await call(client, world, "author", "POST", f"{url}split/", json={"at": 4})
+    merged = await call(client, world, "author", "POST", f"{url}merge/", json={"force": True})
+    for refused in (moved, split, merged, await _map(client, world, number, "Dana", other)):
         assert (refused.status_code, refused.json()["errors"][0]["code"]) == (409, "erasure_running")
     await conversation_erasure.run(db_session)
     assert await tables_holding(db_session, MARK) == []
+
+
+async def test_passages_given_to_another_speaker_before_are_listed(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    cues = (("Dana", f"The {MARK} price is high"), ("Sam Lee", "Fine"), ("Dana", f"{MARK} two"), ("Dana", "Back again"))
+    number = await meeting_with(client, world, *cues)
+    guest = await _guest(db_session, world)
+    assert (await _map(client, world, number, "Dana", guest)).status_code == 200
+    passages = f"{world.base}{number}/passages/"
+    for passage, speaker, version in ((1, "Sam Lee", 1), (3, "Sam Lee", 1), (4, "Sam Lee", 1), (4, "Dana", 2)):
+        body = {"lock_version": version, "speaker": speaker}
+        resp = await call(client, world, "author", "PATCH", f"{passages}{passage}/", json=body)
+        assert resp.status_code == 200, resp.text
+    split = await call(client, world, "author", "POST", f"{passages}1/split/", json={"at": 12})
+    assert split.status_code == 200, split.text
+    gone = await call(client, world, "author", "DELETE", f"{passages}3/")
+    assert gone.status_code in (200, 204), gone.text
+    shown = await preview(client, world, external_participant_ids=[guest.id])
+    # Both halves of 1, and 3, whose text the history still has; 4 is theirs again.
+    assert shown["conversations"][0]["given_away"] == 3
+    done = await erase(client, db_session, world, external_participant_ids=[guest.id])
+    [part] = done["conversations"]
+    assert (part["given_away"], part["merged_into"]) == ([1, 3, 5], [])
+    chat = await meeting_row(db_session, world, number)
+    texts = await db_session.scalars(
+        select(Passage.text).where(Passage.conversation_id == chat.id).order_by(Passage.position)
+    )
+    assert texts.all() == [f"The {MARK}", "price is high", "Fine", "[erased]"]
 
 
 async def test_a_merged_passage_that_was_split_again_is_listed_with_both_parts(

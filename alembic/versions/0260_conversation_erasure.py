@@ -58,6 +58,7 @@ def upgrade() -> None:
         " counts JSONB NOT NULL DEFAULT '{}'::jsonb,"
         " items JSONB NOT NULL DEFAULT '{}'::jsonb,"
         " merged_numbers INTEGER[] NOT NULL DEFAULT '{}'::integer[],"
+        " given_away INTEGER[] NOT NULL DEFAULT '{}'::integer[],"
         " withholds BOOLEAN NOT NULL DEFAULT true,"
         " finished_at TIMESTAMPTZ,"
         " PRIMARY KEY (request_id, conversation_id))"

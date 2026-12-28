@@ -18,7 +18,9 @@
 What stays: that something was said, when, by "Erased person", and its number.
 Other people's messages are not changed, also where they name the person. A
 passage of somebody else into which the person's words were merged is listed
-(``merged_numbers``), since nobody can say which of its words are whose.
+(``merged_numbers``), since nobody can say which of its words are whose. So is
+one somebody gave to another speaker (``given_away``): that is how a wrong
+speaker is corrected, so the words are taken for the other one's.
 
 Locks, in this order: a meeting, its conversation, the request's row for it.
 :func:`confirm` and :func:`finish` lock the sources first, against ingest.
@@ -51,7 +53,6 @@ from specivo.conversations.models.passage import (
     ERASED_PERSON,
     ERASED_PLACEHOLDER,
     Passage,
-    PassageRedaction,
     PassageRevision,
     Speaker,
     normalize_label,
@@ -65,7 +66,6 @@ from specivo.conversations.services import (
     passage_hooks,
     purge,
     request_tracking,
-    transcript_redaction,
 )
 from specivo.conversations.services.conversation_service import lock_many
 from specivo.conversations.services.erasure_subject import Subject
@@ -331,6 +331,8 @@ async def close_part(session: AsyncSession, part: Part, actor: User) -> None:
         await purge.forget_names(session, chat, names, ERASED_PERSON)
         await _forget_speakers(session, part)
     await _forget_replaced(session, part, actor)
+    given = await erasure_subject.given_away(session, chat, part.speakers)
+    part.row.given_away = sorted({*part.row.given_away, *given})
     _forget_direct_chat(part, names)
     unmapped = await erasure_subject.unmapped(session, [chat.id])
     note(part, {"unmapped_speakers": unmapped.get(chat.id, 0) - part.row.counts.get("unmapped_speakers", 0)})
@@ -351,19 +353,9 @@ async def _forget_replaced(session: AsyncSession, part: Part, actor: User) -> No
 
 async def _note_merged(session: AsyncSession, part: Part) -> None:
     """The passages of others that can hold the person's words since a merge, and those split from them later."""
-    chat = part.conversation
-    merged = await erasure_subject.merged_away(session, chat, part.speakers)
-    if merged:
-        others = await session.scalars(
-            select(Passage.number).where(
-                Passage.kind == chat.kind,
-                Passage.conversation_id == chat.id,
-                values_in(Passage.number, await transcript_redaction.lineage_of(session, chat, merged)),
-                func.coalesce(Passage.speaker_id, 0).not_in([speaker.id for speaker in part.speakers]),
-                Passage.text != ERASED_PLACEHOLDER,
-            )
-        )
-        part.row.merged_numbers = sorted({*part.row.merged_numbers, *others})
+    merged = await erasure_subject.merged_away(session, part.conversation, part.speakers)
+    others = await erasure_subject.held_by_others(session, part.conversation, part.speakers, merged)
+    part.row.merged_numbers = sorted({*part.row.merged_numbers, *others})
 
 
 async def _forget_marks(session: AsyncSession, part: Part) -> None:
@@ -464,7 +456,7 @@ async def is_untouched(session: AsyncSession, part: Part) -> bool:
         return False
     known = [
         exists().where(model.kind == chat.kind, model.conversation_id == chat.id)
-        for model in (Passage, PassageRevision, PassageRedaction)
+        for model in (Passage, PassageRevision)
     ]
     return not await session.scalar(select(or_(*known, exists().where(Speaker.conversation_id == chat.id))))
 

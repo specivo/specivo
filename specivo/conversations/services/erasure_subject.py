@@ -29,11 +29,10 @@ from specivo.conversations.models.passage import (
     ERASED_PLACEHOLDER,
     STATE_DELETED,
     Passage,
-    PassageRedaction,
     PassageRevision,
     Speaker,
 )
-from specivo.conversations.services import purge
+from specivo.conversations.services import purge, transcript_redaction
 from specivo.core.sql_ids import id_in, values_in
 
 
@@ -188,16 +187,11 @@ def _with_words(conversation: Conversation, mine: Collection[Speaker]) -> tuple[
 
 def _more_than_text(conversation: Conversation) -> list[ColumnElement[bool]]:
     """What a passage has until it is erased. Its text proves nothing: anybody can write ``[erased]``."""
-    file, red, row, key = PassageAttachment, PassageRedaction, PassageRevision, MessageKey
+    file, row, key = PassageAttachment, PassageRevision, MessageKey
     here = conversation.kind, conversation.id
     return [
         exists().where(file.kind == here[0], file.passage_id == Passage.id),
-        exists().where(
-            red.kind == here[0],
-            red.conversation_id == here[1],
-            red.passage_number == Passage.number,
-            red.purged_at.is_(None),
-        ),
+        purge.has_hidden(conversation),
         exists().where(
             row.kind == here[0],
             row.conversation_id == here[1],
@@ -319,6 +313,51 @@ async def unmapped(session: AsyncSession, conversation_ids: Collection[int]) -> 
 async def merged_away(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> set[int]:
     """The numbers the person's passages had before they were merged into another."""
     return await _merges(session, conversation, mine)
+
+
+async def given_away(session: AsyncSession, conversation: Conversation, mine: Collection[Speaker]) -> set[int]:
+    """The passages that were the person's until an edit gave them to another speaker, who has their words now."""
+    row = PassageRevision
+    moved = await session.scalars(
+        select(row.passage_number).where(
+            row.kind == conversation.kind,
+            row.conversation_id == conversation.id,
+            row.action == "change_speaker",
+            id_in(row.old_speaker_id, [speaker.id for speaker in mine]),
+        )
+    )
+    return await held_by_others(session, conversation, mine, {number for number in moved if number is not None})
+
+
+async def held_by_others(
+    session: AsyncSession, conversation: Conversation, mine: Collection[Speaker], numbers: Collection[int]
+) -> set[int]:
+    """Whatever shares words with passages *numbers* and is not the person's: stored, or deleted and in the history."""
+    if not numbers:
+        return set()
+    lineage = await transcript_redaction.lineage_of(session, conversation, numbers)
+    ids = [speaker.id for speaker in mine]
+    live = await session.scalars(
+        select(Passage.number).where(
+            Passage.kind == conversation.kind,
+            Passage.conversation_id == conversation.id,
+            values_in(Passage.number, lineage),
+            func.coalesce(Passage.speaker_id, 0).not_in(ids),
+            Passage.text != ERASED_PLACEHOLDER,
+        )
+    )
+    row = PassageRevision
+    deleted = await session.scalars(
+        select(row.passage_number).where(
+            row.kind == conversation.kind,
+            row.conversation_id == conversation.id,
+            row.action == "delete",
+            values_in(row.passage_number, lineage),
+            func.coalesce(row.old_speaker_id, 0).not_in(ids),
+            row.old_text != ERASED_PLACEHOLDER,
+        )
+    )
+    return {number for number in (*live, *deleted) if number is not None}
 
 
 async def _merges(

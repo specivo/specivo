@@ -31,7 +31,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, ScalarSelect, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, ScalarSelect, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 
@@ -244,6 +244,16 @@ def has_text(placeholder: str) -> ColumnElement[bool]:
     row = PassageRevision
     details = [row.details[key].astext != placeholder for key in REVISION_TEXT_DETAIL_KEYS]
     return or_(row.old_text != placeholder, row.new_text != placeholder, *details)
+
+
+def has_hidden(conversation: Conversation) -> ColumnElement[bool]:
+    """Passages of the conversation with a redaction whose words are still kept."""
+    return exists().where(
+        PassageRedaction.kind == conversation.kind,
+        PassageRedaction.conversation_id == conversation.id,
+        PassageRedaction.passage_number == Passage.number,
+        PassageRedaction.purged_at.is_(None),
+    )
 
 
 def _of_replaced(conversation: Conversation) -> tuple[ColumnElement[bool], ...]:

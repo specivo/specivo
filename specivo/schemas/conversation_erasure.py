@@ -80,6 +80,10 @@ class ErasurePreviewConversation(ErasureConversationRef):
     merged_in: int = Field(
         description="Passages of somebody else that were merged into the person's: those words are erased with them"
     )
+    given_away: int = Field(
+        description="Passages that were the person's until somebody gave them to another speaker. They are not erased: "
+        "give back what is the person's before you confirm"
+    )
     replaced_history: int = Field(
         description="Entries in the change history of a transcript that a new import replaced. Nobody can say any more "
         "who said these words, so the text of all of them is erased"
@@ -133,6 +137,9 @@ class ErasureReportConversation(ErasureConversationRef):
     copies: list[ErasureCopyOut]
     merged_into: list[int] = Field(
         description="Passages of other people that hold words of the person since a merge; not changed"
+    )
+    given_away: list[int] = Field(
+        description="Passages somebody gave from the person to another speaker before; not changed"
     )
     has_recording: bool = Field(description="A recording may hold the person's voice; it was not changed")
 

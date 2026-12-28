@@ -109,6 +109,10 @@ class ErasureConversation(Base):
     merged_numbers: Mapped[list[int]] = mapped_column(
         ARRAY(Integer), nullable=False, default=list, server_default=text("'{}'::integer[]")
     )
+    #: Passages that were the person's until somebody gave them to another speaker.
+    given_away: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), nullable=False, default=list, server_default=text("'{}'::integer[]")
+    )
     #: No transcript is imported and the recording is not for everybody; false where nothing was said or recorded.
     withholds: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
