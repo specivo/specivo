@@ -21,21 +21,25 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from sqlalchemy import select
+
 from specivo.conversations import api as conversations
 from specivo.conversations.schemas.chat_people import AccountSourceOut, ChatPersonIn, ChatPersonOut
 from specivo.conversations.schemas.conversation import ConversationListItem, MemberIn, MemberOut, MembersReplace
 from specivo.core.exceptions import ValidationError
 from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
+from specivo.models.user import User
 from specivo.schemas.chat_request import ChatLinkOut
 from specivo.services import chat_links
 from specivo.services.meeting_speaker_pages import PersonChoice, mapping_from_token, project_people
+from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from specivo.models.project import Project
-    from specivo.models.user import User
 
 #: Messages of one window.
 PAGE_SIZE = 50
@@ -84,6 +88,24 @@ async def list_rows(
     return [
         ChatRow(item, sources.get(chat.id), waiting.get(chat.id, 0)) for chat, item in zip(chats, items, strict=True)
     ], total
+
+
+async def connectable_sources(session: AsyncSession, project: Project) -> list[AccountSourceOut]:
+    """The sources whose bot may send messages to *project*: only through these can a chat be connected.
+
+    The names of the others are for administrators.
+    """
+    active = await conversations.chat_facts.active_sources(session)
+    bots = {
+        user.id: user
+        for user in await session.scalars(select(User).where(id_in(User.id, {account for _s, account in active})))
+    }
+    allowed = {
+        account
+        for account, bot in bots.items()
+        if bot.status == "active" and await check_permission(bot, project.id, Permission.INGEST_CONVERSATIONS, session)
+    }
+    return [source for source, account in active if account in allowed]
 
 
 async def messages(

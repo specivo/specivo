@@ -8,12 +8,12 @@
     {{ dialog_head("sp-connect", _("Connect a chat")) }}
     {% if not sources %}
     <div class="sp-import-body" data-testid="connect-no-source">
-      <p>{% trans %}No bot is set up on this instance, so there is nothing to connect a chat with yet.{% endtrans %}</p>
+      <p>{% trans %}No bot works in this project, so there is nothing to connect a chat with yet.{% endtrans %}</p>
       {% if user.is_admin %}
-      <p>{% trans %}Register the bot as a chat source first. It is done through the API: see "Chat sources" in the user guide.{% endtrans %}</p>
+      <p>{% trans %}Register the bot as a chat source and give its account a role in the project that may send messages. See "Chat sources" in the user guide.{% endtrans %}</p>
       <p><a href="{{ base }}/admin/">{% trans %}Open the administration{% endtrans %}</a></p>
       {% else %}
-      <p>{% trans %}Ask an administrator of this instance to add a chat source.{% endtrans %}</p>
+      <p>{% trans %}Ask an administrator of this instance to add a bot to the project.{% endtrans %}</p>
       {% endif %}
     </div>
     <footer class="sp-import-footer"><button type="button" class="sp-btn sp-btn-ghost" data-close-modal="sp-connect">{% trans %}Close{% endtrans %}</button></footer>

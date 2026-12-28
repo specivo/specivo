@@ -63,10 +63,13 @@ async def sources_of(session: AsyncSession, chats: Iterable[Conversation]) -> di
     return {chat_id: found[source_id] for chat_id, source_id in named.items() if source_id in found}
 
 
-async def active_sources(session: AsyncSession) -> list[AccountSourceOut]:
-    """The sources a chat can be connected through now, by name: what a person who connects one has to know."""
+async def active_sources(session: AsyncSession) -> list[tuple[AccountSourceOut, int]]:
+    """Every source of the instance that takes messages, by name, with its service account.
+
+    Not a read check: the caller keeps to those that work in a project of the reader.
+    """
     rows = await session.scalars(select(Source).where(Source.status == SOURCE_ACTIVE).order_by(Source.name, Source.id))
-    return [_source_out(row) for row in rows]
+    return [(_source_out(row), row.service_account_id) for row in rows if row.service_account_id is not None]
 
 
 def _source_out(source: Source) -> AccountSourceOut:

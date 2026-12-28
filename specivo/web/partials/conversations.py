@@ -208,7 +208,7 @@ async def connect_code(
         if exc.status_code == 404:
             raise
         return render(request, "pages/conversations/_connect_code.html", {**context, "error": exc.message})
-    context["sources"] = await conversations.chat_facts.active_sources(db)
+    context["sources"] = await chat_pages.connectable_sources(db, project)
     return render(request, "pages/conversations/_connect_code.html", context)
 
 

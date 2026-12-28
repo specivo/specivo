@@ -92,10 +92,12 @@ def _list_filters(
     )
 
 
-async def _client_chip(db: AsyncSession, project: Project, client_id: int | None, kept: str) -> dict[str, Any] | None:
+async def _client_chip(
+    db: AsyncSession, user: User, project: Project, client_id: int | None, kept: str
+) -> dict[str, Any] | None:
     if client_id is None:
         return None
-    known = (await client_access.client_refs(db, project.id, {client_id})).get(client_id)
+    known = await client_access.named_to(db, user, project, client_id)
     return {
         "value": client_id,
         "label": known.name if known is not None else _("Unknown client"),
@@ -135,11 +137,11 @@ async def conversation_list(
             "filters": filters,
             "filter_query": query,
             "filtered": bool(query),
-            "client_chip": await _client_chip(db, project, filters.client_id, _list_query(filters, client=False)),
+            "client_chip": await _client_chip(db, user, project, filters.client_id, _list_query(filters, client=False)),
             "statuses": STATUSES,
             "rights": rights,
             "source_label": source_label,
-            "sources": await conversations.chat_facts.active_sources(db) if rights.manage else [],
+            "sources": await chat_pages.connectable_sources(db, project) if rights.manage else [],
         },
     )
 
@@ -177,8 +179,9 @@ async def _settings(
 ) -> dict[str, Any]:
     form = form or settings_of(out)
     client_id = posted_id(form.client_id)
-    known = await client_access.client_refs(page.db, page.project.id, {client_id}) if client_id else {}
-    client = known.get(client_id or 0)
+    client = None
+    if client_id is not None:
+        client = await client_access.choosable(page.db, page.user, page.project.id, client_id, page.chat.client_id)
     return {
         "form": form,
         "client_choice": {"id": client.id, "name": client.name, "note": ""} if client is not None else None,

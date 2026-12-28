@@ -15,6 +15,7 @@
 .sp-chat-warning { border-left-color: var(--sp-warning-border); background: var(--sp-warning-subtle); }
 .sp-chat-layout { grid-template-columns: minmax(0, 1fr) 20rem; }
 .sp-chat { min-width: 0; }
+.sp-chat .sp-btn[hidden] { display: none; }
 /* Column-reverse with one child: the region opens at its last message without a script, and stays where the
    reader is when older messages are put before. A window that starts at its first message opens there. */
 .sp-chat-scroll {
