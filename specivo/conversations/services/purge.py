@@ -31,9 +31,9 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, ScalarSelect, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from specivo.conversations.models.conversation import KIND_CHAT, Conversation, MessageKey
 from specivo.conversations.models.excerpt import Excerpt, ExcerptPart
@@ -253,18 +253,23 @@ def _of_replaced(conversation: Conversation) -> tuple[ColumnElement[bool], ...]:
     not use: nothing says any more who said what these rows hold.
     """
     imports = aliased(PassageRevision)
-    last = (
-        select(func.max(imports.seq))
-        .where(
-            imports.kind == conversation.kind,
-            imports.conversation_id == conversation.id,
-            imports.action == ACTION_IMPORT,
-            imports.details["mode"].astext == "replace",
+
+    def of_last(value: ColumnElement[int] | InstrumentedAttribute[int]) -> ScalarSelect[int]:
+        return (
+            select(func.max(value))
+            .where(
+                imports.kind == conversation.kind,
+                imports.conversation_id == conversation.id,
+                imports.action == ACTION_IMPORT,
+                imports.details["mode"].astext == "replace",
+            )
+            .scalar_subquery()
         )
-        .scalar_subquery()
-    )
+
     row = PassageRevision
-    return row.kind == conversation.kind, row.conversation_id == conversation.id, row.seq < last
+    # A later row can be about a replaced passage too: undoing its redaction shows the words again.
+    before = row.seq < of_last(imports.seq), row.passage_number < of_last(imports.details["first_number"].as_integer())
+    return row.kind == conversation.kind, row.conversation_id == conversation.id, or_(*before)
 
 
 async def count_replaced(session: AsyncSession, conversation: Conversation, placeholder: str) -> int:

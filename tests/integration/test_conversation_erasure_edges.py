@@ -350,7 +350,7 @@ async def test_only_a_meeting_still_to_come_can_be_transcribed_later(
     if not changed:
         files = {"file": ("call.vtt", b"WEBVTT\n\n00:00.000 --> 00:02.000\n<v Alex Kim>Hello</v>\n", "text/vtt")}
         resp = await call(client, world, "author", "POST", f"{world.base}{number}/transcript/", files=files)
-        assert resp.status_code == (201 if allowed else 409), resp.text
+        assert resp.status_code == (201 if allowed else 403), resp.text
 
 
 async def test_a_transcript_deleted_by_hand_is_not_imported_again(

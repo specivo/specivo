@@ -1854,7 +1854,8 @@ messages in each, and a `confirm_phrase`. Look at these before you go on:
 - `merged_in` counts passages of somebody else that were merged into a passage of this person. Those words are erased
   with it.
 - `replaced_history` counts entries in the change history of a transcript that a new import replaced. Nobody can say any
-  more who said those words, so the text of all of them is erased, other people's too.
+  more who said those words, so the text of all of them is erased, other people's too. A meeting that does not name the person at all any more, neither
+  as a speaker nor as an attendee, is not found: its old history stays.
 - `legal_hold` on a conversation means that the erasure will be refused.
 
 With `block`, Specivo also stores nothing that the accounts send later: such messages are answered
@@ -1874,7 +1875,7 @@ counts all of them. Clear the hold, then confirm again.
 
 A Celery worker does the rest in the background. If it is stopped, it goes on within ten minutes. From the
 confirmation on, nothing new from the accounts is stored, and until the erasure ends no legal hold can be set on
-the conversations it is about, and no speaker there can be mapped. If the person asks not to be recorded meanwhile, they stay blocked afterwards.
+the conversations it is about, and nobody can map a speaker or edit a transcript there. If the person asks not to be recorded meanwhile, they stay blocked afterwards.
 
 ### 3. Read the report
 

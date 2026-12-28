@@ -312,6 +312,8 @@ async def erase(session: AsyncSession, part: Part, numbers: Collection[int], act
         await request_tracking.follow_deleted(session, chat, changed)
     note(part, {"passages": len(changed)})
     await session.flush()
+    if set(await next_numbers(session, part)) == set(numbers):
+        raise RuntimeError("the passages are still to be erased")  # counted as a failed try, never an endless run
 
 
 def note(part: Part, counts: Mapping[str, int]) -> None:
@@ -427,7 +429,8 @@ def _forget_direct_chat(part: Part, names: set[str]) -> None:
     if theirs or sent in names:
         # The bot sends the name again with the next facts: from now on its title is not taken.
         chat.source_facts = {**chat.source_facts, "title": ERASED_PERSON, FACT_TITLE_ERASED: True}
-    elif any(name.casefold() in str(value).casefold() for name in names for value in (title, sent) if value):
+    shown = [str(value).casefold() for value in (chat.title, chat.source_facts.get("title")) if value]
+    if any(name.casefold() in value for name in names for value in shown):
         note(part, {"title_check": 1})
     if theirs:
         chat.external_chat_id, chat.cursors, chat.status = None, {}, STATUS_ARCHIVED

@@ -192,6 +192,8 @@ class ErasedWords:
             plain = flat.plain
             if any(plain[i : i + TRACE] in runs for i in range(len(plain) - TRACE + 1)):
                 return True
+            if plain in self._pieces:  # all of it, however short: a copy, or somebody who said the same
+                return True
             if any(piece in plain for piece in short) or not self._short[1].isdisjoint(_WORDS.findall(plain)):
                 return True
         return any(self._in_quote(flat.plain, cut) for flats, cut in _quote_lines(text) for flat in flats)

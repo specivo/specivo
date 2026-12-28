@@ -123,7 +123,8 @@ def test_backslashes_that_were_said(said: str) -> None:
         ("Is that ok?", False),
         ("We go on Monday", False),
         ('It is "No way"', True),
-        ("Yes", False),
+        ("Yes.", True),
+        ("Yes, on Monday", False),
         (None, False),
     ],
 )

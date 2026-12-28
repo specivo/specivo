@@ -14,8 +14,9 @@ from specivo.conversations.models.passage import Passage
 from specivo.models.meeting import ExternalParticipant
 from specivo.services import conversation_erasure, erased_copies
 from specivo.testing.no_ai import AiGuard
+from tests.integration.browser_session import browser_headers
 from tests.integration.conversation_search_world import meeting_row, meeting_with
-from tests.integration.erasure_world import account, confirm, erase, preview, report, tables_holding
+from tests.integration.erasure_world import account, admin_headers, confirm, erase, preview, report, tables_holding
 from tests.integration.ingest_world import chat_url, conversation_of, message, sent
 from tests.integration.meeting_world import World, call, forget_audit_throttle
 from tests.integration.request_world import build_request_world, with_staff
@@ -88,6 +89,44 @@ async def test_the_history_of_a_replaced_transcript_loses_its_words(
     assert await tables_holding(db_session, MARK) == []
     assert shown["conversations"][0]["replaced_history"] >= 1
     assert done["conversations"][0]["counts"]["replaced_history"] >= 1
+
+
+async def test_a_redaction_undone_after_the_replacement_leaves_nothing(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    number = await meeting_with(client, world, ("Dana", f"The {MARK} price"), ("Sam Lee", "Fine"))
+    author = await browser_headers(client, world.user("author").login)
+    hidden = await client.post(f"{world.base}{number}/passages/1/redact/", json={}, headers=author)
+    assert hidden.status_code == 200, hidden.text
+    admin = await admin_headers(client, world)
+    files = {"file": ("new.vtt", b"WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Dana>New words</v>\n", "text/vtt")}
+    data = {"mode": "replace", "force_redactions": "true"}
+    again = await client.post(f"{world.base}{number}/transcript/", data=data, files=files, headers=admin)
+    assert again.status_code == 201, again.text
+    url = f"{world.base}{number}/redactions/"
+    [item] = (await client.get(url, headers=admin)).json()["items"]
+    body = {"confirm": True, "unplaced": "shown"}
+    undone = await client.post(f"{url}{item['id']}/undo/", json=body, headers=admin)
+    assert undone.status_code == 200, undone.text
+    assert "conv.passage_revisions" in await tables_holding(db_session, MARK)
+    guest = await _guest(db_session, world)
+    assert (await _map(client, world, number, "Dana", guest)).status_code == 200
+    await erase(client, db_session, world, external_participant_ids=[guest.id])
+    assert await tables_holding(db_session, MARK) == []
+
+
+async def test_a_chat_title_with_the_name_in_it_is_to_be_checked(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    sender = {"external_user_id": "777", "display_name": "Dana Reed"}
+    await sent(client, world, source, message("m1", "Hello", minute=1, sender=sender))
+    chat = await conversation_of(db_session, source)
+    assert chat is not None
+    values = {"title": "VIP Dana Reed", "source_facts": {"title": "Dana Reed", "type": "im"}}
+    await db_session.execute(update(Conversation).where(Conversation.id == chat.id).values(**values))
+    await db_session.commit()
+    done = await erase(client, db_session, world, accounts=[account(source, "777")])
+    assert done["conversations"][0]["counts"]["title_check"] == 1
 
 
 async def test_a_passage_that_says_erased_itself_is_erased(
@@ -181,8 +220,10 @@ async def test_nobody_is_mapped_while_the_erasure_runs(
     assert (await _map(client, world, number, "Dana", guest)).status_code == 200
     body = await preview(client, world, external_participant_ids=[guest.id])
     assert (await confirm(client, world, body["id"])).status_code == 202
-    refused = await _map(client, world, number, "Dana", other)
-    assert (refused.status_code, refused.json()["errors"][0]["code"]) == (409, "erasure_running")
+    url = f"{world.base}{number}/passages/1/"
+    moved = await call(client, world, "author", "PATCH", url, json={"lock_version": 1, "speaker": "Somebody else"})
+    for refused in (moved, await _map(client, world, number, "Dana", other)):
+        assert (refused.status_code, refused.json()["errors"][0]["code"]) == (409, "erasure_running")
     await conversation_erasure.run(db_session)
     assert await tables_holding(db_session, MARK) == []
 
