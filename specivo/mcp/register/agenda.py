@@ -43,7 +43,8 @@ async def specivo_agenda(
             description=(
                 "me (default: your assigned issues, versions and sprints of their projects, recurring tasks "
                 "assigned to you, meetings you take part in, requests you are responsible for), "
-                "project:KEY (items you may see) or user:<login> (another person, limited to what you may see)."
+                "project:KEY (items you may see) or user:<login> (another person, limited to what you may see; "
+                "no requests)."
             ),
             max_length=MAX_SCOPE_CHARS,
         ),

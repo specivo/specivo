@@ -333,7 +333,9 @@ class CalendarFeedService:
         if data.kinds is not None or data.issue_span is not None:
             current = FeedOptions.from_stored(feed.options)
             feed.options = FeedOptions(
-                kinds=parse_feed_kinds(data.kinds) if data.kinds is not None else current.kinds,
+                kinds=current.kinds
+                if data.kinds is None
+                else parse_feed_kinds(data.kinds, default=new_feed_kinds(feed.scope)),
                 issue_span=data.issue_span or current.issue_span,
             ).stored()
         await session.flush()

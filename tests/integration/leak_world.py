@@ -575,7 +575,7 @@ async def build_canary_world(
     # A feed for every reader who is someone of their own (a limited key is a way in, not a reader of feeds).
     feeds = {}
     for name in sorted({r.who for r in READERS if r.who is not None} - {"participant_scoped", "admin_scoped"}):
-        _feed, token = await make_feed(db, w.user(name), kinds=["meetings"])
+        _feed, token = await make_feed(db, w.user(name), kinds=["meetings", "requests"])
         feeds[name] = token
     for name, account_status in SWITCHED_OFF.items():
         w.user(name).status = account_status

@@ -188,6 +188,17 @@ async def test_rename_and_change_what_is_included(
     assert bad.status_code == 422
 
 
+async def test_an_empty_list_gives_a_project_feed_its_defaults_without_requests(
+    client: AsyncClient, db_session: AsyncSession, cw: CalendarWorld
+) -> None:
+    body = {"name": "Team", "scope": "project", "project": cw.home.key, "kinds": ["issues"]}
+    created = await client.post(URL, json=body, headers=auth(cw.alex))
+    assert created.status_code == 201, created.text
+    resp = await client.patch(f"{URL}{created.json()['id']}/", json={"kinds": []}, headers=auth(cw.alex))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["kinds"] == ["issues", "meetings", "recurring", "sprints", "versions"]
+
+
 async def test_revoke_and_rotate_kill_the_old_url(
     client: AsyncClient, db_session: AsyncSession, cw: CalendarWorld
 ) -> None:
