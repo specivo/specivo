@@ -25,7 +25,7 @@ from specivo.models.issue_mirror import MirroredIssue
 from specivo.models.lookups import IssuePriority, IssueStatus, Tracker
 from specivo.models.member import Member, MemberRole
 from specivo.models.passage_link import PassageLink
-from specivo.models.project import Project
+from specivo.models.project import Project, ProjectKeyRefreshRequest
 from specivo.models.relation import IssueRelation
 from specivo.models.repository import RepositoryIntegration
 from specivo.models.role import Role
@@ -559,7 +559,12 @@ async def test_purge_commits_batches_and_resumes_after_interruption(
             if mail_id is not None:
                 await session.execute(delete(InboundMessage).where(InboundMessage.id == mail_id))
             for project in (target, neighbour):
-                if project is not None and (row := await session.get(Project, project.id)) is not None:
+                if project is None:
+                    continue
+                await session.execute(
+                    delete(ProjectKeyRefreshRequest).where(ProjectKeyRefreshRequest.project_id == project.id)
+                )
+                if (row := await session.get(Project, project.id)) is not None:
                     await clean_conversations(session, project.id)
                     await session.delete(row)
             if actor is not None:

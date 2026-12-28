@@ -31,6 +31,7 @@ from specivo.testing.conftest_base import only_own_audit_rows
 from tests.factories.meeting import conversation_id_of
 from tests.fixtures import meeting_media as samples
 from tests.integration.meeting_world import World, add_issue, build_world, call, create_meeting, forget_audit_throttle
+from tests.integration.project_purge_helpers import run_batches
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
 
@@ -822,5 +823,6 @@ async def test_deleting_the_project_removes_its_recordings(
     attachment_id = uploaded.json()["media"]["attachment_id"]
     resp = await call(client, world, "admin", "DELETE", f"/api/v1/projects/{world.project.key}/")
     assert resp.status_code == 204, resp.text
+    await run_batches(db_session, world.project.id)
     assert _files(upload_dir) == []
-    assert await db_session.get(Attachment, attachment_id) is None
+    assert await db_session.get(Attachment, attachment_id, populate_existing=True) is None
