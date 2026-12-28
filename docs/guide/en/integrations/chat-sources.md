@@ -359,7 +359,7 @@ The answer is 200 with one result per event, in the same order:
 | `updated` | A higher version replaced the message, or the deletion, reaction, member or notice event was applied |
 | `duplicate` | This is stored already. Nothing changed |
 | `stale` | Something newer is stored already. Nothing changed |
-| `dropped` | Not stored. `reason` is `too_old_for_retention`, `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, `before_notice` (written before the chat was [told that it is recorded](#the-recording-notice)), or `unknown_message` (a reaction to a message Specivo does not have) |
+| `dropped` | Not stored. `reason` is `too_old_for_retention` (older than the [chat is kept](../install/configuration.md#conversation-retention)), `redacted` (somebody hid text in this message, so it takes no edit), `deleted`, `expired`, `before_notice` (written before the chat was [told that it is recorded](#the-recording-notice)), or `unknown_message` (a reaction to a message Specivo does not have) |
 | `paused` | Not stored, because the chat or its source is paused, the chat is archived, or it has no recording notice yet; `reason` says which. Keep the event, do not move the cursor past it, and send it again later. For an archived chat [you need not wait](#while-a-chat-or-its-source-is-paused) |
 | `invalid` | The event is wrong; `errors` names the fields. The other events are stored. Unknown fields count as wrong |
 
@@ -431,6 +431,9 @@ any more, because they could bring the hidden words back.
   message keeps its number, time and sender, and answers to it stay.
 - `hide`: the message reads `[redacted]`. A signed-in administrator of the project or of Specivo can
   still read the text in the history of what was hidden.
+
+While the chat has a [legal hold](../install/configuration.md#legal-hold), the message is only hidden,
+whatever the setting says.
 
 **A person with Manage conversations** can delete a message in Specivo, always for good, whatever the
 source's setting. If somebody hid text in the message, only an administrator of the project or of

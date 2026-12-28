@@ -19,7 +19,8 @@ Recording a chat is processing of personal data. Before you connect one, decide:
 - **On what legal basis you record.** Often that is a contract or a legitimate interest. In some places
   you need each person's consent. The law of the participants' countries can apply as well as yours.
 - **How the people in the chat are told**, also those who join later.
-- **How long you keep the messages.**
+- **How long you keep the messages.** Specivo [deletes chats after 24 months](configuration.md#conversation-retention)
+  unless you set another time.
 - **Who answers** when somebody asks what is stored about them or wants it removed.
 - **Whether anything leaves your server.** If your bot turns voice messages into text with a service, the
   audio goes to that service.

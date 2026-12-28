@@ -92,6 +92,7 @@ docker compose up -d
 | `WIKI_TRASH_RETENTION_DAYS` | Days a deleted wiki page stays in the [wiki trash](../wiki/history-linking.md#delete-and-restore) before the worker deletes it for good, once a day, with its history, comments and attachments. Default `90`. `0` keeps the trash forever. |
 | `NOTIFICATION_RETENTION_DAYS` | Days after their last event that read or done [notifications](../notifications/index.md#how-long-notifications-are-kept) are deleted, once a day. Unread ones are kept twice as long. Default `90`. `0` keeps everything. |
 | `AGENT_ACTIVITY_RETENTION_DAYS` | Days the [work activity](../ai-agents/reporting-ai-usage.md#work-activity) that the ai-usage reporter sends is kept, counted by its UTC day; older records are deleted once a day, and the ingest refuses records that old (`expired`). Usage entries, costs, measured time and agent sessions are kept: an older session no longer shows files, lines, tests or the timeline of its work, and loses its subagent rows when it is next rebuilt. Each run that deletes rows is audited as `agent_activity_purged`. Default `400`, the oldest day the ingest accepts anyway. `0` keeps everything; otherwise at least `30` (Specivo does not start with 1 to 29). |
+| `CONVERSATION_RETENTION_CHAT_MONTHS` / `CONVERSATION_RETENTION_EMAIL_MONTHS` / `CONVERSATION_RETENTION_MEETING_MONTHS` | Whole months the text of chats, e-mail conversations and meeting transcripts is kept before the current month; older months are deleted for good, once a day. Defaults `24`, `36` and `0` (`0` keeps everything). See [How long conversations are kept](#conversation-retention). |
 | `CREDENTIAL_AUDIT_RETENTION_MONTHS` | Whole months of the credential audit trail to keep before the current one: the record of every short-lived credential the credential broker issued to an agent for an external system (GitHub, GitLab) and of every revocation. Older rows are deleted once a day; the credentials themselves are not touched. Counted like `AUDIT_LOG_RETENTION_MONTHS` (in UTC): with `24`, on 18 December 2026 the oldest kept day is 1 December 2024. Each run that deletes rows is audited as `credential_audit_purged`. Default `24`. `0` keeps everything; the shortest other value, `1`, still keeps the current month and the whole month before it. |
 | `SEARCH_IMPRESSIONS_ENABLED` | Whether searches store their impressions: for each search by a signed-in person or agent (web page, REST, MCP), the refs, ranks and scores of the page it returned and the embedding model that ranked it, under the id of the search's `search_query` audit row (which alone holds the query text). No titles, snippets or query text are stored. A private project stores none unless its `search_impressions` project setting is `true`; a public one stores unless it is `false`. Only the offline replay (`make eval-search`) and an agent's [evidence trail](../ai-agents/capabilities.md#how-this-was-written-the-evidence-trail) (which issues a search returned and the agent then read) read them. Default `true`; `false` stores none. |
 | `SEARCH_IMPRESSION_RETENTION_DAYS` | Days search impressions are kept; older rows are deleted once a day, and each run that deletes rows is audited as `search_impressions_purged`. The query texts stay in the audit log under `AUDIT_LOG_RETENTION_MONTHS`. Default `90`, from `1` to `730`: there is no "keep everything", since impressions say what each person searched for. The shorter of this and `AUDIT_LOG_RETENTION_MONTHS` is also how far back an agent's evidence trail reaches. |
@@ -1727,6 +1728,87 @@ Content-Security-Policy and `Cross-Origin-Resource-Policy: same-origin`. What th
 
 Only let people you trust upload recordings to projects whose readers you cannot vouch for, or
 convert recordings before you upload them. Admin, Settings, **Meeting recordings** says the same.
+
+## How long conversations are kept {#conversation-retention}
+
+Chats are kept for 24 months, e-mail conversations for 36, and meeting transcripts for good. Three
+settings change that, each in whole months before the current one, counted in UTC:
+`CONVERSATION_RETENTION_CHAT_MONTHS`, `CONVERSATION_RETENTION_EMAIL_MONTHS` and
+`CONVERSATION_RETENTION_MEETING_MONTHS`. With `24`, a run on 28 December 2026 deletes everything
+before 1 December 2024. `0` keeps everything. Restart the API and the workers after a change.
+
+`celery-beat` starts the run every day at 03:20 UTC. For good, with no trash, it deletes:
+
+- the messages or the transcript, with their history, hidden text, attachments' text, reactions,
+  search index and embeddings;
+- [requests of clients](../integrations/client-requests.md) that ended before then;
+- links from those messages to issues and wiki pages.
+
+Issues, wiki pages and meetings stay. So do the chat itself with its title, its members and the names
+of its senders, words that somebody copied from a conversation into an issue, and a meeting's summary,
+decisions and action items. Suggestions made from an expired
+transcript that nobody accepted are deleted. Recordings have their own setting, see
+[Meeting recordings](#meeting-recordings).
+
+The age of a message is the time it was sent. The age of a transcript is the meeting's time when the
+transcript was imported; moving the meeting to another date later does not change it.
+
+An expired message does not come back: when a bot sends it again, also as chat history, it is
+answered `dropped` with `too_old_for_retention`. The transcript of a meeting older than transcripts
+are kept is refused with the same code. **Raise the chat setting before you import a chat history
+that is older than it.** Raising it later brings nothing back, and conversations that already lost
+messages still refuse older ones.
+
+### Fewer days for a project or a chat
+
+A project or a single chat can keep its messages for fewer days, never for longer than the instance.
+For a project the limit is the shorter of the chat and the e-mail setting:
+
+- **Project:** `PATCH /api/v1/projects/{key}/` with `{"conversation_retention_days": 90}`, by
+  somebody who may manage the project. A shorter time than before also needs **Delete
+  conversations**, because it deletes messages. It counts for all chats and e-mail conversations of
+  the project, also those only their members can open, and not for its meetings.
+- **Chat:** `PATCH /api/v1/projects/{key}/conversations/chat/{number}/` with
+  `conversation_retention_days` and the chat's `lock_version`, by somebody who may manage
+  conversations. A shorter time also needs **Delete conversations**.
+
+`null` removes the limit. If several apply, the shortest wins. The next run deletes what is older.
+
+### Keep a conversation: legal hold {#legal-hold}
+
+A legal hold keeps a conversation whatever the settings say:
+
+```
+PUT    /api/v1/projects/{key}/conversations/chat/{number}/legal-hold/
+DELETE /api/v1/projects/{key}/conversations/chat/{number}/legal-hold/
+```
+
+For a meeting's transcript the path is `/api/v1/projects/{key}/meetings/{number}/legal-hold/`. It
+needs the permission **Manage project**, and the conversation has to be one you can open. While the
+hold is on:
+
+- the chat or the meeting cannot be deleted, a transcript cannot be replaced, and nobody can delete a
+  chat message here (409);
+- a message deleted in the chat app is only hidden, also when the source is set to `purge`:
+  administrators can still read it. Edits keep the old text in the history.
+
+A hold does not stop an administrator from deleting the whole project or purging hidden text, it does
+not stop edits of a transcript (the history keeps the old text), and it does not keep the recording of
+a meeting, which has its [own retention](#meeting-recordings). Other conversations of the same
+month expire as usual. After you clear the hold, the next run deletes what is past its time.
+
+### See what the next run deletes
+
+`GET /api/v1/admin/conversations/retention/`, for administrators, shows the settings, the time of the
+next run, the months and conversations that lose messages, and how many. It changes nothing. Check
+it after you lower a setting and restart the API and the workers: what the run deletes can only be
+restored from a [backup](backup-restore.md).
+
+A month shown as `blocked` stays, because rows of another month refer to it. Each run that deletes
+something, or fails to, is in the [audit log](audit-log.md#conversations) as
+`conversation_retention_applied`. A month that is busy is tried again for about 50 minutes, then the
+next day. A backup with `pg_dump` keeps every table busy while it runs, so do not let it run from
+03:20 UTC every day.
 
 ## Live updates (WebSockets)
 

@@ -577,13 +577,15 @@ The rows name the client by its id only, never by name, and never hold its notes
 | Event | Who | Details |
 |---|---|---|
 | `conversation_connected` | the person or agent who created the chat, or the bot that connected it | `kind`, `number`, `access`, `status`, `members` (how many); for a bot also `source_id`, `connect_code_id` and `connected_by` (the person who made the code) |
-| `conversation_updated` | whoever changed its title, access, status or client | the same without `members`, and `changed` (the names of the fields) |
+| `conversation_updated` | whoever changed its title, access, status or client | the same without `members`, and `changed` (the names of the fields); for a new retention also `old_days` and `new_days` |
 | `conversation_members_changed` | whoever changed the member list; for a linked account the bot that sent the message or the code, the administrator who set the link, or whoever removed it | `added`, `removed` and `role_changed` (user ids), `origin` (`person`, or `verified_identity` for a [linked chat account](../integrations/chat-sources.md#link-your-own-chat-account)) |
 | `conversation_speaker_mapped` | the person or agent who said who a sender is | `number`, `speaker_id`, `target` (`user`, `external` or `none`), `target_id`, `mapped_by` |
 | `chat_account_linked` | the bot that passed on the code, or the administrator who set the link | `source_id`, `identity_id`, `user_id` (whose account it is), `by` (`code` or `administrator`) |
 | `chat_link_code_checked` | the bot that asked whose a link code is, before linking the account | `user_id` (who made the code) |
 | `chat_account_unlinked` | the user who removed the link, or an administrator | the same; `by` is `user` or `administrator` |
 | `conversation_deleted` | whoever deleted the chat | `kind`, `number`, `access`, `status` |
+| `conversation_legal_hold_set`, `conversation_legal_hold_cleared` | the person or agent who set a [legal hold](configuration.md#legal-hold) on a chat or a meeting's transcript, or cleared it | `kind`, `number`, `access`, `status` |
+| `conversation_retention_applied` | nobody: the daily [retention run](configuration.md#conversation-retention) | `autonomous`, `months_dropped`, `months_held` and `months_blocked` (kind and month), `partitions_dropped`, `conversations` and `conversation_ids` (those that lost messages one by one, the first 500), `messages_deleted` (from those), `requests_deleted`, `message_keys_deleted`, `ingest_batches_deleted`, `failures` (what was not finished, and the kind of error), `stopped_early` |
 | `conversation_passage_redacted` | the person who hid a message or a part of one, or the service account whose chat deleted a message that is hidden here | `number`, `passage_number`, `redaction_id`, `revision_id`, `whole`, `history_only`, `hidden_revisions` (a count), and `reason` (`source_deleted`) when the chat deleted it |
 | `conversation_passage_deleted` | the person or agent who deleted a message, or the service account whose chat deleted some | `number`, `numbers` (the messages), `mode` (`purge`: the text is gone; `hide`: administrators can still read it), `origin` (`person` or `source`); for a source also `source_id` |
 | `conversation_request_dismissed` | the person or agent who said that a [client's request](../integrations/client-requests.md) needs nothing | `kind`, `number`, `request_id` |
@@ -612,7 +614,7 @@ No row holds a title, a name or a message.
 
 | Event | Who acted | Details |
 |---|---|---|
-| `meeting_passage_links_dropped` | the person or agent who deleted the passage or replaced the transcript | `number` (the meeting's) and `conversation_id` (its transcript's), `trigger` (`delete` or `replace`), and `links`: each removed link's `id`, its target's `kind` (`issue` or `wiki_page`), `target_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
+| `meeting_passage_links_dropped` | the person or agent who deleted the passage or replaced the transcript | `number` (the meeting's) and `conversation_id` (its transcript's), `trigger` (`delete`, `replace`, or `retention`: the passage expired, and nobody acted), and `links`: each removed link's `id`, its target's `kind` (`issue` or `wiki_page`), `target_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous` |
 | `meeting_passage_rule_links_added` | the person or agent whose transcript import or passage edit made the issue-key rule run | `number` (the meeting's) and `conversation_id` (its transcript's), and `links`: each link the rule made to an issue of another project, with its `id`, `issue_id` and `project_id`; an agent's row adds `on_behalf_of`, an autonomous agent's `autonomous`. Keys the rule could not link are never named |
 | `meeting_proposal_decided` | the person or agent who accepted or rejected a meeting proposal | `number` (the meeting's), `proposal_id`, `kind` (`summary`, `decision`, `action_item` or `link`), `decision` (`accepted` or `rejected`), the proposal's `origin` (`agent` or `llm`); an accept adds `edited` and the id of what it made (`decision_id`, `issue_id`, `action_item_id` or `passage_link_id`); through an API key `api_key_id`, and `on_behalf_of` or `autonomous`. The proposed text is never in the row |
 
@@ -707,6 +709,7 @@ See [Incoming mail](incoming-mail/index.md).
 | `mail_in_source_rejected` | none (an HTTP source refused a request; at most one a minute per address, reason and source) | `reason`: `disabled`, `unknown_source`, `inactive_source`, `missing_secret`, `invalid_secret`, `secret_unreadable` or `secret_changed`; `source_id` when known |
 | `mail_reply_accepted`, `mail_reply_rejected` | the person whose reply address was used | `inbound_message_id`, the comment's journal id when one was added, the `reason` of a refusal, the trust level and `sender_mismatch` |
 | `mail_reply_addresses_revoked` | the administrator | the person whose reply addresses were revoked |
+| `project_conversation_retention_changed` | the person who changed how many days the project's chats are kept | `project_key`, `old` and `new` (days, or `null`: as long as the instance); through an API key also the key, its agent session and `on_behalf_of` or `autonomous` |
 | `project_reply_by_email_changed` | the person who changed the project's **Replies by e-mail** choice | `project_key`, `old` and `new` (`true`, `false`, or `null`: follow the instance default) |
 | `inbound_message_raw_read` | the administrator who downloaded a raw message or opened someone's original message | `inbound_message_id`, `source_id` |
 | `inbound_message_reprocessed` | the administrator who clicked **Process again** | `inbound_message_id`, `previous_reason` |

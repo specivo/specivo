@@ -209,6 +209,15 @@ is not older than 12 months. To embed everything or nothing, set
 upgrade. Restart `celery-worker`, `celery-embeddings` and `celery-beat` with the upgrade. A
 downgrade removes the index; the transcripts and chats stay.
 
+### Conversations expire (migration `0259`)
+
+Once a day, chats older than 24 months and e-mail conversations older than 36 are now deleted for
+good. Meeting transcripts are kept unless you set a limit. To keep chats longer, set
+`CONVERSATION_RETENTION_CHAT_MONTHS` (`0` keeps everything) before the upgrade, and see
+[How long conversations are kept](configuration.md#conversation-retention). Restart `celery-worker`
+and `celery-beat` with the upgrade. A downgrade removes legal holds and the days set for single
+chats; what has expired stays deleted.
+
 ## Upgrading to 0.22.0
 
 ### Images from other sites are blocked
