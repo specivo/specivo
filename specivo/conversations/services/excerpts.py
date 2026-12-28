@@ -418,7 +418,8 @@ _CURRENT = ("passage_id", "passage_number", "end_passage_id", "end_passage_numbe
 async def renormalize(session: AsyncSession, conversation_id: int, ids: Iterable[int]) -> None:
     """Sort and merge again the parts of the excerpts *ids* (after a transcript change moved them).
 
-    An excerpt with a part whose passage is gone (drift) is left as it is.
+    An excerpt with a part whose passage is gone (drift) is left as it is,
+    and so is one of a chat, whose messages have no position (``chat_excerpts``).
     A part a change left empty (its start at or after its end) is dropped,
     unless it is the excerpt's only one.
     """
@@ -457,6 +458,8 @@ async def renormalize(session: AsyncSession, conversation_id: int, ids: Iterable
         ).all()
     )
     for excerpt_id, parts in grouped.items():
+        if any(p[1] is None for p in parts):
+            continue
         if len(parts) != counts.get(excerpt_id) or any(p[0].end_passage_id is not None and p[5] is None for p in parts):
             continue  # a passage of a part is gone: leave the excerpt for the orphan sweep to report
         await _renormalize_one(session, conversation_id, excerpt_id, parts)

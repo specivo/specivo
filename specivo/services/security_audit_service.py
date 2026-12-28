@@ -204,6 +204,11 @@ class AuditEvent(StrEnum):
     # Chat messages were deleted, by a person here (``origin`` ``person``) or in the chat (``source``, with
     # ``source_id``): ``numbers``, and ``mode``: ``purge`` (the text is gone) or ``hide``; never the text.
     CONVERSATION_PASSAGE_DELETED = "conversation_passage_deleted"
+    # A request of a client in a chat was dismissed, opened again, or got an issue made from it: ``request_id``,
+    # and ``issue_id``; never the reason or a message.
+    CONVERSATION_REQUEST_DISMISSED = "conversation_request_dismissed"
+    CONVERSATION_REQUEST_REOPENED = "conversation_request_reopened"
+    CONVERSATION_REQUEST_ISSUE_CREATED = "conversation_request_issue_created"
     # A source edited messages with hidden text, and the edits were not taken: ``source_id`` and
     # ``numbers``. At most one row a minute for the same messages.
     CONVERSATION_EDIT_SUPPRESSED = "conversation_edit_suppressed"

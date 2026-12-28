@@ -20,10 +20,10 @@ hooks (:mod:`specivo.services.passage_link_hooks`).
 - :class:`CorePeople`: display names as a reader may list them (who did
   something in a project only to readers inside it), the
   candidates of speaker matching, and the external participant directory.
-- :class:`CoreTargets`: issue and wiki page visibility and edit rights.
+- :class:`CoreTargets`: issue and wiki page visibility, edit rights and display.
 - :class:`CoreProjectFacts`: key and search language of projects (no per-project
-  time zone or working hours exist yet: ``None``, the instance default), and
-  who the recording notice names.
+  time zone or working hours exist yet: ``None``, the instance default), its
+  rules for requests, and who the recording notice names.
 - :class:`CoreClients`: the clients of a project (``specivo.services.client_access``).
 - :class:`~specivo.services.conversation_embeddings.CoreEmbeddingModels`: the
   queue of search chunks to embed.
@@ -45,6 +45,7 @@ from specivo.conversations import api as conversations
 from specivo.core.exceptions import NotFoundError
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
+from specivo.models.issue import Issue
 from specivo.models.meeting import MODULE_MEETINGS, ExternalParticipant
 from specivo.models.member import Member
 from specivo.models.project import EnabledModule, Project
@@ -62,6 +63,7 @@ from specivo.services.anonymous_user_service import real_users_clause
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope, is_global_admin
 from specivo.services.conversation_embeddings import CoreEmbeddingModels
 from specivo.services.conversation_journal import CoreJournal
+from specivo.services.conversation_request_settings import request_rules
 from specivo.services.entity_link_types import ISSUE
 from specivo.services.external_participant_service import (
     ExternalParticipantService,
@@ -69,7 +71,7 @@ from specivo.services.external_participant_service import (
     lock_guest_changes,
     visible_clause,
 )
-from specivo.services.meeting_link_service import target_project, visible_items
+from specivo.services.meeting_link_service import describe_items, target_project, visible_items
 from specivo.services.permission_service import (
     Permission,
     check_module_permission,
@@ -94,6 +96,7 @@ _REFERENCED: dict[str, Any] = {
     conversations.REF_API_KEY: ApiKey.id,
     conversations.REF_AGENT_SESSION: AgentSession.id,
     conversations.REF_EXTERNAL_PARTICIPANT: ExternalParticipant.id,
+    conversations.REF_ISSUE: Issue.id,
 }
 
 
@@ -404,6 +407,14 @@ class CoreTargets:
                 editable.add((kind, target_id))
         return editable
 
+    async def described(
+        self, session: AsyncSession, actor: User, items: Sequence[conversations.TargetItem]
+    ) -> dict[conversations.TargetItem, conversations.TargetRef]:
+        if not items:
+            return {}
+        nodes = await describe_items(session, await self.visible(session, actor, items))
+        return {item: conversations.TargetRef(node.ref, node.title, node.url or "") for item, node in nodes.items()}
+
 
 class CoreProjectFacts:
     """See the module docstring."""
@@ -422,6 +433,14 @@ class CoreProjectFacts:
 
     async def search_config(self, session: AsyncSession, project_id: int) -> str:
         return str(await session.scalar(select(cast(func.specivo_fts_config(project_id), String))))
+
+    async def request_rules(
+        self, session: AsyncSession, project_ids: Iterable[int]
+    ) -> dict[int, conversations.RequestRules]:
+        ids = sorted(set(project_ids))
+        rows = await session.execute(select(Project.id, Project.settings).where(Project.id.in_(ids)))
+        stored: dict[int, dict[str, Any] | None] = dict(rows.tuples().all())
+        return {project_id: request_rules(stored.get(project_id)) for project_id in ids}
 
     async def notice_details(self, session: AsyncSession) -> dict[str, str | None]:
         return await conversation_notice.read_details(session)
@@ -455,6 +474,7 @@ def install() -> None:
     )
     # Each registers itself on import.
     from specivo.services import (  # noqa: F401
+        chat_links,
         meeting_conversation,
         meeting_outcome_hooks,
         meeting_series_memory,

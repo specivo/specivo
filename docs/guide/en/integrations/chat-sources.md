@@ -242,7 +242,8 @@ Send one of `user_id`, `user_login`, `external_participant_id` or `external_name
 that the sender is nobody Specivo knows, and nothing maps them by itself until the account's link changes.
 
 - Mapping to a user makes the sender staff, if the user is a member of the project. It lets nobody
-  into the chat.
+  into the chat. What staff and clients write decides about [requests](client-requests.md). A new
+  mapping counts from the next message on and changes no request there is.
 - Mapping to an external participant is remembered: the same account is mapped by itself in the
   other chats of the project when it next writes there, but not in other projects. In a chat that is
   open to the whole project this needs another such chat to name the person already, so nobody known
@@ -450,6 +451,21 @@ deletion still hold the text until they expire.
 
 Hiding text in a message, a part of it or all of it, also hides the names and texts of all its
 attachments.
+
+### Issues that hold a copy
+
+An issue made from [a request](client-requests.md#create-an-issue) can repeat what the client wrote.
+Hiding or deleting the message does not change the issue, so Specivo says which issues to look at:
+
+- The answer to hiding or deleting a message lists them in `quote_copies`.
+- `GET /api/v1/projects/ACME/conversations/chat/7/quote-copies/` lists the issues with copies of all
+  messages of the chat that are hidden or deleted by now, also of those deleted in the chat itself. It
+  needs **Manage conversations**.
+
+`issues` names the issues you may see, `hidden_count` counts the others: somebody who can open them has to
+look. `quote_copy` is `copied` when the messages were copied, and `unknown` when the issue was made
+without them but its title or description may repeat them. An issue stays in the list when you
+change its description, because its history still shows the old one. Only deleting the issue removes the words.
 
 ## What is recorded
 

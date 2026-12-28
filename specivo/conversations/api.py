@@ -40,9 +40,15 @@ here (:func:`register_ports`).
   (:mod:`~specivo.conversations.services.chat_people`), staff, client or bot
   (:func:`speaker_roles`), whose the accounts of a source are
   (:mod:`~specivo.conversations.services.chat_accounts`).
-- **Policies** of the kinds register here.
+- **Requests** of clients in chats: what people do with them
+  (:mod:`~specivo.conversations.services.requests`), the lists
+  (:mod:`~specivo.conversations.services.request_list`), and the excerpts of
+  whole messages that link them to issues
+  (:mod:`~specivo.conversations.services.chat_excerpts`).
+- **Policies** of the kinds register here; core hears of a chat that is
+  deleted by itself (:func:`register_deleted`).
 - **Soft references**: what a core delete of a user, an API key, an agent
-  session or an external participant does in ``conv``
+  session, an external participant or an issue does in ``conv``
   (:func:`forget_statements`, run by core's delete listeners).
 - **Reschedules**: :func:`shift_passage_times` keeps the passages' times on
   the owner's new start.
@@ -120,8 +126,10 @@ from specivo.conversations.ports import (
     ProjectAccess,
     ProjectFact,
     ProjectFacts,
+    RequestRules,
     RosterClause,
     TargetItem,
+    TargetRef,
     Targets,
     mark_core_loaded,
 )
@@ -143,10 +151,13 @@ from specivo.conversations.search import resolve as resolve_search
 from specivo.conversations.search import searchable_projects
 from specivo.conversations.services import (
     chat_accounts,
+    chat_excerpts,
     chat_people,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
     notice_texts,
 )
+from specivo.conversations.services import request_list as chat_request_list
+from specivo.conversations.services import requests as chat_requests
 from specivo.conversations.services.chat_service import ConversationFilters, ConversationService
 from specivo.conversations.services.connect_codes import create as create_connect_code
 from specivo.conversations.services.conversation_service import (
@@ -158,6 +169,7 @@ from specivo.conversations.services.conversation_service import (
     lock_project,
     members,
     purge_project,
+    register_deleted,
     replace_members,
     shift_passage_times,
 )
@@ -202,7 +214,7 @@ from specivo.conversations.services.ingest_hooks import (
     register_retention_floor,
 )
 from specivo.conversations.services.link_codes import create as create_link_code
-from specivo.conversations.services.message_deletion import delete_message
+from specivo.conversations.services.message_deletion import delete_message, hidden_numbers
 from specivo.conversations.services.message_list import MessageFilters, list_messages
 from specivo.conversations.services.message_list import redact as redact_message
 from specivo.conversations.services.orphan_sweep import ACCESS_REPAIRED as FINDING_ACCESS_REPAIRED
@@ -249,6 +261,7 @@ from specivo.conversations.services.redaction_undo import can_undo as can_undo_r
 from specivo.conversations.services.soft_references import AGENT_SESSION as REF_AGENT_SESSION
 from specivo.conversations.services.soft_references import API_KEY as REF_API_KEY
 from specivo.conversations.services.soft_references import EXTERNAL_PARTICIPANT as REF_EXTERNAL_PARTICIPANT
+from specivo.conversations.services.soft_references import ISSUE as REF_ISSUE
 from specivo.conversations.services.soft_references import USER as REF_USER
 from specivo.conversations.services.soft_references import forget_statements
 from specivo.conversations.services.source_chats import list_chats as list_source_chats
@@ -390,6 +403,7 @@ __all__ = [
     "format_ref",
     "is_conversation_visible",
     "delete_message",
+    "hidden_numbers",
     "list_messages",
     "parse_ref",
     "redact_message",
@@ -442,6 +456,7 @@ __all__ = [
     "REF_AGENT_SESSION",
     "REF_API_KEY",
     "REF_EXTERNAL_PARTICIPANT",
+    "REF_ISSUE",
     "REF_USER",
     "get",
     "has_purged_redactions",
@@ -487,7 +502,13 @@ __all__ = [
     "clean_name",
     "notice_for_source",
     "notice_texts",
+    "chat_excerpts",
     "chat_people",
+    "chat_request_list",
+    "chat_requests",
+    "RequestRules",
+    "TargetRef",
+    "register_deleted",
     "chat_speakers_naming",
     "create_link_code",
     "remap_spans",

@@ -391,7 +391,7 @@ class PassageLinkService:
         """Create an issue from the selection of ``data`` and link it ``created_from``; see the module docstring."""
         from specivo.services.issue_service import IssueService
 
-        project = await self._issue_project(session, meeting, data, actor)
+        project = await issue_project(session, meeting.project_id, data.project_key, actor)
         await guard(session, actor, Permission.ADD_ISSUES, project.id)
         await guard(session, actor, Permission.VIEW_MEETINGS, meeting.project_id, meeting=meeting)
         await recheck_under_lock(session, actor, Permission.VIEW_MEETINGS, meeting)
@@ -428,23 +428,6 @@ class PassageLinkService:
         reason = MEETING_HAS_REDACTIONS if redacted else (NOT_REQUESTED if not wanted else NO_WORDS)
         return CreatedIssue(issue, link, copied=False, not_copied_reason=reason)
 
-    async def _issue_project(
-        self, session: AsyncSession, meeting: Meeting, data: PassageIssueCreate, actor: User
-    ) -> Project:
-        """The project of the new issue (the meeting's by default), where *actor* may add issues (403, 404)."""
-        from specivo.services.project_service import ProjectService
-
-        if data.project_key:
-            project = await ProjectService().get_readable_by_key(session, data.project_key.upper(), actor)
-        else:
-            found = await session.get(Project, meeting.project_id)
-            if found is None:  # pragma: no cover - the meeting's project is there
-                raise conversations_passage_not_found()
-            project = found
-        if not await check_permission(actor, project.id, Permission.ADD_ISSUES, session):
-            raise PermissionDeniedError(_("You do not have permission to create issues in this project"))
-        return project
-
     async def _quote(self, session: AsyncSession, excerpt_id: int) -> conversations.ExcerptQuote | None:
         """The excerpt's words to copy, cut to :data:`COPIED_QUOTE_MAX_CHARS`; None when there are none."""
         quotes = await conversations.excerpt_quotes(
@@ -453,6 +436,23 @@ class PassageLinkService:
         quote = quotes.get(excerpt_id)
         # Its first passage drifted away, or no part has words: nothing to copy.
         return quote if quote is not None and quote.parts else None
+
+
+async def issue_project(session: AsyncSession, home_id: int, project_key: str | None, actor: User) -> Project:
+    """The project of an issue made from words of project *home_id* (that one by default), where *actor* may
+    add issues (403; 404 for one they may not reach)."""
+    from specivo.services.project_service import ProjectService
+
+    if project_key:
+        project = await ProjectService().get_readable_by_key(session, project_key.upper(), actor)
+    else:
+        found = await session.get(Project, home_id)
+        if found is None:  # pragma: no cover - the project of the words is there
+            raise conversations_passage_not_found()
+        project = found
+    if not await check_permission(actor, project.id, Permission.ADD_ISSUES, session):
+        raise PermissionDeniedError(_("You do not have permission to create issues in this project"))
+    return project
 
 
 def _quote_markdown(meeting: Meeting, project: Project, quote: conversations.ExcerptQuote) -> str:

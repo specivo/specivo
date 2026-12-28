@@ -42,7 +42,8 @@ Then, for the whole batch: answers and the messages they answer find each
 other, whichever came first; the conversation's last message time and totals
 move by plain SQL, so nobody's open edit of the chat goes stale; the batch
 row (who sent it) gets its counts; deletions and edits not taken are audited;
-the hooks run (:mod:`~specivo.conversations.services.ingest_hooks`).
+the hooks run (:mod:`~specivo.conversations.services.ingest_hooks`), and the
+chat's requests follow (:mod:`~specivo.conversations.services.request_tracking`).
 """
 
 from __future__ import annotations
@@ -83,6 +84,7 @@ from specivo.conversations.services import (
     ingest_hooks,
     ingest_messages,
     message_deletion,
+    request_tracking,
     transcript_redaction,
 )
 from specivo.conversations.services.ingest_batch import INVALID, PAUSED, RESULTS, AnyEvent, Batch
@@ -160,9 +162,13 @@ async def ingest(
     gone = {m.passage_id for m in batch.removed}
     changed = {m.passage_id: m for m in batch.changed if m.passage_id not in gone}
     await ingest_hooks.after_change(session, chat, list(changed.values()), batch.removed)
-    if changed or batch.removed:  # an open page must not go on showing words that are gone
+    # An open page must not go on showing words that are gone.
+    announced = ["transcript"] if changed or batch.removed else []
+    if await request_tracking.follow_batch(batch, mode):
+        announced.append("requests")
+    if announced:
         policy = policy_for(chat.kind)
-        await policy.announce(session, await policy.owner(session, chat), actor, ["transcript"])
+        await policy.announce(session, await policy.owner(session, chat), actor, announced)
     return EventsOut(ref=ref, results=results)
 
 

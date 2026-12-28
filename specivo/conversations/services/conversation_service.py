@@ -19,7 +19,7 @@ already decided that, in the same transaction.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from datetime import timedelta
 from typing import cast
 
@@ -140,6 +140,23 @@ async def take_numbers(session: AsyncSession, conversation: Conversation, count:
     )
     set_committed_value(conversation, "passage_sequence", last)
     return last - count + 1
+
+
+#: Core deletes what it keeps about a conversation that is about to go: ``(session, conversation id)``.
+ConversationDeleted = Callable[[AsyncSession, int], Awaitable[None]]
+_deleted_hooks: list[ConversationDeleted] = []
+
+
+def register_deleted(hook: ConversationDeleted) -> None:
+    """Call *hook* before a chat is deleted by itself; who deletes a meeting or a project sees to it there."""
+    if hook not in _deleted_hooks:
+        _deleted_hooks.append(hook)
+
+
+async def tell_deleted(session: AsyncSession, conversation_id: int) -> None:
+    ports.ensure_core()
+    for hook in tuple(_deleted_hooks):
+        await hook(session, conversation_id)
 
 
 async def delete_conversation(session: AsyncSession, conversation_id: int) -> None:
