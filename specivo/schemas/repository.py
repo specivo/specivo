@@ -409,8 +409,17 @@ class RepositoryIntegrationOut(BaseModel):
     automation_role_id: int | None = None
     issue_mirror_status: IssueMirrorStatusOut | None = None
     repository_private: bool | None = None
+    # Whether there is a key for replaying open issues; the key itself is shown once, when it is made.
+    has_replay_key: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class IssueReplayKeyOut(BaseModel):
+    """A new replay key in clear, returned this once, with the hook URL it is used on."""
+
+    replay_key: str
+    hook_url: str
 
 
 class RepositoryIntegrationSecretOut(RepositoryIntegrationOut):

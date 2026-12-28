@@ -68,6 +68,8 @@ BUDGET_ISSUE_CHANGES = "git_hook_issue_changes"
 BUDGET_ISSUE_DELETIONS = "git_hook_issue_deletions"
 BUDGET_COMMENTS = "git_hook_issue_comments"
 BUDGET_COMMENT_DELETIONS = "git_hook_issue_comment_deletions"
+#: Everything signed with the replay key, stored or not, so it never spends what the forge's own deliveries need.
+BUDGET_REPLAY = "git_hook_issue_replay"
 
 REASON_ACTION_NOT_MIRRORED = "action_not_mirrored"
 REASON_NOT_AN_ISSUE = "not_an_issue"

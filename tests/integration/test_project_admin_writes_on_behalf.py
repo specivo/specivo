@@ -234,6 +234,8 @@ async def test_repository_writes_are_refused_when_the_person_may_not(
     repo = f"{base}{a.integration_id}/"
     refused_for(who, await send(client, w, who, "PATCH", repo, json={"is_active": False}))
     refused_for(who, await send(client, w, who, "POST", f"{repo}rotate-secret/"), "secret")
+    refused_for(who, await send(client, w, who, "POST", f"{repo}replay-key/"), "replay_key")
+    refused_for(who, await send(client, w, who, "DELETE", f"{repo}replay-key/"))
     refused_for(who, await send(client, w, who, "DELETE", repo))
     assert await _count(db_session, RepositoryIntegration, w.home.id) == 1
     stored = await _integration(db_session, a.integration_id)
@@ -256,6 +258,9 @@ async def test_repository_writes_work_for_an_agent_of_a_member_and_an_autonomous
     resp = await send(client, w, who, "POST", f"{repo}rotate-secret/")
     assert resp.status_code == 200, resp.text
     assert len(resp.json()["secret"]) == 64
+    resp = await send(client, w, who, "POST", f"{repo}replay-key/")
+    assert resp.status_code == 201, resp.text
+    assert (await send(client, w, who, "DELETE", f"{repo}replay-key/")).status_code == 204
     assert (await send(client, w, who, "DELETE", repo)).status_code == 204
     assert await _integration(db_session, a.integration_id) is None
 

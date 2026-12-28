@@ -344,7 +344,7 @@ async def audit_change(
         await audit_turned_off(session, integration, actor=actor, request=request)
         return
     event = AuditEvent.ISSUE_MIRROR_SETTINGS_CHANGED if was_on else AuditEvent.ISSUE_MIRROR_ENABLED
-    await _log(session, integration, event, _audit_details(new), actor=actor, request=request)
+    await log_mirror_event(session, integration, event, _audit_details(new), actor=actor, request=request)
 
 
 async def audit_turned_off(
@@ -370,10 +370,12 @@ async def audit_turned_off(
     details: dict[str, Any] = {"waiting_at_turn_off": waiting}
     if deleted:
         details["integration_deleted"] = True
-    await _log(session, integration, AuditEvent.ISSUE_MIRROR_DISABLED, details, actor=actor, request=request)
+    await log_mirror_event(
+        session, integration, AuditEvent.ISSUE_MIRROR_DISABLED, details, actor=actor, request=request
+    )
 
 
-async def _log(
+async def log_mirror_event(
     session: AsyncSession,
     integration: RepositoryIntegration,
     event: Any,
@@ -382,6 +384,7 @@ async def _log(
     actor: User,
     request: Any,
 ) -> None:
+    """An audit row about the mirror of *integration*."""
     from specivo.services.security_audit_service import SecurityAuditService
 
     try:

@@ -98,6 +98,11 @@
       </div>
     </div>
 
+    {# A key that exists can be removed while mirroring is off, too. #}
+    <div x-show="showFields() || hasReplayKey()">
+      {% include "pages/projects/_repository_issue_mirror_replay.html" %}
+    </div>
+
     <template x-if="status()">
       <dl class="sp-mirror-status" data-testid="issue-mirror-status">
         <div>
