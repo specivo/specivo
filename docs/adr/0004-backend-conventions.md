@@ -164,8 +164,10 @@ PostgreSQL schema `conv` and is written so it can move to its own database later
   day at the latest, and an erasure ends the imports of its sources.
 - **Older history from a file** takes the bot's way into a chat (`ingest.store_history`), so every rule about
   what stays out holds for it. Whoever brings the file can have written it, so it only adds messages: it
-  changes no message, account name, member or request. What the source says about such a message
-  (`message_keys.imported`) replaces it.
+  changes no message, account name, member or request. Until the source has sent such a message too
+  (`message_keys.imported`), it decides nothing: requests leave it out (`request_tracking.said`) unless a
+  person marked it, readers are told (`MessageOut.imported`), and a speaker is not mapped to a verified user.
+  What the source says about it replaces it.
 - **No cross-schema SQL** except the entries of `specivo/conversations/cross_schema_allowlist.py`, each
   tagged in its SQL (`/* conv-join:<name> */`) and each naming what it becomes with two databases. Prefer
   two queries (core ids first, then `conv` by those ids) to a new entry.

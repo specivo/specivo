@@ -197,6 +197,12 @@ async def find_readable(session: AsyncSession, user: User, project_key: str) -> 
 # ---------------------------------------------------------------------------
 
 
+def _from_file(message: MessageOut) -> str:
+    """Only an export file says so; by whom it was imported."""
+    by = name_in_line(message.imported_by.name) if message.imported_by is not None else None
+    return f"from a file imported by {by}" if by else "from a file"
+
+
 def _message_text(message: MessageOut, zone: str) -> str:
     """``p1532 [2026-12-03 10:41 Dana Wong] text``; its other lines and its attachments start with ``| ``."""
     head = [f"{local(message.occurred_at, zone)} {name_in_line(message.speaker_name or message.speaker) or '-'}"]
@@ -204,6 +210,8 @@ def _message_text(message: MessageOut, zone: str) -> str:
         head.append(f"reply to p{message.reply_to_number}" if message.reply_to_number else "reply")
     if message.thread is not None:
         head.append(f"thread {message.thread.id}")
+    if message.imported:
+        head.append(_from_file(message))
     if message.edited:
         head.append("edited")
     if message.truncated:

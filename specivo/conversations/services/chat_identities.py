@@ -8,7 +8,8 @@ not depend on how many accounts there are:
    accounts that have no name yet. A speaker whose name
    changed gets the new one. Names are shown and never decide who somebody is.
 2. **The speakers nobody mapped yet** are mapped (``auto``): to the user of a
-   verified link, else to the external participant the project remembers
+   verified link (not by an export file alone: the user proved whose account it
+   is, not that it wrote what the file says), else to the external participant the project remembers
    (:mod:`~specivo.conversations.services.speaker_memory`), else not at all.
    There is no matching by name: anybody can take a colleague's name and login.
 3. **Members**: an active user with a verified link who wrote a message
@@ -161,7 +162,7 @@ async def _people_of(
     found: dict[int, PersonKey] = {}
     for speaker in speakers:
         user_id = known[speaker.external_user_id or ""].user_id
-        if user_id is not None and user_id in alive:
+        if user_id is not None and user_id in alive and not batch.imported:
             found[speaker.id] = ("user", user_id)
     rest = [s for s in speakers if known[s.external_user_id or ""].user_id is None]
     remembered = await speaker_memory.recall(batch.session, batch.conversation, rest) if rest else {}

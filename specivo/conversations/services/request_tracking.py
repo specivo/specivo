@@ -163,10 +163,35 @@ def still_said() -> tuple[ColumnElement[bool], ...]:
     return Passage.text_origin != ORIGIN_SYSTEM, Passage.state == STATE_LIVE, ~deleted
 
 
+def _of_file() -> ColumnElement[bool]:
+    """Over passages: known only from an export file, which anybody could have changed."""
+    return exists(
+        select(MessageKey.external_id).where(
+            MessageKey.conversation_id == Passage.conversation_id,
+            MessageKey.external_id == Passage.external_id,
+            MessageKey.imported,
+        )
+    )
+
+
+def _made_request() -> ColumnElement[bool]:
+    """Over passages: a request begins or ends with it. One of a file is there only if a person marked it."""
+    return exists(
+        select(Request.id).where(
+            Request.conversation_id == Passage.conversation_id,
+            or_(Request.first_number == Passage.number, Request.last_number == Passage.number),
+        )
+    )
+
+
 async def said(
-    session: AsyncSession, chat: Conversation, *where: Any, with_deleted: bool = False
+    session: AsyncSession, chat: Conversation, *where: Any, with_deleted: bool = False, of_files: bool = False
 ) -> tuple[list[Message], list[Message]]:
-    """The messages people wrote that are still there, those of clients and those of staff, by time."""
+    """The messages people wrote that are still there, those of clients and those of staff, by time.
+
+    What only an export file says decides nothing about a request, so it is left out until its source has sent
+    it too, but for a message that somebody marked as a request. *of_files*: all of it.
+    """
     rows = (
         (
             await session.execute(
@@ -177,6 +202,7 @@ async def said(
                     Passage.conversation_id == chat.id,
                     *((Passage.text_origin != ORIGIN_SYSTEM,) if with_deleted else still_said()),
                     Speaker.is_bot.is_(False),
+                    *(() if of_files else (or_(~_of_file(), _made_request()),)),
                     *where,
                 )
                 .order_by(Passage.occurred_at, Passage.number)
@@ -252,6 +278,7 @@ async def _answers_since(session: AsyncSession, chat: Conversation, clients: Seq
         Passage.id >= id_lower_bound(since),
         Passage.occurred_at >= since,
         Speaker.user_id.is_not(None),
+        ~_of_file(),
         or_(*here),
     )
     return staff

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from httpx import AsyncClient, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import Conversation
@@ -19,7 +19,7 @@ from specivo.conversations.models.history_import import HistoryImport, HistoryIm
 from specivo.conversations.models.passage import Passage
 from specivo.services import chat_history_import
 from tests.integration.chat_world import chat
-from tests.integration.ingest_world import START, connect, conversation_of, create_source
+from tests.integration.ingest_world import START, chat_url, connect, conversation_of, create_source
 from tests.integration.meeting_world import World, call
 
 FILE_ID = 2003004005
@@ -80,6 +80,21 @@ async def imported(client: AsyncClient, world: World, source: dict, *messages: A
     assert resp.status_code == 200, resp.text
     assert resp.json()["state"] == "done"
     return resp.json()
+
+
+async def bot_sends(client: AsyncClient, world: World, source: dict, *events: Any, **body: Any) -> list[dict]:
+    url = chat_url(source, "events/", SUPERGROUP)
+    resp = await call(client, world, "bot", "POST", url, json={"events": list(events), **body})
+    assert resp.status_code == 200, resp.text
+    return resp.json()["results"]
+
+
+async def tell(db: AsyncSession, source: dict, at: datetime) -> None:
+    """As if the bot had posted the notice *at* that time."""
+    values = {"notice_language": "en", "notice_version": 1, "notice_external_id": "n", "notice_posted_at": at}
+    chat_id = (await chat_of(db, source)).id
+    await db.execute(update(Conversation).where(Conversation.id == chat_id).values(first_notice_at=at, **values))
+    await db.commit()
 
 
 async def queued(client: AsyncClient, world: World, source: dict, *messages: Any, who: str = "author") -> int:

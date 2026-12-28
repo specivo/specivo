@@ -454,6 +454,10 @@ a file. Only a source with `require_notice` switched off takes such messages.
 **Machine-readable JSON**. Media files are not needed. The file is `result.json`, and may have up to 50 MB and 500,000
 messages. For a longer history, choose dates and make several exports.
 
+A file of a **basic group** or a private chat is refused (`unsupported_chat_type`): there every member's app numbers the
+messages differently, so Specivo could not tell which ones the bot has sent. Upgrade the group to a supergroup first.
+What was written before the upgrade cannot be imported.
+
 **2. Look at what would happen.** This stores nothing:
 
 ```bash
@@ -489,17 +493,23 @@ became of the messages:
 Good to know:
 
 - You can send the same file twice, or files that overlap. A message is stored once, whether the bot or a file
-  brings it.
-- Imported messages open no [requests](client-requests.md) and answer none, and nobody is notified. They count as soon as
-  the bot has sent them too. If another one still needs an answer, mark it as a request by hand.
+  brings it. A newer export does not change messages that are stored, also if they were edited since.
+- Imported messages open no [requests](client-requests.md) and answer none, also not later, and nobody is notified. They
+  count as soon as the bot has sent them too. If another one still needs an answer, mark it as a request by hand.
 - Formatting is left out. A link keeps its words, not its address. Of files, only the name, type and size are kept.
 - Senders are the same accounts as those the bot reports. A file never renames an account that Specivo knows. It does
-  not say who is a bot, so messages of bots look like those of people.
-- Specivo takes the file as it is, and whoever imports it could have changed it. So the import is noted with the person or
-  agent who did it, and **what the bot sends counts more**: when the bot sends a message that only a file brought so
-  far, its text replaces the one from the file, whatever the versions are. If the sender or the time differs, the
-  message from the file is deleted (or hidden, as `on_source_delete` says) and the bot's is stored as a new one. What
-  somebody deleted or hid in Specivo stays so.
+  not say who is a bot, so messages of bots look like those of people. A file alone does not connect an account to the
+  user who [linked it](#link-your-own-chat-account) either: that happens when the bot reports the account in this chat.
+- Specivo takes the file as it is, and whoever imports it could have changed it. So each message that only a file brought
+  says so: `imported` is `true` in `GET .../chat/7/passages/`, and `imported_by` is the person or agent who imported it.
+  AI agents read `from a file imported by …` next to the sender. The mark goes when the bot sends the message too.
+- **What the bot sends counts more** than a file. When the bot sends a message that only a file brought so far, its text
+  and its sender replace those from the file, whatever the versions are. If the bot names no sender, the message has
+  none. If the sender or the time differs, the message from the file is deleted (or hidden, as `on_source_delete` says)
+  and the bot's is stored as a new one.
+- What somebody deleted or hid in Specivo stays so when the bot sends it too, and the
+  [audit log](../install/audit-log.md) notes it. This is only for the same message: if the time or the sender differs,
+  the bot's message is stored.
 - A file adds nobody to the members of a chat, also not somebody who
   [linked their account](#link-your-own-chat-account). The next message they write there does.
 - A [legal hold](../install/configuration.md#legal-hold) keeps what is in the chat. It does not let a file bring in messages

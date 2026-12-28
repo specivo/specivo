@@ -178,6 +178,8 @@ class Batch:
     deleted: list[int] = field(default_factory=list)
     #: The numbers of the messages whose edit was not taken because something in them is hidden.
     suppressed: set[int] = field(default_factory=set)
+    #: The numbers of the messages only a file had brought, which were deleted here and which the source sent now.
+    kept_deleted: set[int] = field(default_factory=set)
     #: External ids whose answers, or whose own answered message, may now be known.
     reply_ids: set[str] = field(default_factory=set)
     #: Whether the chat has another notice now, or the same one pinned or unpinned.

@@ -177,6 +177,12 @@ class MessageOut(BaseModel):
     thread: ThreadOut | None
     text: str
     text_origin: str
+    imported: bool = Field(
+        description="Whether only an export file somebody imported says so; the chat itself has not confirmed it"
+    )
+    imported_by: ParticipantUserOut | None = Field(
+        description="Who imported that file, as the reader may see them; null when not known any more"
+    )
     truncated: bool = Field(description="Whether a text was longer than 10,000 characters and cut")
     is_reply: bool = Field(description="Whether it answers another message")
     reply_to_number: int | None = Field(description="That message; null while it has not been recorded")

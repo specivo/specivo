@@ -83,7 +83,7 @@ async def mark(
 ) -> Request:
     """Make message *number* a request; *stamp*: core's provenance columns."""
     chat = await _begin(session, conversation, actor)
-    clients, staff = await request_tracking.said(session, chat, Passage.number == number)
+    clients, staff = await request_tracking.said(session, chat, Passage.number == number, of_files=True)
     if not clients and not staff:
         await _refuse_message(session, chat, number)
     [message] = clients or staff

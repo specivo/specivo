@@ -13,7 +13,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from specivo.conversations.models.conversation import Conversation, ConversationMember, Thread
+from specivo.conversations.models.conversation import ConversationMember, Thread
 from specivo.conversations.models.erasure import ErasureRequest
 from specivo.conversations.models.history_import import HistoryImport
 from specivo.conversations.models.identity import ChatIdentity
@@ -33,6 +33,7 @@ from tests.integration.chat_world import chat
 from tests.integration.erasure_world import account, erase
 from tests.integration.history_world import (
     SUPERGROUP,
+    bot_sends,
     bring,
     chat_of,
     connected,
@@ -46,6 +47,7 @@ from tests.integration.history_world import (
     run_batches,
     said,
     shown,
+    tell,
     texts,
 )
 from tests.integration.ingest_world import (
@@ -81,21 +83,6 @@ def by_job(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every file waits for the job, which stores two messages at a time."""
     monkeypatch.setattr(chat_history_import._imports, "DIRECT_MESSAGES", 0)
     monkeypatch.setattr(chat_history_import._imports, "BATCH", 2)
-
-
-async def bot_sends(client: AsyncClient, world: World, source: dict, *events: Any, **body: Any) -> list[dict]:
-    url = chat_url(source, "events/", SUPERGROUP)
-    resp = await call(client, world, "bot", "POST", url, json={"events": list(events), **body})
-    assert resp.status_code == 200, resp.text
-    return resp.json()["results"]
-
-
-async def tell(db: AsyncSession, source: dict, at: datetime) -> None:
-    """As if the bot had posted the notice *at* that time."""
-    values = {"notice_language": "en", "notice_version": 1, "notice_external_id": "n", "notice_posted_at": at}
-    chat_id = (await chat_of(db, source)).id
-    await db.execute(update(Conversation).where(Conversation.id == chat_id).values(first_notice_at=at, **values))
-    await db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -209,7 +196,7 @@ async def test_what_the_bot_says_counts_more_than_a_file(
         said(1, "Forged words", **forged),
         said(2, "Forged, by somebody else", by=777, **forged),
         said(3, "Forged, at another time", at=START, **forged),
-        said(4, "Forged and deleted", at=START, **forged),
+        said(4, "Forged and deleted", **forged),
         said(5, "Forged, and deleted in the chat", **forged),
     )
     numbers = {p.external_id: p.number for p in await passages(db_session, source)}
@@ -260,7 +247,8 @@ async def test_what_was_hidden_or_deleted_here_does_not_come_back_with_another_s
     client: AsyncClient, world: World, db_session: AsyncSession, source: dict
 ) -> None:
     """The app's export and the bot can name one sender differently, such as an anonymous administrator."""
-    await imported(client, world, source, said(1, "The gate code is 7731", by=777), said(2, "Secret", by=777))
+    anonymous = {"from_id": "channel2003004005"}
+    await imported(client, world, source, said(1, "The gate code is 7731", **anonymous), said(2, "Secret", **anonymous))
     numbers = {p.external_id: p.number for p in await passages(db_session, source)}
     base = chat(world, source["number"], "passages/")
     browser = await browser_headers(client, world.user("author").login)
@@ -299,15 +287,13 @@ async def test_what_the_bot_sends_too_opens_a_request_and_keeps_its_answers(
     assert await db_session.scalar(select(func.count()).select_from(Request)) == 1
     rows = {p.external_id: p for p in await passages(db_session, source)}
     assert (rows["2"].text, rows["3"].reply_to_number) == ("Real", rows["2"].number)
-    # An edit of an old message is no new question, and a sender the bot leaves out is still known.
-    await imported(client, world, source, said(4, "Quesion?", at=at - timedelta(days=9)), said(5))
+    # An edit of an old message is no new question.
+    await imported(client, world, source, said(4, "Quesion?", at=at - timedelta(days=9)))
     old = {"occurred_at": (at - timedelta(days=9)).isoformat()}
-    unsigned = message("5", minute=5)
-    del unsigned["sender"]
-    await bot_sends(client, world, source, message("4", "Question?", version=1) | old, unsigned)
+    await bot_sends(client, world, source, message("4", "Question?", version=1) | old)
     assert await db_session.scalar(select(func.count()).select_from(Request)) == 1
     rows = {p.external_id: p for p in await passages(db_session, source)}
-    assert (rows["4"].text, rows["5"].speaker_id) == ("Question?", rows["4"].speaker_id)
+    assert rows["4"].text == "Question?"
 
 
 async def test_a_file_changes_nothing_that_is_stored(

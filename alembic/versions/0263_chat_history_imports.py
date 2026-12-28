@@ -73,6 +73,9 @@ def upgrade() -> None:
         " ADD COLUMN imported_by_id INTEGER,"
         " ADD CONSTRAINT ck_ingest_batches_origin CHECK (origin IN ('source', 'import'))"
     )
+    op.execute(
+        "CREATE INDEX ix_ingest_batches_imported ON conv.ingest_batches (id) WHERE imported_by_id IS NOT NULL"
+    )
     op.execute("ALTER TABLE conv.message_keys ADD COLUMN imported BOOLEAN NOT NULL DEFAULT false")
     op.execute("ALTER TABLE conv.identities ADD COLUMN recorded_since TIMESTAMPTZ")
 

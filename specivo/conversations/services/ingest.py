@@ -316,9 +316,11 @@ async def _audit(batch: Batch, mode: str, counts: dict[str, int]) -> None:
             origin=message_deletion.BY_SOURCE,
             source_id=source_id,
         )
-    if batch.suppressed:
-        numbers = sorted(batch.suppressed)
-        await journal.audit_ingest(session, source_id, chat, batch.actor, EVENT_EDIT_SUPPRESSED, {"numbers": numbers})
+    if batch.suppressed or batch.kept_deleted:
+        kept_out: dict[str, Any] = {"numbers": sorted(batch.suppressed | batch.kept_deleted)}
+        if batch.kept_deleted:
+            kept_out["deleted"] = sorted(batch.kept_deleted)
+        await journal.audit_ingest(session, source_id, chat, batch.actor, EVENT_EDIT_SUPPRESSED, kept_out)
     await journal.audit_ingest(
         session, source_id, chat, batch.actor, EVENT_INGESTED, {"mode": mode, **counts, "totals": chat.ingest_totals}
     )

@@ -130,6 +130,8 @@ class IngestBatch(Base):
         CheckConstraint(in_list("mode", INGEST_MODES), name="ck_ingest_batches_mode"),
         CheckConstraint(in_list("origin", BATCH_ORIGINS), name="ck_ingest_batches_origin"),
         Index("ix_ingest_batches_conversation_received", "conversation_id", "received_at"),
+        # The few that are imports, for who brought a message.
+        Index("ix_ingest_batches_imported", "id", postgresql_where=text("imported_by_id IS NOT NULL")),
         {"schema": SCHEMA, "postgresql_partition_by": "RANGE (received_at)"},
     )
 
