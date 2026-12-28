@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from specivo.models.issue import Issue
-from specivo.models.lookups import IssueStatus
+from specivo.models.lookups import IssuePriority, IssueStatus
 from specivo.models.repository import RepositoryIntegration
 from specivo.models.role import Role
 from specivo.models.security_audit import SecurityAuditLog
@@ -180,6 +180,12 @@ class TestSaving:
         assert data["issue_mirror_workflow"][str(targets.feature.id)]["moves"] == []
         assert data["issue_mirror_default_priority_id"] == mirror.priority.id
         assert (await page_data(db_session, [], mirror.manager))["issue_mirror_workflow"] is None
+
+    async def test_the_page_opens_while_no_priority_is_active(self, client, db_session, mirror):
+        integration = await connected(client, db_session, mirror, [])
+        await db_session.execute(update(IssuePriority).values(active=False))
+        data = await page_data(db_session, [integration], mirror.manager)
+        assert data["issue_mirror_default_priority_id"] is None
 
 
 def move(mirror, role: Role, new: IssueStatus) -> WorkflowTransition:

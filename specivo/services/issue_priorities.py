@@ -28,8 +28,8 @@ async def require_priority(
         raise ValidationError(message, field=field)
 
 
-async def default_priority_id(session: AsyncSession) -> int:
-    """The priority of an issue that names none: the active default one, else the first active one."""
+async def find_default_priority_id(session: AsyncSession) -> int | None:
+    """The priority of an issue that names none: the active default one, else the first active one, if any."""
     priority_id = await session.scalar(
         select(IssuePriority.id).where(IssuePriority.is_default.is_(True), IssuePriority.active.is_(True)).limit(1)
     )
@@ -37,6 +37,12 @@ async def default_priority_id(session: AsyncSession) -> int:
         priority_id = await session.scalar(
             select(IssuePriority.id).where(IssuePriority.active.is_(True)).order_by(IssuePriority.position).limit(1)
         )
+    return priority_id
+
+
+async def default_priority_id(session: AsyncSession) -> int:
+    """:func:`find_default_priority_id` for a write, which needs one: 422 while no priority is active."""
+    priority_id = await find_default_priority_id(session)
     if priority_id is None:
         raise AppError(
             code="validation_error", message=_("No issue priorities found; run seed data first"), status_code=422
