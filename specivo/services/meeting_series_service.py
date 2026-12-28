@@ -94,7 +94,8 @@ from specivo.schemas.meeting_series import (
 from specivo.services import meeting_participants, meeting_series_rule
 from specivo.services.entity_link_types import ISSUE, meeting_ref
 from specivo.services.external_participant_service import ExternalParticipantService
-from specivo.services.meeting_access import audit_hidden_write, lock_meeting, meeting_not_found
+from specivo.services.meeting_access import audit_hidden_write, meeting_not_found
+from specivo.services.meeting_access import recheck_under_lock as recheck_meeting
 from specivo.services.meeting_link_service import resolve_target
 from specivo.services.meeting_series_access import guard, person_sees, recheck_under_lock, visible_series_clause
 from specivo.services.meeting_series_agenda import AgendaFor, issue_cards
@@ -160,6 +161,21 @@ def window(start: datetime | None, end: datetime | None, now: datetime) -> tuple
     if end - start > timedelta(days=MAX_WINDOW_DAYS):
         raise ValidationError(_("The window is longer than a year"), field="to")
     return start, end
+
+
+async def _cancel_occurrence(session: AsyncSession, meeting: Meeting, actor: User) -> Meeting:
+    await recheck_meeting(session, actor, Permission.MANAGE_MEETINGS, meeting)
+    if meeting.status == STATUS_HELD:
+        raise AppError(
+            code="occurrence_held",
+            message=_("The meeting was held; it cannot be cancelled."),
+            status_code=422,
+            field="occurrence_at",
+        )
+    if meeting.status == STATUS_CANCELLED:
+        return meeting
+    data = MeetingUpdate(lock_version=meeting.lock_version, status=STATUS_CANCELLED)
+    return await _meetings.update(session, meeting, data, actor)
 
 
 class MeetingSeriesService:
@@ -537,17 +553,8 @@ class MeetingSeriesService:
             if not await visible_ids(session, actor, [existing.id]):
                 await audit_hidden_write(session, actor, Permission.MANAGE_MEETINGS, project.id, existing.number)
                 raise meeting_not_found()
-            if cancel and existing.status == STATUS_HELD:
-                raise AppError(
-                    code="occurrence_held",
-                    message=_("The meeting was held; it cannot be cancelled."),
-                    status_code=422,
-                    field="occurrence_at",
-                )
-            if cancel and existing.status != STATUS_CANCELLED:
-                await lock_meeting(session, existing)
-                update = MeetingUpdate(lock_version=existing.lock_version, status=STATUS_CANCELLED)
-                existing = await _meetings.update(session, existing, update, actor)
+            if cancel:
+                existing = await _cancel_occurrence(session, existing, actor)
             return existing, False
         if not series.enabled:
             raise AppError(

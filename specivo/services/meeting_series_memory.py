@@ -28,8 +28,8 @@ Two hooks of the conversations speaker service
 The series page, its REST routes and the MCP tool ``specivo_series_speakers``
 list the memory (:func:`remembered`) to whoever opens the series and forget
 one label (:func:`forget`), a write on the series: ``manage_meetings``, the
-"on behalf of" guard and the series' row lock with its sight checked again
-under it, audited as a change of the series (``speakers``).
+"on behalf of" guard and the series' row lock. Visibility and manage permission
+are checked again under that lock. The write is audited as a series change (``speakers``).
 
 Only core tables are read here (``meetings``, ``meeting_series_speakers``),
 keyed by the conversation id the hooks are given: no statement joins the
@@ -237,7 +237,8 @@ async def speakers_out(session: AsyncSession, series: MeetingSeries, reader: Use
 async def forget(session: AsyncSession, series: MeetingSeries, memory_id: int, actor: User) -> None:
     """Forget one remembered label of *series*: the next import no longer maps it by itself.
 
-    404 for a label the series does not remember (or no longer may be opened by the actor).
+    Under the series lock, recheck visibility and manage permission. A hidden series
+    or an unknown label gives 404. Losing only manage permission gives 403.
     """
     await guard(session, actor, Permission.MANAGE_MEETINGS, series.project_id, series=series)
     await recheck_under_lock(session, actor, Permission.MANAGE_MEETINGS, series)
