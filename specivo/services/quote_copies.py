@@ -281,16 +281,26 @@ def _target_of(copy: PassageQuoteCopy) -> Target:
     return (DECISION, copy.decision_id)
 
 
+async def targets_of(
+    session: AsyncSession, conversation: conversations.Conversation, numbers: Iterable[int]
+) -> dict[Target, str]:
+    """The issues and decisions that may hold a copy of words from passages *numbers* (or their lineage).
+
+    One item may hold several copies: it is named once, "copied" over "unknown".
+    """
+    lineage = await conversations.passage_lineage(session, conversation, numbers)
+    states: dict[Target, str] = {}
+    for copy in await _copies(session, conversation, lineage):
+        item = _target_of(copy)
+        states[item] = QUOTE_COPIED if states.get(item) == QUOTE_COPIED else copy.quote_copy
+    return states
+
+
 async def copies_for(
     session: AsyncSession, conversation: conversations.Conversation, numbers: Iterable[int], reader: User
 ) -> QuoteCopiesOut:
     """The issues and decisions holding a copy of words from passages *numbers* (or their lineage), for *reader*."""
-    lineage = await conversations.passage_lineage(session, conversation, numbers)
-    states: dict[Target, str] = {}
-    for copy in await _copies(session, conversation, lineage):
-        # One item may hold several copies: it is listed once, "copied" over "unknown".
-        item = _target_of(copy)
-        states[item] = QUOTE_COPIED if states.get(item) == QUOTE_COPIED else copy.quote_copy
+    states = await targets_of(session, conversation, numbers)
     if not states:
         return QuoteCopiesOut()
     visible = await visible_items(session, reader, list(states))

@@ -124,6 +124,7 @@ TASK_FAMILIES: dict[str, TaskFamily] = {
     f"{_T}cleanup.ensure_audit_partitions": TaskFamily.RETENTION,
     f"{_T}conversations.ensure_conversation_partitions": TaskFamily.RETENTION,
     f"{_T}conversations.apply_conversation_retention": TaskFamily.RETENTION,
+    f"{_T}conversations.run_conversation_erasures": TaskFamily.RETENTION,
     f"{_T}cleanup.drop_partition_exclusions": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_wiki_trash": TaskFamily.RETENTION,
     f"{_T}cleanup.purge_old_notifications": TaskFamily.RETENTION,

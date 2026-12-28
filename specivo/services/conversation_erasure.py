@@ -1,0 +1,418 @@
+"""Erasing a person from chats, meetings and the issues their words were copied into, as administrators do it.
+
+What happens inside the conversations is the conversations package's
+(``conversations.api.erasure``). Here:
+
+- :func:`preview` stores the request and shows what it would change,
+  :func:`confirm` starts it with a typed phrase, :func:`report` tells how far
+  it is and what a person still has to look at;
+- :func:`run`, the job: one conversation after the other, in batches, each in
+  its own transaction. The copies in issues and decisions are replaced
+  (:mod:`~specivo.services.erased_copies`) in the same transaction as the
+  words they came from, while both are still known. A run that is stopped
+  leaves whole batches behind, and the next one goes on;
+- the audit rows ``conversation_erasure_requested`` and
+  ``conversation_erasure_completed``: ids and counts, never a name or a word.
+
+A legal hold on any of the conversations refuses the whole erasure. Whoever
+may manage the project is told which conversation it is, anybody else only
+that there is one.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Collection, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any, cast
+
+from sqlalchemy import select
+
+from specivo.conversations import api as conversations
+from specivo.core.after_commit import AfterCommitQueue
+from specivo.core.exceptions import AppError, NotFoundError
+from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in
+from specivo.models.decision import Decision
+from specivo.models.issue import Issue
+from specivo.models.meeting import ExternalParticipant, Meeting
+from specivo.models.project import Project
+from specivo.models.user import User
+from specivo.schemas.conversation_erasure import (
+    ErasureAccountIn,
+    ErasureAccountOut,
+    ErasureCopyOut,
+    ErasureParticipantOut,
+    ErasurePreviewConversation,
+    ErasurePreviewOut,
+    ErasureReportConversation,
+    ErasureReportOut,
+    ErasureRequestCreate,
+)
+from specivo.services import erased_copies, erased_people
+from specivo.services.erased_words import ErasedWords
+from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+
+logger = logging.getLogger(__name__)
+
+#: A preview older than this shows too little of what is there now.
+PREVIEW_LIFETIME = timedelta(hours=24)
+#: Conversations listed in a preview; the counts cover all of them.
+LISTED = 500
+#: Failed tries in a row before the job gives up.
+MAX_ATTEMPTS = 5
+MANAGE_PROJECT = "manage_project"
+
+_erasure = conversations.erasure
+_subjects = conversations.erasure_subject
+_audit = SecurityAuditService()
+_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="erasure-dispatch")
+
+
+def confirm_phrase(request_id: int) -> str:
+    """What has to be typed; not translated, so that it can be written down in a procedure."""
+    return f"ERASE {request_id}"
+
+
+# ---------------------------------------------------------------------------
+# Preview and confirmation
+# ---------------------------------------------------------------------------
+
+
+async def preview(session: AsyncSession, data: ErasureRequestCreate, admin: User) -> ErasurePreviewOut:
+    """Store the request, and say whom it means and what it would change."""
+    accounts = await _picked_accounts(session, data.accounts)
+    participants = await _participants(session, set(data.external_participant_ids))
+    if len(participants) != len(set(data.external_participant_ids)):
+        raise NotFoundError(_("External participant not found"))
+    request = await _erasure.open_request(
+        session, {a.id for a in accounts}, {p.id for p in participants}, keep_block=data.block, actor=admin
+    )
+    subject = await _erasure.subject_of(session, request)
+    _erasure.refuse_linked(subject)
+    found = await _subjects.speakers(session, subject)
+    connected = await _subjects.connected(session, subject)
+    chats = await conversations.conversations_by_ids(session, list(found))
+    keys = await _project_keys(session, {chat.project_id for chat in chats.values()})
+    rows = [
+        ErasurePreviewConversation(
+            project_key=keys.get(chat.project_id),
+            kind=chat.kind,
+            number=chat.number,
+            passages=await _subjects.count(session, chat, found[chat.id]),
+            legal_hold=chat.legal_hold,
+        )
+        for chat in sorted(chats.values(), key=lambda c: (c.project_id, c.kind, c.number))
+    ]
+    return ErasurePreviewOut(
+        id=request.id,
+        status="preview",
+        expires_at=request.created_at + PREVIEW_LIFETIME,
+        confirm_phrase=confirm_phrase(request.id),
+        block=request.keep_block,
+        accounts=[_account_out(account) for account in subject.accounts],
+        external_participants=participants,
+        conversation_count=len(rows),
+        passage_count=sum(row.passages for row in rows),
+        conversations=rows[:LISTED],
+        connected_accounts=[_account_out(account) for account in connected.accounts],
+        connected_participants=await _participants(session, connected.participants),
+        kept_speakers=connected.kept_speakers,
+    )
+
+
+async def _picked_accounts(
+    session: AsyncSession, picked: Iterable[ErasureAccountIn]
+) -> list[conversations.ChatIdentity]:
+    keys = list(dict.fromkeys((one.source_id, one.external_user_id) for one in picked))
+    found = [account for account in await _erasure.find_accounts(session, keys) if account is not None]
+    if len(found) != len(keys):
+        raise NotFoundError(_("Account not found"))
+    return found
+
+
+def _account_out(account: conversations.ChatIdentity) -> ErasureAccountOut:
+    return ErasureAccountOut(
+        source_id=account.source_id,
+        external_user_id=account.external_user_id,
+        display_name=account.display_name,
+        username=account.username,
+        do_not_record=account.do_not_record,
+    )
+
+
+async def _participants(session: AsyncSession, ids: Collection[int]) -> list[ErasureParticipantOut]:
+    if not ids:
+        return []
+    rows = await session.execute(
+        select(ExternalParticipant.id, Project.key, ExternalParticipant.name)
+        .join(Project, Project.id == ExternalParticipant.project_id)
+        .where(id_in(ExternalParticipant.id, ids))
+        .order_by(ExternalParticipant.id)
+    )
+    return [ErasureParticipantOut(id=pid, project_key=key, name=name) for pid, key, name in rows.tuples()]
+
+
+async def _project_keys(session: AsyncSession, ids: Collection[int]) -> dict[int, str]:
+    rows = await session.execute(select(Project.id, Project.key).where(id_in(Project.id, ids)))
+    return dict(rows.tuples().all())
+
+
+async def confirm(
+    session: AsyncSession, request_id: int, phrase: str, admin: User, http_request: Any = None
+) -> ErasureReportOut:
+    """Start the erasure; also one that failed. It cannot be undone or stopped."""
+    request = await _erasure.locked_request(session, request_id)
+    if request is None:
+        raise _not_found()
+    if request.status not in ("preview", "failed"):
+        raise AppError(code="erasure_started", message=_("This erasure was confirmed already"), status_code=409)
+    if phrase.strip() != confirm_phrase(request_id):
+        raise AppError(
+            code="wrong_phrase",
+            message=_("Type the phrase of the preview exactly as shown"),
+            status_code=422,
+            field="phrase",
+        )
+    if request.status == "preview" and request.created_at + PREVIEW_LIFETIME < datetime.now(UTC):
+        raise AppError(code="preview_expired", message=_("Ask for a new preview first"), status_code=409)
+    held = await _erasure.confirm(session, request, admin)
+    if held:
+        raise await _on_hold(session, held, admin)
+    await _log(session, AuditEvent.CONVERSATION_ERASURE_REQUESTED, request, admin.id, http_request)
+    _pending.append(session, request.id)
+    return await _report(session, request)
+
+
+async def _on_hold(session: AsyncSession, held: Collection[conversations.Conversation], admin: User) -> AppError:
+    keys = await _project_keys(session, {chat.project_id for chat in held})
+    allowed = {pid for pid in keys if await conversations.may_write(session, admin, pid, MANAGE_PROJECT)}
+    named = [
+        {"project_key": keys[chat.project_id], "kind": chat.kind, "number": chat.number}
+        for chat in held
+        if chat.project_id in allowed
+    ]
+    return AppError(
+        code="conversation_on_hold",
+        message=_("A legal hold keeps data of this person. Nothing was erased; clear the hold first."),
+        status_code=409,
+        details={"held": named[:LISTED], "total": len(held)},
+    )
+
+
+def _not_found() -> NotFoundError:
+    return NotFoundError(_("Erasure request not found"))
+
+
+async def _log(
+    session: AsyncSession,
+    event: AuditEvent,
+    request: conversations.ErasureRequest,
+    user_id: int | None,
+    http_request: Any = None,
+) -> None:
+    details: dict[str, Any] = {
+        "accounts": len(request.subject["accounts"]),
+        "external_participant_ids": request.subject["external_participants"],
+        "block": request.keep_block,
+        "status": request.status,
+        "counts": request.counts,
+    }
+    if user_id is None:
+        details |= {"error": request.error, "confirmed_by_id": request.confirmed_by_id, "autonomous": True}
+    await _audit.log_event(
+        session,
+        event,
+        user_id=user_id,
+        resource_type="erasure_request",
+        resource_id=request.id,
+        details=details,
+        request=http_request,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The report
+# ---------------------------------------------------------------------------
+
+
+async def report(session: AsyncSession, request_id: int) -> ErasureReportOut:
+    request = await _erasure.find_request(session, request_id)
+    if request is None:
+        raise _not_found()
+    return await _report(session, request)
+
+
+async def _report(session: AsyncSession, request: conversations.ErasureRequest) -> ErasureReportOut:
+    parts = await _erasure.parts_of(session, request.id)
+    keys = await _project_keys(session, {chat.project_id for _part, chat in parts})
+    refs = await _refs(session, {item for part, _chat in parts for item in part.items})
+    recorded = await _with_recording(session, {chat.id for _part, chat in parts})
+    return ErasureReportOut(
+        id=request.id,
+        status=cast("Any", request.status),
+        error=request.error,
+        block=request.keep_block,
+        created_at=request.created_at,
+        confirmed_at=request.confirmed_at,
+        finished_at=request.finished_at,
+        counts=request.counts,
+        conversations=[
+            ErasureReportConversation(
+                project_key=keys.get(chat.project_id),
+                kind=chat.kind,
+                number=chat.number,
+                finished=part.finished_at is not None,
+                counts=part.counts,
+                copies=[_copy_out(item, outcome, refs) for item, outcome in sorted(part.items.items())],
+                merged_into=part.merged_numbers,
+                has_recording=chat.id in recorded,
+            )
+            for part, chat in parts
+        ],
+    )
+
+
+def _copy_out(item: str, outcome: str, refs: dict[str, str]) -> ErasureCopyOut:
+    kind, _colon, item_id = item.partition(":")
+    return ErasureCopyOut(kind=cast("Any", kind), id=int(item_id), ref=refs.get(item), outcome=cast("Any", outcome))
+
+
+async def _refs(session: AsyncSession, items: Collection[str]) -> dict[str, str]:
+    """The refs of the items that still exist; no titles, which may hold the words."""
+    ids: dict[str, list[int]] = {}
+    for item in items:
+        kind, _colon, item_id = item.partition(":")
+        ids.setdefault(kind, []).append(int(item_id))
+    issues = await session.execute(
+        select(Issue.id, Issue.project_key, Issue.sequence_number).where(id_in(Issue.id, ids.get("issue", [])))
+    )
+    refs = {f"issue:{iid}": f"{key}-{number}" for iid, key, number in issues.tuples()}
+    for kind, model in (("decision", Decision), ("meeting", Meeting)):
+        rows = await session.execute(
+            select(model.id, Project.key, model.number)
+            .join(Project, Project.id == model.project_id)
+            .where(id_in(model.id, ids.get(kind, [])))
+        )
+        refs |= {f"{kind}:{iid}": f"{kind}:{key}/{number}" for iid, key, number in rows.tuples()}
+    return refs
+
+
+async def _with_recording(session: AsyncSession, conversation_ids: Collection[int]) -> set[int]:
+    found = await session.scalars(
+        select(Meeting.conversation_id).where(
+            id_in(Meeting.conversation_id, conversation_ids),
+            Meeting.media_attachment_id.is_not(None) | Meeting.media_original_attachment_id.is_not(None),
+        )
+    )
+    return set(found)
+
+
+# ---------------------------------------------------------------------------
+# The job
+# ---------------------------------------------------------------------------
+
+
+async def run(session: AsyncSession, should_stop: Callable[[], bool] = lambda: False) -> int:
+    """Work on the confirmed requests until they are done or *should_stop*; how many ended."""
+    waiting = await _erasure.running(session)
+    await session.commit()
+    ended = 0
+    for request_id in waiting:
+        try:
+            while not should_stop() and await _step(session, request_id):
+                await session.commit()
+            await session.commit()
+        except Exception as exc:  # noqa: BLE001 - one request must not keep the others from running
+            await session.rollback()
+            error = type(getattr(exc, "orig", None) or exc).__name__
+            logger.warning("Erasure request %d could not go on: %s", request_id, error)
+            await _note_failure(session, request_id, error)
+            await session.commit()
+        request = await _erasure.find_request(session, request_id)
+        ended += request is not None and request.status != "running"
+        await session.commit()
+    return ended
+
+
+async def _step(session: AsyncSession, request_id: int) -> bool:
+    """One transaction's work; False when the request needs no more. The caller commits."""
+    request = await _erasure.locked_request(session, request_id)
+    if request is None or request.status != "running":
+        return False
+    actor = await session.get(User, request.confirmed_by_id) if request.confirmed_by_id is not None else None
+    if actor is None:
+        await _give_up(session, request, "confirmed_by_deleted_user")
+        return False
+    conversation_id = await _erasure.next_part(session, request_id)
+    if conversation_id is None:
+        return await _finish(session, request)
+    part = await _erasure.lock_part(session, request, conversation_id)
+    if part is None:  # deleted meanwhile, and its row with it
+        return True
+    numbers = await _erasure.next_numbers(session, part)
+    if numbers:
+        words = ErasedWords(await _erasure.words(session, part, numbers))
+        items = await erased_copies.replace(session, part.conversation, numbers, words)
+        _note(part.row, items)
+        await _erasure.erase(session, part, numbers, actor)
+    else:
+        await _erasure.close_part(session, part, actor)
+    request.attempts = 0
+    return True
+
+
+def _note(row: conversations.ErasureConversation, items: erased_copies.Items) -> None:
+    """An item where words were replaced once stays so: a later batch may find none of its own in it."""
+    kept = {item for item, outcome in row.items.items() if outcome == erased_copies.REPLACED}
+    row.items = {**row.items, **{item: outcome for item, outcome in items.items() if item not in kept}}
+
+
+async def _finish(session: AsyncSession, request: conversations.ErasureRequest) -> bool:
+    """The person themselves, once nothing they said is left; whether there is more to do."""
+    held = await _erasure.finish(session, request)
+    if held:
+        await _give_up(session, request, "conversation_on_hold")
+        return False
+    if request.status == "running":  # the person turned up in another conversation meanwhile
+        return True
+    people = await erased_people.forget(session, request.subject["external_participants"])
+    request.counts = {**request.counts, "external_participants": people}
+    await _log(session, AuditEvent.CONVERSATION_ERASURE_COMPLETED, request, None)
+    return False
+
+
+async def _give_up(session: AsyncSession, request: conversations.ErasureRequest, error: str) -> None:
+    await _erasure.fail(session, request, error)
+    await _log(session, AuditEvent.CONVERSATION_ERASURE_COMPLETED, request, None)
+
+
+async def _note_failure(session: AsyncSession, request_id: int, error: str) -> None:
+    request = await _erasure.locked_request(session, request_id)
+    if request is None or request.status != "running":
+        return
+    request.attempts, request.error = request.attempts + 1, error[:100]
+    if request.attempts >= MAX_ATTEMPTS:
+        await _give_up(session, request, error)
+
+
+def _dispatch() -> None:
+    from specivo.tasks.conversations import run_conversation_erasures
+
+    try:
+        run_conversation_erasures.apply_async(retry=False)
+    except Exception as exc:  # noqa: BLE001 - the periodic run takes it up within minutes
+        logger.warning("Could not queue the erasure job: %s", type(exc).__name__)
+
+
+def _queue_committed(_request_ids: list[int]) -> None:
+    """Queue on a worker thread: the broker must not block the event loop."""
+    _executor.submit(_dispatch)
+
+
+_pending: AfterCommitQueue[int] = AfterCommitQueue("conversation_erasures", _queue_committed)

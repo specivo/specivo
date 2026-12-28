@@ -125,7 +125,7 @@ versions until PostgreSQL vacuums them, the WAL and backups (the operator
 guide says how to age them out), the meeting's recording (the audio still holds the words), and an
 issue made with "Copy the quote".
 
-A deleted chat message (:func:`forget_deleted`) loses all of it: the texts of
+A deleted chat message (``purge.forget_history``) loses all of it: the texts of
 its history read ``[deleted]``, the originals go, and its redactions are
 purged by whoever deleted the message.
 
@@ -158,14 +158,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import case, delete, func, select, true, update
+from sqlalchemy import exists, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
 from specivo.conversations.ids import month_of, timestamp_of, uuid7_at
 from specivo.conversations.models.conversation import Conversation
+from specivo.conversations.models.erasure import ErasureConversation
 from specivo.conversations.models.passage import (
-    DELETED_PLACEHOLDER,
     REDACTED_PLACEHOLDER,
     REVISION_TEXT_DETAIL_KEYS,
     STATE_DELETED,
@@ -255,13 +255,15 @@ async def has_redactions(session: AsyncSession, conversation_id: int) -> bool:
 
 
 async def has_purged_redactions(session: AsyncSession, conversation_id: int) -> bool:
-    """Whether a redaction of the conversation was purged: its words are gone, so no import may bring them back."""
-    found = await session.scalar(
-        select(PassageRedaction.id)
-        .where(PassageRedaction.conversation_id == conversation_id, PassageRedaction.purged_at.is_not(None))
-        .limit(1)
+    """Whether words of the conversation are gone for good, so that no import may bring them back.
+
+    A redaction of it was purged, or a person was erased from it (also while that still runs).
+    """
+    purged = exists().where(
+        PassageRedaction.conversation_id == conversation_id, PassageRedaction.purged_at.is_not(None)
     )
-    return found is not None
+    erased = exists().where(ErasureConversation.conversation_id == conversation_id)
+    return bool(await session.scalar(select(or_(purged, erased))))
 
 
 async def redacted_numbers(session: AsyncSession, conversation: Conversation) -> set[int]:
@@ -754,47 +756,3 @@ async def purge(
     await session.flush()
     await passage_hooks.purged(session, conversation.id)
     return True
-
-
-async def forget_deleted(session: AsyncSession, conversation: Conversation, number: int, actor: User) -> None:
-    """Chat message *number* was deleted by *actor*: no history row, original or redaction keeps a word of it.
-
-    A chat message has no lineage: nothing is split from it or merged into
-    it. Its redactions stay as emptied rows, purged by *actor*, so the
-    history still says that and by whom something was hidden. The caller
-    holds the conversation's row lock and audits the delete.
-    """
-    unsynced = {"synchronize_session": False}
-    mine = (*_history(conversation), PassageRevision.passage_number == number)
-    ids = select(PassageRevision.id).where(*mine)
-    await session.execute(
-        delete(PassageRevisionOriginal)
-        .where(PassageRevisionOriginal.kind == conversation.kind, PassageRevisionOriginal.revision_id.in_(ids))
-        .execution_options(**unsynced)
-    )
-    purged = await session.scalars(
-        update(PassageRedaction)
-        .where(
-            PassageRedaction.kind == conversation.kind,
-            PassageRedaction.conversation_id == conversation.id,
-            PassageRedaction.passage_number == number,
-            PassageRedaction.purged_at.is_(None),
-        )
-        .values(start=None, end=None, text=None, attachments=None, purged_at=func.now(), purged_by_id=actor.id)
-        .returning(PassageRedaction.revision_id)
-        .execution_options(**unsynced)
-    )
-    for revision_id in purged.all():
-        marker = await session.get(PassageRevision, (conversation.kind, revision_id))
-        if marker is not None:
-            marker.details = {**(marker.details or {}), "purged": True}
-    await session.flush()
-    await session.execute(
-        update(PassageRevision)
-        .where(*mine)
-        .values(
-            old_text=case((PassageRevision.old_text.is_not(None), DELETED_PLACEHOLDER)),
-            new_text=case((PassageRevision.new_text.is_not(None), DELETED_PLACEHOLDER)),
-        )
-        .execution_options(**unsynced)
-    )

@@ -11,6 +11,9 @@ Setting one locks the project's row, then the owner's (a meeting's), then the
 conversation's. Deleting a project, or a meeting's recording, takes the first
 or the second and then looks for holds, so of the two the later is refused.
 
+The erasure of a person refuses a held conversation, and one it is working on
+cannot be held until it is done: both decide under the conversation's lock.
+
 After a hold is cleared the next daily run deletes what is past its retention.
 """
 
@@ -23,6 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import Conversation
 from specivo.conversations.policy import EVENT_LEGAL_HOLD_CLEARED, EVENT_LEGAL_HOLD_SET, policy_for
+from specivo.conversations.services import erasure
+from specivo.core.exceptions import AppError
+from specivo.core.i18n import gettext as _
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -41,6 +47,12 @@ async def set_hold(session: AsyncSession, conversation: Conversation, actor: Use
     locked = await access.recheck_under_lock(session, actor, PERMISSION, conversation)
     if locked.legal_hold == held:
         return locked
+    if held and await erasure.is_running(session, locked.id):
+        raise AppError(
+            code="erasure_running",
+            message=_("A person is being erased from this conversation. Try again when that is done."),
+            status_code=409,
+        )
     locked.legal_hold = held
     await session.flush()
     await ports.journal().audit(session, locked, actor, EVENT_LEGAL_HOLD_SET if held else EVENT_LEGAL_HOLD_CLEARED, {})

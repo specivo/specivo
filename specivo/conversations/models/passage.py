@@ -116,6 +116,10 @@ PASSAGE_STATES: tuple[str, ...] = (STATE_LIVE, STATE_DELETED)
 REDACTED_PLACEHOLDER = "[redacted]"
 #: What a deleted message, and the texts of its history, read. Stored, never translated.
 DELETED_PLACEHOLDER = "[deleted]"
+#: What the words of a person whose data was erased read, here and in the issues they were copied into.
+ERASED_PLACEHOLDER = "[erased]"
+#: The name of a person whose data was erased. Stored, never translated.
+ERASED_PERSON = "Erased person"
 #: Keys of ``passage_revisions.details`` that hold transcript text (split: the second part; merge: the second text).
 REVISION_TEXT_DETAIL_KEYS: tuple[str, ...] = ("second_text", "merged_text")
 

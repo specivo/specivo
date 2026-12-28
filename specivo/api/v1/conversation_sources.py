@@ -21,9 +21,12 @@ anybody else, administrators included, the source is 404 there:
 - ``GET .../notice/``: the recording notice to post and pin in a chat;
 - ``POST .../links/check/``: whose link code an account sent, and ``POST
   .../links/``: link the account to them (422 ``link_code_invalid``, 409
-  ``account_already_linked`` from both; they share one limit).
+  ``account_already_linked`` from both; they share one limit);
+- ``POST .../identities/{external_user_id}/preferences/``: whether the person
+  behind an account wants to be recorded. An administrator sets the same with
+  ``PUT``.
 
-All but the last three need ``ingest_conversations`` in the chat's project (403), and a
+All but the last four need ``ingest_conversations`` in the chat's project (403), and a
 service account that works for a person needs that person to hold it too (403
 ``on_behalf_of_not_permitted``). Calls are limited per source (429). The body
 of a batch is read after these checks, with no database connection held, and
@@ -47,6 +50,8 @@ from specivo.conversations.schemas.chat_people import (
     AccountLinkIn,
     AccountLinkSet,
     LinkCodeCheckedOut,
+    RecordingPreferenceIn,
+    RecordingPreferenceOut,
     SourceAccountOut,
 )
 from specivo.conversations.schemas.ingest import (
@@ -179,6 +184,14 @@ async def remove_link(source_id: SourceId, external_user_id: AccountId, db: DbSe
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.put("/{source_id}/identities/{external_user_id}/preferences/", response_model=RecordingPreferenceOut)
+async def set_recording(
+    source_id: SourceId, external_user_id: AccountId, data: RecordingPreferenceIn, db: DbSession, admin: AdminInBrowser
+) -> RecordingPreferenceOut:
+    """Say whether what an account sends is stored. `false` also records an erased person's account again."""
+    return await conversations.chat_accounts.set_recorded(db, source_id, external_user_id, data.do_not_record, admin)
+
+
 # ---------------------------------------------------------------------------
 # The bot service
 # ---------------------------------------------------------------------------
@@ -210,6 +223,19 @@ async def link_account(source_id: SourceId, data: AccountLinkIn, db: DbSession, 
     Send the id of the account the message came from, never one named in a text.
     """
     return await conversations.chat_accounts.link_with_code(db, source_id, data, sender)
+
+
+@router.post("/{source_id}/identities/{external_user_id}/preferences/", response_model=RecordingPreferenceOut)
+async def tell_preference(
+    source_id: SourceId, external_user_id: AccountId, data: RecordingPreferenceIn, db: DbSession, sender: Sender
+) -> RecordingPreferenceOut:
+    """The person asked the bot not to be recorded, or to be recorded again; what was stored before stays.
+
+    Send the id of the account that asked. The answer says what holds now.
+    """
+    return await conversations.chat_accounts.ask_not_to_record(
+        db, source_id, external_user_id, data.do_not_record, sender
+    )
 
 
 @router.get("/{source_id}/chats/", response_model=PaginatedResponse[SourceChatOut])

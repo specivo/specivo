@@ -22,6 +22,9 @@ A ``message`` event is the whole state of one message
   when it comes.
 - Only a value the database refuses makes an event ``invalid`` there. Any other
   database error fails the call, so the bot sends the batch again.
+- What an account sends that is not recorded is ``dropped``: ``do_not_record``
+  or ``erased_person`` (:mod:`~specivo.conversations.services.erasure_blocks`).
+  Its deletions still count.
 - A message with a redaction takes no edit (``dropped``, ``redacted``): it
   could bring the hidden words back. One whose passage is gone is
   ``expired``, one older than the conversation keeps is
@@ -78,6 +81,7 @@ from specivo.conversations.services import (
     chat_identities,
     chat_notice,
     chat_text,
+    erasure_blocks,
     ingest_access,
     ingest_batch,
     ingest_changes,
@@ -149,6 +153,7 @@ async def ingest(
         periods=periods,
         paused=held,
         notice_required=notice_required,
+        unrecorded=await erasure_blocks.unrecorded(session, source.id, ingest_batch.senders(good)),
         threads=await ingest_batch.known_threads(session, chat.id, good),
     )
     known_numbers = {key.number for key in batch.keys.values() if key.number is not None}
@@ -330,6 +335,9 @@ def _held_back(batch: Batch, event: AnyEvent) -> str | None:
 
 
 async def _apply(batch: Batch, out: EventOut, event: AnyEvent) -> EventOut:
+    unrecorded = batch.unrecorded.get(ingest_batch.sender_of(event) or "")
+    if unrecorded is not None:
+        return ingest_batch.dropped(out, unrecorded)
     if chat_notice.came_before(batch, event):
         return ingest_batch.dropped(out, chat_notice.REASON_BEFORE_NOTICE)
     match event:

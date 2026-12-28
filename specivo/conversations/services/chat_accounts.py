@@ -62,9 +62,17 @@ from specivo.conversations.schemas.chat_people import (
     AccountSourceOut,
     ChatAccountOut,
     LinkCodeCheckedOut,
+    RecordingPreferenceOut,
     SourceAccountOut,
 )
-from specivo.conversations.services import chat_members, chat_text, identity_memory, ingest_access, link_codes
+from specivo.conversations.services import (
+    chat_members,
+    chat_text,
+    erasure_blocks,
+    identity_memory,
+    ingest_access,
+    link_codes,
+)
 from specivo.conversations.services.conversation_service import lock_many
 from specivo.core.constants import TRANSCRIPT_MAX_SPEAKER_CHARS
 from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
@@ -76,6 +84,8 @@ if TYPE_CHECKING:
 BY_CODE = "code"
 BY_USER = "user"
 BY_ADMINISTRATOR = "administrator"
+#: The account belongs to somebody whose data was erased, and who is not recorded.
+CODE_ACCOUNT_ERASED = "account_erased"
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,6 +274,45 @@ async def remove_link(session: AsyncSession, source_id: int, external_user_id: s
     if identity is None:
         raise _not_linked()
     await _take_back(session, _Link(identity, user_id, admin, BY_ADMINISTRATOR))
+
+
+# ---------------------------------------------------------------------------
+# Who is not recorded
+# ---------------------------------------------------------------------------
+
+
+async def ask_not_to_record(
+    session: AsyncSession, source_id: int, external_user_id: str, value: bool, actor: User
+) -> RecordingPreferenceOut:
+    """The person told the bot whether what they send may be stored; also while the source is paused.
+
+    An erased person who is not recorded stays so, and no row with their account's id is made.
+    """
+    source = await ingest_access.open_source(session, source_id, actor, lock_for="connect", active=False)
+    if await erasure_blocks.is_blocked(session, source.id, external_user_id):
+        return erasure_blocks.preference_out(external_user_id, do_not_record=True)
+    return await _record_or_not(session, source, external_user_id, value, actor, BY_USER)
+
+
+async def set_recorded(
+    session: AsyncSession, source_id: int, external_user_id: str, value: bool, admin: User
+) -> RecordingPreferenceOut:
+    """An administrator says whether the account is recorded; False also lifts the block of a finished erasure."""
+    source = await _lock_source(session, source_id)
+    blocked = await erasure_blocks.is_blocked(session, source.id, external_user_id)
+    if blocked and (value or not await erasure_blocks.lift(session, source.id, external_user_id)):
+        return erasure_blocks.preference_out(external_user_id, do_not_record=True)
+    if blocked:  # the row that says so is gone, and lifting it is audited like the preference it was
+        (await _account(session, source, external_user_id)).do_not_record = True
+    return await _record_or_not(session, source, external_user_id, value, admin, BY_ADMINISTRATOR)
+
+
+async def _record_or_not(
+    session: AsyncSession, source: Source, external_user_id: str, value: bool, actor: User, by: str
+) -> RecordingPreferenceOut:
+    identity = await _account(session, source, external_user_id)
+    await erasure_blocks.set_preference(session, identity, value, actor, by)
+    return erasure_blocks.preference_out(external_user_id, do_not_record=identity.do_not_record)
 
 
 # ---------------------------------------------------------------------------
@@ -458,6 +507,13 @@ async def _account(
     username: str | None = None,
 ) -> ChatIdentity:
     """The account's row, locked; made when the source never named the account. Names given are taken over."""
+    if await erasure_blocks.is_blocked(session, source.id, external_user_id):
+        raise AppError(
+            code=CODE_ACCOUNT_ERASED,
+            message=_("The data of this account was erased, and it is not recorded. It cannot be linked."),
+            status_code=409,
+            field="external_user_id",
+        )
     now = datetime.now(UTC)
     names = {
         name: value

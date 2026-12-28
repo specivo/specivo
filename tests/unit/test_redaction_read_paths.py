@@ -25,6 +25,8 @@ _ALLOWED = {
     "conversations/models/__init__.py",
     "conversations/models/passage.py",
     "conversations/services/transcript_redaction.py",
+    # Takes hidden words out for good; hands them to nobody but the erasure, which looks for copies of them.
+    "conversations/services/purge.py",
     # Undoing a redaction gives the hidden text back to the rows and the passage it came from.
     "conversations/services/redaction_undo.py",
     # Names them to create, move and drop month partitions; moves whole rows in SQL, returns no text.

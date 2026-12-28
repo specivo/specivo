@@ -1,0 +1,456 @@
+"""Erasing a person: the request, and the steps of the job that carries it out.
+
+1. :func:`open_request` stores who is to be erased, by ids. Nothing changes yet.
+2. :func:`confirm` starts it, all or nothing: it is refused while any of the
+   conversations is under a legal hold. From then on nothing the picked
+   accounts send is stored (``erasure_blocks``), none of the conversations can
+   be held (:func:`is_running`), and no transcript is imported into them.
+3. The job takes one conversation after the other, in batches: core calls
+   :func:`lock_part`, :func:`next_numbers`, replaces the copies of the words in
+   issues, then :func:`erase`, and commits. What still has words is what is
+   left, so a job that was interrupted goes on where it stopped.
+   :func:`close_part` then takes the person's name and account out of the
+   conversation.
+4. :func:`finish` looks once more for conversations that came up meanwhile,
+   and removes the accounts and what projects remember of them. An account
+   that asked not to be recorded, or whose request says so, stays blocked.
+
+What stays: that something was said, when, by "Erased person", and its number.
+Other people's messages are not changed, also where they name the person. A
+passage of somebody else into which the person's words were merged is listed
+(``merged_numbers``), since nobody can say which of its words are whose.
+
+Locks, in this order: a meeting, its conversation, the request's row for it.
+:func:`confirm` and :func:`finish` lock the sources first, against ingest.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+from sqlalchemy import delete, exists, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from specivo.conversations.models.conversation import KIND_CHAT, STATUS_ARCHIVED, Conversation
+from specivo.conversations.models.erasure import (
+    DONE,
+    FAILED,
+    PREVIEW,
+    RUNNING,
+    ErasureBlock,
+    ErasureConversation,
+    ErasureRequest,
+)
+from specivo.conversations.models.identity import ChatIdentity, IdentityMemory
+from specivo.conversations.models.message import PassageReaction
+from specivo.conversations.models.passage import ERASED_PERSON, ERASED_PLACEHOLDER, Passage, Speaker, normalize_label
+from specivo.conversations.models.request import MESSAGE_REMOVED, Request
+from specivo.conversations.models.source import Source
+from specivo.conversations.policy import policy_for
+from specivo.conversations.services import (
+    erasure_blocks,
+    erasure_subject,
+    passage_hooks,
+    purge,
+    request_tracking,
+    transcript_redaction,
+)
+from specivo.conversations.services.conversation_service import lock_many
+from specivo.conversations.services.erasure_subject import Subject
+from specivo.core.exceptions import AppError
+from specivo.core.i18n import gettext as _
+from specivo.core.sql_ids import id_in, values_in
+
+if TYPE_CHECKING:
+    from specivo.models.user import User
+
+#: Passages erased in one transaction.
+BATCH = 200
+_UNSYNCED = {"synchronize_session": False}
+
+
+@dataclass(frozen=True, slots=True)
+class Part:
+    """One conversation of a running request, locked, with the person's speakers in it."""
+
+    row: ErasureConversation
+    conversation: Conversation
+    subject: Subject
+    speakers: tuple[Speaker, ...]
+
+
+# ---------------------------------------------------------------------------
+# The request
+# ---------------------------------------------------------------------------
+
+
+async def find_accounts(session: AsyncSession, keys: Sequence[tuple[int, str]]) -> list[ChatIdentity | None]:
+    """The accounts named by source and the source's id, in the order given; None for an unknown one."""
+    return [await session.get(ChatIdentity, key, populate_existing=True) for key in keys]
+
+
+async def open_request(
+    session: AsyncSession, accounts: Collection[int], participants: Collection[int], *, keep_block: bool, actor: User
+) -> ErasureRequest:
+    row = ErasureRequest(
+        subject={"accounts": sorted(accounts), "external_participants": sorted(participants)},
+        status=PREVIEW,
+        keep_block=keep_block,
+        counts={},
+        requested_by_id=actor.id,
+    )
+    session.add(row)
+    await session.flush()
+    await session.refresh(row)
+    return row
+
+
+async def locked_request(session: AsyncSession, request_id: int) -> ErasureRequest | None:
+    return await session.scalar(
+        select(ErasureRequest)
+        .where(ErasureRequest.id == request_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+async def find_request(session: AsyncSession, request_id: int) -> ErasureRequest | None:
+    return await session.get(ErasureRequest, request_id, populate_existing=True)
+
+
+async def subject_of(session: AsyncSession, request: ErasureRequest) -> Subject:
+    return await erasure_subject.load(session, request.subject)
+
+
+async def confirm(session: AsyncSession, request: ErasureRequest, actor: User) -> list[Conversation]:
+    """Start the erasure; returns the held conversations that keep it from starting, none when it started.
+
+    The caller has locked the request and checked that it can be confirmed.
+    """
+    subject = await subject_of(session, request)
+    await _lock_sources(session, subject)
+    subject = await subject_of(session, request)
+    refuse_linked(subject)
+    chats = await lock_many(session, await erasure_subject.speakers(session, subject))
+    held = [chat for chat in chats if chat.legal_hold]
+    if held:
+        return held
+    await _block(session, request, subject)
+    await _add_parts(session, request, chats)
+    request.status, request.error, request.attempts = RUNNING, None, 0
+    request.confirmed_by_id, request.confirmed_at, request.finished_at = actor.id, datetime.now(UTC), None
+    await session.flush()
+    return []
+
+
+def refuse_linked(subject: Subject) -> None:
+    if any(account.user_id is not None for account in subject.accounts):
+        raise AppError(
+            code="account_linked_to_user",
+            message=_("An account is linked to a user. Remove the link first; what users said is not erased here."),
+            status_code=409,
+        )
+
+
+async def _lock_sources(session: AsyncSession, subject: Subject) -> None:
+    """No batch of the accounts' sources runs until the transaction ends."""
+    await session.execute(
+        select(Source.id)
+        .where(id_in(Source.id, {account.source_id for account in subject.accounts}))
+        .order_by(Source.id)
+        .with_for_update(key_share=True)
+    )
+
+
+async def _block(session: AsyncSession, request: ErasureRequest, subject: Subject) -> None:
+    keys = [erasure_blocks.account_key(a.source_id, a.external_user_id) for a in subject.accounts]
+    if keys:
+        await session.execute(
+            insert(ErasureBlock)
+            .values([{"key_hash": key, "temporary": True, "request_id": request.id} for key in keys])
+            .on_conflict_do_nothing()
+        )
+
+
+async def _add_parts(session: AsyncSession, request: ErasureRequest, chats: Sequence[Conversation]) -> None:
+    if chats:
+        # One finished before is opened again: a request that failed starts with everything there is now.
+        stmt = insert(ErasureConversation).values(
+            [{"request_id": request.id, "conversation_id": chat.id} for chat in chats]
+        )
+        await session.execute(
+            stmt.on_conflict_do_update(constraint="erasure_conversations_pkey", set_={"finished_at": None})
+        )
+
+
+async def is_running(session: AsyncSession, conversation_id: int) -> bool:
+    """Whether a confirmed request still works on the conversation; asked under the conversation's lock."""
+    found = await session.scalar(
+        select(
+            exists().where(
+                ErasureConversation.conversation_id == conversation_id,
+                ErasureRequest.id == ErasureConversation.request_id,
+                ErasureRequest.status == RUNNING,
+            )
+        )
+    )
+    return bool(found)
+
+
+# ---------------------------------------------------------------------------
+# The job
+# ---------------------------------------------------------------------------
+
+
+async def running(session: AsyncSession) -> list[int]:
+    """The confirmed requests that are not finished, oldest first."""
+    return list(
+        await session.scalars(
+            select(ErasureRequest.id).where(ErasureRequest.status == RUNNING).order_by(ErasureRequest.id)
+        )
+    )
+
+
+async def next_part(session: AsyncSession, request_id: int) -> int | None:
+    """The conversation the job takes next."""
+    return await session.scalar(
+        select(ErasureConversation.conversation_id)
+        .where(ErasureConversation.request_id == request_id, ErasureConversation.finished_at.is_(None))
+        .order_by(ErasureConversation.conversation_id)
+        .limit(1)
+    )
+
+
+async def lock_part(session: AsyncSession, request: ErasureRequest, conversation_id: int) -> Part | None:
+    """The conversation, its owner and its row of the request, locked; None when it was deleted meanwhile."""
+    found = await session.get(Conversation, conversation_id, populate_existing=True)
+    if found is None:
+        return None
+    await policy_for(found.kind).lock_owner(session, found)
+    chats = await lock_many(session, [conversation_id])
+    row = await session.get(ErasureConversation, (request.id, conversation_id), with_for_update=True)
+    if not chats or row is None:
+        return None
+    subject = await subject_of(session, request)
+    mine = await erasure_subject.speakers(session, subject, conversation_id)
+    return Part(row, chats[0], subject, tuple(mine.get(conversation_id, ())))
+
+
+async def next_numbers(session: AsyncSession, part: Part) -> list[int]:
+    return await erasure_subject.numbers(session, part.conversation, part.speakers, BATCH)
+
+
+async def words(session: AsyncSession, part: Part, numbers: Collection[int]) -> set[str]:
+    """What passages *numbers* say and said, to find copies by; never shown and never stored."""
+    return await purge.words_of(session, part.conversation, numbers)
+
+
+async def erase(session: AsyncSession, part: Part, numbers: Collection[int], actor: User) -> None:
+    """Take the words of the person's passages *numbers* out of this schema."""
+    chat = part.conversation
+    changed = await purge.purge_passages(session, chat, numbers, ERASED_PLACEHOLDER, actor)
+    if chat.kind == KIND_CHAT:
+        await request_tracking.follow_deleted(session, chat, changed)
+    note(part, {"passages": len(changed)})
+    await session.flush()
+
+
+def note(part: Part, counts: Mapping[str, int]) -> None:
+    part.row.counts = {**part.row.counts, **{k: part.row.counts.get(k, 0) + n for k, n in counts.items() if n}}
+
+
+async def close_part(session: AsyncSession, part: Part, actor: User) -> None:
+    """Nothing the person said is left: take out who they were, and tell open pages."""
+    chat = part.conversation
+    names = {speaker.label for speaker in part.speakers} | part.subject.names
+    await _note_merged(session, part)
+    if part.speakers:
+        await _forget_marks(session, part)
+        await purge.forget_names(session, chat, names, ERASED_PERSON)
+        await _forget_speakers(session, part)
+    _forget_direct_chat(chat, part.subject, names)
+    await passage_hooks.purged(session, chat.id)
+    part.row.finished_at = datetime.now(UTC)
+    await session.flush()
+    policy = policy_for(chat.kind)
+    await policy.announce(session, await policy.owner(session, chat), actor, ["transcript", "speakers"])
+
+
+async def _note_merged(session: AsyncSession, part: Part) -> None:
+    """The passages of others that hold the person's words since a merge."""
+    chat, targets = part.conversation, set()
+    for number in await erasure_subject.merged_away(session, chat, part.speakers):
+        targets.add(await transcript_redaction.merged_into(session, chat, number))
+    found = {target for target in targets if target is not None}
+    if found:
+        others = await session.scalars(
+            select(Passage.number).where(
+                Passage.kind == chat.kind,
+                Passage.conversation_id == chat.id,
+                id_in(Passage.number, found),
+                Passage.text != ERASED_PLACEHOLDER,
+            )
+        )
+        part.row.merged_numbers = sorted({*part.row.merged_numbers, *others})
+
+
+async def _forget_marks(session: AsyncSession, part: Part) -> None:
+    """The person's reactions, and the reasons typed when their requests were dismissed."""
+    chat, ids = part.conversation, [speaker.id for speaker in part.speakers]
+    gone = await session.scalars(
+        delete(PassageReaction)
+        .where(
+            PassageReaction.kind == chat.kind,
+            PassageReaction.conversation_id == chat.id,
+            id_in(PassageReaction.speaker_id, ids),
+        )
+        .returning(PassageReaction.passage_id)
+        .execution_options(**_UNSYNCED)
+    )
+    note(part, {"reactions": len(gone.all())})
+    await session.execute(
+        update(Request)
+        .where(
+            Request.conversation_id == chat.id,
+            id_in(Request.requester_speaker_id, ids),
+            Request.dismiss_reason != MESSAGE_REMOVED,
+        )
+        .values(dismiss_reason=None)
+        .execution_options(**_UNSYNCED)
+    )
+
+
+async def _forget_speakers(session: AsyncSession, part: Part) -> None:
+    """The speakers stay, without a name, an account or a person."""
+    chat_id = part.conversation.id
+    taken = set(
+        await session.scalars(
+            select(Speaker.label).where(Speaker.conversation_id == chat_id, Speaker.label.startswith(ERASED_PERSON))
+        )
+    )
+    for speaker in part.speakers:
+        label, n = ERASED_PERSON, 1
+        while label in taken:
+            n += 1
+            label = f"{ERASED_PERSON} {n}"
+        taken.add(label)
+        speaker.label, speaker.label_normalized = label, normalize_label(label)
+        speaker.external_user_id = speaker.external_participant_id = None
+        speaker.mapped_by = speaker.mapped_by_id = None
+        speaker.mapped_via_api_key_id = speaker.mapped_on_behalf_of_id = None
+        speaker.joined_at = speaker.left_at = speaker.period_started_at = speaker.retired_at = None
+    note(part, {"speakers": len(part.speakers)})
+    await session.flush()
+
+
+def _forget_direct_chat(chat: Conversation, subject: Subject, names: set[str]) -> None:
+    """A chat of two is named after the person, and often has their account's id as its own."""
+    if chat.title in names:
+        chat.title = ERASED_PERSON
+    if chat.source_facts.get("title") in names:
+        chat.source_facts = {**chat.source_facts, "title": ERASED_PERSON}
+    if any((a.source_id, a.external_user_id) == (chat.source_id, chat.external_chat_id) for a in subject.accounts):
+        chat.external_chat_id, chat.cursors, chat.status = None, {}, STATUS_ARCHIVED
+
+
+async def finish(session: AsyncSession, request: ErasureRequest) -> list[Conversation]:
+    """Remove the accounts; the conversations that keep the request from ending: held ones that came up meanwhile.
+
+    A conversation where the person turned up since the confirmation is added,
+    and the request goes on: ``request.status`` says which it was.
+    """
+    subject = await subject_of(session, request)
+    await _lock_sources(session, subject)
+    chats = await lock_many(session, await erasure_subject.speakers(session, subject))
+    held = [chat for chat in chats if chat.legal_hold]
+    if held:
+        return held
+    if chats:
+        await _add_parts(session, request, chats)
+        return []
+    await _keep_or_lift_blocks(session, request, subject)
+    await session.execute(
+        delete(IdentityMemory).where(erasure_subject.remembered(subject)).execution_options(**_UNSYNCED)
+    )
+    gone = [account.id for account in subject.accounts]
+    await session.execute(delete(ChatIdentity).where(id_in(ChatIdentity.id, gone)).execution_options(**_UNSYNCED))
+    request.status, request.error, request.finished_at = DONE, None, datetime.now(UTC)
+    request.counts = await _totals(session, request)
+    await session.flush()
+    return []
+
+
+async def _keep_or_lift_blocks(session: AsyncSession, request: ErasureRequest, subject: Subject) -> None:
+    kept = [
+        erasure_blocks.account_key(a.source_id, a.external_user_id)
+        for a in subject.accounts
+        if request.keep_block or a.do_not_record
+    ]
+    await session.execute(
+        update(ErasureBlock)
+        .where(values_in(ErasureBlock.key_hash, kept))
+        .values(temporary=False)
+        .execution_options(**_UNSYNCED)
+    )
+    await session.execute(
+        delete(ErasureBlock)
+        .where(ErasureBlock.request_id == request.id, ErasureBlock.temporary)
+        .execution_options(**_UNSYNCED)
+    )
+
+
+async def _totals(session: AsyncSession, request: ErasureRequest) -> dict[str, int]:
+    parts = await parts_of(session, request.id)
+    totals: dict[str, int] = {"conversations": len(parts), "blocked_accounts": 0}
+    for part, _conversation in parts:
+        for name, value in part.counts.items():
+            totals[name] = totals.get(name, 0) + value
+    blocks = await session.scalars(select(ErasureBlock.key_hash).where(ErasureBlock.request_id == request.id))
+    totals["blocked_accounts"] = len(blocks.all())
+    return totals
+
+
+async def fail(session: AsyncSession, request: ErasureRequest, error: str) -> None:
+    """Give up until somebody confirms again; the accounts stay blocked, and what was erased stays erased."""
+    request.status, request.error, request.finished_at = FAILED, error[:100], datetime.now(UTC)
+    await session.flush()
+
+
+async def parts_of(session: AsyncSession, request_id: int) -> list[tuple[ErasureConversation, Conversation]]:
+    """The conversations of a request, for its report."""
+    rows = await session.execute(
+        select(ErasureConversation, Conversation)
+        .join(Conversation, Conversation.id == ErasureConversation.conversation_id)
+        .where(ErasureConversation.request_id == request_id)
+        .order_by(Conversation.project_id, Conversation.kind, Conversation.number)
+        .execution_options(populate_existing=True)
+    )
+    return list(rows.tuples().all())
+
+
+async def forget_unseen_accounts(session: AsyncSession, before: datetime) -> int:
+    """Remove the accounts whose chats are all deleted: nobody is linked to them, and no chat names them.
+
+    One that asked not to be recorded is kept, since the wish has to be found.
+    """
+    named = exists().where(
+        Conversation.source_id == ChatIdentity.source_id,
+        Speaker.conversation_id == Conversation.id,
+        Speaker.external_user_id == ChatIdentity.external_user_id,
+    )
+    gone = await session.scalars(
+        delete(ChatIdentity)
+        .where(
+            ChatIdentity.user_id.is_(None),
+            ChatIdentity.do_not_record.is_(False),
+            ChatIdentity.last_seen_at < before,
+            ~named,
+        )
+        .returning(ChatIdentity.id)
+        .execution_options(**_UNSYNCED)
+    )
+    return len(gone.all())

@@ -729,6 +729,7 @@ _ORDER = (
 WRITES = tuple(sorted(WRITES, key=lambda case: _ORDER.index(case.id)))
 
 HOLD_REASON = "a chat, not a meeting: who may set or clear a hold is in test_conversation_retention_api.py"
+ERASURE_REASON = "administrators at a browser only, never a key: test_conversation_erasure.py"
 
 #: Write routes of the area that are not meeting writes, or have no agent path, with the reason.
 EXEMPT_WRITES: dict[tuple[str, str], str] = {
@@ -754,6 +755,10 @@ EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/v1/conversation-sources/{}/links/{}/"): PEOPLE_REASON,
     ("POST", "/api/v1/conversation-sources/{}/links/"): PEOPLE_REASON,
     ("POST", "/api/v1/conversation-sources/{}/links/check/"): PEOPLE_REASON,
+    ("PUT", "/api/v1/conversation-sources/{}/identities/{}/preferences/"): PEOPLE_REASON,
+    ("POST", "/api/v1/conversation-sources/{}/identities/{}/preferences/"): PEOPLE_REASON,
+    ("POST", "/api/v1/admin/conversations/erasure-requests/"): ERASURE_REASON,
+    ("POST", "/api/v1/admin/conversations/erasure-requests/{}/confirm/"): ERASURE_REASON,
     ("POST", "/api/v1/projects/{}/conversations/connect-codes/"): SOURCE_REASON,
     ("POST", "/api/v1/conversation-sources/"): SOURCE_REASON,
     ("PATCH", "/api/v1/conversation-sources/{}/"): SOURCE_REASON,
