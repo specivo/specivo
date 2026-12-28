@@ -3,6 +3,13 @@
 All notable changes to Specivo are documented here, one line per change.
 Each release also has a blog post with the details.
 
+## [0.22.1] - 2026-12-28
+
+This is the first published release of the 0.22 series: 0.22.0 was tagged but never published. It contains everything listed under 0.22.0, and the "Upgrading to 0.22.0" steps apply.
+
+### Internal
+- Fixed tests that depended on today's date, on rows of other tests or on stale database statistics
+
 ## [0.22.0] - 2026-12-26
 
 ### Added

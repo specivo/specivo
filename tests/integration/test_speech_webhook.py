@@ -181,7 +181,9 @@ async def test_a_delivery_signed_with_another_secret_is_refused(
     assert sent == []
 
 
-@pytest.mark.parametrize("age", [301, 3600, -301])
+# Well past the limit for the future one: each second before the server looks brings it closer to being valid.
+# The exact limit is tested with a fixed clock in tests/unit/test_speech_webhook_signature.py.
+@pytest.mark.parametrize("age", [301, 3600, -600])
 async def test_an_old_or_future_timestamp_is_refused_even_when_signed(
     client: AsyncClient,
     db_session: AsyncSession,
