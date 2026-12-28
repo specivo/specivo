@@ -300,12 +300,12 @@ async def test_a_redacted_message_takes_no_new_text(
 
 
 async def test_a_message_older_than_the_chat_keeps_is_dropped(
-    client: AsyncClient, world: World, source: dict, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
 ) -> None:
-    async def floor(_session: AsyncSession, _conversation: Conversation) -> datetime:
-        return START + timedelta(minutes=5)
-
-    monkeypatch.setattr(ingest_hooks, "_floors", [floor])
+    chat = await conversation_of(db_session, source)
+    assert chat is not None
+    chat.retention_floor = START + timedelta(minutes=5)
+    await db_session.commit()
     rows = await sent(client, world, source, message("1", minute=4), message("2", minute=5), mode="backfill")
     assert [(r["result"], r["reason"]) for r in rows] == [("dropped", "too_old_for_retention"), ("stored", None)]
     assert [p.external_id for p in await stored(db_session, source)] == ["2"]

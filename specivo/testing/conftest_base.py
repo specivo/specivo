@@ -46,6 +46,9 @@ if _xdist_worker.startswith("gw") and _xdist_worker[2:].isdigit():
 # Meeting media uploads keep a free-space reserve; tests must not depend on the host's free disk
 # (tests/integration/test_meeting_media_limits.py turns it on where it is tested).
 os.environ.setdefault("MEETING_MEDIA_MIN_FREE_GB", "0")
+# Tests name their dates, which must not expire as the calendar moves on. Retention's own tests set these.
+os.environ.setdefault("CONVERSATION_RETENTION_CHAT_MONTHS", "0")
+os.environ.setdefault("CONVERSATION_RETENTION_EMAIL_MONTHS", "0")
 os.environ.setdefault("SECRET_KEY", "dev-secret-key-minimum-32-bytes-for-hs256-signing")
 os.environ.setdefault("ALLOW_INSECURE_SECRET_KEY", "true")
 os.environ["DEBUG"] = "false"  # Always disable debug in tests (Makefile exports .env)
