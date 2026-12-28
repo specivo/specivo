@@ -50,6 +50,7 @@ from specivo.api.v1.chat_accounts import router as chat_accounts_router
 from specivo.api.v1.clients import router as clients_router
 from specivo.api.v1.concepts import router as concepts_router
 from specivo.api.v1.context_pack import router as context_pack_router
+from specivo.api.v1.conversation_reports import router as conversation_reports_router
 from specivo.api.v1.conversation_requests import router as conversation_requests_router
 from specivo.api.v1.conversation_sources import router as conversation_sources_router
 from specivo.api.v1.conversations import router as conversations_router
@@ -125,6 +126,7 @@ api_router.include_router(sprints_router)
 api_router.include_router(meetings_router)
 api_router.include_router(conversations_router)
 api_router.include_router(conversation_requests_router)
+api_router.include_router(conversation_reports_router)
 api_router.include_router(clients_router)
 api_router.include_router(conversation_sources_router)
 api_router.include_router(chat_accounts_router)

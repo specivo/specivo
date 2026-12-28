@@ -24,7 +24,7 @@ from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import ColumnElement, and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import ports
@@ -148,17 +148,22 @@ async def _follow_reactions(
 # ---------------------------------------------------------------------------
 
 
-async def said(
-    session: AsyncSession, chat: Conversation, *where: Any, with_deleted: bool = False
-) -> tuple[list[Message], list[Message]]:
-    """The messages people wrote that are still there, those of clients and those of staff, by time."""
+def still_said() -> tuple[ColumnElement[bool], ...]:
+    """Conditions over passages: messages people wrote, none of them deleted."""
     deleted = exists(
         select(MessageKey.external_id).where(
-            MessageKey.conversation_id == chat.id,
+            MessageKey.conversation_id == Passage.conversation_id,
             MessageKey.external_id == Passage.external_id,
             MessageKey.state == STATE_DELETED,
         )
     )
+    return Passage.text_origin != ORIGIN_SYSTEM, Passage.state == STATE_LIVE, ~deleted
+
+
+async def said(
+    session: AsyncSession, chat: Conversation, *where: Any, with_deleted: bool = False
+) -> tuple[list[Message], list[Message]]:
+    """The messages people wrote that are still there, those of clients and those of staff, by time."""
     rows = (
         (
             await session.execute(
@@ -167,9 +172,8 @@ async def said(
                 .where(
                     Passage.kind == chat.kind,
                     Passage.conversation_id == chat.id,
-                    Passage.text_origin != ORIGIN_SYSTEM,
+                    *((Passage.text_origin != ORIGIN_SYSTEM,) if with_deleted else still_said()),
                     Speaker.is_bot.is_(False),
-                    *(() if with_deleted else (Passage.state == STATE_LIVE, ~deleted)),
                     *where,
                 )
                 .order_by(Passage.occurred_at, Passage.number)

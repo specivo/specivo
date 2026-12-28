@@ -71,6 +71,8 @@ ROUTE_CLASSES: tuple[tuple[frozenset[str] | None, re.Pattern[str], RequestClass]
     (None, re.compile(r"^/(api/v1/)?(projects/[^/]+/)?ai-usage/report/"), RequestClass.REPORT),
     (None, re.compile(r"^/admin/ai-spend/"), RequestClass.REPORT),
     (None, re.compile(r"^/partials/dashboard/spend/"), RequestClass.REPORT),
+    # Reports about conversations with clients.
+    (None, re.compile(r"^/api/v1/projects/[^/]+/reports/"), RequestClass.REPORT),
     # Exports (reimbursement claims) and the audit log, which reads a large partitioned table.
     (None, re.compile(r"^/(api/v1/)?(my|admin)/ai-reimbursement-claims/[^/]+/export/$"), RequestClass.REPORT),
     (None, re.compile(r"^/(api/v1/)?admin/audit-logs?/"), RequestClass.REPORT),

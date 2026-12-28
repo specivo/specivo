@@ -82,3 +82,31 @@ class RequestOut(BaseModel):
     lock_version: int
     created_at: datetime
     updated_at: datetime
+
+
+class RequestNumbers(BaseModel):
+    """How some requests are handled. ``open`` and ``overdue`` are as of now, the rest of those begun in the period."""
+
+    open: int = Field(description="Waiting for an answer now, however old")
+    overdue: int = Field(description="Past their time now: no answer, or no issue where the project wants one")
+    answered: int
+    linked: int
+    dismissed: int
+    oldest_open_hours: float | None = Field(description="Working hours the oldest open one has waited")
+    median_answer_hours: float | None = Field(
+        description="Working hours to the first answer, from the reopening on if there was one"
+    )
+
+
+class ClientRequests(RequestNumbers):
+    client: ClientRefOut | None = Field(description="Null: chats without a client of this project")
+
+
+class AssigneeRequests(RequestNumbers):
+    assignee: ParticipantUserOut | None = Field(description="Null: requests nobody is assigned to")
+
+
+class RequestReport(BaseModel):
+    total: RequestNumbers
+    clients: list[ClientRequests]
+    assignees: list[AssigneeRequests]
