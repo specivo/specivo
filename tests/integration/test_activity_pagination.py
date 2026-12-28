@@ -446,7 +446,7 @@ async def test_activity_order_is_stable_when_timestamps_tie(
         j.notes = f"{j.notes} (edited)"
     await db_session.commit()
 
-    listed = await _journal_svc.list_for_issue(db_session, _issue.id, include_private=True)
+    listed = await _journal_svc.list_for_issue(db_session, _issue, user)
     tied_ids = [j.id for j in listed if j.created_at in created]
     assert tied_ids == sorted(tied_ids)
     assert tied_ids[-1] == journals[-1].id

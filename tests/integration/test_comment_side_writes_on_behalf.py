@@ -142,10 +142,13 @@ async def test_a_comment_the_agent_wrote_for_somebody_else_is_not_its_new_person
     assert (await _stored_journal(db_session, journal_id)).notes == "Written for dana"
 
     private_id = await _comment(db_session, w, "for_alex", "Private for dana", private=True, written_for="dana")
-    refused(await send(client, w, "for_alex", "POST", _journal_url(w, private_id, "reactions/heart/")))
+    hidden(await send(client, w, "for_alex", "POST", _journal_url(w, private_id, "reactions/heart/")))
     assert await _reactions(db_session, private_id) == []
     own_private = await _comment(db_session, w, "for_alex", "Private for alex", private=True)
-    resp = await send(client, w, "for_alex", "POST", _journal_url(w, own_private, "reactions/heart/"))
+    reaction_url = _journal_url(w, own_private, "reactions/heart/")
+    hidden(await send(client, w, "for_alex", "POST", reaction_url))
+    await grant(db_session, w, "alex", "home", ["view_private_notes"])
+    resp = await send(client, w, "for_alex", "POST", reaction_url)
     assert resp.status_code == 200, resp.text
 
 

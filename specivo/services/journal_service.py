@@ -8,7 +8,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, NamedTuple
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Select, and_, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -30,7 +30,7 @@ from specivo.models.journal import (
 )
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
-from specivo.services import agent_write_guard, domain_events
+from specivo.services import acting_principal, agent_write_guard, domain_events
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.markdown_budget import check_markdown_length
 from specivo.services.permission_service import Permission, check_permission
@@ -615,25 +615,34 @@ class JournalService:
         """Whether *user* may read every private note of project *project_id*.
 
         The *View private notes* permission (admins hold every permission).
-        Without it a user still reads the private notes they wrote themselves
-        (``own_private_of`` / :meth:`readable_clause`).
+        Authors' access to their own notes is decided by :meth:`readable_clause`.
         """
         return await check_permission(user, project_id, Permission.VIEW_PRIVATE_NOTES, session)
 
-    async def readable_clause(self, session: AsyncSession, user: User, project_id: int) -> Any:
-        """SQL condition on ``Journal`` for the entries *user* may read in project *project_id*."""
+    async def readable_clause(self, session: AsyncSession, user: User, project_id: int) -> ColumnElement[bool]:
+        """Entries the reader may see in this project, including the private notes they authored.
+
+        The author exception applies to a bound agent only where its person
+        can read private notes. Other private notes require the permission
+        for both the agent and its person.
+        """
+        public = Journal.is_private.is_(False)
+        binding = await acting_principal.read_binding(session, user)
+        if binding is not None:
+            person = binding.person
+            if person is None:
+                return false()
+            if not await self.can_view_private_notes(session, person, project_id):
+                return public
         if await self.can_view_private_notes(session, user, project_id):
             return Journal.id.is_not(None)
-        return or_(Journal.is_private.is_(False), Journal.user_id == user.id)
+        return or_(public, Journal.user_id == user.id)
 
     async def get_readable(self, session: AsyncSession, journal_id: int, issue_id: int, user: User) -> Journal:
         """Return journal *journal_id* of issue *issue_id* if *user* may read it.
 
-        For routes that take a journal id next to an issue they already
-        checked: the journal must belong to that issue, and a private journal
-        needs *View private notes* or to be the user's own, as in the activity
-        feed. Anything else is ``NotFoundError``, the same as an id that does
-        not exist.
+        The caller checks access to the issue. Visibility follows
+        :meth:`readable_clause`. A hidden journal is 404 just like a missing one.
         """
         project_id = await session.scalar(select(Issue.project_id).where(Issue.id == issue_id))
         if project_id is None:
@@ -757,33 +766,26 @@ class JournalService:
         return list(result.scalars().all()), total
 
     @staticmethod
-    def _issue_journals_stmt(issue_id: int, include_private: bool, own_private_of: int | None) -> Select:
-        """Journals of *issue_id* the reader may see, with their authors and details (see ``list_for_issue``)."""
-        stmt = (
+    def _issue_journals_stmt(issue: Issue, readable: ColumnElement[bool]) -> Select:
+        """The readable journals of an issue, with their authors and details."""
+        return (
             select(Journal)
-            .where(Journal.issue_id == issue_id, ~Journal.is_description_baseline)
+            .where(Journal.issue_id == issue.id, ~Journal.is_description_baseline, readable)
             .options(
                 joinedload(Journal.user),
                 joinedload(Journal.resolved_by),
                 selectinload(Journal.details),
             )
         )
-        if not include_private:
-            if own_private_of is not None:
-                stmt = stmt.where(or_(Journal.is_private.is_(False), Journal.user_id == own_private_of))
-            else:
-                stmt = stmt.where(Journal.is_private.is_(False))
-        return stmt
 
     async def page_for_issue(
         self,
         session: AsyncSession,
-        issue_id: int,
+        issue: Issue,
+        reader: User,
         *,
         per_page: int,
         page: int | None = None,
-        include_private: bool = False,
-        own_private_of: int | None = None,
     ) -> JournalPage:
         """One page of the issue's activity feed (oldest first), with the total, in one query plus the details.
 
@@ -794,7 +796,8 @@ class JournalService:
         and the newest entry's time come from window functions on the same
         rows.
         """
-        base = self._issue_journals_stmt(issue_id, include_private, own_private_of).add_columns(
+        readable = await self.readable_clause(session, reader, issue.project_id)
+        base = self._issue_journals_stmt(issue, readable).add_columns(
             func.count().over().label("total"),
             func.max(Journal.created_at).over().label("newest"),
             func.max(Journal.id).over().label("newest_id"),
@@ -922,15 +925,12 @@ class JournalService:
     async def list_for_issue(
         self,
         session: AsyncSession,
-        issue_id: int,
-        include_private: bool = False,
-        own_private_of: int | None = None,
+        issue: Issue,
+        reader: User,
     ) -> list[Journal]:
         """List journals for an issue, ordered by created_at ascending.
 
-        Private journals are left out unless *include_private* (the reader
-        holds *View private notes*); those written by user *own_private_of*
-        are kept either way.
+        Applies :meth:`readable_clause` for *reader*. The caller checks access to the issue.
 
         Ties on ``created_at`` (entries written in one transaction share the
         same server-side timestamp) are broken by id, so the order — and the
@@ -939,8 +939,7 @@ class JournalService:
         Eagerly loads ``user`` and ``details`` relationships (authors joined
         into the main SELECT, details in one more query).
         """
-        stmt = self._issue_journals_stmt(issue_id, include_private, own_private_of).order_by(
-            Journal.created_at.asc(), Journal.id.asc()
-        )
+        readable = await self.readable_clause(session, reader, issue.project_id)
+        stmt = self._issue_journals_stmt(issue, readable).order_by(Journal.created_at.asc(), Journal.id.asc())
         result = await session.execute(stmt)
         return list(result.scalars().all())

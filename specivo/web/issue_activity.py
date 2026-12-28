@@ -42,11 +42,10 @@ async def activity_window(db: AsyncSession, user: User, issue: Issue, activity_p
     per_page = _activity_per_page(user)
     page = await _journal_svc.page_for_issue(
         db,
-        issue.id,
+        issue,
+        user,
         per_page=per_page,
         page=activity_page,
-        include_private=await _journal_svc.can_view_private_notes(db, user, issue.project_id),
-        own_private_of=user.id,
     )
     return {
         "journals": page.journals,
