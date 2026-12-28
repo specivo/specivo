@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING
 from fastapi import Request
 from sqlalchemy.exc import InvalidRequestError
 
+from specivo.core.account_status import may_use_api_key
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.models.user import User
@@ -87,9 +88,16 @@ async def lock_meeting(session: AsyncSession, meeting: Meeting) -> None:
 
 
 async def refresh_write_actor(session: AsyncSession, actor: User, not_found: Callable[[], NotFoundError]) -> User:
-    """Reload the actor and discard cached roles after a meeting or series write takes its lock."""
+    """Reload the actor and discard cached roles after a meeting or series write takes its lock.
+
+    An account that may no longer act the way this call came in is refused with
+    *not_found*: a locked or unverified one keeps its API keys (``account_status``).
+    """
     fresh = await session.get(User, actor.id, populate_existing=True)
-    if fresh is None or fresh.status != "active":
+    if fresh is None:
+        raise not_found()
+    by_key = acting_principal.through_key(fresh.id)
+    if not (may_use_api_key(fresh) if by_key else fresh.status == "active"):
         raise not_found()
     clear_role_cache(session)
     return fresh

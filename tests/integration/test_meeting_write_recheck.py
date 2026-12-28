@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from specivo.models.meeting import Meeting, MeetingParticipant
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant
 from specivo.models.security_audit import SecurityAuditLog
+from specivo.models.user import User
 from specivo.services import meeting_series_service, meeting_service
 from specivo.testing.conftest_base import only_own_audit_rows
 from tests.integration.meeting_world import World, build_world, call, create_meeting, forget_audit_throttle
@@ -254,3 +255,34 @@ async def test_materialising_is_refused_when_the_caller_is_dropped_meanwhile(
     assert resp.status_code == 404, resp.text
     assert TITLE not in resp.text
     assert await db_session.scalar(select(Meeting.id).where(Meeting.series_id == made["id"])) is None
+
+
+def _status(name: str, status: str) -> Change:
+    async def change(db: AsyncSession, world: World, kind: Kind, row_id: int) -> None:
+        await db.execute(update(User).where(User.id == world.user(name).id).values(status=status))
+
+    return change
+
+
+@pytest.mark.parametrize("kind", [MEETING, SERIES], ids=["meeting", "series"])
+@pytest.mark.parametrize("who", [PERSON, AGENT])
+@pytest.mark.parametrize(
+    ("status", "answer"), [("locked", 200), ("pending_verification", 200), ("deactivated", 404)], ids=lambda v: str(v)
+)
+async def test_an_account_that_keeps_its_api_key_keeps_its_writes(
+    client: AsyncClient,
+    world: World,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: Kind,
+    who: str,
+    status: str,
+    answer: int,
+) -> None:
+    """Locking stops password sign-in only, so the check under the lock follows the rule for keys."""
+    made, url = await _create(client, world, kind, restricted=False)
+    ran = _hold_after_first_check(monkeypatch, db_session, world, kind, made["id"], _status(who, status))
+    resp = await _write(client, world, kind, who, url, made)
+    assert ran
+    assert resp.status_code == answer, resp.text
+    assert await _added(db_session, world, kind, made["id"]) is (answer == 200)
