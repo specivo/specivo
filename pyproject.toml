@@ -244,10 +244,10 @@ allowed_importers = ["specivo.search.vectors"]
 ignore_imports = ["specivo.models -> specivo.models.vectors"]
 
 [[tool.importlinter.contracts]]
-name = "Transcript parsers stay pure (no ORM, no database)"
+name = "Transcript and chat export parsers stay pure (no ORM, no database)"
 type = "forbidden"
 allow_indirect_imports = true
-source_modules = ["specivo.conversations.transcripts"]
+source_modules = ["specivo.conversations.transcripts", "specivo.conversations.exports"]
 forbidden_modules = ["specivo.models", "specivo.core.database"]
 
 [[tool.importlinter.contracts]]
@@ -268,6 +268,7 @@ protected_modules = [
     "specivo.conversations.search",
     "specivo.conversations.chat_policy",
     "specivo.conversations.cross_schema_allowlist",
+    "specivo.conversations.exports",
     "specivo.conversations.ids",
     "specivo.conversations.models",
     "specivo.conversations.policy",
