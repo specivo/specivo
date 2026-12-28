@@ -49,7 +49,13 @@ from specivo.models.meeting_series import (
 )
 from specivo.models.notification import Notification
 from specivo.models.passage_link import PassageLink
-from tests.integration.leak_surfaces import CHAT_REASON, PEOPLE_REASON, REQUEST_REASON, SOURCE_REASON
+from tests.integration.leak_surfaces import (
+    CHAT_REASON,
+    PEOPLE_REASON,
+    REQUEST_REASON,
+    SOURCE_REASON,
+    SUGGESTION_REASON,
+)
 from tests.integration.leak_world import CanaryWorld
 from tests.integration.meeting_world import call
 from tests.integration.passage_link_helpers import vtt
@@ -749,6 +755,10 @@ EXEMPT_WRITES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/projects/{}/conversation-requests/{}/dismiss/"): REQUEST_REASON,
     ("POST", "/api/v1/projects/{}/conversation-requests/{}/reopen/"): REQUEST_REASON,
     ("POST", "/api/v1/projects/{}/conversation-requests/{}/issue/"): REQUEST_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/"): SUGGESTION_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/run/"): SUGGESTION_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/{}/accept/"): SUGGESTION_REASON,
+    ("POST", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/{}/reject/"): SUGGESTION_REASON,
     ("POST", "/api/v1/users/me/chat-accounts/"): PEOPLE_REASON,
     ("DELETE", "/api/v1/users/me/chat-accounts/{}/"): PEOPLE_REASON,
     ("PUT", "/api/v1/conversation-sources/{}/links/{}/"): PEOPLE_REASON,

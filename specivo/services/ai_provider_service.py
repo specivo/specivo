@@ -129,15 +129,18 @@ class AiProviderService:
         return row
 
     async def delete(self, session: AsyncSession, project: Project) -> bool:
-        """Remove the project's provider and switch concept extraction off; whether there was one."""
+        """Remove the project's provider and switch off what asks it by itself; whether there was one."""
         from specivo.services.concept_extraction import ENABLED_SETTING
+        from specivo.services.request_suggestion_settings import AUTO_SETTING
 
         row = await self.get(session, project.id)
         if row is None:
             return False
         await session.delete(row)
-        if (project.settings or {}).get(ENABLED_SETTING):
-            project.settings = {**(project.settings or {}), ENABLED_SETTING: False}
+        settings = project.settings or {}
+        off = {name: False for name in (ENABLED_SETTING, AUTO_SETTING) if settings.get(name)}
+        if off:
+            project.settings = {**settings, **off}
         await session.flush()
         return True
 

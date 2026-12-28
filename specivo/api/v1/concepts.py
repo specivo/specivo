@@ -10,9 +10,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.api.v1.admin import require_admin_api, require_admin_session_api
+from specivo.core import cooldown
 from specivo.core.constants import CONCEPT_EXTRACTION_RUN_COOLDOWN_SECONDS
 from specivo.core.database import DB_SESSION
-from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError
 from specivo.core.i18n import gettext as _
 from specivo.core.security import get_current_user
 from specivo.models.project import Project
@@ -23,6 +24,8 @@ from specivo.services.api_key_scope import is_global_admin
 from specivo.services.concept_extraction import dispatch_extract, extraction_enabled, project_status
 from specivo.services.permission_service import Permission, check_permission
 from specivo.services.project_service import ProjectService
+from specivo.services.request_suggestion_settings import audit_change as audit_suggestions_change
+from specivo.services.request_suggestion_settings import suggests_by_itself
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
 router = APIRouter(prefix="/projects", tags=["concepts"])
@@ -136,35 +139,13 @@ async def run_concept_extraction(
         raise ValidationError(_("Concept extraction is off for this project"), field="concept_extraction")
     if await _providers.get(db, project.id) is None:
         raise ValidationError(_("This project has no AI provider"), field="provider")
-    await _claim_cooldown(project.id)
-    return ConceptRunOut(queued=dispatch_extract(project.id, current_user.id))
-
-
-async def _claim_cooldown(project_id: int) -> None:
-    """Allow one manual run per project per cooldown; refuse (429) the ones in between.
-
-    Without Redis the run is allowed: the run lock still keeps runs one at a time.
-    """
-    from redis.exceptions import RedisError
-
-    from specivo.core.redis import get_redis
-
-    key = f"specivo:concept_extraction_requested:{project_id}"
-    try:
-        redis = await get_redis()
-        claimed = await redis.set(key, "1", nx=True, ex=CONCEPT_EXTRACTION_RUN_COOLDOWN_SECONDS)
-        if claimed:
-            return
-        retry = await redis.ttl(key)
-    except RedisError:
-        return
-    retry = retry if isinstance(retry, int) and retry > 0 else CONCEPT_EXTRACTION_RUN_COOLDOWN_SECONDS
-    raise AppError(
-        code="rate_limited",
-        message=_("A run of this project was queued a short while ago; try again later"),
-        status_code=429,
-        headers={"Retry-After": str(retry)},
+    # Without Redis the run is allowed: the run lock still keeps runs one at a time.
+    await cooldown.require(
+        f"specivo:concept_extraction_requested:{project.id}",
+        CONCEPT_EXTRACTION_RUN_COOLDOWN_SECONDS,
+        _("A run of this project was queued a short while ago; try again later"),
     )
+    return ConceptRunOut(queued=dispatch_extract(project.id, current_user.id))
 
 
 @router.put("/{key}/ai-provider/", response_model=AiProviderOut)
@@ -219,13 +200,16 @@ async def delete_ai_provider(
     current_user: User = Depends(require_admin_api),
     db: AsyncSession = DB_SESSION,
 ) -> None:
-    """Remove the project's AI provider (instance administrators only); concept extraction is switched off.
+    """Remove the project's AI provider (instance administrators only); concept extraction and the
+    suggestions after new chat messages are switched off.
 
     Concepts already extracted stay, hidden while the extraction is off.
     """
     project = await _project(db, key, current_user)
+    suggests = suggests_by_itself(project.settings)
     if not await _providers.delete(db, project):
         raise NotFoundError(_("This project has no AI provider"))
+    await audit_suggestions_change(db, project, suggests, current_user, request)
     await _audit.log_event(
         db,
         AuditEvent.PROJECT_AI_PROVIDER_CHANGED,

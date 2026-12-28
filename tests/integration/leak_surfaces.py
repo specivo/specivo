@@ -500,6 +500,9 @@ SURFACE_IDS = frozenset(s.id for s in SURFACES)
 PEOPLE_REASON = "the people of chats and their accounts: test_chat_people.py, test_chat_accounts.py"
 CHAT_REASON = "a chat, not a meeting: every route is swept in test_conversation_privacy.py"
 REQUEST_REASON = "requests and links of chats, not of meetings: every route is swept in test_chat_request_privacy.py"
+SUGGESTION_REASON = (
+    "suggestions about chats, without their words: test_request_suggestions.py, test_request_suggested_issues.py"
+)
 SOURCE_REASON = (
     "a bot service's own calls about chats, which return no message: test_chat_sources.py, test_chat_ingest.py"
 )
@@ -514,6 +517,8 @@ EXEMPT_READS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/links/"): REQUEST_REASON,
     ("GET", "/api/v1/projects/{}/conversations/chat/{}/quote-copies/"): REQUEST_REASON,
     ("GET", "/api/v1/projects/{}/conversation-requests/"): REQUEST_REASON,
+    ("GET", "/api/v1/projects/{}/conversation-requests/{}/suggested-issues/"): SUGGESTION_REASON,
+    ("GET", "/api/v1/projects/{}/conversations/chat/{}/request-suggestions/"): SUGGESTION_REASON,
     ("GET", "/api/v1/users/me/conversation-requests/"): REQUEST_REASON,
     ("GET", "/api/v1/projects/{}/reports/conversation-requests/"): REPORT_REASON,
     ("GET", "/api/v1/projects/{}/reports/client-activity/"): REPORT_REASON,

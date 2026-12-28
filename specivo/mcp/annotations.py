@@ -157,7 +157,7 @@ _ADDITIVE = (
     # linked", but create_issue adds an issue every time. An unlinked link can be made again.
     "specivo_link_passage",
     # Ops list, mark, link, create_issue, assign, dismiss, reopen: create_issue adds an issue every time;
-    # a dismissed request can be reopened.
+    # a dismissed request can be reopened. suggest adds suggestions, accept_suggestion marks or dismisses.
     "specivo_conversation_requests",
     # Ops list, propose, accept, reject: propose adds proposals every time; accept creates an object
     # once (a repeat is already_decided); nothing is deleted.

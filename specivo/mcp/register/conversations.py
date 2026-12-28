@@ -196,13 +196,14 @@ async def specivo_conversation_people(
     annotations=TOOL_ANNOTATIONS["specivo_conversation_requests"],
     summary=(
         "Client messages of chats that wait for staff: list, mark, link, create_issue, assign, dismiss, reopen. "
-        "All but list and mark take project_key and request_id."
+        "All but list and mark take project_key and request_id. suggestions, suggest, accept_suggestion, "
+        "reject_suggestion: what looks like a request or needs no reply."
     ),
     params={
         "op": "",
         "project_key": "The chat's project; list without it: requests assigned to you.",
         "request_id": "The # from op=list.",
-        "ref": "list, mark: chat:ACME/7.",
+        "ref": "list, mark, suggest*: chat:ACME/7.",
         "number": "mark: the message's number.",
         "status": "list.",
         "overdue": "list: only overdue ones.",
@@ -216,11 +217,25 @@ async def specivo_conversation_people(
         "copy_quote": "create_issue: copy the client's words into it.",
         "reason": "dismiss.",
         "lock_version": "assign, dismiss: refuse if changed since.",
+        "suggestion_id": "accept_, reject_suggestion.",
+        "items": "suggest: {kind: request|no_reply_needed, passage_numbers, quote}.",
     },
 )
 async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a tool parameter
     op: Annotated[
-        Literal["list", "mark", "link", "create_issue", "assign", "dismiss", "reopen"],
+        Literal[
+            "list",
+            "mark",
+            "link",
+            "create_issue",
+            "assign",
+            "dismiss",
+            "reopen",
+            "suggestions",
+            "suggest",
+            "accept_suggestion",
+            "reject_suggestion",
+        ],
         Field(description="What to do."),
     ],
     project_key: Annotated[
@@ -231,7 +246,10 @@ async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a 
         int | None, Field(description="The request's # from op='list'.", ge=1, le=_MAX_BIGINT)
     ] = None,
     ref: Annotated[
-        str | None, Field(description="For mark: the chat, chat:ACME/7. For list: only this chat's requests.")
+        str | None,
+        Field(
+            description="For mark and the suggestion ops: the chat, chat:ACME/7. For list: only this chat's requests."
+        ),
     ] = None,
     number: Annotated[int | None, Field(description="For mark: the number of the message.", ge=1, le=_MAX_INT)] = None,
     status: Annotated[
@@ -271,6 +289,24 @@ async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a 
         int | None,
         Field(description="For assign and dismiss: the lock_version you read; refused when it changed since."),
     ] = None,
+    suggestion_id: Annotated[
+        int | None,
+        Field(
+            description="For accept_suggestion and reject_suggestion: the # from op='suggestions'.",
+            ge=1,
+            le=_MAX_BIGINT,
+        ),
+    ] = None,
+    items: Annotated[
+        list[dict[str, Any]] | None,
+        Field(
+            description=(
+                "For suggest: 1-50 of {kind, passage_numbers, quote}. kind: request (client messages in no request "
+                "that look like one) or no_reply_needed (all messages of one open request that needs no reply). "
+                "quote: a literal excerpt of one of these messages; it is checked, not stored."
+            )
+        ),
+    ] = None,
     limit: _Limit = 20,
     offset: _Offset = 0,
 ) -> str:
@@ -287,6 +323,13 @@ async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a 
     chat. dismiss: it needs no reply. reopen: it waits again from now on. All
     changes but create_issue need manage_conversations. A request in a chat
     you may not open is "not found".
+
+    suggestions: what an agent or the project's model suggested about chat ref
+    and nobody decided yet. suggest: propose items for a person to decide;
+    only through an API key, nothing else changes, and one that does not hold
+    is dropped with a reason. accept_suggestion, reject_suggestion: for a
+    person; a key may only where the project lets agents confirm, and never
+    accepts what its own account proposed.
     """
     args = RequestArgs(
         project_key=project_key,
@@ -305,6 +348,8 @@ async def specivo_conversation_requests(  # noqa: PLR0913 -- each argument is a 
         copy_quote=copy_quote,
         reason=reason,
         lock_version=lock_version,
+        suggestion_id=suggestion_id,
+        items=items,
         limit=limit,
         offset=offset,
     )

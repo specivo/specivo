@@ -24,7 +24,7 @@ assignment are shown on the request itself. Readers get
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -43,6 +43,7 @@ from specivo.conversations.policy import (
     policy_for,
 )
 from specivo.conversations.services import request_bursts, request_reminders, request_tracking
+from specivo.conversations.services.request_bursts import Message
 from specivo.core.exceptions import ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 
@@ -82,7 +83,7 @@ async def mark(
     session: AsyncSession, conversation: Conversation, number: int, stamp: Mapping[str, Any], actor: User
 ) -> Request:
     """Make message *number* a request; *stamp*: core's provenance columns."""
-    chat = await _begin(session, conversation, actor)
+    chat = await begin(session, conversation, actor)
     clients, staff = await request_tracking.said(session, chat, Passage.number == number)
     if not clients and not staff:
         await _refuse_message(session, chat, number)
@@ -93,13 +94,31 @@ async def mark(
         return waiting
     if found:
         raise ConflictError(_("This message belongs to a request that is not open any more"))
+    request = await _open(session, chat, message, stamp)
+    await done(session, chat, actor)
+    return request
+
+
+async def _open(session: AsyncSession, chat: Conversation, message: Message, stamp: Mapping[str, Any]) -> Request:
     rules = await request_tracking.rules_of(session, chat.project_id)
     request = request_bursts.open_from(message, rules, waiting_since=datetime.now(UTC))
     request.conversation_id, request.project_id = chat.id, chat.project_id
     for name in STAMP_COLUMNS:
         setattr(request, name, stamp[name])
     session.add(request)
-    await _done(session, chat, actor)
+    return request
+
+
+async def open_suggested(
+    session: AsyncSession, chat: Conversation, messages: Sequence[Message], stamp: Mapping[str, Any]
+) -> Request:
+    """One request of the clients' *messages* (of one thread, by time, in no request yet), waiting from now on.
+
+    Under the chat's lock; *stamp*: the provenance of who suggested it. The caller calls :func:`done`.
+    """
+    request = await _open(session, chat, messages[0], stamp)
+    request.last_number, request.last_at = messages[-1].number, messages[-1].occurred_at
+    await session.flush()
     return request
 
 
@@ -114,7 +133,7 @@ async def assign(
     if assignee_id is not None:
         # The user first, then the conversation: the order a user's delete takes.
         await ports.people().lock_users(session, {assignee_id})
-    chat = await _begin(session, conversation, actor)
+    chat = await begin(session, conversation, actor)
     request = await get(session, chat, request_id, lock_version)
     if assignee_id is not None:
         usable = await ports.people().usable_ids(session, actor, {assignee_id})
@@ -124,7 +143,7 @@ async def assign(
         return request
     request.assignee_id = assignee_id
     await request_reminders.assigned(session, chat, request, actor.id)
-    await _done(session, chat, actor)
+    await done(session, chat, actor)
     return request
 
 
@@ -136,15 +155,22 @@ async def dismiss(
     lock_version: int,
     actor: User,
 ) -> Request:
-    chat = await _begin(session, conversation, actor)
+    chat = await begin(session, conversation, actor)
     request = await get(session, chat, request_id, lock_version)
+    await dismiss_locked(session, chat, request, reason, actor)
+    await done(session, chat, actor)
+    return request
+
+
+async def dismiss_locked(
+    session: AsyncSession, chat: Conversation, request: Request, reason: str | None, actor: User
+) -> None:
+    """:func:`dismiss` under the chat's lock; the caller calls :func:`done`."""
     if request.status not in (OPEN, ANSWERED):
         raise _wrong_state(request)
     request_bursts.dismiss(request, reason, actor.id)
     await request_reminders.settle(session, [request])
-    await _audit(session, chat, actor, EVENT_REQUEST_DISMISSED, request)
-    await _done(session, chat, actor)
-    return request
+    await audit(session, chat, actor, EVENT_REQUEST_DISMISSED, request)
 
 
 async def reopen(session: AsyncSession, conversation: Conversation, request_id: int, actor: User) -> Request:
@@ -152,7 +178,7 @@ async def reopen(session: AsyncSession, conversation: Conversation, request_id: 
     assignee_id = await session.scalar(select(Request.assignee_id).where(Request.id == request_id))
     if assignee_id is not None:
         await ports.people().lock_users(session, {assignee_id})
-    chat = await _begin(session, conversation, actor)
+    chat = await begin(session, conversation, actor)
     request = await get(session, chat, request_id)
     if request.status not in (ANSWERED, DISMISSED):
         raise _wrong_state(request)
@@ -164,8 +190,8 @@ async def reopen(session: AsyncSession, conversation: Conversation, request_id: 
     # Assigned to somebody else at this very moment: their account only if it is free, as the chat is locked by now.
     if now == assignee_id or (now and await ports.people().lock_users(session, {now}, wait=False)):
         await request_reminders.tell_assignee(session, chat, request, actor.id)
-    await _audit(session, chat, actor, EVENT_REQUEST_REOPENED, request)
-    await _done(session, chat, actor)
+    await audit(session, chat, actor, EVENT_REQUEST_REOPENED, request)
+    await done(session, chat, actor)
     return request
 
 
@@ -197,8 +223,8 @@ async def finish_issue(session: AsyncSession, chat: Conversation, request: Reque
     """Issue *issue_id* was made from *request*, in the transaction :func:`begin_issue` began."""
     request_bursts.link(request, issue_id)
     await request_reminders.settle(session, [request])
-    await _audit(session, chat, actor, EVENT_REQUEST_ISSUE_CREATED, request, issue_id=issue_id)
-    await _done(session, chat, actor)
+    await audit(session, chat, actor, EVENT_REQUEST_ISSUE_CREATED, request, issue_id=issue_id)
+    await done(session, chat, actor)
 
 
 async def follow_links(
@@ -228,7 +254,7 @@ async def follow_links(
         changed = await _follow(session, chat, request, issues) or changed
     await request_reminders.settle(session, requests)
     if changed and actor is not None:
-        await _done(session, chat, actor)
+        await done(session, chat, actor)
 
 
 async def _follow(session: AsyncSession, chat: Conversation, request: Request, issues: list[int]) -> bool:
@@ -251,7 +277,8 @@ async def _follow(session: AsyncSession, chat: Conversation, request: Request, i
 # ---------------------------------------------------------------------------
 
 
-async def _begin(session: AsyncSession, conversation: Conversation, actor: User) -> Conversation:
+async def begin(session: AsyncSession, conversation: Conversation, actor: User) -> Conversation:
+    """The chat locked, once *actor*, and an agent's person, may still manage it (404, 403)."""
     await access.guard(session, actor, access.MANAGE, conversation.project_id, conversation=conversation)
     return await access.recheck_under_lock(session, actor, access.MANAGE, conversation)
 
@@ -276,13 +303,14 @@ def _wrong_state(request: Request) -> ConflictError:
     return ConflictError(messages[request.status])
 
 
-async def _audit(
+async def audit(
     session: AsyncSession, chat: Conversation, actor: User, event: str, request: Request, **details: Any
 ) -> None:
     await ports.journal().audit(session, chat, actor, event, {"request_id": request.id, **details})
 
 
-async def _done(session: AsyncSession, chat: Conversation, actor: User) -> None:
+async def done(session: AsyncSession, chat: Conversation, actor: User) -> None:
+    """After a change: open pages are told that the chat's requests changed."""
     await session.flush()
     policy = policy_for(chat.kind)
     await policy.announce(session, await policy.owner(session, chat), actor, ["requests"])

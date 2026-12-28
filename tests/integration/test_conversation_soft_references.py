@@ -28,6 +28,7 @@ from specivo.conversations.models.identity import ChatIdentity, IdentityMemory, 
 from specivo.conversations.models.notice import NoticeText
 from specivo.conversations.models.passage import PassageRevision
 from specivo.conversations.models.request import Request
+from specivo.conversations.models.request_suggestion import RequestSuggestion
 from specivo.conversations.models.source import Source
 from specivo.models.agent_session import AgentSession
 from specivo.models.auth import ApiKey
@@ -272,6 +273,42 @@ async def test_a_request_forgets_whom_and_what_it_names(db_session: AsyncSession
     assert (request.status, request.issue_id) == ("answered", None)
     people = (request.assignee_id, request.dismissed_by_id, request.created_by_id, request.created_on_behalf_of_id)
     assert (*people, request.created_via_api_key_id, request.created_agent_session_id) == (None,) * 6
+
+
+async def test_a_suggestion_forgets_who_made_and_who_decided_it(db_session: AsyncSession, world: World) -> None:
+    refs = await _refs(db_session, world)
+    now = datetime(2026, 12, 3, 10, tzinfo=UTC)
+    suggestion = RequestSuggestion(
+        conversation_id=refs.conversation_id,
+        kind="request",
+        passage_numbers=[1],
+        last_at=now,
+        status="rejected",
+        origin="agent",
+        proposed_by_id=refs.user.id,
+        proposed_via_api_key_id=refs.key.id,
+        proposed_agent_session_id=refs.agent_session.id,
+        proposed_on_behalf_of_id=refs.user.id,
+        decided_by_id=refs.user.id,
+        decided_via_api_key_id=refs.key.id,
+        decided_on_behalf_of_id=refs.user.id,
+        decided_at=now,
+    )
+    db_session.add(suggestion)
+    await db_session.commit()
+    await db_session.delete(refs.user)
+    await db_session.flush()
+    await db_session.refresh(suggestion)
+    assert (
+        suggestion.proposed_by_id,
+        suggestion.proposed_via_api_key_id,
+        suggestion.proposed_agent_session_id,
+        suggestion.proposed_on_behalf_of_id,
+        suggestion.decided_by_id,
+        suggestion.decided_via_api_key_id,
+        suggestion.decided_on_behalf_of_id,
+    ) == (None,) * 7
+    assert suggestion.status == "rejected"
 
 
 async def test_an_orm_delete_statement_without_a_match_clears_nothing(db_session: AsyncSession, world: World) -> None:
