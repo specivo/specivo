@@ -1798,6 +1798,8 @@ hold is on:
   `details.held` (the first 20) and counts them in `details.total`. A hold is cleared through its chat
   or meeting, so if the project's module for them is off, turn it on first.
 
+A hold also refuses to [erase a person](#erasure-requests) who wrote or spoke in the conversation.
+
 A hold does not stop an administrator from purging hidden text, and it does not stop edits of a
 transcript. Other conversations of the same month expire as usual. After you clear the hold, the next
 runs delete the text and the recordings that are past their time.
@@ -1814,6 +1816,96 @@ something, or fails to, is in the [audit log](audit-log.md#conversations) as
 `conversation_retention_applied`. A month that is busy is tried again for about 50 minutes, then the
 next day. A backup with `pg_dump` keeps every table busy while it runs, so do not let it run from
 03:20 UTC every day.
+
+## Erasure requests
+
+When somebody asks you to delete what Specivo stores about them, an administrator can erase their
+messages and what they said in meetings, in all projects at once. **An erasure cannot be undone.**
+There is no page for it yet. The API needs an administrator signed in with a browser; every API key is
+refused with `403 api_key_not_allowed`, an administrator's own too. Send the calls from the
+browser's developer tools on a Specivo page, with the session cookie and the `X-CSRF-Token` header.
+
+A person with a Specivo account is not erased this way: a chat account that is linked to a user is
+refused with `409 account_linked_to_user`. [Remove the link](../integrations/chat-sources.md#link-your-own-chat-account)
+first if the messages should go.
+
+### 1. Ask for a preview
+
+`POST /api/v1/admin/conversations/erasure-requests/` with everything that is this one person: their
+accounts at the chat sources, the external participants, or both.
+
+```json
+{
+  "accounts": [{"source_id": 3, "external_user_id": "501"}],
+  "external_participant_ids": [41],
+  "block": true
+}
+```
+
+Nothing changes yet. The answer shows the names of what you picked, the conversations with the number of
+messages in each, and a `confirm_phrase`. Look at these before you go on:
+
+- `connected_accounts` and `connected_participants` belong to what you picked, because somebody mapped them to
+  each other, but **they are not erased**. If they are the same person, ask for a new preview that names them too.
+- `kept_speakers` counts speakers that stay, because they are mapped to a user or to somebody you did not pick.
+- `legal_hold` on a conversation means that the erasure will be refused.
+
+With `block`, Specivo also stores nothing that the accounts send later: such messages are answered
+`dropped` with the reason `erased_person`. Without it, the person is recorded like anybody new when they
+write again. Somebody who asked [not to be recorded](../integrations/chat-sources.md#people-who-do-not-want-to-be-recorded)
+stays blocked either way.
+
+### 2. Confirm
+
+`POST /api/v1/admin/conversations/erasure-requests/{id}/confirm/` with `{"phrase": "ERASE 12"}`, the
+phrase of the preview. A preview is valid for 24 hours.
+
+While any of the conversations is on [legal hold](#legal-hold), the answer is `409 conversation_on_hold` and
+nothing is erased. `details.held` names the conversations in projects you may manage, and `details.total`
+counts all of them. Clear the hold, then confirm again.
+
+A Celery worker does the rest in the background. If it is stopped, it goes on within ten minutes. From the
+confirmation on, nothing new from the accounts is stored, and no legal hold can be set on a
+conversation until the erasure has finished with it.
+
+### 3. Read the report
+
+`GET /api/v1/admin/conversations/erasure-requests/{id}/` shows the `status` (`running`, `done` or `failed`),
+the counts, and for each conversation what a person should still look at. It holds no names and no text.
+
+- `copies` lists issues, decisions and meetings that may repeat the person's words. `replaced` means that
+  copies were found and replaced by `[erased]`. `check` means that none were found: somebody should read
+  it, because it may say the same in other words.
+- `merged_into` lists transcript passages of other people that the person's words were merged into. They are not
+  changed, so edit them by hand.
+- `has_recording` marks a meeting whose recording may hold the person's voice. Specivo cannot cut one voice out, so
+  the recording stays. Delete it by hand if you have to.
+
+`failed` keeps the accounts blocked. Find the reason in `error` and in the log of the workers, then
+confirm the same request again.
+
+### What is erased and what is not
+
+| | |
+|---|---|
+| Messages and transcript passages | The text becomes `[erased]`, also for administrators. Earlier versions, hidden text, attachments' names and texts, reactions, the search index and embeddings go. Number, time, replies and links stay |
+| The person | The name in chats and transcripts becomes "Erased person". The account, its name and its id at the platform are deleted. An external participant is deleted, or keeps a row without name, e-mail, organisation and client while a meeting lists them |
+| Issues, decisions, a meeting's agenda, notes and summary | Copies of the person's words are replaced, also in comments and in the history, in the search index and in stored webhook deliveries. The history does not show that they were replaced |
+| A direct chat with the bot | Loses its title and its id at the platform, and is archived |
+
+**Not erased:**
+
+- what other people wrote about the person, and words of theirs that somebody paraphrased;
+- copies in wiki pages, in files, in e-mails that were sent, and at the receivers of webhooks;
+- short answers such as "Yes" inside a longer sentence, because the same words can be anybody's;
+- [backups](backup-restore.md) made before the erasure. They hold the text until they expire. After you
+  restore one, repeat the erasure;
+- the platform's own copy of the chat.
+
+A block is stored as a hash made with `SECRET_KEY`, not as the account's id. If you change `SECRET_KEY`, the blocks no
+longer work, and the accounts are recorded again.
+
+Each confirmation and each end of an erasure is in the [audit log](audit-log.md#conversations).
 
 ## Live updates (WebSockets)
 
