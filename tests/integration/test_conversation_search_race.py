@@ -59,8 +59,8 @@ async def said(db_engine: AsyncEngine) -> AsyncIterator[Said]:
         await session.execute(
             text(
                 "INSERT INTO conv.passages (kind, id, conversation_id, project_id, number, position, speaker_id,"
-                " occurred_at, text_origin, text, lock_version) VALUES ('meeting', :p, :c, :project, 1, 1, :s, :at, 'typed',"
-                " 'Hello', 1)"
+                " occurred_at, text_origin, text, lock_version)"
+                " VALUES ('meeting', :p, :c, :project, 1, 1, :s, :at, 'typed', 'Hello', 1)"
             ),
             {name: ids[name] for name in ("p", "c", "project", "s", "at")},
         )
