@@ -449,6 +449,8 @@ async def _cascade_counts(session: AsyncSession, project_id: int) -> dict[str, i
     }
 
 
+# Serial: its rows are committed, and the parallel workers share the database.
+@pytest.mark.serial
 async def test_purge_commits_batches_and_resumes_after_interruption(
     db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
