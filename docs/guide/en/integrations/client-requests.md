@@ -93,7 +93,7 @@ Every five minutes Specivo looks for requests that wait too long, and sends a
   agent gets one only if the person it works for may open the chat too. An administrator without a role
   in the project is not told.
 - One notification covers all overdue requests of a chat. It names the chat, never what was written.
-  It cannot open the chat yet, because chats have no page of their own so far.
+  Click it to open the chat.
 - When somebody answers, links or dismisses a request, it leaves the notification. After the last one
   the notification is **Done**.
 - After a reminder that came late, for example because the server was down, the second one comes a full

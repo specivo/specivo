@@ -152,11 +152,12 @@ def _item(ctx: PackContext, quote: ConversationQuoteOut) -> PackItem:
 
 
 def _url(quote: ConversationQuoteOut) -> str | None:
-    """The transcript at the passage; a chat has no page yet."""
+    """The transcript at the passage, or the chat at the message."""
+    from specivo.services.conversation_urls import chat_url_of_ref
     from specivo.services.entity_link_types import meeting_url
 
     if quote.kind != "meeting":
-        return None
+        return chat_url_of_ref(quote.anchor) or None
     key, number = quote.ref.removeprefix("meeting:").split("/", 1)
     return f"{meeting_url(key, int(number))}transcript/#p{quote.passage_number}"
 

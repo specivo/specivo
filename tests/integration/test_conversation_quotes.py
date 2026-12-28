@@ -12,6 +12,7 @@ from specivo.conversations.models.passage import REDACTED_PLACEHOLDER, PassageRe
 from specivo.mcp.tools.context_pack import _context_pack
 from specivo.mcp.tools.links import _get_links, _link_lines
 from specivo.services import acting_principal
+from specivo.services.conversation_urls import chat_url_of_ref
 from specivo.testing.no_ai import AiGuard
 from tests.integration.conversation_graph_world import (
     INSIDE,
@@ -96,7 +97,7 @@ async def test_the_context_pack_quotes_the_chat_only_for_who_may_open_it(
 
     section, _text = await passages("participant")
     [item] = section["items"]
-    assert (item["ref"], item["title"], item["url"]) == (f"{chat.ref}#p1", TITLE, None)
+    assert (item["ref"], item["title"], item["url"]) == (f"{chat.ref}#p1", TITLE, chat_url_of_ref(f"{chat.ref}#p1"))
     assert WORDS in item["excerpt"] and item["why"] == ["discussed_in:discussed"]
     assert item["citation"]["conversation"] == chat.ref and "UTC" in item["citation"]["time"]
     for who in OUTSIDE:
@@ -157,7 +158,7 @@ async def test_the_citation_check_knows_chats(client: AsyncClient, db_session: A
 
     inside = await check("participant")
     assert [r["visible"] for r in inside] == [True, True, False, False]
-    assert inside[0]["url"] is None and inside[0]["updated_at"] is not None
+    assert inside[0]["url"].endswith("/conversations/chat/1/?at=1#p1") and inside[0]["updated_at"] is not None
     for who in OUTSIDE:
         found = await check(who)
         assert not any(r["visible"] for r in found)

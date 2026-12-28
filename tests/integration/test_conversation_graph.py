@@ -19,6 +19,7 @@ from specivo.models.client import ClientProject
 from specivo.models.member import Member, MemberRole
 from specivo.models.passage_link import PassageLink
 from specivo.models.role import Role
+from specivo.services.conversation_urls import chat_url_of_ref
 from specivo.services.entity_link_query import find_path
 from specivo.services.entity_link_service import resolve_root
 from specivo.testing.no_ai import AiGuard
@@ -75,7 +76,7 @@ async def test_an_issue_shows_the_chat_that_discussed_it_with_quote_and_anchor(
         assert (edge["anchor"], edge["excerpt"], edge["quote"]) == (f"{chat.ref}#p1", "p1", WORDS)
         assert edge["id"].startswith("passage_link:") and edge["provenance"]["origin"] == "agent"
         [node] = [n for n in read["nodes"] if n["ref"] == chat.ref]
-        assert (node["type"], node["title"], node["url"]) == ("conversation", TITLE, None)
+        assert (node["type"], node["title"], node["url"]) == ("conversation", TITLE, chat_url_of_ref(node["ref"]))
         assert node["date"] is not None
 
 

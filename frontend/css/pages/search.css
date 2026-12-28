@@ -58,9 +58,6 @@
 .result-type-icon { width: 18px; height: 18px; color: var(--sp-text-muted); flex-shrink: 0; }
 .result-title { font-size: var(--sp-font-size-md); font-weight: 600; color: var(--sp-text-accent); text-decoration: none; }
 .result-title:hover { text-decoration: underline; }
-/* A title with no page behind it (a chat): it must not look like a link */
-span.result-title { color: var(--sp-text-primary); }
-span.result-title:hover { text-decoration: none; }
 .result-subtitle { font-size: var(--sp-font-size-xs); color: var(--sp-text-muted); margin-bottom: var(--sp-space-sm); display: flex; align-items: center; gap: var(--sp-space-sm); }
 .result-subtitle .project-key { font-family: var(--sp-font-mono); background: var(--sp-accent-subtle); color: var(--sp-text-secondary); padding: 1px 5px; border-radius: 3px; }
 .result-snippet { font-size: var(--sp-font-size-sm); color: var(--sp-text-secondary); line-height: 1.6; }

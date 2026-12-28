@@ -20,6 +20,7 @@ from specivo.core import notification_templates as tpl
 from specivo.models.notification import REQUEST_KEYS, Notification, NotificationReason
 from specivo.models.project import Project
 from specivo.models.user import User
+from specivo.services.conversation_urls import chat_url
 
 if TYPE_CHECKING:
     from specivo.services.notification_render import NotificationView
@@ -112,7 +113,7 @@ def _chat_view(
     view.subject = SubjectView(
         ref=ref,
         title=chat.title or ref,
-        url="",  # chats have no page yet
+        url=chat_url(project.key, chat.number),
         type=CHAT_SUBJECT,
     )
     counts = counts_of(row, held)
