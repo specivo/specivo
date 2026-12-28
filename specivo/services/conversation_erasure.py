@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import exists, func, select
 
 from specivo.conversations import api as conversations
 from specivo.core.after_commit import AfterCommitQueue
@@ -36,8 +36,15 @@ from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
 from specivo.models.decision import Decision
 from specivo.models.issue import Issue
-from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
+from specivo.models.meeting import (
+    STATUS_SCHEDULED,
+    TRANSCRIPT_NONE,
+    ExternalParticipant,
+    Meeting,
+    MeetingParticipant,
+)
 from specivo.models.project import Project
+from specivo.models.speech_job import SpeechJob
 from specivo.models.user import User
 from specivo.schemas.conversation_erasure import (
     ErasureAccountIn,
@@ -376,7 +383,8 @@ async def _step(session: AsyncSession, request_id: int) -> bool:
     if numbers:
         words = ErasedWords(await _erasure.words(session, part, numbers))
         items = await erased_copies.replace(session, part.conversation, numbers, words)
-        _note(part.row, items)
+        purged = await _erasure.purged_before(session, part, numbers)
+        _note(part.row, {**items, **await erased_copies.left_over(session, part.conversation, purged, ())})
         await _erasure.erase(session, part, numbers, actor)
     else:
         await _note_left_over(session, part)
@@ -398,9 +406,30 @@ async def _note_left_over(session: AsyncSession, part: Any) -> None:
     others = await erased_copies.left_over(session, part.conversation, said, ())
     own = await erased_copies.with_own_text(session, part.conversation)
     part.row.items = {**others, **own, **part.row.items, **unknown}
-    # A meeting that only lists the person and was not held yet may be recorded and transcribed as any other.
-    if await _erasure.is_silent(session, part) and not await _with_recording(session, {part.conversation.id}):
+    if await _still_to_come(session, part.conversation) and await _erasure.is_untouched(session, part):
         part.row.withholds = False
+
+
+async def _still_to_come(session: AsyncSession, conversation: conversations.Conversation) -> bool:
+    """Whether this is a meeting nobody can have spoken in yet, asked under its lock.
+
+    What only lists the person and was held is not enough: its recording or
+    transcript may turn up later. This one is recorded and transcribed as any other.
+    """
+    found = await session.scalar(
+        select(Meeting.id).where(
+            Meeting.conversation_id == conversation.id,
+            Meeting.status == STATUS_SCHEDULED,
+            Meeting.starts_at > func.now(),
+            Meeting.transcript_status == TRANSCRIPT_NONE,
+            Meeting.media_attachment_id.is_(None),
+            Meeting.media_original_attachment_id.is_(None),
+            Meeting.media_url.is_(None),
+            Meeting.media_deleted_at.is_(None),
+            ~exists().where(SpeechJob.meeting_id == Meeting.id),
+        )
+    )
+    return found is not None
 
 
 def _note(row: conversations.ErasureConversation, items: erased_copies.Items) -> None:

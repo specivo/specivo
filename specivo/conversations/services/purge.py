@@ -173,6 +173,22 @@ async def history(
     return lineage, [row for row in rows if transcript_redaction.involves(row, lineage)]
 
 
+async def purged_before(session: AsyncSession, conversation: Conversation, numbers: Collection[int]) -> set[int]:
+    """The passages that share words with *numbers* and had some purged: nobody knows any more what those said."""
+    reviewable = policy_for(conversation.kind).reviewable
+    lineage = await transcript_redaction.lineage_of(session, conversation, numbers) if reviewable else set(numbers)
+    purged = await session.scalars(
+        select(PassageRedaction.passage_number).where(
+            PassageRedaction.kind == conversation.kind,
+            PassageRedaction.conversation_id == conversation.id,
+            values_in(PassageRedaction.passage_number, lineage),
+            PassageRedaction.purged_at.is_not(None),
+        )
+    )
+    found = set(purged)
+    return await transcript_redaction.lineage_of(session, conversation, found) if reviewable and found else found
+
+
 async def forget_history(
     session: AsyncSession, conversation: Conversation, numbers: Collection[int], placeholder: str, purged_by_id: int
 ) -> None:

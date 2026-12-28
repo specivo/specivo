@@ -47,7 +47,15 @@ from specivo.conversations.models.erasure import (
 )
 from specivo.conversations.models.identity import ChatIdentity, IdentityMemory
 from specivo.conversations.models.message import PassageReaction
-from specivo.conversations.models.passage import ERASED_PERSON, ERASED_PLACEHOLDER, Passage, Speaker, normalize_label
+from specivo.conversations.models.passage import (
+    ERASED_PERSON,
+    ERASED_PLACEHOLDER,
+    Passage,
+    PassageRedaction,
+    PassageRevision,
+    Speaker,
+    normalize_label,
+)
 from specivo.conversations.models.request import MESSAGE_REMOVED, Request
 from specivo.conversations.models.source import Source
 from specivo.conversations.policy import policy_for
@@ -274,6 +282,11 @@ async def words(session: AsyncSession, part: Part, numbers: Collection[int]) -> 
     return await purge.words_of(session, part.conversation, numbers)
 
 
+async def purged_before(session: AsyncSession, part: Part, numbers: Collection[int]) -> set[int]:
+    """Asked before :func:`erase`, which marks every redaction as purged."""
+    return await purge.purged_before(session, part.conversation, numbers)
+
+
 async def erase(session: AsyncSession, part: Part, numbers: Collection[int], actor: User) -> None:
     """Take the words of the person's passages *numbers* out of this schema."""
     chat = part.conversation
@@ -406,11 +419,16 @@ async def existing(session: AsyncSession, part: Part, numbers: Collection[int]) 
     return set(rows)
 
 
-async def is_silent(session: AsyncSession, part: Part) -> bool:
-    """Whether nobody said anything here (yet)."""
+async def is_untouched(session: AsyncSession, part: Part) -> bool:
+    """Whether nothing was ever said, imported or erased in this conversation."""
     chat = part.conversation
-    anything = exists().where(Passage.kind == chat.kind, Passage.conversation_id == chat.id)
-    return not part.speakers and not await session.scalar(select(anything))
+    if chat.passage_sequence or any(part.row.counts.values()):
+        return False
+    known = [
+        exists().where(model.kind == chat.kind, model.conversation_id == chat.id)
+        for model in (Passage, PassageRevision, PassageRedaction)
+    ]
+    return not await session.scalar(select(or_(*known, exists().where(Speaker.conversation_id == chat.id))))
 
 
 async def finish(session: AsyncSession, request: ErasureRequest, listed: Collection[int] = ()) -> list[Conversation]:

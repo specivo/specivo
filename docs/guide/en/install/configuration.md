@@ -1881,7 +1881,8 @@ the counts, and for each conversation what a person should still look at. It hol
 - `copies` lists issues, decisions and meetings that may repeat the person's words. `replaced` means that the item quoted
   the person, the quote now reads `[erased]`, and nothing like the person's words was found in the rest. `check` means that
   somebody has to read it: copies may have been replaced there too, but a part can be left, or the message was deleted long
-  ago and nobody knows its words any more. A paraphrase or a translation is never found.
+  ago and nobody knows its words any more. A paraphrase or a translation is never found. In an item that quotes the
+  person, a line of 20 characters or more that somebody else quoted is replaced too when the person said just the same.
 - `merged_into` lists transcript passages of other people that the person's words were merged into. They are not
   changed, so edit them by hand.
 - `has_recording` marks a meeting whose recording may hold the person's voice. Specivo cannot cut one voice out, so
@@ -1894,7 +1895,7 @@ the counts, and for each conversation what a person should still look at. It hol
   was left alone; `unmapped_speakers` and `merged_in` are as in the preview.
 
 No transcript can be imported any more into a meeting named in a report, by anyone, because the file would bring the words
-back. A meeting that has no transcript and no recording yet is the exception. A speech transcript that was waiting to be imported there is deleted.
+back. A meeting that has not taken place yet, and never had a transcript or a recording, is the exception. A speech transcript that was waiting to be imported there is deleted.
 
 `failed` keeps the accounts blocked. Find the reason in `error` and in the log of the workers, then
 confirm the same request again. An administrator can also lift the block with the

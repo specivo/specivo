@@ -47,10 +47,19 @@ def test_copies_go_and_the_rest_stays(text: str | None, left: str | None) -> Non
     ("text", "left"),
     [
         (_quoted(SHORT, "No, never at all."), "> [erased]\n>\n> No, never at all."),
-        ("> The \\*gate\\* code is…", "> [erased]…"),
+        ("> The \\*gate\\* code is\n> …", "> [erased]\n> …"),
+        (
+            "> 7731, ask @sam (harbour office) Fine. The \\*gate\\* co\n> …",
+            "> [erased] Fine. [erased]\n> …",
+        ),
+        # An ellipsis somebody typed says nothing about a cut.
+        ("> Sam thinks the \\*gate\\*…", "> Sam thinks the \\*gate\\*…"),
         ("> code is 7731, ask @sam", "> [erased]"),
         # The excerpt starts inside one passage, goes on with somebody else's and is cut inside the next.
-        ("> 7731, ask @sam (harbour office) Fine with me. The \\*gate\\* co…", "> [erased] Fine with me. [erased]…"),
+        (
+            "> 7731, ask @sam (harbour office) Fine. The \\*gate\\* co…",
+            "> [erased] Fine. The \\*gate\\* co…",
+        ),
         ("> We start at noon. Yes. Fine.", "> We start at noon. Yes. Fine."),
         # What somebody else said begins or ends like it, or is a small part of it.
         ("> (harbour office), says Sam", "> (harbour office), says Sam"),
@@ -102,6 +111,16 @@ def test_backslashes_that_were_said(said: str) -> None:
         ("> (harbour office), says Sam", True),
         ("The code? ask \\@sam (harbour o", True),
         ("[erased] and nothing else", False),
+        ("> [erased] The \\*gate", True),
+        ("> office) [erased]", True),
+        ("> [erased] Th\n> …", True),
+        ("> [erased]\n> …", False),
+        ("> [erased]\n>\n> Fine by me", False),
+        ("> [erased] 451 fine by me", True),
+        ("The room is 451, I think", True),
+        ("The room is 4517, I think", False),
+        ("> [erased] ok then", True),
+        ("Is that ok?", False),
         ("We go on Monday", False),
         ('It is "No way"', True),
         ("Yes", False),
@@ -109,7 +128,7 @@ def test_backslashes_that_were_said(said: str) -> None:
     ],
 )
 def test_traces_of_the_words(text: str | None, left: bool) -> None:
-    assert ErasedWords([SAID, SHORT, "no way"]).traces(text) is left
+    assert ErasedWords([SAID, SHORT, "no way", "451", "ok"]).traces(text) is left
 
 
 def test_letters_that_fold_into_two() -> None:

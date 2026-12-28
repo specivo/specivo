@@ -13,7 +13,7 @@ from sqlalchemy.orm import undefer
 
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import Passage
-from specivo.conversations.services import erasure
+from specivo.conversations.services import erasure, transcript_redaction
 from specivo.models.concept import ConceptMention, EntityConcept
 from specivo.models.issue import Issue
 from specivo.models.journal import Journal
@@ -25,6 +25,7 @@ from specivo.services import conversation_erasure, erased_copies
 from specivo.testing.no_ai import AiGuard
 from tests.fixtures.speech_service import FakeSpeechService
 from tests.fixtures.speech_service import fake_speech as fake_speech  # the fixture, re-exported for pytest
+from tests.integration.browser_session import browser_headers
 from tests.integration.conversation_search_world import meeting_row, meeting_with
 from tests.integration.erasure_world import account, admin_headers, confirm, erase, preview, report, tables_holding
 from tests.integration.ingest_world import SOURCES, conversation_of, message, sent
@@ -316,15 +317,76 @@ async def test_a_meeting_that_only_lists_the_person_counts(
     assert await tables_holding(db_session, MARK) == []
 
 
-async def test_a_meeting_still_to_come_can_be_transcribed(
+@pytest.mark.parametrize(
+    ("days", "changed", "allowed"),
+    [
+        (7, {}, True),
+        # Held, and nobody has imported its transcript or uploaded its recording yet.
+        (-1, {}, False),
+        # Moved to a later day after it had a recording.
+        (7, {"media_deleted_at": datetime(2026, 12, 1, tzinfo=UTC)}, False),
+        (7, {"media_url": "https://files.example/call"}, False),
+        (7, {"status": "held"}, False),
+        (7, {"transcript_status": "imported"}, False),
+    ],
+)
+async def test_only_a_meeting_still_to_come_can_be_transcribed_later(
+    client: AsyncClient,
+    world: World,
+    db_session: AsyncSession,
+    days: int,
+    changed: dict[str, object],
+    allowed: bool,
+) -> None:
+    starts = (datetime.now(UTC) + timedelta(days=days)).replace(tzinfo=None).isoformat()
+    number = int((await create_meeting(client, world, starts_at=starts, timezone="UTC"))["number"])
+    guest, meeting = await _attendee(db_session, world, number)
+    for name, value in changed.items():
+        setattr(meeting, name, value)
+    await db_session.commit()
+    await erase(client, db_session, world, external_participant_ids=[guest.id])
+    chat = await meeting_row(db_session, world, number)
+    assert await transcript_redaction.withholds_recording(db_session, chat.id) is not allowed
+    if not changed:
+        files = {"file": ("call.vtt", b"WEBVTT\n\n00:00.000 --> 00:02.000\n<v Alex Kim>Hello</v>\n", "text/vtt")}
+        resp = await call(client, world, "author", "POST", f"{world.base}{number}/transcript/", files=files)
+        assert resp.status_code == (201 if allowed else 409), resp.text
+
+
+async def test_a_transcript_deleted_by_hand_is_not_imported_again(
     client: AsyncClient, world: World, db_session: AsyncSession
 ) -> None:
-    number = int((await create_meeting(client, world))["number"])
+    starts = (datetime.now(UTC) + timedelta(days=7)).replace(tzinfo=None).isoformat()
+    number = await meeting_with(client, world, ("Speaker 1", "Who is this?"), starts_at=starts)
     guest, _meeting = await _attendee(db_session, world, number)
+    gone = await call(client, world, "author", "DELETE", f"{world.base}{number}/passages/1/")
+    assert gone.status_code in (200, 204), gone.text
     await erase(client, db_session, world, external_participant_ids=[guest.id])
-    files = {"file": ("call.vtt", b"WEBVTT\n\n00:00.000 --> 00:02.000\n<v Alex Kim>Hello</v>\n", "text/vtt")}
-    resp = await call(client, world, "author", "POST", f"{world.base}{number}/transcript/", files=files)
-    assert resp.status_code == 201, resp.text
+    chat = await meeting_row(db_session, world, number)
+    assert await transcript_redaction.withholds_recording(db_session, chat.id) is True
+
+
+async def test_a_copy_of_words_purged_before_is_to_be_checked(
+    client: AsyncClient, world: World, db_session: AsyncSession
+) -> None:
+    known = "We close the account for good on Monday"
+    number = await meeting_with(client, world, ("Dana", "My PIN is 7731"), ("Dana", known))
+    body = {"subject": "Account", "tracker_id": world.tracker_id, "parts": [{"from": 1, "to": 2}], "copy_quote": True}
+    made = await call(client, world, "manager", "POST", f"{world.base}{number}/excerpt-issue/", json=body)
+    assert made.status_code == 201 and made.json()["quote_copied"] is True, made.text
+    author = await browser_headers(client, world.user("author").login)
+    hidden = await client.post(f"{world.base}{number}/passages/1/redact/", json={}, headers=author)
+    assert hidden.status_code == 200, hidden.text
+    admin = await admin_headers(client, world)
+    url = f"{world.base}{number}/redactions/"
+    [item] = (await client.get(url, headers=admin)).json()["items"]
+    purged = await client.post(f"{url}{item['id']}/purge/", json={"confirm": True}, headers=admin)
+    assert purged.status_code == 200, purged.text
+    done = await _erase_speaker(client, db_session, world, number)
+    outcomes = {copy["kind"]: copy["outcome"] for copy in done["conversations"][0]["copies"]}
+    assert outcomes["issue"] == "check"
+    issue = await db_session.get(Issue, made.json()["issue_id"], populate_existing=True)
+    assert issue is not None and known not in (issue.description or "")
 
 
 async def test_words_of_others_merged_into_the_persons_are_counted(

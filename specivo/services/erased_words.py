@@ -19,7 +19,8 @@ How much has to agree depends on what is known of the text:
   (*quoted*): any length when it is a whole message or line; several passages
   joined in one line; a piece of one (an excerpt starts and ends inside a
   passage) from :data:`LOOSE_MIN` between whole words, or from
-  :data:`QUOTED_MIN` where the text says it was cut;
+  :data:`QUOTED_MIN` at the end of a line that was cut, which a line with
+  nothing but an ellipsis after it says;
 - a title: the beginning of what was said, as titles are made.
 
 What is left can still hold a piece of the words. :meth:`ErasedWords.traces`
@@ -29,7 +30,7 @@ says so, for a person to look at.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from functools import cached_property
 
 from specivo.conversations import api as conversations
@@ -38,6 +39,7 @@ QUOTED_MIN = 8
 LOOSE_MIN = 20
 #: So many characters in a row that agree with what was said are a trace of it; shorter texts count whole.
 TRACE = 12
+#: The same at the beginning or the end of what a quote line still says.
 TRACE_MIN = 4
 
 _ERASED = conversations.ERASED_PLACEHOLDER
@@ -47,6 +49,7 @@ _QUOTE = re.compile(r"\s{0,3}>")
 _JOINER = "\u2060"
 #: What stands where a text was cut.
 _CUT = " .\u2026"
+_WORDS = re.compile(r"\w+")
 
 type Spans = list[tuple[int, int]]
 
@@ -98,6 +101,16 @@ class _Flat:
 def _both(text: str, offset: int = 0) -> tuple[_Flat, ...]:
     """*text* as Markdown and, where that differs, as it stands."""
     return tuple(_Flat(text, offset, markdown=markdown) for markdown in ((True, False) if "\\" in text else (True,)))
+
+
+def _quote_lines(text: str) -> Iterator[tuple[tuple[_Flat, ...], bool]]:
+    """Each quote line, and whether it was cut: a line with an ellipsis alone comes next, maybe after an empty one."""
+    lines, start = text.split("\n"), 0
+    for i, line in enumerate(lines):
+        if _QUOTE.match(line):
+            following = [bare for later in lines[i + 1 : i + 3] if (bare := later.strip("> \t\r"))]
+            yield _both(line, start), following[:1] == ["\u2026"]
+        start += len(line) + 1
 
 
 def _overlap(head: str, tail: str) -> int:
@@ -152,15 +165,46 @@ class ErasedWords:
         runs = {text[i : i + TRACE] for text in self._texts for i in range(len(text) - TRACE + 1)}
         return runs, [piece for piece in self._pieces if TRACE_MIN <= len(piece) < TRACE]
 
+    @cached_property
+    def _short(self) -> tuple[set[str], set[str]]:
+        """What was said in one word too short to look for: any, and those that are numbers."""
+        words = {piece.strip(_CUT) for piece in self._pieces}
+        single = {word for word in words if len(word) < TRACE_MIN and _WORDS.fullmatch(word)}
+        return single, {word for word in single if any(char.isdigit() for char in word)}
+
     def traces(self, text: str | None) -> bool:
-        """Whether *text* still has something in common with what was said, more than chance would give."""
+        """Whether *text* still has something in common with what was said, more than chance would give.
+
+        Asked of a text that was cleaned. In a quote line much less is enough:
+        a few characters at an end, a short answer, or anything at all where
+        the quote was cut.
+        """
         if not text:
             return False
         runs, short = self._traces
+        for flat in _both(text):
+            plain = flat.plain
+            if any(plain[i : i + TRACE] in runs for i in range(len(plain) - TRACE + 1)):
+                return True
+            if any(piece in plain for piece in short) or not self._short[1].isdisjoint(_WORDS.findall(plain)):
+                return True
+        return any(self._in_quote(flat.plain, cut) for flats, cut in _quote_lines(text) for flat in flats)
+
+    def _in_quote(self, line: str, cut: bool) -> bool:
+        """Whether a quote line has a piece of the words beside what was replaced."""
+        rest = [part.strip() for part in line.split(_ERASED)]
+        if cut and _WORDS.search(rest[-1]):
+            return True
+        return any(self._is_piece(part) for part in rest if _WORDS.search(part))
+
+    def _is_piece(self, part: str) -> bool:
+        if not self._short[0].isdisjoint(_WORDS.findall(part)):
+            return True
+        if len(part) < TRACE_MIN:
+            return False
         return any(
-            any(flat.plain[i : i + TRACE] in runs for i in range(len(flat.plain) - TRACE + 1))
-            or any(piece in flat.plain for piece in short)
-            for flat in _both(text)
+            part in text or _overlap(text, part) >= TRACE_MIN or _overlap(part, text) >= TRACE_MIN
+            for text in self._texts
         )
 
     def clean(self, text: str | None, *, quoted: bool = False) -> str | None:
@@ -174,12 +218,8 @@ class ErasedWords:
 
     def _clean(self, text: str, quoted: bool) -> str:
         spans = self._anywhere(text)
-        start = 0
-        for line in text.split("\n"):
-            if _QUOTE.match(line):
-                for flat in _both(line, start):
-                    spans += self._in_line(flat, quoted)
-            start += len(line) + 1
+        for flats, cut in _quote_lines(text):
+            spans += [span for flat in flats for span in self._in_line(flat, quoted, cut)]
         return _without(text, spans) if spans else text
 
     def _anywhere(self, text: str) -> Spans:
@@ -197,7 +237,7 @@ class ErasedWords:
             spans += [span for flat in _both(title) for span in self._at_the_ends(flat)]
         return _without(title, spans) if spans else title
 
-    def _in_line(self, flat: _Flat, quoted: bool) -> Spans:
+    def _in_line(self, flat: _Flat, quoted: bool, cut: bool) -> Spans:
         """The copies in one quote line."""
         if not flat.plain:
             return []
@@ -209,18 +249,17 @@ class ErasedWords:
         if len(plain) >= LOOSE_MIN and any(plain in text for text in self._texts):
             return [flat.span(0, len(flat.plain))]
         spans = [span for piece in self._pieces if len(piece) >= LOOSE_MIN for span in flat.spans_of(piece)]
-        return spans + self._at_the_ends(flat)
+        return spans + self._at_the_ends(flat, cut)
 
-    def _at_the_ends(self, flat: _Flat) -> Spans:
+    def _at_the_ends(self, flat: _Flat, cut: bool = False) -> Spans:
         """The first and the last passage of a joined quote, which can begin and end inside what was said."""
         spans: Spans = []
         begins = max((_overlap(text, flat.plain) for text in self._texts), default=0)
         if begins >= LOOSE_MIN and flat.between_words(0, begins):
             spans.append(flat.span(0, begins))
         uncut = flat.plain.rstrip(_CUT)
-        is_cut = flat.plain.endswith("\u2026")
-        ends = max((_overlap(uncut, text) for text in self._texts), default=0)
+        ends = max((_overlap(uncut, text) for text in (self._pieces if cut else self._texts)), default=0)
         start = len(uncut) - ends
-        if ends >= (QUOTED_MIN if is_cut else LOOSE_MIN) and flat.between_words(start, len(uncut)):
+        if ends >= (QUOTED_MIN if cut else LOOSE_MIN) and flat.between_words(start, len(uncut)):
             spans.append(flat.span(start, len(uncut)))
         return spans
