@@ -7,9 +7,9 @@ write, :mod:`specivo.conversations.access`). Audited
 conversation is not told. A held meeting keeps its recording too
 (``meeting_media_service``).
 
-Setting one locks the project's row before the conversation's. Deleting a
-project takes that row first and then looks for holds, so of the two the
-later is refused. After a hold is cleared the next daily run deletes
+Setting one locks the project's row, then the owner's (a meeting's), then the
+conversation's. Deleting a project, or a meeting's recording, takes the first
+or the second and then looks for holds, so of the two the later is refused. After a hold is cleared the next daily run deletes
 what is past its retention.
 """
 
@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import Conversation
-from specivo.conversations.policy import EVENT_LEGAL_HOLD_CLEARED, EVENT_LEGAL_HOLD_SET
+from specivo.conversations.policy import EVENT_LEGAL_HOLD_CLEARED, EVENT_LEGAL_HOLD_SET, policy_for
 
 if TYPE_CHECKING:
     from specivo.models.user import User
@@ -33,8 +33,10 @@ PERMISSION = "manage_project"
 async def set_hold(session: AsyncSession, conversation: Conversation, actor: User, *, held: bool) -> Conversation:
     """Set or clear the hold; no change and no audit row when it is so already."""
     await access.guard(session, actor, PERMISSION, conversation.project_id, conversation=conversation)
-    if held and not await ports.access().lock_project(session, conversation.project_id):
-        raise access.conversation_not_found()
+    if held:
+        if not await ports.access().lock_project(session, conversation.project_id):
+            raise access.conversation_not_found()
+        await policy_for(conversation.kind).lock_owner(session, conversation)
     locked = await access.recheck_under_lock(session, actor, PERMISSION, conversation)
     if locked.legal_hold == held:
         return locked

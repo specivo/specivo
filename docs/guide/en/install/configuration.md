@@ -1795,7 +1795,8 @@ hold is on:
   can delete or replace it (409). You can still add a recording to a meeting that has none; one that
   turns out to be unreadable is then kept too, and can only be downloaded;
 - the whole project cannot be deleted. The answer (409) names the conversations on hold in
-  `details.held`.
+  `details.held` (the first 20) and counts them in `details.total`. A hold is cleared through its chat
+  or meeting, so if the project's module for them is off, turn it on first.
 
 A hold does not stop an administrator from purging hidden text, and it does not stop edits of a
 transcript. Other conversations of the same month expire as usual. After you clear the hold, the next

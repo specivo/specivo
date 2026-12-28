@@ -3,27 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import delete, select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from specivo.conversations import api as conversations
-from specivo.conversations import ports
-from specivo.core.exceptions import AppError, NotFoundError
+from specivo.core.exceptions import AppError
 from specivo.core.utils import utcnow
 from specivo.models.attachment import Attachment
 from specivo.models.meeting import Meeting
-from specivo.models.project import EnabledModule, Project
+from specivo.models.project import EnabledModule, Project, ProjectKeyRefreshRequest
 from specivo.models.speech_job import KIND_CONVERT, RESULT_STORED, SpeechJob
 from specivo.models.user import User
 from specivo.services import attachment_service, project_purge
 from specivo.services.meeting_media_probe import apply_result
 from specivo.services.meeting_media_service import MeetingMediaService
 from specivo.services.speech import playback_copy
+from specivo.testing.factories.meeting import add_meeting
 from specivo.testing.factories.project import ProjectFactory
 from specivo.testing.factories.user import AdminUserFactory
 from tests.fixtures import meeting_media as samples
@@ -31,6 +33,8 @@ from tests.integration.meeting_world import World, build_world, call, create_mee
 from tests.integration.project_purge_helpers import clean_conversations, wait_on_lock
 
 pytestmark = [pytest.mark.asyncio(loop_scope="function"), pytest.mark.integration]
+
+type Step = Callable[[AsyncSession], Awaitable[None]]
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 MP3 = samples.mp3()
@@ -48,6 +52,18 @@ def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     target = tmp_path / "attachments"
     monkeypatch.setattr(attachment_service, "_upload_dir", target)
     return target
+
+
+def _recording(meeting: Meeting, author_id: int, disk_filename: str) -> Attachment:
+    return Attachment(
+        container_type="Meeting",
+        container_id=meeting.id,
+        filename="playback.mp3",
+        disk_filename=disk_filename,
+        content_type="audio/mpeg",
+        filesize=10,
+        author_id=author_id,
+    )
 
 
 def _files(root: Path) -> list[Path]:
@@ -121,49 +137,101 @@ async def test_a_project_with_a_held_conversation_is_not_deleted(
     assert world.project.deleting_at is not None
 
 
-@pytest.mark.serial
-@pytest.mark.parametrize("hold_first", [True, False])
-async def test_of_a_hold_and_a_project_delete_the_later_is_refused(
-    db_engine, monkeypatch: pytest.MonkeyPatch, hold_first: bool
-) -> None:
-    monkeypatch.setattr(project_purge, "publish", lambda _: None)
-    make = async_sessionmaker(db_engine, expire_on_commit=False)
-    project = ProjectFactory.build(key="LHRACE", identifier="lhrace", name="Race")
-    admin = AdminUserFactory.build(login="hold_race_admin")
+async def _later_is_refused(engine: AsyncEngine, hold: Step, removal: Step, hold_first: bool) -> tuple[str, ...]:
+    """Run both in transactions of their own, the second while the first is open; what the second was refused with."""
+    make = async_sessionmaker(engine, expire_on_commit=False)
+    first, second = (hold, removal) if hold_first else (removal, hold)
+    async with make() as earlier, make() as later:
+        await first(earlier)
+        pid = await later.scalar(text("SELECT pg_backend_pid()"))
+        waiting = asyncio.create_task(second(later))
+        await wait_on_lock(engine, pid)
+        await earlier.commit()
+        try:
+            await asyncio.wait_for(waiting, timeout=5)
+        except AppError as exc:
+            await later.rollback()
+            return (exc.code,)
+        await later.commit()
+    return ()
+
+
+@asynccontextmanager
+async def _committed(engine: AsyncEngine, low: str) -> AsyncIterator[tuple[Project, User]]:
+    """A project with both modules and an administrator that other connections see; removed afterwards."""
+    make = async_sessionmaker(engine, expire_on_commit=False)
+    project = ProjectFactory.build(key=low.upper(), identifier=low, name="Race")
+    admin = AdminUserFactory.build(login=f"{low}_admin")
     async with make.begin() as session:
         session.add_all((project, admin))
         await session.flush()
-        session.add(EnabledModule(project_id=project.id, name="conversations"))
-        assert await ports.access().lock_project(session, project.id)
-        chat = await conversations.create(session, kind="chat", project_id=project.id, access="members")
+        session.add_all(EnabledModule(project_id=project.id, name=name) for name in ("conversations", "meetings"))
     try:
-        async with make() as holder, make() as deleter:
-            held = await conversations.get(holder, chat.id)
-            steps = {
-                "hold": (holder, lambda: conversations.set_legal_hold(holder, held, admin, held=True)),
-                "delete": (deleter, lambda: project_purge.request_purge(deleter, project, admin, None)),
-            }
-            first, second = ("hold", "delete") if hold_first else ("delete", "hold")
-            await steps[first][1]()
-            waiting_in = steps[second][0]
-            pid = await waiting_in.scalar(text("SELECT pg_backend_pid()"))
-            waiting = asyncio.create_task(steps[second][1]())
-            await wait_on_lock(db_engine, pid)
-            await steps[first][0].commit()
-            with pytest.raises(AppError if hold_first else NotFoundError) as refused:
-                await asyncio.wait_for(waiting, timeout=5)
-            if hold_first:
-                assert refused.value.code == "conversation_on_hold"
-            await waiting_in.rollback()
+        yield project, admin
+    finally:
+        async with make.begin() as session:
+            await clean_conversations(session, project.id)
+            await session.execute(
+                delete(ProjectKeyRefreshRequest).where(ProjectKeyRefreshRequest.project_id == project.id)
+            )
+            await session.execute(delete(Meeting).where(Meeting.project_id == project.id))
+            await session.execute(delete(Attachment).where(Attachment.author_id == admin.id))
+            await session.execute(delete(Project).where(Project.id == project.id))
+            await session.execute(delete(User).where(User.id == admin.id))
+
+
+def _set_hold(conversation_id: int, admin: User) -> Step:
+    async def step(session: AsyncSession) -> None:
+        await conversations.set_legal_hold(session, await conversations.get(session, conversation_id), admin, held=True)
+
+    return step
+
+
+@pytest.mark.serial
+@pytest.mark.parametrize("hold_first", [True, False])
+async def test_of_a_hold_and_a_project_delete_the_later_is_refused(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, hold_first: bool
+) -> None:
+    monkeypatch.setattr(project_purge, "publish", lambda _: None)
+    make = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with _committed(db_engine, "lhrace") as (project, admin):
+        async with make.begin() as session:
+            chat = await conversations.create(session, kind="chat", project_id=project.id, access="members")
+
+        async def remove(session: AsyncSession) -> None:
+            await project_purge.request_purge(session, project, admin, None)
+
+        refused = await _later_is_refused(db_engine, _set_hold(chat.id, admin), remove, hold_first)
+        assert refused == (("conversation_on_hold",) if hold_first else ("not_found",))
         async with make() as check:
             stored = await check.get_one(Project, project.id)
             assert (await conversations.get(check, chat.id)).legal_hold is hold_first
             assert (stored.deleting_at is None) is hold_first
-    finally:
+
+
+@pytest.mark.serial
+@pytest.mark.parametrize("hold_first", [True, False])
+async def test_a_hold_and_the_delete_of_a_recording_wait_for_each_other(
+    db_engine: AsyncEngine, upload_dir: Path, hold_first: bool
+) -> None:
+    make = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with _committed(db_engine, "lhmedia") as (project, admin):
         async with make.begin() as session:
-            await clean_conversations(session, project.id)
-            await session.execute(delete(Project).where(Project.id == project.id))
-            await session.execute(delete(User).where(User.id == admin.id))
+            meeting = await add_meeting(session, project_id=project.id, author_id=admin.id)
+            recording = _recording(meeting, admin.id, "meeting-media/race.mp3")
+            session.add(recording)
+            await session.flush()
+            meeting.media_attachment_id = recording.id
+
+        async def remove(session: AsyncSession) -> None:
+            await MeetingMediaService().delete(session, await session.get_one(Meeting, meeting.id), admin)
+
+        refused = await _later_is_refused(db_engine, _set_hold(meeting.conversation_id, admin), remove, hold_first)
+        assert refused == (("conversation_on_hold",) if hold_first else ())
+        async with make() as check:
+            stored = await check.get_one(Meeting, meeting.id)
+            assert (stored.media_attachment_id is not None) is hold_first
+            assert (await conversations.get(check, meeting.conversation_id)).legal_hold is True
 
 
 # ---------------------------------------------------------------------------
@@ -277,15 +345,7 @@ async def _with_copy(client: AsyncClient, db: AsyncSession, world: World) -> tup
     number = await _meeting(client, world)
     meeting = await _row(db, world, number)
     original = await db.get_one(Attachment, meeting.media_attachment_id)
-    copy = Attachment(
-        container_type="Meeting",
-        container_id=meeting.id,
-        filename="playback.mp3",
-        disk_filename="meetings/copy.mp3",
-        content_type="audio/mpeg",
-        filesize=10,
-        author_id=world.user("author").id,
-    )
+    copy = _recording(meeting, world.user("author").id, "meeting-media/copy.mp3")
     db.add(copy)
     await db.flush()
     meeting.media_attachment_id, meeting.media_original_attachment_id = copy.id, original.id
