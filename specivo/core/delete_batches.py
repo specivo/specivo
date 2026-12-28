@@ -170,12 +170,26 @@ class Cascade:
             yield Batch(self.schema, table, conditions, picker=self._pick_path(path, conditions))
 
     def _pick_path(self, path: tuple[ForeignKey, ...], conditions: str) -> str:
-        steps = [self._lateral_step(fk, i, conditions if i == len(path) else None) for i, fk in enumerate(path, 1)]
-        joins = " ".join(steps)
-        return (
-            f"SELECT leaf.tableoid, leaf.ctid FROM {self._table(self.root)} AS p0 {joins} "  # noqa: S608
-            f"WHERE p0.{_quote(self.scope)} = :project_id LIMIT :batch_size"
+        first = path[0]
+        direct = first.referenced == (self.scope,)
+        if direct and len(path) == 1:
+            return (
+                f"SELECT r.tableoid, r.ctid FROM {self._table(first.child)} AS r "  # noqa: S608
+                f"WHERE {self._matches(first)}{_and(conditions)} LIMIT :batch_size FOR UPDATE"
+            )
+        start, scope, skip = self._path_start(first, direct=direct)
+        joins = " ".join(
+            self._lateral_step(fk, i, conditions if i == len(path) else None)
+            for i, fk in enumerate(path[skip:], skip + 1)
         )
+        return f"SELECT leaf.tableoid, leaf.ctid FROM {start} {joins}{scope} LIMIT :batch_size"  # noqa: S608
+
+    def _path_start(self, first: ForeignKey, *, direct: bool) -> tuple[str, str, int]:
+        if direct:
+            # Bind the project at the first table so estimates reflect its size.
+            table, match = self._table(first.child), self._matches(first)
+            return f"(SELECT r.* FROM {table} AS r WHERE {match} OFFSET 0) AS p1", "", 1  # noqa: S608
+        return f"{self._table(self.root)} AS p0", f" WHERE p0.{_quote(self.scope)} = :project_id", 0
 
     def _lateral_step(self, fk: ForeignKey, step: int, leaf_conditions: str | None) -> str:
         parent = f"p{step - 1}"
