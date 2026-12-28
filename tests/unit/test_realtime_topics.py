@@ -12,6 +12,7 @@ import pytest
 from specivo.realtime.events import Audience
 from specivo.realtime.topics import Grant, TopicError, TopicRef, audience_allows, parse_topic
 from specivo.services.issue_service import IssueService
+from specivo.services.private_note_access import NoteGrant
 
 pytestmark = pytest.mark.unit
 
@@ -71,7 +72,7 @@ def _grant(kind: str, private_notes: bool, project_id: int = PROJECT) -> Grant:
         project_id=project_id,
         is_admin=kind == "admin",
         visibility="own" if kind == "own" else "all",
-        private_notes=private_notes,
+        note_grant=NoteGrant.ALL if private_notes else NoteGrant.OWN,
         resolved_at=NOW,
         is_agent=False,
         works_for_id=None,
@@ -130,7 +131,9 @@ def test_audience_rule_matches_issue_visibility(
         note_author_id=ME if note_mine else OTHER,
     )
     grant = _grant(kind, private_notes or kind == "admin")
-    expected = _oracle(kind, private_after, in_after, private_before, in_before, note, grant.private_notes, note_mine)
+    expected = _oracle(
+        kind, private_after, in_after, private_before, in_before, note, grant.note_grant is NoteGrant.ALL, note_mine
+    )
     assert audience_allows(grant, ME, audience) is expected
 
 
@@ -245,14 +248,14 @@ def test_a_moved_agent_gets_the_last_event_of_an_issue_it_authored_before_a_chan
 
 async def test_the_grant_records_whether_the_user_is_an_agent_and_whom_it_works_for(monkeypatch):
     from specivo.realtime import topics
+    from specivo.services import private_note_access
     from specivo.services.issue_service import IssueService
-    from specivo.services.journal_service import JournalService
 
     async def best(*_args):
         return "own"
 
     async def notes(*_args):
-        return False
+        return NoteGrant.PUBLIC
 
     async def yes(*_args):
         return True
@@ -263,7 +266,7 @@ async def test_the_grant_records_whether_the_user_is_an_agent_and_whom_it_works_
     from specivo.services import acting_principal, issue_read_rule
 
     monkeypatch.setattr(IssueService, "_get_best_visibility", best)
-    monkeypatch.setattr(JournalService, "can_view_private_notes", notes)
+    monkeypatch.setattr(private_note_access, "project_grant", notes)
     monkeypatch.setattr(issue_read_rule, "module_on", yes)
     monkeypatch.setattr(acting_principal, "account_holds_admin", no)
     agent = SimpleNamespace(id=ME, is_admin=False, is_service_account=True, works_for_id=PERSON)

@@ -8,7 +8,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, NamedTuple
 
-from sqlalchemy import Select, and_, false, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -30,10 +30,9 @@ from specivo.models.journal import (
 )
 from specivo.models.sprint import Sprint
 from specivo.models.user import User
-from specivo.services import acting_principal, agent_write_guard, domain_events
+from specivo.services import agent_write_guard, domain_events, private_note_access
 from specivo.services.api_key_scope import acts_as_admin
 from specivo.services.markdown_budget import check_markdown_length
-from specivo.services.permission_service import Permission, check_permission
 
 logger = logging.getLogger(__name__)
 
@@ -611,32 +610,10 @@ class JournalService:
         await session.flush()
         return journal
 
-    async def can_view_private_notes(self, session: AsyncSession, user: User, project_id: int) -> bool:
-        """Whether *user* may read every private note of project *project_id*.
-
-        The *View private notes* permission (admins hold every permission).
-        Authors' access to their own notes is decided by :meth:`readable_clause`.
-        """
-        return await check_permission(user, project_id, Permission.VIEW_PRIVATE_NOTES, session)
-
     async def readable_clause(self, session: AsyncSession, user: User, project_id: int) -> ColumnElement[bool]:
-        """Entries the reader may see in this project, including the private notes they authored.
-
-        The author exception applies to a bound agent only where its person
-        can read private notes. Other private notes require the permission
-        for both the agent and its person.
-        """
-        public = Journal.is_private.is_(False)
-        binding = await acting_principal.read_binding(session, user)
-        if binding is not None:
-            person = binding.person
-            if person is None:
-                return false()
-            if not await self.can_view_private_notes(session, person, project_id):
-                return public
-        if await self.can_view_private_notes(session, user, project_id):
-            return Journal.id.is_not(None)
-        return or_(public, Journal.user_id == user.id)
+        """Entries the reader may see in this project, given access to the parent item."""
+        grant = await private_note_access.project_grant(session, user, project_id)
+        return grant.clause(user.id)
 
     async def get_readable(self, session: AsyncSession, journal_id: int, issue_id: int, user: User) -> Journal:
         """Return journal *journal_id* of issue *issue_id* if *user* may read it.
