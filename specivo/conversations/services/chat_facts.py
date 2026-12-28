@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +21,9 @@ from specivo.conversations.schemas.chat_people import AccountSourceOut
 from specivo.conversations.services import retention
 from specivo.conversations.services.transcript_redaction import can_see_redacted
 from specivo.core.sql_ids import id_in
-from specivo.models.user import User
+
+if TYPE_CHECKING:
+    from specivo.models.user import User
 
 
 @dataclass(frozen=True, slots=True)
