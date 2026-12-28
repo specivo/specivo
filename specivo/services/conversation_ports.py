@@ -190,6 +190,11 @@ class CoreProjectAccess:
     async def refresh_write_actor(self, session: AsyncSession, actor: User) -> User:
         return await meeting_access.refresh_write_actor(session, actor, conversations.conversation_not_found)
 
+    async def require_person(self, session: AsyncSession, actor: User) -> None:
+        principal = acting_principal.principal_for(actor.id)
+        if principal is not None:
+            await acting_principal.require_active_person(session, actor, principal)
+
     def forget_cached(self, session: AsyncSession) -> None:
         clear_role_cache(session)
 

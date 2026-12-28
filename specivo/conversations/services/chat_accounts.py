@@ -75,7 +75,7 @@ from specivo.conversations.services import (
 )
 from specivo.conversations.services.conversation_service import lock_many
 from specivo.core.constants import TRANSCRIPT_MAX_SPEAKER_CHARS
-from specivo.core.exceptions import AppError, ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from specivo.core.exceptions import AppError, ConflictError, NotFoundError, ValidationError
 from specivo.core.i18n import gettext as _
 
 if TYPE_CHECKING:
@@ -129,6 +129,7 @@ async def link_with_code(session: AsyncSession, source_id: int, data: AccountLin
     await ports.people().lock_users(session, {user_id})
     source = await ingest_access.open_source(session, source_id, actor, lock_for="connect")
     code = await link_codes.find_usable(session, data.link_code, locked=True)
+    actor = await ingest_access.refresh_source_writer(session, source, actor)
     if code is None or not await _is_person(session, user_id):
         raise await _code_invalid(session, source, actor)
     identity = await _account(session, source, data.external_user_id, data.display_name, data.username)
@@ -248,7 +249,7 @@ async def set_link(
     if user_id not in alive or not await _is_person(session, user_id):
         raise ValidationError(_("Unknown user"), field="user_id")
     source = await _lock_source(session, source_id)
-    admin = await _recheck_admin(session, admin)
+    admin = await access.recheck_instance_admin(session, admin)
     identity = await _account(session, source, external_user_id)
     if identity.user_id != before:
         raise ConflictError(_("The link was changed by someone else; reload it and try again"))
@@ -274,16 +275,8 @@ async def remove_link(session: AsyncSession, source_id: int, external_user_id: s
     )
     if identity is None:
         raise _not_linked()
-    admin = await _recheck_admin(session, admin)
+    admin = await access.recheck_instance_admin(session, admin)
     await _take_back(session, _Link(identity, user_id, admin, BY_ADMINISTRATOR))
-
-
-async def _recheck_admin(session: AsyncSession, admin: User) -> User:
-    core = ports.access()
-    admin = await core.refresh_write_actor(session, admin)
-    if not core.is_instance_admin(admin):
-        raise PermissionDeniedError(_("Admin access required"))
-    return admin
 
 
 # ---------------------------------------------------------------------------
@@ -300,6 +293,7 @@ async def ask_not_to_record(
     erased person who is not recorded stays so, and no row with their account's id is made.
     """
     source = await ingest_access.open_source(session, source_id, actor, lock_for="connect", active=False)
+    actor = await ingest_access.refresh_source_writer(session, source, actor)
     if await _stays_blocked(session, source, external_user_id, value, actor, BY_USER):
         return erasure_blocks.preference_out(external_user_id, do_not_record=True)
     return await _record_or_not(session, source, external_user_id, value, actor, BY_USER)
@@ -318,6 +312,7 @@ async def set_recorded(
 ) -> RecordingPreferenceOut:
     """An administrator says whether the account is recorded; False also lifts the block of a finished erasure."""
     source = await _lock_source(session, source_id)
+    admin = await access.recheck_instance_admin(session, admin)
     blocked = await _stays_blocked(session, source, external_user_id, value, admin, BY_ADMINISTRATOR)
     if blocked and (value or not await erasure_blocks.lift(session, source.id, external_user_id)):
         return erasure_blocks.preference_out(external_user_id, do_not_record=True)

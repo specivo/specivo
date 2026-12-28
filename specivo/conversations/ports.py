@@ -237,6 +237,10 @@ class ProjectAccess(Protocol):
         """Reload *actor* under the conversation's lock, validate its channel and discard cached grants."""
         ...
 
+    async def require_person(self, session: AsyncSession, actor: User) -> None:
+        """403 when *actor* is an agent whose person is not active any more; reads afresh whether they administer."""
+        ...
+
     def forget_cached(self, session: AsyncSession) -> None:
         """Drop the roles and module answers kept with *session*, so a check under a lock reads them afresh."""
         ...

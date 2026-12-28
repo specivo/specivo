@@ -31,7 +31,7 @@ from sqlalchemy import exists, func, select
 
 from specivo.conversations import api as conversations
 from specivo.core.after_commit import AfterCommitQueue
-from specivo.core.exceptions import AppError, NotFoundError
+from specivo.core.exceptions import AppError, NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
 from specivo.models.decision import Decision
@@ -57,7 +57,7 @@ from specivo.schemas.conversation_erasure import (
     ErasureReportOut,
     ErasureRequestCreate,
 )
-from specivo.services import erased_copies, erased_people
+from specivo.services import acting_principal, audit_throttle, erased_copies, erased_people
 from specivo.services.erased_words import ErasedWords
 from specivo.services.security_audit_service import AuditEvent, SecurityAuditService
 
@@ -205,7 +205,20 @@ async def confirm(
     if request.status == "preview" and request.created_at + PREVIEW_LIFETIME < datetime.now(UTC):
         raise AppError(code="preview_expired", message=_("Ask for a new preview first"), status_code=409)
     listed = await _listed_in(session, request.subject["external_participants"])
-    held = await _erasure.confirm(session, request, admin, listed)
+    try:
+        held = await _erasure.confirm(session, request, admin, listed)
+    except NotFoundError, PermissionDeniedError:
+        await audit_throttle.write(
+            session,
+            f"{AuditEvent.ACCESS_DENIED}:erasure_confirm:{admin.id}:{request_id}",
+            AuditEvent.ACCESS_DENIED,
+            user_id=admin.id,
+            permission=acting_principal.ADMIN_PERMISSION,
+            resource_type="erasure_request",
+            resource_id=request_id,
+            details={"action": "confirm"},
+        )
+        raise
     if held:
         raise await _on_hold(session, held, admin)
     await _log(session, AuditEvent.CONVERSATION_ERASURE_REQUESTED, request, admin.id, http_request)
