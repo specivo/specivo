@@ -366,8 +366,16 @@ async def test_client_finds_the_meetings_its_people_took_part_in(
     key = made["key"]
     assert await refs(client, world, "author", WORD, client=key) == {*everyones, meeting(world, closed), chat}
     assert await refs(client, world, "author", WORD, client=key, kind="chat") == {chat}
-    assert await refs(client, world, "member", WORD, client=key) == everyones
-    assert await refs(client, world, "other_member", WORD, client=key) == set()
+    author = world.user("author")
+    with acting_principal.signed_in(author.id):
+        request = search_unified.SearchRequest(WORD, passages=parse_filters(client=key, kind="chat"))
+        assert (await search_unified.search(db_session, author, request)).type_counts == {"chats": 1, "all": 1}
+    # ``agent`` works for ``member``: it finds no more than that person.
+    for who in ("member", "agent"):
+        assert await refs(client, world, who, WORD, client=key) == everyones, who
+    # Nobody who reads no meetings, or none of this project, finds one by its client.
+    for who in ("issues_only", "other_member", "outsider"):
+        assert await refs(client, world, who, WORD, client=key) == set(), who
 
     # Linked to another project only: its people here count for it no more.
     await db_session.execute(

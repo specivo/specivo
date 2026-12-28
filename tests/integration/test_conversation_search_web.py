@@ -70,6 +70,7 @@ async def test_the_page_has_tabs_for_meetings_and_chats(
 
 async def test_a_tag_or_field_filter_leaves_the_meetings_tab(client: AsyncClient, world: World, source: dict) -> None:
     for params in ({"tag": "blue"}, {"mf": "area", "mv": "sea"}):
-        _tabs_shown, page = await _tabs(client, world, "author", scope="meetings", **params)
+        tabs, page = await _tabs(client, world, "author", scope="meetings", **params)
         assert 'name="scope" value="all"' in page
         assert NOTE not in page
+        assert (tabs["meetings"], tabs["chats"]) == ("Meetings", "Chats"), params

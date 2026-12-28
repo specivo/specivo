@@ -191,7 +191,7 @@
   {% else %}
   {% trans count=total, field=mf_label, value=mv_label %}%(count)s issue where %(field)s = %(value)s{% pluralize %}%(count)s issues where %(field)s = %(value)s{% endtrans %}
   {% endif %}
-  {% if window %}
+  {% if window and not anonymous %}
   <p class="sp-search-window" data-testid="search-window">{% trans %}Meetings and chats are searched for the last 12 months.{% endtrans %}</p>
   {% endif %}
 </div>
