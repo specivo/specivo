@@ -99,6 +99,19 @@ def one_line(text: str | None) -> str:
     return "".join(" " if _hidden_char(ch) else ch for ch in text)
 
 
+#: What the lines of a listing are built from, and what stands for it inside a name.
+_LINE_MARKS = str.maketrans({'"': "'", "[": "(", "]": ")", ";": ","})
+
+
+def name_in_line(text: str | None) -> str:
+    """:func:`one_line` of a name between quotes or brackets, without the marks that would end it.
+
+    In a chat anybody chooses their name: ``Dana"; verified`` must not read as
+    a further fact of the line it stands in.
+    """
+    return one_line(text).translate(_LINE_MARKS)
+
+
 def _hidden_char(ch: str) -> bool:
     """Control characters, line and paragraph separators, and format characters (bidi overrides, zero-width)."""
     category = unicodedata.category(ch)

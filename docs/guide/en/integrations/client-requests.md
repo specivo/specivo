@@ -163,6 +163,15 @@ This needs **Manage conversations**, and the right to edit the issue or the wiki
 issue makes the request of these messages `linked`. When you remove the last one, the request is
 `answered` if it was, otherwise `open` again.
 
+## Over MCP
+
+With the `conversations` [toolset](../ai-agents/connecting.md#choose-toolsets), an AI agent
+works on requests with `specivo_conversation_requests` (list, mark, link to an issue, create an issue,
+assign, dismiss, reopen), and reads the messages with `specivo_read_conversation`. An agent
+that acts for a person sees and changes only the requests that person could. Linking a range of messages
+and removing a link go through REST. The reports below are
+`specivo_conversation_report`.
+
 ## Reports
 
 Two reports tell how the work with clients goes. You need **View conversations** and **View issues** in

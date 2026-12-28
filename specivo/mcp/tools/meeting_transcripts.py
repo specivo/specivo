@@ -38,7 +38,7 @@ from specivo.mcp.tools.meeting_common import (
     speaker_line,
     validated,
 )
-from specivo.mcp.untrusted import content_block, one_line
+from specivo.mcp.untrusted import content_block, name_in_line, one_line
 from specivo.models.user import User
 from specivo.services import transcript_access
 from specivo.services.meeting_service import principal_details
@@ -314,8 +314,12 @@ def _by_id(speakers: Sequence[SpeakerOut], speaker_id: int) -> list[SpeakerOut]:
 
 
 def _by_label(speakers: Sequence[SpeakerOut], label: str) -> list[SpeakerOut]:
-    """The speakers with *label* as written, else ignoring case."""
-    return [s for s in speakers if s.label == label] or [s for s in speakers if s.label.lower() == label.lower()]
+    """The speakers with *label* as written, else as listed (``name_in_line``), else ignoring case."""
+    return (
+        [s for s in speakers if s.label == label]
+        or [s for s in speakers if name_in_line(s.label) == label]
+        or [s for s in speakers if s.label.lower() == label.lower()]
+    )
 
 
 def _find_speaker(speakers: Sequence[SpeakerOut], mapping: SpeakerMapping, ref: str) -> SpeakerOut:

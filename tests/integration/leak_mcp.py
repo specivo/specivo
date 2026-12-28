@@ -92,6 +92,13 @@ MCP_READS: tuple[McpRead, ...] = (
         "meeting_speakers.list", "specivo_meeting_speakers", lambda cw: {"ref": _ref(cw)}, ("speaker",), echoes_ref=True
     ),
     McpRead(
+        "read_conversation",
+        "specivo_read_conversation",
+        lambda cw: {"ref": _ref(cw)},
+        ("passage", "decision"),
+        echoes_ref=True,
+    ),
+    McpRead(
         "meeting_speech.status",
         "specivo_meeting_speech",
         lambda cw: {"ref": _ref(cw), "op": "status"},
@@ -328,7 +335,13 @@ MCP_RESOURCES: tuple[McpResource, ...] = (
 )
 
 #: Tools near the area that serve no meeting content or write nothing in it, with the reason.
+_CHATS = "chats, not meetings: swept with members and outsiders in "
 MCP_EXEMPT: dict[str, str] = {
+    "specivo_list_conversations": f"{_CHATS}test_mcp_conversations.py",
+    "specivo_conversation_people": f"{_CHATS}test_mcp_conversations.py",
+    "specivo_conversation_requests": f"{_CHATS}test_mcp_conversation_requests.py",
+    "specivo_conversation_report": f"{_CHATS}test_mcp_conversation_requests.py",
+    "specivo_ingest_messages": f"{_CHATS}test_mcp_conversation_ingest.py",
     "specivo_link": "writes graph edges between issues and pages; a meeting is not a target (refused as not found, see MCP_WRITES link_passage)",  # noqa: E501
     "specivo_link_suggestion": "needs an embedding model; no meeting feature uses one in 0.18",
 }

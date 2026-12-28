@@ -22,7 +22,7 @@ from specivo.mcp.untrusted import UserText
     params={
         "op": "",
         "state": "",
-        "kind": "list: mention, assignment, comment, status_change, issue_change, system.",
+        "kind": "list: e.g. mention, assignment, comment, meeting, conversation.",
         "project_key": "list, count, read_all: only this project.",
         "issue_ref": "list, read, done: only this issue, e.g. ACME-12.",
         "ids": "read, done: ids from op='list'.",
@@ -47,8 +47,8 @@ async def specivo_notifications(
         str | list[str] | None,
         Field(
             description=(
-                "For 'list': one kind or a list of kinds: mention, assignment, comment, status_change, "
-                "issue_change, system. Omit for every kind."
+                "For 'list': one kind or a list of kinds: mention, assignment, new_issue, comment, status_change, "
+                "issue_change, meeting, conversation, system. Omit for every kind."
             ),
         ),
     ] = None,

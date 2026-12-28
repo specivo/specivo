@@ -18,8 +18,7 @@ from specivo.core.security import get_current_user
 from specivo.models.project import Project
 from specivo.models.user import User
 from specivo.schemas.conversation_report import ClientActivityReport, ConversationRequestReport
-from specivo.services import client_access, conversation_reports
-from specivo.services.conversation_lookup import find_project
+from specivo.services import conversation_reports
 
 router = APIRouter(tags=["conversations"])
 
@@ -28,8 +27,7 @@ _FIRST_DAY, _LAST_DAY = date(2000, 1, 1), date(2100, 1, 1)
 
 
 async def _project(project_key: str, request: Request, caller: Caller, db: AsyncSession = DB_SESSION) -> Project:
-    await client_access.project_for_reader(db, caller, project_key)
-    return await find_project(db, project_key, caller, request=request)
+    return await conversation_reports.find_project_for(db, project_key, caller, request)
 
 
 Readable = Annotated[Project, Depends(_project)]

@@ -19,6 +19,9 @@ needs; the others are opt-in:
 - ``meetings``: meetings and their transcripts: list, show, read a
   transcript in pages, create, update, import a transcript, map speakers,
   correct passages and link them to issues and pages.
+- ``conversations``: recorded chats with clients: list, read in pages, who is
+  who, the requests that wait for an answer, the reports, and storing messages
+  for an agent that is a chat's bot.
 - ``knowledge``: questions over the link graph: who knows about an issue,
   a page or a topic; the decision log, the glossary and the knowledge health
   report.
@@ -60,6 +63,7 @@ RECURRING = "recurring"
 ADMIN = "admin"
 AI_SPEND = "ai-spend"
 MEETINGS = "meetings"
+CONVERSATIONS = "conversations"
 KNOWLEDGE = "knowledge"
 #: Selects every toolset.
 ALL = "all"
@@ -175,6 +179,14 @@ TOOLSETS: dict[str, tuple[str, ...]] = {
         "specivo_meeting_proposals",
         "specivo_meeting_speech",
     ),
+    CONVERSATIONS: (
+        "specivo_list_conversations",
+        "specivo_read_conversation",
+        "specivo_conversation_people",
+        "specivo_conversation_requests",
+        "specivo_conversation_report",
+        "specivo_ingest_messages",
+    ),
     KNOWLEDGE: (
         "specivo_who_knows",
         "specivo_decisions",
@@ -195,6 +207,7 @@ TOOLSET_SUMMARIES: dict[str, str] = {
         "meetings: list, show, read transcripts, create, update, import transcripts, map speakers, "
         "correct and link passages, propose outcomes"
     ),
+    CONVERSATIONS: "chats with clients: list, read, people, requests, reports, store messages",
     KNOWLEDGE: "who knows about an issue, page or topic; the decision log; the glossary; knowledge health",
 }
 

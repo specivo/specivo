@@ -16,6 +16,7 @@ from specivo.mcp.server import mcp
 from specivo.mcp.toolsets import (
     ADMIN,
     AI_SPEND,
+    CONVERSATIONS,
     CORE,
     DEFAULT_TOOLSETS,
     KNOWLEDGE,
@@ -55,7 +56,7 @@ def test_every_registered_tool_is_in_exactly_one_toolset() -> None:
 
 
 def test_the_toolsets_are_the_documented_ones() -> None:
-    assert list(TOOLSETS) == [CORE, PLANNING, RECURRING, ADMIN, AI_SPEND, MEETINGS, KNOWLEDGE]
+    assert list(TOOLSETS) == [CORE, PLANNING, RECURRING, ADMIN, AI_SPEND, MEETINGS, CONVERSATIONS, KNOWLEDGE]
     assert DEFAULT_TOOLSETS == {CORE}
 
 
@@ -83,6 +84,7 @@ def test_the_toolsets_are_the_documented_ones() -> None:
         ("specivo_ai_usage_report", AI_SPEND),
         ("specivo_list_meetings", MEETINGS),
         ("specivo_import_transcript", MEETINGS),
+        ("specivo_read_conversation", CONVERSATIONS),
     ],
 )
 def test_toolset_of(tool: str, toolset: str) -> None:
@@ -273,3 +275,8 @@ def test_every_registered_tool_has_an_explicit_read_only_hint() -> None:
         if tool.annotations is None or not isinstance(tool.annotations.read_only_hint, bool)
     ]
     assert missing == []
+
+
+def test_the_server_instructions_name_every_toolset() -> None:
+    named = str(mcp.instructions).split("Tools come in toolsets (")[1].split(" on request)")[0]
+    assert named == "core by default; " + ", ".join(name for name in TOOLSETS if name != CORE)
