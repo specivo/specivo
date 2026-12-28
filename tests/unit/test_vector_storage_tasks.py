@@ -220,11 +220,12 @@ async def test_an_index_build_uses_the_settings(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_the_search_page_shows_a_lower_bound_total_and_type_counts_with_a_plus() -> None:
+    from specivo.services.search_unified import SearchPage
     from specivo.web.pages.search import _count_labels
 
-    bounded = _count_labels("gearbox", "hybrid", 17, {"issue": 12, "wiki": 5}, lower_bound=True)
+    bounded = _count_labels("gearbox", "hybrid", SearchPage([], 17, {"issue": 12, "wiki": 5}, True))
     assert bounded == {"total_label": "17+", "count_labels": {"issue": "12+", "wiki": "5+"}}
-    exact = _count_labels("gearbox", "hybrid", 17, {"issue": 12, "wiki": 5})
+    exact = _count_labels("gearbox", "hybrid", SearchPage([], 17, {"issue": 12, "wiki": 5}))
     assert exact == {"total_label": "17", "count_labels": {"issue": "12", "wiki": "5"}}
 
 

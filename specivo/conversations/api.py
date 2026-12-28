@@ -42,11 +42,14 @@ here (:func:`register_ports`).
   (:mod:`~specivo.conversations.services.chat_accounts`).
 - **Requests** of clients in chats: what people do with them
   (:mod:`~specivo.conversations.services.requests`), the lists
-  (:mod:`~specivo.conversations.services.request_list`), who is told that
+  (:mod:`~specivo.conversations.services.request_list`), the report
+  (:mod:`~specivo.conversations.services.request_report`), who is told that
   one waits too long
   (:mod:`~specivo.conversations.services.request_reminders`), and the excerpts of
   whole messages that link them to issues
   (:mod:`~specivo.conversations.services.chat_excerpts`).
+- **What was said** in the chats of clients, in numbers
+  (:mod:`~specivo.conversations.services.activity`).
 - **Policies** of the kinds register here; core hears of a chat that is
   deleted by itself (:func:`register_deleted`).
 - **Soft references**: what a core delete of a user, an API key, an agent
@@ -120,6 +123,7 @@ from specivo.conversations.policy import (
 from specivo.conversations.ports import (
     Audience,
     Candidate,
+    ClientAttendance,
     ConversationRef,
     Grant,
     Journal,
@@ -151,6 +155,7 @@ from specivo.conversations.search import by_meaning as search_by_meaning
 from specivo.conversations.search import by_words as search_by_words
 from specivo.conversations.search import details as search_hit_details
 from specivo.conversations.search import resolve as resolve_search
+from specivo.conversations.services import activity as chat_activity
 from specivo.conversations.services import (
     chat_accounts,
     chat_excerpts,
@@ -160,6 +165,7 @@ from specivo.conversations.services import (
 )
 from specivo.conversations.services import request_list as chat_request_list
 from specivo.conversations.services import request_reminders as chat_reminders
+from specivo.conversations.services import request_report as chat_request_report
 from specivo.conversations.services import requests as chat_requests
 from specivo.conversations.services.chat_service import ConversationFilters, ConversationService
 from specivo.conversations.services.connect_codes import create as create_connect_code
@@ -328,6 +334,7 @@ from specivo.conversations.transcripts import parse_speech_transcript
 from specivo.conversations.transcripts.text import normalize as clean_name
 
 __all__ = [
+    "ClientAttendance",
     "EMBEDDINGS_TABLE",
     "SEARCH_DEFAULT_WINDOW",
     "ChunkKey",
@@ -513,12 +520,14 @@ __all__ = [
     "register_memory",
     "speaker_roles",
     "chat_accounts",
+    "chat_activity",
     "clean_name",
     "notice_for_source",
     "notice_texts",
     "chat_excerpts",
     "chat_people",
     "chat_request_list",
+    "chat_request_report",
     "chat_requests",
     "RequestRules",
     "TargetRef",

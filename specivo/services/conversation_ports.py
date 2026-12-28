@@ -221,8 +221,8 @@ async def _listable(session: AsyncSession, viewers: Sequence[User], *conditions:
     return where
 
 
-def _is_project_member(project_id: int, user_id: Any) -> ColumnElement[bool]:
-    """Whether *user_id* (a column) is a member of the project, by itself or through a group."""
+def _is_project_member(project_id: Any, user_id: Any) -> ColumnElement[bool]:
+    """Whether *user_id* (a column) is a member of the project (an id or a column), by itself or through a group."""
     direct = exists(select(Member.id).where(Member.project_id == project_id, Member.user_id == user_id))
     via_group = exists(
         select(Member.id)
@@ -304,6 +304,19 @@ class CorePeople:
             )
         )
         return set(rows)
+
+    async def memberships(
+        self, session: AsyncSession, project_ids: Iterable[int], user_ids: Iterable[int]
+    ) -> set[tuple[int, int]]:
+        projects, users = set(project_ids), set(user_ids)
+        if not projects or not users:
+            return set()
+        rows = await session.execute(
+            select(Project.id, User.id)
+            .join(User, _is_project_member(Project.id, User.id))
+            .where(id_in(Project.id, projects), id_in(User.id, users), *await _listable(session, ()))
+        )
+        return {(project_id, user_id) for project_id, user_id in rows}
 
     async def user_candidates(
         self,
@@ -478,6 +491,11 @@ class CoreClients:
 
     async def find(self, session: AsyncSession, actor: User, key: str) -> tuple[int, set[int]] | None:
         return await client_access.find_for_viewers(session, await nameable_users.viewers(session, actor), key)
+
+    async def attended(
+        self, session: AsyncSession, client_id: int, project_ids: Iterable[int]
+    ) -> conversations.ClientAttendance:
+        return await client_access.attended(session, client_id, project_ids)
 
 
 def install() -> None:

@@ -92,6 +92,13 @@ class Request(Base, TimestampMixin, LockVersionMixin):
         Index("ix_requests_project_status", "project_id", "status"),
         # The sweep's only question.
         Index("ix_requests_remind_at", "remind_at", postgresql_where=text("remind_at IS NOT NULL")),
+        # Foreign keys: deleting a thread or a speaker clears them by these.
+        Index("ix_requests_thread_id", "thread_id", postgresql_where=text("thread_id IS NOT NULL")),
+        Index(
+            "ix_requests_requester_speaker_id",
+            "requester_speaker_id",
+            postgresql_where=text("requester_speaker_id IS NOT NULL"),
+        ),
         # Soft references (no foreign key): a core delete clears them by these (soft_references).
         *(
             Index(f"ix_requests_{name}", name, postgresql_where=text(f"{name} IS NOT NULL"))

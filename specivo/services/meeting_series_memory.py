@@ -78,7 +78,8 @@ async def _locked_series(
     """The meeting's series, locked, when the actor (and an agent's person) may open it; else None.
 
     A meeting never changes its series, so the id read before the meeting's
-    lock is the series the mapping belongs to.
+    lock is the series the mapping belongs to. The mapping rechecks manage
+    permission under the meeting's lock while the series is still locked.
     """
     series_id = await _series_of(session, conversation)
     if series_id is None:

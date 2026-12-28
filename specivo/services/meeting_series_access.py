@@ -16,8 +16,8 @@ before and after the write); a series the person may not open is 404 for
 the agent, and a write it tried is audited (``on_behalf_of_refused``,
 :func:`get_for_reader` with ``audit_as``), as for meetings. Every write to
 an existing series (its row, participants and topics, its delete and its
-occurrences) checks the writer's (and the person's) sight again under the
-series' row lock (:func:`recheck_under_lock`), with the same 404. A speaker
+occurrences) rechecks visibility and write permission for the actor and
+the person under the series' row lock (:func:`recheck_under_lock`). A speaker
 mapping in a meeting of the series decides the series' speaker memory under
 that lock too, taken before the meeting's (:func:`lock_if_opens`, from
 ``meeting_series_memory``): a mapper who lost the series writes nothing to it.
@@ -37,7 +37,7 @@ from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
 from specivo.models.meeting_series import MeetingSeries, MeetingSeriesParticipant
 from specivo.services import acting_principal
-from specivo.services.meeting_access import require_access
+from specivo.services.meeting_access import require_access, require_actor_write_permission
 from specivo.services.meeting_visibility import ReadShape, own_rights_clause, visible_clause_for
 from specivo.services.permission_service import Permission, check_permission, clear_role_cache
 
@@ -136,18 +136,21 @@ async def lock_series(session: AsyncSession, series: MeetingSeries) -> None:
 
 
 async def recheck_under_lock(session: AsyncSession, actor: User, permission: Permission, series: MeetingSeries) -> None:
-    """Lock the series and check again that the actor (and an agent's person) may still open it.
+    """Lock the series and recheck visibility and the requested permission from fresh roles.
 
     The series' twin of ``meeting_access.recheck_under_lock``: every write
     that acts on an existing series calls it right after :func:`guard`, so a
     restriction or participant change committed since the route found the
     series refuses the write with the route's own answer (404 "Meeting series
     not found"), audited as that 404 is when only an agent's person lost it.
+    Losing only the write permission returns 403.
     """
     await lock_series(session, series)
     # Fresh roles and module answers: a role or the module taken away since the route's check refuses too.
     clear_role_cache(session)
     await _require_opens(session, actor, permission, series)
+    await require_actor_write_permission(session, actor, series.project_id, permission)
+    await acting_principal.require(session, actor, permission, series.project_id, (), check_actor=False)
 
 
 async def lock_if_opens(session: AsyncSession, actor: User, series: MeetingSeries) -> bool:

@@ -339,7 +339,7 @@ async def search(  # noqa: PLR0913
     speaker: str | None = Query(
         None, max_length=200, description="Who said it: a login, a name in the conversation, or `me`"
     ),
-    client: str | None = Query(None, max_length=100, description="Only chats of this client (its key)"),
+    client: str | None = Query(None, max_length=100, description="Only this client's chats and meetings, by its key"),
     conversation: str | None = Query(
         None, max_length=200, description="Only this conversation: `chat:ACME/7` or `meeting:ACME/12`"
     ),
