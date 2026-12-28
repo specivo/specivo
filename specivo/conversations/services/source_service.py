@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from specivo.conversations import ports
+from specivo.conversations import access, ports
 from specivo.conversations.models.source import SOURCE_PAUSED, Source
 from specivo.conversations.policy import EVENT_SOURCE_CREATED, EVENT_SOURCE_PAUSED, EVENT_SOURCE_UPDATED
 from specivo.conversations.schemas.source import SourceCreate, SourceOut, SourceSettings, SourceUpdate
@@ -91,6 +91,7 @@ class SourceService:
         )
         if source is None:
             raise NotFoundError(_("Source not found"))
+        actor = await access.recheck_instance_admin(session, actor)
         if source.lock_version != data.lock_version:
             raise ConflictError(_("The source was changed by someone else; reload it and try again"))
         wanted: dict[str, Any] = {name: getattr(data, name) for name in _FIELDS if name in data.model_fields_set}

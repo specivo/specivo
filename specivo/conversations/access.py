@@ -293,7 +293,18 @@ async def guard(
         await _require_opens(session, actor, permission, conversation)
 
 
-async def lock_project_for_chat_write(session: AsyncSession, actor: User, project_id: int) -> User:
+async def recheck_instance_admin(session: AsyncSession, actor: User) -> User:
+    """Confirm instance-wide administration from the current account after taking a write's locks."""
+    core = ports.access()
+    actor = await core.refresh_write_actor(session, actor)
+    if not core.is_instance_admin(actor):
+        raise PermissionDeniedError(_("Admin access required"))
+    return actor
+
+
+async def lock_project_for_chat_write(
+    session: AsyncSession, actor: User, project_id: int, *, denial_message: str | None = None
+) -> User:
     """Lock a project before creating a chat or connect code and recheck the caller's access."""
     core = ports.access()
     if not await core.lock_project(session, project_id):
@@ -301,14 +312,16 @@ async def lock_project_for_chat_write(session: AsyncSession, actor: User, projec
     actor = await core.refresh_write_actor(session, actor)
     if not await core.module_enabled(session, project_id, KIND_CHAT):
         raise conversation_not_found()
-    await _require_write_permission(session, actor, MANAGE, project_id)
+    await _require_write_permission(session, actor, MANAGE, project_id, denial_message=denial_message)
     return actor
 
 
-async def _require_write_permission(session: AsyncSession, actor: User, permission: str, project_id: int) -> None:
+async def _require_write_permission(
+    session: AsyncSession, actor: User, permission: str, project_id: int, *, denial_message: str | None = None
+) -> None:
     core = ports.access()
     if not await core.has_permission(session, actor, project_id, permission):
-        raise PermissionDeniedError(_("You no longer have permission to change this conversation"))
+        raise PermissionDeniedError(denial_message or _("You no longer have permission to change this conversation"))
     await core.require_write(session, actor, project_id, permission)
 
 
