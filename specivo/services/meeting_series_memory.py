@@ -9,9 +9,10 @@ Two hooks of the conversations speaker service
   a person or an agent) of a meeting's speaker, before the meeting's row
   lock. For a meeting of a series it locks the series first (the order
   ``materialise`` uses) and checks under that lock that the mapper (and an
-  agent's person) may still open it; only then, once the mapping is saved,
-  it stores the normalised label with the person in
-  ``meeting_series_speakers`` (one row per label and series, the last mapping
+  agent's person) may still open it. With both rows locked, it rechecks the
+  meeting's visibility and the mapper's series access before it stores the
+  normalised label with the person in ``meeting_series_speakers`` (one row
+  per label and series, the last mapping
   wins), with the writer's provenance and the label as first heard
   (``display_label``: the form of the mapping that created the row, kept when
   a later mapping changes the person); a label mapped to nobody is
@@ -48,7 +49,7 @@ from sqlalchemy.dialects.postgresql import insert
 from specivo.conversations import api as conversations
 from specivo.core.exceptions import NotFoundError
 from specivo.core.i18n import gettext as _
-from specivo.models.meeting import VISIBILITY_PARTICIPANTS, ExternalParticipant, Meeting
+from specivo.models.meeting import VISIBILITY_PARTICIPANTS, VISIBILITY_PROJECT, ExternalParticipant, Meeting
 from specivo.models.meeting_series import LABEL_MAX, MeetingSeries, MeetingSeriesSpeaker
 from specivo.schemas.meeting import ParticipantUserOut
 from specivo.schemas.meeting_series import SeriesSpeakerOut, SeriesSpeakersOut
@@ -115,6 +116,11 @@ async def recall(
     return {speaker.id: known[speaker.label_normalized] for speaker in pending if speaker.label_normalized in known}
 
 
+async def _meeting_accepts_memory(session: AsyncSession, conversation_id: int) -> bool:
+    visibility = await session.scalar(select(Meeting.visibility).where(Meeting.conversation_id == conversation_id))
+    return visibility == VISIBILITY_PROJECT
+
+
 async def remember(
     session: AsyncSession, conversation: conversations.Conversation, actor: User
 ) -> conversations.OnMapped | None:
@@ -126,14 +132,16 @@ async def remember(
     participants leaves no memory at all: the series' readers are not its readers.
     """
     # A restricted meeting's speaker labels (and the people they map to) must not reach the readers of its series.
-    restricted = await session.scalar(select(Meeting.visibility).where(Meeting.conversation_id == conversation.id))
-    if restricted == VISIBILITY_PARTICIPANTS:
+    if not await _meeting_accepts_memory(session, conversation.id):
         return None
     series = await _locked_series(session, conversation, actor)
     if series is None:
         return None
 
     async def keep(speaker: Any, key: conversations.PersonKey | None) -> None:
+        # The meeting lock may have waited for a restriction. The mapping's check also refreshed the actor and roles.
+        if not await _meeting_accepts_memory(session, conversation.id) or not await is_visible(session, series, actor):
+            return
         await _keep(session, series, _Label(speaker.label_normalized, speaker.label), key, actor)
 
     return keep
