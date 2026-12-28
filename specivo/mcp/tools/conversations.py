@@ -158,7 +158,11 @@ def _list_line(item: ConversationListItem, zone: str) -> str:
     facts = [item.status, "open to the project" if item.access == "project" else "members only"]
     if item.client is not None:
         facts.append(f"client {name_in_line(item.client.name)} ({one_line(item.client.key)})")
-    facts.append(f"last message {local(item.last_message_at, zone)}" if item.last_message_at else "no messages yet")
+    facts.append(
+        f"last message {local(item.last_message_at, zone)}"
+        if item.last_message_at
+        else "no messages from the chat itself yet"
+    )
     return f'{item.ref} "{name_in_line(item.title)}" [{"; ".join(facts)}]'
 
 

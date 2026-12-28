@@ -26,7 +26,7 @@ def _present(connection: Connection) -> tuple[int, int]:
         text(
             "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'conv' AND (table_name, column_name)"
             " IN (('ingest_batches', 'origin'), ('ingest_batches', 'imported_by_id'),"
-            " ('message_keys', 'imported'), ('identities', 'recorded_since'))"
+            " ('message_keys', 'imported'), ('message_keys', 'marked'), ('identities', 'recorded_since'))"
         )
     )
     return int(tables or 0), int(columns or 0)
@@ -38,7 +38,7 @@ def _down_and_up(connection: Connection) -> None:
         migration["downgrade"]()
         assert _present(connection) == (0, 0)
         migration["upgrade"]()
-    assert _present(connection) == (2, 4)
+    assert _present(connection) == (2, 5)
 
 
 async def test_the_tables_and_columns_come_and_go(client: AsyncClient, db_session: AsyncSession) -> None:

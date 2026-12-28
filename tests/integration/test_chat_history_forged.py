@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.passage import Speaker
 from specivo.conversations.models.source import IngestBatch
+from specivo.conversations.services import request_tracking
 from specivo.mcp.register.conversations import specivo_read_conversation
 from specivo.models.security_audit import SecurityAuditLog
 from specivo.testing.no_ai import AiGuard
@@ -34,7 +35,15 @@ from tests.integration.ingest_world import START, message, prepare
 from tests.integration.mcp_meeting_world import call as call_tool
 from tests.integration.mcp_meeting_world import content_lines, use_test_session  # noqa: F401
 from tests.integration.meeting_world import World, call, forget_audit_throttle
-from tests.integration.request_world import act, build_request_world, client_says, listed, spans, staff_says
+from tests.integration.request_world import (
+    act,
+    build_request_world,
+    client_says,
+    listed,
+    request_row,
+    spans,
+    staff_says,
+)
 
 pytestmark = [
     pytest.mark.asyncio(loop_scope="function"),
@@ -136,6 +145,37 @@ async def test_an_imported_message_can_be_marked_by_hand(
     answer["occurred_at"] = (datetime.now(UTC) + timedelta(minutes=1)).isoformat()  # it waits since it was marked
     await bot_sends(client, world, source, answer)
     assert await spans(client, world) == [(numbers["2"], numbers["2"], "answered")]
+
+
+async def test_a_marked_message_stays_in_a_request_that_grows_around_it(
+    client: AsyncClient, world: World, db_session: AsyncSession, source: dict
+) -> None:
+    now = datetime.now(UTC).replace(microsecond=0)
+
+    def at(minutes: int) -> dict:
+        return {"occurred_at": (now - timedelta(minutes=minutes)).isoformat()}
+
+    async def asked() -> list[str]:
+        [request] = await listed(client, world)
+        row = await request_row(db_session, request["id"])
+        by_number = {p.number: p.text for p in await passages(db_session, source)}
+        messages = await request_tracking.messages_of(db_session, await chat_of(db_session, source), row)
+        return [by_number[m.number] for m in messages]
+
+    async def mark(number: int) -> None:
+        resp = await call(client, world, "author", "POST", chat(world, source["number"], f"passages/{number}/request/"))
+        assert resp.status_code == 200, resp.text
+
+    await imported(client, world, source, said(5, "Marked", at=now - timedelta(minutes=5)))
+    await imported(client, world, source, said(6, "Marked later", at=now - timedelta(minutes=4)))
+    await mark(1)
+    await bot_sends(client, world, source, client_says("9", 0, text="After", **at(3)))
+    await bot_sends(client, world, source, client_says("2", 0, text="Before", **at(6)), mode="backfill")
+    assert await asked() == ["Before", "Marked", "After"]
+    await mark(2)
+    assert await asked() == ["Before", "Marked", "Marked later", "After"]
+    await bot_sends(client, world, source, {"type": "delete", "external_id": "9"})
+    assert await asked() == ["Before", "Marked", "Marked later"]
 
 
 # ---------------------------------------------------------------------------

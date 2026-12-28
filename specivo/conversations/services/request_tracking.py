@@ -168,19 +168,9 @@ def still_said() -> tuple[ColumnElement[bool], ...]:
     return Passage.text_origin != ORIGIN_SYSTEM, Passage.state == STATE_LIVE, ~deleted
 
 
-def _made_request() -> ColumnElement[bool]:
-    """Over passages: a request begins or ends with it. One of a file is there only if a person marked it."""
-    return exists(
-        select(Request.id).where(
-            Request.conversation_id == Passage.conversation_id,
-            or_(Request.first_number == Passage.number, Request.last_number == Passage.number),
-        )
-    )
-
-
 def _counts() -> ColumnElement[bool]:
     """Over passages: the source has sent it, or a person marked it as a request."""
-    return or_(~only_in_file(), _made_request())
+    return ~only_in_file(~MessageKey.marked)
 
 
 async def said(

@@ -267,3 +267,5 @@ class MessageKey(Base):
     state: Mapped[str] = mapped_column(String(8), nullable=False, default="live", server_default=text("'live'"))
     #: Known only from an export file so far: the first word of the source about the message counts more.
     imported: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    #: A person made the message, known only from a file, part of a request: it counts there although ``imported``.
+    marked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))

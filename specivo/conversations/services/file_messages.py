@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 
-from sqlalchemy import ColumnElement, any_, exists, select
+from sqlalchemy import ColumnElement, any_, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations.models.conversation import KIND_CHAT, Conversation, MessageKey
@@ -24,13 +24,14 @@ from specivo.conversations.models.passage import Passage, Speaker
 from specivo.conversations.models.search import PassageChunk
 
 
-def only_in_file() -> ColumnElement[bool]:
-    """Over passages: no source has sent the message."""
+def only_in_file(*where: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Over passages: no source has sent the message, and *where* holds for its key."""
     return exists(
         select(MessageKey.external_id).where(
             MessageKey.conversation_id == Passage.conversation_id,
             MessageKey.external_id == Passage.external_id,
             MessageKey.imported,
+            *where,
         )
     )
 
@@ -56,6 +57,23 @@ def in_chunk() -> ColumnElement[bool]:
             MessageKey.imported,
         )
     )
+
+
+async def mark(session: AsyncSession, conversation: Conversation, number: int) -> bool:
+    """A person says that message *number* asks for something; whether that is new, of one a file brought."""
+    marked = await session.scalars(
+        update(MessageKey)
+        .where(
+            MessageKey.conversation_id == conversation.id,
+            MessageKey.number == number,
+            MessageKey.imported,
+            ~MessageKey.marked,
+        )
+        .values(marked=True)
+        .returning(MessageKey.number)
+        .execution_options(synchronize_session=False)
+    )
+    return marked.first() is not None
 
 
 async def numbers_of(session: AsyncSession, conversation: Conversation, numbers: Collection[int]) -> set[int]:

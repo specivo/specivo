@@ -76,13 +76,17 @@ def upgrade() -> None:
     op.execute(
         "CREATE INDEX ix_ingest_batches_imported ON conv.ingest_batches (id) WHERE imported_by_id IS NOT NULL"
     )
-    op.execute("ALTER TABLE conv.message_keys ADD COLUMN imported BOOLEAN NOT NULL DEFAULT false")
+    op.execute(
+        "ALTER TABLE conv.message_keys"
+        " ADD COLUMN imported BOOLEAN NOT NULL DEFAULT false,"
+        " ADD COLUMN marked BOOLEAN NOT NULL DEFAULT false"
+    )
     op.execute("ALTER TABLE conv.identities ADD COLUMN recorded_since TIMESTAMPTZ")
 
 
 def downgrade() -> None:
     op.execute("ALTER TABLE conv.identities DROP COLUMN recorded_since")
-    op.execute("ALTER TABLE conv.message_keys DROP COLUMN imported")
+    op.execute("ALTER TABLE conv.message_keys DROP COLUMN marked, DROP COLUMN imported")
     op.execute(
         "ALTER TABLE conv.ingest_batches"
         " DROP CONSTRAINT ck_ingest_batches_origin, DROP COLUMN imported_by_id, DROP COLUMN origin"
