@@ -18,7 +18,14 @@ async def run_batches(session: AsyncSession, project_id: int) -> None:
 
 
 async def request_and_purge(session: AsyncSession, project: Project, actor: User) -> None:
+    """Request and purge in the test's one transaction, which keeps the settings lock that the request takes.
+
+    Another worker that makes a vector index locks the table and then writes a
+    setting, so the table is locked first here too: the other order deadlocks.
+    The application commits the request before a batch runs.
+    """
     project_id = project.id
+    await session.execute(text("LOCK TABLE conv.passage_embeddings IN ROW EXCLUSIVE MODE"))
     await project_purge.request_purge(session, project, actor, None)
     await run_batches(session, project_id)
 
