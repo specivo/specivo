@@ -77,7 +77,8 @@ class ChatBot:
         key = _ok(api.post(f"/api/v1/admin/users/{user['id']}/api-keys/", json={"name": "bot"}))
         body = {"kind": "telegram", "name": f"{name} {project_key}", "service_account_id": user["id"]}
         self.source = _ok(api.post("/api/v1/conversation-sources/", json=body))
-        self.http = httpx.Client(base_url=api.base_url, timeout=20, headers={"Authorization": f"Bearer {key['key']}"})
+        bearer = {"Authorization": f"Bearer {key['raw_key']}"}
+        self.http = httpx.Client(base_url=api.base_url, timeout=20, headers=bearer)
         self.start = datetime.now(UTC).replace(microsecond=0) - timedelta(days=1)
 
     def connect(self, code: str, title: str, chat_id: str = CHAT_ID) -> dict:
