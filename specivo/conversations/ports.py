@@ -211,6 +211,10 @@ class ProjectAccess(Protocol):
         """
         ...
 
+    async def audiences(self, session: AsyncSession, project_ids: set[int], kind: str) -> dict[int, Audience]:
+        """Batch the stored-account view audiences of projects with the module enabled."""
+        ...
+
     async def require_write(self, session: AsyncSession, actor: User, project_id: int, permission: str) -> None:
         """The "on behalf of" guard: an agent and its person must both hold *permission* (403, audited).
 

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from specivo.models.calendar_feed import NAME_MAX
 
-_KINDS_HELP = "What the feed includes: issues, versions, sprints, recurring, meetings, requests (default: all)"
+_KINDS_HELP = "What the feed includes: issues, versions, sprints, recurring, meetings, requests"
 _SPAN_HELP = "Issues on their due date (due) or from start to due date (span)"
 
 
@@ -21,7 +21,11 @@ class CalendarFeedCreate(BaseModel):
     name: str = Field(min_length=1, max_length=NAME_MAX)
     scope: Literal["me", "project"] = "me"
     project: str | None = Field(None, max_length=100, description="The project key, for scope project")
-    kinds: list[str] | None = Field(None, max_length=20, description=_KINDS_HELP)
+    kinds: list[str] | None = Field(
+        None,
+        max_length=20,
+        description=f"{_KINDS_HELP}. Defaults to all for personal feeds, and all except requests for project feeds.",
+    )
     issue_span: Literal["due", "span"] = Field("due", description=_SPAN_HELP)
 
     @model_validator(mode="after")

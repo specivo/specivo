@@ -418,7 +418,7 @@ SURFACES: tuple[Surface, ...] = (
         "agenda",
         "api",
         "/api/v1/agenda/",
-        params={"since": "2026-11-29", "until": "2026-12-02", "scope": "me", "kinds": "meeting"},
+        params={"since": "2026-11-29", "until": "2026-12-02", "scope": "me", "kinds": "meeting,request"},
         shows=("title",),
         count="items",
         hidden_count=0,

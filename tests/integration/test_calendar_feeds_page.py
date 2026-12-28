@@ -288,6 +288,10 @@ async def test_query_fills_in_the_form_for_a_project(client: AsyncClient, cw: Ca
     resp = await page(client, cw.alex, f"?scope=project&project={cw.home.key}")
     assert re.search(r'value="project"[^>]*checked', resp.text)
     assert f'value="{cw.home.key}"' in resp.text
+    assert not re.search(r'value="requests"[^>]*checked', resp.text)
+    personal = await page(client, cw.alex)
+    assert re.search(r'value="requests"[^>]*checked', personal.text)
+    assert "anyone with the feed address can see the client names" in resp.text
 
 
 async def test_subscribe_macro_links_to_the_filled_in_form() -> None:

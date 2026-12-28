@@ -39,6 +39,7 @@ from specivo.services.calendar_feed_service import (
     feed_out,
     feed_url,
     feeds_enabled,
+    new_feed_kinds,
 )
 from specivo.services.calendar_model import SCOPE_ME
 from specivo.services.ics_service import (
@@ -107,7 +108,7 @@ def _blank_form(scope: str, project: str) -> FeedForm:
     return FeedForm(
         scope=SCOPE_PROJECT if wants_project else SCOPE_ME,
         project=project.strip()[:100] if wants_project else "",
-        kinds=ordered_kinds(feed_kinds()),
+        kinds=ordered_kinds(new_feed_kinds(scope)),
     )
 
 

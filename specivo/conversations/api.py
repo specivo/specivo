@@ -116,10 +116,6 @@ from specivo.conversations.models.excerpt import MAX_PARTS as EXCERPT_MAX_PARTS
 from specivo.conversations.models.excerpt import TITLE_MAX as EXCERPT_TITLE_MAX
 from specivo.conversations.models.identity import ChatIdentity
 from specivo.conversations.models.passage import ERASED_PERSON, ERASED_PLACEHOLDER, REDACTED_PLACEHOLDER
-from specivo.conversations.models.request import ANSWERED as REQUEST_ANSWERED
-from specivo.conversations.models.request import OPEN as REQUEST_OPEN
-from specivo.conversations.models.request import Request as ChatRequest
-from specivo.conversations.models.source import Source as ChatSource
 from specivo.conversations.policy import (
     EVENT_SPEAKER_MAPPED,
     EVENT_TRANSCRIPT_IMPORT_REFUSED,
@@ -179,6 +175,7 @@ from specivo.conversations.services import (
     erasure_subject,
     index_hooks,  # noqa: F401  (registers the hooks that keep the search index)
     notice_texts,
+    request_calendar,
     retention,
 )
 from specivo.conversations.services import graph_reads as chat_graph
@@ -396,10 +393,7 @@ __all__ = [
     "store_embeddings",
     "unindexed_conversations",
     "chat_reminders",
-    "ChatRequest",
-    "ChatSource",
-    "REQUEST_ANSWERED",
-    "REQUEST_OPEN",
+    "request_calendar",
     "conversations_by_ids",
     "visible_conversations",
     "ACCESS_MEMBERS",

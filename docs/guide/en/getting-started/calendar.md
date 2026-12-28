@@ -20,12 +20,12 @@ Meetings show at their start and end time in your time zone,
 with their own colour and icon. A [meeting series](../projects/meeting-series.md) shows each of its
 next meetings; cancelled ones disappear, and a moved or renamed one shows its own time and title.
 
-Client requests appear at their due time as **Reply due**, with the client name and a link to the
-first message. You must be able to open the chat and be the assignee or someone who would receive
-its first reminder. This usually means the chat owners when the request has no eligible assignee.
-A request disappears after it is answered unless the project requires an issue, in which case it
-stays until it is linked or dismissed. Projects can turn off deadlines through the
-`requests_on_calendar` project setting.
+Client requests appear at their due time as **Reply due**, with the client name when available.
+You must be able to open the chat and be the assignee or someone who would receive the first
+reminder. This usually means the chat owners when the request has no eligible assignee.
+An answered request appears as **Issue due** while the project requires an issue and the request
+still counts for reminders. Linking or dismissing it removes its deadline. Projects can turn off
+these deadlines through the `requests_on_calendar` project setting.
 
 <!-- screenshot: My calendar, agenda with an Overdue group and an at-risk marker (ACME data) -->
 

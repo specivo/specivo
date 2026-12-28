@@ -91,6 +91,11 @@ async def test_the_url_is_shown_once_and_the_list_has_only_the_prefix(
 
 
 async def test_a_project_feed_names_its_project(client: AsyncClient, cw: CalendarWorld) -> None:
+    defaulted = await client.post(
+        URL, json={"name": "Team", "scope": "project", "project": cw.home.key}, headers=auth(cw.alex)
+    )
+    assert defaulted.status_code == 201, defaulted.text
+    assert defaulted.json()["kinds"] == ["issues", "meetings", "recurring", "sprints", "versions"]
     body = {"name": "Home", "scope": "project", "project": cw.home.key, "kinds": ["issues"], "issue_span": "span"}
     resp = await client.post(URL, json=body, headers=auth(cw.priya))
     assert resp.status_code == 201, resp.text

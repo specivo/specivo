@@ -40,6 +40,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from specivo.conversations import access, ports
 from specivo.conversations.models.conversation import (
+    KIND_CHAT,
     ROLE_OWNER,
     STATUS_ACTIVE,
     Conversation,
@@ -284,7 +285,7 @@ def possible_level_one_recipients(user_ids: frozenset[int]) -> ColumnElement[boo
 
 
 async def level_one_audiences(
-    session: AsyncSession, chats: Sequence[Conversation], projects: dict[tuple[int, str], ports.Audience]
+    session: AsyncSession, chats: Sequence[Conversation], projects: dict[int, ports.Audience]
 ) -> dict[int, Responsibility]:
     """Load first-reminder audiences for a batch, reusing project grants within one calendar read."""
     rows = await session.execute(
@@ -295,12 +296,14 @@ async def level_one_audiences(
     roles: dict[int, dict[int, str]] = defaultdict(dict)
     for chat_id, user_id, role in rows:
         roles[chat_id][user_id] = role
-    accounts: dict[int, set[int]] = {}
-    for chat in chats:
-        key = chat.project_id, chat.kind
-        if key not in projects:
-            projects[key] = await ports.access().audience(session, *key)
-        accounts[chat.id] = access.audience_readers(chat, projects[key], set(roles[chat.id]))
+    missing = {chat.project_id for chat in chats} - projects.keys()
+    if missing:
+        loaded = await ports.access().audiences(session, missing, KIND_CHAT)
+        empty = ports.Audience(frozenset(), frozenset())
+        projects.update((project_id, loaded.get(project_id, empty)) for project_id in missing)
+    accounts = {
+        chat.id: access.audience_readers(chat, projects[chat.project_id], set(roles[chat.id])) for chat in chats
+    }
     persons = await ports.people().persons_of(session, set().union(*accounts.values()))
     return {
         chat_id: _responsibility(_with_person(readers, persons, readers), roles[chat_id])

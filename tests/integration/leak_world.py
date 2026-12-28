@@ -47,13 +47,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from specivo.conversations import api as conversations
 from specivo.conversations.api import TranscriptReviewService
+from specivo.conversations.models.conversation import Conversation, ConversationMember
+from specivo.conversations.models.request import Request
 from specivo.conversations.schemas.transcript_review import PassageRedactIn
 from specivo.models.attachment import Attachment
+from specivo.models.client import Client, ClientProject
 from specivo.models.meeting import Meeting
 from specivo.models.meeting_action_item import MeetingActionItem
 from specivo.models.meeting_proposal import MeetingProposal
 from specivo.models.member import Member, MemberRole
 from specivo.models.notification import Notification
+from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.models.user import User
 from specivo.models.user_group import UserGroup, UserGroupMember
@@ -78,6 +82,7 @@ from tests.integration.passage_link_helpers import RuleRuns, link, vtt
 #: Every canary string planted in the restricted meeting; none may reach a reader who may not open it.
 CANARIES: dict[str, str] = {
     "title": "CANARY-TITLE-7f3a",
+    "request_client": "CANARY-REQUEST-CLIENT-7f3a",
     "location": "CANARY-LOCATION-7f3a",
     "agenda": "CANARY-AGENDA-7f3a",
     "notes": "CANARY-NOTES-7f3a",
@@ -330,6 +335,50 @@ async def _extra_readers(db: AsyncSession, w: World) -> None:
     clear_role_cache(db)
 
 
+async def _request_deadline(db: AsyncSession, w: World) -> None:
+    """A restricted chat the author can open and whose request would remind them."""
+    db.add(EnabledModule(project_id=w.project.id, name=conversations.MODULE))
+    roles = await db.scalars(
+        select(Role).where(Role.name.in_([f"{w.prefix} {name}" for name in ("Viewer", "Editor", "Deleter")]))
+    )
+    for role in roles:
+        role.permissions = [*role.permissions, "view_conversations"]
+    customer = Client(key=f"{w.prefix.lower()}-request", name=CANARIES["request_client"])
+    db.add(customer)
+    await db.flush()
+    db.add(ClientProject(project_id=w.project.id, client_id=customer.id))
+    chat = Conversation(
+        project_id=w.project.id,
+        kind="chat",
+        number=1,
+        title="Client request review",
+        access="members",
+        author_id=w.user("author").id,
+        client_id=customer.id,
+    )
+    db.add(chat)
+    await db.flush()
+    db.add_all(
+        ConversationMember(conversation_id=chat.id, user_id=w.user(name).id, role="owner", origin="person")
+        for name in ("author", "participant", "agent")
+    )
+    opened = CALENDAR_NOW - timedelta(days=2)
+    db.add(
+        Request(
+            conversation_id=chat.id,
+            project_id=w.project.id,
+            first_number=1,
+            last_number=1,
+            opened_at=opened,
+            last_at=opened,
+            waiting_since=opened,
+            due_at=opened + timedelta(hours=4),
+        )
+    )
+    await db.commit()
+    clear_role_cache(db)
+
+
 async def build_canary_world(
     client: AsyncClient, db: AsyncSession, rules: RuleRuns, prefix: str = "LKS"
 ) -> CanaryWorld:
@@ -354,6 +403,7 @@ async def build_canary_world(
     await db.commit()
     clear_role_cache(db)
     await _extra_readers(db, w)
+    await _request_deadline(db, w)
     key = w.project.key
     c = CANARIES
 

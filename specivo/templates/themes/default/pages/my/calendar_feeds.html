@@ -171,7 +171,7 @@
       <label class="sp-calfeed-choice">
         <input type="radio" name="scope" value="me" aria-describedby="calfeed-scope-me-hint" {{ 'checked' if form.scope != 'project' else '' }}>
         <span><span class="sp-calfeed-choice-title">{% trans %}My items{% endtrans %}</span>
-          <span class="sp-calfeed-choice-hint" id="calfeed-scope-me-hint" aria-hidden="true">{% trans %}Open issues and recurring tasks assigned to you, meetings you take part in, and the versions and sprints of their projects.{% endtrans %}</span></span>
+          <span class="sp-calfeed-choice-hint" id="calfeed-scope-me-hint" aria-hidden="true">{% trans %}Open issues and recurring tasks assigned to you, meetings you take part in, client requests you handle, and related versions and sprints.{% endtrans %}</span></span>
       </label>
       <label class="sp-calfeed-choice">
         <input type="radio" name="scope" value="project" aria-describedby="calfeed-scope-project-hint" {{ 'checked' if form.scope == 'project' else '' }} data-testid="calfeed-scope-project">
@@ -191,11 +191,12 @@
       <div class="sp-calfeed-checks">
         {% for kind in kind_choices %}
         <label class="sp-calfeed-check">
-          <input type="checkbox" name="kinds" value="{{ kind }}" {{ 'checked' if kind in form.kinds else '' }}{% if errors.kinds %} aria-invalid="true" aria-describedby="calfeed-kinds-error"{% endif %}>
+          <input type="checkbox" name="kinds" value="{{ kind }}" {{ 'checked' if kind in form.kinds else '' }}{% if errors.kinds %} aria-invalid="true"{% endif %}{% if errors.kinds or kind == 'requests' %} aria-describedby="{{ 'calfeed-kinds-error ' if errors.kinds else '' }}{{ 'calfeed-requests-hint' if kind == 'requests' else '' }}"{% endif %}>
           {{ kind_label(kind) }}
         </label>
         {% endfor %}
       </div>
+      <p class="form-hint sp-calfeed-hint" id="calfeed-requests-hint">{% trans %}If you include requests, anyone with the feed address can see the client names.{% endtrans %}</p>
       {{ field_error('kinds') }}
     </fieldset>
 
