@@ -2,7 +2,7 @@
 
 Create Date: 2026-12-28
 Revision ID: 0259
-Revises: 0261
+Revises: 0257
 
 - ``conv.conversations.conversation_retention_days``: days this chat keeps
   its messages, when shorter than the instance does; NULL follows the
@@ -24,7 +24,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "0259"
-down_revision = "0261"
+down_revision = "0257"
 branch_labels = None
 depends_on = None
 
