@@ -82,7 +82,7 @@ async def specivo_search(  # noqa: PLR0913 - one parameter per tool argument
         str | None,
         Field(description="Who said it: a login, a name in the conversation, or 'me' (you, or your person)."),
     ] = None,
-    client: Annotated[str | None, Field(description="Only chats of this client, by its key.")] = None,
+    client: Annotated[str | None, Field(description="Only this client's chats and meetings, by its key.")] = None,
     conversation: Annotated[
         str | None, Field(description="Only this conversation: 'chat:ACME/7' or 'meeting:ACME/12'.")
     ] = None,

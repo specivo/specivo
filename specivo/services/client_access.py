@@ -25,11 +25,13 @@ from typing import TYPE_CHECKING, NoReturn
 
 from sqlalchemy import exists, select, true
 
+from specivo.conversations import api as conversations
 from specivo.conversations.schemas.people import ClientRefOut
 from specivo.core.exceptions import NotFoundError, PermissionDeniedError
 from specivo.core.i18n import gettext as _
 from specivo.core.sql_ids import id_in
 from specivo.models.client import Client, ClientProject
+from specivo.models.meeting import ExternalParticipant, Meeting, MeetingParticipant
 from specivo.models.project import Project
 from specivo.services import acting_principal
 from specivo.services.api_key_scope import acts_as_admin, current_project_scope
@@ -158,6 +160,24 @@ async def client_refs(session: AsyncSession, project_id: int, client_ids: Iterab
         .where(ClientProject.project_id == project_id, id_in(Client.id, wanted))
     )
     return {row.id: ClientRefOut.model_validate(row) for row in rows}
+
+
+async def attended(session: AsyncSession, client_id: int, project_ids: Iterable[int]) -> conversations.ClientAttendance:
+    """The client's external participants in *project_ids*, and the conversations of the meetings that list them.
+
+    Not a read check: the caller keeps to meetings the reader may open.
+    """
+    rows = await session.execute(
+        select(ExternalParticipant.id, Meeting.conversation_id)
+        .outerjoin(MeetingParticipant, MeetingParticipant.external_participant_id == ExternalParticipant.id)
+        .outerjoin(Meeting, Meeting.id == MeetingParticipant.meeting_id)
+        .where(ExternalParticipant.client_id == client_id, id_in(ExternalParticipant.project_id, project_ids))
+    )
+    found = rows.tuples().all()
+    return conversations.ClientAttendance(
+        people=frozenset(person for person, _meeting in found),
+        conversations=frozenset(meeting for _person, meeting in found if meeting is not None),
+    )
 
 
 async def may_choose(

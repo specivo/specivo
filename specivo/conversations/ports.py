@@ -446,6 +446,14 @@ class ProjectFacts(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class ClientAttendance:
+    """The external participants of a client, and the conversations of the meetings they are participants of."""
+
+    people: frozenset[int]
+    conversations: frozenset[int]
+
+
 class Clients(Protocol):
     """See the module docstring."""
 
@@ -462,6 +470,10 @@ class Clients(Protocol):
     async def find(self, session: AsyncSession, actor: User, key: str) -> tuple[int, set[int]] | None:
         """The client *key* names and the projects it is linked to now in which *actor*, and an agent's person,
         may see its clients; None when there is no such client for them."""
+        ...
+
+    async def attended(self, session: AsyncSession, client_id: int, project_ids: Iterable[int]) -> ClientAttendance:
+        """The client's people in *project_ids* and the meetings that list them; not a read check."""
         ...
 
 

@@ -13,6 +13,7 @@ from specivo.conversations.models.conversation import Conversation, Conversation
 from specivo.conversations.models.passage import Speaker
 from specivo.mcp.tools import _search
 from specivo.models.client import ClientProject
+from specivo.models.meeting import ExternalParticipant
 from specivo.models.project import EnabledModule
 from specivo.models.role import Role
 from specivo.schemas.search import SearchSourceType
@@ -325,6 +326,55 @@ async def test_client_counts_only_where_it_is_linked_and_seen(
     await db_session.commit()
     assert await refs(client, world, "author", WORD, client=made["key"]) == set()
     assert await refs(client, world, "admin", WORD, client=made["key"]) == set()
+
+
+async def _person(db: AsyncSession, project_id: int, name: str, client_id: int | None) -> int:
+    person = ExternalParticipant(project_id=project_id, name=name, client_id=client_id)
+    db.add(person)
+    await db.commit()
+    return person.id
+
+
+async def test_client_finds_the_meetings_its_people_took_part_in(
+    client: AsyncClient, world: World, source: dict, db_session: AsyncSession
+) -> None:
+    made = await _client_of_both_chats(client, world, source, db_session)
+    project_id = world.project.id
+    dana = await _person(db_session, project_id, "Dana Wong", made["id"])
+    omar = await _person(db_session, project_id, "Omar Haddad", None)
+    listed = await meeting_with(client, world, ("A", WORD), participants=[{"external_participant_id": dana}])
+    await meeting_with(client, world, ("A", WORD), participants=[{"external_participant_id": omar}])
+    spoke = await meeting_with(client, world, ("Speaker 1", WORD))
+    rows = (await call(client, world, "author", "GET", f"{world.base}{spoke}/passages/")).json()["items"]
+    await db_session.execute(
+        update(Speaker).where(Speaker.id == rows[0]["speaker_id"]).values(external_participant_id=dana)
+    )
+    # Only the author may open this one, which also lists her.
+    closed = await meeting_with(
+        client, world, ("A", WORD), participants=[{"external_participant_id": dana}], visibility="participants"
+    )
+    # A chat of nobody's stays out though she writes in it.
+    second = await conversation_of(db_session, source, SECOND)
+    assert second is not None
+    await db_session.execute(
+        update(Speaker).where(Speaker.conversation_id == second.id).values(external_participant_id=dana)
+    )
+    await db_session.commit()
+
+    everyones = {meeting(world, listed), meeting(world, spoke)}
+    chat = message_ref(world, await _number(db_session, source), 1)
+    key = made["key"]
+    assert await refs(client, world, "author", WORD, client=key) == {*everyones, meeting(world, closed), chat}
+    assert await refs(client, world, "author", WORD, client=key, kind="chat") == {chat}
+    assert await refs(client, world, "member", WORD, client=key) == everyones
+    assert await refs(client, world, "other_member", WORD, client=key) == set()
+
+    # Linked to another project only: its people here count for it no more.
+    await db_session.execute(
+        update(ClientProject).where(ClientProject.client_id == made["id"]).values(project_id=world.other.id)
+    )
+    await db_session.commit()
+    assert await refs(client, world, "admin", WORD, client=key) == set()
 
 
 async def test_one_conversation_and_one_thread(

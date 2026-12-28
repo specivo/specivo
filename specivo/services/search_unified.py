@@ -13,6 +13,8 @@ first.
 - A passage filter (``speaker``, ``client``, dates, ...) leaves only passages
   in the results; an issue or tag filter leaves only core content. Both
   together, or a filter that does not fit the scope, are refused.
+- The counts per type hold only types that were counted: one that the scope
+  left out has no count, not zero.
 - ``window`` says that passages were searched for the last 12 months only,
   because no date was given.
 
@@ -86,7 +88,7 @@ async def search(session: AsyncSession, user: User, request: SearchRequest) -> S
         )
     if passages is None:
         if only_passages:
-            return SearchPage([], 0, _NO_PASSAGES, window=_window_asked(request))
+            return SearchPage([], 0, _of_scope(_NO_PASSAGES, request.scope), window=_window_asked(request))
         return await _only_core(session, user, request)
 
     # Each side gives every row up to the end of the page: which of them are on it is known after the merge.
@@ -100,7 +102,7 @@ async def search(session: AsyncSession, user: User, request: SearchRequest) -> S
     return SearchPage(
         page,
         core.total + sum(found.counts.values()),
-        {} if request.mode == "semantic" else counts,
+        {} if request.mode == "semantic" else _of_scope(counts, request.scope),
         core.total_is_lower_bound or found.is_lower_bound,
         conversations.SEARCH_DEFAULT_WINDOW if passages.default_window else None,
     )
@@ -110,10 +112,17 @@ async def _only_core(session: AsyncSession, user: User, request: SearchRequest) 
     page = await _core_page(session, user, request, request.offset, request.limit)
     if request.scope == "all":
         return replace(page, type_counts=_with_passages(page.type_counts))
+    if request.mode == "hybrid":  # both of its lists were fetched within the scope
+        return replace(page, type_counts=_of_scope(page.type_counts, request.scope))
     if request.filters is not None:
         return page
     # Without the passages, which were not searched, there is no count of everything.
     return replace(page, type_counts={name: count for name, count in page.type_counts.items() if name != "all"})
+
+
+def _of_scope(counts: dict[str, int], scope: str) -> dict[str, int]:
+    """*counts* without the types a search of one type did not look for."""
+    return counts if scope in ("all", "conversations") else {k: n for k, n in counts.items() if k == scope}
 
 
 def _window_asked(request: SearchRequest) -> str | None:
