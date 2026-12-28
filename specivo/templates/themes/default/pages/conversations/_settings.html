@@ -51,7 +51,7 @@
   </div>
   {% if preview %}
   <div class="sp-purge-warning sp-chat-confirm" role="alert" data-testid="settings-expires">
-    <p>{% trans count=preview.messages, before=preview.floor | localdt(user.timezone, 'yMMMd') %}This time deletes {{ count }} message sent before {{ before }}, for good. It goes with the next daily run.{% pluralize %}This time deletes {{ count }} messages sent before {{ before }}, for good. They go with the next daily run.{% endtrans %}</p>
+    <p>{% trans count=preview.messages, before=preview.floor | localdt(user.timezone, 'yMMMd') %}With this setting, {{ count }} message sent before {{ before }} is deleted for good with the next daily run.{% pluralize %}With this setting, {{ count }} messages sent before {{ before }} are deleted for good with the next daily run.{% endtrans %}</p>
     {% if rights.hold and out.legal_hold %}<p data-testid="settings-held">{% trans %}The legal hold keeps them until it is lifted.{% endtrans %}</p>{% endif %}
   </div>
   <input type="hidden" name="confirmed_days" value="{{ form.days }}">
